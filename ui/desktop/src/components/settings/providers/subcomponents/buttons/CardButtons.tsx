@@ -65,6 +65,22 @@ export function ConfigureSettingsButton({ tooltip, className, text, ...props }: 
   );
 }
 
+/**
+ * The one action of a row that is not set up, on show at rest: the Models page's Check in size and
+ * ink (a 28px ghost button, its padding in `providers.css`), so a list of twenty of them stays
+ * quiet. The row names it with `aria-label`.
+ */
+export function SetUpProviderButton({ className, text, ...props }: ActionButtonProps) {
+  return (
+    <ActionButton
+      variant="ghost"
+      text={text ?? catalogCopy.setUp}
+      className={clsx('br-provider-set-up', className)}
+      {...props}
+    />
+  );
+}
+
 /** First run's "Use" on a configured provider, the verb its expandable neighbours' panels use. */
 export function UseProviderButton({ tooltip, className, text, ...props }: ActionButtonProps) {
   return (

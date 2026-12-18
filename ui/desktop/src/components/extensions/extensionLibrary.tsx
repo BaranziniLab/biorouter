@@ -2,7 +2,6 @@ import kebabCase from 'lodash/kebabCase';
 import { sameExtension } from '../../utils/extensionRenames';
 import { parseGitHubRepo, parseReleaseDownload } from '../../utils/extensionReleaseSource';
 import type { FixedExtensionEntry } from '../ConfigContext';
-import { CreditLine, CreditTip } from '../baam/CreditTip';
 import { registryCredit } from '../baam/credits';
 import {
   effectivePrivacy,
@@ -26,7 +25,6 @@ import {
   isBuiltInExtension,
 } from '../settings/extensions/subcomponents/ExtensionList';
 import { nameToKey } from '../settings/extensions/utils';
-import { PrivacyBadge } from '../ui/PrivacyBadge';
 import { reviewHeldUpdate } from './heldUpdate';
 import type { useExtensionUpdates } from './useExtensionUpdates';
 
@@ -48,14 +46,14 @@ export function matchingExtensions(entries: FixedExtensionEntry[], entry: Regist
 }
 
 function affiliation(registry: BaamRegistry, entry?: RegistryExtension) {
-  if (!Array.isArray(entry?.affiliation)) return null;
+  if (!Array.isArray(entry?.affiliation)) return undefined;
   const names = entry.affiliation
     .filter((id) => typeof id === 'string')
     .map((id) => {
       const name = registry.institutions?.[id];
       return typeof name === 'string' ? name : id;
     });
-  return names.length ? <span>Affiliation: {names.join(', ')}</span> : null;
+  return names.length ? names.join(', ') : undefined;
 }
 
 function repository(value?: string) {
@@ -74,6 +72,18 @@ function links(entry?: RegistryExtension) {
     sourceUrl: repository(entry.github),
     tags: Array.isArray(entry.tags) ? entry.tags.filter((tag) => typeof tag === 'string') : [],
   };
+}
+
+/** The installed version, then what happens to it next. A held or failed check is its own notice. */
+function releaseLines(row: Updates['inventory'][number]) {
+  const [version, update] = [row.version, row.updateVersion].map((text) => text?.replace(/^v/, ''));
+  const next =
+    update && update !== version
+      ? update + ' is available.'
+      : window.electron?.applyExtensionUpdates && (row.registryId || row.repository)
+        ? 'Updates in the background.'
+        : undefined;
+  return [version, next].filter((line): line is string => Boolean(line));
 }
 
 function editable(extension: FixedExtensionEntry) {
@@ -121,7 +131,11 @@ export function extensionLibrary(
     const name = entry?.name ?? getFriendlyTitle(ext);
     const tier = registry ? effectivePrivacy(registry, ext.name) : classifyExtension(ext.name);
     const credit = entry ? registryCredit(credits, 'extensions', entry.id) : null;
-    const provenance = !builtIn && registry ? extensionProvenance(registry, ext.name) : null;
+    const provenance = builtIn
+      ? copy.builtInProvenance
+      : registry
+        ? extensionProvenance(registry, ext.name)
+        : undefined;
     const refused = defaultProvider && extensionPairingRefused(ext.name, defaultProvider.tier);
     const eligible =
       inventory?.updateVersion &&
@@ -147,21 +161,15 @@ export function extensionLibrary(
           : (entry?.version ?? inventory?.version),
       description: getSubtitle(ext).description ?? '',
       keywords: [ext.name],
-      private: tier === 'private',
       enabled: ext.enabled,
       onToggle: (enabled) => (enabled === ext.enabled ? undefined : onToggle(ext)),
       toggleLabel: name,
-      badges: (
-        <>
-          <PrivacyBadge tier={tier} help={builtIn ? copy.builtInProvenance : undefined} />
-          <CreditTip credit={credit} name={name} />
-        </>
-      ),
+      tier,
+      tierHelp: provenance,
+      affiliation: registry ? affiliation(registry, entry) : undefined,
       notice:
-        provenance || refused || inventory?.held || inventory?.checkFailed ? (
+        refused || inventory?.held || inventory?.checkFailed ? (
           <>
-            {provenance && <span>{provenance}</span>}
-            {registry && affiliation(registry, entry)}
             {refused && (
               <strong className="font-semibold">
                 {copy.unavailableHelp(ext.enabled, defaultProvider.name)}
@@ -176,22 +184,29 @@ export function extensionLibrary(
             {inventory?.checkFailed && <span>Could not check for updates.</span>}
           </>
         ) : undefined,
-      credit: credit && <CreditLine credit={credit} name={name} />,
+      credit,
+      release: inventory && releaseLines(inventory),
+      license: entry?.license,
       facts: [
         ['Name', ext.name],
         ['Type', ext.type],
-        ...(inventory ? [['Installed', inventory.version] as [string, string]] : []),
       ],
-      details:
-        'available_tools' in ext && ext.available_tools?.length ? (
-          <p>Tools: {ext.available_tools.join(', ')}</p>
-        ) : undefined,
+      sections:
+        'available_tools' in ext && ext.available_tools?.length
+          ? [{ title: 'Available tools', items: ext.available_tools }]
+          : undefined,
       ...links(entry),
       primary: eligible
-        ? { label: 'Update', disabled: updates.busy, onSelect: () => updates.run([eligible.key]) }
+        ? {
+            label: 'Update',
+            action: 'update',
+            disabled: updates.busy,
+            onSelect: () => updates.run([eligible.key]),
+          }
         : heldId
           ? {
               label: 'Review update…',
+              action: null,
               closeCard: true,
               disabled: updates.busy,
               onSelect: () => reviewHeldUpdate(heldId, name, inventory?.updateVersion),
@@ -200,11 +215,16 @@ export function extensionLibrary(
       updateVersion: eligible?.updateVersion,
       menu: editable(ext)
         ? [
-            { label: copy.configure, onSelect: () => onConfigure(ext) },
+            { label: copy.configure, action: 'configure', onSelect: () => onConfigure(ext) },
             ...(!builtIn
               ? [
                   { kind: 'separator' as const },
-                  { label: copy.remove, destructive: true, onSelect: () => onRemove(ext) },
+                  {
+                    label: copy.remove,
+                    action: 'delete' as const,
+                    destructive: true,
+                    onSelect: () => onRemove(ext),
+                  },
                 ]
               : []),
           ]
@@ -221,8 +241,8 @@ export function extensionLibrary(
       const configured = confirmed
         ? extensions.find((ext) => extensionItemId(ext) === confirmed.id)
         : undefined;
-      const tier = effectivePrivacy(registry, entry.extension_name ?? entry.name);
-      const credit = registryCredit(credits, 'extensions', entry.id);
+      const key = entry.extension_name ?? entry.name;
+      const tier = effectivePrivacy(registry, key);
       const asset = links(entry);
       const conflict = !confirmed && matches.length > 0;
       const unavailable =
@@ -236,18 +256,13 @@ export function extensionLibrary(
         version: entry.version,
         keywords: [entry.id, entry.extension_name ?? ''],
         installed: Boolean(confirmed),
-        private: tier === 'private',
-        badges: (
-          <>
-            <PrivacyBadge tier={tier} />
-            <CreditTip credit={credit} name={entry.name} />
-          </>
-        ),
-        credit: credit && <CreditLine credit={credit} name={entry.name} />,
+        tier,
+        tierHelp: extensionProvenance(registry, key),
+        affiliation: affiliation(registry, entry),
+        credit: registryCredit(credits, 'extensions', entry.id),
         notice:
-          conflict || unavailable || !asset.download || entry.affiliation?.length ? (
+          conflict || unavailable || (!asset.download && !confirmed) ? (
             <>
-              {affiliation(registry, entry)}
               {unavailable && (
                 <strong className="font-semibold">
                   {copy.unavailableHelp(false, defaultProvider.name)}
@@ -264,25 +279,30 @@ export function extensionLibrary(
               )}
             </>
           ) : undefined,
-        facts: [
-          ['Publisher', entry.organization],
-          ['Version', entry.version],
-          ['License', entry.license],
-        ],
+        release: [entry.version.replace(/^v/, '')],
+        license: entry.license,
+        facts: [['Publisher', entry.organization]],
         ...asset,
         primary:
           configured && editable(configured)
-            ? { label: copy.configure, closeCard: true, onSelect: () => onConfigure(configured) }
+            ? {
+                label: copy.configure,
+                action: null,
+                closeCard: true,
+                onSelect: () => onConfigure(configured),
+              }
             : confirmed
               ? undefined
               : conflict && matches.length === 1 && editable(matches[0])
                 ? {
                     label: 'Review configuration…',
+                    action: null,
                     closeCard: true,
                     onSelect: () => onConfigure(matches[0]),
                   }
                 : {
                     label: 'Install',
+                    action: null,
                     closeCard: true,
                     disabled: conflict || !asset.download,
                     onSelect: () => install(entry),

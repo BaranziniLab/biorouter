@@ -15,6 +15,24 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../api', () => ({ getUsageReport: mocks.getUsageReport }));
 vi.mock('../../utils/userAction', () => ({ userActionHeaders: async () => ({}) }));
 vi.mock('../../utils/surface', () => ({ isBrowserSurface: mocks.isBrowserSurface }));
+// The report dialog is its own component with its own tests (usage/report/CostReport.test.tsx).
+vi.mock('../usage/report/CostReportDialog', () => ({
+  CostReportDialog: (props: {
+    open: boolean;
+    showCosts: boolean;
+    initialPeriod: string;
+    initialCustom?: { from: string; to: string };
+  }) =>
+    props.open ? (
+      <div
+        data-testid="cost-report-dialog"
+        data-show-costs={String(props.showCosts)}
+        data-period={props.initialPeriod}
+        data-from={props.initialCustom?.from}
+        data-to={props.initialCustom?.to}
+      />
+    ) : null,
+}));
 vi.mock('../settings/models/predefinedModelsUtils', () => ({
   getModelDisplayName: (id: string) => (id === 'gpt-5.6-sol' ? 'GPT-5.6 Sol' : id),
 }));
@@ -440,6 +458,73 @@ describe('HomeUsageCard', () => {
 
     await waitFor(() => expect(screen.queryByRole('tab', { name: 'Models' })).toBeNull());
     expect(figure('Longest streak')).toHaveTextContent('5days');
+  });
+});
+
+describe('HomeUsageCard cost', () => {
+  const priced = (cost: number | null, hasUnpriced = false): UsageReportRow => ({
+    ...report('gpt-5.6-sol', 900),
+    cost,
+    hasUnpriced,
+  });
+
+  it("puts the range's cost in the streak's tile once the report is read; the footnote keeps the streak", async () => {
+    mocks.getUsageReport.mockResolvedValue({ data: { rows: [priced(12.5), priced(0.5)] } });
+    render(<HomeUsageCard window={windowOf()} />);
+    await waitFor(() => expect(screen.getByTestId('home-usage-cost')).toBeInTheDocument());
+    expect(figure('Cost')).toHaveTextContent('$13.00');
+    expect(() => figure('Streak')).toThrow();
+    expect(screen.getByTestId('home-usage-streak')).toHaveTextContent('3 day streak');
+  });
+
+  it('calls a cost with unpriced usage in it a lower bound', async () => {
+    mocks.getUsageReport.mockResolvedValue({
+      data: { rows: [priced(2), priced(null, true)] },
+    });
+    render(<HomeUsageCard window={windowOf()} />);
+    await waitFor(() => expect(figure('Cost')).toHaveTextContent('≥ $2.00'));
+    expect(screen.getByRole('button', { name: 'About Cost' })).toHaveAccessibleDescription(
+      /at least this much: some usage has no price/
+    );
+  });
+
+  it('keeps the streak when nothing in the range has a price, or costs are hidden', async () => {
+    mocks.getUsageReport.mockResolvedValue({ data: { rows: [priced(null, true)] } });
+    const { unmount } = render(<HomeUsageCard window={windowOf()} />);
+    await waitFor(() => expect(figure('Favorite model')).toHaveTextContent('GPT-5.6 Sol'));
+    expect(figure('Streak')).toHaveTextContent('3days');
+    unmount();
+
+    localStorage.setItem('show_pricing', 'false');
+    mocks.getUsageReport.mockResolvedValue({ data: { rows: [priced(5)] } });
+    render(<HomeUsageCard window={windowOf()} />);
+    await waitFor(() => expect(figure('Favorite model')).toHaveTextContent('GPT-5.6 Sol'));
+    expect(figure('Streak')).toHaveTextContent('3days');
+    expect(screen.getByTestId('home-usage-card').textContent).not.toMatch(/\$/);
+  });
+
+  it('opens the full report for the same range', async () => {
+    const user = userEvent.setup();
+    render(<HomeUsageCard window={windowOf()} />);
+    await user.click(screen.getByRole('button', { name: 'Open the usage and cost report' }));
+    const dialog = screen.getByTestId('cost-report-dialog');
+    expect(dialog).toHaveAttribute('data-period', 'custom');
+    expect(dialog).toHaveAttribute('data-from', '2025-10-10');
+    expect(dialog).toHaveAttribute('data-to', '2026-10-09');
+  });
+
+  it('names the link without a price while costs are hidden', () => {
+    localStorage.setItem('show_pricing', 'false');
+    render(<HomeUsageCard window={windowOf()} />);
+    expect(screen.getByRole('button', { name: 'Open the usage report' })).toHaveTextContent(
+      'Usage report'
+    );
+  });
+
+  it('offers no report where the report cannot be read', () => {
+    mocks.isBrowserSurface.mockReturnValue(true);
+    render(<HomeUsageCard window={windowOf()} />);
+    expect(screen.queryByTestId('home-usage-report')).toBeNull();
   });
 });
 

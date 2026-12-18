@@ -2,9 +2,9 @@
  * Focus-aware Cmd+T / Cmd+W: does the browser-tab reflex mean a CHAT tab or a
  * TERMINAL pane?
  *
- * Cmd+T and Cmd+W are Electron menu accelerators delivered as IPC (see App.tsx,
- * newTabRegistry and closeActiveTabRegistry — the menu owns the keys, so the
- * renderer never sees the keydown). By default they act on chat tabs. But when
+ * `shortcuts/useAppCommands.ts` runs both, whether the application menu or the
+ * page heard the key (newTabRegistry and closeActiveTabRegistry hold the chats'
+ * side). By default they act on chat tabs. But when
  * the user is typing in the in-app terminal, the browser-tab reflex should act
  * on terminal PANES instead — Cmd+T adds one, Cmd+W closes the focused one —
  * and only fall back to the chat tab when the chat is what's focused.
@@ -14,11 +14,11 @@
  *      dock? (A hidden dock is display:none and cannot hold focus, so this is
  *      true only for a terminal you can actually see and type in.)
  *   2. the new-terminal-pane registry — every VISIBLE dock registers its "add a
- *      pane" handler while it is open. App.tsx asks it first, and only reaches
+ *      pane" handler while it is open. Cmd+T asks it first, and only reaches
  *      for a chat tab when focus is not in a terminal or no terminal is open.
  *   3. the close-terminal-pane registry — the exact mirror for Cmd+W (issue
  *      #21: Cmd+W used to skip the terminal entirely and close the chat tab, or
- *      the whole window). App.tsx asks it before the chat-tab ladder, so Cmd+W
+ *      the whole window). It is asked before the chat-tab ladder, so Cmd+W
  *      in a terminal closes panes first, then (once the dock is gone) chat
  *      tabs, then the window — the same ladder every terminal emulator and
  *      browser walks.
@@ -90,7 +90,8 @@ function trackDockFocus(event: FocusEvent): void {
 
 function syncFocusTracking(): void {
   if (typeof document === 'undefined') return;
-  const needed = newPaneRegistrations.length + closeRegistrations.length > 0;
+  const needed =
+    newPaneRegistrations.length + closeRegistrations.length + clearRegistrations.length > 0;
   if (needed && !focusTrackingInstalled) {
     document.addEventListener('focusin', trackDockFocus);
     focusTrackingInstalled = true;
@@ -253,5 +254,39 @@ export function requestCloseTerminalPane(): boolean {
 /** Tests only — the singleton must not leak across cases. */
 export function resetCloseTerminalPaneRegistry(): void {
   closeRegistrations.length = 0;
+  syncFocusTracking();
+}
+
+export type ClearTerminalHandler = () => void;
+
+const clearRegistrations: DockRegistration<ClearTerminalHandler>[] = [];
+
+/** The pane on show in a visible dock registers its "clear the screen" here, for ⌘K on macOS. */
+export function registerClearTerminal(
+  next: ClearTerminalHandler,
+  getRoot: DockRootGetter = NULL_ROOT
+): () => void {
+  return register(clearRegistrations, { handler: next, getRoot });
+}
+
+/**
+ * Clear the terminal the person is typing in. False when that is not one, and the caller goes on
+ * to what the key means elsewhere (Search chats).
+ *
+ * Only the dock that has focus answers. Unlike a new pane, clearing throws something away, so no
+ * other dock is chosen for a key pressed in the chat.
+ */
+export function requestClearTerminal(): boolean {
+  const focusedRoot = focusedDockRoot();
+  if (!focusedRoot) return false;
+  const focused = clearRegistrations.find((entry) => entry.getRoot() === focusedRoot);
+  if (!focused) return false;
+  focused.handler();
+  return true;
+}
+
+/** Tests only — the singleton must not leak across cases. */
+export function resetClearTerminalRegistry(): void {
+  clearRegistrations.length = 0;
   syncFocusTracking();
 }

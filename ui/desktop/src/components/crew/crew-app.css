@@ -198,6 +198,7 @@
   grid-row: 1 / -1;
   width: var(--crew-pane-width);
   min-height: 0;
+  position: relative;
   overflow: hidden;
   background-color: var(--background-default);
   /* The hairline as an inset shadow, not a border: a 0-wide pane then draws

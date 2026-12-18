@@ -18,7 +18,7 @@ import { isFocusFromTabKey } from './Tooltip';
  * provider that a tooltip opened before it calls `onOpenChange`, so a root that ignores the
  * `true` leaves the provider's skip flag set and the next tooltip anywhere opens with no delay.
  * A default-prevented `pointermove` is skipped by Radix's own handler, so the provider never
- * hears of it (`PreviewTip` in `artifacts/PreviewBar.tsx` refuses the same way, for the same
+ * hears of it (`PreviewTip` in `artifacts/panel/panelControls.tsx` refuses the same way, for the same
  * reason).
  *
  * ⚠ **A focus is refused at the trigger too, for the same reason.** Radix opens a tooltip on any

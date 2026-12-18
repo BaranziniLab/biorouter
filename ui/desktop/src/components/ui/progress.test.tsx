@@ -146,13 +146,14 @@ describe('Progress', () => {
   /**
    * The point of the primitive: the five bars it replaced are gone, not merely
    * joined by a sixth. Each of these was a hand-rolled `<div>` track with a
-   * `<div>` fill, and four of the five had no `role="progressbar"` at all.
+   * `<div>` fill, and four of the five had no `role="progressbar"` at all. The
+   * fifth, the usage report's budget gauges, went with that report: the limit
+   * rows in Settings > Usage and cost say how much of a limit is used.
    */
-  describe('the five hand-rolled bars it replaced', () => {
+  describe('the hand-rolled bars it replaced', () => {
     const CONVERTED = [
       '../UpdateAvailableModal.tsx',
       '../settings/app/UpdateSection.tsx',
-      '../settings/usage/UsagePanel.tsx',
       '../ContextWindowIndicator.tsx',
       '../onboarding/OllamaInlineCard.tsx',
     ];

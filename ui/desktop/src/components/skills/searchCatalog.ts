@@ -27,10 +27,10 @@
  * skill's own name at {@link Weight.Name}, its description at
  * {@link Weight.Prose}, the bundle it ships in at {@link Weight.Label}. No row
  * stands for a whole package there, so a member's name is the `Name` field of a
- * different entry. In these two pickers the package IS a row — the member is
- * reached through it, and in the composer only the package can be toggled — so
- * member names have to be searchable somewhere, or a package is unfindable by
- * what it contains.
+ * different entry. In these two pickers the package IS a row and its members
+ * open inside it, so member names have to be searchable somewhere, or a package
+ * is unfindable by what it contains. {@link matchCatalog} then says which of its
+ * members the query found, so the row opens on those and on nothing else.
  *
  * They are searched at {@link Weight.Label}, which is a TypeScript-only rule and
  * is argued rather than ported: on a bundle row a member's name is not what the
@@ -80,9 +80,14 @@ import {
   type SearchField,
   type SearchResult,
 } from '../baam/search';
-import type { SkillCatalogEntry } from './useSkillCatalog';
+import { isBrowseQuery } from '../baam/search';
+import type {
+  SkillCatalogBundleEntry,
+  SkillCatalogEntry,
+  SkillCatalogSkillEntry,
+} from './useSkillCatalog';
 
-export { isBrowseQuery } from '../baam/search';
+export { isBrowseQuery };
 
 /**
  * What one installed row is searched over.
@@ -105,9 +110,18 @@ export function catalogSearchFields(entry: SkillCatalogEntry): SearchField[] {
     ];
   }
   return [
-    [entry.bundle.displayName, Weight.Name],
-    [entry.bundle.name, Weight.Name],
+    ...bundleFields(entry),
     ...entry.bundle.skills.map((member): SearchField => [member, Weight.Label]),
+    ...(entry.members ?? []).map(({ skill }): SearchField => [skill.description, Weight.Prose]),
+  ];
+}
+
+/** What a bundle row says about itself, apart from what it holds. */
+function bundleFields({ bundle }: SkillCatalogBundleEntry): SearchField[] {
+  return [
+    [bundle.displayName, Weight.Name],
+    [bundle.name, Weight.Name],
+    ...(bundle.description ? [[bundle.description, Weight.Prose] as SearchField] : []),
   ];
 }
 
@@ -122,4 +136,31 @@ export function rankCatalogEntries(
   options: RankOptions = {}
 ): SearchResult<SkillCatalogEntry> {
   return rankEntries(query, SKILL_NOISE, entries, catalogSearchFields, options);
+}
+
+/** A row a query found, and for a bundle found by what it holds, the members to show. */
+export interface CatalogMatch {
+  entry: SkillCatalogEntry;
+  members?: SkillCatalogSkillEntry[];
+}
+
+/**
+ * The rows of {@link rankCatalogEntries}, each bundle with the members that match better than its
+ * own words do. A bundle found by its own name has none and stays one closed row.
+ */
+export function matchCatalog(
+  entries: readonly SkillCatalogEntry[],
+  query: string,
+  options: RankOptions = {}
+): CatalogMatch[] {
+  const { hits } = rankCatalogEntries(entries, query, options);
+  if (isBrowseQuery(query)) return hits.map(({ entry }) => ({ entry }));
+  return hits.map(({ entry }) => {
+    if (entry.kind === 'single' || !entry.members) return { entry };
+    const own = rankEntries(query, SKILL_NOISE, [entry], bundleFields, options).hits[0];
+    const members = rankEntries(query, SKILL_NOISE, entry.members, catalogSearchFields, options)
+      .hits.filter((hit) => hit.score > (own?.score ?? 0))
+      .map((hit) => hit.entry);
+    return members.length ? { entry, members } : { entry };
+  });
 }

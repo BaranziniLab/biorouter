@@ -35,15 +35,25 @@ fn visible_unicode_preserves_joiners_and_rejects_direction_controls() {
 
 #[test]
 fn shared_catalog_examples_render_locally_in_order() {
-    let all = parse_messages(include_str!(
+    let groups: Vec<Value> = serde_json::from_str(include_str!(
         "../../tests/fixtures/a2ui/all-components.json"
     ))
     .unwrap();
-    let summary = summarize(&all);
+    let read = |group: &Value| summarize(&parse_messages(&group.to_string()).unwrap());
+    let summary = read(&groups[0]);
     assert!(summary.starts_with("Sample overview\nAll values are synthetic."));
     assert!(summary.contains("Suggested reply · Compare the samples"));
     assert!(summary.contains("North, 12, Yes"));
     assert!(summary.contains("Day 1 (1, 3)"));
+    assert!(summary.contains("Fewest reads, 0 to 20 million, now 5 million"));
+    assert!(summary.contains("\n1. Leave it out (15 samples stay)\n2. Keep it\nOr write your own"));
+    assert_eq!(
+        read(&groups[1]),
+        "Where should I save the figures?\n\
+         Save to, a folder, now \\~/Downloads/counts\n\
+         As, now PDF\n1. PDF\n2. PNG\nChoose one or more.\n\
+         A folder that is not there yet is made."
+    );
     assert!(!summary.contains("createSurface"));
     assert_eq!(
         agent_capabilities()["1.0"]["supportedCatalogIds"],
@@ -384,4 +394,149 @@ fn oversized_express_keeps_tracking_nested_delimiters() {
     assert!(result.contains("unavailable"));
     assert!(!result.contains("private_test"));
     assert!(stream.take_messages().is_empty());
+}
+
+/// Past the palette's tenth color the app draws a series in its gray, and the summary says which in one sentence:
+/// for line, bar and scatter charts, a survival plot and a network. Ten series, a quiet one, a look's palette and
+/// a highlight say nothing.
+#[test]
+fn a_native_figure_with_more_series_than_colors_says_which_share_the_gray() {
+    const NAMES: [&str; 15] = [
+        "Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta", "Eta", "Theta", "Iota", "Kappa",
+        "Lambda", "Mu", "Nu", "Xi", "Omicron",
+    ];
+    const SAID: &str =
+        "Series past the tenth (Lambda, Mu) share the gray; group them or split the figure.";
+    let read = |component: Value| {
+        let mut component = component;
+        component["id"] = json!("root");
+        summarize(&parse_messages(&create(json!([component])).to_string()).unwrap())
+    };
+    let points = |names: &[&str]| -> Value {
+        (names.iter().enumerate())
+            .flat_map(|(k, name)| {
+                [
+                    json!({"x": 1, "y": k, "series": name}),
+                    json!({"x": 2, "y": k + 1, "series": name}),
+                ]
+            })
+            .collect()
+    };
+    for chart in ["LineChart", "BarChart", "ScatterPlot"] {
+        let summary =
+            read(json!({"component": chart, "title": "Cohorts", "points": points(&NAMES[..12])}));
+        assert!(
+            summary.ends_with(&format!("\n{SAID}")),
+            "{chart}: {summary}"
+        );
+        assert_eq!(summary.matches("past the tenth").count(), 1, "{summary}");
+    }
+    let many = read(json!({"component": "LineChart", "points": points(&NAMES)}));
+    assert!(
+        many.contains("Series past the tenth (Lambda, Mu, Nu and 2 more) share the gray;"),
+        "{many}"
+    );
+    let quiet = [&NAMES[..10], &["Other"]].concat();
+    for (why, chart) in [
+        (
+            "ten",
+            json!({"component": "LineChart", "points": points(&NAMES[..10])}),
+        ),
+        (
+            "quiet",
+            json!({"component": "LineChart", "points": points(&quiet)}),
+        ),
+        (
+            "palette",
+            json!({"component": "LineChart", "points": points(&NAMES[..12]), "look": {"colors": "okabe-ito"}}),
+        ),
+        (
+            "highlight",
+            json!({"component": "LineChart", "points": points(&NAMES[..12]), "highlight": "Alpha"}),
+        ),
+    ] {
+        assert!(!read(chart).contains("past the tenth"), "{why}");
+    }
+    let unlit =
+        json!({"component": "LineChart", "points": points(&NAMES[..12]), "highlight": "Nobody"});
+    assert!(read(unlit).contains(SAID));
+
+    let series: Vec<Value> = (NAMES[..11].iter())
+        .map(|label| json!({"label": label, "points": [{"time": 0, "survival": 1}, {"time": 5, "survival": 0.5}]}))
+        .collect();
+    let survival = read(json!({"component": "KaplanMeierPlot", "series": series}));
+    assert!(
+        survival.contains("Series past the tenth (Lambda) share the gray;"),
+        "{survival}"
+    );
+    let nodes: Vec<Value> = (NAMES[..12].iter())
+        .map(|name| json!({"id": name, "label": name, "group": name}))
+        .collect();
+    let edges = json!([{"source": "Alpha", "target": "Beta"}]);
+    for graph in ["NetworkGraph", "PipelineGraph"] {
+        let drawn = read(json!({"component": graph, "nodes": nodes, "edges": edges}));
+        assert!(
+            drawn.contains("Groups past the tenth (Lambda, Mu) share the gray;"),
+            "{graph}: {drawn}"
+        );
+    }
+}
+
+/// What `present_surface` answers a served client, through the real tool router.
+async fn present_over_mcp(express: &str) -> Result<rmcp::model::CallToolResult, String> {
+    use rmcp::{model::CallToolRequestParams, service::ServiceError, ServiceExt};
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let (server, client) = tokio::join!(A2uiRouter::new().serve(server_io), ().serve(client_io));
+    let (_server, client) = (server.unwrap(), client.unwrap());
+    let arguments = json!({ "express": express }).as_object().unwrap().clone();
+    match client
+        .call_tool(CallToolRequestParams {
+            meta: None,
+            name: "present_surface".into(),
+            arguments: Some(arguments),
+            task: None,
+        })
+        .await
+    {
+        Ok(result) => Ok(result),
+        Err(ServiceError::McpError(error)) => {
+            assert_eq!(error.code, rmcp::model::ErrorCode::INVALID_PARAMS);
+            Err(error.message.into_owned())
+        }
+        Err(other) => panic!("present_surface did not answer: {other}"),
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_component_points_to_the_figure_tool_without_repeating_its_name() {
+    const POINTER: &str =
+        "For a figure, call `render_figure` with kind `plot`; `describe_catalog` lists the components.";
+    for source in [
+        r#"root = Zebra(title="x")"#,
+        r#"root = Column([Zebra("x")])"#,
+    ] {
+        let said = present_over_mcp(source).await.unwrap_err();
+        assert_eq!(
+            said,
+            format!("{} {POINTER}", express::UNKNOWN_COMPONENT),
+            "{source}"
+        );
+        assert!(!said.contains("Zebra"), "{source}");
+    }
+    // One sentence more, held to its measured cost: 23 tokens in o200k.
+    let added = tiktoken_rs::o200k_base()
+        .unwrap()
+        .encode_ordinary(&format!(" {POINTER}"))
+        .len();
+    assert!(added <= 23, "the pointer costs {added} tokens");
+
+    // Every other refusal stays as it was, and so does a block in prose.
+    for source in [r#"root = Text("#, r#"root = Text(text="a", nope=1)"#] {
+        let said = present_over_mcp(source).await.unwrap_err();
+        assert!(!said.contains("render_figure"), "{source}: {said}");
+    }
+    let prose = project_text("<a2ui>\nroot = Zebra(title=\"x\")\n</a2ui>");
+    assert!(prose.contains("unavailable") && !prose.contains("render_figure"));
+    assert!(!prose.contains("Zebra"));
+    assert!(present_over_mcp(r#"root = Text("Ready")"#).await.is_ok());
 }

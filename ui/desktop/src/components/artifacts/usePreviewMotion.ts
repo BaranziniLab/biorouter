@@ -49,7 +49,12 @@ export function usePreviewMotion(
   ref: RefObject<HTMLDivElement | null>,
   { isOpen, layout, ready }: { isOpen: boolean; layout: PreviewPanelMode; ready: boolean }
 ) {
-  const previous = useRef<{ open: boolean; layout: PreviewPanelMode }>({ open: false, layout });
+  // A panel that is open from its first draw (a chat shown again, a window reloaded) was there
+  // before: it does not make an entrance.
+  const previous = useRef<{ open: boolean; layout: PreviewPanelMode }>({
+    open: isOpen && ready,
+    layout,
+  });
   const active = useRef<{ animation: Animation; opening: boolean } | null>(null);
 
   useEffect(() => {

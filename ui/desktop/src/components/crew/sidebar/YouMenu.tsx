@@ -162,16 +162,18 @@ export function YouMenu({
         </p>
       )}
       <DropdownMenuItem
+        action="edit"
         disabled={!canEdit}
         aria-describedby={canEdit ? undefined : reasonId}
         onSelect={() => crew.openDialog({ kind: 'edit-profile' })}
       >
         {copy.editProfile}
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => crew.openDialog({ kind: 'keys' })}>
+      <DropdownMenuItem action="keys" onSelect={() => crew.openDialog({ kind: 'keys' })}>
         {copy.keys}
       </DropdownMenuItem>
       <DropdownMenuItem
+        action="copy"
         disabled={!username}
         aria-describedby={username ? undefined : reasonId}
         data-crew-copy-state={copyState}

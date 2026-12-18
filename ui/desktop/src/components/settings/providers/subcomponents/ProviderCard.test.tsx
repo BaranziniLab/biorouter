@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProviderDetails } from '../../../../api';
@@ -93,7 +93,7 @@ describe('ProviderCard keyboard access', () => {
     await user.click(use);
     expect(onLaunch).toHaveBeenCalledTimes(2);
 
-    // One that is not set up is configured.
+    // One that is not set up is set up, by its row or by the word at its end.
     rerender(
       <TooltipProvider>
         <ProviderCard
@@ -106,6 +106,9 @@ describe('ProviderCard keyboard access', () => {
     );
     await user.click(screen.getByTestId('provider-card-versa_azure'));
     expect(onConfigure).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: catalogCopy.setUpRow('Versa API Azure') }));
+    expect(onConfigure).toHaveBeenCalledTimes(2);
+    expect(onLaunch).toHaveBeenCalledTimes(2);
   });
 
   // FR-R1-5: on first run an expandable row's panel holds the primary ("Use Claude Code",
@@ -172,29 +175,88 @@ describe('ProviderCard keyboard access', () => {
   });
 
   it('names its Configure button for the row, so twenty rows are not twenty "Configure"s', () => {
-    renderRow(false);
+    renderRow(true);
     const button = screen.getByRole('button', {
       name: catalogCopy.configureRow('Versa API Azure'),
     });
-    expect(button).toHaveTextContent(catalogCopy.configure);
+    expect(button).toHaveTextContent(new RegExp(`^${catalogCopy.configure}$`));
+  });
+
+  // A row that is not set up had nothing to press until it was hovered, and said "Not set up" in
+  // the meantime. Its one action is on show at rest now, in that word's place.
+  it('shows Set up at rest on a row that is not set up, and opens what Configure opens', async () => {
+    const user = userEvent.setup();
+    const onConfigure = renderRow(false);
+    const button = screen.getByRole('button', { name: catalogCopy.setUpRow('Versa API Azure') });
+    expect(button).toHaveTextContent(/^Set up$/);
+    // At rest: outside the cell a hover reveals, and no second button for the same thing.
+    expect(button.closest('.br-row-actions')).toBeNull();
+    expect(screen.getAllByRole('button')).toEqual([button]);
+    expect(screen.queryByText(catalogCopy.configured)).toBeNull();
+
+    // One press is one dialog, not the button's and the row's.
+    await user.click(button);
+    expect(onConfigure).toHaveBeenCalledTimes(1);
+    expect(onConfigure).toHaveBeenCalledWith(expect.objectContaining({ name: 'versa_azure' }));
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(onConfigure).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the account menu of a row that is not set up as the one thing a hover reveals', () => {
+    render(
+      <TooltipProvider>
+        <ProviderCard
+          provider={provider(false)}
+          onConfigure={vi.fn()}
+          onLaunch={vi.fn()}
+          isOnboarding={false}
+          menu={[{ label: 'Add another account', action: 'add-account', onSelect: vi.fn() }]}
+        />
+      </TooltipProvider>
+    );
+    const revealed = screen.getByTestId('provider-actions-versa_azure');
+    expect(within(revealed).getAllByRole('button')).toEqual([
+      screen.getByTestId('provider-row-menu-versa_azure'),
+    ]);
+    expect(screen.getByTestId('provider-set-up-versa_azure').closest('.br-row-actions')).toBeNull();
+  });
+
+  // The Models page's chip is the row's status there, so it stands where Set up would.
+  it('leaves the row to its page slot where it has one', () => {
+    render(
+      <TooltipProvider>
+        <ProviderCard
+          provider={provider(false)}
+          onConfigure={vi.fn()}
+          onLaunch={vi.fn()}
+          isOnboarding={false}
+          pageSlot={<span>Checking…</span>}
+        />
+      </TooltipProvider>
+    );
+    expect(screen.queryByTestId('provider-set-up-versa_azure')).toBeNull();
+    expect(screen.getByTestId('provider-actions-versa_azure')).toContainElement(
+      screen.getByRole('button', { name: catalogCopy.configureRow('Versa API Azure') })
+    );
   });
 
   /**
-   * jsdom lays nothing out, so every width reads 0 and nothing is ever "truncated". These cases
-   * stand the description in for a cut-off one: wider text than box.
+   * jsdom lays nothing out, so every size reads 0 and nothing is ever "truncated". These cases
+   * stand the description in for a cut-off one: three lines of text in the two its box shows.
    */
   const truncateDescriptions = () => {
     const isDescription = (el: HTMLElement) =>
-      (el.dataset?.testid ?? '').startsWith('provider-description-');
+      el.parentElement?.dataset.testid?.startsWith('provider-description-') ?? false;
     const scroll = vi
-      .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+      .spyOn(HTMLElement.prototype, 'scrollHeight', 'get')
       .mockImplementation(function (this: HTMLElement) {
-        return isDescription(this) ? 400 : 0;
+        return isDescription(this) ? 48 : 0;
       });
     const client = vi
-      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
       .mockImplementation(function (this: HTMLElement) {
-        return isDescription(this) ? 200 : 0;
+        return isDescription(this) ? 32 : 0;
       });
     return () => {
       scroll.mockRestore();
@@ -356,7 +418,7 @@ describe('ProviderCard keyboard access', () => {
         />
       </TooltipProvider>
     );
-    const action = screen.getByRole('button', { name: /^Configure / });
+    const action = screen.getByRole('button', { name: /^Set up / });
     expect(action).toHaveAccessibleDescription(
       'A description long enough that the row truncates it in a narrow window'
     );

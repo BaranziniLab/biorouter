@@ -172,6 +172,21 @@ describe('coalesced session-local artifact refresh', () => {
     advance();
     expect(result.current).toBe(1);
   });
+  it('leaves a file to the watcher where there is one', () => {
+    const original = window.electron;
+    window.electron = { ...original, panelFiles: {} } as unknown as typeof window.electron;
+    try {
+      const { result, rerender } = renderHook(
+        ({ messages }) => useArtifactLiveRefresh('a', messages, file, '/tmp', true),
+        { initialProps: { messages: [] as Message[] } }
+      );
+      rerender({ messages: exchange('one') });
+      advance();
+      expect(result.current).toBe(0);
+    } finally {
+      window.electron = original;
+    }
+  });
   it('cancels pending work on session or active file switches', () => {
     const { result, rerender } = renderHook(
       ({ id, messages, artifact }) => useArtifactLiveRefresh(id, messages, artifact, '/tmp', true),

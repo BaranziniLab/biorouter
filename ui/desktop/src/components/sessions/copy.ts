@@ -18,7 +18,7 @@ export const HISTORY_INFO =
 /** The band filter's placeholder carries the shortcut, so the title needs no sentence for it. */
 export const historySearchPlaceholder = (shortcut: string) => `Search history… ${shortcut}`;
 
-export const SHOW_MORE_ACP_CHATS = 'Show more ACP chats';
+export const SHOW_MORE_ACP_CHATS = 'Show more from other apps';
 export const SHOW_SUBAGENT_RUNS = 'Show subagent runs';
 export const IMPORT_CHAT = 'Import chat';
 

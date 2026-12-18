@@ -45,6 +45,11 @@ pub struct InstalledPackage {
     /// The catalog generation after the refresh, so a caller can tell whether
     /// it is looking at an inventory that already includes this.
     pub catalog_generation: u64,
+    /// One fixed sentence when an item this install added shows the plain
+    /// mark ([`ImportPlan::icon_note`]), absent when every icon is fine. The
+    /// install toast shows it, and nothing else repeats it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_note: Option<String>,
 }
 
 /// The record written at a package's root, and read back by
@@ -226,6 +231,14 @@ pub enum InstallRefusal {
     TurnRunning(String),
 }
 
+/// A removal refused before anything was touched, because the folder is not
+/// Biorouter's to delete ([`removal_refusal`]). Raised as an `anyhow` error a
+/// door can downcast: the HTTP route answers it with 409, never as "not
+/// found", and its text is the sentence a person reads.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct RemovalRefusal(pub String);
+
 /// [`install`] against an explicit seeded root, with its options stated.
 ///
 /// The one function that takes the per-install-id lease for a write
@@ -316,6 +329,7 @@ pub(crate) fn install_in(
                 directory: destination,
                 replaced: false,
                 catalog_generation: catalog.generation,
+                icon_note: None,
             })
         }
     }
@@ -407,6 +421,7 @@ fn install_plan(
         directory: destination,
         replaced,
         catalog_generation: catalog.generation,
+        icon_note: plan.icon_note().map(str::to_owned),
     })
 }
 
@@ -502,6 +517,7 @@ fn restore_backup(
         directory: destination,
         replaced,
         catalog_generation: catalog.generation,
+        icon_note: None,
     })
 }
 
@@ -1096,6 +1112,10 @@ pub async fn remove_keeping_choices(
 ) -> Result<(PackageSummary, crate::agents::skill_redirects::KeptChoices)> {
     let sanitized = super::sanitize_package_id(id)
         .ok_or_else(|| anyhow::anyhow!("`{id}` is not a valid package name"))?;
+    // Before the pins below: a refused removal writes nothing.
+    if let Some(refusal) = removal_refusal(root, &sanitized) {
+        bail!(RemovalRefusal(refusal));
+    }
     let directory = root.join(&sanitized);
     let mut catalog = before.clone();
     let mut attempt = 0;
@@ -1164,6 +1184,12 @@ pub(super) fn remove_in(
     if let Some(refusal) = refuse_shipped(seeded_root, root, &sanitized) {
         bail!(refusal);
     }
+    // Asked again at the one function that deletes, so no door reaches a
+    // plugin checkout by skipping its own check. Before the lease and its
+    // repair of leftovers for this id, so a refusal changes nothing.
+    if let Some(refusal) = refuse_plugin_folder(seeded_root, root, &sanitized) {
+        bail!(RemovalRefusal(refusal));
+    }
     let directory = root.join(&sanitized);
     let _lease = if root.is_dir() {
         let lease = lease::acquire(root, &sanitized, Contention::PERSON)?;
@@ -1172,7 +1198,11 @@ pub(super) fn remove_in(
     } else {
         None
     };
-    if !directory.is_dir() {
+    // A link whose folder is gone is still removable: it is the link that
+    // goes, never what it pointed to (`remove_dir_all` does not follow it).
+    let dangling_link = !directory.is_dir()
+        && std::fs::symlink_metadata(&directory).is_ok_and(|meta| meta.file_type().is_symlink());
+    if !directory.is_dir() && !dangling_link {
         bail!("no package named `{sanitized}` is installed");
     }
     if let Some(seen) = expect {
@@ -1181,8 +1211,12 @@ pub(super) fn remove_in(
         }
     }
 
-    let summary = std::fs::read_to_string(directory.join(PACKAGE_RECORD_FILE))
-        .ok()
+    // A link's record is never read: what it points to is the person's.
+    let linked =
+        std::fs::symlink_metadata(&directory).is_ok_and(|meta| meta.file_type().is_symlink());
+    let summary = (!linked)
+        .then(|| std::fs::read_to_string(directory.join(PACKAGE_RECORD_FILE)).ok())
+        .flatten()
         .and_then(|raw| serde_json::from_str::<PackageSummary>(&raw).ok())
         .unwrap_or_else(|| PackageSummary {
             id: sanitized.clone(),
@@ -1359,6 +1393,88 @@ pub(super) fn refuse_shipped(seeded_root: &Path, root: &Path, sanitized: &str) -
          or `biorouter skill disable {sanitized}`; to install a package of your own, give it \
          another name."
     ))
+}
+
+/// Why removing the folder `sanitized` from `root` is refused because it is a
+/// plugin folder Biorouter did not install, or `None`.
+///
+/// The catalog shows such a folder with `removal: none`
+/// (`skill_catalog::is_plugin_folder`, outside Biorouter's own root), and
+/// this is the same rule where the deleting happens: a screen is not the only
+/// door, and the HTTP route takes any skills root by name. Biorouter's own
+/// root (`seeded_root`) is compared by real path, so a spelling of it that
+/// goes through a link is still Biorouter's.
+///
+/// Reads only metadata and the package record, never a file a removal would
+/// take, and writes nothing.
+pub(super) fn refuse_plugin_folder(
+    seeded_root: &Path,
+    root: &Path,
+    sanitized: &str,
+) -> Option<String> {
+    use crate::agents::skill_bundles::{real_path, same_path};
+    let own = same_path(&real_path(root), &real_path(seeded_root));
+    (!own && skill_catalog::is_plugin_folder(&root.join(sanitized)))
+        .then(|| skill_catalog::plugin_folder_refusal(sanitized))
+}
+
+/// Why removing the folder `sanitized` from `root` is refused because it came
+/// with an installed extension, or `None`.
+///
+/// The catalog shows every skill and bundle under an extension's skills root
+/// with `removal: none`, and this asks the catalog's own record of that root
+/// (`SkillCatalog::extension_holding`), so the screen and the door cannot
+/// disagree. Biorouter's own root (`seeded_root`) is never an extension's,
+/// compared by real path as [`refuse_plugin_folder`] does. A name with nothing
+/// there is left for the removal, which says it is not installed.
+pub(super) fn refuse_extension_folder(
+    catalog: &skill_catalog::SkillCatalog,
+    seeded_root: &Path,
+    root: &Path,
+    sanitized: &str,
+) -> Option<String> {
+    use crate::agents::skill_bundles::{real_path, same_path};
+    if same_path(&real_path(root), &real_path(seeded_root))
+        || std::fs::symlink_metadata(root.join(sanitized)).is_err()
+    {
+        return None;
+    }
+    let extension = catalog.extension_holding(root)?;
+    Some(skill_catalog::extension_skill_refusal(
+        sanitized, &extension,
+    ))
+}
+
+/// Why removing `id` from the skills root `root` is refused, in the words
+/// every door answers with, or `None` when Remove may go ahead: the catalog's
+/// `removal: none` for a folder Biorouter does not delete, enforced.
+///
+/// - a skill or bundle that came with an installed extension
+///   ([`refuse_extension_folder`]): it is part of the extension's own
+///   install folder;
+/// - one link of a links bundle: removing it would look like removing the
+///   bundle and leave the rest;
+/// - a plugin folder outside Biorouter's own root ([`refuse_plugin_folder`]).
+///
+/// `id` is read the way the removal reads it ([`super::sanitize_package_id`]),
+/// so `Plug` or `plug/` names the same folder as `plug`. Shipped names are
+/// [`refuse_shipped`]'s, and an id that is no package name is left for the
+/// removal to refuse.
+///
+/// [`remove_keeping_choices`] asks this before anything else, so every door
+/// that removes is held to it; a door asks it first too when it has more to
+/// do before removing (the agent's approval card).
+pub fn removal_refusal(root: &Path, id: &str) -> Option<String> {
+    let sanitized = super::sanitize_package_id(id)?;
+    let seeded_root = install_root();
+    let catalog = skill_catalog::current();
+    if let Some(refusal) = refuse_extension_folder(&catalog, &seeded_root, root, &sanitized) {
+        return Some(refusal);
+    }
+    if let Some(bundle) = catalog.links_bundle_holding(root, &sanitized) {
+        return Some(skill_catalog::links_member_refusal(&sanitized, &bundle));
+    }
+    refuse_plugin_folder(&seeded_root, root, &sanitized)
 }
 
 pub(super) fn nonce() -> String {

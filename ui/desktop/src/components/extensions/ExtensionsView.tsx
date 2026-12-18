@@ -20,6 +20,7 @@ import { BrxtInstallModal } from '../BrxtInstallModal';
 import type { RegistryExtension } from '../baam/registry';
 import { useMarketplaceInstaller } from '../baam/BrowseExtensionsModal';
 import { LibraryPage, useLibraryRegistry } from '../library';
+import { Skeleton } from '../ui/skeleton';
 import { CapabilityDefault } from '../settings/capabilities/CapabilitiesSection';
 import { extensionLibrary, extensionItemId, matchingExtensions } from './extensionLibrary';
 import { useExtensionUpdates } from './useExtensionUpdates';
@@ -39,6 +40,9 @@ export type ExtensionsViewOptions = {
   showEnvVars?: boolean;
   brxtFilePath?: string;
 };
+
+/** The longest the list waits for that read: an update installing in the background holds it. */
+const INVENTORY_WAIT_MS = 500;
 
 export function getExtensionScrollBehavior(): 'auto' | 'smooth' {
   return prefersReducedMotion() ? 'auto' : 'smooth';
@@ -62,12 +66,20 @@ export default function ExtensionsView({
   const { addExtension, getExtensions } = useConfig();
   const { load, loading, refresh } = useLibraryRegistry();
   const updates = useExtensionUpdates();
+  // Which rows are installed bundles is known once the configuration and the first read land;
+  // drawing before them would move every bundle from Personal to Local.
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), INVENTORY_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, []);
   const management = useManagedExtensions({
     deepLinkConfig: viewOptions.deepLinkConfig,
     showEnvVars: viewOptions.showEnvVars,
     onModalClose: setRevealName,
     catalog: load,
   });
+  const reading = !waited && !(updates.ready && management.extensions.length);
   const registry = load?.registry ?? null;
   const [installed, setInstalled] = useState<ReadonlyMap<string, string>>(new Map());
   const [justInstalled, setJustInstalled] = useState<RegistryExtension>();
@@ -196,17 +208,33 @@ export default function ExtensionsView({
         filterLabel={EXTENSIONS_COPY.filterLabel}
         registry={load}
         marketLoading={loading}
+        loading={reading}
+        loadingContent={
+          <div className="flex flex-col gap-2" role="status" aria-label="Loading extensions">
+            <Skeleton className="h-[60px] w-full" />
+            <Skeleton className="h-[60px] w-full" />
+          </div>
+        }
         headerActions={<CapabilityDefault capability="extensionmanager" />}
         onCreate={() => setIsAddModalOpen(true)}
         addActions={[
-          { label: EXTENSIONS_COPY.fromFile, onSelect: () => setIsBrxtModalOpen(true) },
-          { label: EXTENSIONS_COPY.custom, onSelect: () => setIsAddModalOpen(true) },
+          {
+            label: EXTENSIONS_COPY.fromFile,
+            action: 'install-source',
+            onSelect: () => setIsBrxtModalOpen(true),
+          },
+          {
+            label: EXTENSIONS_COPY.custom,
+            action: 'new',
+            onSelect: () => setIsAddModalOpen(true),
+          },
         ]}
         pageActions={
           window.electron?.checkExtensionUpdates
             ? [
                 {
                   label: 'Check for updates',
+                  action: 'check-updates',
                   disabled: updates.busy,
                   onSelect: () => void updates.run(),
                 },
@@ -217,6 +245,7 @@ export default function ExtensionsView({
           updateKeys.length
             ? {
                 label: updateKeys.length === 1 ? 'Update 1' : 'Update all ' + updateKeys.length,
+                action: null,
                 disabled: updates.busy,
                 onSelect: () => updates.run(updateKeys),
               }

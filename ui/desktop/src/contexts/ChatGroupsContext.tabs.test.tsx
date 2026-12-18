@@ -1,8 +1,11 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { afterAll, beforeAll, describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, act, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { ChatGroupsProvider, resetLiveChatTabsForTests, useChatGroups } from './ChatGroupsContext';
+import { usePanelShortcuts } from '../components/artifacts/panel/panelShortcuts';
 import { requestNewTab, resetNewTabRegistry } from '../components/chatGroups/newTabRegistry';
+import { AppKeys } from '../test/AppKeys';
 import { ARTIFACT_PANEL_ATTR } from '../utils/tabCycle';
 
 // The provider reads BOTH the hook and the registry: closing a tab detaches
@@ -14,6 +17,18 @@ vi.mock('../hooks/chatStreamStore', () => ({
   defaultChatStreamRegistry: { peekController: () => undefined },
 }));
 vi.mock('../utils/sessionNameSync', () => ({ subscribeSessionNameChanges: () => () => undefined }));
+
+const electron = Object.getOwnPropertyDescriptor(window, 'electron');
+beforeAll(() => {
+  Object.defineProperty(window, 'electron', {
+    configurable: true,
+    value: { platform: 'darwin', on: () => () => {} },
+  });
+});
+afterAll(() => {
+  if (electron) Object.defineProperty(window, 'electron', electron);
+  else Reflect.deleteProperty(window, 'electron');
+});
 
 /** Renders the strip's identity so a keystroke's effect is observable. */
 function Probe() {
@@ -27,9 +42,28 @@ function Probe() {
   );
 }
 
-function mount() {
+/** An open side panel with no tabs. */
+function Panel() {
+  usePanelShortcuts({
+    panelKey: 'chat:one',
+    isOpen: true,
+    editLocation: () => true,
+    back: () => {},
+    forward: () => {},
+    foldTree: () => false,
+  });
+  return (
+    <aside {...{ [ARTIFACT_PANEL_ATTR]: 'chat:one' }}>
+      <button>In the panel</button>
+    </aside>
+  );
+}
+
+function mount(beside: ReactNode = null) {
   return render(
     <MemoryRouter initialEntries={['/pair']}>
+      <AppKeys />
+      {beside}
       <ChatGroupsProvider>
         <Probe />
       </ChatGroupsProvider>
@@ -40,6 +74,7 @@ function mount() {
 const ctrlTab = (target: EventTarget, shiftKey = false) => {
   const event = new KeyboardEvent('keydown', {
     key: 'Tab',
+    code: 'Tab',
     ctrlKey: true,
     shiftKey,
     bubbles: true,
@@ -120,27 +155,13 @@ describe('ChatGroupsProvider — the browser tab keyboard', () => {
     textarea.remove();
   });
 
-  it('does NOT answer Ctrl+Tab aimed at the preview panel — that strip owns it', async () => {
-    // The arbitration, from the chat side. Both listeners are on window in the
-    // capture phase, so without the focus check BOTH would answer one key: the
-    // chat would jump a tab behind the user's back while they cycled previews.
-    mount();
+  it('does not move while the focus is in the side panel, whose tabs the key is for', async () => {
+    mount(<Panel />);
     const tabs = await openTabs(3);
-    const activeBefore = screen.getByTestId('active').textContent;
-
-    const panel = document.createElement('aside');
-    panel.setAttribute(ARTIFACT_PANEL_ATTR, '');
-    const insidePanel = document.createElement('button');
-    panel.appendChild(insidePanel);
-    document.body.appendChild(panel);
-
-    const event = ctrlTab(insidePanel);
-
-    expect(screen.getByTestId('active')).toHaveTextContent(activeBefore!);
-    // And it must not be swallowed — the preview's own listener still needs it.
+    const event = ctrlTab(screen.getByRole('button', { name: 'In the panel' }));
+    // Not the chat's, even with no tab in the panel to go to.
+    expect(screen.getByTestId('active')).toHaveTextContent(tabs[2]);
     expect(event.defaultPrevented).toBe(false);
-    expect(tabs).toHaveLength(3);
-    panel.remove();
   });
 
   it('plain Tab is left alone, so focus still moves normally', async () => {

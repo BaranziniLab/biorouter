@@ -13,7 +13,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
 import type { UserAttachment } from '../types/message';
 import { ResourceRefText } from './ResourceRefChip';
 import { joinComposerText, splitComposerText } from '../utils/composerRefs';
-import { getSteerAriaKeyShortcuts, getSteerShortcutText } from '../utils/keyboardShortcuts';
+import { shortcutAria, shortcutText } from '../shortcuts/format';
+import { shortcutSurface, shortcutSystem } from '../shortcuts/platform';
+import { shortcut } from '../shortcuts/registry';
 import { SteerUnavailableNote } from './privacy/SteerUnavailableNote';
 import { steerUnavailableReason } from './privacy/steerUnavailableCopy';
 import { COMPOSER_COPY } from './composer/copy';
@@ -32,8 +34,12 @@ const COPY = COMPOSER_COPY.queue;
  * in `aria-keyshortcuts`). Naming it on every row would name a key that does
  * something else (it would take message one) for every row but the first.
  */
-const steerTooltip = (isNext: boolean) =>
-  isNext ? `${COPY.addNowTooltip} (${getSteerShortcutText()})` : COPY.addNowTooltip;
+const steerTooltip = (isNext: boolean) => {
+  const key = shortcutText(shortcut('turn.steer'), shortcutSystem(), shortcutSurface());
+  return isNext && key ? `${COPY.addNowTooltip} (${key})` : COPY.addNowTooltip;
+};
+
+const steerAria = () => shortcutAria(shortcut('turn.steer'), shortcutSystem(), shortcutSurface());
 
 interface QueuedMessage {
   id: string;
@@ -273,7 +279,7 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
           <QueueAction
             label={COPY.addNowLabel}
             tooltip={editing ? COPY.cannotSendWhileEditing : steerTooltip(isNext)}
-            keyShortcuts={isNext ? getSteerAriaKeyShortcuts() : undefined}
+            keyShortcuts={isNext ? steerAria() : undefined}
             disabled={editing}
             onClick={(e) => {
               e.stopPropagation();
@@ -390,7 +396,8 @@ export const MessageQueue: React.FC<MessageQueueProps> = ({
             </span>
 
             {editingMessage === message.id ? (
-              <div className="flex min-w-0 flex-1 flex-col gap-1.5 py-1">
+              // Escape in here never stops the running answer (`useStopKey`).
+              <div className="flex min-w-0 flex-1 flex-col gap-1.5 py-1" data-message-editor="">
                 {/* The shared field (spec 2.6): the control edge, the app's
                     focus, three rows at least. */}
                 <Textarea

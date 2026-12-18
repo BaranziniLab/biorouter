@@ -26,15 +26,17 @@
   --shell-card-ring: inset 0 0 0 1px var(--border-subtle);
 }
 
-/* Toastify renders beside the router, outside the panel's clipping boundary. */
+/* Toastify renders beside the router, outside the panel's clipping boundary. A website in the side
+   panel is painted above everything in the window, so while one is shown `artifacts/web/pageCover.ts`
+   sets `--toast-page-inset` and toasts stand left of it, over the chat. */
 body:has(.biorouter-shell) {
   --toast-inset-top: 66px;
-  --toastify-toast-right: max(26px, env(safe-area-inset-right));
+  --toastify-toast-right: max(26px, env(safe-area-inset-right), var(--toast-page-inset, 0px));
 }
 
 body:has(.biorouter-shell[data-rail='hidden']) {
   --toast-inset-top: 56px;
-  --toastify-toast-right: max(16px, env(safe-area-inset-right));
+  --toastify-toast-right: max(16px, env(safe-area-inset-right), var(--toast-page-inset, 0px));
 }
 
 .biorouter-shell {
@@ -68,6 +70,7 @@ body:has(.biorouter-shell[data-rail='hidden']) {
   margin-block: var(--shell-inset);
   border-radius: var(--shell-corner);
   background: var(--shell-card);
+  position: relative;
   overflow: clip;
   isolation: isolate;
 }
@@ -227,6 +230,7 @@ body.biorouter-sidebar-compact #conversations-column,
   margin-block-start: 6px;
   padding: 0 var(--shell-column-end) 0 0;
   max-height: 58%;
+  position: relative;
   overflow-y: auto;
 }
 

@@ -1,0 +1,694 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Custom view</title>
+    {{ASSETS}}
+    <script>{{FIGURE}}</script>
+</head>
+<body>
+    <main class="fig"></main>
+    <!-- The frame is the page's: after every style of the view's own, before any script of it (`CUSTOM_FRAME`). -->
+    <style>{{CUSTOM_FRAME}}</style>
+    <script>
+        BioRouterViz.guard(() => {
+            const parts = {{CUSTOM_DATA}};
+            if ('input' in parts) window.INPUT = parts.input;
+            const V = BioRouterViz, { text, style } = V;
+            const main = document.querySelector('main'), root = document.documentElement.style;
+            // The page's own part of a look, in force whatever the script does: the title and caption, the text size, the
+            // width, the font and the series colors. `figure()` and the other helpers follow the rest by themselves.
+            const look = V.useLook('custom'), by = (part, base = {}) => look.style(part, null, base);
+            if (look.on) {
+                style.series = look.colors(style.series.map((_, i) => `Part ${i + 1}`));
+                style.series.forEach((color, i) => root.setProperty('--fig-series-' + (i + 1), color));
+                if (look.font) style.font = getComputedStyle(document.documentElement).getPropertyValue('--fig-font').trim();
+            }
+            const add = (parent, name, words) => {
+                const node = document.createElement(name);
+                if (words) node.textContent = words;
+                parent.append(node);
+                return node;
+            };
+
+            // The words first, then gone from `text`: a `figure()` the script calls must not print them again.
+            const head = by('title', { color: style.ink }), titled = !head.hidden && text.title;
+            if (text.title) document.title = text.title;
+            if (text.title && !head.hidden) add(main, 'h1', typeof head.label === 'string' ? head.label : text.title).style.color = head.color === style.ink ? '' : head.color;
+            const view = add(main, 'div');
+            view.id = 'figure';
+            if (text.caption && !by('caption').hidden) add(main, 'p', text.caption);
+            delete text.title;
+            delete text.caption;
+
+            const core = figureCore(__BR_VIZ_STYLE__, V.measure), helped = /\bfigure\s*\(/.test(parts.html + parts.script);
+            let size, least = 12;
+            const fit = () => {
+                // `figure()` narrows itself; a drawing of the script's own takes the width from the page.
+                if (look.look?.width && !helped) {
+                    const room = getComputedStyle(document.body);
+                    main.style.maxWidth = Math.floor(look.width(document.body.clientWidth - parseFloat(room.paddingLeft) - parseFloat(room.paddingRight))) + 'px';
+                }
+                const width = main.clientWidth, plain = core.textSize(width) * style.scale;
+                size = look.text(plain);
+                // The smallest text the page lets stand: 12 px, lower only where the person's look asks for smaller text.
+                least = Math.max(10, Math.min(12, (12 * size) / plain));
+                const part = (name, px) => root.setProperty('--fig-' + name, by(name, { size: (px * style.scale * size) / plain }).size + 'px');
+                root.setProperty('--fig-scale', style.scale);
+                root.setProperty('--fig-text', size + 'px');
+                part('title', core.titleSize(width));
+                part('caption', __BR_VIZ_STYLE__.type.caption);
+            };
+            view.style.fontSize = 'var(--fig-text)';
+            fit();
+            addEventListener('resize', fit);
+
+            if (window.Chart) {
+                Object.assign(Chart.defaults.font, { family: style.font, size });
+                Object.assign(Chart.defaults, { color: style.ink, borderColor: style.hairline, animation: false });
+            }
+            if (window.mermaid) mermaid.initialize({ startOnLoad: true, theme: style.mode === 'dark' ? 'dark' : 'neutral', fontFamily: style.font, ...(look.look?.text && { themeVariables: { fontSize: size + 'px' } }) });
+
+            // The house style, inherited. What the view wrote is read from the page as drawn, and only what is not the
+            // house's changes: its colors, grays, ground, font and smallest text. Never a mark, a place or a handler. A look
+            // the person chose wins: its colors are the house's, and a smaller text size it asks for lowers the floor.
+            const pen = document.createElement('canvas').getContext('2d');
+            const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
+            const toHex = (rgb) => '#' + rgb.map((v) => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join('').toUpperCase();
+            // A computed color (`rgb(…)`, `rgba(…)`) as #RRGGBB and its alpha; null for none, a pattern or a clear one.
+            const read = (value) => {
+                const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/.exec(value ?? '');
+                const a = !m ? 0 : m[4] == null ? 1 : m[5] ? m[4] / 100 : +m[4];
+                return a > 0 ? { hex: toHex([+m[1], +m[2], +m[3]]), a } : null;
+            };
+            // Any color a script writes, as the canvas reads it; null for what is not one (`var(…)`, an object).
+            const parse = (c) => {
+                if (typeof c !== 'string' || /var\(|url\(|^\s*(none|transparent|currentcolor|inherit)?\s*$/i.test(c)) return null;
+                const none = 'rgba(1, 2, 3, 0.5)';
+                pen.fillStyle = none;
+                pen.fillStyle = c;
+                const out = String(pen.fillStyle);
+                if (out === none && c.replace(/\s/g, '') !== none.replace(/\s/g, '')) return null;
+                return out.startsWith('#') ? { hex: out.toUpperCase(), a: 1 } : read(out);
+            };
+            const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+            const lab = (hex) => {
+                const [r, g, b] = [1, 3, 5].map((i) => linear(parseInt(hex.slice(i, i + 2), 16) / 255));
+                const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b), m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b), s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+                const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+                return { l: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, c: Math.hypot(A, B), h: Math.atan2(B, A) };
+            };
+            // A gray is a color with little hue; a slate as most views write it (chroma about 0.04) is one too.
+            const grayish = ({ l, c }) => c < 0.045 || (l < 0.3 && c < 0.06) || (l > 0.9 && c < 0.07);
+            // The ground the view drew for: white, unless its own ground or most of its words say dark.
+            const ground = { l: 1, dark: false };
+            const weight = (l) => clamp(ground.dark ? (l - ground.l) / (0.95 - ground.l) : (ground.l - l) / (ground.l - 0.27));
+            // A gray takes the house ink of its weight; light words on a mark of their own stay light.
+            const gray = (l, role) => {
+                const t = weight(l);
+                if (role === 'text') return t >= 0.8 ? style.ink : t >= 0.08 ? style.muted : null;
+                if (t >= 0.8) return style.ink;
+                if (t >= 0.35) return role === 'line' ? style.muted : style.other;
+                if (t >= 0.03) return role === 'line' ? style.hairline : style.fill;
+                return style.ground;
+            };
+            // A color takes a house series color in the order the view first used it. Shades of one hue take shades of one
+            // series color: the strongest of them the color itself, lighter ones toward the ground and darker ones toward the
+            // ink, as the house tints its own marks, so a tint and its line stay one family.
+            const groups = [], mapped = new Map(), scale = new Set(), counted = new Set();
+            let scaled = false;
+            const turn = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+            const readable = (hex) => { let c = hex; for (let t = 1; core.contrast(c, style.ground) < 4.5 && t <= 10; t++) c = core.mix(hex, style.ink, t / 10); return c; };
+            // One family is one hue and the chroma a tint or a shade of its strongest color would have: a muted slate beside a
+            // blue is a color of its own, a pale blue beside it is the blue's tint.
+            const kin = (a, b) => {
+                const [strong, weak] = a.c >= b.c ? [a, b] : [b, a];
+                const like = weak.l >= strong.l ? (strong.c * (1 - weak.l)) / Math.max(0.05, 1 - strong.l) : (strong.c * weak.l) / Math.max(0.05, strong.l);
+                return turn(a.h, b.h) < 0.32 && Math.abs(weak.c - like) <= Math.max(0.03, 0.35 * like);
+            };
+            const member = new Map();
+            const groupOf = (hex, k) => {
+                let g = member.get(hex) ?? groups.find((one) => kin(one, k));
+                if (!g) groups.push((g = { h: k.h, l: k.l, c: k.c, slot: groups.length, hexes: new Set() }));
+                member.set(hex, g);
+                return g;
+            };
+            // The strongest member of a group is its anchor; a stronger one seen later takes its place.
+            const anchor = (hex, k) => {
+                const g = groupOf(hex, k);
+                g.hexes.add(hex);
+                if (k.c <= g.c + 0.02) return;
+                Object.assign(g, { h: k.h, l: k.l, c: k.c });
+                for (const key of [...mapped.keys()]) if (g.hexes.has(key.slice(0, 7))) mapped.delete(key);
+            };
+            const hue = (hex, k, role) => {
+                const g = groupOf(hex, k);
+                const base = style.series[g.slot] ?? style.other, d = k.l - g.l;
+                const out = Math.abs(d) < 0.03 ? base : d > 0 ? core.mix(base, style.ground, clamp(d / Math.max(0.05, 1 - g.l), 0, 0.9)) : core.mix(base, style.ink, clamp(-d / Math.max(0.05, g.l - 0.2), 0, 0.8));
+                return role === 'text' ? readable(out) : out;
+            };
+            // What one color of the view's becomes as words ('text'), a line ('line') or a fill ('area'); null where it stays.
+            // Many colors are a scale, and a scale is kept as it is: its order is what it says.
+            const paint = (hex, role) => {
+                if (V.house(hex)) return null;
+                const k = lab(hex);
+                if (!grayish(k) && !scale.has(hex) && !counted.has(hex)) {
+                    counted.add(hex);
+                    anchor(hex, k);
+                    if (counted.size > 12 && !scaled) { scaled = true; for (const key of [...mapped.keys()]) if (!grayish(lab(key.slice(0, 7)))) mapped.delete(key); }
+                }
+                const key = hex + role;
+                if (!mapped.has(key)) mapped.set(key, scale.has(hex) ? null : grayish(k) ? gray(k.l, role) : scaled ? null : hue(hex, k, role));
+                return mapped.get(key);
+            };
+            const alpha = (hex, a) => (a < 1 ? `rgba(${[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(', ')}, ${a})` : hex);
+            // A color the script hands a helper (`V.bar(svg, …, color)`) is read the same way, on its way in.
+            V.adopt = (c, role) => { const k = parse(c); return (k && paint(k.hex, role)) || c; };
+            // A chart draws on a canvas, so its datasets' own colors are read as it updates.
+            if (window.Chart?.register) {
+                const adopt = (v, role) => (Array.isArray(v) ? v.map((c) => adopt(c, role)) : typeof v === 'string' ? V.adopt(v, role) : v);
+                Chart.register({ id: 'brHouse', beforeUpdate: (chart) => { for (const set of chart.data?.datasets ?? []) for (const key of Object.keys(set)) if (/colou?r$/i.test(key)) set[key] = adopt(set[key], /border/i.test(key) ? 'line' : 'area'); } });
+            }
+
+            // A name of the view's own design system (`var(--br-text)`) is undefined here and would paint black: each one
+            // takes the house token its name says. A view that defines it keeps its own, and that is read as any other color.
+            // So does any other name it reads and nothing defines; one of a ramp's steps (`--heat-3`) takes the house ramp.
+            const wordsIn = (name) => name.replace(/^--(?:br-|fig-)?/, '').toLowerCase().split(/[-_]+/);
+            const RAMP = /^(ramp|scale|seq|sequential|heat|heatmap|level|step|shade|tone|intensity|density|grad|quantile|bin|bucket)$/;
+            const rampAt = (name, all) => {
+                const words = wordsIn(name), at = words.findIndex((w) => RAMP.test(w)), last = words.at(-1);
+                if (at < 0 || at === words.length - 1) return null;
+                if (/^(low|lo|min|start|first|light)$/.test(last)) return 0;
+                if (/^(mid|middle|center|centre|med|median)$/.test(last)) return 0.5;
+                if (/^(high|hi|max|end|last|dark|strong)$/.test(last)) return 1;
+                if (!/^\d+$/.test(last)) return null;
+                const stem = words.slice(0, at + 1).join('-'), steps = all.map(wordsIn).filter((w) => w.slice(0, at + 1).join('-') === stem && /^\d+$/.test(w.at(-1))).map((w) => +w.at(-1));
+                const lo = Math.min(...steps), hi = Math.max(...steps);
+                return hi > lo ? (+last - lo) / (hi - lo) : 0.5;
+            };
+            const tokenOf = (name, all) => {
+                const step = rampAt(name, all);
+                if (step != null) return V.ramp(step);
+                const words = wordsIn(name), n = words.join('-');
+                const said = (re) => words.some((w) => re.test(w)), number = /^(?:series|cat|color|c)?(\d+)$/.exec(words.at(-1));
+                if (number && words.length <= 2 && +number[1] >= 1 && +number[1] <= 10 && (words.length === 1 ? number[0] !== number[1] : /^(series|cat|category|color|colour|c|palette|chart|accent)$/.test(words[0]))) return `var(--fig-series-${+number[1]})`;
+                if (said(/^(bg|background|surface|panel|card|paper|ground|canvas|page|base|elevated|window|well|track|layer|sheet)$/)) return said(/^(hover|alt|subtle|muted|inset|sunken|raised|secondary|soft|fill|track|well|2|3)$/) ? 'var(--fig-fill)' : 'var(--fig-ground)';
+                if (said(/^axis$/)) return 'var(--fig-muted)';
+                if (said(/^(border|line|lines|grid|gridline|rule|divider|stroke|hairline|outline|edge|separator|tick)$/) && !said(/^(text|fg|label)$/)) return 'var(--fig-hairline)';
+                if (said(/^(muted|secondary|subtle|soft|dim|faint|quiet|caption|meta|weak|tertiary|light|hint|placeholder)$/)) return 'var(--fig-muted)';
+                if (said(/^(text|fg|foreground|ink|font|label|title|heading|body|strong|color)$/)) return 'var(--fig-ink)';
+                if (said(/^(focus|ring)$/)) return 'var(--fig-focus)';
+                if (said(/^(danger|error|negative|bad|red|warn|warning|alert|down|loss|decrease|orange|terracotta)$/)) return 'var(--fig-series-2)';
+                if (said(/^(success|positive|good|green|ok|gain|increase)$/)) return 'var(--fig-series-3)';
+                if (said(/^(accent|primary|brand|highlight|blue|info|link|main|series|selected|active|up)$/) || n === '') return 'var(--fig-series-1)';
+                return 'var(--fig-muted)';
+            };
+            const source = `${parts.html}\n${parts.css ?? ''}\n${parts.script ?? ''}`, defined = getComputedStyle(document.documentElement);
+            // A name read with no fallback, that neither the page nor the view sets (`--x:`, `setProperty('--x', …)`).
+            const bare = new Set([...source.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)].map((m) => m[1]).filter((name) => !name.startsWith('--br-') && !defined.getPropertyValue(name).trim() && !new RegExp(`${name}\\s*['"]?\\s*[:,]`).test(source)));
+            const designNames = [...new Set([...(source.match(/--br-[\w-]+/g) ?? []), ...bare])];
+            if (designNames.length) add(document.head, 'style', `:root { ${designNames.map((name) => `${name}: ${tokenOf(name, designNames)};`).join(' ')} }`);
+
+            // A script of the view's own runs in a function of its own, so a name it declares at the top (`top`, `name`,
+            // `parent`, `status`) is its own and never the window's. The names Rust found at its top level
+            // (`/*br-names:a,b*/`) that the window has no property of are lent to it, so a handler in the markup and a
+            // later script still find them.
+            const owned = [window, Window.prototype, EventTarget.prototype, Object.prototype];
+            const lent = new Set();
+            const classic = (node) => { const type = (node.getAttribute('type') ?? '').trim().toLowerCase(); return !type || /^(?:text|application)\/(?:x-)?(?:java|ecma)script(?:1\.[0-5])?$/.test(type) || type === 'text/jscript' || type === 'text/livescript'; };
+            const scoped = (code) => {
+                const names = (/^\s*\/\*br-names:([\w$,]*)\*\//.exec(code)?.[1] ?? '').split(',')
+                    .filter((n) => /^[A-Za-z_$][\w$]*$/.test(n) && n !== 'arguments' && n !== 'eval' && (lent.has(n) || !owned.some((o) => Object.prototype.hasOwnProperty.call(o, n))));
+                names.forEach((n) => lent.add(n));
+                const strict = /^\s*(?:(?:\/\*[\s\S]*?\*\/|\/\/[^\n]*)\s*)*(['"])use strict\1/.test(code) ? '"use strict";' : '';
+                const lend = names.map((n) => `Object.defineProperty(window,"${n}",{configurable:true,enumerable:true,get:()=>${n},set:(v)=>{${n}=v}});`).join('');
+                // On the script's own first line, so an error names the line the model wrote.
+                return `(function(){${strict}${lend}${code}\n}).call(window);`;
+            };
+
+            // Parsed apart from the page, so nothing in it loads before it is sorted out. Scripts that arrive as markup never run: make each one anew, in order.
+            const markup = document.createElement('template');
+            markup.innerHTML = parts.html;
+            for (const node of markup.content.querySelectorAll('script[src], link, iframe, object, embed, base, meta, title')) node.remove();
+            for (const old of markup.content.querySelectorAll('script')) {
+                const fresh = document.createElement('script');
+                for (const { name, value } of old.attributes) fresh.setAttribute(name, value);
+                fresh.textContent = classic(old) ? scoped(old.textContent) : old.textContent;
+                old.replaceWith(fresh);
+            }
+            if (parts.css) add(document.head, 'style', parts.css);
+            view.append(markup.content);
+            if (parts.script) add(document.body, 'script', scoped(parts.script));
+
+            // The frame's style (`CUSTOM_FRAME`, after `main`) holds for the one element that wraps the whole view.
+            const FILLER = new Set('a an and at by for from in of on or the to versus vs with'.split(' '));
+            const wordsOf = (words) => (words.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((word) => !FILLER.has(word)).join(' ');
+            const titleWords = titled && wordsOf(titled);
+            // The words that carry a line's meaning: two letters or more, and not a number.
+            const mainOf = (words) => new Set(wordsOf(words).split(' ').filter((word) => word.length > 1 && !/^\p{N}+$/u.test(word)));
+            const titleMain = titled ? mainOf(titled) : new Set();
+            // A line says the title again in other words when it has two of the title's main words and one more at most:
+            // "Clustered expression heatmap" for "Clustered heatmap of 15 genes". A second new word says something new.
+            const restates = (words) => { const own = [...mainOf(words)], shared = own.filter((word) => titleMain.has(word)).length; return shared >= 2 && own.length - shared <= 1; };
+            let repeat = null, lifted = null;
+            const holdFrame = () => {
+                const kids = [...view.children].filter((node) => !/^(style|script|template|noscript)$/.test(node.localName));
+                for (const node of view.querySelectorAll(':scope > [data-fig-frame]')) node.removeAttribute('data-fig-frame');
+                if (kids.length === 1 && /^(div|section)$/.test(kids[0].localName)) kids[0].setAttribute('data-fig-frame', '');
+                // The page prints the title, so a heading of the view's own that says it again is hidden: one at most.
+                if (!titleWords || repeat?.isConnected) return;
+                // A drawing drawn again brings its own heading back, and with it the line under it.
+                if (lifted) { lifted.remove(); lifted = null; }
+                // The top band of the drawing, in its own units: a drawing shrunk to a narrow window keeps its title there.
+                const atTop = (node) => {
+                    let svg = node.closest('svg');
+                    while (svg?.parentElement?.closest('svg')) svg = svg.parentElement.closest('svg');
+                    const box = node.getBoundingClientRect(), m = svg.getScreenCTM(), frame = svg.viewBox?.baseVal;
+                    if (!box.height || !m?.d) return false;
+                    const top = (box.top - m.f) / m.d - (frame?.height ? frame.y : 0);
+                    return top <= Math.max(48, (frame?.height || svg.getBoundingClientRect().height / m.d) * 0.2);
+                };
+                const says = (node) => ` ${wordsOf(node.textContent)} `.includes(` ${titleWords} `);
+                // A heading, or any short line of words above the drawing, as a script prints one (`div.chart-title`).
+                const short = (node) => node.textContent.trim().length <= titled.length * 1.5 + 20 && !node.querySelector('svg, canvas, img, table');
+                const drawing = view.querySelector('svg, canvas, img, table');
+                const above = (node) => !drawing || node.compareDocumentPosition(drawing) & Node.DOCUMENT_POSITION_FOLLOWING;
+                // The first large or bold line above the drawing, as a view opens with its own title. Never one of a row of
+                // lines alike, as panels are titled.
+                const opening = () => {
+                    const base = parseFloat(getComputedStyle(view).fontSize), lines = [], blocks = new Set();
+                    for (const node of view.querySelectorAll('*')) {
+                        const svg = node instanceof SVGElement;
+                        if (svg ? node.localName !== 'text' : /^(script|style|template|noscript)$/.test(node.localName) || ![...node.childNodes].some((c) => c.nodeType === 3 && c.data.trim())) continue;
+                        // A control's words and a turned axis name are never a heading.
+                        if (node.closest('label, button, select, option, legend, th, td, li, a, summary, [role="button"]') || (svg && Math.abs(node.getCTM()?.b ?? 0) > 1e-3)) continue;
+                        // Words inside a line (`<b>` in a `<div>`) are read with their line.
+                        let block = node;
+                        if (!svg) while (block.parentElement && block.parentElement !== view && getComputedStyle(block).display.startsWith('inline')) block = block.parentElement;
+                        if (blocks.has(block) || !block.getClientRects().length) continue;
+                        blocks.add(block);
+                        const cs = getComputedStyle(node);
+                        lines.push({ node: block, svg, size: parseFloat(cs.fontSize), weight: parseFloat(cs.fontWeight) || 400, group: svg ? node.ownerSVGElement : block.parentElement });
+                    }
+                    const median = (group) => { const sizes = lines.filter((l) => l.group === group).map((l) => l.size).sort((a, b) => a - b); return sizes[sizes.length >> 1]; };
+                    const head = lines.find((l) => (/^h[1-6]$/.test(l.node.localName) || l.weight >= 600 || l.size >= 1.15 * (l.svg ? median(l.group) : base)) && (l.svg ? atTop(l.node) : above(l.node) && short(l.node)));
+                    const alike = head && lines.filter((l) => l.group === head.group && Math.abs(l.size - head.size) < 0.5 && l.weight === head.weight).length;
+                    return head && alike < 3 ? head.node : null;
+                };
+                repeat = [...view.querySelectorAll('h1, h2, h3, h4, .title')].find(says)
+                    ?? [...view.querySelectorAll('svg text')].find((node) => says(node) && atTop(node))
+                    ?? [...view.querySelectorAll('div, p, span, strong, b, header, caption, figcaption')].filter((node) => says(node) && short(node) && above(node)).find((node, _, all) => !all.some((inner) => inner !== node && node.contains(inner)))
+                    ?? [opening()].find((node) => node && restates(node.textContent))
+                    ?? null;
+                repeat?.style.setProperty('display', 'none', 'important');
+                repeat?.setAttribute('data-fig-repeat', '');
+                // A drawing's own line under its heading is lifted into the frame, under the title: the band the title and that
+                // line take is the frame's, so nothing of the view is drawn over them.
+                let sub = repeat instanceof SVGElement ? repeat.nextElementSibling : null;
+                while (sub && /^(title|desc|style|defs|metadata)$/.test(sub.localName)) sub = sub.nextElementSibling;
+                if (sub?.localName === 'text' && sub.textContent.trim() && !says(sub) && !restates(sub.textContent) && atTop(sub)
+                    && parseFloat(getComputedStyle(sub).fontSize) < parseFloat(getComputedStyle(repeat).fontSize)) {
+                    lifted = document.createElement('p');
+                    lifted.className = 'fig-sub';
+                    lifted.textContent = sub.textContent.trim().replace(/\s+/g, ' ');
+                    view.before(lifted);
+                    sub.style.setProperty('display', 'none', 'important');
+                    sub.setAttribute('data-fig-lifted', '');
+                }
+            };
+            holdFrame();
+            addEventListener('resize', holdFrame);
+
+            // The pass over what the view drew. Each change is the page's own `!important` style on the element, kept with
+            // what it replaced; before every pass the page takes its own back, so what a script changes since (a hover, a
+            // redraw) is read again and the same color is mapped the same way.
+            const PAINTS = new Set(['text', 'tspan', 'textPath', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'path', 'use', 'stop']);
+            const LONE = /^(script|style|template|noscript|title|desc|metadata|defs)$/;
+            const foreign = (node) => node.closest('.fig-note, .leaflet-container, svg[aria-roledescription], .mermaid');
+            const mono = (family) => /mono|courier|consolas|menlo|monaco/i.test(family);
+            const ours = (book) => {
+                const kept = new Map();
+                return {
+                    put(node, name, value) {
+                        const prop = name.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+                        let own = kept.get(node);
+                        if (!own) kept.set(node, (own = new Map()));
+                        if (!own.has(prop)) own.set(prop, { was: node.style.getPropertyValue(prop), how: node.style.getPropertyPriority(prop) });
+                        node.style.setProperty(prop, value, 'important');
+                        own.get(prop).now = node.style.getPropertyValue(prop);
+                    },
+                    undo(only) {
+                        for (const [node, own] of kept) {
+                            if (only && node !== only) continue;
+                            for (const [prop, { was, how, now }] of own)
+                                if (node.style.getPropertyValue(prop) === now && node.style.getPropertyPriority(prop) === 'important') was ? node.style.setProperty(prop, was, how) : node.style.removeProperty(prop);
+                            kept.delete(node);
+                        }
+                    },
+                    has: (node) => kept.has(node),
+                };
+            };
+            const tinted = ours(), grown = ours();
+            const drawnBy = () => [...view.querySelectorAll('*')].filter((node) => !LONE.test(node.localName) && !V.made(node) && !foreign(node));
+            // The one element that wraps the view, down to its drawing: its ground, edge, corners and shadow are the page's.
+            const frameOf = () => {
+                const chain = [];
+                for (let level = [...view.children]; ;) {
+                    const kids = level.filter((node) => !LONE.test(node.localName) && !V.made(node));
+                    if (kids.length !== 1) { chain.push(...kids.filter((node) => node.localName === 'svg')); return chain; }
+                    chain.push(kids[0]);
+                    if (kids[0].localName === 'svg' || kids[0].children.length === 0) return chain;
+                    level = [...kids[0].children];
+                }
+            };
+            // A rect drawn first that covers its drawing is a ground or a card.
+            const groundOf = (svg) => {
+                const walk = document.createTreeWalker(svg, NodeFilter.SHOW_ELEMENT, { acceptNode: (node) => (node.localName === 'defs' || node.localName === 'style' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+                while (walk.nextNode()) {
+                    const node = walk.currentNode;
+                    if (!PAINTS.has(node.localName) || node.localName === 'stop') continue;
+                    if (node.localName !== 'rect') return null;
+                    const a = node.getBoundingClientRect(), b = svg.getBoundingClientRect();
+                    return a.width * a.height >= 0.85 * b.width * b.height && b.width * b.height > 0 ? node : null;
+                }
+                return null;
+            };
+            const rampRun = (hexes) => {
+                const ls = [...new Set(hexes)].map((hex) => lab(hex).l);
+                if (ls.length < 3) return false;
+                const steps = ls.slice(1).map((l, i) => l - ls[i]);
+                return steps.every((d) => d >= -0.01) || steps.every((d) => d <= 0.01);
+            };
+            // A background image that holds colors is drawn from them, and only those colors change.
+            const painted = (image) => image !== 'none' && /rgba?\(/.test(image);
+            const colorsIn = (value) => (value.match(/rgba?\([^)]*\)/g) ?? []).map(read).filter(Boolean);
+            let looked = false;
+            // Read once, the first time there is a drawing: the ground the view drew for.
+            // Words on a small mark or box of their own color (white numbers in a dark cell) say nothing of the ground; a
+            // card's words do.
+            const onOwn = (node, s, chain) => {
+                const area = (at) => { const b = at.getBoundingClientRect(); return b.width * b.height; }, small = (at, of) => area(at) < 0.25 * area(of);
+                if (s.text === 'html') {
+                    for (let at = node; at && at !== view && !chain.includes(at); at = at.parentElement) {
+                        const cs = getComputedStyle(at);
+                        if ((read(cs.backgroundColor)?.a ?? 0) >= 0.5 || painted(cs.backgroundImage)) return small(at, view);
+                    }
+                    return false;
+                }
+                const box = node.getBoundingClientRect(), svg = node.ownerSVGElement, back = svg && groundOf(svg);
+                return !!box.width && document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+                    .some((at) => at !== node && at !== back && svg.contains(at) && /^(rect|circle|ellipse|polygon|path)$/.test(at.localName) && (read(getComputedStyle(at).fill)?.a ?? 0) >= 0.6 && small(at, svg));
+            };
+            const groundOnce = (seen, chain) => {
+                looked = true;
+                const grounds = [...chain.map((node) => seen.get(node)?.bg), ...chain.filter((node) => node.localName === 'svg').map((svg) => seen.get(groundOf(svg))?.fill)].map(read).filter((k) => k && grayish(lab(k.hex)));
+                const words = [...seen].filter(([node, s]) => s.text && !onOwn(node, s, chain)).map(([, s]) => read(s.text === 'svg' ? s.fill : s.color)).filter((k) => k && !V.house(k.hex) && grayish(lab(k.hex))).map((k) => lab(k.hex).l).sort((a, b) => a - b);
+                const own = grounds.length ? lab(grounds[0].hex).l : words.length >= 3 && words[words.length >> 1] > 0.7 ? 0.12 : 1;
+                Object.assign(ground, { l: own, dark: own < 0.45 });
+            };
+            // Which of the view's colors are a scale, read again as it draws more; a color once in a scale stays there.
+            const scaleOf = (seen) => {
+                const was = scale.size;
+                for (const g of view.querySelectorAll('linearGradient, radialGradient')) {
+                    const stops = [...g.querySelectorAll('stop')].map((stop) => read(getComputedStyle(stop).stopColor)?.hex).filter(Boolean);
+                    if (rampRun(stops)) stops.forEach((hex) => scale.add(hex));
+                }
+                for (const s of seen.values()) if (painted(s.image)) { const hexes = colorsIn(s.image).map((k) => k.hex); if (rampRun(hexes)) hexes.forEach((hex) => scale.add(hex)); }
+                const order = [];
+                for (const s of seen.values()) for (const value of [s.fill, s.stroke, s.stop, s.color, s.bg]) { const k = read(value); if (k && !V.house(k.hex) && !scale.has(k.hex) && !grayish(lab(k.hex)) && !order.some(([hex]) => hex === k.hex)) order.push([k.hex, lab(k.hex)]); }
+                // Five or more colors that turn one way in hue as they darken are a ramp (viridis, a heat scale).
+                const byLight = [...order].sort((a, b) => a[1].l - b[1].l), turns = byLight.slice(1).map(([, k], i) => Math.atan2(Math.sin(k.h - byLight[i][1].h), Math.cos(k.h - byLight[i][1].h)));
+                const ramp = order.length >= 5 && byLight.at(-1)[1].l - byLight[0][1].l >= 0.3 && (turns.every((d) => d >= -0.05) || turns.every((d) => d <= 0.05));
+                // So are two families of hue far apart, three or more colors each running light to dark: a diverging scale.
+                const families = [];
+                for (const entry of order) { const family = families.find((f) => turn(f[0][1].h, entry[1].h) < 0.6); if (family) family.push(entry); else families.push([entry]); }
+                const spread = (family) => Math.max(...family.map(([, k]) => k.l)) - Math.min(...family.map(([, k]) => k.l));
+                const diverging = families.length === 2 && families.every((f) => f.length >= 3 && spread(f) >= 0.2) && turn(families[0][0][1].h, families[1][0][1].h) > 1.5;
+                if (order.length > 12 || ramp || diverging) { scaled = true; order.forEach(([hex]) => scale.add(hex)); }
+                else order.forEach(([hex, k]) => { counted.add(hex); anchor(hex, k); });
+                // The pale end of a scale reads as a gray, but it is the scale's: a fill of a faint hue a scale color has.
+                if (scale.size) {
+                    const hues = [...scale].map(lab);
+                    for (const s of seen.values()) for (const value of s.text === 'svg' ? [s.stop] : [s.fill, s.stop, s.bg]) {
+                        const k = read(value), at = k && lab(k.hex);
+                        if (at && !scale.has(k.hex) && !V.house(k.hex) && grayish(at) && at.c >= 0.008 && hues.some((m) => m.c > at.c && turn(m.h, at.h) < 0.35)) scale.add(k.hex);
+                    }
+                    // So is a neutral cell among a scale's cells, the middle of a diverging scale: a box the size of
+                    // its siblings, most of them in the scale. A few dozen siblings say it; a large grid is not read whole.
+                    const sized = new Map(), cell = (node, s) => read(s.svg ? s.fill : s.bg);
+                    const area = (node) => { if (!sized.has(node)) { const b = node.getBoundingClientRect(); sized.set(node, b.width * b.height); } return sized.get(node); };
+                    for (const [node, s] of seen) {
+                        const k = !s.text && cell(node, s);
+                        if (!k || k.a < 0.6 || scale.has(k.hex) || V.house(k.hex) || !grayish(lab(k.hex)) || (s.svg && (!/^(rect|circle|ellipse|polygon|path)$/.test(node.localName) || node === groundOf(node.ownerSVGElement)))) continue;
+                        const kin = [...(node.parentElement?.children ?? [])].filter((at) => at !== node && at.localName === node.localName && seen.has(at)).slice(0, 48), own = area(node);
+                        const like = kin.filter((at) => { const a = area(at); return own > 0 && a >= own / 4 && a <= own * 4; });
+                        if (like.length >= 4 && like.filter((at) => scale.has(cell(at, seen.get(at))?.hex)).length * 2 > like.length) scale.add(k.hex);
+                    }
+                }
+                if (scale.size > was) for (const key of [...mapped.keys()]) if (scale.has(key.slice(0, 7))) mapped.delete(key);
+            };
+            const tint = () => {
+                tinted.undo();
+                const nodes = drawnBy(), chain = frameOf(), seen = new Map(), above = getComputedStyle(view);
+                const parentOf = (node) => seen.get(node.parentElement) ?? { fill: above.fill, stroke: above.stroke, color: above.color, font: above.fontFamily };
+                // Everything read before anything is written: a computed style is live.
+                for (const node of nodes) {
+                    const cs = getComputedStyle(node), svg = node instanceof SVGElement;
+                    const text = svg ? (/^(text|tspan|textPath)$/.test(node.localName) ? 'svg' : '') : [...node.childNodes].some((c) => c.nodeType === 3 && c.data.trim()) ? 'html' : '';
+                    seen.set(node, { svg, text, fill: cs.fill, stroke: cs.stroke, stop: cs.stopColor, color: cs.color, bg: cs.backgroundColor, image: cs.backgroundImage, font: cs.fontFamily, accent: cs.accentColor,
+                        rounded: parseFloat(cs.borderTopLeftRadius) > 0 || parseFloat(cs.borderBottomRightRadius) > 0, shadow: cs.boxShadow, filter: cs.filter,
+                        borders: ['top', 'right', 'bottom', 'left'].map((side) => (parseFloat(cs[`border-${side}-width`]) > 0 && cs[`border-${side}-style`] !== 'none' ? cs[`border-${side}-color`] : null)) });
+                }
+                if (!looked && [...seen.values()].some((s) => s.svg || s.text)) groundOnce(seen, chain);
+                scaleOf(seen);
+                const put = (node, prop, value, role) => { const k = read(value), out = k && paint(k.hex, role); if (out) tinted.put(node, prop, alpha(out, k.a)); };
+                // A card of the view's own around a drawing (a panel with a ground, an edge or a shadow, most of it a chart)
+                // goes with the frame: the drawing stands on the conversation. A box of words keeps its look.
+                const cards = [...seen].filter(([node, s]) => !s.svg && !chain.includes(node) && (read(s.bg) || s.borders.some(Boolean) || s.shadow !== 'none') && (() => {
+                    const own = node.getBoundingClientRect(), art = [...node.querySelectorAll('svg, canvas')].filter((at) => !at.parentElement.closest('svg')).map((at) => at.getBoundingClientRect());
+                    return own.width * own.height > 0 && art.some((b) => b.width * b.height >= 0.5 * own.width * own.height);
+                })()).map(([node]) => node);
+                const framed = new Set([...chain, ...cards]);
+                for (const node of [...chain, ...cards]) {
+                    const s = seen.get(node);
+                    if (!s) continue;
+                    if (read(s.bg)) tinted.put(node, 'background-color', 'transparent');
+                    if (s.image !== 'none') tinted.put(node, 'background-image', 'none');
+                    if (s.borders.some(Boolean)) tinted.put(node, 'border-color', 'transparent');
+                    if (s.rounded) tinted.put(node, 'border-radius', '0px');
+                    if (s.shadow !== 'none') tinted.put(node, 'boxShadow', 'none');
+                    if (s.filter !== 'none') tinted.put(node, 'filter', 'none');
+                    const back = node.localName === 'svg' && groundOf(node);
+                    if (back) { framed.add(back); for (const [prop, none] of [['fill', 'transparent'], ['stroke', 'none'], ['filter', 'none']]) tinted.put(back, prop, none); }
+                }
+                for (const [node, s] of seen) {
+                    const up = parentOf(node), name = node.localName;
+                    if (s.svg && PAINTS.has(name)) {
+                        if (framed.has(node)) continue;
+                        if (name === 'stop') { put(node, 'stop-color', s.stop, 'area'); continue; }
+                        // A tspan in its text's colors takes the text's.
+                        const inner = name !== 'text' && s.text;
+                        if (!(inner && s.fill === up.fill)) put(node, 'fill', s.fill, s.text ? 'text' : 'area');
+                        if (!(inner && s.stroke === up.stroke)) put(node, 'stroke', s.stroke, 'line');
+                    } else if (!s.svg) {
+                        if (s.color !== up.color || node === chain[0]) put(node, 'color', s.color, 'text');
+                        if (!framed.has(node)) {
+                            put(node, 'background-color', s.bg, 'area');
+                            s.borders.forEach((value, i) => value && put(node, `border-${['top', 'right', 'bottom', 'left'][i]}-color`, value, 'line'));
+                            if (painted(s.image) && !colorsIn(s.image).every((k) => scale.has(k.hex))) {
+                                const image = s.image.replace(/rgba?\([^)]*\)/g, (value) => { const k = read(value), out = k && paint(k.hex, 'area'); return out ? alpha(out, k.a) : value; });
+                                if (image !== s.image) tinted.put(node, 'background-image', image);
+                            }
+                        }
+                        if (/^(input|progress|meter|select)$/.test(name)) put(node, 'accent-color', s.accent, 'area');
+                    }
+                    // The house font, except for letters that must line up (a sequence, code).
+                    if ((s.text || !s.svg || /^(svg|g|a|switch)$/.test(name)) && s.font !== up.font && !mono(s.font) && s.font !== above.fontFamily) tinted.put(node, 'fontFamily', 'var(--fig-font)');
+                }
+                // Words the view wrote on a mark of its own take the ink that reads on the mark's new color, as the house's do.
+                for (const [node, s] of seen) {
+                    // In a box of its own color: the nearest opaque ground between the words and the view.
+                    if (s.text === 'html' && !framed.has(node)) {
+                        let box = node;
+                        while (box && box !== view && !framed.has(box) && (read(getComputedStyle(box).backgroundColor)?.a ?? 0) < 0.6) box = box.parentElement;
+                        const back = box && box !== view && !framed.has(box) && read(getComputedStyle(box).backgroundColor), word = read(getComputedStyle(node).color);
+                        if (back && word && grayish(lab(word.hex)) && core.contrast(word.hex, back.hex) < 3) tinted.put(node, 'color', V.inkOn(back.hex));
+                        continue;
+                    }
+                    if (s.text !== 'svg' || node.localName !== 'text') continue;
+                    const own = read(s.fill);
+                    if (!own || !grayish(lab(own.hex))) continue;
+                    const box = node.getBoundingClientRect(), svg = node.ownerSVGElement;
+                    if (!box.width || !svg) continue;
+                    const under = document.elementsFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+                        .find((at) => at !== node && svg.contains(at) && PAINTS.has(at.localName) && !/^(text|tspan|textPath|stop|line|polyline)$/.test(at.localName) && !framed.has(at));
+                    const mark = under && read(getComputedStyle(under).fill), word = read(getComputedStyle(node).fill);
+                    if (mark && word && mark.a >= 0.6 && core.contrast(word.hex, mark.hex) < 3) tinted.put(node, 'fill', V.inkOn(mark.hex));
+                }
+            };
+            // Words under the smallest size are raised to it, measured on the screen, so a drawing scaled down to a
+            // narrow window is read where it is. A raise that would run a word into another, or past its drawing, is
+            // taken back by halves, and at last not made.
+            const grow = () => {
+                grown.undo();
+                const words = drawnBy().filter((node) => {
+                    if (!node.getClientRects().length) return false;
+                    if (node instanceof SVGElement) return node.localName === 'text' || (/^(tspan|textPath)$/.test(node.localName) && getComputedStyle(node).fontSize !== getComputedStyle(node.parentElement).fontSize);
+                    return [...node.childNodes].some((c) => c.nodeType === 3 && c.data.trim());
+                });
+                const boxOf = (node) => node.getBoundingClientRect();
+                const before = new Map(words.map((node) => [node, boxOf(node)]));
+                // How far two boxes run into each other; line boxes of stacked words touch a little before any raise.
+                const depth = (a, b) => Math.min(Math.min(a.right, b.right) - Math.max(a.left, b.left), Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+                // How far a word runs past its drawing's edge: a raise may not carry it further than the view put it.
+                const past = (a, b) => Math.max(0, b.left - a.left, a.right - b.right, b.top - a.top, a.bottom - b.bottom);
+                // Words of one size in one drawing are raised together, so they stay one size.
+                const raise = new Map(), classes = new Map();
+                for (const node of words) {
+                    const px = parseFloat(getComputedStyle(node).fontSize), m = node instanceof SVGElement ? node.getScreenCTM() : null, on = px * (m ? Math.hypot(m.a, m.b) : 1);
+                    if (!(px > 0 && on > 0 && on + 0.25 < least)) continue;
+                    // Words of one class (the numbers in a plate's wells) are one size too.
+                    const key = node instanceof SVGElement ? node.ownerSVGElement : 'html ' + (node.getAttribute('class') || node.localName);
+                    let one = classes.get(key)?.get(px);
+                    if (!one) { if (!classes.has(key)) classes.set(key, new Map()); classes.get(key).set(px, (one = { t: 1 })); }
+                    raise.set(node, { px, f: least / on, one });
+                }
+                const near = new Map(), marks = new Map();
+                for (const node of words) if (node instanceof SVGElement) { const svg = node.ownerSVGElement; near.set(svg, [...(near.get(svg) ?? []), node]); }
+                // The marks a word lies on, by their own shapes, not their boxes: a raise may not carry it onto one more.
+                for (const svg of near.keys()) {
+                    const wall = boxOf(svg), room = wall.width * wall.height;
+                    marks.set(svg, [...svg.querySelectorAll('rect, circle, ellipse, line, polyline, polygon, path')]
+                        .filter((at) => !at.closest('defs, clipPath, mask, marker, pattern, symbol') && at.isPointInFill)
+                        .map((at) => { const cs = getComputedStyle(at); return { at, box: boxOf(at), fill: read(cs.fill), stroke: read(cs.stroke) && parseFloat(cs.strokeWidth) > 0 }; })
+                        .filter((m) => (m.fill || m.stroke) && m.box.width * m.box.height < room * 0.5));
+                }
+                // A mark lies under a word when its own outline runs through the word's letters, read every two pixels along
+                // a line, or its fill covers a point where their boxes meet; a word's box is trimmed to where its letters are.
+                const lies = (box, svg) => {
+                    const inner = { left: box.left + 1, right: box.right - 1, top: box.top + box.height * 0.2, bottom: box.bottom - box.height * 0.2 };
+                    const inside = (p) => p.x > inner.left && p.x < inner.right && p.y > inner.top && p.y < inner.bottom;
+                    return (marks.get(svg) ?? []).filter((m) => {
+                        if (Math.min(inner.right, m.box.right) < Math.max(inner.left, m.box.left) || Math.min(inner.bottom, m.box.bottom) < Math.max(inner.top, m.box.top)) return false;
+                        const on = m.at.getScreenCTM();
+                        if (!on) return false;
+                        if (m.stroke && m.at.getTotalLength) {
+                            const length = m.at.getTotalLength(), steps = Math.min(400, Math.max(8, Math.ceil((length * Math.hypot(on.a, on.b)) / 2)));
+                            for (let i = 0; i <= steps; i++) if (inside(m.at.getPointAtLength((length * i) / steps).matrixTransform(on))) return true;
+                        }
+                        if (!m.fill) return false;
+                        // The fill is read where the two boxes meet.
+                        const back = on.inverse(), left = Math.max(inner.left, m.box.left), right = Math.min(inner.right, m.box.right), top = Math.max(inner.top, m.box.top), bottom = Math.min(inner.bottom, m.box.bottom);
+                        for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++)
+                            if (m.at.isPointInFill(new DOMPoint(left + ((i + 0.5) / 4) * (right - left), top + ((j + 0.5) / 3) * (bottom - top)).matrixTransform(back))) return true;
+                        return false;
+                    });
+                };
+                const onBefore = new Map(words.filter((node) => raise.has(node) && node instanceof SVGElement).map((node) => [node, new Set(lies(before.get(node), node.ownerSVGElement))]));
+                // Words in a box of a fixed size (a cell, a well, a chip) may not spill out of it, and none may widen the view.
+                const blockOf = (node) => { let at = node; while (at.parentElement && at !== view && /^(inline|contents)$/.test(getComputedStyle(at).display)) at = at.parentElement; return at; };
+                const spill = (at) => Math.max(at.scrollWidth - at.clientWidth, at.scrollHeight - at.clientHeight);
+                const spilt = new Map([...raise.keys()].filter((node) => !(node instanceof SVGElement)).map((node) => [node, spill(blockOf(node))]));
+                const wide = () => view.scrollWidth - view.clientWidth, wideBefore = wide();
+                for (let round = 0; raise.size && round < 4; round++) {
+                    for (const [node, r] of raise) grown.put(node, 'font-size', `${r.px * (1 + (r.f - 1) * r.one.t)}px`);
+                    const crowded = new Set(), now = new Map(words.map((node) => [node, boxOf(node)])), wider = spilt.size && wide() > wideBefore + 1;
+                    for (const [node, r] of raise) {
+                        if (!r.one.t) continue;
+                        if (spilt.has(node)) { if (wider || spill(blockOf(node)) > spilt.get(node) + 1) crowded.add(r.one); continue; }
+                        const svg = node.ownerSVGElement, mine = now.get(node), wall = svg && boxOf(svg);
+                        if (wall && past(mine, wall) > past(before.get(node), wall) + 1) crowded.add(r.one);
+                        const was = onBefore.get(node);
+                        if (was && lies(mine, svg).some((b) => !was.has(b))) crowded.add(r.one);
+                        for (const other of near.get(svg) ?? []) {
+                            if (other === node || other.contains(node) || node.contains(other)) continue;
+                            if (depth(mine, now.get(other)) > Math.max(1, depth(before.get(node), before.get(other)) + 1)) { crowded.add(r.one); if (raise.has(other)) crowded.add(raise.get(other).one); }
+                        }
+                    }
+                    if (!crowded.size) break;
+                    for (const one of crowded) one.t = round < 2 ? one.t / 2 : 0;
+                }
+                for (const [node, r] of raise) if (!r.one.t) grown.undo(node);
+            };
+            // Colors again as soon as the drawing changes, before it is painted; the words a little later.
+            const watch = new MutationObserver(() => { quiet(tint); later(); });
+            // The pass never stops a drawing: a fault in it leaves the view as the script drew it.
+            const quiet = (fn) => { try { fn(); } catch (e) { console.warn('The house style pass stopped:', e); } watch.takeRecords(); };
+            let timer = 0, lastGrown = 0;
+            // The words are measured less often than the colors: at most every 400 ms while a drawing moves.
+            const later = () => { clearTimeout(timer); timer = setTimeout(() => { lastGrown = performance.now(); quiet(grow); }, performance.now() - lastGrown > 400 ? 60 : 400); };
+            quiet(tint);
+            quiet(grow);
+            watch.observe(view, { subtree: true, childList: true, attributes: true, characterData: true });
+            new ResizeObserver(later).observe(view);
+            document.fonts?.ready.then(later);
+
+            // What a drawing's marks are: every shape but the axes' own. A mark with no number for a place is not drawn by
+            // the browser and says nothing, so it is looked for here, once, and the model hears of it.
+            const marksOf = (svg) => [...svg.querySelectorAll('circle, ellipse, rect, path, line, polyline, polygon, text, image, use')]
+                .filter((node) => !node.closest('defs, clipPath, mask, marker, pattern, symbol') && !svg.axes?.drawn?.contains(node));
+            const PLACES = ['x', 'y', 'x1', 'x2', 'y1', 'y2', 'cx', 'cy', 'r', 'width', 'height', 'd', 'points', 'transform'];
+            const placeless = (node) => PLACES.some((name) => /NaN|undefined|Infinity/.test(node.getAttribute(name) ?? ''));
+            const meets = (a, b, by = 0) => a.right >= b.left - by && a.left <= b.right + by && a.bottom >= b.top - by && a.top <= b.bottom + by;
+            // Drawn where the page shows it: not hidden, not empty, and not cut by the script itself.
+            const drawn = (node) => node.getClientRects().length && node.getAttribute('d') !== '' && !node.closest('[clip-path]');
+            // Words the frame would cut: `figure()` moves them inside (`svg.moved`), and so does this check in a drawing of the
+            // script's own. Said once, with the room to leave beside the plot, so the next drawing has them where they belong.
+            const listOf = (items) => {
+                const n = [...new Set(items.map((m) => `"${m.text.trim()}"`))];
+                return n.length > 3 ? `${n.slice(0, 3).join(', ')} and ${n.length - 3} more` : n.length > 1 ? `${n.slice(0, -1).join(', ')} and ${n.at(-1)}` : n[0];
+            };
+            const wordsSaid = (moved) => {
+                const inside = moved.filter((m) => !m.cut), cut = moved.filter((m) => m.cut), room = Math.max(0, ...inside.map((m) => m.room)), one = (list) => list.length === 1;
+                const parts = [
+                    inside.length && `${listOf(inside)} ran past the ${[...new Set(inside.map((m) => m.edge))].join(' and ')} edge of the drawing and ${one(inside) ? 'was' : 'were'} moved inside it; leave ${one(inside) ? 'it' : 'them'} room${room ? `, as V.axes(svg, {...s, right: ${room}, x, y})` : ''}`,
+                    cut.length && `${listOf(cut)} ${one(cut) ? 'is' : 'are'} wider than the drawing and cut; shorten ${one(cut) ? 'it' : 'them'}`,
+                ].filter(Boolean);
+                return `At ${moved[0].width}px ${parts.join(', and ')}.`;
+            };
+            const check = () => {
+                const moved = [];
+                for (const svg of view.querySelectorAll('svg')) {
+                    const frame = svg.getBoundingClientRect(), all = marksOf(svg), a = svg.axes;
+                    if (!frame.width || svg.view) continue;
+                    const wide = svg.viewBox?.baseVal?.width || frame.width;
+                    for (const m of svg.moved ?? V.keepIn(svg))
+                        moved.push({ ...m, width: Math.round(frame.width), room: a && m.edge === 'right' && !m.cut ? Math.ceil(wide - a.plot.right + m.by + 4) : 0 });
+                    const lost = all.filter(placeless), away = a?.cut ? [] : all.filter((node) => !lost.includes(node) && drawn(node) && !meets(node.getBoundingClientRect(), frame));
+                    const said = [lost.length && `${lost.length} of ${all.length} marks have no place: a coordinate is not a number`, away.length && `${away.length} of ${all.length} marks are outside the drawing`].filter(Boolean).join(', and ');
+                    const plot = a && { left: frame.left + a.plot.left, right: frame.left + a.plot.right, top: frame.top + a.plot.top, bottom: frame.top + a.plot.bottom };
+                    const bare = a && !a.cut && !view.querySelector('canvas') && !all.some((node) => node.localName !== 'text' && !lost.includes(node) && meets(node.getBoundingClientRect(), plot, 1));
+                    const how = a ? 'a.x and a.y take a number, or a name or its index on a names axis. Draw inside a.plot.' : 'Every place must be a number inside the svg.';
+                    if (bare) return V.fail('The axes hold no mark.', `${said ? said + '. ' : ''}${how}`);
+                    if (said) return V.flaw(`${said}.${moved.length ? ' ' + wordsSaid(moved) : ''}`, how);
+                }
+                const cut = cutParts();
+                if (moved.length || cut) V.flaw([moved.length && wordsSaid(moved), cut].filter(Boolean).join(' '), [moved.length && 'A word the frame cuts reads as another word. Keep every word inside the svg.', cut && 'Draw at the width of #figure and lay out again when it changes: wrap, stack or shrink what is wide. The frame never scrolls sideways.'].filter(Boolean).join(' '));
+            };
+            // What lies past the frame's right edge is cut, as the page never scrolls sideways: the parts drawn there, unless a
+            // box of the view's own that scrolls or clips holds them.
+            const cutParts = () => {
+                const edge = main.getBoundingClientRect().right + 1, parts = [];
+                const held = (node) => { for (let at = node.parentElement; at && at !== view; at = at.parentElement) if (getComputedStyle(at).overflowX !== 'visible' && at.getBoundingClientRect().right <= edge) return true; return false; };
+                for (const node of view.querySelectorAll('*')) {
+                    if (LONE.test(node.localName) || V.made(node) || (node instanceof SVGElement && node.localName !== 'svg') || node.parentElement?.closest('svg')) continue;
+                    if (node.children.length && !/^(svg|canvas|img|video|table|iframe)$/.test(node.localName)) continue;
+                    const box = node.getBoundingClientRect(), cs = getComputedStyle(node);
+                    if (box.width > 0 && box.right > edge && cs.visibility !== 'hidden' && +cs.opacity > 0 && cs.position !== 'fixed' && !held(node)) parts.push(node);
+                }
+                if (!parts.length) return '';
+                return `At ${Math.round(main.clientWidth)}px ${parts.length === 1 ? '1 part of the view lies' : `${parts.length} parts of the view lie`} past the frame's right edge and ${parts.length === 1 ? 'is' : 'are'} cut: the view is ${Math.ceil(view.scrollWidth)} px wide.`;
+            };
+            // A window with no width is hidden, not empty.
+            setTimeout(() => {
+                if (!innerWidth) return;
+                // A drawing made later (a library's, or a script's own wait) is framed now.
+                holdFrame();
+                if (view.offsetHeight < 8) V.fail('Nothing was drawn.');
+                else check();
+            }, 1500);
+        });
+    </script>
+</body>
+</html>

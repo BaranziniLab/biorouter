@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
-import ArtifactViewer from './ArtifactViewer';
+import { ArtifactViewer } from './panel/panelTestKit';
 
 /**
  * Two preview panels on one page must each name their OWN preview.
@@ -57,7 +57,6 @@ describe('two preview panels on one page', () => {
           <ArtifactViewer
             artifact={{ kind: 'file', title: 'left.txt', path: '/tmp/left.txt' }}
             onClose={vi.fn()}
-            onOpenArtifact={vi.fn()}
             sessionId="chat-left"
           />
         </section>
@@ -65,7 +64,6 @@ describe('two preview panels on one page', () => {
           <ArtifactViewer
             artifact={{ kind: 'file', title: 'right.txt', path: '/tmp/right.txt' }}
             onClose={vi.fn()}
-            onOpenArtifact={vi.fn()}
             sessionId="chat-right"
           />
         </section>

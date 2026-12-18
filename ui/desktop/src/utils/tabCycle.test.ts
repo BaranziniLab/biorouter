@@ -1,55 +1,32 @@
 import { describe, it, expect } from 'vitest';
 import {
-  isTabCycleEvent,
-  tabCycleOffset,
+  numberedTabIndex,
+  tabPlaceOf,
   nextTabIndex,
   isWithinArtifactPanel,
   ARTIFACT_PANEL_ATTR,
 } from './tabCycle';
 
-const evt = (over: Partial<Parameters<typeof isTabCycleEvent>[0]> = {}) => ({
-  key: 'Tab',
-  ctrlKey: true,
-  metaKey: false,
-  altKey: false,
-  ...over,
-});
-
-describe('isTabCycleEvent — what counts as the gesture', () => {
-  it('accepts Ctrl+Tab', () => {
-    expect(isTabCycleEvent(evt())).toBe(true);
+describe('numbered tabs', () => {
+  it('reads the place from the command', () => {
+    expect(tabPlaceOf('tab.1')).toBe(1);
+    expect(tabPlaceOf('tab.8')).toBe(8);
+    expect(tabPlaceOf('tab.last')).toBe('last');
+    expect(tabPlaceOf('tab.next')).toBeNull();
+    expect(tabPlaceOf('chat.new')).toBeNull();
   });
 
-  it('accepts Ctrl+Shift+Tab (shift picks direction, not whether it fires)', () => {
-    expect(isTabCycleEvent({ ...evt(), shiftKey: true } as never)).toBe(true);
+  it('counts from the left, and the last is the last however many there are', () => {
+    expect(numberedTabIndex(3, 1)).toBe(0);
+    expect(numberedTabIndex(3, 3)).toBe(2);
+    expect(numberedTabIndex(3, 'last')).toBe(2);
+    expect(numberedTabIndex(12, 'last')).toBe(11);
   });
 
-  it('ignores plain Tab, so Tab still moves focus normally', () => {
-    // The whole reason the shortcut can live without a text-input guard.
-    expect(isTabCycleEvent(evt({ ctrlKey: false }))).toBe(false);
-  });
-
-  it('ignores Cmd+Tab — the OS owns it and we must never appear to handle it', () => {
-    expect(isTabCycleEvent(evt({ ctrlKey: false, metaKey: true }))).toBe(false);
-    // Even Ctrl+Cmd+Tab is not ours.
-    expect(isTabCycleEvent(evt({ metaKey: true }))).toBe(false);
-  });
-
-  it('ignores Ctrl+Alt+Tab', () => {
-    expect(isTabCycleEvent(evt({ altKey: true }))).toBe(false);
-  });
-
-  it('ignores other Ctrl keys', () => {
-    expect(isTabCycleEvent(evt({ key: 'w' }))).toBe(false);
-  });
-});
-
-describe('tabCycleOffset — Shift reverses', () => {
-  it('forward without Shift', () => {
-    expect(tabCycleOffset({ shiftKey: false })).toBe(1);
-  });
-  it('backward with Shift', () => {
-    expect(tabCycleOffset({ shiftKey: true })).toBe(-1);
+  it('does nothing for a number with no tab', () => {
+    expect(numberedTabIndex(3, 4)).toBeNull();
+    expect(numberedTabIndex(0, 1)).toBeNull();
+    expect(numberedTabIndex(0, 'last')).toBeNull();
   });
 });
 

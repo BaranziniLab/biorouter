@@ -7,6 +7,8 @@ import {
   type KeyboardEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { keyAria, keyHint } from '../../shortcuts/hint';
+import type { CommandId } from '../../shortcuts/registry';
 import { isBrowserSurface } from '../../utils/surface';
 import { attentionBadgeText } from '../crew/attention/crewAttention';
 import { LayoutGrid, PanelLeftIcon } from '../icons/app-icons';
@@ -29,7 +31,8 @@ export type RailItem = {
   unread: number;
   accessibleLabel: string;
   testId: string;
-  shortcut?: string;
+  /** The command that opens it, for its key. */
+  command?: CommandId;
   onSelect: () => void;
   onPreload?: () => void;
 };
@@ -189,10 +192,8 @@ export function ShellRail({
       aria-current={entry.active ? 'page' : undefined}
       aria-label={entry.accessibleLabel}
       data-label={entry.label}
-      data-shortcut={entry.shortcut}
-      aria-keyshortcuts={
-        entry.shortcut && entry.path === '/pair' ? (mac ? 'Meta+T' : 'Control+T') : undefined
-      }
+      data-shortcut={entry.command && keyHint(entry.command)}
+      aria-keyshortcuts={entry.command && keyAria(entry.command)}
       data-testid={entry.testId}
       onMouseEnter={entry.onPreload}
       onFocus={entry.onPreload}
@@ -211,6 +212,7 @@ export function ShellRail({
       ref={rail}
       className="shell-rail"
       data-mode={mode}
+      data-window-buttons={mac && desktop ? '' : undefined}
       aria-label="Main"
       onPointerOver={(event) => {
         const button = buttonFor(event.target);
@@ -301,8 +303,8 @@ export function ShellRail({
         aria-expanded={expanded}
         aria-pressed={expanded}
         data-label={expanded ? 'Hide conversations' : 'Show conversations'}
-        data-shortcut={desktop ? (mac ? '⌘B' : 'Ctrl+B') : undefined}
-        aria-keyshortcuts={desktop ? (mac ? 'Meta+B' : 'Control+B') : undefined}
+        data-shortcut={keyHint('conversations.toggle')}
+        aria-keyshortcuts={keyAria('conversations.toggle')}
         onClick={toggleSidebar}
       >
         <PanelLeftIcon className="shell-ico" aria-hidden />

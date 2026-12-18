@@ -5,6 +5,7 @@ import { Button } from '../ui/button';
 import { InfoTip } from '../ui/info-tip';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
 import { SEARCH_UI_ATTRIBUTE } from '../../utils/searchHighlighter';
+import { matches } from '../../shortcuts/match';
 import { prefersReducedMotion } from '../../styles/motion';
 import { findInChatCopy } from './searchCopy';
 import '../../styles/search.css';
@@ -214,9 +215,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
     if (!isExiting) return;
 
     const handleFindAgain = (event: globalThis.KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'f') {
-        cancelClose();
-      }
+      if (matches(event, 'find.open')) cancelClose();
     };
 
     window.addEventListener('keydown', handleFindAgain);

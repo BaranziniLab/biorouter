@@ -197,6 +197,11 @@ jobs:
       - name: Check the BAAM credit lines and panel in a browser
         run: node --test landing/scripts/baam-credits.browser.test.mjs
 
+      # Every card's picture on the page being published: its own icon or its
+      # kind's plain mark, never one chosen by its id, name or category.
+      - name: Check the BAAM card icons in a browser
+        run: node --test landing/scripts/baam-icons.browser.test.mjs
+
   # Baseten's model list and prices (`GET /v1/models`) need an API key, and
   # the app must not. This job reads them with a key held ONLY in the
   # `baseten-feed` Environment, which is restricted to `main`, so a branch or a

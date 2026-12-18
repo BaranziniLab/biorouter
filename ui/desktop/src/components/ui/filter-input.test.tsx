@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { atKeyboard } from '../../test/keyboard';
 import { FilterInput } from './filter-input';
 import { uiCopy } from './copy';
 
@@ -37,17 +38,28 @@ describe('FilterInput', () => {
     expect(field()).toHaveAttribute('placeholder', 'Search history');
   });
 
-  it('focuses on ⌘F / Ctrl+F while mounted', () => {
-    render(<View />);
-    screen.getByRole('button', { name: 'Elsewhere' }).focus();
-    fireEvent.keyDown(window, { key: 'f', metaKey: true, ctrlKey: true });
-    // One of the two modifiers is this platform's; try both so the test is platform-blind.
-    if (document.activeElement !== field()) {
-      fireEvent.keyDown(window, { key: 'f', metaKey: true });
-      if (document.activeElement !== field())
-        fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
-    }
-    expect(field()).toHaveFocus();
+  describe.each([
+    ['mac', 'desktop', 'Meta+F'],
+    ['windows', 'desktop', 'Control+F'],
+    // The page's stand-in for Electron says Linux there, whatever the person's keyboard is.
+    ['mac', 'served', 'Meta+F'],
+    ['linux', 'served', 'Control+F'],
+  ] as const)('on %s, %s', (system, surface, aria) => {
+    let restore = () => {};
+    beforeEach(() => (restore = atKeyboard(system, surface)));
+    afterEach(() => restore());
+
+    it('focuses on its own find key while mounted, and says which it is', () => {
+      const ours = { key: 'f', metaKey: system === 'mac', ctrlKey: system !== 'mac' };
+      render(<View />);
+      expect(field()).toHaveAttribute('aria-keyshortcuts', aria);
+      fireEvent.keyDown(window, { key: 'f', metaKey: !ours.metaKey, ctrlKey: !ours.ctrlKey });
+      expect(field()).not.toHaveFocus();
+      fireEvent.keyDown(window, ours);
+      expect(field()).toHaveFocus();
+      // Held, the key stays the field's, or a browser would open its own find.
+      expect(fireEvent.keyDown(window, { ...ours, repeat: true })).toBe(false);
+    });
   });
 
   it('leaves ⌘F alone when the shortcut is off', () => {

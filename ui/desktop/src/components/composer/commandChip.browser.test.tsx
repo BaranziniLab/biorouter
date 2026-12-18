@@ -2,7 +2,7 @@
 /**
  * The `/bug` command chip (#391) under the whole stylesheet, in a real layout engine, in the four
  * places it is drawn: the composer's chips row, a sent message, a queued message and the edit box;
- * and the `/bug` row of the slash menu.
+ * and the `/bug` row of the slash menu. A bundle's skills in that menu are measured here too.
  *
  * #391 wrote the chip before #394's restyle and its merge took #394's chip recipe (a 16px glyph,
  * `aria-hidden`, the 16px `.br-composer-chip-action`, the motion tokens). The claim here is the one
@@ -73,7 +73,10 @@ const STUBS: { filter: RegExp; contents: string }[] = [
     filter: /^\.\/skills\/useSkillCatalog$/,
     contents: `
       export const fetchSkillCatalog = async () => ({ generation: 0, roots: [], skills: [], bundles: [] });
-      export const pickerBundles = () => [];
+      const skills = ['lab-writing', 'lab-email'];
+      export const bundleMembers = () =>
+        skills.map((name) => ({ name, description: name, slash: '/' + name, builtin: false }));
+      export const pickerBundles = () => [{ name: 'lab-writing', skills }];
       export const standaloneSkills = () => [];`,
   },
 ];
@@ -477,6 +480,31 @@ describe('the /bug command chip under the whole stylesheet (#391 in #394)', () =
       }
     });
   }
+
+  it("steps a bundle's skills in from its name, which lines up with every other row's", async (ctx) => {
+    if (!browser) return ctx.skip();
+    const tab = await open('light');
+    try {
+      await tab.click('[data-testid="mention-popover"] [data-bundle]');
+      await tab.waitForSelector('[data-testid="mention-popover"] [data-member]');
+      const nameX = await tab.evaluate(() => {
+        const lefts = (kind: string) =>
+          [...document.querySelectorAll(`[data-testid="mention-popover"] ${kind} .truncate`)]
+            .filter((line) => line.classList.contains('text-text-default'))
+            .map((name) => name.getBoundingClientRect().left);
+        return {
+          rows: new Set(lefts('[role="option"]:not([data-member])')).size,
+          bundle: lefts('[data-bundle]')[0],
+          skills: lefts('[data-member]'),
+        };
+      });
+      expect(nameX.rows).toBe(1);
+      expect(nameX.skills).toHaveLength(2);
+      for (const x of nameX.skills) expect(x - nameX.bundle).toBeCloseTo(12, 0);
+    } finally {
+      await tab.close();
+    }
+  });
 
   it('saves light and dark screenshots when asked', async (ctx) => {
     if (!browser || !SHOTS) return ctx.skip();

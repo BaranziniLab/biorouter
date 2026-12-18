@@ -7,7 +7,7 @@ pub const REASONING_DETAILS_KEY: &str = "reasoning_details";
 
 fn has_assistant_content(message: &Message) -> bool {
     message.content.iter().any(|c| match c {
-        MessageContent::Text(t) => !t.text.is_empty(),
+        MessageContent::Text(t) => !super::is_blank_text(&t.text),
         MessageContent::Image(_) => true,
         MessageContent::ToolRequest(req) => req.tool_call.is_ok(),
         MessageContent::FrontendToolRequest(req) => req.tool_call.is_ok(),

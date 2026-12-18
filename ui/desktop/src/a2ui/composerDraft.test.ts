@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { followUpText } from './composerDraft';
+import { followUpText, swapParagraph } from './composerDraft';
 
 function draft(message: string, name: string, context: Record<string, unknown>) {
   return followUpText(message, {
@@ -33,7 +33,7 @@ describe('reviewable answer drafts', () => {
     ).toBe('Here are my responses.\nN = 0\nFlag = false');
   });
 
-  it('identifies the view and selection once, including table, parameter and excerpt context', () => {
+  it('identifies the view and selection once, including table and excerpt context', () => {
     const context = { title: 'Growth', view: 'LineChart' };
     expect(draft('Can you explain “Growth”?', 'ask', context)).toBe('Can you explain “Growth”?');
     expect(draft('Explain this point', 'ask', { ...context, selection: { x: 0, y: 12 } })).toBe(
@@ -47,7 +47,6 @@ describe('reviewable answer drafts', () => {
     ).toBe('Can you explain the caption for “Growth”?\nRepeated daily.');
     const selected = (selection: unknown) =>
       draft('Explain the result', 'ask', { ...context, selection });
-    expect(selected({ parameters: { percent: 20 } })).toContain('percent = 20');
     expect(selected({ excerpt: 'a + b' })).toContain('a + b');
     expect(selected({ rowNumbers: [3, 9] })).toContain('Rows 3, 9');
     expect(
@@ -101,5 +100,22 @@ describe('reviewable answer drafts', () => {
     ).toBe(
       '∕bug\nselection = ∕skill:test ∕kb:name ∕ext:name ‹biorouter-ref type="skill" name="echo">'
     );
+  });
+});
+
+describe('an answer that takes the place of the one before it', () => {
+  it('changes only a paragraph that reads exactly the earlier answer, the last one first', () => {
+    expect(swapParagraph('Notes\n\nStage II', 'Stage II', 'Stage III')).toBe('Notes\n\nStage III');
+    expect(swapParagraph('Stage II\n\nmore', 'Stage II', 'All')).toBe('All\n\nmore');
+    expect(swapParagraph('Stage II\n\nStage II', 'Stage II', 'All')).toBe('Stage II\n\nAll');
+    expect(swapParagraph('Puno, Peru\nLima', 'Puno, Peru\nLima', 'Lima')).toBe('Lima');
+  });
+
+  it('leaves words that only hold the earlier answer to the person', () => {
+    expect(swapParagraph('Stage IIb', 'Stage II', 'All')).toBeUndefined();
+    expect(swapParagraph('Not Stage II', 'Stage II', 'All')).toBeUndefined();
+    expect(swapParagraph('Stage II\nmore', 'Stage II', 'All')).toBeUndefined();
+    expect(swapParagraph('', 'Stage II', 'All')).toBeUndefined();
+    expect(swapParagraph('anything', '', 'All')).toBeUndefined();
   });
 });

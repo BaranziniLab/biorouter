@@ -12,6 +12,7 @@ import {
   type PointerEventHandler,
   type ReactNode,
 } from 'react';
+import { flushSync } from 'react-dom';
 import {
   ContextMenu,
   ContextMenuContent,
@@ -20,6 +21,7 @@ import {
 } from '../components/ui/context-menu';
 import { textSelectedInside } from '../components/QuotedTextSelection';
 import { toastError } from '../toasts';
+import { selectionReachesOutside } from '../utils/conversationSelection';
 
 type Details = Record<string, unknown>;
 type DetailSource = Details | (() => Details);
@@ -35,6 +37,22 @@ interface ViewContext {
   read: () => Details;
   item: ItemMenu;
 }
+
+/** What a drawn chart can do, for the row of actions its frame puts on the title's line. */
+export interface FigureHandle {
+  shows: 'plot' | 'table';
+  zoomed: boolean;
+  do(what: 'table' | 'plot' | 'reset'): void;
+  /** The data as tab-separated rows. */
+  data(): string;
+}
+/**
+ * A frame with such a row provides this and hears of every change (null when the chart is gone).
+ * Without one the chart keeps its own quiet row under the plot.
+ */
+export const FigureHostContext = createContext<((figure: FigureHandle | null) => void) | null>(
+  null
+);
 
 const Context = createContext<ViewContext | null>(null);
 const noMenu: ItemMenu = () => undefined;
@@ -77,9 +95,7 @@ export function inspectOnPress<T extends Element = Element>(
 function keepNativeEditor(event: MouseEvent<HTMLElement>) {
   if (
     event.target instanceof Element &&
-    event.target.closest(
-      'input, textarea:not(.br-data-tools__preview[readonly]), select, [contenteditable]:not([contenteditable=false])'
-    )
+    event.target.closest('input, textarea, select, [contenteditable]:not([contenteditable=false])')
   ) {
     event.stopPropagation();
   }
@@ -106,6 +122,14 @@ async function copy(text: string) {
 export function ViewInteraction({ children, title = '', onAsk }: InteractionProps) {
   const current = useRef<Item | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  // A selection that runs past this view is about the conversation around it,
+  // whose own menu takes the click (`TranscriptSelectionMenu`).
+  const [passed, setPassed] = useState(false);
+  const pass = (event: MouseEvent<HTMLElement>) => {
+    const next =
+      event.target instanceof Node && selectionReachesOutside(event.currentTarget, event.target);
+    if (next !== passed) flushSync(() => setPassed(next));
+  };
   const context = useMemo<ViewContext>(() => {
     const details = new Map<symbol, DetailSource>();
     return {
@@ -162,7 +186,9 @@ export function ViewInteraction({ children, title = '', onAsk }: InteractionProp
       >
         <ContextMenuTrigger
           asChild
-          onContextMenu={capture}
+          disabled={passed}
+          onContextMenuCapture={pass}
+          onContextMenu={passed ? undefined : capture}
           onPointerDown={(event) => {
             if (longPressPointer(event)) capture(event);
           }}
@@ -176,6 +202,7 @@ export function ViewInteraction({ children, title = '', onAsk }: InteractionProp
         <ContextMenuContent onCloseAutoFocus={(event) => event.preventDefault()}>
           {onAsk && (
             <ContextMenuItem
+              action="ask"
               disabled={!snapshot?.text}
               onSelect={() => snapshot && onAsk(snapshot.text, snapshot.selection, snapshot.state)}
             >
@@ -183,6 +210,7 @@ export function ViewInteraction({ children, title = '', onAsk }: InteractionProp
             </ContextMenuItem>
           )}
           <ContextMenuItem
+            action="copy"
             disabled={!snapshot?.text}
             onSelect={() => {
               if (snapshot?.text) void copy(snapshot.text);

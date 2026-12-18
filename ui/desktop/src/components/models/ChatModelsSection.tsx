@@ -5,6 +5,7 @@ import { PAGE_MOUNT_PROVIDER_CATALOG } from '../../utils/providerCatalogRead';
 import { SettingSection } from '../ui/setting-row';
 import { Disclosure } from '../ui/disclosure';
 import ProviderCatalog, { type ProviderRowDecoration } from '../settings/providers/ProviderCatalog';
+import { useProvidersInUse } from '../settings/providers/useProvidersInUse';
 import LocalModelInventory from '../settings/models/LocalModelInventory';
 import { llamaServerStore, useLlamaServer } from '../settings/models/llamaServerStore';
 import { isInstalled } from '../settings/models/localModelFacts';
@@ -42,12 +43,10 @@ export default function ChatModelsSection({
   addCustomProviderRequest,
   openDownloaded = false,
 }: ChatModelsSectionProps) {
-  const { getProviders, providersList, read } = useConfig();
+  const { getProviders, providersList } = useConfig();
   const [loading, setLoading] = useState(providersList.length === 0);
-  // `undefined` until read: the catalog holds its opening tab until it knows (`holdUntilSettled`).
-  const [configuredProvider, setConfiguredProvider] = useState<string | null | undefined>(
-    undefined
-  );
+  // Read once: the catalog holds its opening tab and its rows' order until it knows.
+  const { configuredProvider, alsoInUse } = useProvidersInUse();
   const initialLoadDone = useRef(!loading);
   const [downloadedOpen, setDownloadedOpen] = useState(openDownloaded);
   useEffect(() => {
@@ -64,22 +63,6 @@ export default function ChatModelsSection({
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Which provider is bound now, read once to pick the opening tab (`defaultCatalogTab`).
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const value = ((await read('BIOROUTER_PROVIDER', false)) as string) || '';
-        if (!cancelled) setConfiguredProvider(value.trim() || null);
-      } catch {
-        if (!cancelled) setConfiguredProvider(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [read]);
 
   const refreshProviders = useCallback(async () => {
     if (!initialLoadDone.current) return;
@@ -128,6 +111,7 @@ export default function ChatModelsSection({
         refreshProviders={refreshProviders}
         setView={setView}
         configuredProvider={configuredProvider}
+        alsoInUse={alsoInUse}
         initialTab={openDownloaded ? 'local' : null}
         decorateRow={decorateRow}
         onProviderSaved={onProviderSaved}

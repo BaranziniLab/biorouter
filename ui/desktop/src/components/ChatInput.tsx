@@ -1,7 +1,17 @@
-import type { AnswerEditor } from '../a2ui/composerDraft';
+import { AnswerChips, type AnswerChipsHandle } from '../a2ui/ask/AnswerChips';
+import type { AskPane } from '../a2ui/askPane';
+import { swapParagraph, type AnswerEditor } from '../a2ui/composerDraft';
 import { apiKeyShapeIn, KEY_PASTE_COPY } from '../utils/apiKeyShape';
 import { onQuotedText, quoteReference } from '../utils/quotedText';
-import React, { useRef, useState, useEffect, useLayoutEffect, useMemo, useCallback } from 'react';
+import React, {
+  useRef,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useCallback,
+  useSyncExternalStore,
+} from 'react';
 import { annotationContextText, onArtifactAnnotation } from '../utils/annotationChannel';
 import { ArrowUp, EyeOff } from './icons/app-icons';
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip';
@@ -12,6 +22,7 @@ import { ChatState } from '../types/chatState';
 import { LocalMessageStorage } from '../utils/localMessageStorage';
 import { useSessionWorkingDir } from './bottom_menu/useSessionWorkingDir';
 import { ModelEffortChip } from './bottom_menu/ModelEffortChip';
+import { FigureChips } from './artifacts/ArtifactActions';
 import { ComposerFooter } from './bottom_menu/ComposerFooter';
 import { useSessionUsageLimit } from './bottom_menu/useSessionUsageLimit';
 import { USAGE_LIMIT_COPY } from './bottom_menu/copy';
@@ -48,8 +59,12 @@ import { liveContextWindow } from '../utils/liveContextWindow';
 import { isTerminalFocused } from '../utils/terminalFocus';
 import type { ProviderDetails, SessionClassification } from '../api/types.gen';
 import { getPredefinedModelsFromEnv } from './settings/models/predefinedModelsUtils';
-import { getSteerShortcutText } from '../utils/keyboardShortcuts';
+import { shortcutText } from '../shortcuts/format';
+import { shortcutSurface, shortcutSystem } from '../shortcuts/platform';
+import { shortcut, type CommandId } from '../shortcuts/registry';
+import { useStopKey } from '../shortcuts/useStopKey';
 import { COMPOSER_COPY } from './composer/copy';
+import { CHAT_COLUMN_CHROME } from './Layout/yieldLadder';
 import {
   DictationButton,
   DictationHoldReason,
@@ -316,6 +331,9 @@ function draftFilesOf(files: readonly DroppedFile[]): DroppedFile[] {
   return files.filter((file) => !file.isLoading);
 }
 
+/** A command's key as a tooltip says it, or null where it has none. */
+const keyOf = (id: CommandId) => shortcutText(shortcut(id), shortcutSystem(), shortcutSurface());
+
 // Constants for image handling
 const MAX_IMAGES_PER_MESSAGE = 5;
 const MAX_IMAGE_SIZE_MB = 3;
@@ -431,6 +449,10 @@ interface ModelLimit {
 
 interface ChatInputProps {
   answerEditor?: React.Ref<AnswerEditor>;
+  /** This pane's questions. Absent where none can be answered (Home, a read only tab). */
+  askPane?: AskPane;
+  /** The last answer stopped or ended with nothing: offers **Continue** (`a2ui/askPane.ts`). */
+  canContinue?: boolean;
   quoteScope?: string;
   sessionIncarnation?: string;
   sessionId: string | null;
@@ -593,8 +615,17 @@ interface ChatInputProps {
   draftDecisionSettings?: DecisionSettings | null;
 }
 
+/** Answers need this much room beside the pane's gutters (a pane of 320px). */
+const ANSWERS_MIN_WIDTH = 320 - CHAT_COLUMN_CHROME;
+/** The same test as for a follow-up: a path is an answer, `/compact` is not. */
+const STARTS_WITH_COMMAND = /^\/[^\s/]+(?:\s|$)/;
+const noQuestions = () => () => {};
+const noQuestion = () => undefined;
+
 export default function ChatInput({
   answerEditor,
+  askPane,
+  canContinue,
   quoteScope: providedQuoteScope,
   sessionIncarnation,
   sessionId,
@@ -1986,6 +2017,46 @@ export default function ChatInput({
     [displayValue, setComposerText]
   );
 
+  // ---- Questions (a2ui/askPane.ts) ------------------------------------------
+  //
+  // The composer holds the answers to one short question as a row above the card, or **Continue**.
+  // While the agent waits, what is typed here is the answer.
+  const asked = useSyncExternalStore(
+    askPane?.host.subscribe ?? noQuestions,
+    askPane?.host.current ?? noQuestion
+  );
+  const waitingAsk = asked?.waiting ? asked : undefined;
+  const chipsAsk = asked && askPane?.host.place(asked.key) === 'composer' ? asked : undefined;
+  const isDraftEmpty =
+    displayValue === '' &&
+    !pastedImages.length &&
+    !allDroppedFiles.length &&
+    !queuedMessages.length;
+  const answersRef = useRef<AnswerChipsHandle>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const focusField = () => textAreaRef.current?.focus();
+  React.useImperativeHandle(
+    askPane?.seat,
+    () => {
+      const isEmpty = () =>
+        displayValueRef.current === '' &&
+        !pastedImagesRef.current.length &&
+        !localDroppedFilesRef.current.length &&
+        !parentDroppedFilesRef.current.length &&
+        !queuedMessagesRef.current.length;
+      return {
+        isEmpty,
+        isFree: () =>
+          isEmpty() &&
+          !!composerRef.current?.isConnected &&
+          composerRef.current.offsetWidth >= ANSWERS_MIN_WIDTH &&
+          !composerRef.current.closest('[inert],[hidden]'),
+        focus: () => textAreaRef.current?.focus(),
+      };
+    },
+    []
+  );
+
   // ---- Dictation (DD-60 to DD-63, DD-71) ------------------------------------
   //
   // The microphone left of Send, the chord in the field, and the three submit
@@ -2694,7 +2765,12 @@ export default function ChatInput({
   );
 
   const steerText = useCallback(
-    (content: string, putBack?: () => boolean, spans: DictatedSpan[] = []) => {
+    (
+      content: string,
+      putBack?: () => boolean,
+      spans: DictatedSpan[] = [],
+      onTaken?: () => void
+    ) => {
       if (!onSteer) return;
       void onSteer(content).then((accepted) => {
         if (accepted) {
@@ -2702,6 +2778,7 @@ export default function ChatInput({
           // once it consumes it, so nothing is appended to the transcript here.
           LocalMessageStorage.addMessage(content);
           postCorrectionObservations(spans, sessionId ?? undefined);
+          onTaken?.();
         } else if (!putBack?.()) {
           sendOrQueueText(content, spans);
         }
@@ -2733,6 +2810,32 @@ export default function ChatInput({
     releaseComposerText,
     holdForKeyShape,
   ]);
+
+  /**
+   * While the agent waits for an answer, typed words are the answer. They join the running turn
+   * first, and the question ends only once they are taken: refused, they come back to the field and
+   * the question still waits. This goes before the queue, where "no" or "wait" would stop the turn.
+   */
+  const answerWithTypedWords = (): boolean => {
+    const text = displayValue.trim();
+    if (!waitingAsk || !canSteer || !text || pastedImages.length || allDroppedFiles.length) {
+      return false;
+    }
+    if (STARTS_WITH_COMMAND.test(text)) return false;
+    if (holdForKeyShape(text, true)) return true;
+    const typed = displayValue;
+    const released = releaseComposerText('steer');
+    const putBack = () => {
+      if (queueDisposedRef.current) return false;
+      takeBack({ text: typed, dictation: released, images: [], files: [] });
+      return true;
+    };
+    steerText(text, putBack, mapDictatedSpans(released, typed, text), waitingAsk.skip);
+    setDisplayValue('');
+    setValue('');
+    focusField();
+    return true;
+  };
 
   /** BR-61: send a queued message into the running turn without stopping it. */
   const handleSteerMessage = (messageId: string) => {
@@ -2797,6 +2900,19 @@ export default function ChatInput({
     modelConfigStatus,
     effectiveModel?.provider ?? currentProvider
   );
+
+  // One row, one meaning: a question's answers, or else Continue. The row keeps its place while
+  // something is typed, so the transcript above does not move with the first letter.
+  const offersContinue =
+    !asked && !!askPane && !!canContinue && !isLoading && !submissionBlocked && !noModelConfigured;
+  const showsAnswers = (!!chipsAsk || offersContinue) && isDraftEmpty;
+  // Set by the press itself: a second one can come before the chat has started to answer. Over once
+  // it has, or when the word came back to the draft unsent.
+  const continued = useRef(false);
+  const canPressContinue = offersContinue && isDraftEmpty;
+  useLayoutEffect(() => {
+    if (!canPressContinue) continued.current = false;
+  }, [canPressContinue]);
 
   // Why a chat whose Crew access lapsed cannot send, for Enter to say instead of doing nothing.
   const crewHold = useCrewComposerHold(sessionId);
@@ -3119,6 +3235,17 @@ export default function ChatInput({
       }
     }
 
+    // Up from the empty field goes to the answers above it. With Cmd or Ctrl it is history.
+    if (
+      evt.key === 'ArrowUp' &&
+      showsAnswers &&
+      !(evt.metaKey || evt.ctrlKey || evt.altKey || evt.shiftKey || isComposing)
+    ) {
+      evt.preventDefault();
+      answersRef.current?.focus();
+      return;
+    }
+
     // Handle history navigation first
     handleHistoryNavigation(evt);
 
@@ -3130,8 +3257,10 @@ export default function ChatInput({
       }
 
       if (evt.altKey) {
-        // The newline belongs to the prose, not after the reference block.
-        setComposerBody(composerBody + '\n');
+        // The browser writes nothing for this one. Typed into the field, the line break lands at
+        // the caret, can be undone, and reaches `handleChange` as Shift+Enter's does.
+        evt.preventDefault();
+        document.execCommand('insertText', false, '\n');
         return;
       }
 
@@ -3145,6 +3274,7 @@ export default function ChatInput({
 
   /** What Enter does once the private draft question, if any, has been answered. */
   const sendFromEnter = (steering: boolean) => {
+    if (answerWithTypedWords()) return;
     // BR-61: Cmd/Ctrl+Enter while a turn is running steers it — the message
     // reaches the model on its next step instead of waiting for the turn to end.
     if (steering) {
@@ -3201,6 +3331,7 @@ export default function ChatInput({
 
   /** What the form's submit does once the private draft question has been answered. */
   const submitFromForm = () => {
+    if (answerWithTypedWords()) return;
     if (isLoading && hasSubmittableContent) {
       handleInterruptionAndQueue();
       return;
@@ -3453,6 +3584,20 @@ export default function ChatInput({
         });
         return true;
       },
+      swap: (old: string, text: string) => {
+        const field = writableField();
+        if (!field) return false;
+        const { body, refs } = splitComposerText(displayValueRef.current);
+        if (/^\s*\/[^\s/]+(?:\s|$)/.test(body)) return false;
+        const swapped = swapParagraph(body, old, text);
+        if (swapped === undefined) return false;
+        const next = joinComposerText(swapped, refs);
+        displayValueRef.current = next;
+        setHasUserTyped(true);
+        setComposerText(next);
+        field.focus();
+        return true;
+      },
     };
   });
 
@@ -3645,6 +3790,15 @@ export default function ChatInput({
     });
   };
 
+  // Escape stops the answer, a draft in the box or not. The draft stays.
+  useStopKey({
+    running: isWorking,
+    composer: composerRef,
+    field: textAreaRef,
+    busy: () => isComposing || dictationHoldsComposer || (mentionPopover.isOpen && !decisionChat),
+    stop: () => void stopAck.trigger(false),
+  });
+
   // The one place Send and Stop swap. Stop shows only for a running turn; a
   // chat that is still being created or loaded shows Send with a spinner.
   const isStarting = chatState === ChatState.LoadingConversation && !hasSubmittableContent;
@@ -3671,6 +3825,7 @@ export default function ChatInput({
     sendTooltipText
   );
 
+  const steerKey = keyOf('turn.steer');
   const sendOrStop = showStop ? (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -3681,6 +3836,8 @@ export default function ChatInput({
           // starts and ends.
           size="default"
           shape="round"
+          // The agent waits for the person, so Stop is not the thing to press.
+          variant={waitingAsk ? 'secondary' : undefined}
           className={cn('flex-shrink-0', stopAck.acknowledged && 'scale-90')}
           data-testid="chat-stop-button"
           data-stop-acknowledged={stopAck.acknowledged}
@@ -3692,7 +3849,9 @@ export default function ChatInput({
         </Button>
       </TooltipTrigger>
       <TooltipContent>
-        {stopAck.acknowledged ? COMPOSER_COPY.stop.tooltipAcknowledged : COMPOSER_COPY.stop.tooltip}
+        {stopAck.acknowledged
+          ? COMPOSER_COPY.stop.tooltipAcknowledged
+          : `${COMPOSER_COPY.stop.tooltip} · ${keyOf('turn.stop')}`}
       </TooltipContent>
     </Tooltip>
   ) : (
@@ -3735,8 +3894,8 @@ export default function ChatInput({
         {/* The steer chord, named only while a turn is running and plain Enter
             would queue this message instead. The tooltip's own ink: muted ink
             on the inverse ground is too faint to read. */}
-        {canSteer && !isAnyImageLoading && !isAnyDroppedFileLoading && (
-          <p>{COMPOSER_COPY.send.steerHint(getSteerShortcutText())}</p>
+        {canSteer && !waitingAsk && !isAnyImageLoading && !isAnyDroppedFileLoading && steerKey && (
+          <p>{COMPOSER_COPY.send.steerHint(steerKey)}</p>
         )}
       </TooltipContent>
     </Tooltip>
@@ -3752,6 +3911,7 @@ export default function ChatInput({
     // The drop target is the WRAPPER, so a file dropped on the footer still
     // attaches.
     <div
+      ref={composerRef}
       className="relative flex w-full flex-col gap-1"
       data-drop-zone="true"
       data-drag-active={isDraggingOver ? 'true' : 'false'}
@@ -3760,6 +3920,30 @@ export default function ChatInput({
       onDragOver={handleLocalDragOver}
       onDragLeave={handleLocalDragLeave}
     >
+      {(chipsAsk || offersContinue) && (
+        <div className="br-composer-answers" inert={!isDraftEmpty}>
+          <AnswerChips
+            key={chipsAsk?.key ?? 'continue'}
+            ref={answersRef}
+            label={chipsAsk?.title}
+            options={chipsAsk?.options ?? [COMPOSER_COPY.continueAnswer]}
+            choose={(label) => {
+              focusField();
+              if (chipsAsk) chipsAsk.choose(label);
+              else if (!continued.current) continued.current = askPane?.send(label) ?? false;
+            }}
+            skip={
+              chipsAsk?.waiting && chipsAsk.skip
+                ? () => {
+                    focusField();
+                    chipsAsk.skip?.();
+                  }
+                : undefined
+            }
+            leave={focusField}
+          />
+        </div>
+      )}
       <div
         ref={composerCardRef}
         // The page ground with a resting hairline (R-32); the focus and working
@@ -3767,7 +3951,7 @@ export default function ChatInput({
         className={composerCardClassName({ isDraggingOver })}
         // THE WORKING EDGE: an attribute, not a class, so the hook is something
         // Tailwind never had to generate. Absent when idle.
-        data-working={isWorking ? 'true' : undefined}
+        data-working={isWorking && !waitingAsk ? 'true' : undefined}
         // Empty or written: the hook the empty-to-written motion keys off.
         data-composer-empty={hasSubmittableContent ? undefined : 'true'}
       >
@@ -3909,6 +4093,16 @@ export default function ChatInput({
           </div>
         )}
 
+        {/* While the draft is about a figure. Nothing is sent. */}
+        <FigureChips
+          sessionId={sessionId}
+          draft={composerBody}
+          onDraft={(body) => {
+            setComposerBody(body);
+            focusField();
+          }}
+        />
+
         {/* THE ONE LINE (owner, 2026-11-13): `+`, the text, the microphone and
             Send, side by side. The text grows upward with what is typed; the
             controls keep to the last line (`.br-composer-row`, composer.css). */}
@@ -3963,9 +4157,11 @@ export default function ChatInput({
                   ? CHIP_COMMANDS[composerCommand].placeholder
                   : decisionChat
                     ? DECISION_CHAT_PLACEHOLDER
-                    : (followUp ?? (messagesLength ?? 0) > 0)
-                      ? COMPOSER_COPY.placeholderFollowUp
-                      : COMPOSER_COPY.placeholderEmpty)
+                    : asked
+                      ? COMPOSER_COPY.placeholderAnswer
+                      : (followUp ?? (messagesLength ?? 0) > 0)
+                        ? COMPOSER_COPY.placeholderFollowUp
+                        : COMPOSER_COPY.placeholderEmpty)
               }
               // The prose after the command chip: every textarea offset is a
               // prose offset (`utils/composerCommand.ts`).

@@ -8,8 +8,11 @@
  *
  * The shapes are the distinctive prefixes Biorouter's provider auto-detection reads
  * (`candidates_for_key` in `crates/biorouter/src/providers/auto_detect.rs`) plus OpenAI's
- * `sk-` and AWS's access key ids. A shape needs enough characters after its prefix to be a key
- * rather than a word that starts the same way.
+ * `sk-`, AWS's access key ids, and Hugging Face and GitHub tokens. Those last two are the shapes
+ * a question's answer is refused for too (`neverAsked.keys` in
+ * `crates/biorouter-mcp/src/a2ui/catalog.json`), with the same lengths, so a typed message and
+ * a typed answer warn about the same keys. A shape needs enough characters after its prefix to
+ * be a key rather than a word that starts the same way.
  */
 const KEY_SHAPES: ReadonlyArray<{ name: string; pattern: RegExp }> = [
   { name: 'Anthropic', pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
@@ -18,6 +21,8 @@ const KEY_SHAPES: ReadonlyArray<{ name: string; pattern: RegExp }> = [
   { name: 'Groq', pattern: /\bgsk_[A-Za-z0-9]{20,}/ },
   { name: 'xAI', pattern: /\bxai-[A-Za-z0-9]{20,}/ },
   { name: 'AWS', pattern: /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/ },
+  { name: 'Hugging Face', pattern: /\bhf_[A-Za-z0-9]{30,}/ },
+  { name: 'GitHub', pattern: /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{22,})/ },
 ];
 
 /** The provider whose key shape `text` contains, or `null`. Anthropic's shape is read first. */

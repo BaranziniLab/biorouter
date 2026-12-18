@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import SearchBar from './SearchBar';
+import { atKeyboard } from '../../test/keyboard';
 import { findInChatCopy } from './searchCopy';
 
 describe('SearchBar', () => {
@@ -88,7 +89,9 @@ describe('SearchBar', () => {
     render(<SearchBar onSearch={vi.fn()} onClose={onClose} />);
 
     fireEvent.click(screen.getByRole('button', { name: findInChatCopy.close }));
+    const restore = atKeyboard('mac');
     fireEvent.keyDown(window, { key: 'f', metaKey: true });
+    restore();
 
     const overlay = screen.getByTestId('conversation-search-bar').parentElement as HTMLElement;
     expect(overlay).toHaveAttribute('data-state', 'open');

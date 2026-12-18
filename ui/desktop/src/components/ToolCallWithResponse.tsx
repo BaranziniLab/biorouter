@@ -1,5 +1,6 @@
 import './tool-call.css';
 import { A2UIResource } from '../a2ui/Answer';
+import { inlinePages, isOwnFigure } from '../a2ui/hostFigure';
 import { reservedResource, selectToolSurface } from '../a2ui/toolResource';
 import type { Prompt } from '../a2ui/protocol';
 import {
@@ -11,7 +12,7 @@ import {
 } from '../utils/operationOutcome';
 import { ToolContentPreview } from './ToolContentPreview';
 import { ToolCallStatus } from './ToolCallStatusIndicator';
-import { toolGlyphFor } from '../utils/toolGlyph';
+import { parseToolName, toolGlyphFor } from '../utils/toolGlyph';
 import React from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { useResolvedTheme, useThemeFamily } from '../contexts/ThemeContext';
@@ -29,6 +30,7 @@ import {
   NotificationEvent,
 } from '../types/message';
 import { toolIdentifierToTitleCase } from '../utils';
+import { extensionDisplayName } from './settings/extensions/extensionDisplayName';
 import { SettingsToolRowActions } from './settings/toolRow/SettingsToolRowActions';
 import { isSettingsRowItem, settingsToolRowFrom } from './settings/toolRow/settingsToolRow';
 import { isBrowserSurface } from '../utils/surface';
@@ -45,12 +47,14 @@ import { AlertTriangle, FileText } from './icons/app-icons';
 import MCPUIResourceRenderer from './MCPUIResourceRenderer';
 import { isUIResource } from '@mcp-ui/client';
 import { CallToolResponse, Content, EmbeddedResource } from '../api';
+import { InlineFigure } from './artifacts/InlineFigure';
 import type { ArtifactSource } from './artifacts/artifactTypes';
 import {
   basenameFromPath,
   fileArtifactPathsFromSuccessfulToolCall,
   PROVIDER_EXECUTED_KEY,
 } from './artifacts/artifactUtils';
+import { pictureMark } from '../utils/pictureMark';
 import { crossAffiliationOffer } from '../utils/crossAffiliation';
 import { personFacingToolError } from '../utils/repetitionStop';
 import { CrossAffiliationAcceptCard } from './privacy/CrossAffiliationAcceptCard';
@@ -481,6 +485,23 @@ function getToolResultError(toolResult: unknown): string | null {
   return 'The tool reported that it could not complete the request.';
 }
 
+/**
+ * What the agent is told of a page the person has not allowed its model to read yet
+ * (`SITE_NOT_ALLOWED` in `agents/panel_context.rs`, `closedSentence` in
+ * `browser/agent/driver.ts`), from the side panel's tools and from the browser's.
+ */
+const SITE_NOT_ALLOWED =
+  /^(?:Biorouter Browser could not do that: )?The person has not allowed this site for this chat's model yet\./;
+
+/** Whether a call only waits for the person to press Allow: nothing failed. */
+function waitsForSite(toolName: string, error: string | null | undefined): boolean {
+  return (
+    !!error &&
+    ['workspace', 'browser'].includes(parseToolName(toolName).extension) &&
+    SITE_NOT_ALLOWED.test(personFacingToolError(plainToolFailureText(error)))
+  );
+}
+
 /** Text content that holds nothing to read, and nothing else beside it. */
 function isBlankTextResult(content: Content): boolean {
   const record = content as Record<string, unknown>;
@@ -599,6 +620,18 @@ export function exploreStepOf(
   return carriesArtifact ? null : { kind, running: false };
 }
 
+/** A page is drawn in the answer, or has its card there. Its encoded text is nothing to read. */
+const isPage = ({ mimeType }: EmbeddedResource['resource']) =>
+  /^text\/html\b/i.test(mimeType ?? '');
+const isDrawnBelow = (resource: EmbeddedResource['resource']) =>
+  isPage(resource) || reservedResource(resource);
+
+/** Who made a page, when it was not Biorouter. */
+function pageMaker(toolName: string): string | undefined {
+  const [extension, tool] = toolName.split('__');
+  return tool && !isOwnFigure(toolName) ? extensionDisplayName(extension) : undefined;
+}
+
 function ToolCallWithResponseContent({
   allowA2UI = false,
   sessionId,
@@ -614,11 +647,18 @@ function ToolCallWithResponseContent({
   workingDir,
 }: ToolCallWithResponseProps) {
   const toolCall = toolCallOf(toolRequest);
+  const toolName = toolCall?.name ?? '';
+  const toolResult = toolResponse?.toolResult;
+  // A page can be several hundred kilobytes, so it is read once and not with every word that streams.
+  const { contents, pages } = React.useMemo(() => {
+    const contents = getToolResultContent(toolResult);
+    return { contents, pages: inlinePages(toolName, toolRequest.id, contents) };
+  }, [toolResult, toolName, toolRequest.id]);
   if (!toolCall) {
     return null;
   }
 
-  const resources = getToolResultContent(toolResponse?.toolResult).filter(isEmbeddedResource);
+  const resources = contents.filter(isEmbeddedResource);
   const providerExecution = providerExecutionOf(toolRequest, toolResponse);
   const surface =
     allowA2UI &&
@@ -636,6 +676,9 @@ function ToolCallWithResponseContent({
     !getToolResultError(toolResponse.toolResult)
       ? selectToolSurface(toolCall.name, resources)
       : null;
+
+  const page = surface?.figure && pages.get(surface.figure);
+  const prompt = liveChat ? onA2UIPrompt : undefined;
 
   const writtenFiles = fileArtifactPathsFromSuccessfulToolCall(
     toolCall.name,
@@ -689,36 +732,36 @@ function ToolCallWithResponseContent({
           </div>
         );
       })}
-      {surface && (
+      {surface && !page && (
         <div className="mt-2">
           <A2UIResource
             key={JSON.stringify([sessionId, toolRequest.id, surface.uri])}
             source={surface.source}
-            onPrompt={liveChat ? onA2UIPrompt : undefined}
-            figureRequest={
-              liveChat && surface.figure
-                ? {
-                    surfaceUri: surface.uri,
-                    artifactUri: surface.figure.resource.uri,
-                    args: toolCall.arguments,
-                  }
-                : undefined
-            }
-            figure={
-              surface.figure ? (
-                <MCPUIResourceRenderer
-                  content={{ ...surface.figure, type: 'resource' }}
-                  onOpenArtifact={onOpenArtifact}
-                />
-              ) : undefined
-            }
+            asks={surface.asks}
+            onPrompt={prompt}
+            viewKey={`${toolRequest.id}/0`}
+            onOpenArtifact={onOpenArtifact}
           />
         </div>
       )}
       {resources.map((content, index) => {
-        if (content === surface?.figure || reservedResource(content.resource)) return null;
+        if (reservedResource(content.resource)) return null;
         const resourceContent = { ...content, type: 'resource' as const };
         if (!/^file:/i.test(content.resource.uri) && !isUIResource(resourceContent)) return null;
+        const inline = pages.get(content);
+        if (inline)
+          return (
+            <InlineFigure
+              key={JSON.stringify([sessionId, inline.key, index])}
+              source={inline}
+              callId={toolRequest.id}
+              sessionId={sessionId}
+              surface={inline === page ? surface?.source : undefined}
+              from={pageMaker(toolCall.name)}
+              onPrompt={prompt}
+              onOpenArtifact={onOpenArtifact}
+            />
+          );
         return (
           <div key={index} className="mt-2">
             <MCPUIResourceRenderer content={resourceContent} onOpenArtifact={onOpenArtifact} />
@@ -965,6 +1008,27 @@ const summarizeOrchestration = (args: Record<string, unknown>): string => {
       return 'Reading the phase plan';
     default:
       return 'Updating the phase plan';
+  }
+};
+
+/** A label for reading the side panel, or for a change to what it shows. */
+const summarizePanelCall = (toolName: string, args: Record<string, unknown>): string => {
+  if (toolName === 'workspace_read_panel') {
+    return args.capture === true ? 'Capturing the side panel' : 'Reading the side panel';
+  }
+  const target = compactValue(args.target ?? '');
+  switch (args.action) {
+    case 'open':
+      // An address, a file or a folder has a name to say. The id of a figure has none.
+      return /[\\/.]/.test(target) && !target.startsWith('ui://')
+        ? `Opening ${basename(target)} in the side panel`
+        : 'Opening a tab in the side panel';
+    case 'close':
+      return 'Closing a side panel tab';
+    case 'reload':
+      return 'Reloading a side panel tab';
+    default:
+      return 'Showing a side panel tab';
   }
 };
 
@@ -1866,6 +1930,9 @@ function describeToolCall(
   // by its task, not by the fact that it is a delegation.
   if (toolName === 'subagent') return summarizeDelegation(args);
   if (toolName === 'workspace_orchestrate') return summarizeOrchestration(args);
+  if (toolName === 'workspace_read_panel' || toolName === 'workspace_show_in_panel') {
+    return summarizePanelCall(toolName, args);
+  }
   // One row per batch, counting what it asked of how many chunks (owner addendum A1).
   if (toolCall.name === DECIDE_TOOL_NAME) return summarizeDecideCall(args);
   if (isModelCheckCall(toolCall.name, args, modelSetupIsTheirs)) {
@@ -2330,11 +2397,14 @@ function ToolCallView({
   // "Stopped running ls"), so the row needs no suffix. The one exception is a
   // real progress message from a tool that is still working: issue #72's shell
   // heartbeat is how a quiet, slow command tells a person it is not hung.
+  const siteToAllow = waitsForSite(toolCall.name, toolError);
   const rowState: ToolRowState =
     loadingStatus === 'loading'
       ? 'running'
       : loadingStatus === 'error'
-        ? 'failed'
+        ? siteToAllow
+          ? 'site'
+          : 'failed'
         : loadingStatus === 'interrupted'
           ? 'stopped'
           : 'done';
@@ -2383,7 +2453,7 @@ function ToolCallView({
   // was an "Output" label over nothing (V2-19); it says "No output" instead.
   const visibleResults = listedResults.filter((result) => {
     if (isBlankTextResult(result)) return false;
-    if (isEmbeddedResource(result) && reservedResource(result.resource)) return false;
+    if (isEmbeddedResource(result) && isDrawnBelow(result.resource)) return false;
     if (isSettingsRowItem(toolCall.name, result)) return false;
     if (
       toolCall.name !== 'dictionary__add_terms' ||
@@ -2399,7 +2469,10 @@ function ToolCallView({
       return true;
     }
   });
-  const outputWasBlank = listedResults.length > 0 && visibleResults.length === 0;
+  // A figure or a view is drawn under the row, so a call that answered with one printed something.
+  const outputWasBlank =
+    visibleResults.length === 0 &&
+    listedResults.some((result) => !isEmbeddedResource(result) || !isDrawnBelow(result.resource));
   const showProgress = toolResults.length === 0 && progressEntries.length > 0;
   const hasBody =
     hasToolGraph ||
@@ -2498,7 +2571,11 @@ function ToolCallView({
 
       {toolError && (
         <div className="flex min-w-0 flex-col gap-2">
-          <ToolFailureNotice title={TOOL_ROW_COPY.error} message={toolError} />
+          {siteToAllow ? (
+            <p className="text-supporting text-text-muted">{TOOL_ROW_COPY.allowSite}</p>
+          ) : (
+            <ToolFailureNotice title={TOOL_ROW_COPY.error} message={toolError} />
+          )}
           {refusalHint && <p className="text-supporting text-text-muted">{refusalHint}</p>}
           {/*
             Issue #56, DR-26 / Task 57 — the accept control, on the surface the
@@ -2572,7 +2649,7 @@ function ToolCallView({
       statusLabel={
         operationError && !toolError
           ? 'Operation failed; status lookup completed'
-          : TOOL_ROW_COPY.statusLabel(toolCallStatus)
+          : TOOL_ROW_COPY.statusLabel(siteToAllow ? 'waiting' : toolCallStatus)
       }
       open={isOpen}
       onOpenChange={setOpenChoice}
@@ -2864,6 +2941,8 @@ function ExecutedCallsView({ calls, dropped }: { calls: ExecutedToolCall[]; drop
 
 function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
   const operationError = operationFailureText(call.operation ?? null);
+  const siteToAllow = call.status === 'error' && waitsForSite(call.tool, call.error);
+  const rowState = siteToAllow ? 'site' : call.status === 'error' ? 'failed' : 'done';
   const parsedArgs = parsedCallArguments(call.args);
   const taskSummary = call.todoTasks
     ? summarizeTodoBatch(parsedArgs ?? {}, call.todoTasks)
@@ -2891,13 +2970,15 @@ function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
         label={
           operationError && call.status === 'ok'
             ? `Operation failed · ${toolRowLabel(summary, 'done')}`
-            : toolRowLabel(summary, call.status === 'error' ? 'failed' : 'done')
+            : toolRowLabel(summary, rowState)
         }
-        tone={call.status === 'error' || operationError ? 'danger' : 'muted'}
+        tone={rowState === 'failed' || operationError ? 'danger' : 'muted'}
         statusLabel={
           operationError && call.status === 'ok'
             ? 'Operation failed; status lookup completed'
-            : TOOL_ROW_COPY.statusLabel(call.status === 'error' ? 'error' : 'success')
+            : TOOL_ROW_COPY.statusLabel(
+                siteToAllow ? 'waiting' : call.status === 'error' ? 'error' : 'success'
+              )
         }
       />
       <div className="flex min-w-0 flex-col gap-2 pl-6">
@@ -2915,7 +2996,11 @@ function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
         ) : (
           <div className="text-supporting text-text-muted">{TOOL_ROW_COPY.noArguments}</div>
         )}
-        {call.error && <ToolFailureNotice message={call.error} />}
+        {siteToAllow ? (
+          <p className="text-supporting text-text-muted">{TOOL_ROW_COPY.allowSite}</p>
+        ) : (
+          call.error && <ToolFailureNotice message={call.error} />
+        )}
         {operationError && <ToolFailureNotice title="Operation failed" message={operationError} />}
       </div>
     </div>
@@ -2966,6 +3051,7 @@ function ToolResultView({ result, onOpenArtifact, workingDir }: ToolResultViewPr
       )}
       {hasImage(result) && (
         <img
+          {...pictureMark()}
           src={`data:${result.mimeType};base64,${result.data}`}
           alt={TOOL_ROW_COPY.imageAlt}
           className="h-auto max-w-full rounded-element"

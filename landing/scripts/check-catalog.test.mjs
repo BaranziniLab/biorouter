@@ -47,6 +47,7 @@ import { CREDITS_PATHS, buildCredits, cardCreditSites, curatorSites, serializeCr
 import { additionCommits } from './lib/app-skill-addition.mjs';
 import { withoutCrossKindBaseline } from './lib/mirror-baseline.mjs';
 import { DECLARATIONS_PATH, buildDeclarations, serializeDeclarations } from './lib/declarations.mjs';
+import { partsOf, readIcon, reference } from './lib/icon-check.mjs';
 
 const SCRIPTS = dirname(fileURLToPath(import.meta.url));
 const LANDING = process.env.LANDING_ROOT ? resolve(process.env.LANDING_ROOT) : join(SCRIPTS, '..');
@@ -1250,7 +1251,108 @@ test('PV16 reads the default branch of each active row, in the folder the extens
   const gptr = rows.find((r) => r.id === 'gptr');
   assert.equal(extensionRepoFileUrl(gptr, 'NOTICE'), 'https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/NOTICE');
   assert.ok(seen.includes('https://raw.githubusercontent.com/Broccolito/gptr/HEAD/mcp-bridge/manifest.json'));
+  // BiorOffice's .brxt is every file under extension/, where its README, NOTICE and manifest are.
+  for (const file of PV16_FILES) {
+    assert.ok(seen.includes(`https://raw.githubusercontent.com/BaranziniLab/biorouter-office/HEAD/extension/${file}`), file);
+  }
   assert.ok(seen.every((u) => u.startsWith('https://raw.githubusercontent.com/')));
+});
+
+// ---- PV16: each extension's icon.svg at its released tag ---------------------
+// An icon that passes the icon check (the export's drawing for the workflow).
+const PV16_ICON = [
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" color="#3a62a3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">',
+  '  <path d="M3 2.375L6.125 2.375A.625 .625 0 0 1 6.75 3L6.75 7.375A.625 .625 0 0 1 6.125 8L3 8A.625 .625 0 0 1 2.375 7.375L2.375 3A.625 .625 0 0 1 3 2.375Z"/>',
+  '  <path d="M9.875 2.375L13 2.375A.625 .625 0 0 1 13.625 3L13.625 4.875A.625 .625 0 0 1 13 5.5L9.875 5.5A.625 .625 0 0 1 9.25 4.875L9.25 3A.625 .625 0 0 1 9.875 2.375Z"/>',
+  '  <path d="M9.875 8L13 8A.625 .625 0 0 1 13.625 8.625L13.625 13A.625 .625 0 0 1 13 13.625L9.875 13.625A.625 .625 0 0 1 9.25 13L9.25 8.625A.625 .625 0 0 1 9.875 8Z"/>',
+  '  <path d="M3 10.5L6.125 10.5A.625 .625 0 0 1 6.75 11.125L6.75 13A.625 .625 0 0 1 6.125 13.625L3 13.625A.625 .625 0 0 1 2.375 13L2.375 11.125A.625 .625 0 0 1 3 10.5Z"/>',
+  '</svg>',
+  '',
+].join('\n');
+const pv16IconRow = () => ({ id: 'pv16iconagent', status: 'active', repository: 'Example/pv16-icon', release: { tag: 'v1.0.0' } });
+const iconOk = (text = PV16_ICON) => ({ status: 'ok', bytes: new TextEncoder().encode(text) });
+
+test('the PV16 icon fixture passes the icon check', () => {
+  const result = readIcon(PV16_ICON);
+  assert.equal(result.ok, true, result.problems?.join(' '));
+});
+
+test('PV16 reads each active extension\'s icon.svg at its release tag, in the folder the extension is built from', async () => {
+  const rows = CATALOGS.extensions.items;
+  const active = rows.filter((r) => r.status === 'active');
+  const seen = [];
+  const icons = await catalogCheck.fetchExtensionIcons(rows, { fetchImpl: async (url) => { seen.push(String(url)); return new Response('', { status: 404 }); } });
+  assert.deepEqual(Object.keys(icons).sort(), active.map((r) => r.id).sort());
+  assert.equal(seen.length, active.length);
+  for (const row of active) assert.ok(seen.includes(catalogCheck.extensionIconUrl(row)), row.id);
+  assert.ok(seen.every((u) => u.startsWith('https://raw.githubusercontent.com/') && u.endsWith('/icon.svg') && !u.includes('/HEAD/')));
+  const gptr = rows.find((r) => r.id === 'gptr');
+  assert.equal(catalogCheck.extensionIconUrl(gptr), `https://raw.githubusercontent.com/Broccolito/gptr/${encodeURIComponent(gptr.release.tag)}/mcp-bridge/icon.svg`);
+  const office = rows.find((r) => r.id === 'bioroffice');
+  assert.equal(catalogCheck.extensionIconUrl(office), `https://raw.githubusercontent.com/BaranziniLab/biorouter-office/${office.release.tag}/extension/icon.svg`);
+  const cdw = rows.find((r) => r.id === 'cdw');
+  assert.equal(catalogCheck.extensionIconUrl(cdw), `https://raw.githubusercontent.com/BaranziniLab/biorouter-ucsf-cdw/${cdw.release.tag}/icon.svg`);
+  // A tag is one path segment: a "+" or a "/" in it is encoded, never read as a path.
+  assert.equal(catalogCheck.extensionIconUrl({ id: 'x', repository: 'o/r', release: { tag: 'a+b/c' } }), 'https://raw.githubusercontent.com/o/r/a%2Bb%2Fc/icon.svg');
+  assert.equal(catalogCheck.extensionIconUrl({ id: 'x', repository: 'o/r', release: {} }), null);
+  assert.equal(catalogCheck.extensionIconUrl({ id: 'x', repository: 'not a repo', release: { tag: 'v1' } }), null);
+  // The default-branch reads are unchanged.
+  assert.equal(extensionRepoFileUrl(cdw, 'NOTICE'), 'https://raw.githubusercontent.com/BaranziniLab/biorouter-ucsf-cdw/HEAD/NOTICE');
+});
+
+test('PV16 reads an icon as bytes, a byte order mark and all, and refuses one over 4 KB', async () => {
+  const bom = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode(PV16_ICON)]);
+  const got = await fetchBounded('https://example.test/icon.svg', { fetchImpl: async () => new Response(bom, { status: 200 }), as: 'bytes' });
+  assert.equal(got.status, 'ok');
+  assert.deepEqual([...got.bytes], [...bom]);
+  const icons = await catalogCheck.fetchExtensionIcons([pv16IconRow()], { fetchImpl: async () => new Response('x'.repeat(5000), { status: 200 }) });
+  assert.equal(icons.pv16iconagent.status, 'error');
+  assert.match(icons.pv16iconagent.message, /larger than 4097 bytes/);
+});
+
+test('PV16 icons: an icon that passes and equals the mirror passes; every other case fails with its subject', () => {
+  const row = pv16IconRow();
+  const mirror = { [row.id]: Buffer.from(PV16_ICON) };
+  const run = (icon, m = mirror, own = []) => catalogCheck.ruleExtensionIcons([row], icon === undefined ? {} : { [row.id]: icon }, { mirror: m, own });
+  const subjects = (res) => res.failures.map((f) => f.subject);
+  assert.deepEqual(run(iconOk()).failures, []);
+  const missing = run({ status: 'missing' });
+  assert.deepEqual(subjects(missing), ['icon:pv16iconagent']);
+  assert.match(missing.failures[0].message, /Example\/pv16-icon\/v1\.0\.0\/icon\.svg does not exist/);
+  assert.match(missing.failures[0].message, /docs\/extensions\/package-icons\.md/);
+  assert.deepEqual(subjects(run({ status: 'error', message: 'no answer within 20000 ms' })), ['icon:pv16iconagent']);
+  assert.deepEqual(subjects(run(undefined)), ['icon:pv16iconagent']);
+  // The icon check's refusals: something that runs, a drawing off the grid.
+  const script = run(iconOk(PV16_ICON.replace('<path', '<script>x</script><path')));
+  assert.deepEqual(subjects(script), ['icon:pv16iconagent']);
+  assert.match(script.failures[0].message, /does not pass the icon check/);
+  assert.deepEqual(subjects(run(iconOk(PV16_ICON.replace('viewBox="0 0 16 16"', 'viewBox="0 0 24 24"')))), ['icon:pv16iconagent']);
+  // A copy of one of Biorouter's own icons.
+  const marks = readIcon(PV16_ICON).icon.marks;
+  const own = [reference('the icon of Fixture', marks.flatMap((m) => partsOf(m.d)), 0.035, 'extension:fixture')];
+  const copy = run(iconOk(), mirror, own);
+  assert.deepEqual(subjects(copy), ['icon:pv16iconagent']);
+  assert.match(copy.failures[0].message, /looks like the icon of Fixture/);
+  // The mirror: absent, or a single byte apart.
+  const absent = run(iconOk(), {});
+  assert.deepEqual(subjects(absent), ['icon-mirror:pv16iconagent']);
+  assert.match(absent.failures[0].message, /sync-icons\.mjs --only extension:pv16iconagent/);
+  assert.deepEqual(subjects(run(iconOk(), { [row.id]: Buffer.from(PV16_ICON.replace('</svg>\n', '</svg>')) })), ['icon-mirror:pv16iconagent']);
+  // Every failure is PV16, and a retired row is not read.
+  assert.ok(run({ status: 'missing' }).failures.every((f) => f.rule === 'PV16'));
+  assert.deepEqual(catalogCheck.ruleExtensionIcons([{ ...row, status: 'retired' }], {}, { mirror: {}, own: [] }).failures, []);
+});
+
+test('PV16 reads the mirror from catalog/icons/extension/<id>.svg', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pv16-icon-mirror-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(join(dir, 'icons', 'extension'), { recursive: true });
+  writeFileSync(join(dir, 'icons', 'extension', 'pv16iconagent.svg'), PV16_ICON);
+  const rows = [pv16IconRow(), { ...pv16IconRow(), id: 'pv16noicon' }, { ...pv16IconRow(), id: 'pv16retired', status: 'retired' }];
+  const mirror = catalogCheck.readExtensionIconMirror(dir, rows);
+  assert.deepEqual(Object.keys(mirror).sort(), ['pv16iconagent', 'pv16noicon']);
+  assert.equal(Buffer.from(mirror.pv16iconagent).toString('utf8'), PV16_ICON);
+  assert.equal(mirror.pv16noicon, null);
 });
 
 /** Runs check-catalog.mjs with the fake fetch preloaded; returns { status, stdout, urls }. */
@@ -1599,7 +1701,10 @@ test('--remote-repos runs PV16 against every active extension repository', { ski
   const active = CATALOGS.extensions.items.filter((r) => r.status === 'active');
   const run = cliWithFakeFetch('missing', '--remote-repos');
   assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.equal(run.urls.length, active.length * PV16_FILES.length);
+  // Three files on each default branch, and the icon at each release tag.
+  assert.equal(run.urls.length, active.length * (PV16_FILES.length + 1));
+  for (const row of active) assert.ok(run.urls.includes(catalogCheck.extensionIconUrl(row)), `${row.id}'s icon was not read`);
+  for (const row of active) assert.match(run.stdout, new RegExp(`FAIL \\[PV16\\] extension ${row.id}: .*icon\\.svg does not exist`));
   assert.ok(!run.urls.some((u) => u.includes('biorouter-skills')), '--remote-repos alone does not fetch the mirror');
   for (const row of active) assert.match(run.stdout, new RegExp(`FAIL \\[PV16\\] extension ${row.id}: `));
 });

@@ -3,21 +3,21 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 /**
- * Which controls keep their text out of a selection.
+ * What can be selected.
  *
- * The base layer makes buttons, tabs, menu items and options unselectable, so
- * a drag across the sidebar, a tab strip or a menu does not select its labels.
- * A conversation holds buttons too: the head of an expandable tool row, an
- * artifact card with its title and path, the rows of the Chat summary. A range
- * copy or a Cmd+A copy of a conversation must still carry that text, so a
- * second rule puts those controls back to `auto` inside the transcript and the
- * summary's body.
+ * The base layer makes the whole app unselectable and then names what is
+ * content, so a drag, a double click or Cmd+A across chrome takes nothing and a
+ * new screen is chrome until somebody says otherwise. A conversation is content
+ * whole, its controls included: the head of an expandable tool row, an artifact
+ * card with its title and path, the rows of the Chat summary. A range copy or a
+ * Cmd+A copy of it must carry that text.
  *
  * Asserted at the SOURCE, for the reason `composerFocus.test.ts` gives: jsdom
  * computes no selection and never evaluates the cascade layers, so a component
- * test reads the same thing whether either rule exists or not. What can drift
- * is the pairing, a hook renamed in a component while the stylesheet still
- * names the old one, and that is what the last group pins.
+ * test reads the same thing whether any rule exists or not. What can drift is
+ * the order of the rules, the list, and a hook renamed in a component while the
+ * stylesheet still names the old one. `userSelect.browser.test.tsx` drags and
+ * double-clicks through the compiled rules.
  */
 const SRC = join(__dirname, '..');
 const read = (rel: string) => readFileSync(join(SRC, rel), 'utf8');
@@ -27,7 +27,9 @@ const CSS = read('styles/main.css');
 const CODE = CSS.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, ' '));
 
 const CONTROLS =
-  ":where(button, [role='tab'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option'])";
+  "button, [role='button'], [role='tab'], [role='switch'], [role='option'], [role^='menuitem'], [data-slot='tooltip-content']";
+const CONVERSATION =
+  '[data-preview-transcript]:not(.biorouter-clean-conversation), .br-summary__body';
 
 interface Layer {
   header: string;
@@ -85,49 +87,83 @@ function allRules(): Rule[] {
 }
 
 const RULES = allRules();
-const chromeIndex = RULES.findIndex((rule) => rule.selector === CONTROLS);
-const chromeRule = RULES[chromeIndex];
-const exceptionRule = RULES[chromeIndex + 1];
+const firstIndex = RULES.findIndex((rule) => rule.selector === ':where(body)');
+/** The block: every rule from the one on `body` while they set `user-select`. */
+const BLOCK = RULES.slice(firstIndex).slice(
+  0,
+  RULES.slice(firstIndex).findIndex((rule) => !/user-select:/.test(rule.body))
+);
+const [chrome, surfaces, kinds, controls, inConversation, notOnThePage, fields] = BLOCK;
 
-describe('controls in app chrome', () => {
-  it('are unselectable through one zero-specificity rule', () => {
-    expect(chromeRule, `no rule whose selector is ${CONTROLS}`).toBeTruthy();
-    expect(chromeRule.body).toMatch(/user-select:\s*none\s*;/);
-  });
-
-  it('sit in the base layer, so any utility can still override them', () => {
-    expect(chromeRule.layer?.header).toBe('@layer base');
-  });
-});
-
-describe('controls inside a conversation', () => {
-  it('go back to auto in the rule directly after the chrome rule', () => {
-    expect(exceptionRule).toBeTruthy();
-    expect(exceptionRule.body).toMatch(/user-select:\s*auto\s*;/);
-    expect(exceptionRule.body).not.toMatch(/user-select:\s*none/);
-  });
-
-  it('cover the transcript and the summary body, with the same control list', () => {
-    expect(exceptionRule.selector.split(/,\s*(?![^()]*\))/)).toEqual([
-      `[data-preview-transcript]:not(.biorouter-clean-conversation) ${CONTROLS}`,
-      `.br-summary__body ${CONTROLS}`,
+describe('what can be selected', () => {
+  it('starts from nothing and is settled by the order of seven rules', () => {
+    expect(BLOCK.map((rule) => rule.body.trim())).toEqual([
+      'user-select: none;',
+      'user-select: text;',
+      'user-select: text;',
+      'user-select: none;',
+      'user-select: text;',
+      'user-select: none;',
+      'user-select: text;',
     ]);
+    expect(chrome.selector).toBe(':where(body)');
   });
 
   /**
-   * Both rules are layered in the same block, so specificity decides: the
-   * exception's container (0,1,0 or more) beats `:where()`'s zero, and it comes
-   * later as well. Moved into another layer, or out of every layer, the order
-   * between the two would be decided by the layers instead.
+   * Both halves matter. Zero specificity is what lets a later rule here win over
+   * an earlier one by order alone, and what lets a component's own rule win; the
+   * layer is what lets a utility win.
    */
-  it('come after the chrome rule inside the same layer block', () => {
-    expect(exceptionRule.start).toBeGreaterThan(chromeRule.start);
-    expect(exceptionRule.layer).not.toBeNull();
-    expect(exceptionRule.layer).toEqual(chromeRule.layer);
+  it('has no specificity and sits in one base layer, so a local rule or a utility wins', () => {
+    for (const rule of BLOCK) {
+      expect(rule.selector).toMatch(/^:where\(.*\)$/);
+      let depth = 0;
+      const closesAt = [...rule.selector].findIndex((char) => {
+        if (char === '(') depth += 1;
+        if (char === ')') depth -= 1;
+        return char === ')' && depth === 0;
+      });
+      expect(closesAt, rule.selector).toBe(rule.selector.length - 1);
+      expect(rule.layer?.header).toBe('@layer base');
+      expect(rule.layer).toEqual(chrome.layer);
+    }
+  });
+
+  it('names the surfaces that are content whole', () => {
+    expect(surfaces.selector).toBe(
+      `:where(${CONVERSATION}, [role='log'], .br-paper, .br-preview-state__line, .biorouter-markdown, ` +
+        '.br-library-card-scroll, .br-dh-detail__body, .br-graph-preview)'
+    );
+  });
+
+  it('names the kinds of text that are content anywhere but in a control', () => {
+    expect(kinds.selector).toBe(
+      ':where(:is(pre, code, samp, td, dd, .font-mono, .break-words:not(h2, h3), ' +
+        '.br-footer-card__value, .br-footer-card__detail, .br-settings-version, ' +
+        "[role='alert'], [role='status'], [style*='--note-fade-ground'], " +
+        ".br-model-check, .br-model-check__fix, [data-slot='dialog-description'], " +
+        ":is([data-slot='dialog-content'], [data-slot='sheet-content'], .br-fill-surface) " +
+        `p:not(.truncate, .text-label)):not(:is(${CONTROLS}) *))`
+    );
+  });
+
+  it('keeps controls out of a selection, then gives a conversation its controls back', () => {
+    expect(controls.selector).toBe(`:where(${CONTROLS})`);
+    expect(inConversation.selector).toBe(`:where(:is(${CONVERSATION}) :is(${CONTROLS}))`);
+  });
+
+  it('leaves out what a conversation does not show as text, and never a field', () => {
+    expect(notOnThePage.selector).toBe(
+      ':where(.sr-only, .br-message-actions, .br-find-overlay, ' +
+        ':is(.br-message-actions, .br-find-overlay) button)'
+    );
+    expect(fields.selector).toBe(
+      ":where(input, textarea, [contenteditable]:not([contenteditable='false']))"
+    );
   });
 });
 
-describe('the hooks the exception names', () => {
+describe('the hooks a conversation is named by', () => {
   const BASE_CHAT = read('components/BaseChat.tsx');
   const HISTORY = read('components/sessions/SessionHistoryView.tsx');
   const REPLAY = read('components/sessions/SessionViewComponents.tsx');
@@ -170,5 +206,33 @@ describe('the hooks the exception names', () => {
   it('are needed because transcript content really is a button', () => {
     expect(TRANSCRIPT_ROW).toMatch(/<button[^>]*className=\{cn\('br-transcript-row-head'/);
     expect(ARTIFACT_CARD).toMatch(/<button[^>]*className="br-artifact-card"/);
+  });
+});
+
+describe('the hooks the other content is named by', () => {
+  it.each([
+    ['components/crew/timeline/Timeline.tsx', 'role="log"'],
+    ['components/artifacts/viewers/TextFile.tsx', 'className="br-paper '],
+    ['components/artifacts/NotebookPreview.tsx', 'className="br-paper '],
+    ['components/artifacts/viewers/StateMessage.tsx', 'br-preview-state__line'],
+    ['components/MarkdownContent.tsx', '`biorouter-markdown '],
+    ['components/library/LibraryCard.tsx', 'className="br-library-card-scroll"'],
+    ['components/decisions/DecisionHistory.tsx', 'className="br-dh-detail__body"'],
+    ['components/knowledge/graph/NodePreview.tsx', 'className="br-graph-preview '],
+    ['components/knowledge/graph/EdgePreview.tsx', 'className="br-graph-preview '],
+    ['components/bottom_menu/FooterCard.tsx', 'br-footer-card__value'],
+    ['components/bottom_menu/FooterCard.tsx', 'br-footer-card__detail'],
+    ['components/settings/app/AppSettingsSection.tsx', 'className="br-settings-version"'],
+    ['components/ui/note.tsx', "['--note-fade-ground' as string]"],
+    ['components/models/ModelCheckList.tsx', 'className="br-model-check"'],
+    ['components/models/ModelCheckToolSummary.tsx', 'className="br-model-check__fix"'],
+    ['components/ui/dialog.tsx', 'data-slot="dialog-description"'],
+    ['components/ui/dialog.tsx', 'data-slot="dialog-content"'],
+    ['components/ui/sheet.tsx', 'data-slot="sheet-content"'],
+    ['components/ui/Tooltip.tsx', 'data-slot="tooltip-content"'],
+    ['components/MessageMeta.tsx', "'br-message-actions'"],
+    ['components/conversation/SearchBar.tsx', 'className="br-find-overlay"'],
+  ])('%s still carries %s', (file, hook) => {
+    expect(read(file)).toContain(hook);
   });
 });

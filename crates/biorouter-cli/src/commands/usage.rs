@@ -1,5 +1,6 @@
-//! `biorouter usage` — per-day / per-model token + cost usage reports and a
-//! month-to-date summary against the configured monthly limits. Those limits
+//! `biorouter usage` — token + cost usage reports by day, month, model,
+//! provider or chat, and a month-to-date summary against the configured monthly
+//! limits. The same report as Settings > Usage and cost. Those limits
 //! are enforced by the reply loop, not only shown here (see
 //! `docs/agent-loop/usage-limits.md`).
 //!
@@ -12,8 +13,32 @@ use anyhow::Result;
 use biorouter::config::{percent_of, UsageLimits};
 use biorouter::providers::decision::catalog::{baseten_display_name, BASETEN_DECISION_PROVIDER};
 use biorouter::session::session_manager::DecisionUsageSubtotal;
-use biorouter::session::{SessionManager, UsageGroup, UsageReportRow, UsageSummary};
+use biorouter::session::{
+    SessionManager, UsageChatKind, UsageGroup, UsageReportChat, UsageReportRow, UsageSummary,
+};
 use chrono::{Local, NaiveDate, TimeZone};
+
+/// How `biorouter usage --by` breaks the range down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum UsageBy {
+    Day,
+    Month,
+    Model,
+    Provider,
+    Chat,
+}
+
+impl UsageBy {
+    fn group(self) -> UsageGroup {
+        match self {
+            UsageBy::Day => UsageGroup::Day,
+            UsageBy::Month => UsageGroup::Month,
+            UsageBy::Model => UsageGroup::Model,
+            UsageBy::Provider => UsageGroup::Provider,
+            UsageBy::Chat => UsageGroup::Chat,
+        }
+    }
+}
 
 /// Parse a `YYYY-MM-DD` date to the unix second of its local `start`-of-day
 /// (`false`) or last second of the day (`true`).
@@ -37,8 +62,9 @@ fn parse_local_date(date: &str, end_of_day: bool) -> Result<i64> {
 pub async fn handle_usage(
     from: Option<String>,
     to: Option<String>,
-    by_model: bool,
+    by: UsageBy,
     json: bool,
+    csv: bool,
 ) -> Result<()> {
     let now = chrono::Utc::now().timestamp();
     let to_ts = match to {
@@ -49,14 +75,14 @@ pub async fn handle_usage(
         Some(d) => parse_local_date(&d, false)?,
         None => to_ts - 30 * 86_400,
     };
-    let group = if by_model {
-        UsageGroup::Model
-    } else {
-        UsageGroup::Day
-    };
+    let group = by.group();
 
     let manager = SessionManager::instance();
     let rows = manager.get_usage_report(from_ts, to_ts, group).await?;
+    if csv {
+        print!("{}", usage_csv(&rows, group));
+        return Ok(());
+    }
     let summary = manager.get_usage_summary().await?;
     let limits = UsageLimits::load();
 
@@ -249,6 +275,120 @@ fn decision_line(requests: i64, decisions: Option<&DecisionUsageSubtotal>) -> Op
     ))
 }
 
+/// A chat row's name: its title, or what the row stands for when it has none.
+fn chat_name(chat: &UsageReportChat) -> String {
+    match chat.kind {
+        UsageChatKind::Deleted => "Deleted chats".to_string(),
+        UsageChatKind::Withheld => "Chats not shown".to_string(),
+        _ => chat
+            .name
+            .clone()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| "Untitled chat".to_string()),
+    }
+}
+
+/// The row's name in the report's first column, for any grouping.
+fn row_label(row: &UsageReportRow, group: UsageGroup) -> String {
+    match group {
+        UsageGroup::Model => model_label(row),
+        UsageGroup::Provider => row
+            .provider
+            .clone()
+            .unwrap_or_else(|| "unknown".to_string()),
+        UsageGroup::Chat => match row.chat.as_ref() {
+            Some(chat) => {
+                let name = chat_name(chat);
+                match chat.subagents {
+                    0 => name,
+                    1 => format!("{name} (+1 subagent)"),
+                    n => format!("{name} (+{n} subagents)"),
+                }
+            }
+            None => "unknown".to_string(),
+        },
+        UsageGroup::Day | UsageGroup::Month | UsageGroup::DayModel => {
+            row.date.clone().unwrap_or_else(|| "unknown".to_string())
+        }
+    }
+}
+
+/// Cut a label to `width` characters, ending in `…` when it was cut.
+fn fit(label: &str, width: usize) -> String {
+    if label.chars().count() <= width {
+        label.to_string()
+    } else {
+        let mut cut: String = label.chars().take(width.saturating_sub(1)).collect();
+        cut.push('…');
+        cut
+    }
+}
+
+fn group_noun(group: UsageGroup) -> &'static str {
+    match group {
+        UsageGroup::Day | UsageGroup::DayModel => "day",
+        UsageGroup::Month => "month",
+        UsageGroup::Model => "model",
+        UsageGroup::Provider => "provider",
+        UsageGroup::Chat => "chat",
+    }
+}
+
+/// One CSV field, quoted when it holds a comma, a quote or a line break.
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+/// The report's rows as CSV, one header line and one line per row: the same
+/// columns as the desktop app's Export. A cost that is a known subtotal says
+/// `lower bound`; an unpriced row leaves `cost_usd` empty and says `unpriced`.
+fn usage_csv(rows: &[UsageReportRow], group: UsageGroup) -> String {
+    let mut out = String::from(
+        "group,name,date,model,provider,chat_id,input_tokens,output_tokens,\
+cache_read_tokens,cache_write_tokens,total_tokens,turns,decision_requests,cost_usd,cost_note\n",
+    );
+    let optional = |value: Option<i64>| value.map(|v| v.to_string()).unwrap_or_default();
+    for row in rows {
+        let note = if row.cost.is_none() {
+            "unpriced"
+        } else if row.has_unpriced || row.cost_excludes_cache {
+            "lower bound"
+        } else {
+            ""
+        };
+        let fields = [
+            group_noun(group).to_string(),
+            row_label(row, group),
+            row.date.clone().unwrap_or_default(),
+            row.model_id.clone().unwrap_or_default(),
+            row.provider.clone().unwrap_or_default(),
+            row.chat
+                .as_ref()
+                .and_then(|chat| chat.session_id.clone())
+                .unwrap_or_default(),
+            row.input_tokens.to_string(),
+            row.output_tokens.to_string(),
+            optional(row.cache_read_tokens),
+            optional(row.cache_creation_tokens),
+            optional(row.total_tokens),
+            row.turns.to_string(),
+            row.decision_requests.to_string(),
+            row.cost
+                .map(|cost| format!("{cost:.6}"))
+                .unwrap_or_default(),
+            note.to_string(),
+        ];
+        let line: Vec<String> = fields.iter().map(|field| csv_field(field)).collect();
+        out.push_str(&line.join(","));
+        out.push('\n');
+    }
+    out
+}
+
 fn format_report_rows(rows: &[UsageReportRow], group: UsageGroup) -> String {
     let mut out = String::new();
     if rows.is_empty() {
@@ -256,11 +396,7 @@ fn format_report_rows(rows: &[UsageReportRow], group: UsageGroup) -> String {
         return out;
     }
 
-    let label_header = if matches!(group, UsageGroup::Model) {
-        "MODEL"
-    } else {
-        "DAY"
-    };
+    let label_header = group_noun(group).to_uppercase();
     out.push_str(&format!(
         "  {label_header:<28} {:>14} {:>14} {:>14} {:>14} {:>7} {:>12}\n",
         "INPUT", "OUTPUT", "CACHE", "TOTAL", "TURNS", "COST"
@@ -268,10 +404,7 @@ fn format_report_rows(rows: &[UsageReportRow], group: UsageGroup) -> String {
     let mut any_unpriced = false;
     let mut any_cost_excludes_cache = false;
     for row in rows {
-        let label = match group {
-            UsageGroup::Model => model_label(row),
-            _ => row.date.clone().unwrap_or_else(|| "unknown".to_string()),
-        };
+        let label = fit(&row_label(row, group), 28);
         any_unpriced |= row.has_unpriced;
         any_cost_excludes_cache |= row.cost_excludes_cache;
         let cache_tokens = row
@@ -390,12 +523,9 @@ fn format_usage_text(
             .map(|date| date.format("%Y-%m-%d").to_string())
             .unwrap_or_default()
     };
-    let heading = match group {
-        UsageGroup::Model => "Usage by model",
-        _ => "Usage by day",
-    };
     let mut out = format!(
-        "{heading}  ({} → {})\n",
+        "Usage by {}  ({} → {})\n",
+        group_noun(group),
         format_day(from_ts),
         format_day(to_ts)
     );
@@ -434,6 +564,7 @@ mod tests {
             cost_excludes_cache: false,
             decision_requests: 0,
             decisions: None,
+            chat: None,
         }
     }
 
@@ -566,6 +697,7 @@ mod tests {
                 cost_excludes_cache: false,
                 decision_requests: 0,
                 decisions: None,
+                chat: None,
             },
         ];
         let text = format_usage_text(
@@ -658,6 +790,7 @@ mod tests {
             cost_excludes_cache: true,
             decision_requests: 0,
             decisions: None,
+            chat: None,
         }];
         let text = format_usage_text(
             &rows,
@@ -706,6 +839,7 @@ mod tests {
                 has_unpriced: cost.is_none() && provider != "ollama_decision",
                 has_unmetered: cost.is_none() && provider == "ollama_decision",
             }),
+            chat: None,
         }
     }
 
@@ -851,5 +985,115 @@ mod tests {
         let end = parse_local_date("2026-07-10", true).unwrap();
         assert!(end > start);
         assert_eq!(end - start, 86_399);
+    }
+
+    fn chat_row(
+        kind: UsageChatKind,
+        name: Option<&str>,
+        subagents: i64,
+        cost: Option<f64>,
+    ) -> UsageReportRow {
+        UsageReportRow {
+            date: None,
+            model_id: None,
+            chat: Some(UsageReportChat {
+                kind,
+                session_id: matches!(kind, UsageChatKind::Chat).then(|| "20261201_4".to_string()),
+                name: name.map(str::to_string),
+                subagents,
+                subagent_total_tokens: None,
+                subagent_cost: None,
+            }),
+            ..row("x", false, (100, 20, 120), 2, cost, false)
+        }
+    }
+
+    #[test]
+    fn the_chat_report_names_each_chat_and_its_subagents() {
+        let rows = vec![
+            chat_row(
+                UsageChatKind::Chat,
+                Some("Plan the cohort study, with every detail spelled out"),
+                2,
+                Some(1.5),
+            ),
+            chat_row(UsageChatKind::Chat, None, 0, Some(0.5)),
+            chat_row(UsageChatKind::Deleted, None, 0, Some(0.25)),
+            chat_row(UsageChatKind::Withheld, None, 0, None),
+        ];
+        let text = format_usage_text(
+            &rows,
+            UsageGroup::Chat,
+            &summary(480, Some(2.25)),
+            &UsageLimits::default(),
+            0,
+            0,
+        );
+        assert!(text.starts_with("Usage by chat"), "{text}");
+        assert!(text.contains("  CHAT "), "{text}");
+        assert!(text.contains("Plan the cohort study, with…"), "{text}");
+        assert!(text.contains("Untitled chat"), "{text}");
+        assert!(text.contains("Deleted chats"), "{text}");
+        assert!(text.contains("Chats not shown"), "{text}");
+        assert_eq!(
+            row_label(&rows[0], UsageGroup::Chat),
+            "Plan the cohort study, with every detail spelled out (+2 subagents)"
+        );
+    }
+
+    #[test]
+    fn csv_has_one_line_per_row_and_quotes_what_needs_it() {
+        let rows = vec![
+            chat_row(
+                UsageChatKind::Chat,
+                Some("Doses, \"high\" and low"),
+                1,
+                Some(1.5),
+            ),
+            UsageReportRow {
+                has_unpriced: true,
+                ..chat_row(UsageChatKind::Deleted, None, 0, Some(0.25))
+            },
+            chat_row(UsageChatKind::Withheld, None, 0, None),
+        ];
+        let csv = usage_csv(&rows, UsageGroup::Chat);
+        let lines: Vec<&str> = csv.lines().collect();
+        assert_eq!(lines.len(), 4, "{csv}");
+        assert!(lines[0].starts_with("group,name,date,model,provider,chat_id,"));
+        assert!(
+            lines[1]
+                .starts_with("chat,\"Doses, \"\"high\"\" and low (+1 subagent)\",,,,20261201_4,"),
+            "{}",
+            lines[1]
+        );
+        assert!(lines[1].ends_with(",1.500000,"), "{}", lines[1]);
+        assert!(lines[2].ends_with(",0.250000,lower bound"), "{}", lines[2]);
+        assert!(lines[3].ends_with(",,unpriced"), "{}", lines[3]);
+    }
+
+    #[test]
+    fn month_and_provider_rows_are_labelled_by_their_key() {
+        let month = UsageReportRow {
+            date: Some("2026-12".to_string()),
+            ..row("x", false, (1, 0, 1), 1, None, false)
+        };
+        assert_eq!(row_label(&month, UsageGroup::Month), "2026-12");
+        let provider = UsageReportRow {
+            date: None,
+            model_id: None,
+            provider: Some("versa_azure".to_string()),
+            ..row("x", false, (1, 0, 1), 1, None, false)
+        };
+        assert_eq!(row_label(&provider, UsageGroup::Provider), "versa_azure");
+        let text = format_usage_text(
+            &[provider],
+            UsageGroup::Provider,
+            &summary(1, None),
+            &UsageLimits::default(),
+            0,
+            0,
+        );
+        assert!(text.starts_with("Usage by provider"), "{text}");
+        assert!(text.contains("  PROVIDER "), "{text}");
     }
 }

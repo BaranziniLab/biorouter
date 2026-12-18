@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { ModelRow, TargetProgress } from '../../api';
+import { StatusPill } from '../onboarding/StatusPill';
+import { catalogCopy } from '../settings/providers/copy';
 import { Button } from '../ui/button';
 import { ModelStatusChip } from './ModelStatusChip';
 import { ProviderLine, lineFor } from './ProviderLine';
@@ -31,6 +33,10 @@ export function needsConfirm(row: ModelRow): boolean {
  * Under a row's name: where its key goes, or why it cannot be checked from here. `showTier` puts
  * the row's tier and institution before the address, for a section with no catalog tab to say
  * them (the decision models).
+ *
+ * A row that is not set up sends no key, so it does not say whose saved key it would send (Baseten
+ * shares one with its decision models, and was the one such row with a line more than the others).
+ * A line that warns about the address stays: it is worth reading before a key is typed.
  */
 export function RowLine({ row, showTier = false }: { row: ModelRow; showTier?: boolean }) {
   if (row.reduced) {
@@ -40,9 +46,11 @@ export function RowLine({ row, showTier = false }: { row: ModelRow; showTier?: b
       </span>
     );
   }
+  const line = lineFor(row.destination);
   return (
     <ProviderLine
-      {...lineFor(row.destination)}
+      {...line}
+      note={row.state === 'not_set_up' && !line.warns ? null : line.note}
       tier={showTier ? tierWords(row) : null}
       testId={`provider-line-${row.id}`}
     />
@@ -93,6 +101,20 @@ export function ModelRowSlot({
           {rowCopy.check}
         </Button>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * The chips' column before the page has its rows: what the provider list already says of a set-up
+ * row, where its chip is about to be, so the word changes in place and nothing on the row moves.
+ */
+export function PendingRowSlot() {
+  return (
+    <div className="br-model-row-slot">
+      <span className="br-model-chip-pending">
+        <StatusPill tone="success">{catalogCopy.configured}</StatusPill>
+      </span>
     </div>
   );
 }

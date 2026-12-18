@@ -1,0 +1,97 @@
+{
+  "about": "What a machine-wide switch writes to skills-config.json disabled[]. Shared by the daemon and CLI (skill_bundles::ChoiceIndex::machine_write) and the desktop, so the three write one file the same way. A skill is {name, bundle, links}: bundle is the folder or links bundle it sits in, links is true for a links bundle. A member named after its folder bundle saves <bundle>/<name>; a links bundle saves <id>/ and its members keep their bare names. An entry nothing installed answers to is kept.",
+  "skills": [
+    { "name": "solo", "bundle": null, "links": false },
+    { "name": "kit", "bundle": "kit", "links": false },
+    { "name": "kit-a", "bundle": "kit", "links": false },
+    { "name": "kit-b", "bundle": "kit", "links": false },
+    { "name": "pen", "bundle": "pen", "links": true },
+    { "name": "pen-a", "bundle": "pen", "links": true }
+  ],
+  "machine": [
+    {
+      "case": "a single skill off",
+      "disabled": [],
+      "target": "solo",
+      "on": false,
+      "expect": ["solo"]
+    },
+    {
+      "case": "a single skill on",
+      "disabled": ["solo"],
+      "target": "solo",
+      "on": true,
+      "expect": []
+    },
+    {
+      "case": "a member off while its bundle is on",
+      "disabled": [],
+      "target": "kit-a",
+      "on": false,
+      "expect": ["kit-a"]
+    },
+    {
+      "case": "a member off while its bundle is already off writes nothing",
+      "disabled": ["kit"],
+      "target": "kit-a",
+      "on": false,
+      "expect": ["kit"]
+    },
+    {
+      "case": "a member on while its bundle is off keeps the others off",
+      "disabled": ["kit"],
+      "target": "kit-a",
+      "on": true,
+      "expect": ["kit/kit", "kit-b"]
+    },
+    {
+      "case": "the member named after its folder bundle has its own choice",
+      "disabled": [],
+      "target": "kit/kit",
+      "on": false,
+      "expect": ["kit/kit"]
+    },
+    {
+      "case": "a bundle on clears its members too",
+      "disabled": ["kit", "kit-a", "solo"],
+      "target": "kit",
+      "on": true,
+      "expect": ["solo"]
+    },
+    {
+      "case": "a bundle off replaces its members' entries",
+      "disabled": ["kit-a", "solo"],
+      "target": "kit",
+      "on": false,
+      "expect": ["solo", "kit"]
+    },
+    {
+      "case": "a links bundle off also writes each member",
+      "disabled": [],
+      "target": "pen/",
+      "on": false,
+      "expect": ["pen/", "pen", "pen-a"]
+    },
+    {
+      "case": "a links bundle on clears the bundle and every member",
+      "disabled": ["pen/", "pen", "pen-a", "solo"],
+      "target": "pen/",
+      "on": true,
+      "expect": ["solo"]
+    },
+    {
+      "case": "an entry saved as <id>/<member> is read as that member",
+      "disabled": ["pen/pen-a"],
+      "target": "pen-a",
+      "on": true,
+      "expect": []
+    },
+    {
+      "case": "an entry nothing installed answers to is kept",
+      "disabled": ["gone-skill"],
+      "target": "solo",
+      "on": false,
+      "expect": ["gone-skill", "solo"]
+    }
+  ]
+}

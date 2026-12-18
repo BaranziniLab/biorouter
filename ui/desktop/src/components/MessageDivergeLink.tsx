@@ -57,7 +57,7 @@ export default function MessageDivergeLink({
         />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem disabled={busy} onSelect={() => void handleDiverge()}>
+        <DropdownMenuItem action="diverge" disabled={busy} onSelect={() => void handleDiverge()}>
           {busy ? transcriptCopy.message.diverging : transcriptCopy.message.divergeFromHere}
         </DropdownMenuItem>
       </DropdownMenuContent>

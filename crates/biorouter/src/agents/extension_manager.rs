@@ -29,11 +29,12 @@ use super::extension::{
     ExtensionClassification, ExtensionConfig, ExtensionError, ExtensionInfo, ExtensionResult,
     PlatformExtensionContext, ToolInfo, PLATFORM_EXTENSIONS,
 };
+use super::figure_source::FigureCall;
 use super::tool_execution::ToolCallResult;
 use super::types::SharedProvider;
 use crate::agents::extension::{Envs, ProcessExit};
 use crate::agents::extension_malware_check;
-use crate::agents::mcp_client::{McpClient, McpClientBox, McpClientTrait, McpMeta};
+use crate::agents::mcp_client::{AskingServer, McpClient, McpClientBox, McpClientTrait, McpMeta};
 use crate::agents::mcp_pool::{PooledEntry, SharedMcpPool};
 use crate::config::search_path::SearchPaths;
 use crate::config::{get_all_extensions, Config};
@@ -217,6 +218,12 @@ struct Extension {
     /// `add_client` or `add_inprocess_server` is never trusted by the coding
     /// agent bridge, even if it uses the same name and config variant.
     trusted_bundled: bool,
+    /// The Rust type of the server an in-process entry serves, recorded by
+    /// `add_inprocess_server` from its type parameter. Only a value of that
+    /// type gives it, so it says whose code answers this entry's calls, which a
+    /// name, a config or a client handed to `add_client` cannot. `None` for
+    /// every other entry. Read only by [`FreeTextFields::of`].
+    served_by: Option<std::any::TypeId>,
     /// Keeps a shared (pooled) process alive while this extension references it
     /// (BR-54). When the last extension across all sessions drops this `Arc`, the
     /// pool's `Weak` dies and the child process is reaped. `None` for unpooled and
@@ -483,6 +490,10 @@ pub struct ExtensionManager {
     /// The chat's pinned install archives and the retries a person allowed for
     /// them. In memory only: a restart forgets every one.
     install_retry_approvals: crate::agents::install_retry_approval::InstallRetryApprovals,
+    /// The running turn of each chat, which the Agent this manager belongs to
+    /// writes. Read here for the provider it pinned, never for its ceiling:
+    /// every call arrives already capped to that.
+    turn_ceilings: Arc<crate::agents::agent::TurnCeilings>,
 }
 
 struct WorkspaceBinding {
@@ -1355,8 +1366,8 @@ fn configured_tool_name(
 /// The generic scan reads a slash path in any prose argument as a possible
 /// file access, because it cannot tell which tool it is reading: `code` under
 /// Compute is a program, and an external tool may name a path anything. Here
-/// the call has already been routed, so the tool is known. Only two shipped
-/// Platform extensions qualify, and only through [`Self::of`]:
+/// the call has already been routed, so the tool is known. Only these qualify,
+/// and only through [`Self::of`]:
 ///
 /// - Todo, whose text fields are stored in the session's checklist and shown
 ///   back to the model. Its handlers never touch the filesystem.
@@ -1365,6 +1376,24 @@ fn configured_tool_name(
 ///   dispatched back through [`ExtensionManager::dispatch_tool_call`] and
 ///   judged there with its evaluated arguments, which is also the only place a
 ///   path the script assembles at run time can be seen.
+/// - The `script` of a custom figure drawn by Biorouter's own figure code: the
+///   built-in a2ui server's `render_figure` and `render_dashboard`, and the
+///   Application Drafter's `ui_figure`. It is not left out but read as text,
+///   like the `html` and `css` beside it: a protected path, a `file:` URL or a
+///   private reviewer link written in it is still refused. That code only puts
+///   the script in a sandboxed page with no file access and no network. Read as
+///   the shell command its key suggests, each object literal is a brace
+///   expansion, and an ordinary figure was too complex. Which strings those are
+///   is decided by the figure code's own readers of the call
+///   ([`figure_scripts`]), so only a script of a figure of kind `custom` is
+///   read so, wherever that code finds it, and nothing else.
+/// - The `file_text` of the shipped Developer's `text_editor`: the text a write
+///   puts in the file, which the tool never opens as a path or runs. It is not
+///   left out but read as text, like a figure's script: a protected path, a
+///   `file:` URL or a private reviewer link written in it is still refused. Read
+///   as the path its key suggests, an ordinary web page was too complex
+///   (2026-12-15). The `path` beside it keeps its reading, so where the text
+///   goes is judged as before.
 ///
 /// Every other field of these calls, a field of the wrong JSON type, and every
 /// call to any other extension is scanned as before. The tool itself still
@@ -1383,25 +1412,56 @@ enum FreeTextFields {
     /// `execute_code`'s `code`, and the `description` of each `tool_graph`
     /// node, which only labels the flow for the interface.
     ExecuteCode,
+    /// `render_figure`: the script of the custom figure it draws, read as text.
+    FigureScript,
+    /// `render_dashboard`: the script of each custom figure in the report.
+    ReportScripts,
+    /// `ui_figure`: the script of each custom figure in what it draws.
+    AppFigureScripts,
+    /// `text_editor`: the `file_text` a write puts in the file, read as text.
+    EditorFileText,
 }
 
 impl FreeTextFields {
     /// The free text of the tool `prefixed_name` names, when the extension it
-    /// resolved to under `key` is the shipped Todo or Code Execution.
+    /// resolved to under `key` is the shipped Todo, Code Execution, a2ui or
+    /// Developer, or the Application Drafter's own `appcontrol`.
     ///
     /// `trusted_bundled` is the entry's own record that it was built by the
-    /// shipped Platform registry (see [`Extension::trusted_bundled`]); a client
+    /// shipped registry (see [`Extension::trusted_bundled`]); a client
     /// injected under the same name and config by `add_client` or
-    /// `add_inprocess_server` has no free text. The key, the config's name and
-    /// the tool must all agree, so a nested key (`todo__x`) or another
-    /// extension's tool with the same name gets nothing either. Read from the
-    /// same snapshot as the client the call is dispatched to.
+    /// `add_inprocess_server` has no free text. `appcontrol` is never in that
+    /// registry: it is injected per app by `add_inprocess_server`, so it is
+    /// known by `served_by` instead, the type of the server the entry serves
+    /// ([`Extension::served_by`]). Any other type, and any client handed in
+    /// ready-made, has none. The key, the config's name and the tool must all
+    /// agree, so a nested key (`todo__x`) or another extension's tool with the
+    /// same name gets nothing either. Read from the same snapshot as the
+    /// client the call is dispatched to.
     fn of(
         trusted_bundled: bool,
+        served_by: Option<std::any::TypeId>,
         key: &str,
         config: &ExtensionConfig,
         prefixed_name: &str,
     ) -> Option<Self> {
+        if let ExtensionConfig::Builtin { name, .. } = config {
+            let renderer = trusted_bundled && name == "a2ui" && key == "a2ui";
+            let developer = trusted_bundled && name == "developer" && key == "developer";
+            let app_control = served_by
+                == Some(std::any::TypeId::of::<
+                    biorouter_mcp::agent_drafter::control::AppControlServer,
+                >())
+                && name == "appcontrol"
+                && key == "appcontrol";
+            return match prefixed_name {
+                "a2ui__render_figure" if renderer => Some(Self::FigureScript),
+                "a2ui__render_dashboard" if renderer => Some(Self::ReportScripts),
+                "developer__text_editor" if developer => Some(Self::EditorFileText),
+                "appcontrol__ui_figure" if app_control => Some(Self::AppFigureScripts),
+                _ => None,
+            };
+        }
         let ExtensionConfig::Platform { name, .. } = config else {
             return None;
         };
@@ -1419,8 +1479,9 @@ impl FreeTextFields {
         }
     }
 
-    /// A copy of `arguments` with these fields' strings emptied: what the scan
-    /// reads. Only a string in the expected place is emptied; anything else is
+    /// A copy of `arguments` with these fields' strings emptied, or a figure's
+    /// script or a file's new text put where the scan reads text: what the scan
+    /// reads. Only a string in the expected place is changed; anything else is
     /// left for the scan to judge.
     fn withheld_from(self, arguments: &rmcp::model::JsonObject) -> rmcp::model::JsonObject {
         fn empty(value: Option<&mut Value>) {
@@ -1438,6 +1499,15 @@ impl FreeTextFields {
                     }
                 }
             }
+        }
+        let door = match self {
+            Self::FigureScript => Some(figure_scripts::Door::Figure),
+            Self::ReportScripts => Some(figure_scripts::Door::Report),
+            Self::AppFigureScripts => Some(figure_scripts::Door::AppFigure),
+            _ => None,
+        };
+        if let Some(door) = door {
+            return figure_scripts::as_text(door, arguments);
         }
         let mut scanned = arguments.clone();
         match self {
@@ -1466,13 +1536,265 @@ impl FreeTextFields {
                 empty(scanned.get_mut("code"));
                 empty_in_each(scanned.get_mut("tool_graph"), &["description"]);
             }
+            // Moved under `text`, never emptied: the text scan still reads it.
+            Self::EditorFileText => {
+                if let Some(value) = scanned
+                    .get_mut("file_text")
+                    .filter(|value| value.is_string())
+                {
+                    let text = value.take();
+                    *value = serde_json::json!({ "text": text });
+                }
+            }
+            // Returned above, before the copy.
+            Self::FigureScript | Self::ReportScripts | Self::AppFigureScripts => {}
         }
         scanned
     }
 }
 
+/// Which strings of a figure call Biorouter's own figure code will run as a
+/// custom figure's script ([`FreeTextFields::FigureScript`] and its siblings).
+///
+/// Decided by that code's own readers of the call, not by a copy of their
+/// rules: `render_figure` reads its arguments as [`RenderFigureParams`], which
+/// also finds a figure sent one level down in `data`, `params`, `arguments` or
+/// `args`; `render_dashboard` reads them as [`RenderDashboardParams`], which
+/// also unwraps a report sent inside `data`, `dashboard` or `report`; and
+/// `ui_figure` as [`FigureParams`], whose `tool` sends `args` to one of those.
+/// A custom figure's payload is then read as [`RenderCustomParams`], as
+/// `render_custom` reads it, so a payload it would not draw gives nothing.
+/// A report's panel and `ui_figure` name the figure tool as a model wrote it,
+/// which the server reads with a function it keeps private; that one function
+/// is copied here as [`normalize_tool_name`], letter for letter, and a test
+/// fails when the two differ.
+///
+/// To learn where a script sits, every string under a `script` key in the copy
+/// the scan reads is first swapped for a marker no model can write (a random
+/// id is in it), that copy is read, and a marker the reader returns as the
+/// `script` of a figure of kind `custom` is such a script. Each marker then
+/// goes back: under `{"text": …}` when it is one, as it was when it is not. So
+/// a call the readers refuse, a figure of any other kind, the alias
+/// `javascript`, and a `script` anywhere the figure code does not take one are
+/// all scanned exactly as before.
+///
+/// [`RenderFigureParams`]: biorouter_mcp::autovisualiser::RenderFigureParams
+/// [`RenderDashboardParams`]: biorouter_mcp::autovisualiser::RenderDashboardParams
+/// [`RenderCustomParams`]: biorouter_mcp::autovisualiser::RenderCustomParams
+/// [`FigureParams`]: biorouter_mcp::agent_drafter::control::FigureParams
+mod figure_scripts {
+    use std::collections::HashSet;
+
+    use biorouter_mcp::agent_drafter::control::FigureParams;
+    use biorouter_mcp::autovisualiser::{
+        FigureKind, RenderCustomParams, RenderDashboardParams, RenderFigureParams,
+        RenderPlotParams, FIGURE_SOURCE,
+    };
+    use rmcp::model::JsonObject;
+    use serde_json::Value;
+
+    /// The key a custom figure's script is under.
+    const SCRIPT: &str = "script";
+
+    /// Which reader a call goes to.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum Door {
+        /// a2ui's `render_figure`.
+        Figure,
+        /// a2ui's `render_dashboard`.
+        Report,
+        /// The Application Drafter's `ui_figure`.
+        AppFigure,
+    }
+
+    /// `arguments` with each custom figure's script moved under `{"text": …}`,
+    /// where the scan reads text, and everything else as it was.
+    pub(super) fn as_text(door: Door, arguments: &JsonObject) -> JsonObject {
+        let mut marks = Marks {
+            prefix: format!("\u{0}figure-script:{}:", uuid::Uuid::new_v4()),
+            texts: Vec::new(),
+        };
+        let mut scanned = arguments.clone();
+        marks.put(&mut scanned);
+        let mut read = scanned.clone();
+        if door != Door::AppFigure {
+            // As `FigureCall::prepare` does before a2ui reads the call: what a
+            // figure already is comes from the chat, never from the model.
+            // `ui_figure` has no such step: the server reads a `stored` in its
+            // `args`, and so does `app_figure` below.
+            read.shift_remove(FIGURE_SOURCE);
+        }
+        let read = Value::Object(read);
+        let run: HashSet<usize> = match door {
+            Door::Figure => figure(read).into_iter().collect(),
+            Door::Report => report(read),
+            Door::AppFigure => app_figure(read),
+        }
+        .iter()
+        .filter_map(|script| marks.index(script))
+        .collect();
+        marks.take(&mut scanned, &run);
+        scanned
+    }
+
+    /// The texts under `script` keys while the call is read, and the marker
+    /// that stands for each: `prefix` and its place in `texts`.
+    struct Marks {
+        prefix: String,
+        texts: Vec<String>,
+    }
+
+    impl Marks {
+        fn put(&mut self, map: &mut JsonObject) {
+            for (key, value) in map.iter_mut() {
+                match value {
+                    Value::String(text) if key == SCRIPT => {
+                        let marker = format!("{}{}", self.prefix, self.texts.len());
+                        self.texts.push(std::mem::replace(text, marker));
+                    }
+                    _ => self.put_in(value),
+                }
+            }
+        }
+
+        fn put_in(&mut self, value: &mut Value) {
+            match value {
+                Value::Object(map) => self.put(map),
+                Value::Array(items) => items.iter_mut().for_each(|item| self.put_in(item)),
+                _ => {}
+            }
+        }
+
+        fn index(&self, text: &str) -> Option<usize> {
+            text.strip_prefix(&self.prefix)?.parse().ok()
+        }
+
+        /// Each text back in its place: under `{"text": …}` if its marker is
+        /// in `run`, as it was otherwise.
+        fn take(&mut self, map: &mut JsonObject, run: &HashSet<usize>) {
+            for (key, value) in map.iter_mut() {
+                let at = match &*value {
+                    Value::String(text) if key == SCRIPT => self.index(text),
+                    _ => None,
+                };
+                match at.filter(|at| *at < self.texts.len()) {
+                    Some(at) => {
+                        let text = std::mem::take(&mut self.texts[at]);
+                        *value = if run.contains(&at) {
+                            serde_json::json!({ "text": text })
+                        } else {
+                            Value::String(text)
+                        };
+                    }
+                    None => self.take_in(value, run),
+                }
+            }
+        }
+
+        fn take_in(&mut self, value: &mut Value, run: &HashSet<usize>) {
+            match value {
+                Value::Object(map) => self.take(map, run),
+                Value::Array(items) => items.iter_mut().for_each(|item| self.take_in(item, run)),
+                _ => {}
+            }
+        }
+    }
+
+    /// `render_figure`: the script of the figure, when its kind is `custom` or
+    /// `plot`. The server hands a figure's payload on as `{"data": payload}`
+    /// (`figure_arguments`), to the tool of its kind.
+    fn figure(call: Value) -> Option<String> {
+        let call: RenderFigureParams = serde_json::from_value(call).ok()?;
+        match call.kind? {
+            FigureKind::Custom => custom(serde_json::json!({ "data": call.data? })),
+            FigureKind::Plot => plot(serde_json::json!({ "data": call.data? })),
+            _ => None,
+        }
+    }
+
+    /// `render_plot`: the script, read with the server's own type, whose lenient
+    /// forms (`input` for `table`, controls keyed by name, a stringified `data`)
+    /// are aliases on that one type. A call it cannot read gives nothing, so its
+    /// `script` keeps the strictest reading.
+    fn plot(arguments: Value) -> Option<String> {
+        serde_json::from_value::<RenderPlotParams>(arguments)
+            .ok()?
+            .data
+            .script
+    }
+
+    /// `render_custom`: the script, read the way `render_custom` reads it. A
+    /// payload it cannot read (no `title`, a script that is not a string, a
+    /// field given twice) draws nothing, and so gives nothing.
+    fn custom(arguments: Value) -> Option<String> {
+        serde_json::from_value::<RenderCustomParams>(arguments)
+            .ok()?
+            .data
+            .script
+    }
+
+    /// `render_dashboard`: the script of each custom figure among its panels.
+    fn report(call: Value) -> Vec<String> {
+        let Ok(report) = serde_json::from_value::<RenderDashboardParams>(call) else {
+            return Vec::new();
+        };
+        let in_sections = report
+            .sections
+            .into_iter()
+            .flatten()
+            .flat_map(|section| section.panels);
+        in_sections
+            .chain(report.panels.into_iter().flatten())
+            .filter_map(|panel| drawn_by(&panel.figure.tool, panel.figure.params))
+            .collect()
+    }
+
+    /// The script a figure tool, named as a panel or `ui_figure` names it, runs
+    /// with these arguments: `render_figure` that of a custom figure or a plot,
+    /// and `render_custom` and `render_plot` their own.
+    fn drawn_by(tool: &str, arguments: Value) -> Option<String> {
+        match normalize_tool_name(tool).as_str() {
+            "render_figure" => figure(arguments),
+            "render_custom" => custom(arguments),
+            "render_plot" => plot(arguments),
+            _ => None,
+        }
+    }
+
+    /// `ui_figure`: what the tool it names draws. `args` given as a string is
+    /// parsed by `ui_figure` and needs nothing here: inside a string the scan
+    /// reads text already.
+    fn app_figure(call: Value) -> Vec<String> {
+        let Ok(FigureParams { tool, args, .. }) = serde_json::from_value(call) else {
+            return Vec::new();
+        };
+        match normalize_tool_name(&tool).as_str() {
+            "render_dashboard" => report(args),
+            _ => drawn_by(&tool, args).into_iter().collect(),
+        }
+    }
+
+    /// The a2ui server's own `normalize_tool_name`, copied letter for letter
+    /// because it is private there (`autovisualiser/tools_dashboard.rs`).
+    /// `figure_script_the_guard_reads_a_figure_tools_name_as_the_server_does`
+    /// fails when the two differ.
+    pub(super) fn normalize_tool_name(raw: &str) -> String {
+        let base = raw
+            .trim()
+            .to_lowercase()
+            .replace([' ', '-', '.'], "_")
+            .replace("__", "_");
+        match base.as_str() {
+            // The one tool that isn't `render_*`.
+            "chart" | "show_chart" | "render_chart" => "show_chart".to_string(),
+            other if other.starts_with("render_") => other.to_string(),
+            other => format!("render_{other}"),
+        }
+    }
+}
+
 /// One call as the dispatch-time secret scan reads it: the call, and the free
-/// text it may leave out ([`FreeTextFields`]).
+/// text it may leave out or read as text ([`FreeTextFields`]).
 #[derive(Clone, Copy)]
 struct ScannedCall<'a> {
     call: &'a CallToolRequestParams,
@@ -1938,6 +2260,7 @@ async fn child_process_client(
     provider: SharedProvider,
     working_dir: Option<&PathBuf>,
     routed_only: bool,
+    server: AskingServer,
 ) -> ExtensionResult<McpClient> {
     #[cfg(unix)]
     command.process_group(0);
@@ -1963,6 +2286,7 @@ async fn child_process_client(
         Duration::from_secs(timeout.unwrap_or(crate::config::DEFAULT_EXTENSION_TIMEOUT)),
         provider,
         routed_only,
+        server,
     )
     .await;
 
@@ -2126,8 +2450,15 @@ async fn create_streamable_http_client(
     let timeout_duration =
         Duration::from_secs(timeout.unwrap_or(crate::config::DEFAULT_EXTENSION_TIMEOUT));
 
-    let client_res =
-        McpClient::connect_routed(transport, timeout_duration, provider.clone(), routed_only).await;
+    let server = AskingServer::named(name);
+    let client_res = McpClient::connect_routed(
+        transport,
+        timeout_duration,
+        provider.clone(),
+        routed_only,
+        server.clone(),
+    )
+    .await;
 
     if extract_auth_error(&client_res).is_some() {
         let am = oauth_flow(&uri.to_string(), &name.to_string())
@@ -2142,7 +2473,8 @@ async fn create_streamable_http_client(
             },
         );
         Ok(Box::new(
-            McpClient::connect_routed(transport, timeout_duration, provider, routed_only).await?,
+            McpClient::connect_routed(transport, timeout_duration, provider, routed_only, server)
+                .await?,
         ))
     } else {
         Ok(Box::new(client_res?))
@@ -2174,7 +2506,12 @@ impl ExtensionManager {
             spawn_stand_in: std::sync::Mutex::default(),
             tool_clamp: std::sync::OnceLock::new(),
             install_retry_approvals: Default::default(),
+            turn_ceilings: Arc::default(),
         }
+    }
+
+    pub(super) fn turn_ceilings(&self) -> &Arc<crate::agents::agent::TurnCeilings> {
+        &self.turn_ceilings
     }
 
     pub(super) fn client_extensions_only(&self) -> bool {
@@ -2317,9 +2654,34 @@ impl ExtensionManager {
         ))
     }
 
+    /// Whether a view that waits for its answer can wait in this call. A subagent's question
+    /// belongs in its report and a script has no turn to hold open, so there it is shown like any
+    /// other view and answered in the chat. Every other call is left as it is.
+    async fn can_wait_for_an_answer(
+        &self,
+        session_id: &str,
+        config: &ExtensionConfig,
+        arguments: Option<&rmcp::model::JsonObject>,
+    ) -> bool {
+        let waits = matches!(config, ExtensionConfig::Builtin { name, .. } if name == "a2ui")
+            && arguments.is_some_and(|given| given.get("wait") == Some(&Value::Bool(true)));
+        if !waits {
+            return true;
+        }
+        if crate::agents::tool_progress::in_script() || !crate::user_surface::elicitation_possible()
+        {
+            return false;
+        }
+        let session = self.context.session_manager.get_session(session_id, false);
+        // A chat that cannot be read may be a subagent's, so it does not wait either.
+        session.await.is_ok_and(|session| {
+            session.session_type != crate::session::session_manager::SessionType::SubAgent
+        })
+    }
+
     /// Biorouter Copilot's admission and the Biorouter Browser's, each `None` for every other
-    /// extension. One call in `dispatch_tool_call`, which the `clippy::too_many_lines` baseline
-    /// caps.
+    /// extension, and [`Self::can_wait_for_an_answer`]. One call in `dispatch_tool_call`, which the
+    /// `clippy::too_many_lines` baseline caps.
     async fn admit_agent_capabilities(
         &self,
         session_id: &str,
@@ -2331,6 +2693,7 @@ impl ExtensionManager {
     ) -> Result<(
         Option<crate::security::computer_use::ComputerUsePermit>,
         Option<crate::security::browser_use::BrowserPermit>,
+        bool,
     )> {
         let computer = self
             .admit_computer_use(session_id, config, prefixed_name, arguments, cap, cancel)
@@ -2338,7 +2701,10 @@ impl ExtensionManager {
         let browser = self
             .admit_browser(session_id, config, prefixed_name, arguments, cap, cancel)
             .await?;
-        Ok((computer, browser))
+        let can_wait = self
+            .can_wait_for_an_answer(session_id, config, arguments)
+            .await;
+        Ok((computer, browser, can_wait))
     }
 
     /// The Biorouter Browser's consent for this chat, for the status poll (BB-17).
@@ -2354,10 +2720,20 @@ impl ExtensionManager {
         Ok(status)
     }
 
+    /// Whether this chat can open a web address at all: a desktop app hosts the browser, and the
+    /// capability is on here.
+    pub(crate) async fn browser_can_open(&self) -> bool {
+        crate::agents::browser_extension::desktop_browser_available()
+            && self
+                .is_extension_enabled(crate::security::browser_use::EXTENSION_KEY)
+                .await
+    }
+
     /// BB-17: admit a Biorouter Browser call. Reserves the `browser__browser_` names to the
     /// built-in extension (a Copilot grant never admits them, and a browser grant never admits
-    /// `computercontroller__*`), picks the grant from the tool and its arguments, and waits for
-    /// the person when it is not held. `None` for every other extension.
+    /// `computercontroller__*`) and picks the grant from the tool and its arguments. Reading asks
+    /// nothing; acting waits for the person when their grant is not held. `None` for every other
+    /// extension.
     async fn admit_browser(
         &self,
         session_id: &str,
@@ -2426,7 +2802,7 @@ impl ExtensionManager {
         }
     }
 
-    /// The act grant for a call admitted under observe whose target turned out to need it
+    /// The act grant for a call admitted to read whose target turned out to need it
     /// (`browser_click` on something other than a plain link to the page's own origin). Called
     /// by the browser extension
     /// with the same session and the call's own cancel token.
@@ -2454,7 +2830,6 @@ impl ExtensionManager {
         &self,
         session_id: &str,
         challenge_id: &str,
-        grant: crate::security::browser_use::BrowserGrant,
         lifetime: crate::security::browser_use::ActLifetime,
     ) -> Result<crate::security::browser_use::BrowserUseStatus> {
         anyhow::ensure!(
@@ -2463,7 +2838,7 @@ impl ExtensionManager {
             "Turn on the Biorouter Browser for this chat before allowing it"
         );
         self.browser_use
-            .approve(session_id, challenge_id, grant, lifetime, &self.provider)
+            .approve(session_id, challenge_id, lifetime, &self.provider)
             .await
     }
 
@@ -2762,12 +3137,15 @@ impl ExtensionManager {
         crate::config::extensions::project_builtin(&mut config);
         let config_name = config.key().to_string();
         let sanitized_name = normalize(&config_name);
-        if sanitized_name == "a2ui"
-            && !matches!(&config, ExtensionConfig::Builtin { name, .. } if name == "a2ui")
+        // Its old names too: a chat draws what the built-in returned under either of them.
+        if matches!(
+            sanitized_name.as_str(),
+            "a2ui" | "autovisualiser" | "autovisualizer"
+        ) && !matches!(&config, ExtensionConfig::Builtin { name, .. } if name == "a2ui")
         {
-            return Err(ExtensionError::ConfigError(
-                "The name a2ui is reserved for Biorouter's built-in renderer.".to_owned(),
-            ));
+            return Err(ExtensionError::ConfigError(format!(
+                "The name {sanitized_name} is reserved for Biorouter's built-in renderer."
+            )));
         }
         if sanitized_name == "computercontroller"
             && !matches!(&config, ExtensionConfig::Builtin { name, .. } if name == "computercontroller")
@@ -2924,6 +3302,7 @@ impl ExtensionManager {
                             this.provider.clone(),
                             Some(&working_dir),
                             routed_only,
+                            AskingServer::of(&config),
                         )
                         .await?;
                         Box::new(client)
@@ -2952,6 +3331,7 @@ impl ExtensionManager {
                                 timeout_duration,
                                 this.provider.clone(),
                                 routed_only,
+                                AskingServer::of(&config),
                             )
                             .await?,
                         )
@@ -2990,6 +3370,7 @@ impl ExtensionManager {
                             this.provider.clone(),
                             Some(&working_dir),
                             routed_only,
+                            AskingServer::of(&config),
                         )
                         .await?;
 
@@ -3089,6 +3470,7 @@ impl ExtensionManager {
                 _temp_dir: None,
                 inprocess: false,
                 trusted_bundled,
+                served_by: None,
                 _pooled: Some(entry),
                 origin,
                 as_given,
@@ -3294,6 +3676,7 @@ impl ExtensionManager {
                 _temp_dir: temp_dir,
                 inprocess: false,
                 trusted_bundled: false,
+                served_by: None,
                 _pooled: None,
                 origin: ExtensionOrigin::Explicit,
                 as_given: None,
@@ -3346,6 +3729,7 @@ impl ExtensionManager {
             (client_read, client_write),
             Duration::from_secs(300),
             self.provider.clone(),
+            AskingServer::named(name),
         )
         .await?;
         let info = client.get_info().cloned();
@@ -3377,6 +3761,8 @@ impl ExtensionManager {
                 _temp_dir: None,
                 inprocess: true,
                 trusted_bundled: false,
+                // The type of `server`, which `client` was just connected to.
+                served_by: Some(std::any::TypeId::of::<S>()),
                 _pooled: None,
                 as_given: None,
                 // An in-process server is injected by `configure_agent` at the
@@ -4465,6 +4851,7 @@ impl ExtensionManager {
             // leaves out belongs to the client the call is dispatched to.
             FreeTextFields::of(
                 extension.trusted_bundled,
+                extension.served_by,
                 name,
                 &extension.config,
                 prefixed_name,
@@ -4498,7 +4885,9 @@ impl ExtensionManager {
     /// covered on the way back out by [`call_tool_withholding_secrets`].
     ///
     /// Issue #522: the free text of the shipped Todo tools and of
-    /// `execute_code`'s source is left out of the scan ([`FreeTextFields`]).
+    /// `execute_code`'s source is left out of the scan, and the script of a
+    /// built-in figure and the text a Developer `text_editor` write puts in a
+    /// file are read as text ([`FreeTextFields`]).
     async fn secret_guard_denial(&self, scanned: ScannedCall<'_>) -> Option<ErrorData> {
         let args = scanned.call.arguments.as_ref()?;
         let withheld = scanned.free_text.map(|fields| fields.withheld_from(args));
@@ -5307,7 +5696,7 @@ impl ExtensionManager {
                 "Crew tools must resolve to the built-in scoped extension, not an external tool with a similar name.");
         }
         let computer_use = matches!(&client_config, ExtensionConfig::Builtin { name, .. } if name == "computercontroller");
-        let (computer_permit, browser_permit) = self
+        let (computer_permit, browser_permit, can_wait) = self
             .admit_agent_capabilities(
                 session_id,
                 &client_config,
@@ -5343,7 +5732,9 @@ impl ExtensionManager {
                 .await?;
         }
 
-        let arguments = tool_call.arguments.clone();
+        let (arguments, figure) = self
+            .with_its_figure(session_id, cap, &client_config, &tool_name, &tool_call)
+            .await?;
         // BR-54: on a shared (pooled) client this mints a per-dispatch progress
         // token and returns a receiver that gets ONLY this dispatch's
         // notifications; on an unpooled client it is the legacy broadcast
@@ -5374,7 +5765,7 @@ impl ExtensionManager {
             computer_permit.as_ref(),
             file_admission.as_ref(),
         );
-        meta.browser_permit = browser_permit;
+        (meta.browser_permit, meta.can_ask) = (browser_permit, meta.can_ask && can_wait);
         // DR-33, design §2.6. Decided here, at admission, off the same sample.
         let private_content =
             self.private_content_probe(&client_name, &tool_name, arguments.as_ref(), cap);
@@ -5413,17 +5804,39 @@ impl ExtensionManager {
             // Before the result is returned: a read of private content this
             // process cannot record is one it must not hand over.
             PrivateContentRead::ratchet_probed(private_content, &session_id, &result).await?;
+            FigureCall::finish(figure, &result).await;
             Ok(result)
         };
 
         Ok(ToolCallResult {
             result: Box::new(fut.boxed()),
-            notification_stream: if computer_use {
-                None
-            } else {
-                Some(Box::new(ReceiverStream::new(notifications_receiver)))
-            },
+            notification_stream: (!computer_use)
+                .then(|| Box::new(ReceiverStream::new(notifications_receiver)) as _),
         })
+    }
+
+    /// The call's arguments. One that names a figure of this chat also carries what that figure is
+    /// (`agents::figure_source`).
+    async fn with_its_figure(
+        &self,
+        session_id: &str,
+        cap: crate::privacy::CallCapability,
+        config: &ExtensionConfig,
+        tool_name: &str,
+        tool_call: &CallToolRequestParams,
+    ) -> Result<(Option<rmcp::model::JsonObject>, Option<FigureCall>)> {
+        let mut arguments = tool_call.arguments.clone();
+        let figure = Box::pin(FigureCall::prepare(
+            &self.turn_ceilings,
+            &self.context.session_manager,
+            session_id,
+            cap,
+            config,
+            tool_name,
+            &mut arguments,
+        ))
+        .await?;
+        Ok((arguments, figure))
     }
 
     /// DR-33, design §2.6: whether this call's result may carry private
@@ -5595,6 +6008,52 @@ impl ExtensionManager {
         ))
     }
 
+    /// Let `tool` read `path` for this chat, as a Developer read of it would be let: the same
+    /// refusals, and the same folder card outside the working folder
+    /// (`workspace_show_in_panel`, which is a platform tool and so never passes
+    /// [`Self::admit_file_access`]).
+    pub(crate) async fn admit_panel_path(
+        &self,
+        session_id: &str,
+        tool: &str,
+        path: &Path,
+        folder: bool,
+        cancel: &CancellationToken,
+    ) -> Result<()> {
+        let (cwd, filesystem) = {
+            let binding = self.working_dir.lock().await;
+            (binding.directory.clone(), binding.filesystem.clone())
+        };
+        let plan = biorouter_mcp::FileAccessPlan {
+            requests: vec![biorouter_mcp::FileAccessRequest {
+                path: path.to_path_buf(),
+                access: biorouter_sandbox::AccessMode::Read,
+                recursive: folder,
+            }],
+        };
+        let prefixed_name = format!("workspace__{tool}");
+        let call = CallToolRequestParams {
+            meta: None,
+            task: None,
+            name: prefixed_name.clone().into(),
+            arguments: None,
+        };
+        Self::ensure_file_access_permitted(&prefixed_name, tool, &call, &plan, &cwd)?;
+        let filesystem = filesystem.ok_or_else(|| {
+            crate::folder_access::authorization_required(
+                &cwd,
+                biorouter_sandbox::AccessMode::Read,
+                "The workspace was unavailable when this chat was bound. Select an available folder before retrying.",
+            )
+        })?;
+        let manager = crate::folder_access::FolderAccessManager::global();
+        manager.pin_workspace_handle(session_id, &cwd, filesystem);
+        manager
+            .admit(session_id, &prefixed_name, &cwd, &plan, cancel)
+            .await?;
+        Ok(())
+    }
+
     /// The refusals [`Self::admit_file_access`] makes before any folder card,
     /// in this order: the never-allow preference, managed policy, an explicit
     /// denial of the call, and a denial for a requested directory. Split out
@@ -5608,6 +6067,33 @@ impl ExtensionManager {
         plan: &biorouter_mcp::FileAccessPlan,
         cwd: &Path,
     ) -> Result<()> {
+        Self::ensure_principal_permitted(prefixed_name, tool_name, call)?;
+        anyhow::ensure!(
+            !crate::permission::ToolPermissionStore::load()?.denies_file_access(
+                prefixed_name,
+                &plan
+                    .requests
+                    .iter()
+                    .map(|request| request.path.clone())
+                    .collect::<Vec<_>>(),
+                cwd,
+                Config::global()
+                    .get_param::<bool>("PERMISSION_SCOPED_GRANTS")
+                    .unwrap_or(true),
+            ),
+            "This file operation was denied for a requested directory"
+        );
+        Ok(())
+    }
+
+    /// Whether the person, or their organization, has forbidden this tool: the never-allow
+    /// preference, managed policy and a stored denial of the call. The inspectors ask the same
+    /// for a call the model makes; this is for one tool that calls another.
+    pub(crate) fn ensure_principal_permitted(
+        prefixed_name: &str,
+        tool_name: &str,
+        call: &CallToolRequestParams,
+    ) -> Result<()> {
         let permissions = crate::config::permission::PermissionManager::instance();
         for principal in [
             prefixed_name,
@@ -5619,7 +6105,7 @@ impl ExtensionManager {
                     != Some(crate::config::permission::PermissionLevel::NeverAllow)
                     && permissions.get_smart_approve_permission(principal)
                         != Some(crate::config::permission::PermissionLevel::NeverAllow),
-                "This file operation is forbidden by the user's never-allow preference"
+                "This operation is forbidden by the user's never-allow preference"
             );
         }
         anyhow::ensure!(
@@ -5638,22 +6124,7 @@ impl ExtensionManager {
         anyhow::ensure!(
             crate::permission::ToolPermissionStore::load()?.check_permission(&request)
                 != Some(false),
-            "This file operation was explicitly denied"
-        );
-        anyhow::ensure!(
-            !crate::permission::ToolPermissionStore::load()?.denies_file_access(
-                prefixed_name,
-                &plan
-                    .requests
-                    .iter()
-                    .map(|request| request.path.clone())
-                    .collect::<Vec<_>>(),
-                cwd,
-                Config::global()
-                    .get_param::<bool>("PERMISSION_SCOPED_GRANTS")
-                    .unwrap_or(true),
-            ),
-            "This file operation was denied for a requested directory"
+            "This operation was explicitly denied"
         );
         Ok(())
     }
@@ -5996,34 +6467,42 @@ impl ExtensionManager {
             .map(|ext| ext.get_client())
     }
 
-    /// `cancel` is the turn's cancellation token, threaded down to the
-    /// workspace map so a `Stop` is honoured while its directory walk is still
-    /// outstanding. See `agents::workspace_summary`.
-    ///
     /// The whole block, as one string: [`Self::collect_moim_sections_at`]
-    /// rendered by [`crate::agents::moim::render_full_block`]. The agent loop
-    /// asks for the sections instead, so a later note can carry only the parts
-    /// that changed (`agents::moim`).
-    pub async fn collect_moim(
+    /// rendered by [`crate::agents::moim::render_full_block`], for a test that
+    /// reads the block and runs no turn.
+    #[cfg(test)]
+    pub(crate) async fn collect_moim(
         &self,
         session_id: &str,
         working_dir: &std::path::Path,
         cancel: Option<&tokio_util::sync::CancellationToken>,
     ) -> Option<String> {
         let sections = self
-            .collect_moim_sections_at(session_id, working_dir, cancel, chrono::Local::now())
+            .collect_moim_sections_at(
+                session_id,
+                working_dir,
+                crate::privacy::CallCapability::for_test_restricted(),
+                cancel,
+                chrono::Local::now(),
+            )
             .await?;
         Some(crate::agents::moim::render_full_block(&sections))
     }
 
     /// The per-turn context as keyed parts, in the order a full block shows
     /// them: the clock, the working directory (or a Crew chat's scope line),
-    /// the workspace map, then each platform extension's part. `now` is the
-    /// clock to state, so a test can let time pass.
+    /// the workspace map, each platform extension's part, then the side panel's
+    /// two. `now` is the clock to state, so a test can let time pass.
+    ///
+    /// `cap` is the turn's capability, sampled once by the agent loop
+    /// (`Agent::call_capability`): nothing here samples again. `cancel` is the
+    /// turn's cancellation token, so a `Stop` is honoured while the workspace
+    /// map's directory walk or the panel's window is still outstanding.
     pub async fn collect_moim_sections_at(
         &self,
         session_id: &str,
         working_dir: &std::path::Path,
+        cap: crate::privacy::CallCapability,
         cancel: Option<&tokio_util::sync::CancellationToken>,
         now: chrono::DateTime<chrono::Local>,
     ) -> Option<Vec<crate::agents::moim::MoimSection>> {
@@ -6064,34 +6543,27 @@ impl ExtensionManager {
             sections.push(MoimSection::new(moim::WORKSPACE_MAP_KEY, map));
         }
 
-        for (name, part) in self.platform_moim_parts(session_id).await {
-            sections.push(MoimSection::new(moim::extension_key(&name), part));
-        }
+        sections.extend(self.platform_moim_sections(session_id, cap, cancel).await);
         Some(sections)
     }
 
-    /// Every platform extension's per-turn context, each part on its own line.
+    /// Every platform extension's keyed per-turn parts, in the extension map's
+    /// order, with the side panel's two after all of them.
     ///
     /// Each client is asked with the entry this chat holds
-    /// ([`McpClientTrait::get_moim_for`]), so a part that belongs to a tool the
-    /// entry does not grant is left out by the extension that owns it. This
+    /// ([`McpClientTrait::get_moim_sections`]), so a part that belongs to a tool
+    /// the entry does not grant is left out by the extension that owns it. This
     /// replaced a gate here that compared the map key with
     /// `workspace_extension::EXTENSION_NAME`: the map is keyed by
     /// `normalize(config.key())`, which lowercases, so `"workspace"` never
     /// equalled `"Workspace"` and the gate never applied.
-    #[cfg(test)]
-    async fn platform_moim(&self, session_id: &str) -> String {
-        let mut content = String::new();
-        for (_, part) in self.platform_moim_parts(session_id).await {
-            content.push('\n');
-            content.push_str(&part);
-        }
-        content
-    }
-
-    /// [`Self::platform_moim`] as `(extension name, part)` pairs, in the
-    /// extension map's order.
-    async fn platform_moim_parts(&self, session_id: &str) -> Vec<(String, String)> {
+    async fn platform_moim_sections(
+        &self,
+        session_id: &str,
+        cap: crate::privacy::CallCapability,
+        cancel: Option<&CancellationToken>,
+    ) -> Vec<crate::agents::moim::MoimSection> {
+        use crate::agents::moim;
         let platform_clients: Vec<(String, ExtensionConfig, McpClientBox)> = {
             let extensions = self.extensions.lock().await;
             extensions
@@ -6112,11 +6584,25 @@ impl ExtensionManager {
 
         let mut parts = Vec::new();
         for (name, config, client) in platform_clients {
-            if let Some(moim_content) = client.get_moim_for(session_id, &config).await {
-                tracing::debug!("MOIM content from {}: {} chars", name, moim_content.len());
-                parts.push((name, moim_content));
+            for section in client
+                .get_moim_sections(&name, session_id, &config, cap, cancel)
+                .await
+            {
+                tracing::debug!(
+                    "MOIM {} from {}: {} chars",
+                    section.key,
+                    name,
+                    section.text.len()
+                );
+                parts.push(section);
             }
         }
+        // Stable, so the rest keep the map's order.
+        parts.sort_by_key(|section| match section.key.as_str() {
+            moim::PANEL_TABS_KEY => 1,
+            moim::PANEL_TEXT_KEY => 2,
+            _ => 0,
+        });
         parts
     }
 }
@@ -6782,7 +7268,7 @@ mod tests {
             manager.admit_browser(
                 &session,
                 &config,
-                "browser__browser_snapshot",
+                "browser__browser_fill",
                 None,
                 cap,
                 &cancel,
@@ -6805,8 +7291,10 @@ mod tests {
 
         // Control: a host that cannot tell keeps today's wait, so the check was the cause.
         crate::workspace_services::set_for_tests(Some(Arc::new(NullServices)));
-        let parked = tokio::time::timeout(
-            std::time::Duration::from_millis(100),
+        // Reading asks nothing here: whether a page may be read is the person's answer in the
+        // window, per site.
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
             manager.admit_browser(
                 &session,
                 &config,
@@ -6816,10 +7304,26 @@ mod tests {
                 &cancel,
             ),
         )
+        .await
+        .expect("a reading call never waits for a card")
+        .expect("and is admitted");
+        let status = manager.browser_use_status(&session).await.unwrap();
+        assert_eq!(status.requested, None);
+        let parked = tokio::time::timeout(
+            std::time::Duration::from_millis(100),
+            manager.admit_browser(
+                &session,
+                &config,
+                "browser__browser_fill",
+                None,
+                cap,
+                &cancel,
+            ),
+        )
         .await;
         assert!(parked.is_err(), "the consent wait is unchanged elsewhere");
         let status = manager.browser_use_status(&session).await.unwrap();
-        assert_eq!(status.requested, Some(BrowserGrant::Observe));
+        assert_eq!(status.requested, Some(BrowserGrant::Act));
     }
 
     /// BB-09 and BB-18: the `browser` key and the `browser__browser_*` names belong to the
@@ -8392,7 +8896,7 @@ mod tests {
     }
 
     /// A client that answers with the tools its entry grants, so a test can
-    /// see which entry `platform_moim` asked it with.
+    /// see which entry `platform_moim_sections` asked it with.
     struct GrantEchoClient;
 
     #[async_trait::async_trait]
@@ -8456,10 +8960,13 @@ mod tests {
         em.add_client(key, restricted, Arc::new(GrantEchoClient), None, None)
             .await;
 
-        assert_eq!(
-            em.platform_moim("chat-1").await,
-            "\nchat-1: panel=false plan=true"
-        );
+        let cap = crate::privacy::CallCapability::for_test_restricted();
+        let parts = em.platform_moim_sections("chat-1", cap, None).await;
+        let parts: Vec<(&str, &str)> = parts
+            .iter()
+            .map(|part| (part.key.as_str(), part.text.as_str()))
+            .collect();
+        assert_eq!(parts, [("ext:workspace", "chat-1: panel=false plan=true")]);
     }
 
     /// Only platform entries contribute: a builtin's client is never asked.
@@ -8469,7 +8976,81 @@ mod tests {
         let em = ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());
         em.add_mock_extension("echo".to_string(), Arc::new(GrantEchoClient))
             .await;
-        assert_eq!(em.platform_moim("chat-1").await, "");
+        let cap = crate::privacy::CallCapability::for_test_restricted();
+        assert!(em
+            .platform_moim_sections("chat-1", cap, None)
+            .await
+            .is_empty());
+    }
+
+    /// The side panel's two parts come after every other extension's, whatever order the map
+    /// is in, so the parts that change most often are at the block's end.
+    #[tokio::test]
+    async fn the_panel_parts_come_last_tabs_before_text() {
+        struct PanelClient;
+        #[async_trait::async_trait]
+        impl McpClientTrait for PanelClient {
+            async fn list_tools(
+                &self,
+                _cursor: Option<String>,
+                _cancel: CancellationToken,
+            ) -> Result<ListToolsResult, Error> {
+                Err(Error::TransportClosed)
+            }
+            async fn call_tool(
+                &self,
+                _name: &str,
+                _arguments: Option<JsonObject>,
+                _meta: McpMeta,
+                _cancel: CancellationToken,
+            ) -> Result<CallToolResult, Error> {
+                Err(Error::TransportClosed)
+            }
+            fn get_info(&self) -> Option<&InitializeResult> {
+                None
+            }
+            async fn get_moim_sections(
+                &self,
+                name: &str,
+                _session_id: &str,
+                _config: &ExtensionConfig,
+                _cap: crate::privacy::CallCapability,
+                _cancel: Option<&CancellationToken>,
+            ) -> Vec<crate::agents::moim::MoimSection> {
+                use crate::agents::moim::{self, MoimSection};
+                vec![
+                    MoimSection::new(moim::PANEL_TEXT_KEY, "text".to_string()),
+                    MoimSection::new(moim::PANEL_TABS_KEY, "tabs".to_string()),
+                    MoimSection::new(moim::extension_key(name), "plan".to_string()),
+                ]
+            }
+        }
+        let temp_dir = tempfile::tempdir().unwrap();
+        let em = ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());
+        for name in ["workspace", "todo"] {
+            let config = ExtensionConfig::Platform {
+                name: name.to_string(),
+                description: String::new(),
+                bundled: Some(true),
+                available_tools: Vec::new(),
+            };
+            let client: McpClientBox = if name == "workspace" {
+                Arc::new(PanelClient)
+            } else {
+                Arc::new(GrantEchoClient)
+            };
+            em.add_client(name.to_string(), config, client, None, None)
+                .await;
+        }
+        let cap = crate::privacy::CallCapability::for_test_restricted();
+        let keys: Vec<String> = em
+            .platform_moim_sections("chat-1", cap, None)
+            .await
+            .into_iter()
+            .map(|part| part.key)
+            .collect();
+        assert_eq!(keys.len(), 4, "{keys:?}");
+        assert_eq!(keys[2..], ["panel_tabs", "panel_text"], "{keys:?}");
     }
 
     #[tokio::test]
@@ -9474,6 +10055,25 @@ mod tests {
                 .await,
             "autovisualiser__present_surface"
         );
+    }
+
+    /// A chat draws what comes back under the built-in renderer's names, so nothing else may
+    /// take one of them.
+    #[tokio::test]
+    async fn the_built_in_renderers_names_are_kept_for_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Arc::new(ExtensionManager::new_without_provider(
+            dir.path().to_path_buf(),
+        ));
+        for name in ["a2ui", "AutoVisualiser", "auto visualizer"] {
+            let other = ExtensionConfig::stdio(name, "true", "", 5u64);
+            let refused = manager.add_extension(other).await.unwrap_err().to_string();
+            assert!(
+                refused.contains("reserved for Biorouter"),
+                "{name}: {refused}"
+            );
+            assert!(!manager.is_extension_enabled(name).await);
+        }
     }
 
     /// Moved here from `resource_refs`, which used to own this table.

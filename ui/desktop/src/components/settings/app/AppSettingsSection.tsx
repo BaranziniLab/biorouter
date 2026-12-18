@@ -25,12 +25,14 @@ import ThemeFamilySelector from '../../BioRouterSidebar/ThemeFamilySelector';
 import { isAdvancedSection, SETTINGS_SECTION_IDS } from '../settingsSections';
 import { useTransientFlag } from '../../../hooks/useTransientFlag';
 import { aboutCopy, appearanceCopy, generalCopy } from './copy';
+import { shortcutsCopy } from '../../shortcuts/copy';
 import FeedbackLinks from './FeedbackLinks';
 import ExternalBackendSection from './ExternalBackendSection';
 import BrowserSettingsSection from './BrowserSettingsSection';
 import { setDockIcon, setMenuBarIcon, type MenuBarDockState } from '../../../settings/menuBarDock';
 import { useSettingRevision } from '../../../settings/useSettingValue';
 import { noteWindowSettingChanged } from '../../../settings/windowSettingChanged';
+import { askCommandSlot } from '../../../shortcuts/commandSlots';
 
 const MAIN_ROWS = ['general.menu_bar_icon', 'general.dock_icon', 'general.prevent_sleep'] as const;
 
@@ -243,8 +245,28 @@ export default function AppSettingsSection({ sectionId }: { sectionId?: string }
             </SettingRow>
           )}
           {desktop && <SpellcheckRow />}
+          <SettingRow data-setting-id="elsewhere.keyboard_shortcuts" label={shortcutsCopy.title}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              aria-label={shortcutsCopy.showNamed}
+              aria-haspopup="dialog"
+              onClick={() => askCommandSlot('shortcuts')}
+            >
+              {shortcutsCopy.show}
+            </Button>
+          </SettingRow>
         </div>
       </SettingSection>
+
+      {/*
+        Usage and cost: billed tokens, cost, the report and the limits, visible without opening
+        Advanced. It stays mounted when Show costs goes off and only drops its dollar figures:
+        unmounting it took 110px out of the page, which clamped the scroll and moved every row
+        under the pointer, and it hid token counts and turns that are not costs (vision V4-02).
+      */}
+      {COST_TRACKING_ENABLED && <UsageSection key={usageVersion} showCosts={showPricing} />}
 
       <PrivacyPanel />
 
@@ -372,14 +394,6 @@ export default function AppSettingsSection({ sectionId }: { sectionId?: string }
             )}
             {CONFIGURATION_ENABLED && <ConfigSettings />}
             <BrowserSettingsSection />
-
-            {/*
-        Usage: accumulated (billed) tokens and cost. WS-USAGE owns the section. It stays mounted
-        when Show costs goes off and only drops its dollar figures: unmounting it took 110px out of
-        the page, which clamped the scroll and moved every row under the pointer, and it hid token
-        counts and turns that are not costs (vision V4-02).
-      */}
-            {COST_TRACKING_ENABLED && <UsageSection key={usageVersion} showCosts={showPricing} />}
 
             <SettingSection id={SETTINGS_SECTION_IDS.about} title={aboutCopy.section}>
               {UPDATES_ENABLED && shouldShowUpdates ? (

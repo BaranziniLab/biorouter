@@ -2,10 +2,14 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
-import ArtifactViewer from './ArtifactViewer';
+import PanelViewer from './ArtifactViewer';
 import type { ArtifactSource } from './artifactTypes';
 import { withLinkClickOrigin } from './browserLinks';
 import type { EmbeddedBrowserOpened, EmbeddedBrowserState } from '../../browser/types';
+import { panelStore } from './panel/panelStore';
+import { registerPanelCommands, resetPanelCommands } from './panel/panelToggleRegistry';
+import { handleShowTab, startPageEvents, stopPageEvents } from './web/pageEvents';
+import { ArtifactViewer, TEST_PANEL } from './panel/panelTestKit';
 
 /**
  * The Biorouter Browser in the panel (docs/desktop-ui/built-in-browser.md):
@@ -14,7 +18,8 @@ import type { EmbeddedBrowserOpened, EmbeddedBrowserState } from '../../browser/
  *   resource with an http URI) still shows the Open here card and loads nothing.
  * - BB-04: a page's `target=_blank` tab arrives from main and becomes a panel tab, but only for
  *   a page this panel shows.
- * - BB-01: closing a panel tab or the panel ends its browser tab; switching tabs keeps it.
+ * - BB-01: closing a panel tab ends its browser tab; switching tabs, or the panel leaving the
+ *   screen, keeps it; the chat going ends it (panel.md 5).
  */
 
 function pageState(url: string, title = 'Page'): EmbeddedBrowserState {
@@ -27,6 +32,9 @@ function pageState(url: string, title = 'Page'): EmbeddedBrowserState {
     canGoForward: false,
     isLoading: false,
     error: null,
+    site: null,
+    answer: null,
+    local: false,
   };
 }
 
@@ -61,6 +69,9 @@ function installBrowser() {
     configurable: true,
     value: { embeddedBrowser: browser, openExternal: vi.fn(), platform: 'darwin' },
   });
+  // The window's page events, as App starts them; the test chat is the one on screen.
+  startPageEvents();
+  registerPanelCommands({ key: TEST_PANEL, toggle: () => {}, closeFocusedTab: () => false });
   return {
     browser,
     open: (payload: EmbeddedBrowserOpened) => act(() => opened?.(payload)),
@@ -68,11 +79,11 @@ function installBrowser() {
   };
 }
 
-function renderViewer(artifact: ArtifactSource, onOpenArtifact = vi.fn()) {
+function renderViewer(artifact: ArtifactSource) {
   const onClose = vi.fn();
   const view = (next: ArtifactSource) => (
     <ThemeProvider>
-      <ArtifactViewer artifact={next} onClose={onClose} onOpenArtifact={onOpenArtifact} />
+      <ArtifactViewer artifact={next} onClose={onClose} />
     </ThemeProvider>
   );
   const result = render(view(artifact));
@@ -83,7 +94,11 @@ function renderViewer(artifact: ArtifactSource, onOpenArtifact = vi.fn()) {
   };
 }
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  stopPageEvents();
+  resetPanelCommands();
+  vi.clearAllMocks();
+});
 
 describe('links into the Biorouter Browser (BB-02)', () => {
   it('loads a link the person clicked at once, with no Open here card', async () => {
@@ -93,7 +108,7 @@ describe('links into the Biorouter Browser (BB-02)', () => {
     );
     await waitFor(() =>
       expect(browser.create).toHaveBeenCalledWith(
-        expect.stringMatching(/^browser-artifact-tab-/),
+        expect.stringMatching(/^browser-e-/),
         'https://example.com/docs'
       )
     );
@@ -138,10 +153,8 @@ describe('links into the Biorouter Browser (BB-02)', () => {
 describe('tabs a page opens (BB-04) and the tabs’ lives (BB-01)', () => {
   it('shows a page’s new tab as a panel tab of its own and keeps it', async () => {
     const { browser, open } = installBrowser();
-    const onOpenArtifact = vi.fn();
     renderViewer(
-      withLinkClickOrigin({ kind: 'externalUrl', title: 'Docs', url: 'https://example.com/docs' }),
-      onOpenArtifact
+      withLinkClickOrigin({ kind: 'externalUrl', title: 'Docs', url: 'https://example.com/docs' })
     );
     await waitFor(() => expect(browser.create).toHaveBeenCalled());
     const opener = browser.create.mock.calls[0][0];
@@ -151,6 +164,8 @@ describe('tabs a page opens (BB-04) and the tabs’ lives (BB-01)', () => {
       viewId: 'page-tab-1',
       url: 'https://example.org/b',
       foreground: true,
+      hidden: false,
+      openedBy: 'person',
     });
     expect(browser.claim).toHaveBeenCalledWith('page-tab-1');
     // Shown at once, and named by its page once the page reports a title.
@@ -177,6 +192,8 @@ describe('tabs a page opens (BB-04) and the tabs’ lives (BB-01)', () => {
       viewId: 'page-tab-2',
       url: 'https://example.org/c',
       foreground: false,
+      hidden: false,
+      openedBy: 'person',
     });
     expect(await screen.findByRole('tab', { name: 'example.org' })).toHaveAttribute(
       'aria-selected',
@@ -192,16 +209,18 @@ describe('tabs a page opens (BB-04) and the tabs’ lives (BB-01)', () => {
     );
     await waitFor(() => expect(browser.create).toHaveBeenCalled());
     await open({
-      openerViewId: 'browser-artifact-tab-somebody-else',
+      openerViewId: 'browser-e-somebody-else',
       viewId: 'page-tab-3',
       url: 'https://example.org/d',
       foreground: true,
+      hidden: false,
+      openedBy: 'person',
     });
     expect(browser.claim).not.toHaveBeenCalled();
     expect(screen.queryByRole('tab', { name: 'example.org' })).not.toBeInTheDocument();
   });
 
-  it('ends a browser tab when its panel tab closes, and every one when the panel goes', async () => {
+  it('ends a browser tab when its panel tab closes, and every one when the chat goes', async () => {
     const { browser, open } = installBrowser();
     const { unmount } = renderViewer(
       withLinkClickOrigin({ kind: 'externalUrl', title: 'Docs', url: 'https://example.com/docs' })
@@ -213,13 +232,18 @@ describe('tabs a page opens (BB-04) and the tabs’ lives (BB-01)', () => {
       viewId: 'page-tab-4',
       url: 'https://example.org/e',
       foreground: true,
+      hidden: false,
+      openedBy: 'person',
     });
     await screen.findByRole('tab', { name: 'Page at example.org' });
 
     await userEvent.click(screen.getByRole('button', { name: 'Close Page at example.org' }));
     expect(browser.destroy).toHaveBeenCalledWith('page-tab-4');
 
+    // The panel leaving the screen keeps the page hidden; the chat going ends it.
     unmount();
+    expect(browser.destroy).not.toHaveBeenCalledWith(opener);
+    act(() => panelStore.forgetChat(TEST_PANEL.slice('chat:'.length)));
     expect(browser.destroy).toHaveBeenCalledWith(opener);
   });
 });
@@ -227,13 +251,20 @@ describe('tabs a page opens (BB-04) and the tabs’ lives (BB-01)', () => {
 describe('tabs the agent opened (BB-15)', () => {
   it('shows an agent tab live, with no Open here card, and keeps it when the panel goes', async () => {
     const { browser } = installBrowser();
-    const { unmount } = renderViewer({
-      kind: 'externalUrl',
-      title: 'Biorouter Browser',
-      url: 'https://example.com/agent',
-      viewId: 'agent-tab-1',
-      openedBy: 'agent',
-    });
+    const { unmount } = render(
+      <ThemeProvider>
+        <PanelViewer panelKey={TEST_PANEL} surface="chat" onClose={vi.fn()} />
+      </ThemeProvider>
+    );
+    // Main asks the chat's panel to show the tab its agent opened.
+    act(() =>
+      handleShowTab({
+        sessionId: TEST_PANEL.slice('chat:'.length),
+        viewId: 'agent-tab-1',
+        url: 'https://example.com/agent',
+        title: 'Biorouter Browser',
+      })
+    );
     await waitFor(() =>
       expect(browser.create).toHaveBeenCalledWith('agent-tab-1', 'https://example.com/agent')
     );

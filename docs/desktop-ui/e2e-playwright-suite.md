@@ -240,7 +240,7 @@ passcode. These are developer verification scripts, not gates.
 ### Prettier is in no workflow, and would not cover this anyway
 
 `lint:check` resolves to `typecheck && eslint && check:themes && check:contrast &&
-check:tokens` — no Prettier — and no workflow invokes `format:check` either. Two scope
+check:tokens && check:settings-registry && check:shortcuts` — no Prettier — and no workflow invokes `format:check` either. Two scope
 facts matter for anyone adding a spec:
 
 - `format:check` is `prettier --check "src/**/*.{ts,tsx,css,json}"`, and ESLint is scoped

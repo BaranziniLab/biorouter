@@ -1,3 +1,5 @@
+import { atDocumentStart } from './documentStart';
+
 /**
  * The policy an Auto Visualiser figure (or any generated artifact) runs under.
  *
@@ -52,29 +54,26 @@ export const ARTIFACT_WRAPPER_CSP = ARTIFACT_POLICY.map((directive) =>
   directive === "frame-src 'none'" ? "frame-src 'self'" : directive
 ).join('; ');
 
-export function injectArtifactBrowserCsp(html: string): string {
-  const meta = `<meta http-equiv="Content-Security-Policy" content="${ARTIFACT_BROWSER_CSP}">`;
-  const documentElement = /<html\b[^>]*>/i.exec(html);
-  if (documentElement?.index !== undefined) {
-    const prefix = html.slice(0, documentElement.index).trim();
-    const hasOnlyPreamble = !prefix || /^<!doctype\b[^>]*>\s*$/i.test(prefix);
-    if (!hasOnlyPreamble) return `<head>${meta}</head>${html}`;
+/**
+ * The policy of a document whose own script never runs (a sheet's, a notebook output's markup): only
+ * a script Biorouter wrote into it does, by a nonce the document cannot know. That refuses a
+ * `<script>`, an `on...` handler and a `javascript:` address alike, whatever the markup turned into
+ * when the frame read it, so it does not rest on finding each one (`inertHtml.ts`).
+ */
+function inertPolicy(nonce: string): string {
+  return [
+    ...ARTIFACT_POLICY.filter((directive) => !/^(script|worker)-src /.test(directive)),
+    `script-src 'nonce-${nonce}'`,
+  ].join('; ');
+}
 
-    const insertAt = documentElement.index + documentElement[0].length;
-    const head = /^\s*(<head\b[^>]*>)/i.exec(html.slice(insertAt));
-    if (head) {
-      const headEnd = insertAt + head.index + head[0].length;
-      return `${html.slice(0, headEnd)}${meta}${html.slice(headEnd)}`;
-    }
-    return `${html.slice(0, insertAt)}<head>${meta}</head>${html.slice(insertAt)}`;
-  }
+/** What a script of Biorouter's own carries in a document whose policy names it. */
+export const nonceAttribute = (nonce: string | undefined) => (nonce ? ` nonce="${nonce}"` : '');
 
-  const head = /^\s*(<head\b[^>]*>)/i.exec(html);
-  if (head) {
-    const insertAt = head.index + head[0].length;
-    return `${html.slice(0, insertAt)}${meta}${html.slice(insertAt)}`;
-  }
-  return `<head>${meta}</head>${html}`;
+/** Puts the one policy ahead of everything the document says, so nothing in it runs before it. */
+export function injectArtifactBrowserCsp(html: string, nonce?: string): string {
+  const policy = nonce ? inertPolicy(nonce) : ARTIFACT_BROWSER_CSP;
+  return atDocumentStart(html, `<meta http-equiv="Content-Security-Policy" content="${policy}">`);
 }
 
 export function wrapArtifactForBrowser(html: string): string {
@@ -92,9 +91,8 @@ export function wrapArtifactForBrowser(html: string): string {
 }
 
 export function injectArtifactHostTheme(html: string, theme: 'light' | 'dark'): string {
-  const tag = `<script>window.__BR_VIZ_HOST_THEME__=${JSON.stringify(theme)};</script>`;
-  const head = /<head\b[^>]*>/i.exec(html);
-  if (!head || head.index === undefined) return tag + html;
-  const insertAt = head.index + head[0].length;
-  return html.slice(0, insertAt) + tag + html.slice(insertAt);
+  return atDocumentStart(
+    html,
+    `<script>window.__BR_VIZ_HOST_THEME__=${JSON.stringify(theme)};</script>`
+  );
 }

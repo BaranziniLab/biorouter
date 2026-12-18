@@ -5,6 +5,9 @@ import { load } from 'js-yaml';
 import WorkflowsView from './WorkflowsView';
 import { workflowListing, workflowYaml } from './workflowListing';
 import { workflowsCopy as copy } from './copy';
+import { CARD_COPY } from '../library/copy';
+import { CURATOR, fact, madeBy } from '../library/cardTestHelpers';
+import { menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   listSavedWorkflows: vi.fn(),
@@ -490,15 +493,38 @@ describe('WorkflowsView dialogs and rows after vision round 1', () => {
     renderView();
 
     expect(await screen.findByText('Other')).toBeInTheDocument();
-    expect(screen.queryByText('Cohort Review')).toBeNull();
-    fireEvent.change(screen.getByRole('searchbox', { name: copy.filterLabel }), {
-      target: { value: 'cohort' },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: /^Cohort Review/ }));
+    // A built-in sits in Local, which the page opens on.
+    expect(screen.getByText('Cohort Review').closest('#workflow-installed')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Cohort Review/ }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveTextContent(/Recreated automatically if deleted/);
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Details' }));
+    // The heading over it says it is built in; what deleting it does is said when it is deleted.
+    expect(document.body).not.toHaveTextContent(/Recreated automatically|Ships with Biorouter/);
+    expect(fact(dialog, copy.file)).toBe(copy.file + ' /tmp/workflows/meditation.yaml');
     expect(dialog.querySelector('time')).toBeNull();
+  });
+
+  it('says a built-in comes back before it is deleted, and promises that of nothing else', async () => {
+    mocks.listSavedWorkflows.mockResolvedValue([
+      { ...PLAIN, id: 'built-in', file_path: '/tmp/workflows/meditation.yaml' },
+      {
+        ...PLAIN,
+        id: 'plain',
+        file_path: '/tmp/workflows/other.yaml',
+        workflow: { title: 'Other', description: 'Another one' },
+      },
+    ]);
+    renderView();
+    for (const [name, message] of [
+      ['Cohort Review', copy.deleteBuiltInMessage],
+      ['Other', copy.deleteMessage],
+    ]) {
+      await chooseFromRowMenu(name, copy.delete);
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog).toHaveAccessibleDescription(new RegExp(message.replace(/\./g, '\\.')));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    }
+    expect(copy.deleteMessage).not.toMatch(/back/);
   });
 });
 
@@ -535,8 +561,11 @@ describe('WorkflowsView library controls', () => {
     const add = band.getByRole('button', { name: 'Add workflow' });
     expect(add).not.toHaveClass('bg-background-accent');
     fireEvent.pointerDown(add, { button: 0, ctrlKey: false });
-    expect(await screen.findByRole('menuitem', { name: 'New workflow…' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Browse the marketplace' })).toBeInTheDocument();
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      ['New workflow…', 'N'],
+      ['Import workflow…', 'M'],
+      ['Browse the marketplace', 'B'],
+    ]);
     fireEvent.click(screen.getByRole('menuitem', { name: 'Import workflow…' }));
     expect(
       await screen.findByRole('dialog', { name: copy.importDialog.title })
@@ -594,6 +623,21 @@ describe('WorkflowsView library controls', () => {
     expect(row).not.toHaveAttribute('title');
   });
 
+  it('keeps who made the listing, its version and its instructions in its card', async () => {
+    mocks.listSavedWorkflows.mockResolvedValueOnce([]);
+    renderView();
+    const opener = await screen.findByRole('button', { name: workflowListing.name });
+    expect(opener.closest('[data-library-id]')).not.toHaveTextContent(/Baranzini|Curated|1\.0\.0/);
+    fireEvent.click(opener);
+    const card = await screen.findByRole('dialog', { name: workflowListing.name });
+    const template = load(workflowYaml) as { version: string; instructions: string };
+    expect(fact(card, CARD_COPY.madeBy)).toBe(madeBy(workflowListing.credit!.line));
+    expect(fact(card, CARD_COPY.curatedBy)).toBe(CURATOR);
+    expect(fact(card, CARD_COPY.version)).toBe(CARD_COPY.version + ' ' + template.version);
+    expect(card).toHaveTextContent(copy.reviewData);
+    expect(card).toHaveTextContent(template.instructions);
+  });
+
   it('keeps a long title accessible with the actual schedule and slash command', async () => {
     mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
     renderView();
@@ -602,7 +646,8 @@ describe('WorkflowsView library controls', () => {
     fireEvent.click(screen.getByText(WORKFLOW.workflow.title));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('button', { name: copy.run })).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Details' }));
+    // All of it as the card opens, with nothing to unfold.
+    expect(within(dialog).queryByRole('button', { name: 'Details' })).toBeNull();
     expect(dialog).toHaveTextContent('Every day at 2:00 PM');
     expect(dialog).toHaveTextContent('/cohort-review');
     expect(dialog.querySelector('time')).toHaveAttribute('datetime', WORKFLOW.last_modified);
@@ -614,18 +659,17 @@ describe('WorkflowsView library controls', () => {
     renderView();
     await openRowMenu(WORKFLOW.workflow.title);
 
-    const items = await screen.findAllByRole('menuitem');
-    expect(items.map((item) => item.textContent)).toEqual([
-      copy.run,
-      copy.runInNewWindow,
-      copy.edit,
-      copy.slashCommandItem,
-      copy.scheduleItem,
-      copy.copyLink,
-      copy.copyYaml,
-      copy.exportToFile,
-      copy.delete,
-      'Show details',
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [copy.run, 'N'],
+      [copy.runInNewWindow, 'W'],
+      [copy.edit, 'E'],
+      [copy.slashCommandItem, 'M'],
+      [copy.scheduleItem, 'S'],
+      [copy.copyLink, 'L'],
+      [copy.copyYaml, 'C'],
+      [copy.exportToFile, 'X'],
+      [copy.delete, 'Backspace'],
+      ['Show details', 'V'],
     ]);
     expect(screen.getByRole('menuitem', { name: copy.delete })).toHaveAttribute(
       'data-variant',
@@ -633,11 +677,14 @@ describe('WorkflowsView library controls', () => {
     );
   });
 
-  it('opens the same menu on a right-click of the row', async () => {
+  it('opens the same menu on a right-click of the row, and runs an item by its letter', async () => {
     mocks.listSavedWorkflows.mockResolvedValueOnce([WORKFLOW]);
     renderView();
     fireEvent.contextMenu(await screen.findByText(WORKFLOW.workflow.title));
     expect(await screen.findByRole('menuitem', { name: copy.delete })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'e', code: 'KeyE' });
+    expect(await screen.findByTestId('workflow-editor')).toBeInTheDocument();
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('omits the unsupported second window in a served browser', async () => {

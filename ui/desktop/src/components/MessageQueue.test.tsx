@@ -4,10 +4,14 @@ import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { MessageQueue, canSteerMessage } from './MessageQueue';
 import { refTag } from '../utils/resourceRefs';
-import { getSteerAriaKeyShortcuts } from '../utils/keyboardShortcuts';
+import { shortcutAria } from '../shortcuts/format';
+import { shortcutSurface, shortcutSystem } from '../shortcuts/platform';
+import { shortcut } from '../shortcuts/registry';
 import { COMPOSER_COPY } from './composer/copy';
 
 const COPY = COMPOSER_COPY.queue;
+const steerAria = () =>
+  shortcutAria(shortcut('turn.steer'), shortcutSystem(), shortcutSurface()) ?? 'none';
 
 const queuedMessage = {
   id: 'message-1',
@@ -122,7 +126,7 @@ describe('MessageQueue shortcut hint', () => {
 
     expect(screen.getByRole('button', { name: COPY.addNowLabel })).toHaveAttribute(
       'aria-keyshortcuts',
-      getSteerAriaKeyShortcuts()
+      steerAria()
     );
   });
 
@@ -133,7 +137,7 @@ describe('MessageQueue shortcut hint', () => {
     await user.click(screen.getByRole('button', { name: /queued\. Expand queue\./i }));
     const [first, rest] = screen.getAllByRole('button', { name: COPY.addNowLabel });
 
-    expect(first).toHaveAttribute('aria-keyshortcuts', getSteerAriaKeyShortcuts());
+    expect(first).toHaveAttribute('aria-keyshortcuts', steerAria());
     expect(rest).not.toHaveAttribute('aria-keyshortcuts');
   });
 });

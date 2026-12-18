@@ -1,5 +1,9 @@
 # Biorouter ACP v1 stdio contract
 
+> **What this is.** The contract a client follows to host a Biorouter agent over the Agent Client Protocol on stdio: launch modes, session setup, streaming a turn, chat names and models, optional A2UI displays, and how breaking changes will be announced.
+> **Status:** Current. The notice policy under "Compatibility and migration" is proposed and awaits maintainer approval.
+> **Audience:** developers writing an editor, notebook or other tool that launches `biorouter acp`.
+
 Use [`biorouter acp`](../cli/command-reference.md#acp) to host a Biorouter agent in a trusted local client. Send one UTF-8 JSON-RPC 2.0 message per line on stdin and read replies, requests and notifications from stdout. Keep stderr separate. This contract covers stdio. WebSocket clients have separate restrictions and cannot launch local MCP processes.
 
 ## Choose the tool source
@@ -88,6 +92,8 @@ Plain-text choices are numbered. Reply in the conversation with your choice or f
 
 If a running MCP tool needs an ordinary form answer, the ACP connection has no supported way to collect it. Biorouter cancels that live request and suggests trying again in the desktop app. It does not send the form or its fields to the client. Loading a saved session does not cancel or repeat a request. Tool permissions still use ACP's permission flow.
 
+How a question reaches each surface, ACP included, is in [asking with questions, forms and controls](../a2ui/asking.md#over-acp).
+
 To render the local Biorouter science catalog, include this offer in `initialize` on each connection. It can share `_meta` with the independent title option.
 
 ```json
@@ -115,3 +121,11 @@ Clients should ignore unknown optional fields and check capabilities on every la
 When upgrading a client built against Biorouter 1.95.0 or earlier, check `biorouter acp --help` for `client-only` before depending on it. On older builds, use a dedicated profile without overlapping extensions and a new process for each graph. If isolation is required, refuse to start on an unsupported build. Replace local model-file lookups with the returned model option. If absent, show “Biorouter default” and omit the selector. Keep titles local when the title capability is absent.
 
 There are no scheduled removals.
+
+## Related documentation
+
+- [biorouter CLI command reference](../cli/command-reference.md#acp): the `biorouter acp` subcommand and its flags
+- [Biorouter persona for Jupyter AI](jupyter-ai-persona.md): an adapter built on this contract
+- [Asking with questions, forms and controls](../a2ui/asking.md#over-acp): how a question from a tool or the model reaches an ACP client
+- [Permission modes](../security/permission-modes.md): when a tool call raises `session/request_permission`
+- [Integrations with other tools](README.md): the other adapters that host a Biorouter agent

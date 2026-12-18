@@ -13,6 +13,8 @@ import type {
 import { CATALOG_CHANGED_EVENT } from '../../utils/catalogSubscription';
 import ModelsView, { savedProviderTarget } from './ModelsView';
 import { checkAllCopy, decisionModelsCopy, modelsPageCopy, rowCopy, statusWords } from './copy';
+import { catalogCopy } from '../settings/providers/copy';
+import { menuKeys } from '../../test/menuKeys';
 
 /**
  * The Models page (models page design PR 2, "Vitest"). The daemon's four `/models/*` routes are
@@ -287,7 +289,6 @@ describe('the Models page', () => {
   });
 
   it.each<[RowState, string]>([
-    ['not_set_up', statusWords.not_set_up],
     ['not_checked', statusWords.not_checked],
     ['checking', statusWords.checking],
     ['works', statusWords.works],
@@ -302,8 +303,46 @@ describe('the Models page', () => {
     expect(chip).toHaveAttribute('data-state', state);
     // Check is the row's primary wherever a check can run.
     const check = screen.queryByTestId('model-check-chat/openai');
-    if (state === 'not_set_up' || state === 'checking') expect(check).toBeNull();
+    if (state === 'checking') expect(check).toBeNull();
     else expect(check).toHaveAccessibleName(rowCopy.checkName('OpenAI'));
+  });
+
+  // The catalog draws its own "Set up" where the chip would be (`ProviderCard`), so the row says
+  // what to do instead of what it is not.
+  it('gives a row that is not set up no chip and no Check, and keeps its address', async () => {
+    answer([{ ...OPENAI, state: 'not_set_up' }, PROXY]);
+    renderPage();
+    const openai = await screen.findByTestId('catalog-row-openai');
+    expect(
+      await within(openai).findByTestId('provider-line-chat/openai-address')
+    ).toHaveTextContent('api.openai.com');
+    expect(openai).not.toHaveTextContent(statusWords.not_set_up);
+    expect(within(openai).queryByTestId('model-chip-chat/openai')).toBeNull();
+    expect(within(openai).queryByTestId('model-check-chat/openai')).toBeNull();
+    // The row beside it keeps both.
+    expect(screen.getByTestId('model-chip-chat/anthropic')).toBeInTheDocument();
+  });
+
+  // Until `/models/status` answers, the chips' column holds what the provider list already says,
+  // so the word changes in place. An answer that never comes leaves the row to the catalog.
+  it('says Configured in the chips’ column until the rows are read', async () => {
+    let resolveRows: (value: unknown) => void = () => {};
+    mocks.modelsStatus.mockReturnValue(new Promise((resolve) => (resolveRows = resolve)));
+    mocks.providers = [
+      provider('openai', 'OpenAI'),
+      { ...provider('groq', 'Groq'), is_configured: false },
+    ];
+    renderPage();
+    const openai = await screen.findByTestId('catalog-row-openai');
+    const pending = within(openai).getByText(catalogCopy.configured);
+    expect(pending.closest('.br-model-row-slot')).not.toBeNull();
+    const groq = screen.getByTestId('catalog-row-groq');
+    expect(groq).not.toHaveTextContent(catalogCopy.configured);
+    expect(groq.querySelector('.br-model-row-slot')).toBeNull();
+
+    await act(async () => resolveRows({ data: { rows: [OPENAI] } }));
+    expect(within(openai).getByTestId('model-chip-chat/openai')).toBeInTheDocument();
+    expect(within(openai).queryByText(catalogCopy.configured)).toBeNull();
   });
 
   it('draws the failed chip in ink with the transcript’s failure glyph, never red', async () => {
@@ -330,6 +369,41 @@ describe('the Models page', () => {
     expect(within(proxy).getByTestId('provider-line-chat/anthropic-warning')).toHaveTextContent(
       'Sends your key to proxy.example.org, not api.anthropic.com.'
     );
+  });
+
+  // Baseten's chat and decision models share one saved key, so its row says whose. The key goes
+  // to Baseten's own address: a fact, not a warning, and no news on a row that sends no key yet.
+  it('says in muted ink whose saved key a row sends, and not before the row is set up', async () => {
+    const shared = row({
+      id: 'chat/baseten',
+      display_name: 'Baseten',
+      destination: {
+        default: { kind: 'default' },
+        host: 'inference.baseten.co',
+        key_names: ['BASETEN_API_KEY'],
+        note: 'Sends the key saved for Baseten decision models.',
+      },
+    });
+    mocks.providers = [provider('baseten', 'Baseten'), provider('anthropic', 'Anthropic')];
+    answer([shared, { ...PROXY, state: 'not_set_up' }]);
+    const { unmount } = renderPage();
+    const note = await screen.findByTestId('provider-line-chat/baseten-note');
+    expect(note).toHaveTextContent('Sends the key saved for Baseten decision models.');
+    expect(note).toHaveClass('br-provider-line__note');
+    expect(screen.queryByTestId('provider-line-chat/baseten-warning')).toBeNull();
+    // An address that is not the provider's own is worth reading before a key is typed.
+    expect(screen.getByTestId('provider-line-chat/anthropic-warning')).toHaveClass(
+      'br-provider-line__warning'
+    );
+    unmount();
+
+    answer([{ ...shared, state: 'not_set_up' }]);
+    renderPage();
+    expect(await screen.findByTestId('provider-line-chat/baseten-address')).toHaveTextContent(
+      'inference.baseten.co'
+    );
+    expect(screen.queryByTestId('provider-line-chat/baseten-note')).toBeNull();
+    expect(screen.queryByTestId('provider-line-chat/baseten-warning')).toBeNull();
   });
 
   it('checks a row with no warning line at once', async () => {
@@ -590,7 +664,11 @@ describe('the Models page', () => {
     await screen.findByTestId('model-chip-chat/openai');
     expect(screen.getByTestId('custom-request')).toHaveTextContent('0');
     await user.click(screen.getByRole('button', { name: modelsPageCopy.more }));
-    await user.click(await screen.findByText(modelsPageCopy.addCustomProvider));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [modelsPageCopy.addCustomProvider, 'A'],
+      [modelsPageCopy.openDocs, 'O'],
+    ]);
+    await user.click(screen.getByText(modelsPageCopy.addCustomProvider));
     expect(screen.getByTestId('custom-request')).toHaveTextContent('1');
   });
 

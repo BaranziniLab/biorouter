@@ -3,262 +3,81 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Chord Diagram</title>
-    
+    <title>Connections</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    
-    <style>
-        * { box-sizing: border-box; }
-        body { margin: 0; padding: clamp(12px, 2.5vw, 28px); background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
-        .container { max-width: 1200px; min-width: 0; margin: 0 auto; }
-        h1, .chart-title { margin: 0 0 14px; font-size: clamp(18px, 2vw, 22px); font-weight: 600; line-height: 1.3; text-align: left; overflow-wrap: anywhere; }
-        .figure-subtitle { margin: -6px 0 14px; color: var(--muted); overflow-wrap: anywhere; }
-        .figure-scroll { max-width: 100%; overflow: auto; }
-        svg { display: block; }
-        .tooltip { position: absolute; white-space: pre-line; opacity: 0; pointer-events: none; }
-        .figure-data { max-width: 1200px; margin: 16px auto 0; padding-top: 10px; border-top: 1px solid var(--border); }
-        summary { width: fit-content; color: var(--muted); cursor: pointer; }
-        .table-scroll { max-height: 360px; overflow: auto; margin-top: 10px; }
-        table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; text-align: left; }
-        caption { text-align: left; color: var(--muted); padding-bottom: 8px; overflow-wrap: anywhere; }
-        th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-        th { font-weight: 600; overflow-wrap: normal; }
-        td { font-variant-numeric: tabular-nums; }
-        .numeric { white-space: nowrap; }
-        button { color: inherit; font: inherit; }
-        button:focus-visible, summary:focus-visible, .figure-scroll:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-        .stats-panel { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); }
-        .stat-card, .stat-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-        .stat-value { font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text); }
-        .stat-title, .stat-label { font-size: 12px; }
-        .chart-legend, .legend-items { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
-        .legend-panel { margin-top: 14px; }
-        .legend-title { font-weight: 500; }
-        .legend-item { display: flex; align-items: baseline; gap: 6px; max-width: 100%; min-width: 0; border: 0; padding: 2px 0; background: none; cursor: pointer; text-align: left; }
-        .legend-label { min-width: 0; overflow-wrap: anywhere; }
-        .legend-value { color: var(--muted); font-variant-numeric: tabular-nums; }
-        .legend-color { width: 14px; height: 3px; flex: 0 0 14px; align-self: center; }
-        .legend-item[aria-pressed="false"] { opacity: 0.55; text-decoration: line-through; }
-        .group-arc, .chord { cursor: pointer; }
-        .chord { fill-opacity: 0.6; stroke: var(--bg); stroke-width: 0.5px; }
-        .group-label { fill: var(--text); font-size: 14px; font-weight: 500; pointer-events: none; }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="container">
-        <h1>Flows between groups</h1>
-        <div class="figure-scroll" tabindex="0" aria-label="Chord diagram"><svg id="chord" role="img" aria-label="Group flows; Values follow in the data table"></svg></div>
-        <div class="tooltip" id="tooltip"></div>
-    </div>
-
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
-
+    <main></main>
     <script>
+        const DATA = {{CHORD_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, { style: S } = V, look = V.useLook('chord', DATA), { labels, matrix } = DATA, n = labels.length;
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            const both = matrix.every((row, i) => row.every((v, j) => v === matrix[j][i])), own = labels.map((_, i) => look.style('slice', i, {}));
+            const color = V.colors(labels).map((c, i) => (n > S.series.length && i >= S.series.length ? S.other : c));
+            // The cells that hold a flow, counted row by row: a look names them by this number.
+            const cell = matrix.map((row) => row.map(() => -1)); let cells = 0;
+            for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (matrix[i][j]) cell[i][j] = cells++;
 
-        BioRouterViz.applyPageTheme();
+            const pad = Math.min(0.05, 1.2 / n), chords = (both ? d3.chord() : d3.chordDirected()).padAngle(pad).sortSubgroups(d3.descending)(matrix), sum = d3.sum(matrix.flat()) || 1;
+            const point = (a, r) => [r * Math.sin(a), -r * Math.cos(a)];
 
-        // Data will be injected here
-        const chordData = {{CHORD_DATA}};
+            const names = (width, size) => {
+                const st = labels.map((_, i) => look.style('name', i, { size, color: S.ink })), room = Math.min(220, width * 0.26), lead = Math.max(...st.map((s) => s.size)) * 1.2;
+                const text = labels.map((t, i) => (own[i].label === false || st[i].hidden || look.labels === 'none' ? '' : typeof own[i].label === 'string' ? own[i].label : t)), lines = text.map((t, i) => (t ? V.wrap(t, room, st[i].size).lines : []));
+                const w = Math.max(0, ...lines.flatMap((part, i) => part.map((t) => V.measure(t, st[i].size)))), most = Math.max(0, ...[0, 1].map((s) => d3.sum(chords.groups.filter((g) => ((g.startAngle + g.endAngle) / 2 > Math.PI) === !!s), (g) => lines[g.index].length * lead + 4)));
+                return { st, lead, text, lines, w, most };
+            };
+            const plan = (width, size, height) => {
+                const p = names(width, size), side = p.w ? p.w + 18 : 0, r = Math.min(210, (width - 2 * side) / 2), list = p.w > 0 && (r < 90 || p.most > 2 * r + 4 * p.lead);
+                if (!list) return { ...p, r, height: Math.max(2 * r + 2 * p.lead, p.most) };
+                // Too crowded round the ring: the names become a list under it, and the slices that share the gray share one line.
+                const gray = (i) => (own[i].color ?? color[i]) === S.other, rows = p.text.flatMap((t, i) => (t && !own[i].hidden && !gray(i) ? [{ i, t }] : [])), rest = labels.findIndex((_, i) => gray(i));
+                if (rest >= 0) rows.push({ i: rest, t: labels.filter((_, i) => gray(i)).length > 1 ? 'Other' : p.text[rest] });
+                const cols = Math.max(1, Math.floor(width / (Math.max(...rows.map(({ i, t }) => V.measure(t, p.st[i].size))) + 36))), big = Math.min(190, width / 2 - 4), under = 24 + Math.ceil(rows.length / cols) * p.lead * 1.25, left = (height - under) / 2;
+                // A look can ask for larger words or a lower figure: the ring gives way, so the list stays inside.
+                return { ...p, r: left < big - 1 ? Math.max(48, left) : big, list: rows, cols, height: 2 * big + under };
+            };
 
-        // Chord variables
-        let svg, chord, arc, ribbon, tooltip;
-        const width = 500;
-        const height = 500;
-        const outerRadius = Math.min(width, height) * 0.4;
-        const innerRadius = outerRadius - 25;
-
-        // Color scale
-        const colors = d3.scaleOrdinal(BioRouterViz.palette);
-
-        // Initialize SVG
-        function initializeSVG() {
-            svg = d3.select("#chord")
-                .attr("width", width)
-                .attr("height", height);
-            
-            svg.selectAll("*").remove();
-            
-            const g = svg.append("g")
-                .attr("transform", `translate(${width / 2},${height / 2})`);
-            
-            chord = d3.chord()
-                .padAngle(0.05)
-                .sortSubgroups(d3.descending);
-            
-            arc = d3.arc()
-                .innerRadius(innerRadius)
-                .outerRadius(outerRadius);
-            
-            ribbon = d3.ribbon()
-                .radius(innerRadius);
-            
-            tooltip = d3.select("#tooltip");
-            
-            return g;
-        }
-
-        // Draw the Chord diagram
-        function drawChord(g, data) {
-            const chords = chord(data.matrix);
-            
-            // Draw the groups (arcs around the circle)
-            const group = g.append("g")
-                .selectAll("g")
-                .data(chords.groups)
-                .enter().append("g")
-                .attr("class", "group");
-
-            group.append("path")
-                .attr("class", "group-arc")
-                .style("fill", d => colors(d.index))
-                .style("stroke", d => d3.rgb(colors(d.index)).darker())
-                .attr("d", arc)
-                .on("mouseover", function(event, d) {
-                    fadeChords(d.index, 0.1);
-                    showGroupTooltip(event, d, data.labels);
-                })
-                .on("mouseout", function() {
-                    fadeChords(null, 1);
-                    hideTooltip();
-                });
-
-            // Add group labels
-            group.append("text")
-                .attr("class", "group-label")
-                .each(d => { d.angle = (d.startAngle + d.endAngle) / 2; })
-                .attr("dy", ".35em")
-                .attr("transform", d => `
-                    rotate(${(d.angle * 180 / Math.PI - 90)})
-                    translate(${outerRadius + 10})
-                    ${d.angle > Math.PI ? "rotate(180)" : ""}
-                `)
-                .style("text-anchor", d => d.angle > Math.PI ? "end" : null)
-                .text(d => data.labels[d.index])
-                .each(function(d) {
-                    BioRouterViz.fitSvgLabel(this, (d.index + 1) + '. ' + data.labels[d.index], width / 2 - outerRadius - 18);
-                    if ((d.endAngle - d.startAngle) * outerRadius < 18) this.textContent = '';
-                });
-
-            // Draw the chords (ribbons between groups)
-            g.append("g")
-                .selectAll("path")
-                .data(chords)
-                .enter().append("path")
-                .attr("class", "chord")
-                .style("fill", d => colors(d.source.index))
-                .attr("d", ribbon)
-                .on("mouseover", function(event, d) {
-                    d3.select(this).style("fill-opacity", 0.9);
-                    showChordTooltip(event, d, data.labels, data.matrix);
-                })
-                .on("mouseout", function(event, d) {
-                    d3.select(this).style("fill-opacity", 0.67);
-                    hideTooltip();
-                });
-        }
-
-        // Fade chords for highlighting
-        function fadeChords(focusIndex, opacity) {
-            svg.selectAll(".chord")
-                .style("opacity", d => {
-                    if (focusIndex === null) return 1;
-                    return d.source.index === focusIndex || d.target.index === focusIndex ? 1 : opacity;
-                });
-            
-            svg.selectAll(".group-arc")
-                .style("opacity", d => {
-                    if (focusIndex === null) return 1;
-                    return d.index === focusIndex ? 1 : opacity;
-                });
-        }
-
-        // Tooltip functions
-        function showGroupTooltip(event, d, labels) {
-            const totalOut = d.value;
-            const groupName = labels[d.index];
-            
-            tooltip.style("opacity", 1)
-                .text(groupName + '\nTotal flow: ' + totalOut.toLocaleString() + '\nGroup: ' + (d.index + 1))
-                .style("left", (event.pageX + 10) + "px")
-                .style("top", (event.pageY - 10) + "px");
-        }
-
-        function showChordTooltip(event, d, labels, matrix) {
-            const sourceName = labels[d.source.index];
-            const targetName = labels[d.target.index];
-            const sourceToTarget = matrix[d.source.index][d.target.index];
-            const targetToSource = matrix[d.target.index][d.source.index];
-            
-            tooltip.style("opacity", 1)
-                .text(sourceName + ' → ' + targetName + ': ' + sourceToTarget.toLocaleString() +
-                    '\n' + targetName + ' → ' + sourceName + ': ' + targetToSource.toLocaleString())
-                .style("left", (event.pageX + 10) + "px")
-                .style("top", (event.pageY - 10) + "px");
-        }
-
-        function hideTooltip() {
-            tooltip.style("opacity", 0);
-        }
-
-        // Function to measure and report content size for iframe auto-resizing
-        function reportContentSize() {
-            // Get the actual content height
-            const contentHeight = Math.max(
-                document.body.scrollHeight,
-                document.body.offsetHeight,
-                document.documentElement.clientHeight,
-                document.documentElement.scrollHeight,
-                document.documentElement.offsetHeight
-            );
-            
-            // Send size change message to parent window (for MCP-UI iframe auto-resize)
-            // The message format must match what the MCP-UI client expects
-            if (window.parent !== window) {
-                window.parent.postMessage({
-                    type: 'ui-size-change',  // lowercase as expected by MCP-UI client
-                    payload: {
-                        height: contentHeight
-                        // width is optional, we're not setting it to allow responsive design
+            V.figure(document.querySelector('main'), {
+                label: DATA.title || 'Connections',
+                height: (width, size) => Math.round(plan(width, size).height),
+                data: { columns: both ? ['Between', 'And', 'Value'] : ['From', 'To', 'Value'], rows: matrix.flatMap((row, i) => row.flatMap((v, j) => (v && (!both || j >= i) ? [[labels[i], labels[j], v]] : []))) },
+                draw: (svg, { width, height, size }) => {
+                    const p = plan(width, size, height), { r, lead, st } = p, [cx, cy] = [width / 2, p.list ? r + 2 : height / 2], g = V.el(svg, 'g', { transform: `translate(${cx} ${cy})` }), ring = 12, inner = r - ring - 4, marks = [], flows = [];
+                    const ribbon = both ? d3.ribbon().radius(inner) : d3.ribbonArrow().radius(inner).headRadius(Math.min(14, inner * 0.08)), arc = d3.arc().innerRadius(r - ring).outerRadius(r);
+                    for (const c of chords) {
+                        const { source: a, target: b } = c, i = cell[a.index][b.index], e = look.style('edge', i < 0 ? cell[b.index][a.index] : i, { color: color[a.index], opacity: 0.35 });
+                        if (e.hidden || !a.value) continue;
+                        const el = V.el(g, 'path', { d: ribbon(c), fill: e.color, 'fill-opacity': e.opacity, 'data-s': a.index }), [p0, p1] = [a, b].map((q) => point((q.startAngle + q.endAngle) / 2, inner * 0.82));
+                        const inside = (x, y) => { const q = svg.createSVGPoint(); q.x = x - cx; q.y = y - cy; return el.isPointInFill(q); };
+                        flows.push({ x: cx + (p0[0] + p1[0]) / 2, y: cy + (p0[1] + p1[1]) / 2, size: a.value, inside, el, s: a.index, value: say(a.value), name: a.index === b.index ? `within ${labels[a.index]}` : `${labels[a.index]} ${both ? 'and' : 'to'} ${labels[b.index]}` });
                     }
-                }, '*');
-            }
-        }
-
-        // Initialize and render on load
-        window.onload = function() {
-            const g = initializeSVG();
-            drawChord(g, chordData);
-            BioRouterViz.hideOverlappingSvgLabels(svg.node(), '.group-label');
-            function* flowRows() {
-                for (let source = 0; source < chordData.matrix.length; source++) {
-                    for (let target = 0; target < chordData.matrix[source].length; target++) {
-                        yield [source + 1, chordData.labels[source], chordData.labels[target], chordData.matrix[source][target]];
+                    for (const q of chords.groups) {
+                        const [a0, a1, i] = [q.startAngle, q.endAngle, q.index], el = V.region(g, arc({ startAngle: a0, endAngle: a1 }), color[i], { look: own[i], 'data-s': i }), [x, y] = point((a0 + a1) / 2, r - ring / 2);
+                        if (!el) continue;
+                        const inside = (px, py) => { const t = (Math.atan2(px - cx, cy - py) + 2 * Math.PI) % (2 * Math.PI), far = Math.hypot(px - cx, py - cy); return t >= a0 && t <= a1 && far >= r - ring - 2 && far <= r + 4; };
+                        marks.push({ x: cx + x, y: cy + y, inside, el, s: i, value: say(q.value), name: labels[i] });
                     }
-                }
-            }
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Group', 'Source', 'Target', 'Flow'], flowRows(),
-                'Directional flows; numbered groups match the diagram.', chordData.labels.length ** 2);
-            BioRouterViz.autoResize();
-            
-            // Report initial size
-            setTimeout(reportContentSize, 100);
-            
-            // Watch for size changes using ResizeObserver if available
-            if (typeof ResizeObserver !== 'undefined') {
-                const resizeObserver = new ResizeObserver(() => {
-                    reportContentSize();
-                });
-                resizeObserver.observe(document.body);
-                resizeObserver.observe(document.documentElement);
-            }
-            
-            // Fallback: also report on window resize
-            window.addEventListener('resize', reportContentSize);
-        };
+                    const put = chords.groups.filter((q) => p.lines[q.index].length && !own[q.index].hidden).map((q) => { const a = (q.startAngle + q.endAngle) / 2, [x, y] = point(a, r + 10); return { i: q.index, a, x, y, right: a <= Math.PI, tall: p.lines[q.index].length * lead }; });
+                    if (p.list) p.list.forEach(({ i, t }, k) => {
+                        const x = ((k % p.cols) * width) / p.cols + 7, y = 2 * r + 24 + Math.floor(k / p.cols) * lead * 1.25 + lead / 2;
+                        V.el(svg, 'circle', { cx: x, cy: y, r: 5, fill: own[i].color ?? color[i], 'data-s': i });
+                        V.write(svg, t, { x: x + 14, y: y + st[i].size * 0.35, 'font-size': st[i].size, fill: st[i].color, 'data-s': i });
+                    });
+                    else for (const right of [true, false]) {
+                        const list = put.filter((q) => q.right === right), gap = Math.max(0, ...list.map((q) => q.tall)) + 2, from = V.spread(list, Math.min(gap, list.length > 1 ? (height - lead) / (list.length - 1) : gap), height / 2 - lead / 2);
+                        for (const q of from) {
+                            const away = Math.abs(q.at - q.y) > 6, x = (right ? 1 : -1) * Math.max(Math.abs(q.x), Math.sqrt(Math.max(0, (r + 10) ** 2 - q.at ** 2))), [ex, ey] = point(q.a, r + 2);
+                            if (away) V.el(g, 'path', { d: `M${ex} ${ey}L${x - (right ? 2 : -2)} ${q.at}`, fill: 'none', stroke: S.link, 'stroke-width': 1 });
+                            p.lines[q.i].forEach((t, k) => V.write(g, t, { x: x + (right ? 2 : -2), y: q.at - q.tall / 2 + st[q.i].size * 0.95 + k * lead, 'text-anchor': right ? 'start' : 'end', 'font-size': st[q.i].size, fill: st[q.i].color, 'data-s': q.i }));
+                        }
+                    }
+                    return [...marks, ...flows.sort((a, b) => a.size - b.size)];
+                },
+            });
+        });
     </script>
 </body>
 </html>

@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FALLBACK_REGISTRY } from '../baam/registry';
 import { getExtensionScrollBehavior } from './ExtensionsView';
 import { EXTENSIONS_COPY } from './copy';
+import { startHere } from '../library/catalog';
+import { EXTENSION_ROW_COPY } from '../settings/extensions/copy';
 import { isMacPlatform, uiCopy } from '../ui/copy';
+import { menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   addExtension: vi.fn(async () => undefined),
@@ -116,12 +119,12 @@ describe('ExtensionsView — the band', () => {
     Reflect.deleteProperty(window, 'electron');
   });
 
-  const renderView = () =>
-    render(
-      <MemoryRouter>
-        <ExtensionsView onClose={vi.fn()} setView={vi.fn()} viewOptions={{}} />
-      </MemoryRouter>
-    );
+  const view = () => (
+    <MemoryRouter>
+      <ExtensionsView onClose={vi.fn()} setView={vi.fn()} viewOptions={{}} />
+    </MemoryRouter>
+  );
+  const renderView = () => render(view());
   const filterField = () => screen.getByRole('searchbox', { name: EXTENSIONS_COPY.filterLabel });
 
   it('has exactly one page title, in the band', async () => {
@@ -141,7 +144,7 @@ describe('ExtensionsView — the band', () => {
     const info = await screen.findByRole('button', { name: 'About Extensions' });
     expect(info).toHaveAccessibleDescription(EXTENSIONS_COPY.info);
     expect(EXTENSIONS_COPY.info).toBe(
-      'Extensions add tools, prompts and resources. Enabled ones apply to every new chat.'
+      'Extensions add tools, prompts and resources. What you turn on or off here applies to every new chat; to change one chat, use + in its composer.'
     );
     // No visible paragraph, and no "to search" sentence: the shortcut is the field's tooltip.
     expect(screen.queryByText(/to search/)).toBeNull();
@@ -195,10 +198,41 @@ describe('ExtensionsView — the band', () => {
     }
 
     await user.click(add);
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      EXTENSIONS_COPY.browse,
-      EXTENSIONS_COPY.fromFile,
-      EXTENSIONS_COPY.custom,
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [EXTENSIONS_COPY.browse, 'B'],
+      [EXTENSIONS_COPY.fromFile, 'F'],
+      [EXTENSIONS_COPY.custom, 'N'],
+    ]);
+  });
+
+  it('gives an installed extension’s menu and the page’s own menu their letters', async () => {
+    const user = userEvent.setup({ delay: null });
+    Object.assign(window.electron, { checkExtensionUpdates: vi.fn(async () => []) });
+    mocks.extensionsList = [
+      {
+        type: 'stdio',
+        name: 'lab tools',
+        description: '',
+        cmd: 'uvx',
+        args: ['lab-tools'],
+        enabled: true,
+      },
+    ];
+    renderView();
+
+    await user.click(await screen.findByRole('button', { name: /^More actions for Lab/i }));
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Turn off', 'T'],
+      [EXTENSION_ROW_COPY.configure, 'F'],
+      [EXTENSION_ROW_COPY.remove, 'Backspace'],
+      ['Show details', 'V'],
+    ]);
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: 'More extension actions' }));
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Check for updates', 'K'],
+      ['Refresh the marketplace', 'M'],
     ]);
   });
 
@@ -279,6 +313,77 @@ describe('ExtensionsView — the band', () => {
     expect(document.querySelector('[data-extension-name="crew"]')).toBeNull();
   });
 
+  describe('an installed bundle', () => {
+    const bundle = {
+      type: 'stdio',
+      name: 'medcp',
+      description: 'Local MCP',
+      enabled: true,
+      cmd: 'uv',
+      args: ['run', '--directory', '/data/extensions/medcp', 'medcp'],
+    };
+    const heading = (name: RegExp) => screen.queryByRole('heading', { name });
+
+    it('waits for the first read of what is installed, then shows under Local', async () => {
+      let answer!: (rows: unknown[]) => void;
+      Object.assign(window.electron, {
+        extensionUpdateInventory: () => new Promise((resolve) => (answer = resolve)),
+      });
+      mocks.extensionsList = [bundle];
+      renderView();
+      await screen.findByRole('heading', { name: 'Marketplace' });
+      // Shown now it would sit under Personal and jump to Local when the read lands.
+      expect(screen.getByRole('status', { name: 'Loading extensions' })).toBeInTheDocument();
+      expect(screen.queryByText('Local MCP')).toBeNull();
+
+      answer([{ key: 'k', name: 'medcp', folderName: 'medcp', version: '1.0.0' }]);
+      expect(await screen.findByText('Local MCP')).toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading extensions' })).toBeNull();
+      expect(heading(/^Local/)).toBeInTheDocument();
+      expect(heading(/^Personal/)).toBeNull();
+    });
+
+    it('waits for the configuration too, so nothing installed is offered to start with', async () => {
+      const listing = FALLBACK_REGISTRY.extensions.find((e) => e.id === startHere.extension![0])!;
+      const name = listing.extension_name ?? listing.id;
+      Object.assign(window.electron, {
+        fetchRegistry: async () => ({
+          registry: FALLBACK_REGISTRY,
+          fetchedAt: '2026-10-01T12:00:00Z',
+          stale: false,
+        }),
+        extensionUpdateInventory: async () => [
+          { key: 'k', name, folderName: listing.id, version: '1.0.0', registryId: listing.id },
+        ],
+      });
+      mocks.extensionsList = [];
+      const page = renderView();
+      await screen.findByRole('heading', { name: 'Marketplace' });
+      expect(screen.getByRole('status', { name: 'Loading extensions' })).toBeInTheDocument();
+
+      mocks.extensionsList = [
+        { ...bundle, name, args: ['run', '--directory', '/data/extensions/' + listing.id, name] },
+      ];
+      page.rerender(view());
+      const picks = (await screen.findByRole('heading', { name: 'Start here' })).closest(
+        'section'
+      )!;
+      await waitFor(() => expect(heading(/^Local/)).toBeInTheDocument());
+      expect(within(picks).getAllByRole('listitem')).toHaveLength(6);
+      expect(within(picks).queryByText(listing.name)).toBeNull();
+      expect(within(picks).queryByText('Installed')).toBeNull();
+    });
+
+    it('shows the list anyway when an update in progress holds that read', async () => {
+      Object.assign(window.electron, { extensionUpdateInventory: () => new Promise(() => {}) });
+      mocks.extensionsList = [bundle];
+      renderView();
+      expect(screen.getByRole('status', { name: 'Loading extensions' })).toBeInTheDocument();
+      expect(await screen.findByText('Local MCP')).toBeInTheDocument();
+      expect(screen.queryByRole('status', { name: 'Loading extensions' })).toBeNull();
+    });
+  });
+
   it('opens the marketplace overview before downloading and returns there on Back', async () => {
     const user = userEvent.setup({ delay: null });
     const download = vi.fn(async () => ({ error: 'Download unavailable' }));
@@ -301,7 +406,7 @@ describe('ExtensionsView — the band', () => {
     expect(download).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the private badge, publication and provider refusal visible on the configured row', async () => {
+  it('keeps the private badge and provider refusal visible on the configured row, and the publication on the badge', async () => {
     mocks.extensionsList = [
       { type: 'stdio', name: 'cdwagent', description: 'Configured extension', enabled: true },
     ];
@@ -310,10 +415,15 @@ describe('ExtensionsView — the band', () => {
       { name: 'public-provider', metadata: { display_name: 'Public Provider', tier: 'public' } },
     ]);
     renderView();
-    const row = (
-      await screen.findByText('Private: published on the Biorouter marketplace')
-    ).closest('[data-extension-row]');
-    expect(row?.querySelector('[data-privacy]')).toHaveAttribute('data-privacy', 'private');
+    const row = (await screen.findByText('Configured extension')).closest<HTMLElement>(
+      '[data-extension-row]'
+    )!;
+    const badge = within(row).getByTestId('privacy-badge');
+    expect(badge).toHaveAttribute('data-privacy', 'private');
+    expect(badge).toHaveAccessibleDescription('Private: published on the Biorouter marketplace');
+    // The chip is the one place the row says it, and the row's one explanation.
+    expect(within(row).getAllByText('Private')).toHaveLength(1);
+    expect(within(row).queryByRole('button', { name: /^About / })).toBeNull();
     await waitFor(() =>
       expect(row).toHaveTextContent('Judged against your default provider, Public Provider.')
     );

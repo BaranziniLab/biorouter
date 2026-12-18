@@ -295,18 +295,21 @@ export function KBManagerDialog({
     return [
       {
         label: knowledgeCopy.actions.export,
+        action: 'export',
         icon: Download,
         disabled: busy,
         onSelect: () => void handleExport(base),
       },
       {
         label: knowledgeCopy.manager.rename,
+        action: 'rename',
         icon: Pencil,
         disabled: busy,
         onSelect: () => startRename(base),
       },
       {
         label: knowledgeCopy.manager.copyId,
+        action: 'copy-id',
         icon: Copy,
         disabled: busy,
         onSelect: () => void handleCopyId(base),
@@ -314,6 +317,7 @@ export function KBManagerDialog({
       { kind: 'separator' },
       {
         label: knowledgeCopy.actions.delete,
+        action: 'delete',
         icon: Trash2,
         destructive: true,
         disabled: busy,

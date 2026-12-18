@@ -3,6 +3,8 @@ import { ChevronRight, History, Home, NewChat, Settings } from '../icons/app-ico
 import { ENTITY_ICONS } from '../icons/entity-icons';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { announceSameRouteReset } from '../../hooks/useSameRouteReset';
+import { keyAria, keyHint } from '../../shortcuts/hint';
+import { pageCommandOf } from '../../shortcuts/pages';
 import {
   Sidebar,
   useSidebar,
@@ -219,8 +221,6 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
   // machine's, so a folder group, its path and a chat's hover card read as the composer footer,
   // History and the terminal dock write the same folder. It changes labels, never group keys.
   const homeDir = homeFolder();
-  const isMac = window.electron?.platform === 'darwin';
-  const showShortcutHint = !isBrowserSurface();
 
   // Dictionary (DD-67). The status store is only read here, never loaded: it loads on the
   // first sign of dictation (a composer's focus, a microphone), so the sidebar sends nothing
@@ -337,7 +337,11 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
             ? `${entry.label}, ${DICTIONARY_LABELS.waiting(unread)}`
             : `${entry.label}, ${unread} unread`,
       testId: `sidebar-${entry.label.toLowerCase().replace(/\s+/g, '-')}-button`,
-      shortcut: isAction && showShortcutHint ? sidebarCopy.shortcut.newChat(isMac) : undefined,
+      command: isAction
+        ? 'chat.new'
+        : entry.path === settingsItem.path
+          ? 'settings.open'
+          : pageCommandOf(entry.path),
       onSelect: () => handleNavigation(entry.path),
       onPreload: entry.path === '/' ? preloadHome : undefined,
     };
@@ -349,6 +353,7 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
   const renderMenuItem = (entry: RailItem) => {
     const Icon = entry.icon;
     const newChat = entry.path === '/pair';
+    const hint = newChat && keyHint('chat.new');
     return (
       <SidebarMenuItem key={entry.path}>
         <SidebarMenuButton
@@ -359,6 +364,7 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
           }}
           aria-label={entry.accessibleLabel}
           aria-current={entry.active ? 'page' : undefined}
+          aria-keyshortcuts={entry.command && keyAria(entry.command)}
           onFocus={entry.onPreload}
           onPointerEnter={entry.onPreload}
           isActive={entry.active}
@@ -366,9 +372,9 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
         >
           <Icon className="br-nav-row-icon" />
           <span className="br-nav-row-label">{entry.label}</span>
-          {entry.shortcut && (
+          {hint && (
             <span className="br-nav-row-hint" aria-hidden="true">
-              {entry.shortcut}
+              {hint}
             </span>
           )}
           {entry.unread > 0 && (

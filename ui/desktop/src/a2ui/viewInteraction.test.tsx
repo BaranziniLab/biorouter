@@ -4,6 +4,7 @@ import { foldMessages } from './engine';
 import { CATALOG_ID, type Prompt } from './protocol';
 import { SurfaceView } from './SurfaceView';
 import { inspectOnPress, useViewDetails, useItemMenu, ViewInteraction } from './viewInteraction';
+import { menuKeys } from '../test/menuKeys';
 
 function Mark({ zoom }: { zoom: number }) {
   const menu = useItemMenu();
@@ -92,6 +93,40 @@ describe('inspect a response', () => {
     }
   });
 
+  it('gives up a selection that runs past the view, and takes the next click back', async () => {
+    const ask = vi.fn();
+    const around = vi.fn();
+    render(
+      <div onContextMenu={around}>
+        <p>Words before</p>
+        <ViewInteraction onAsk={ask}>
+          <Mark zoom={125} />
+        </ViewInteraction>
+      </div>
+    );
+    const target = screen.getByText('Target');
+    const selection = window.getSelection()!;
+    try {
+      selection.setBaseAndExtent(
+        screen.getByText('Words before').firstChild!,
+        0,
+        target.firstChild!,
+        3
+      );
+      fireEvent.contextMenu(target);
+      expect(around).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('menu')).toBeNull();
+
+      selection.setBaseAndExtent(target.firstChild!, 0, target.firstChild!, 3);
+      fireEvent.contextMenu(target);
+      expect(around).toHaveBeenCalledOnce();
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
+      expect(ask).toHaveBeenCalledExactlyOnceWith('Tar', { excerpt: 'Tar' }, { Zoom: '125%' });
+    } finally {
+      selection.removeAllRanges();
+    }
+  });
+
   it.each(['touch', 'pen'])(
     'keeps the pressed cell and its sort order on %s long press',
     async (pointerType) => {
@@ -150,13 +185,18 @@ describe('inspect a response', () => {
     const { rerender } = render(pair(125));
     fireEvent.contextMenu(screen.getAllByText('Target')[0]);
     const item = await screen.findByRole('menuitem', { name: 'Ask about it' });
-    expect(screen.getAllByRole('menuitem').map((node) => node.textContent)).toEqual([
-      'Ask about it',
-      'Copy',
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Ask about it', 'A'],
+      ['Copy', 'C'],
     ]);
     rerender(pair(150));
     fireEvent.click(item);
     expect(ask).toHaveBeenCalledExactlyOnceWith('Day 4', { Day: 4 }, { Zoom: '125%' });
+
+    fireEvent.contextMenu(screen.getAllByText('Target')[0]);
+    fireEvent.keyDown(await screen.findByRole('menu'), { key: 'a', code: 'KeyA' });
+    expect(ask).toHaveBeenLastCalledWith('Day 4', { Day: 4 }, { Zoom: '150%' });
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 
   it('offers only Copy in read-only viewers, even when a mark supplies details', async () => {
@@ -194,10 +234,11 @@ describe('inspect a response', () => {
     expect(screen.queryByRole('textbox', { name: 'Ask about it' })).toBeNull();
   });
 
-  it('retains the inline question when the session rejects delivery and never executes commands', () => {
+  it('retains the inline question when the session rejects delivery and never executes commands', async () => {
     const prompt = vi.fn<Prompt>(() => false);
     render(<SurfaceView surface={data} onPrompt={prompt} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Ask about Temperatures' }));
+    fireEvent.contextMenu(screen.getByText('South'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
     const input = screen.getByRole('textbox', { name: 'Ask about it' });
     fireEvent.change(input, { target: { value: '/clear' } });
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();

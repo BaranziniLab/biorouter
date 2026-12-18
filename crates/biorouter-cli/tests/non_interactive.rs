@@ -112,6 +112,7 @@ enum OutputScenario {
     AlwaysRead,
     WriteAfterGate { path: PathBuf },
     AuthFailure,
+    Says(&'static str),
 }
 
 struct OutputFixture {
@@ -176,6 +177,9 @@ async fn output_fixture_completion(
                     "arguments":serde_json::json!({"command":"write", "path":path,"file_text":"42\n"}).to_string()
                 }
             }]})
+        }
+        OutputScenario::Says(words) => {
+            serde_json::json!({"role":"assistant", "content":words})
         }
         _ => serde_json::json!({"role":"assistant", "content":"CLI_OUTPUT_CONTROL"}),
     };
@@ -405,6 +409,44 @@ fn assert_output_format(output: &Output, format: &str) {
         }
         _ => unreachable!(),
     }
+}
+
+/// A question in an answer is numbered for a person. A program reads what the model wrote.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_question_is_numbered_for_a_person_and_untouched_for_a_program() {
+    const ANSWER: &str = "CLI_OUTPUT_CONTROL\n<a2ui>\nroot = Question(\"Which patients next?\", [\"Stage II\", \"Stage III\"])\n</a2ui>";
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let fixture = Arc::new(OutputFixture {
+        calls: AtomicUsize::new(0),
+        external_file: PathBuf::new(),
+        scenario: OutputScenario::Says(ANSWER),
+        requests: Mutex::new(Vec::new()),
+    });
+    let router = output_fixture_router(fixture);
+    let server = tokio::spawn(async move { axum::serve(listener, router).await });
+    for format in ["json", "stream-json", "text"] {
+        let sandbox = Sandbox::new();
+        let config = "BIOROUTER_PROVIDER: ollama\nBIOROUTER_MODEL: cli-output-fixture:local\n";
+        std::fs::write(sandbox.config_yaml(), config).unwrap();
+        let output = run_output_format(&sandbox, &endpoint, format, OutputInput::Text).await;
+        let stdout = text(&output.stdout);
+        assert!(output.status.success(), "{format}: {stdout}");
+        assert_eq!(
+            stdout.contains("2. Stage III"),
+            format == "text",
+            "{stdout}"
+        );
+        if format != "text" {
+            let written = serde_json::to_string(ANSWER).unwrap();
+            assert!(
+                stdout.contains(written.trim_matches('"')),
+                "{format}: {stdout}"
+            );
+        }
+        assert_eq!(stdout.contains("<a2ui>"), format != "text", "{stdout}");
+    }
+    server.abort();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

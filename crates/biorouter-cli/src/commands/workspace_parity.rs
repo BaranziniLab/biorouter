@@ -44,6 +44,10 @@
 //! | `notify` | `workspace_extension::notify_target`, called from send-prompt/steer, set-tools, close, and the focus-etiquette downgrade of an open frame | `C::SendPrompt`, `C::SetTools`, `C::Close`, `C::Open` |
 //! | `annotate_tab` | `subagent_tool` | `C::Spawn` |
 //!
+//! The side panel's frames (`read_panel`, `capture_panel`, `show_in_panel`, sent by
+//! `agents::panel_context`) are the two panel tools' own, `C::ReadPanel` and
+//! `C::ShowInPanel`. The per-turn context sends `read_panel` too, which is the same read.
+//!
 //! The sixth does **not**. `resolve_confirmation`
 //! (`biorouter-server/src/routes/action_required.rs`) is pushed by
 //! `POST /action-required/tool-confirmation` and stands behind no `workspace_*`
@@ -132,13 +136,16 @@ pub enum WorkspaceCapability {
     Close,
     Watch,
     Open,
-    // Reading the user's preview panel. ONE capability now: text and pixels
-    // were two tools until they became `workspace_read_panel { capture }`, and
-    // this table asserts row-for-row against the advertised surface — a second
-    // row here would be a row for a tool that no longer exists. The asymmetry
-    // it recorded is unchanged and still worth stating: there is no panel in a
-    // terminal, to read OR to photograph.
+    // Reading the side panel beside a chat, any of its tabs. ONE capability:
+    // text and pixels were two tools until they became
+    // `workspace_read_panel { capture }`, and this table asserts row-for-row
+    // against the advertised surface — a second row here would be a row for a
+    // tool that no longer exists. There is no panel in a terminal, to read OR
+    // to photograph.
     ReadPanel,
+    // Showing the person something in that panel. The same missing surface, and
+    // a second tool, so a second row.
+    ShowInPanel,
     Spawn,
     Orchestrate,
     Monitor,
@@ -165,6 +172,7 @@ pub const ALL_CAPABILITIES: &[WorkspaceCapability] = &[
     WorkspaceCapability::Watch,
     WorkspaceCapability::Open,
     WorkspaceCapability::ReadPanel,
+    WorkspaceCapability::ShowInPanel,
     WorkspaceCapability::Spawn,
     WorkspaceCapability::Orchestrate,
     WorkspaceCapability::Monitor,
@@ -203,6 +211,7 @@ pub fn surface(capability: WorkspaceCapability) -> Surface {
         C::Watch => Surface::Tool("workspace_watch"),
         C::Open => Surface::Tool("workspace_open"),
         C::ReadPanel => Surface::Tool("workspace_read_panel"),
+        C::ShowInPanel => Surface::Tool("workspace_show_in_panel"),
         // The ONE spawn tool (BR-71 decisions 20/22), advertised under its
         // pre-existing bare name — `biorouter::agents::subagent_tool::
         // SUBAGENT_TOOL_NAME`, not a `workspace_`-prefixed alias. The `workspace__`
@@ -379,13 +388,17 @@ pub fn cli_counterpart(capability: WorkspaceCapability) -> Counterpart {
         // exhaustiveness above still covers them; their rows are in
         // `gate_counterpart`.
         C::RouteGateSet | C::RouteGateRemove | C::RouteGateDecision => gate_counterpart(capability),
-        // Not an omission: there is no preview panel in a terminal, so there is
-        // nothing for a CLI command to read or photograph. A `biorouter session
-        // read-panel` would have to invent a surface in order to report that it
-        // does not exist, which is worse than saying so here.
+        // Not an omission: there is no side panel in a terminal, so there is
+        // nothing for a CLI command to read, photograph or show a file in. A
+        // `biorouter session read-panel` would have to invent a surface in order
+        // to report that it does not exist, which is worse than saying so here.
         C::ReadPanel => Counterpart::Asymmetry {
-            reason:
-                "the preview panel is a desktop surface; a terminal has none to read or photograph",
+            reason: "the side panel is a desktop surface; a terminal has no tabs to read or \
+                     photograph",
+        },
+        C::ShowInPanel => Counterpart::Asymmetry {
+            reason: "the side panel is a desktop surface; a terminal has none to open a file, a \
+                     page or a figure in",
         },
     }
 }

@@ -41,6 +41,8 @@ import {
 import { restartAllowedWhileDictating } from './dictationBusy';
 import { menuBarWindows, revealFromMenuBar } from './menuBarReveal';
 import { DICTATION_ACTIONS } from '../components/dictation/copy';
+import { nativeLabel } from '../shortcuts/format';
+import { systemFromPlatform } from '../shortcuts/platform';
 
 /** MSG-RESTART-BUSY before any restart that installs an update (`utils/dictationBusy.ts`). */
 const confirmRestartWhileDictating = (): Promise<boolean> =>
@@ -1027,6 +1029,14 @@ export function setDictationAnywhereTrayActions(actions: AnywhereTrayActions) {
   updateTrayMenu(updateAvailable);
 }
 
+let openQuickLauncher: (() => void) | null = null;
+
+/** Off the Mac the quick launcher has no key: the tray and the File menu open it. */
+export function setTrayQuickLauncher(open: () => void) {
+  openQuickLauncher = open;
+  updateTrayMenu(updateAvailable);
+}
+
 export function updateTrayMenu(hasUpdate: boolean) {
   if (!trayRef) return;
 
@@ -1042,10 +1052,17 @@ export function updateTrayMenu(hasUpdate: boolean) {
     windows[windows.length - 1].webContents.send('set-view', view);
   };
 
+  // Off the Mac the letter is underlined, and it runs the item while the menu is open. No two
+  // items here share one.
+  const system = systemFromPlatform(process.platform);
+  const item = (label: string, letter: string, click: () => void): MenuItemConstructorOptions => ({
+    label: nativeLabel(label, letter, system),
+    click,
+  });
   const menuItems: MenuItemConstructorOptions[] = [];
 
   if (hasUpdate) {
-    menuItems.push({ label: 'Update Available…', click: openUpdateSettings });
+    menuItems.push(item('Update Available…', 'U', openUpdateSettings));
     menuItems.push({ type: 'separator' });
   }
 
@@ -1053,44 +1070,42 @@ export function updateTrayMenu(hasUpdate: boolean) {
     const state = anywhereTrayActions.state();
     if (state.phase === 'recording' || state.phase === 'arming') {
       menuItems.push(
-        { label: 'Stop and copy', click: anywhereTrayActions.stop },
-        { label: 'Cancel', click: anywhereTrayActions.cancel }
+        item('Stop and copy', 'T', anywhereTrayActions.stop),
+        item('Cancel', 'A', anywhereTrayActions.cancel)
       );
     } else {
       menuItems.push(
+        item(
+          'Dictate to clipboard',
+          'D',
+          state.enabled ? anywhereTrayActions.start : anywhereTrayActions.openSettings
+        ),
         {
-          label: 'Dictate to clipboard',
-          click: state.enabled ? anywhereTrayActions.start : anywhereTrayActions.openSettings,
-        },
-        {
-          label: 'Include my private terms',
+          ...item('Include my private terms', 'P', anywhereTrayActions.privateStart),
           enabled: state.enabled && state.privateAvailable,
-          click: anywhereTrayActions.privateStart,
         }
       );
     }
     // Offered in either phase: a new start that closed a review card moved its text here, so the
     // person may want it while the next dictation records.
     if (state.lastDictation) {
-      menuItems.push({
-        label: DICTATION_ACTIONS.copyLastDictation,
-        click: anywhereTrayActions.copyLast,
-      });
+      menuItems.push(item(DICTATION_ACTIONS.copyLastDictation, 'C', anywhereTrayActions.copyLast));
     }
     menuItems.push({ type: 'separator' });
   }
 
   menuItems.push(
-    { label: 'Home', click: () => showAndNavigate('') },
-    { label: 'New Chat', click: () => showAndNavigate('') },
-    { label: 'Settings', click: () => showAndNavigate('settings') },
+    item('Home', 'H', () => showAndNavigate('')),
+    item('New Chat', 'N', () => showAndNavigate('')),
+    ...(openQuickLauncher ? [item('Quick Launcher', 'L', openQuickLauncher)] : []),
+    item('Settings', 'S', () => showAndNavigate('settings')),
     { type: 'separator' },
-    { label: 'Extensions', click: () => showAndNavigate('extensions') },
-    { label: 'Skills', click: () => showAndNavigate('skills') },
+    item('Extensions', 'E', () => showAndNavigate('extensions')),
+    item('Skills', 'I', () => showAndNavigate('skills')),
     { type: 'separator' },
-    { label: 'Check for Updates', click: openUpdateSettings },
+    item('Check for Updates', 'K', openUpdateSettings),
     { type: 'separator' },
-    { label: 'Quit', click: () => app.quit() }
+    item('Quit', 'Q', () => app.quit())
   );
 
   const contextMenu = Menu.buildFromTemplate(menuItems);

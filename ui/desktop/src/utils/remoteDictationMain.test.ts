@@ -62,7 +62,7 @@ describe('external hidden capture integration', () => {
   it('invalidates a deferred hidden consent answer when the screen locks', async () => {
     const lock = source.slice(
       source.indexOf("powerMonitor.on('lock-screen'"),
-      source.indexOf("globalShortcut.register('CommandOrControl+Alt+Shift+G'")
+      source.indexOf("registerGlobalKey('launcher.open'")
     );
     expect(lock).toContain(
       "if (anywhereState.phase === 'arming' && anywhereStartSentGeneration !== anywhereGeneration) cancelAnywhere()"

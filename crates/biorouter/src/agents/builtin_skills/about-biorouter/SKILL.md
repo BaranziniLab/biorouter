@@ -131,6 +131,10 @@ pages the catalog with `searchSkills` (no query), and pulls in one body with `lo
 - A **bundle** is a directory of skills installed, listed and toggled as one
   unit: `<root>/<bundle>/<slug>/SKILL.md`. Disabling the bundle by name disables
   every member.
+- Every skill, bundle, extension and application carries its own `icon.svg`
+  (a workflow carries it under `icon:` in its YAML), drawn by whoever makes it;
+  the rules are in `references/icon.md` of `develop-biorouter-skill`, and
+  `biorouter icon check <path> -o picture.png` checks one and draws it.
 - Open **Settings → Advanced → Contexts** for the default built-in contexts.
   They include Word, PowerPoint, Excel and PDF, `about-biorouter`, `develop-biorouter`,
   `develop-biorouter-extension`, `develop-biorouter-skill` and **Knowledge**.

@@ -241,6 +241,20 @@ describe('the composer’s two popovers', () => {
       return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
     }, selector) as Promise<Box>;
 
+  /** The app's own typeface, which the desktop loads apart from main.css. */
+  async function loadAppFont(tab: Page) {
+    const font = 'schibsted-grotesk-latin-wght-normal.woff2';
+    const bytes = readFileSync(resolve(here, '../../../public/fonts/files', font));
+    await tab.evaluate(
+      async (source) => {
+        const face = new FontFace('Schibsted Grotesk', source);
+        document.fonts.add(await face.load());
+        await document.fonts.ready;
+      },
+      `url(data:font/woff2;base64,${bytes.toString('base64')})`
+    );
+  }
+
   async function openPlus(tab: Page) {
     await tab.click(PLUS);
     await tab.waitForSelector(`${PLUS_POPOVER} [role="radiogroup"]`);
@@ -340,6 +354,43 @@ describe('the composer’s two popovers', () => {
       }
     } finally {
       await tab.close();
+    }
+  });
+
+  it('keeps each Add row on one line beside its letter, up to the standard Text size', async (ctx) => {
+    if (!browser) return ctx.skip();
+    for (const size of FONT_SIZES.filter((name) => name !== 'large')) {
+      const tab = await load(FONT_SIZE_SCALE[size]);
+      try {
+        await loadAppFont(tab);
+        await openPlus(tab);
+        const rows = await tab.evaluate(
+          (surface) =>
+            [...document.querySelectorAll<HTMLElement>(`${surface} [role="menuitem"]`)].map(
+              (row) => {
+                const label = document.createRange();
+                label.selectNodeContents(row.firstChild!);
+                const key = row.querySelector('[data-slot="menu-key"]')!.getBoundingClientRect();
+                return {
+                  lines: label.getClientRects().length,
+                  gap: key.left - label.getBoundingClientRect().right,
+                  keyEnd: key.right,
+                };
+              }
+            ),
+          PLUS_POPOVER
+        );
+        expect(rows).toHaveLength(5);
+        for (const row of rows) {
+          expect(row.lines, size).toBe(1);
+          expect(row.gap, size).toBeGreaterThan(0);
+          expect(Math.abs(row.keyEnd - rows[0].keyEnd), 'one edge for the letters').toBeLessThan(
+            0.5
+          );
+        }
+      } finally {
+        await tab.close();
+      }
     }
   });
 
@@ -467,16 +518,7 @@ describe('the composer’s two popovers', () => {
           // The desktop loads Schibsted separately from main.css. Check its wider
           // labels at Large as well as the system fallback measured above.
           if (size === 'large') {
-            const font = 'schibsted-grotesk-latin-wght-normal.woff2';
-            const bytes = readFileSync(resolve(here, '../../../public/fonts/files', font));
-            await tab.evaluate(
-              async (source) => {
-                const face = new FontFace('Schibsted Grotesk', source);
-                document.fonts.add(await face.load());
-                await document.fonts.ready;
-              },
-              `url(data:font/woff2;base64,${bytes.toString('base64')})`
-            );
+            await loadAppFont(tab);
             const loaded = await measure();
             for (const segment of loaded.segments) {
               expect(segment.clipped, segment.name).toBe(false);

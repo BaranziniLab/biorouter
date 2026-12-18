@@ -8,7 +8,7 @@ import { backupText, historyLineText, needsPerson, newestFirst, stateLine } from
 /**
  * The update parts of a skill or bundle row (docs/extensions/skill-updates.md, "Desktop and
  * served page"). A BAAM item shows its version in quiet text and nothing else while it is
- * current; the InfoTip beside it holds the state's one line and the latest history line. Only an
+ * current; its InfoTip holds the state's one line and the latest history line. Only an
  * item that waits for the person (`changedLocally`, `failed`) shows a line and actions in the row.
  */
 
@@ -44,45 +44,47 @@ export function waitingLine(updates: RowUpdates): string {
   return updates.status ? stateLine(updates.status) : '';
 }
 
-/**
- * The quiet version and the InfoTip, after the row's name. A bundle row already says its version
- * in its summary line, so it passes `showVersion={false}`.
- */
-export function UpdateVersion({
-  name,
-  updates,
-  showVersion = true,
-}: {
-  name: string;
-  updates: RowUpdates | null;
-  showVersion?: boolean;
-}) {
-  if (!updates) return null;
-  const { summary, status } = updates;
+function versionOf({ summary, status }: RowUpdates) {
+  return summary?.version ?? status?.installedVersion;
+}
+
+/** How an item updates, then the last time it did. Null for one that has nothing to do with BAAM. */
+function updateLines({ summary, status }: RowUpdates) {
   // A folder named like a BAAM skill that nothing ties to BAAM says why it never updates.
   if (!summary && status?.state !== 'notTracked') return null;
-  const version = showVersion ? (summary?.version ?? status?.installedVersion ?? null) : null;
-  const lines = [
+  return [
     status ? stateLine(status) : SKILL_UPDATES_COPY.automatic,
     status?.latest ? historyLineText(status.latest) : null,
   ].filter((line): line is string => Boolean(line));
-  return (
-    <>
-      {version && (
-        <span
-          className="shrink-0 text-supporting tabular-nums text-text-muted"
-          data-testid="skill-update-version"
-        >
-          {SKILL_UPDATES_COPY.version(version)}
-        </span>
-      )}
-      <InfoTip
-        label={SKILL_UPDATES_COPY.infoLabel(name)}
-        help={lines.join(' ')}
-        className="shrink-0"
-        data-testid="skill-update-info"
-      />
-    </>
+}
+
+/**
+ * The card's version fact: the version, how it updates and the last time it did, a line each. A
+ * waiting item has said its state already, above.
+ */
+export function releaseLines(updates: RowUpdates | null, packaged?: string | null): string[] {
+  const version = (updates && versionOf(updates)) ?? packaged;
+  const lines = (updates && updateLines(updates)) ?? [];
+  return [version, ...lines.slice(rowWaits(updates) ? 1 : 0)].filter((line) => line != null);
+}
+
+/**
+ * The quiet version, which opens its own InfoTip: no glyph beside it, so a long list has one mark a
+ * row. A folder with no version to hang the help on shows the glyph.
+ */
+export function UpdateVersion({ name, updates }: { name: string; updates: RowUpdates | null }) {
+  const lines = updates && updateLines(updates);
+  if (!lines) return null;
+  const version = versionOf(updates);
+  const help = { label: SKILL_UPDATES_COPY.infoLabel(name), help: lines.join(' ') };
+  return version ? (
+    <InfoTip {...help} asChild>
+      <span className="shrink-0 text-supporting text-text-muted" data-testid="skill-update-version">
+        {SKILL_UPDATES_COPY.version(version)}
+      </span>
+    </InfoTip>
+  ) : (
+    <InfoTip {...help} className="shrink-0" data-testid="skill-update-info" />
   );
 }
 
@@ -140,18 +142,24 @@ export function updateMenuItems(
   const { installId, summary, status } = updates;
   const tracked = Boolean(summary || (status && status.state !== 'notTracked'));
   if (tracked) {
-    items.push({ label: SKILL_UPDATES_COPY.checkNow, onSelect: handlers.onCheck });
+    items.push({
+      label: SKILL_UPDATES_COPY.checkNow,
+      action: 'check-updates',
+      onSelect: handlers.onCheck,
+    });
     const stopped = (summary?.updates ?? status?.updates) === 'off';
     if (summary || status?.managed === false) {
       items.push(
         stopped
           ? {
               label: SKILL_UPDATES_COPY.resume,
+              action: 'auto-updates',
               onSelect: () => handlers.onSetUpdates(installId, 'auto'),
               testId: 'skill-update-resume',
             }
           : {
               label: SKILL_UPDATES_COPY.stop,
+              action: 'auto-updates',
               onSelect: () => handlers.onSetUpdates(installId, 'off'),
               testId: 'skill-update-stop',
             }
@@ -164,12 +172,15 @@ export function updateMenuItems(
     for (const backup of backups) {
       items.push({
         label: backupText(backup),
+        // A saved version is a value: the arrows and typing to find reach it.
+        action: null,
         onSelect: () => handlers.onRestore(installId, backup.name),
         testId: 'skill-update-restore',
       });
     }
     items.push({
       label: SKILL_UPDATES_COPY.deleteSaved,
+      action: 'delete-saved',
       onSelect: () => handlers.onDeleteSaved(installId),
       testId: 'skill-update-delete-saved',
     });
@@ -177,6 +188,7 @@ export function updateMenuItems(
   if (!summary && updates.replaceable) {
     items.push({
       label: SKILL_UPDATES_COPY.replace,
+      action: 'replace',
       onSelect: () => handlers.onReplace(installId),
       testId: 'skill-update-replace',
     });

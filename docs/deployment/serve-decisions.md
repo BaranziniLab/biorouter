@@ -8,10 +8,10 @@
 > `biorouter web` may still open, when a decision model may make a chat public there, what app
 > pages on the served origin may do with a microphone grant, how the person on the page
 > updates it, who in the page reads the dictation history, who may act on skill updates (SD-21),
-> who may check the host's models (SD-22), who may report a window's settings (SD-23), and when
-> an artifact preview may ask for an automatic repair (SD-24). Each
-> record states the ruling, the alternatives it displaced, and the consequence a future change
-> would have to accept.
+> who may check the host's models (SD-22), who may report a window's settings (SD-23), when an
+> artifact preview may ask for an automatic repair (SD-24), and who picks the look of a figure
+> (SD-25). Each record states the ruling, the alternatives it displaced, and the consequence a
+> future change would have to accept.
 > **Status:** Current.
 > **Audience:** developers working on the daemon, the CLI, or release packaging; agents making
 > changes anywhere near the serving path.
@@ -446,6 +446,14 @@ the agent is told a capture can never succeed on this surface and to read the pa
 which does work, rather than that it failed "right now". A DOM-walking screenshot library is not a
 fallback: it returns an empty box for a sandboxed frame, a blank picture captioned as the user's
 selection. `ui/desktop/src/components/artifacts/captureOnBrowser.ts` holds the words.
+
+> **Note.** Since renamed. On 2026-12-15 the side panel was rebuilt with one bar, and the person's
+> control is now **Select an area** (`selectArea` in `ui/desktop/src/components/artifacts/copy.ts`).
+> It no longer sends a region: its **Ask about it** attaches a picture of the area to the message
+> box. In a served page there is no camera button: Select an area sits in the bar's `⋯` menu,
+> disabled, with the reason written under it (`annotateBrowserReason`, read by
+> `panel/useAreaSelection.tsx` and drawn by `panel/PanelBar.tsx`). The agent's capture refusal is
+> unchanged. See [The side panel's bar](../desktop-ui/preview-panel/panel-bar.md#select-an-area).
 
 **Why.** SD-1 already required that *"the interface must explain the refusal rather than appear
 broken"*, and stated it about the model picker. The same argument covers every proof-backed
@@ -2089,6 +2097,34 @@ page from choosing what the model sees. Normal tool and approval policies apply 
 
 See `crates/biorouter-server/src/routes/reply.rs`, `crates/biorouter-server/tests/artifact_repair_reply.rs`,
 `crates/biorouter/tests/privacy_guard_wiring.rs` and `ui/desktop/src/types/message.test.ts`.
+
+---
+
+## SD-25: The person in the served page picks the look of a figure, and an agent still cannot
+
+**Proposed for owner review.** A figure offers Larger text, Fewer labels and Other colors. The
+page draws the choice at once. `POST /sessions/{session_id}/figures/{figure_id}/look` keeps it with
+the chat, so it is there when the chat is opened again, and the model is told in one line that the
+person chose it. That line is why the write needs a person: a caller that holds only the daemon
+secret could otherwise put words in the person's mouth.
+
+**The ruling.** The route asks `session_reach` for the chat first, and gives its refusal word for
+word. Then it needs the user-action proof. On a daemon that holds no key, and whose launcher
+promised none, SD-18's proof of the person in the served page is accepted instead. A desktop daemon
+whose key did not arrive refuses, as everywhere else.
+
+**What it can do.** The body is a list of the three names and nothing else, for one figure id of a
+fixed shape. It changes how a figure of that chat is drawn. It reads nothing back but the list it
+stored, answers the same whether or not the chat has such a figure, starts no turn, and moves no
+chat in the sidebar. A private chat stays out of reach of a page without private standing.
+
+**What was considered.** Keeping the choice in the browser only, as the page first did: it was lost
+on a reload and the model never knew of it, so its next change to the figure undid what the person
+had picked. Admitting any caller in reach, as a usage limit does on a keyless daemon: the cost there
+is the person's own money, and here it is a false statement about what the person did.
+
+See `crates/biorouter-server/src/routes/figures.rs`, `crates/biorouter-server/tests/figure_looks_route.rs`,
+`crates/biorouter/src/agents/figure_looks.rs` and `crates/biorouter/tests/privacy_guard_wiring.rs`.
 
 ---
 

@@ -182,8 +182,26 @@
   border-radius: var(--r-element); background: var(--muted-ground); color: var(--muted);
 }
 .icon-tile svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: var(--shape-icon-stroke); stroke-linecap: round; stroke-linejoin: round; }
-.ext-card[data-privacy="private"] .icon-tile { background: var(--navy-wash); color: var(--navy); }
 .ext-card .icon-tile { grid-row: 1 / span 4; }
+
+/* A listing's own icon (docs/extensions/package-icons.md), as the app draws
+   it: its colour mixed into the paper for the tile and into the ink for the
+   line, and each accent itself, or in dark mixed into the ink. baam.js sets
+   --pi, --pi-a1 and --pi-a2 from icons.json, or from the data-pi attributes
+   scripts/write-icons.mjs writes on a static tile. Without the script the
+   drawing still shows, in the neutral tile above. */
+.icon-tile .pi-n { stroke: none; }
+.icon-tile :is(.pi-f0, .pi-f1, .pi-f2) { fill: currentColor; }
+:is(.ext-card, .skill-card, .wf-card) .icon-tile.pi {
+  --pi-f: 11%; --pi-i: 80%; --pi-o: 100%;
+  background: color-mix(in oklab, var(--pi) var(--pi-f), var(--paper));
+  color: color-mix(in oklab, var(--pi) var(--pi-i), var(--ink));
+}
+.icon-tile.pi .pi-f1 { fill: color-mix(in oklab, var(--pi-a1) var(--pi-o), var(--ink)); }
+.icon-tile.pi .pi-f2 { fill: color-mix(in oklab, var(--pi-a2) var(--pi-o), var(--ink)); }
+@media (prefers-color-scheme: dark) {
+  :is(.ext-card, .skill-card, .wf-card) .icon-tile.pi { --pi-f: 24%; --pi-i: 42%; --pi-o: 75%; }
+}
 
 /* Name, then org and version */
 .ext-meta, .skill-meta, .wf-meta {
@@ -512,4 +530,6 @@ a.tl-feat-jump { white-space: normal; overflow-wrap: anywhere; }
   .tag.private::before, .tag.affiliation::after, .fchip[data-match="private"]::before {
     forced-color-adjust: none; background-color: CanvasText;
   }
+  /* A mark's own fill is not forced, so an accent could vanish into the system's ground. */
+  .icon-tile.pi :is(.pi-f1, .pi-f2) { fill: currentColor; }
 }

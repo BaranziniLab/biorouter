@@ -624,28 +624,52 @@ fn bedrock_uses_adaptive_thinking(model_name: &str) -> bool {
 /// [`to_bedrock_message_content`] would send one as `ReasoningText` with no
 /// signature, which Claude refuses. Other Bedrock models (DeepSeek-R1,
 /// gpt-oss) produce unsigned reasoning of their own and keep replaying it.
+///
+/// No model ever gets what is for the person only, or a blank text block
+/// ([`super::is_never_sent`]). A waiting question keeps its card and its
+/// answer as rows of their own, and each used to become an empty `Text`
+/// block here, which Bedrock refuses ("text content blocks must be
+/// non-empty"). The rows stay stored, so every later message in that chat
+/// failed, Retry included. They are left out the way thinking-only turns
+/// are: a message left with nothing goes, and the two it separated are joined
+/// when they now share a role, because Converse requires the roles to
+/// alternate.
 pub fn to_bedrock_messages(
     model_name: &str,
     messages: &[Message],
 ) -> Result<Vec<bedrock::Message>> {
+    use super::anthropic::without_content_where;
     let visible = messages.iter().filter(|m| m.is_agent_visible());
-    if super::anthropic::uses_preserved_thinking(model_name) {
-        super::anthropic::without_replayed_thinking(visible)
-            .iter()
-            .map(to_bedrock_message)
-            .collect()
+    let history = if super::anthropic::uses_preserved_thinking(model_name) {
+        without_content_where(visible, |content| {
+            super::is_never_sent(content)
+                || matches!(
+                    content,
+                    MessageContent::Thinking(_) | MessageContent::RedactedThinking(_)
+                )
+        })
     } else if super::anthropic::requires_signed_thinking(model_name)
         && messages.iter().any(super::anthropic::has_unsigned_thinking)
     {
-        super::anthropic::without_unsigned_thinking(visible)
-            .iter()
-            .map(to_bedrock_message)
-            .collect()
+        without_content_where(visible, |content| {
+            super::is_never_sent(content)
+                || matches!(content, MessageContent::Thinking(thinking) if thinking.signature.is_empty())
+        })
+    } else if messages
+        .iter()
+        .filter(|m| m.is_agent_visible())
+        .any(|m| m.content.iter().any(super::is_never_sent))
+    {
+        without_content_where(visible, super::is_never_sent)
     } else {
-        visible.map(to_bedrock_message).collect()
-    }
+        return visible.map(to_bedrock_message).collect();
+    };
+    history.iter().map(to_bedrock_message).collect()
 }
 
+/// One message as Converse content. What no model reads and blank text
+/// ([`super::is_never_sent`]) are left out here too, so no caller can make an
+/// empty block; [`to_bedrock_messages`] also drops a message left empty.
 pub fn to_bedrock_message(message: &Message) -> Result<bedrock::Message> {
     let google_native = crate::conversation::has_google_native_replay_content(message);
     bedrock::Message::builder()
@@ -654,6 +678,7 @@ pub fn to_bedrock_message(message: &Message) -> Result<bedrock::Message> {
             message
                 .content
                 .iter()
+                .filter(|content| !super::is_never_sent(content))
                 .filter(|content| {
                     !google_native
                         || !matches!(
@@ -668,14 +693,14 @@ pub fn to_bedrock_message(message: &Message) -> Result<bedrock::Message> {
         .map_err(|err| anyhow!("Failed to construct Bedrock message: {}", err))
 }
 
+#[allow(clippy::too_many_lines)]
 pub fn to_bedrock_message_content(content: &MessageContent) -> Result<bedrock::ContentBlock> {
     Ok(match content {
         MessageContent::Text(text) => bedrock::ContentBlock::Text(text.text.to_string()),
-        MessageContent::ToolConfirmationRequest(_tool_confirmation_request) => {
-            bedrock::ContentBlock::Text("".to_string())
-        }
-        MessageContent::ActionRequired(_action_required) => {
-            bedrock::ContentBlock::Text("".to_string())
+        // For the person only. These used to become an empty `Text` block,
+        // which Bedrock refuses; [`to_bedrock_message`] leaves them out.
+        MessageContent::ToolConfirmationRequest(_) | MessageContent::ActionRequired(_) => {
+            bail!("A card for the person is never sent to a model")
         }
         MessageContent::Image(image) => {
             bedrock::ContentBlock::Image(to_bedrock_image(&image.data, &image.mime_type)?)
@@ -733,15 +758,33 @@ pub fn to_bedrock_message_content(content: &MessageContent) -> Result<bedrock::C
         }
         MessageContent::ToolResponse(tool_res) => {
             let content = match &tool_res.tool_result {
-                Ok(result) => Some(
-                    result
+                Ok(result) => {
+                    let mut blocks = result
                         .content
                         .iter()
                         // Send only what the tool addressed to the model.
                         .filter(|c| audience::is_for_model(c))
                         .map(|c| to_bedrock_tool_result_content_block(&tool_res.id, c.clone()))
-                        .collect::<Result<_>>()?,
-                ),
+                        // A blank text block inside a tool result is refused
+                        // as one anywhere else in the request is
+                        // (`formats::is_blank_text`), so it is left out.
+                        .filter(|block| {
+                            !matches!(
+                                block,
+                                Ok(bedrock::ToolResultContentBlock::Text(text))
+                                    if super::is_blank_text(text)
+                            )
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    // A result left with no block still says so in words, so
+                    // it never goes out as an empty list.
+                    if blocks.is_empty() {
+                        blocks.push(bedrock::ToolResultContentBlock::Text(
+                            TOOL_RESULT_WITH_NOTHING_TO_READ.to_string(),
+                        ));
+                    }
+                    Some(blocks)
+                }
                 Err(error) => {
                     // For errors, create a text content block with the error message
                     Some(vec![bedrock::ToolResultContentBlock::Text(format!(
@@ -764,6 +807,12 @@ pub fn to_bedrock_message_content(content: &MessageContent) -> Result<bedrock::C
         }
     })
 }
+
+/// What the model reads for a tool result that holds nothing addressed to it,
+/// or only blank text: Converse is sent this one text block in place of an
+/// empty list.
+pub const TOOL_RESULT_WITH_NOTHING_TO_READ: &str =
+    "The tool returned nothing for the model to read.";
 
 /// Convert MCP Content to Bedrock ToolResultContentBlock
 ///
@@ -4437,5 +4486,235 @@ mod prompt_cache_tests {
         assert!(crate::agents::mistakes::is_recoverable(&refused));
         assert!(!policy.applies_to(MODEL), "the next request goes without");
         assert!(policy.applies_to("us.anthropic.claude-sonnet-5-5"));
+    }
+}
+
+/// F1 (live check, 2026-12-16): a finished waiting question broke the chat on
+/// Bedrock. The question's card and its answer are stored as rows of their
+/// own, ahead of the tool call that asked, and each became an empty `Text`
+/// block, so every later message failed with "text content blocks must be
+/// non-empty", Retry included. These rebuild the stored turn the way the
+/// daemon writes it and send it the way the agent does: through the
+/// conversation fix, then the Converse history.
+#[cfg(test)]
+mod waiting_question_tests {
+    use super::*;
+    use crate::conversation::{fix_conversation, Conversation};
+    use rmcp::model::{CallToolResult, Content};
+
+    const MODELS: &[&str] = &[
+        // Preserved thinking: replayed reasoning is stripped.
+        "us.anthropic.claude-opus-5-5",
+        // Claude with signed reasoning that replays.
+        "us.anthropic.claude-sonnet-4-6",
+        // Not Claude.
+        "amazon.nova-pro-v1:0",
+    ];
+
+    const QUESTION_ID: &str = "13c8d327-4736-4363-bd89-aae0ee3d7319";
+    const CALL_ID: &str = "tooluse_g4KDVp7gtQFnAeYmyzJjCx";
+
+    fn prompt() -> Message {
+        Message::user().with_text(
+            "Call a2ui__present_surface with wait:true and a Question, then tell me what I chose.",
+        )
+    }
+
+    /// The question card, as `pending_user_action` stores it: agent-visible,
+    /// because its answer is part of the chat.
+    fn card() -> Message {
+        Message::assistant().with_content(MessageContent::action_required_elicitation(
+            QUESTION_ID,
+            "Which assay should I run first?".to_string(),
+            json!({
+                "type": "object",
+                "properties": {"root": {"type": "string", "title": "Which assay should I run first?"}}
+            }),
+        ))
+    }
+
+    /// The answer row, as `routes::action_required` stores it.
+    fn answer(user_data: Value) -> Message {
+        Message::user()
+            .with_content(MessageContent::action_required_elicitation_response(
+                QUESTION_ID,
+                user_data,
+            ))
+            .agent_only()
+    }
+
+    fn call() -> Message {
+        Message::assistant().with_tool_request(
+            CALL_ID,
+            Ok(CallToolRequestParams {
+                task: None,
+                name: "a2ui__present_surface".into(),
+                arguments: Some(object(json!({
+                    "express": "root = Question(\"Which assay should I run first?\", [\"RNA-seq\",\"ATAC-seq\",\"Proteomics\"])",
+                    "wait": true
+                }))),
+                meta: None,
+            }),
+        )
+    }
+
+    fn result(text: &str) -> Message {
+        Message::user().with_tool_response(
+            CALL_ID,
+            Ok(CallToolResult {
+                content: vec![Content::text(text)],
+                structured_content: None,
+                is_error: Some(false),
+                meta: None,
+            }),
+        )
+    }
+
+    /// Answered by a chip: the card, the answer row and the words the chat
+    /// shows (for the person only), then the call, its result and the reply.
+    fn answered_by_a_chip() -> Vec<Message> {
+        vec![
+            prompt(),
+            card(),
+            answer(json!({"root": "ATAC-seq"})),
+            Message::user().with_text("ATAC-seq").user_only(),
+            call(),
+            result("The person answered:\nATAC-seq"),
+            Message::assistant().with_text("You chose ATAC-seq as the assay to run first."),
+            Message::user().with_text("Say hi in three words."),
+        ]
+    }
+
+    /// Skipped: the answer row holds no values.
+    fn skipped() -> Vec<Message> {
+        vec![
+            prompt(),
+            card(),
+            answer(Value::Null),
+            call(),
+            result("The person did not pick an answer here."),
+            Message::assistant()
+                .with_thinking("", "signed-by-claude")
+                .with_text("You did not pick one, so I went with RNA-seq."),
+            Message::user().with_text("Say hi in three words."),
+        ]
+    }
+
+    /// Answered after the wait ended: no answer row, and the late answer
+    /// arrives as the next message.
+    fn answered_after_the_wait() -> Vec<Message> {
+        vec![
+            prompt(),
+            card(),
+            call(),
+            result("No answer yet. The question stays open."),
+            Message::assistant()
+                .with_thinking("", "signed-by-claude")
+                .with_text("You have not chosen yet."),
+            Message::user().with_text("ATAC-seq"),
+        ]
+    }
+
+    fn sent(model: &str, stored: Vec<Message>) -> Vec<bedrock::Message> {
+        let (fixed, _) = fix_conversation(Conversation::new_unvalidated(stored));
+        let parts = bedrock_request_parts(model, "system", fixed.messages(), &[], true).unwrap();
+        parts.messages
+    }
+
+    fn assert_sendable(case: &str, model: &str, messages: &[bedrock::Message]) {
+        for (index, message) in messages.iter().enumerate() {
+            assert!(
+                message
+                    .content()
+                    .iter()
+                    .any(|block| !matches!(block, bedrock::ContentBlock::CachePoint(_))),
+                "{case} on {model}: message {index} has no content"
+            );
+            for block in message.content() {
+                if let bedrock::ContentBlock::Text(text) = block {
+                    assert!(
+                        !text.trim().is_empty(),
+                        "{case} on {model}: message {index} carries a blank text block"
+                    );
+                }
+            }
+            if index > 0 {
+                assert_ne!(
+                    messages[index - 1].role(),
+                    message.role(),
+                    "{case} on {model}: roles must alternate at message {index}"
+                );
+            }
+        }
+        assert_eq!(
+            messages.first().map(|m| m.role().clone()),
+            Some(bedrock::ConversationRole::User),
+            "{case} on {model}"
+        );
+        assert_eq!(
+            messages.last().map(|m| m.role().clone()),
+            Some(bedrock::ConversationRole::User),
+            "{case} on {model}: the person's next message is last"
+        );
+        let calls = messages
+            .iter()
+            .flat_map(|m| m.content())
+            .filter(|block| matches!(block, bedrock::ContentBlock::ToolUse(use_) if use_.tool_use_id() == CALL_ID))
+            .count();
+        let results = messages
+            .iter()
+            .flat_map(|m| m.content())
+            .filter(|block| matches!(block, bedrock::ContentBlock::ToolResult(r) if r.tool_use_id() == CALL_ID))
+            .count();
+        assert_eq!(
+            (calls, results),
+            (1, 1),
+            "{case} on {model}: the call and its result stay"
+        );
+    }
+
+    #[test]
+    fn a_finished_waiting_question_sends_no_blank_block() {
+        for model in MODELS {
+            for (case, stored) in [
+                ("answered by a chip", answered_by_a_chip()),
+                ("skipped", skipped()),
+                ("answered after the wait", answered_after_the_wait()),
+            ] {
+                let messages = sent(model, stored);
+                assert_sendable(case, model, &messages);
+            }
+        }
+    }
+
+    /// The answer the person gave still reaches the model, in the tool's own
+    /// result, after the card and the answer row are left out.
+    #[test]
+    fn the_answer_still_reaches_the_model_in_the_tool_result() {
+        let messages = sent("us.anthropic.claude-opus-5-5", answered_by_a_chip());
+        let result_text: Vec<String> = messages
+            .iter()
+            .flat_map(|m| m.content())
+            .filter_map(|block| match block {
+                bedrock::ContentBlock::ToolResult(result) => Some(result),
+                _ => None,
+            })
+            .flat_map(|result| result.content())
+            .filter_map(|block| match block {
+                bedrock::ToolResultContentBlock::Text(text) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(result_text, ["The person answered:\nATAC-seq"]);
+    }
+
+    /// A card handed straight to the content converter is refused, never
+    /// turned into an empty block.
+    #[test]
+    fn a_card_never_becomes_an_empty_block() {
+        let card = card();
+        assert!(to_bedrock_message_content(&card.content[0]).is_err());
+        let converted = to_bedrock_message(&card).unwrap();
+        assert!(converted.content().is_empty());
     }
 }

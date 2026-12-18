@@ -53,7 +53,7 @@ interface CostTrackerProps {
    * chat, and with Show costs off (then it shows no dollar figure).
    */
   usageLimit?: SessionUsageLimitController;
-  /** Opens Settings > Advanced > Usage, where the monthly and default limits are set. */
+  /** Opens Settings > Usage and cost, where the monthly and default limits are set. */
   onOpenUsageSettings?: () => void;
 }
 
@@ -129,7 +129,7 @@ export function costIsWorthShowing(estimate: CostEstimate): boolean {
  * the current model's rate.
  *
  * The tokens are the ledger's four disjoint buckets, so on the ledger path they add up to the
- * billed total the summary's Tokens value (`mostCompleteBilledTokens`) and Settings > Advanced > Usage
+ * billed total the summary's Tokens value (`mostCompleteBilledTokens`) and Settings > Usage and cost
  * show: a card that listed input and output alone read "22,788 input · 382 output" beside a
  * Tokens value of 89k, the other 65,408 being cache reads.
  */

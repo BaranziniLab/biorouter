@@ -6,6 +6,7 @@ import { chatRowCopy } from '../chats/copy';
 import { SidebarProvider } from '../ui/sidebar';
 import RecentChats, { canDivergeChat } from './RecentChats';
 import { DEFAULT_SIDEBAR_CHAT_VIEW } from './sidebarChatView';
+import { menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
@@ -84,15 +85,14 @@ describe('the sidebar chat row menu', () => {
     renderRecents();
     fireEvent.contextMenu(screen.getByTestId('recent-chat-20260823_2'));
 
-    const items = await screen.findAllByRole('menuitem');
-    expect(items.map((item) => item.getAttribute('aria-label') ?? item.textContent)).toEqual([
-      'RenameF2',
-      'Open in new tab',
-      'Open in new window',
-      'Diverge',
-      'Export…',
-      'Copy chat ID',
-      'Delete chat…',
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      ['Rename', 'R'],
+      ['Open in new tab', 'T'],
+      ['Open in new window', 'W'],
+      ['Diverge', 'D'],
+      ['Export…', 'X'],
+      ['Copy chat ID', 'I'],
+      ['Delete chat…', 'Backspace'],
     ]);
     expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
   });

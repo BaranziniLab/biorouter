@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import catalog from '../../../../crates/biorouter-mcp/src/a2ui/catalog.json';
 import {
+  FIGURE_NAMES,
   inSentence,
   stepActionPhrase,
   toolActionPhrase,
@@ -72,6 +74,16 @@ describe('toolRowLabel: the verb carries the state', () => {
 
   it('does not mistake a capitalized noun for a verb', () => {
     expect(toolRowLabel('Readings from the sensor', 'done')).toBe('Readings from the sensor');
+  });
+});
+
+describe('figure names', () => {
+  it('has words for every kind of figure the app draws', () => {
+    const unnamed = catalog.components.Figure.properties.kind.enum.filter(
+      (kind) => !FIGURE_NAMES[kind]
+    );
+    expect(unnamed).toEqual([]);
+    expect(FIGURE_NAMES.custom).toBe('custom view');
   });
 });
 

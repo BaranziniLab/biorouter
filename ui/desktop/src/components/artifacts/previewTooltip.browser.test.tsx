@@ -33,7 +33,7 @@ import * as React from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { AppTooltipProvider } from '../ui/Tooltip';
-import { PreviewIconButton, PreviewPanelPresence } from './PreviewBar';
+import { PreviewIconButton, PreviewPanelPresence } from './panel/panelControls';
 
 let setPanelOpen: (open: boolean) => void = () => {};
 (window as unknown as { __setOpen: (open: boolean) => void }).__setOpen = (open) =>

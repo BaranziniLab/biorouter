@@ -1,4 +1,4 @@
-import { fireEvent, render } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { CompactPaneView, type CompactPaneViewProps } from './CompactPaneView';
 import { compactPaneCopy } from './copy';
@@ -105,6 +105,25 @@ describe('CompactPaneView', () => {
     const before = actions(container)[0];
     rerender(<CompactPaneView {...props} density="glyph" />);
     expect(actions(container)[0]).toBe(before);
+  });
+
+  it('puts a marked glyph into words in its tooltip, and an ordinary chat into none', async () => {
+    const lines = async (over: Partial<CompactPaneViewProps>) => {
+      const { container, unmount } = view(over);
+      // A tooltip opens on a focus the keyboard moved.
+      fireEvent.keyDown(document.body, { key: 'Tab' });
+      fireEvent.focus(actions(container)[0]);
+      const tip = await screen.findByRole('tooltip');
+      const said = [...tip.querySelectorAll('span.block')].map((line) => line.textContent);
+      unmount();
+      return said;
+    };
+    expect(await lines({ tier: 'private' })).toEqual([
+      'Cohort query',
+      'Private chat',
+      expect.any(String),
+    ]);
+    expect(await lines({ tier: 'public' })).toEqual(['Cohort query', expect.any(String)]);
   });
 
   it('names the action by its verb and the title, and describes it by kind, state and help', () => {

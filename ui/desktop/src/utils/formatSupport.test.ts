@@ -91,7 +91,7 @@ describe('the fidelity ceiling is stated, not discovered', () => {
 
   it('is wired into the panel’s refusal card', () => {
     const source = readFileSync(
-      join(__dirname, '..', 'components', 'artifacts', 'ArtifactViewer.tsx'),
+      join(__dirname, '..', 'components', 'artifacts', 'viewers', 'PreviewBody.tsx'),
       'utf8'
     );
     expect(source).toContain('describeUnsupportedFormat');

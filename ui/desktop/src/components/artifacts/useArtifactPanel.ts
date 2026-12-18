@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import {
   PREVIEW_MIN_WIDTH,
@@ -11,27 +11,30 @@ import {
   type PreviewPanelMode,
 } from '../Layout/yieldLadder';
 import type { ArtifactSource } from './artifactTypes';
+import { focusPanelSoon } from './panel/panelFocus';
+import { activeTabOf, currentEntry } from './panel/panelHistory';
+import { panelStore } from './panel/panelStore';
+import type { PanelKey } from './panel/panelTypes';
+import { artifactFromPlace } from './panel/placeFromArtifact';
+import { openSourceInPanel, usePanel } from './panel/usePanel';
 
 /**
  * The artifact side panel's geometry and open/close state, as one hook.
  *
- * WHY THIS IS A HOOK AND NOT INLINE IN A CHAT. The panel is the ONLY surface on
- * which a generated artifact is ever displayed — a `ui://` figure, an app
- * preview card, a file the agent wrote. Every surface that shows a transcript
- * therefore needs one: the live chat, the saved-session replay, and the shared
- * (read-only) session view. This state machine used to live inside `BaseChat`,
- * which is why the other two had no panel at all and fell back to rendering
- * figures inline in the message flow — a second renderer with its own CSP, its
- * own action channel and its own resize behaviour, silently diverging from this
- * one. One hook, three mounts, no second renderer.
+ * WHY THIS IS A HOOK AND NOT INLINE IN A CHAT. An application, a file, a folder
+ * and a page are shown in the panel, and a figure drawn in the answer opens there
+ * too. Every surface that shows a transcript therefore needs one: the live chat,
+ * the saved-session replay, and the shared (read-only) session view. This state
+ * machine used to live inside `BaseChat`, which is why the other two had no panel
+ * at all. One hook, three mounts.
  *
  * WHAT IS DELIBERATELY NOT HERE. Two behaviours are genuinely chat-only and stay
  * with the caller that has the state for them:
  *
- *   - **Auto-open.** Springing the panel on the newest artifact belongs to a
- *     LIVE turn. A saved transcript must open nothing until the reader clicks a
- *     card — `decideArtifactAutoOpen` in BaseChat encodes that rule and is not
- *     generalised here, because "never auto-open" needs no machinery.
+ *   - **Auto-open.** Only an application a LIVE turn has just built opens the
+ *     panel by itself; a figure, a file or a page waits for a click. A saved
+ *     transcript opens nothing. `decideArtifactAutoOpen` in BaseChat encodes that
+ *     rule and is not generalised here, because "never auto-open" needs no machinery.
  *   - **Auto-repair.** Feeding a render failure back to the agent needs a live
  *     conversation to feed it to. A read-only surface passes no `onRenderError`,
  *     and `ArtifactViewer` then never installs the listener at all.
@@ -83,10 +86,6 @@ export const PREVIEW_SPLIT_ATTR = 'data-preview-split';
 export const PREVIEW_AREA_ATTR = 'data-preview-area';
 /** The box whose height is the transcript, for measuring the conversation's chrome. */
 export const PREVIEW_TRANSCRIPT_ATTR = 'data-preview-transcript';
-
-export function getDefaultArtifactPanelWidth(containerWidth: number): number {
-  return previewSideWidth({ paneWidth: containerWidth });
-}
 
 export function getArtifactPanelExpansionContentWidth(
   contentWidth: number,
@@ -170,6 +169,8 @@ export function measurePreviewPaneGeometry(split: HTMLElement): PreviewPaneGeome
 }
 
 export interface UseArtifactPanelOptions {
+  /** Whose panel it is (panel.md 2): the chat's, a new chat's tab's, or a replay's. */
+  panelKey: PanelKey;
   /**
    * A mobile-width window. Callers pass `useIsMobile()`. It does NOT decide where
    * the panel goes — the pane's own width does, at every window width — it only
@@ -183,20 +184,20 @@ export interface UseArtifactPanelOptions {
   allowWindowResize?: boolean;
   /**
    * Whether the host actually renders the panel it holds. A chat in a background
-   * group keeps its artifact but draws no panel, and its split box must then keep
-   * the ordinary layout. Defaults to true.
+   * group keeps its panel but draws none, and its split box must then keep the
+   * ordinary layout. Defaults to true.
    */
   enabled?: boolean;
   /**
    * Told when a panel is about to take its place in the grid, or to leave it,
-   * because the person opened or closed one. It is called synchronously,
-   * immediately BEFORE the state update that changes the grid, so the DOM still
-   * shows the previous layout: a FLIP can read its "first" rects here and play
-   * after the commit, which React makes in the same task.
+   * because the person (or an agent's tab) opened or closed one. It is called
+   * synchronously, immediately BEFORE the state update that changes the grid, so
+   * the DOM still shows the previous layout: a FLIP can read its "first" rects
+   * here and play after the commit, which React makes in the same task.
    *
-   * Only an action reports. A reset (a new session), switching artifacts inside
-   * a panel that is already presented, a window or split resize and a side ↔
-   * stack crossing do not call it: those changes snap.
+   * Only an action reports. A chat switch, a panel restored after a reload,
+   * switching tabs inside a panel that is already presented, a window or split
+   * resize and a side ↔ stack crossing do not call it: those changes snap.
    */
   onPresentedChange?: (change: ArtifactPanelPresentedChange) => void;
 }
@@ -216,14 +217,14 @@ export interface ArtifactPanelPresentedChange {
   windowGrowing: boolean;
 }
 
-/** Everything a host spreads onto `<ArtifactViewer>` so the three mounts cannot drift. */
+/** Everything a host spreads onto `<ArtifactViewer>` so the mounts cannot drift. */
 export interface ArtifactViewerHostProps {
-  artifact: ArtifactSource | null;
+  /** Whose tabs the panel draws; the panel reads and writes them in the store. */
+  panelKey: PanelKey;
   isOpen: boolean;
   motionReady: boolean;
   isResizing: boolean;
   onClose: () => void;
-  onOpenArtifact: (artifact: ArtifactSource) => void;
   onResizeStart: ((event: ReactPointerEvent<HTMLDivElement>) => void) | undefined;
   layout: PreviewPanelMode;
   folded: boolean;
@@ -249,7 +250,9 @@ export interface ArtifactPanelController {
    */
   splitPaneRef: RefObject<HTMLDivElement | null>;
   splitPaneProps: PreviewSplitPaneProps;
-  /** Null when no artifact is presented — the host skips the mount entirely. */
+  /** The panel is open, or inside its 125ms exit: the host mounts the viewer on it. */
+  presented: boolean;
+  /** What the tab in front shows, as a source; null for an empty tab or a closed panel. */
   artifact: ArtifactSource | null;
   previewMode: PreviewPanelMode;
   /**
@@ -264,33 +267,57 @@ export interface ArtifactPanelController {
    * is a function over a ref rather than a value captured at render.
    */
   isStacked: () => boolean;
-  openArtifact: (artifact: ArtifactSource) => Promise<void>;
+  /** Opens a source from the chat in this panel (panel.md 3.5). */
+  openArtifact: (artifact: ArtifactSource) => void;
+  /** The header button and the shortcut: shows the tabs (one empty tab if none), or hides them. */
+  togglePanel: () => void;
   closePanel: () => void;
-  /** Tear the panel down without animating — for an identity change (new session). */
-  reset: () => void;
   viewerProps: ArtifactViewerHostProps;
 }
 
 type StackDrag = { folded: boolean; height: number };
 
+/** What the grid shows for a key: kept apart from the store so a close can play its exit. */
+interface Shown {
+  key: PanelKey;
+  presented: boolean;
+  isOpen: boolean;
+}
+
 export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPanelController {
-  const { isMobile, allowWindowResize = false, enabled = true, onPresentedChange } = options;
+  const {
+    panelKey,
+    isMobile,
+    allowWindowResize = false,
+    enabled = true,
+    onPresentedChange,
+  } = options;
   // Read at call time, so a host may pass an inline function without re-creating
   // `openArtifact` and `closePanel` every render.
   const onPresentedChangeRef = useRef(onPresentedChange);
   onPresentedChangeRef.current = onPresentedChange;
 
-  const [presentedArtifact, setPresentedArtifact] = useState<ArtifactSource | null>(null);
-  const [isOpen, setIsOpen] = useState(false);
+  const panel = usePanel(panelKey);
+  // First mount or another chat: what its panel is, at once, with no entrance.
+  const [shown, setShown] = useState<Shown>(() => ({
+    key: panelKey,
+    presented: panel.open,
+    isOpen: panel.open,
+  }));
+  let current = shown;
+  if (shown.key !== panelKey) {
+    current = { key: panelKey, presented: panel.open, isOpen: panel.open };
+    setShown(current);
+  }
+  const presented = current.presented;
+  const isOpen = current.isOpen;
+
   const [isResizing, setIsResizing] = useState(false);
-  // The width the user dragged a SIDE panel to; null = the ladder's default.
-  const [userWidth, setUserWidth] = useState<number | null>(null);
+  // A side width being dragged; the store takes it when the drag ends.
+  const [dragWidth, setDragWidth] = useState<number | null>(null);
   // Rung 2's inputs, re-read from ResizeObserver callbacks that bail out on equal
   // values — so a splitter drag that does not change the answer re-renders nothing.
   const [geometry, setGeometry] = useState<PreviewPaneGeometry>(UNMEASURED);
-  // The share of the body a user dragged a STACKED sheet to; null = never dragged.
-  const [stackRatio, setStackRatio] = useState<number | null>(null);
-  const [folded, setFolded] = useState(false);
   // How tall the sheet's content needs it to be (strip included), as the panel
   // measured it; null = the content cannot say.
   const [contentHeight, setContentHeight] = useState<number | null>(null);
@@ -298,8 +325,15 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
   const [measuring, setMeasuring] = useState(false);
   const [stackDrag, setStackDrag] = useState<StackDrag | null>(null);
 
-  const presentedArtifactRef = useRef<ArtifactSource | null>(null);
-  presentedArtifactRef.current = presentedArtifact;
+  // The width, ratio and fold are the chat's, in the store: they survive a close.
+  const userWidth = dragWidth ?? panel.width;
+  const stackRatio = panel.stackRatio;
+  const folded = panel.folded;
+
+  const presentedRef = useRef(presented);
+  presentedRef.current = presented;
+  const panelKeyRef = useRef(panelKey);
+  panelKeyRef.current = panelKey;
   const splitPaneRef = useRef<HTMLDivElement>(null);
   const openRequestRef = useRef(0);
   const closeTimerRef = useRef<number | null>(null);
@@ -310,7 +344,7 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
   const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   const [previewMode, setPreviewMode] = useState<PreviewPanelMode>('side');
-  const mounted = Boolean(presentedArtifact && enabled);
+  const mounted = presented && enabled;
   const stackedRef = useRef(false);
   stackedRef.current = mounted && previewMode === 'stack';
   // What the grid holds right now, for `onPresentedChange` to report on close.
@@ -410,70 +444,84 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
     setMeasuring(false);
   }, []);
 
-  const openArtifact = useCallback(
-    async (artifact: ArtifactSource) => {
-      const request = ++openRequestRef.current;
-      if (closeTimerRef.current) {
-        window.clearTimeout(closeTimerRef.current);
-        closeTimerRef.current = null;
-      }
-      if (openFrameRef.current) {
-        window.cancelAnimationFrame(openFrameRef.current);
-        openFrameRef.current = null;
-      }
+  // Another chat: whatever the last one was doing (an exit, a drag, a measuring
+  // sheet) is not this one's. Nothing animates and nothing reports.
+  const keySeenRef = useRef(panelKey);
+  useLayoutEffect(() => {
+    if (keySeenRef.current === panelKey) return;
+    keySeenRef.current = panelKey;
+    openRequestRef.current += 1;
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (openFrameRef.current) {
+      window.cancelAnimationFrame(openFrameRef.current);
+      openFrameRef.current = null;
+    }
+    resizeCleanupRef.current?.();
+    stopMeasuring();
+    setIsResizing(false);
+    setDragWidth(null);
+    setContentHeight(null);
+    setStackDrag(null);
+  }, [panelKey, stopMeasuring]);
 
-      let windowGrowing = false;
-      if (!presentedArtifact) {
-        setUserWidth(null);
-        setStackRatio(null);
-        setFolded(false);
-        setContentHeight(null);
-        // In the same frame as the request: the window grows while the panel
-        // enters, and the box is re-measured for real once the grow settles.
-        windowGrowing = requestFit(() => {
-          if (presentedArtifactRef.current) measureGeometry();
-        });
-      }
-      if (request !== openRequestRef.current) return;
+  /** The panel of a closed chat panel opens: the entrance, the window grow, the report. */
+  const enter = useCallback(() => {
+    openRequestRef.current += 1;
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (openFrameRef.current) {
+      window.cancelAnimationFrame(openFrameRef.current);
+      openFrameRef.current = null;
+    }
+    const key = panelKeyRef.current;
+    // A fresh open still unfolds; the width and the ratio are kept.
+    if (panelStore.get(key).folded) panelStore.resize(key, { folded: false });
+    setContentHeight(null);
+    // In the same frame as the request: the window grows while the panel
+    // enters, and the box is re-measured for real once the grow settles.
+    const windowGrowing = requestFit(() => {
+      if (presentedRef.current) measureGeometry();
+    });
+    // Prime rung 2 BEFORE the panel exists: the observer below only starts once
+    // a panel is presented, so without this the first frame would paint the
+    // panel in whichever shape the last one left behind.
+    const measuredPane = measureGeometry();
+    if (enabledRef.current) {
+      const layout = previewModeRef.current;
+      const sideWidth =
+        layout === 'side'
+          ? previewSideWidth({
+              paneWidth: measuredPane?.paneWidth ?? 0,
+              userWidth: panelStore.get(key).width,
+            })
+          : 0;
+      onPresentedChangeRef.current?.({ presented: true, layout, sideWidth, windowGrowing });
+    }
+    setShown({ key, presented: true, isOpen: false });
 
-      // Prime rung 2 BEFORE the panel exists: the observer below only starts once
-      // an artifact is presented, so without this the first frame would paint the
-      // panel in whichever shape the last artifact left behind. While the window
-      // grows, this decides on the width it is growing to (`growingPaneRef`).
-      const measuredPane = measureGeometry();
-      if (!presentedArtifact && enabledRef.current) {
-        const layout = previewModeRef.current;
-        const sideWidth =
-          layout === 'side' ? previewSideWidth({ paneWidth: measuredPane?.paneWidth ?? 0 }) : 0;
-        onPresentedChangeRef.current?.({ presented: true, layout, sideWidth, windowGrowing });
-      }
-      setPresentedArtifact(artifact);
+    // A fresh sheet waits for its content's height before it takes any room,
+    // so the conversation moves once — to the right height — instead of to half
+    // and then to the content (the flash a prototype measured at 33ms → 101ms).
+    setMeasuring(true);
+    if (measureTimerRef.current) window.clearTimeout(measureTimerRef.current);
+    measureTimerRef.current = window.setTimeout(() => {
+      measureTimerRef.current = null;
+      setMeasuring(false);
+    }, ARTIFACT_PANEL_MEASURE_TIMEOUT_MS);
 
-      if (presentedArtifact) {
-        setIsOpen(true);
-        return;
-      }
+    openFrameRef.current = window.requestAnimationFrame(() => {
+      openFrameRef.current = null;
+      setShown((value) => (value.key === key ? { ...value, isOpen: true } : value));
+    });
+  }, [measureGeometry, requestFit]);
 
-      // A fresh sheet waits for its content's height before it takes any room,
-      // so the conversation moves once — to the right height — instead of to half
-      // and then to the content (the flash a prototype measured at 33ms → 101ms).
-      setMeasuring(true);
-      if (measureTimerRef.current) window.clearTimeout(measureTimerRef.current);
-      measureTimerRef.current = window.setTimeout(() => {
-        measureTimerRef.current = null;
-        setMeasuring(false);
-      }, ARTIFACT_PANEL_MEASURE_TIMEOUT_MS);
-
-      setIsOpen(false);
-      openFrameRef.current = window.requestAnimationFrame(() => {
-        openFrameRef.current = null;
-        setIsOpen(true);
-      });
-    },
-    [requestFit, measureGeometry, presentedArtifact]
-  );
-
-  const closePanel = useCallback(() => {
+  /** The panel closes: its exit plays, then it leaves the grid. The tabs stay in the store. */
+  const exit = useCallback(() => {
     openRequestRef.current += 1;
     if (openFrameRef.current) {
       window.cancelAnimationFrame(openFrameRef.current);
@@ -481,49 +529,53 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
     }
     resizeCleanupRef.current?.();
     setIsResizing(false);
-    setIsOpen(false);
-
-    if (closeTimerRef.current) {
-      window.clearTimeout(closeTimerRef.current);
-    }
-
+    const key = panelKeyRef.current;
+    setShown((value) => (value.key === key ? { ...value, isOpen: false } : value));
+    if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
-      if (presentedArtifactRef.current && enabledRef.current) {
+      if (presentedRef.current && enabledRef.current) {
         onPresentedChangeRef.current?.({
           presented: false,
           ...presentedLayoutRef.current,
           windowGrowing: false,
         });
       }
-      setPresentedArtifact(null);
+      setShown((value) => (value.key === key ? { ...value, presented: false } : value));
       setIsResizing(false);
       setStackDrag(null);
       stopMeasuring();
     }, ARTIFACT_PANEL_EXIT_MS);
   }, [stopMeasuring]);
 
-  const reset = useCallback(() => {
-    openRequestRef.current += 1;
-    resizeCleanupRef.current?.();
-    if (closeTimerRef.current) {
+  // The store says open or closed; the grid follows with its motion. The store
+  // may change from anywhere: this host's button, the shortcut, the agent's tab.
+  useLayoutEffect(() => {
+    if (shown.key !== panelKey) return;
+    if (panel.open && !shown.presented) enter();
+    else if (panel.open && !shown.isOpen && closeTimerRef.current !== null) {
+      // Opened again inside the exit: it stays.
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
+      setShown((value) => ({ ...value, isOpen: true }));
+    } else if (!panel.open && shown.presented && closeTimerRef.current === null) exit();
+  }, [enter, exit, panel.open, panelKey, shown]);
+
+  const openArtifact = useCallback((artifact: ArtifactSource) => {
+    openSourceInPanel(panelKeyRef.current, artifact);
+  }, []);
+
+  const closePanel = useCallback(() => panelStore.closePanel(panelKeyRef.current), []);
+
+  const togglePanel = useCallback(() => {
+    const key = panelKeyRef.current;
+    if (panelStore.get(key).open) {
+      panelStore.closePanel(key);
+      return;
     }
-    if (openFrameRef.current) {
-      window.cancelAnimationFrame(openFrameRef.current);
-      openFrameRef.current = null;
-    }
-    stopMeasuring();
-    setPresentedArtifact(null);
-    setIsOpen(false);
-    setIsResizing(false);
-    setUserWidth(null);
-    setStackRatio(null);
-    setFolded(false);
-    setContentHeight(null);
-    setStackDrag(null);
-  }, [stopMeasuring]);
+    focusPanelSoon(key);
+    panelStore.openPanel(key);
+  }, []);
 
   const handleContentHeightChange = useCallback(
     (height: number | null) => {
@@ -533,12 +585,15 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
     [stopMeasuring]
   );
 
-  const toggleFold = useCallback(() => setFolded((value) => !value), []);
-  const unfold = useCallback(() => setFolded(false), []);
+  const toggleFold = useCallback(() => {
+    const key = panelKeyRef.current;
+    panelStore.resize(key, { folded: !panelStore.get(key).folded });
+  }, []);
+  const unfold = useCallback(() => panelStore.resize(panelKeyRef.current, { folded: false }), []);
 
   useEffect(() => {
     const splitPane = splitPaneRef.current;
-    if (!splitPane || !presentedArtifact) return;
+    if (!splitPane || !presented) return;
 
     measureGeometry();
 
@@ -561,7 +616,7 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
       resizeObserver.observe(element);
     }
     return () => resizeObserver.disconnect();
-  }, [measureGeometry, presentedArtifact]);
+  }, [measureGeometry, presented]);
 
   const { paneWidth, bodyHeight, chrome } = geometry;
   const chatFloor = previewChatFloor(chrome);
@@ -590,6 +645,7 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
 
       resizeCleanupRef.current?.();
 
+      const key = panelKeyRef.current;
       const startX = event.clientX;
       const startY = event.clientY;
       const startWidth = resolvedWidth;
@@ -645,7 +701,7 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
           userWidth: startWidth - (moveEvent.clientX - startX),
         });
         latestWidth = next;
-        schedule(() => setUserWidth(next));
+        schedule(() => setDragWidth(next));
       };
 
       const finishResize = (commit: boolean, updateState: boolean) => {
@@ -656,16 +712,17 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
           resizeFrameRef.current = null;
         }
         pendingSizeRef.current = null;
-        if (commit && axis === 'x' && latestWidth !== null) setUserWidth(latestWidth);
+        // The drag is local; the store takes its result once, at the end.
+        if (commit && axis === 'x' && latestWidth !== null) {
+          panelStore.resize(key, { width: latestWidth });
+        }
         if (commit && axis === 'y' && latestDrag !== null) {
           // A drag that folds keeps the size the sheet had when the drag began:
           // unfolding returns to it, not to the sliver the pointer passed through.
-          if (latestDrag.folded) setFolded(true);
-          else {
-            setFolded(false);
-            setStackRatio(latestDrag.ratio);
-          }
+          if (latestDrag.folded) panelStore.resize(key, { folded: true });
+          else panelStore.resize(key, { folded: false, stackRatio: latestDrag.ratio });
         }
+        setDragWidth(null);
         if (updateState) {
           setIsResizing(false);
           setStackDrag(null);
@@ -729,23 +786,33 @@ export function useArtifactPanel(options: UseArtifactPanelOptions): ArtifactPane
       }
     : { [PREVIEW_SPLIT_ATTR]: '' };
 
+  // The source the tab in front shows, kept the same object while its entry is.
+  const activeEntry = currentEntry(activeTabOf(panel));
+  const artifact = useMemo(
+    () =>
+      activeEntry
+        ? artifactFromPlace(activeEntry.place, activeEntry.title, activeEntry.openedAt)
+        : null,
+    [activeEntry]
+  );
+
   return {
     splitPaneRef,
     splitPaneProps,
-    artifact: presentedArtifact,
+    presented,
+    artifact: presented ? artifact : null,
     previewMode,
     sideWidth,
     isStacked,
     openArtifact,
+    togglePanel,
     closePanel,
-    reset,
     viewerProps: {
-      artifact: presentedArtifact,
+      panelKey,
       isOpen,
       motionReady: previewMode === 'side' || !measuring,
       isResizing,
       onClose: closePanel,
-      onOpenArtifact: openArtifact,
       onResizeStart: handleResizeStart,
       layout: previewMode,
       folded: stackDrag ? stackDrag.folded : folded,

@@ -14,12 +14,12 @@ import { closeActiveTab, resetCloseActiveTabRegistry } from './closeActiveTabReg
  * the difference is not cosmetic:
  *
  *   the "+" and "x" buttons  -> onClick -> dispatch
- *   Cmd+T / Cmd+W            -> Electron MENU accelerator -> IPC -> App.tsx
+ *   Cmd+T / Cmd+W            -> Electron MENU accelerator -> IPC -> useAppCommands
  *                            -> newTabRegistry / closeActiveTabRegistry
  *                            -> the handler ChatGroupsProvider registered
  *                            -> dispatch
  *
- * The keystrokes never reach the DOM at all (main.ts owns them as menu items),
+ * The keystrokes never reach the DOM at all (applicationMenu.ts owns them),
  * so no amount of key-event testing exercises this; the registries ARE the
  * keyboard's entry point and this drives them directly. The two roads converge
  * on the same reducer, which is precisely the claim under test — a claim that
@@ -232,9 +232,9 @@ describe('Cmd+T / Cmd+W do not re-submit a tab’s initial message (issue #19)',
   });
 
   /**
-   * Cmd+W past the last tab. The registry must report `false` so App.tsx falls
-   * through to closing the WINDOW — and the extra keystrokes must not resurrect
-   * anything on the way out.
+   * Cmd+W past the last tab. The registry must report `false` so the ladder in
+   * closeActiveTabCommand.ts goes on to closing the WINDOW — and the extra
+   * keystrokes must not resurrect anything on the way out.
    */
   it('reports false once the strip is empty, without re-submitting', async () => {
     mount();

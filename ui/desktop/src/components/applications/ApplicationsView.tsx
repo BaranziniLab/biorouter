@@ -5,6 +5,7 @@ import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { Button } from '../ui/button';
 import { Play, RefreshCw, Trash2 } from '../icons/app-icons';
 import { ENTITY_ICONS } from '../icons/entity-icons';
+import { PackageIcon } from '../icons/PackageIcon';
 import { Badge } from '../ui/badge';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { EmptyState } from '../ui/empty-state';
@@ -33,6 +34,7 @@ import type { AppExportRequest, AppExportResult } from '../../utils/appExportReq
 import { failureSentence } from '../../utils/ipcError';
 import { isBrowserSurface } from '../../utils/surface';
 import { modelDisplayName } from '../bottom_menu/modelLabel';
+import { refreshPackageIcons } from '../../utils/packageIcons';
 import { userActionHeaders } from '../../utils/userAction';
 import { subscribeSessionRemoved } from '../../utils/sessionListCache';
 import {
@@ -46,13 +48,37 @@ import {
 } from './buildChat';
 import { appsCopy as copy } from './copy';
 
-/** Loading is rows that are the shape of rows, not a line of prose in dead space. */
-function ApplicationItemSkeleton() {
+/** The size of the icon beside an application's title: its own, or the plain application mark. */
+const APPLICATION_ICON_SIZE = 36;
+
+/**
+ * Loading is rows that are the shape of rows, not a line of prose in dead space: the icon's place,
+ * then the two lines.
+ *
+ * ⚠ Each line is as tall as the real line it stands for (the title's and the meta line's line
+ * height), with its bar in the middle. Text size scales line heights but not heights, so bars
+ * stacked by their own heights (32px) left the icon's 36px to set the row at Standard, while the
+ * real lines grew to 38.5px, and every row and icon moved down when the list arrived
+ * (`ApplicationsView.loading.browser.test.tsx`).
+ */
+export function ApplicationItemSkeleton() {
   return (
     <div className="biorouter-list-row flex items-center gap-3">
+      <Skeleton
+        aria-hidden="true"
+        className="shrink-0 rounded-container"
+        style={{ width: APPLICATION_ICON_SIZE, height: APPLICATION_ICON_SIZE }}
+      />
       <div className="min-w-0 flex-1">
-        <Skeleton className="h-4 w-48" />
-        <Skeleton className="mt-1 h-3 w-64" />
+        <div className="flex items-center" style={{ height: 'var(--text-label--line-height)' }}>
+          <Skeleton className="h-4 w-48" />
+        </div>
+        <div
+          className="flex items-center"
+          style={{ height: 'var(--text-supporting--line-height)' }}
+        >
+          <Skeleton className="h-3 w-64" />
+        </div>
       </div>
     </div>
   );
@@ -155,6 +181,8 @@ export default function ApplicationsView() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(refreshPackageIcons, []);
 
   // A chat deleted in ANY window (the broadcast crosses windows) flips its rows
   // at once, without waiting for a Refresh. Deletions made by the CLI or an
@@ -545,16 +573,22 @@ export function ApplicationItem({
           chat.kind === 'available' && chat.via === 'subagent'
             ? copy.openSubagentRun
             : copy.openChat,
+        action: 'open',
         onSelect: onOpenConversation,
         disabled: isOpeningChat,
       }
-    : { label: chatNote ?? copy.openChat, onSelect: onOpenConversation, disabled: true };
+    : {
+        label: chatNote ?? copy.openChat,
+        action: 'open',
+        onSelect: onOpenConversation,
+        disabled: true,
+      };
 
   const menu: RowActionItem[] = [
     chatItem,
-    { label: copy.exportItem, onSelect: onExport, disabled: isExporting },
+    { label: copy.exportItem, action: 'export', onSelect: onExport, disabled: isExporting },
     { kind: 'separator' },
-    { label: copy.delete, onSelect: onDelete, destructive: true },
+    { label: copy.delete, action: 'delete', onSelect: onDelete, destructive: true },
   ];
 
   return (
@@ -564,6 +598,7 @@ export function ApplicationItem({
         aria-busy={isLaunching || isExporting || isOpeningChat}
         data-testid="app-row"
       >
+        <PackageIcon kind="application" id={app.id} size={APPLICATION_ICON_SIZE} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <h3 className="min-w-0 truncate text-label text-text-default">{app.title}</h3>
@@ -650,10 +685,13 @@ function BrokenApplicationItem({
   reason: string;
   onDelete: () => void;
 }) {
-  const menu: RowActionItem[] = [{ label: copy.delete, onSelect: onDelete, destructive: true }];
+  const menu: RowActionItem[] = [
+    { label: copy.delete, action: 'delete', onSelect: onDelete, destructive: true },
+  ];
   return (
     <RowContextMenu items={menu}>
       <div className="biorouter-list-row flex items-center gap-3" data-testid="app-row">
+        <PackageIcon kind="application" id={app.id} size={APPLICATION_ICON_SIZE} />
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
             <h3 className="min-w-0 truncate text-label text-text-default">{app.title}</h3>

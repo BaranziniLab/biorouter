@@ -4,51 +4,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{TITLE}}</title>
-
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-
-    <style>
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-            margin: 0;
-            padding: clamp(12px, 2.5vw, 28px);
-            background-color: var(--bg);
-            color: var(--text);
-        }
-        .container {
-            max-width: 1200px;
-            margin: 0 auto;
-            min-width: 0;
-        }
-        .header { text-align: left; margin-bottom: 16px; }
-        .header h1 { margin: 0; font-size: clamp(18px, 2vw, 22px); line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
-        .figure-scroll { overflow: auto; max-width: 100%; }
-        #mermaidTarget { width: max-content; min-width: 100%; }
-        #mermaidTarget svg { display: block; max-width: none !important; margin: 0 auto; }
-        details { margin-top: 16px; border-top: 1px solid var(--border); padding-top: 10px; }
-        summary { cursor: pointer; font-size: 14px; color: var(--muted); }
-        pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-        :focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1>{{TITLE}}</h1></div>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Diagram; scroll to view large layouts">
-                <div id="mermaidTarget"></div>
-            </div>
-            <details><summary>View diagram source</summary><pre id="diagramSource"></pre></details>
-        </div>
-    </div>
-
+    <main class="fig"></main>
     <script>
         // Mermaid source is injected as a safely-escaped JS string literal.
         const mermaidCode = {{MERMAID_CODE}};
-        document.getElementById('diagramSource').textContent = mermaidCode;
-
-        BioRouterViz.autoResize();
+        const V = BioRouterViz, L = V.style, main = document.querySelector('main');
+        // The kind is the one whose marks a look may name. Its own data comes beside the source, when a look needs it.
+        const KIND = Object.keys(window.__BR_VIZ_LOOK_ADAPTERS__ ?? {})[0] ?? 'mermaid', DATA = window.__BR_VIZ_PAYLOAD__ ?? {}, look = V.useLook(KIND, DATA);
+        const FONT = look.font ? getComputedStyle(document.documentElement).getPropertyValue('--fig-font').trim() : L.font;
 
         // Parse in an inert template. Keep local SVG references for markers,
         // but strip links, handlers and embedded content before attaching it.
@@ -58,7 +25,14 @@
             const fragment = template.content;
             fragment.querySelectorAll('script,image,img,iframe,object,embed,link,base,meta,form,audio,video,animate,animateMotion,animateTransform,set')
                 .forEach(node => node.remove());
-            fragment.querySelectorAll('a').forEach(link => link.replaceWith(...link.childNodes));
+            // A linked box keeps its place: its link carries the transform.
+            fragment.querySelectorAll('a').forEach(link => {
+                if (link.namespaceURI !== 'http://www.w3.org/2000/svg') return link.replaceWith(...link.childNodes);
+                const group = document.createElementNS(link.namespaceURI, 'g');
+                if (link.hasAttribute('transform')) group.setAttribute('transform', link.getAttribute('transform'));
+                group.append(...link.childNodes);
+                link.replaceWith(group);
+            });
             for (const node of fragment.querySelectorAll('*')) {
                 for (const attr of Array.from(node.attributes)) {
                     const key = attr.localName.toLowerCase();
@@ -68,83 +42,221 @@
                     }
                 }
             }
-            document.getElementById('mermaidTarget').replaceChildren(fragment);
+            return fragment.querySelector('svg');
         }
 
-        function waitForMermaid(timeoutMs) {
-            if (typeof mermaid !== 'undefined') return Promise.resolve(mermaid);
-            return new Promise(function (resolve, reject) {
-                const started = Date.now();
-                const timer = setInterval(function () {
-                    if (typeof mermaid !== 'undefined') {
-                        clearInterval(timer);
-                        resolve(mermaid);
-                    } else if (Date.now() - started > timeoutMs) {
-                        clearInterval(timer);
-                        reject(new Error('Mermaid library failed to load.'));
-                    }
-                }, 25);
-            });
-        }
+        // A diagram that cannot be drawn still shows its source.
+        const refuse = (message, detail) => {
+            V.fail(message, detail);
+            const add = (parent, name, text) => { const node = parent.appendChild(document.createElement(name)); if (text) node.textContent = text; return node; }, fold = add(main, 'details');
+            fold.className = 'fig-data'; add(fold, 'summary', 'Source'); add(add(fold, 'div'), 'pre', mermaidCode);
+        };
 
-        BioRouterViz.guard(function () {
-            if (/<\/?(?:img|script|iframe|object|embed|svg|link|a)\b/i.test(mermaidCode)) {
-                BioRouterViz.showError('Diagram markup is unavailable. View the plain source below.');
-                return;
-            }
-            waitForMermaid(5000).then(
-                function (mermaidLib) {
-                    mermaidLib.initialize({
-                        startOnLoad: false,
-                        securityLevel: 'strict',
-                        theme: 'base',
-                        themeCSS: '.grid .tick text { font-size: 14px; }',
-                        themeVariables: {
-                            darkMode: BioRouterViz.dark,
-                            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-                            fontSize: '16px',
-                            background: BioRouterViz.colors.bg,
-                            primaryColor: BioRouterViz.dark ? '#303b40' : '#eef2f3',
-                            primaryTextColor: BioRouterViz.colors.text,
-                            primaryBorderColor: BioRouterViz.palette[0],
-                            lineColor: BioRouterViz.colors.muted,
-                            secondaryColor: BioRouterViz.dark ? '#38372f' : '#f4f1e8',
-                            tertiaryColor: BioRouterViz.dark ? '#303a34' : '#eef2ee'
-                        },
-                        flowchart: { useMaxWidth: false, htmlLabels: true, curve: 'linear' },
-                        sequence: { useMaxWidth: false },
-                        er: { useMaxWidth: false, fontSize: 18 },
-                        gantt: { useMaxWidth: false, useWidth: 1000, axisFormat: '%Y-%m-%d', fontSize: 16, sectionFontSize: 16, barHeight: 24, barGap: 8 }
-                    });
-                    return mermaidLib.render('biorouterMermaidSvg', mermaidCode)
-                        .then(function (res) {
-                            displayDiagram(res.svg);
-                            const svg = document.getElementById('mermaidTarget').querySelector('svg');
-                            const bounds = svg && svg.viewBox && svg.viewBox.baseVal;
-                            if (bounds && bounds.width > 0 && bounds.height > 0) {
-                                svg.style.width = bounds.width + 'px';
-                                svg.style.height = bounds.height + 'px';
-                                svg.setAttribute('width', bounds.width);
-                                svg.setAttribute('height', bounds.height);
-                            }
-                            if (svg) BioRouterViz.hideOverlappingSvgLabels(svg, '.grid .tick text');
-                            BioRouterViz.reportSize();
-                        })
-                        .catch(function (err) {
-                            BioRouterViz.showError(
-                                'The diagram syntax could not be rendered.',
-                                (err && err.message) ? err.message : err
-                            );
-                        });
+        // Flat gray boxes, no border, ink text, thin ink arrows.
+        const settings = (size, tight) => {
+            const colors = V.colors(L.series.map((_, i) => `Part ${i + 1}`)), lead = (kind, i) => (kind.test(mermaidCode) ? colors[i % colors.length] : L.fill), branch = (i) => lead(/^\s*gitGraph/m, i), twelve = (f) => Object.fromEntries(Array.from({ length: 12 }, (_, i) => f(i)).flat());
+            const scale = twelve((i) => [[`cScale${i}`, lead(/^\s*radar-beta/m, i)], [`cScaleLabel${i}`, L.ink], [`cScaleInv${i}`, L.ink], [`cScalePeer${i}`, L.fill], [`git${i}`, branch(i)], [`gitInv${i}`, L.ink], [`gitBranchLabel${i}`, branch(i) === L.fill ? L.ink : V.inkOn(branch(i))], [`pie${i + 1}`, colors[i] ?? L.other]]);
+            return {
+                startOnLoad: false, securityLevel: 'strict', theme: 'base', fontFamily: FONT, fontSize: size, suppressErrorRendering: true, handDrawnSeed: 1, // the same source draws the same pixels
+                themeVariables: {
+                    darkMode: L.mode === 'dark', fontFamily: FONT, fontSize: size + 'px', background: L.ground,
+                    primaryColor: L.fill, secondaryColor: L.fill, tertiaryColor: L.ground, mainBkg: L.fill, nodeBkg: L.fill, nodeBorder: L.fill, primaryBorderColor: L.fill, secondaryBorderColor: L.fill, tertiaryBorderColor: L.hairline,
+                    primaryTextColor: L.ink, secondaryTextColor: L.ink, tertiaryTextColor: L.ink, textColor: L.ink, titleColor: L.ink, nodeTextColor: L.ink, lineColor: L.ink, arrowheadColor: L.ink,
+                    edgeLabelBackground: L.ground, clusterBkg: L.ground, clusterBorder: L.hairline,
+                    actorBkg: L.fill, actorBorder: L.fill, actorTextColor: L.ink, actorLineColor: L.hairline, signalColor: L.ink, signalTextColor: L.ink, labelBoxBkgColor: L.fill, labelBoxBorderColor: L.fill, labelTextColor: L.ink, loopTextColor: L.ink, noteBkgColor: L.ground, noteBorderColor: L.hairline, noteTextColor: L.ink, activationBkgColor: L.fill, activationBorderColor: L.hairline, sequenceNumberColor: L.ground,
+                    classText: L.ink, stateBkg: L.fill, stateLabelColor: L.ink, transitionColor: L.ink, transitionLabelColor: L.ink, specialStateColor: L.ink, attributeBackgroundColorOdd: L.ground, attributeBackgroundColorEven: L.ground, rowOdd: L.ground, rowEven: L.ground,
+                    pieStrokeColor: L.ground, pieOuterStrokeColor: L.ground, pieOpacity: 1, pieTitleTextColor: L.ink, pieLegendTextColor: L.ink, pieTitleTextSize: size + 'px', pieSectionTextSize: size + 'px', pieLegendTextSize: size + 'px',
+                    xyChart: { plotColorPalette: colors.join(','), backgroundColor: L.ground, ...Object.fromEntries(['title', ...['x', 'y'].flatMap((k) => ['Title', 'Label', 'Tick', 'Line'].map((part) => `${k}Axis${part}`))].map((part) => [part + 'Color', L.ink])) }, radar: { axisColor: L.muted, axisStrokeWidth: 1, graticuleColor: L.hairline, graticuleOpacity: 0.3, axisLabelFontSize: size, legendFontSize: size, curveOpacity: 0.12 }, faceColor: L.low,
+                    ...scale,
                 },
-                function (err) {
-                    BioRouterViz.showError(
-                        'The Mermaid library could not be loaded.',
-                        (err && err.message) ? err.message : err
-                    );
+                themeCSS: `
+                    .edgePath .path, .flowchart-link, .relation, .relationshipLine, .transition, .messageLine0, .messageLine1 { stroke-width: 1.25px !important }
+                    .node rect, .node circle, .node polygon, .node path, .actor, .mindmap-node path, .mindmap-node rect, .mindmap-node circle { stroke-width: 0 }
+                    .node .divider path, .entityBox, .row-rect-odd path, .row-rect-even path { stroke: ${L.hairline} !important; stroke-width: 1px } .classGroup .divider path, .node:has(.members-group) .divider path { stroke: ${L.ground} !important } .er circle { fill: ${L.ground} !important }
+                    .edgeLabel, .edgeLabel p, .edgeLabel .labelBkg, .labelBkg { background: ${L.ground} !important } .edgeLabel rect { fill: ${L.ground} !important; opacity: 1 } .edgeLabel, .edgeLabel .label { font-size: ${size}px !important }
+                    ${/^\s*stateDiagram/m.test(mermaidCode) ? `.outer-path path { stroke: ${L.ink} !important; stroke-width: 1.25px !important }` : ''}
+                    .link { mix-blend-mode: normal !important } .items .node rect { fill: ${L.fill} !important } .commit-label, .tag-label { font-size: 12px !important } .actor-man line, .actor-man circle { stroke: ${L.ink} !important; stroke-width: 1.25px !important }
+                    ${/^\s*journey/m.test(mermaidCode) ? colors.map((color, i) => `.actor-${i} { fill: ${color} !important }`).join(' ') : ''}
+                    .edge, .section-edge-0, [class*="section-edge-"]${MINDMAP ? ', .flowchart-link' : ''} { stroke: ${L.other} !important; stroke-width: 1.25px !important }`,
+                flowchart: { useMaxWidth: false, htmlLabels: true, curve: 'linear', padding: 12, nodeSpacing: 32, rankSpacing: 44, ...(tight && MINDMAP && { nodeSpacing: 14, rankSpacing: 22, wrappingWidth: 120 }) },
+                sequence: { useMaxWidth: false, mirrorActors: false, ...(tight && { width: 64, height: 44, actorMargin: 8, diagramMarginX: 4, wrapPadding: 5, messageMargin: 30 }), actorFontSize: size, messageFontSize: size, noteFontSize: size, actorFontFamily: FONT, messageFontFamily: FONT, noteFontFamily: FONT },
+                state: { useMaxWidth: false }, class: { useMaxWidth: false }, er: { useMaxWidth: false, fontSize: size, rankSpacing: 88 }, mindmap: { useMaxWidth: false, padding: 12 }, timeline: { useMaxWidth: false, disableMulticolor: true },
+                pie: { useMaxWidth: false }, gitGraph: { useMaxWidth: false }, journey: { useMaxWidth: false, taskFontSize: size, taskFontFamily: FONT, titleFontFamily: FONT, titleColor: L.ink }, quadrantChart: { useMaxWidth: false }, xyChart: { useMaxWidth: false }, sankey: { useMaxWidth: false, linkColor: L.other },
+            };
+        };
+
+        // A mindmap as a tree, its parts numbered in the order of the data. A part's words stay inside their quotes.
+        const MINDMAP = /^\s*mindmap\b/m.test(mermaidCode);
+        const outline = (root) => {
+            if (!root) return null;
+            const out = [], walk = (part, from) => { const at = out.length; out.push(`${from == null ? '' : `n${from} --- `}n${at}("${String(part.descr).replace(/\s+/g, ' ').replace(/"/g, '#quot;')}")`); part.children?.forEach((child) => walk(child, at)); };
+            walk(root); return 'graph LR\n' + out.join('\n');
+        };
+
+        // What a look changes, as Mermaid's own lines after the source. The ids are the ones Rust wrote (`br_` and the name in
+        // hex) and the colors are hex the look layer checked, so nothing typed by a person becomes Mermaid syntax here.
+        const hex = (name) => 'br_' + [...new TextEncoder().encode(name)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+        const nodes = { flowchart: (d) => d.nodes?.map((n) => n.id), state_diagram: (d) => [...new Set(d.transitions?.flatMap((t) => [t.from, t.to]))].filter((name) => name !== '[*]') }[KIND]?.(DATA) ?? [];
+        const lines = () => {
+            if (!look.on) return '';
+            if (KIND === 'state_diagram' && nodes.length) look.use('node', nodes.map((name) => ({ name })));
+            const out = [];
+            nodes.forEach((name, i) => {
+                const st = look.style('node', i, {});
+                if (!st.color && !st.edge && !st.width) return;
+                const paint = [st.color && `fill:${st.color},color:${V.inkOn(st.color)}`, (st.edge || st.width) && `stroke:${st.edge ?? L.ink},stroke-width:${st.width ?? 1.25}px`].filter(Boolean).join(',');
+                out.push(`classDef lk${i} ${paint}`, `class ${hex(name)} lk${i}`);
+            });
+            if (KIND === 'flowchart') DATA.edges?.forEach((_, i) => { const st = look.style('edge', i, {}); if (st.color || st.width) out.push(`linkStyle ${i} stroke:${st.color ?? L.ink},stroke-width:${st.width ?? 1.25}px`); });
+            return out.map((line) => '\n    ' + line).join('');
+        };
+
+        // The kinds whose source has no line for a color take theirs on the drawing, in the order of the data.
+        const tint = (art) => {
+            const slices = art.querySelectorAll('.pieCircle'); art.querySelectorAll('text.slice').forEach((word, i) => slices[i] && word.style.setProperty('fill', V.inkOn(slices[i].getAttribute('fill')), 'important'));
+            if (!look.on) return;
+            const set = (node, name, value) => value != null && node.style.setProperty(name, value, 'important'), x = (node) => +node.querySelector('[x]')?.getAttribute('x');
+            const each = (list, found, type, paint) => { if (list && found.length === list.length) found.forEach((node, i) => { const st = look.style(type, i, {}); if (node && (st.color || st.width || st.edge)) paint(node, st); }); };
+            const line = (node, st) => { set(node, 'stroke', st.color); set(node, 'stroke-width', st.width && st.width + 'px'); };
+            const box = (shape, word) => (node, st) => {
+                for (const part of node.querySelectorAll(shape)) { set(part, 'fill', st.color); if (st.edge || st.width) { set(part, 'stroke', st.edge ?? L.ink); set(part, 'stroke-width', (st.width ?? 1.25) + 'px'); } }
+                if (st.color) for (const part of node.querySelectorAll(word)) for (const name of ['fill', 'color']) set(part, name, V.inkOn(st.color));
+            };
+            const lines = (list, selector, most = 9) => { each(list, [...art.querySelectorAll(selector)], 'edge', (node, st) => line(node, { ...st, width: st.width && Math.min(st.width, most) })); for (const head of art.querySelectorAll('marker > *')) { set(head, 'stroke', 'context-stroke'); if (!/extension|aggregation|lollipop|_er-/i.test(head.parentNode.id)) set(head, 'fill', 'context-stroke'); } };
+            const named = (list, part) => list?.map((item) => art.querySelector(`[id*="-${part}-${hex(item.name)}-"]`)), outer = '.outer-path path:first-child', words = 'text,tspan,span,p,div';
+            if (KIND === 'flowchart') each(DATA.edges, [...art.querySelectorAll('.flowchart-link')], 'edge', line);
+            if (KIND === 'sequence') { each(DATA.participants, [...art.querySelectorAll('g')].filter((g) => g.querySelector(':scope > rect.actor')).sort((a, b) => x(a) - x(b)), 'node', box('rect', words)); lines(DATA.messages, '.messageLine0, .messageLine1'); }
+            if (KIND === 'class_diagram') { each(DATA.classes, named(DATA.classes, 'classId') ?? [], 'node', box(outer, words)); lines(DATA.relationships, '.relation'); }
+            if (KIND === 'er_diagram') { each(DATA.entities, named(DATA.entities, 'entity') ?? [], 'node', box(outer, '.name :is(span,p,div)')); lines(DATA.relationships, '.relationshipLine', 2); }
+            if (KIND === 'state_diagram') lines(DATA.transitions, '.transition');
+            if (KIND === 'mindmap') { const all = [], walk = (n) => { all.push(n); n.children?.forEach(walk); }; if (DATA.root) walk(DATA.root); const own = [...art.querySelectorAll('.mindmap-node')]; each(all, own.length ? own : all.map((_, i) => art.querySelector(`[id*="flowchart-n${i}-"]`)), 'node', box('rect,circle,path', words)); }
+        };
+
+        // A plan in time. Mermaid reads the dates; the bars are drawn here, so that they fit any width and can be read one by one.
+        const gantt = (db) => {
+            const tasks = db.getTasks().map((t, i) => ({ i, name: t.task.trim(), part: t.type.trim(), start: +t.startTime, end: +(t.renderEndTime ?? t.endTime), point: !!t.milestone, state: t.crit ? 'Critical' : t.done ? 'Done' : t.active ? 'In progress' : 'Planned' }));
+            if (!tasks.length) return refuse('This plan has no tasks.');
+            for (const t of tasks) {
+                if (t.point) t.end = t.start;
+                // What stands at the bar; the table and the reading keep the task's own name.
+                const own = look.style('task', t.i, {}); t.said = own.hidden || own.label === false || look.labels === 'none' ? '' : typeof own.label === 'string' ? own.label : t.name;
+            }
+            // A bar of its own hue with the thin edge every bar has, so the quiet ones still stand on the ground: gray is done, light blue is to come.
+            const dark = L.mode === 'dark', { mix } = figureCore(__BR_VIZ_STYLE__, V.measure), [going, late] = look.on ? V.colors(['In progress', 'Critical'], ['series:0', 'series:1']) : L.series;
+            const tones = { Done: dark ? L.otherPoint : L.other, 'In progress': going, Planned: going === L.series[0] ? L.ramp(dark ? 0.5 : 0.3) : mix(L.ground, going, dark ? 0.6 : 0.4), Critical: late }, states = Object.keys(tones).filter((s) => tasks.some((t) => t.state === s && !t.point)); if (states.length === 1) tones[states[0]] = going;
+            // On a dark page a bar's edge is dark too, which leaves the gray of a finished one close to the ground: that gray gets a lighter edge.
+            const edges = dark && tones.Done === L.otherPoint ? { [tones.Done]: L.other } : {};
+            // A palette that names sections colors their bars.
+            const parts = [...new Set(tasks.map((t) => t.part))], byPart = look.look?.palette?.map ? V.colors(parts, parts.map(() => 'fill')) : [];
+            const inPart = (t) => { const c = byPart[parts.indexOf(t.part)]; return c === L.fill ? null : c; };
+            const tone = (t) => look.style('task', t.i, { color: t.point ? L.ink : inPart(t) ?? tones[t.state] });
+            const t0 = Math.min(...tasks.map((t) => t.start)), t1 = Math.max(...tasks.map((t) => t.end), t0 + 36e5), clock = !/[YMDXx]/.test(db.getDateFormat()), hours = tasks.some((t) => [t.start, t.end].some((v) => new Date(v).getHours() || new Date(v).getMinutes()));
+            const say = (date, style) => new Intl.DateTimeFormat('en-US', style).format(date), DAY = { month: 'short', day: 'numeric' }, YEAR = { ...DAY, year: 'numeric' }, TIME = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+            const when = (v, style) => say(v, clock ? TIME : { ...style, ...(hours && TIME) }), span = (t) => (t.point ? when(t.start, YEAR) : `${when(t.start, new Date(t.start).getFullYear() === new Date(t.end).getFullYear() ? DAY : YEAR)} to ${when(t.end, YEAR)}`);
+
+            // Ticks on round dates, the finest step whose labels fit.
+            const ticks = (x, size, room) => {
+                const steps = [['h', 1], ['h', 3], ['h', 6], ['h', 12], ['d', 1], ['d', 2], ['d', 7], ['d', 14], ['m', 1], ['m', 2], ['m', 3], ['m', 6], ['y', 1], ['y', 2], ['y', 5], ['y', 10], ['y', 25]], long = { h: 36e5, d: 864e5, m: 2629746e3, y: 31556952e3 };
+                let best = [];
+                for (const [unit, n] of steps) {
+                    if ((t1 - t0) / (long[unit] * n) > 8) continue;
+                    const d = new Date(t0), out = [];
+                    if (unit === 'h') d.setHours(Math.floor(d.getHours() / n) * n, 0, 0, 0); else d.setHours(0, 0, 0, 0);
+                    if (unit === 'm') d.setMonth(Math.floor(d.getMonth() / n) * n, 1); if (unit === 'y') d.setFullYear(Math.floor(d.getFullYear() / n) * n, 0, 1);
+                    for (let year; +d <= t1; unit === 'h' ? d.setHours(d.getHours() + n) : unit === 'd' ? d.setDate(d.getDate() + n) : unit === 'm' ? d.setMonth(d.getMonth() + n) : d.setFullYear(d.getFullYear() + n)) {
+                        if (+d < t0) continue;
+                        const fresh = d.getFullYear() !== year; year = d.getFullYear();
+                        const text = unit === 'y' ? String(year) : unit === 'm' ? say(d, { month: 'short', ...(fresh && { year: 'numeric' }) }) : unit === 'd' ? say(d, fresh ? YEAR : DAY) : say(d, clock || (d.getHours() && out.length) ? TIME : { ...DAY, ...TIME }), w = V.measure(text, size);
+                        out.push({ at: x(+d), text, w, x: Math.max(w / 2, Math.min(room - w / 2, x(+d))) });
+                    }
+                    if (out.length > 1 && out.every((q, i) => !i || q.x - out[i - 1].x >= (q.w + out[i - 1].w) / 2 + 14)) return out;
+                    if (!best.length && out.length) best = out.slice(0, 1);
                 }
-            ).catch(function (err) {
-                BioRouterViz.showError('The diagram could not be initialized.', (err && err.message) ? err.message : err);
+                return best;
+            };
+
+            // Wide: the part of the plan on the left, the name in its bar or beside it. Narrow, or where a name finds no such
+            // place, every name stands over its bar.
+            const plan = (width, size) => {
+                const parts = [...new Set(tasks.map((t) => t.part))].filter(Boolean), lead = size * 1.25, room = Math.min(Math.max(0, ...parts.map((p) => V.measure(p, size))), width * 0.22), left = parts.length ? room + 20 : 0, side = (v) => (tasks.some((t) => t.point && t.start === v) ? 9 : 0), scale = (a, b) => (v) => a + side(t0) + ((v - t0) / (t1 - t0)) * (b - a - side(t0) - side(t1));
+                const x = scale(left, width), rows = tasks.map((t) => { const a = x(t.start) - (t.point ? 9 : 0), b = t.point ? a + 18 : Math.max(a + 3, x(t.end)), w = V.measure(t.said, size); return { a, b, w, put: !t.point && w + 16 <= b - a ? 'in' : b + 8 + w <= width ? 'right' : a - 8 - w >= left ? 'left' : null }; });
+                if (width >= 480 && rows.every((q) => q.put)) return { wide: true, x, rows, left, room, lead, parts, row: size * 1.2 + 14, height: Math.ceil(tasks.length * (size * 1.2 + 14) + size * 2) };
+                const over = scale(0, width); let y = 0;
+                const at = tasks.map((t, i) => { const head = t.part && t.part !== tasks[i - 1]?.part ? y + (i ? size * 0.5 : 0) : null; if (head != null) y = head + lead * 1.15; const top = y, name = t.said ? V.wrap(t.said, width, size).lines : []; y += name.length * lead + 12 + size * 0.6; return { head, top, name }; });
+                return { x: over, at, lead, height: Math.ceil(y + size * 1.7) };
+            };
+            V.figure(main, {
+                label: DATA.title || 'Plan', height: (width, size) => plan(width, size).height,
+                key: states.length > 1 ? states.map((name) => ({ name, group: name, color: tones[name], edges, mark: 'bar' })) : undefined,
+                data: { columns: ['Part', 'Task', 'Start', 'End', 'Status'], rows: tasks.map((t) => [t.part, t.name, when(t.start, YEAR), t.point ? '' : when(t.end, YEAR), t.state]) },
+                draw: (svg, { width, size }) => {
+                    const p = plan(width, size), height = p.height, axis = V.el(svg, 'g', { 'aria-hidden': 'true' }), st = look.style('name', null, { size, color: L.ink }), foot = height - size * 1.5, marks = [], mid = size * 0.35, halo = { 'paint-order': 'stroke', stroke: L.ground, 'stroke-width': 4, 'stroke-linejoin': 'round' };
+                    svg.setAttribute('height', height); svg.setAttribute('viewBox', `0 0 ${width} ${height}`); // the rows ask for this much, whatever height a look gives
+                    for (const t of ticks(p.x, size, width)) {
+                        V.el(axis, 'line', { x1: t.at, x2: t.at, y1: 0, y2: foot, stroke: L.hairline, 'stroke-width': 1 });
+                        V.write(axis, t.text, { x: t.x, y: height - size * 0.35, 'text-anchor': 'middle', 'font-size': size });
+                    }
+                    tasks.forEach((t, i) => {
+                        const s = states.indexOf(t.state), paint = tone(t), w = { 'data-s': s, 'font-size': st.size, fill: st.color }, a = p.x(t.start), b = Math.max(a + 3, p.x(t.end)), top = p.wide ? i * p.row + 4 : p.at[i].top + p.at[i].name.length * p.lead + 2, tall = p.wide ? p.row - 8 : 12, c = top + tall / 2;
+                        if (p.wide) {
+                            const q = p.rows[i], peers = tasks.filter((o) => o.part === t.part);
+                            if (t.part && peers[0] === t) { const words = V.wrap(t.part, p.room, size).lines, y = i * p.row + (peers.length * p.row) / 2; words.forEach((text, k) => V.write(svg, text, { x: 0, y: y + mid + (k - (words.length - 1) / 2) * p.lead, 'font-size': size })); }
+                            if (q.put !== 'in' && t.said) V.write(svg, t.said, { ...w, ...halo, x: q.put === 'right' ? q.b + 8 : q.a - 8, y: c + mid, 'text-anchor': q.put === 'right' ? 'start' : 'end' });
+                        } else {
+                            const { head, top: y, name } = p.at[i];
+                            if (head != null) V.write(svg, t.part, { x: 0, y: head + size, 'font-size': size, 'font-weight': 600 });
+                            name.forEach((text, k) => V.write(svg, text, { ...w, x: Math.max(0, Math.min(t.point ? a - 7 : a, width - V.measure(text, size))), y: y + size + k * p.lead, ...halo }));
+                        }
+                        if (paint.hidden) return;
+                        const r = p.wide ? 9 : 7, el = t.point ? V.el(svg, 'path', { d: `M${a - r} ${c}L${a} ${c - r}L${a + r} ${c}L${a} ${c + r}Z`, fill: paint.color, opacity: paint.opacity, 'data-s': s }) : V.bar(svg, a, top, b, top + tall, paint.color, { look: paint, rx: 3, 'data-s': s, ...(edges[paint.color] && { stroke: edges[paint.color] }) });
+                        if (paint.ring) V.el(svg, 'rect', { x: a - (t.point ? r : 0) - 3, y: (t.point ? c - r : top) - 3, width: (t.point ? 2 * r : b - a) + 6, height: (t.point ? 2 * r : tall) + 6, rx: 5, fill: 'none', stroke: paint.ring, 'stroke-width': 2, 'data-s': s });
+                        if (p.wide && p.rows[i].put === 'in' && t.said) V.write(svg, t.said, { ...w, x: (a + b) / 2, y: c + mid, 'text-anchor': 'middle', fill: V.inkOn(L.body(paint.color).fill) });
+                        marks.push({ box: t.point ? [a - r, c - r, a + r, c + r] : [a, top - 4, b, top + tall + 4], el, s, i, value: span(t), name: states.length > 1 ? `${t.name}, ${t.state.toLowerCase()}` : t.name });
+                    });
+                    return marks;
+                },
+            });
+        };
+
+        V.guard(async () => {
+            if (/<\/?(?:img|script|iframe|object|embed|svg|link|a)\b/i.test(mermaidCode)) return refuse('Diagram markup is unavailable. View the plain source below.');
+            if (typeof mermaid === 'undefined') return refuse('The Mermaid library could not be loaded.');
+            // "Larger text" from the row over the figure counts like a look that asks for it.
+            const base = 16 * L.scale, size = look.text(base * (L.look?.includes('larger') ? 1.15 : 1)), more = size / base, render = async (code, tight) => { mermaid.initialize(settings(size, tight)); const art = displayDiagram((await mermaid.render('biorouterMermaidSvg', code + lines())).svg); tint(art); return art; };
+            const arts = [];
+            try {
+                await document.fonts.load(`16px ${FONT}`).catch(() => {}); // Mermaid sizes its boxes by the words in them
+                mermaid.initialize(settings(size));
+                if (/^\s*gantt\b/m.test(mermaidCode)) { const read = await mermaid.mermaidAPI.getDiagramFromText(mermaidCode); if (read.type === 'gantt') return gantt(read.db); }
+                arts.push(await render(mermaidCode));
+                // A wide one gets a second drawing for a narrow page: a flowchart from the top down, a sequence with its columns closer, a
+                // mindmap as a tree that grows to the right.
+                const across = /^(\s*(?:flowchart|graph)\s+)(?:LR|RL)\b/m, step = /^\s*sequenceDiagram\b/m;
+                if (arts[0].viewBox.baseVal.width * (more === 1 ? Math.min(1, 12 / size) : 1) > 320) {
+                    if (across.test(mermaidCode) || step.test(mermaidCode)) arts.push(await render(mermaidCode.replace(across, '$1TB'), true));
+                    else if (MINDMAP) { const tree = outline((await mermaid.mermaidAPI.getDiagramFromText(mermaidCode)).db.getMindmap?.()); if (tree) arts.push(await render(tree, true)); }
+                }
+            } catch (error) {
+                if (!arts.length) return refuse('The diagram syntax could not be rendered.', error);
+            }
+            // Its own size up to the width of the page, then smaller, but the words never under 12px: past that it scrolls.
+            // A text size a look asks for is a step from the size the words would have had at this width, so a diagram that was
+            // fitted to the page does not shrink it away again; a size in pixels is that size.
+            const exact = look.look?.text?.abs != null, floor = Math.min(1, 12 / base), least = exact ? 1 : Math.min(floor, 12 / size), fit = (width, height = Infinity) => {
+                const across = (a) => a.viewBox.baseVal.width, narrowest = arts.reduce((a, b) => (across(b) < across(a) ? b : a));
+                const usual = (arts.find((a) => (across(a) / more) * floor <= width) ?? narrowest), own = exact ? 1 : Math.max(Math.min(1, (width * more) / across(usual)), floor);
+                const art = more === 1 ? usual : (arts.find((a) => across(a) * own <= width) ?? narrowest), { x, y, width: wide, height: tall } = art.viewBox.baseVal, k = Math.max(Math.min(own, height / tall), least);
+                return { art, view: `${x} ${y} ${wide} ${tall}`, wide: wide * k, tall: Math.ceil(tall * k) };
+            };
+            V.figure(main, {
+                label: DATA.title || 'Diagram', zoom: true, source: mermaidCode, height: (width) => fit(width).tall,
+                draw: (svg, { width, height }) => {
+                    const { art, view, wide, tall } = fit(width, height), copy = art.cloneNode(true), over = wide > width;
+                    for (const name of ['style', 'role']) copy.removeAttribute(name);
+                    for (const [name, value] of Object.entries({ x: 0, y: 0, width: wide, height: tall, viewBox: view })) copy.setAttribute(name, value);
+                    svg.append(copy); svg.parentElement.classList.toggle('fig-diagram', over);
+                    if (over || tall > height) { svg.setAttribute('width', Math.max(width, wide)); svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${Math.max(width, wide)} ${tall}`); }
+                },
             });
         });
     </script>

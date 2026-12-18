@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionSummary } from '../../api';
+import { askCommandSlot } from '../../shortcuts/commandSlots';
 import { SidebarProvider } from '../ui/sidebar';
 import RecentChats from './RecentChats';
 import {
@@ -202,12 +203,11 @@ describe('a rename needs its row drawn (R-28)', () => {
     Object.assign(window, { electron: undefined });
   });
 
-  it('draws the current chat when ⌘⌥R names it, though name order put it past the window', async () => {
-    Object.assign(window, { electron: { platform: 'darwin' } });
+  it('draws the current chat when its key names it, though name order put it past the window', async () => {
     // s0 is "Chat 999": the last of 500 by name, far past the first 60 lines.
     renderList({ activeSessionId: 's0' });
     expect(screen.queryByTestId('recent-chat-s0')).toBeNull();
-    fireEvent.keyDown(window, { code: 'KeyR', metaKey: true, altKey: true });
+    act(() => void askCommandSlot('rename-row'));
     const editor = await screen.findByRole('textbox');
     expect(editor).toHaveValue('Chat 999');
     await waitFor(() => expect(editor).toHaveFocus());

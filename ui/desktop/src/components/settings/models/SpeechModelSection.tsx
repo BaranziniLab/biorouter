@@ -71,7 +71,9 @@ import {
 } from './speechModelStore';
 import './models.css';
 import './speechModels.css';
-import { DEFAULT_ANYWHERE_SHORTCUT } from '../../../utils/dictationAnywhere';
+import { shortcutSystem } from '../../../shortcuts/platform';
+import { TYPES_CHARACTERS, typesCharacters } from '../../../shortcuts/systemKeys';
+import { suggestedAnywhereShortcut } from '../../../utils/dictationAnywhere';
 import {
   DictationShortcutRows,
   FnOtherAppsRow,
@@ -200,16 +202,20 @@ function disclosure(status: DictationStatus): string {
 }
 
 /**
- * The section's notes, at its top: the privacy line (visible text, never an InfoTip), the remote
- * install note and the managed policy note.
+ * The section's notes, at its top: the privacy line (visible text, never an InfoTip; drawn as the
+ * Chat models tabs draw their own "Private because…" line), the remote install note and the
+ * managed policy note.
  */
 function SpeechSectionNotes({ status }: { status: DictationStatus }) {
   return (
     <>
-      <Note tone="neutral" testId="speech-privacy-line" className="mb-2">
+      <p
+        className="br-speech-privacy text-supporting text-text-muted"
+        data-testid="speech-privacy-line"
+      >
         {disclosure(status)}
         <DisclosureDetail place={dictationDaemonPlace(status)} />
-      </Note>
+      </p>
       {dictationDaemonPlace(status).kind === 'external-backend' &&
         status.install.reason === dictationMessage('MSG-INSTALL-AGENT') && (
           <Note tone="warning" role="status" testId="remote-no-key">
@@ -406,12 +412,17 @@ function SpeechModelRowView({
   const { model } = row;
   const use = () => void selectSpeechModel(model.id, model.display_name);
   const items: RowActionItem[] = [];
-  if (row.canUse) items.push({ label: copy.use, onSelect: use });
+  if (row.canUse) items.push({ label: copy.use, action: 'use', onSelect: use });
   if (row.canUpdate && !blockInstall)
-    items.push({ label: copy.update, onSelect: () => onInstall(model) });
+    items.push({ label: copy.update, action: 'update', onSelect: () => onInstall(model) });
   if (row.canRemove) {
     if (items.length > 0) items.push({ kind: 'separator' });
-    items.push({ label: copy.remove, destructive: true, onSelect: () => onRemove(model) });
+    items.push({
+      label: copy.remove,
+      action: 'delete',
+      destructive: true,
+      onSelect: () => onRemove(model),
+    });
   } else if (row.elsewhere) {
     items.push({ kind: 'label', label: copy.location[row.elsewhere] });
   }
@@ -559,7 +570,6 @@ function SpeechModelRowView({
         )}
       </div>
       <div className="br-setting-row-control br-local-model-actions">
-        {slot}
         {items.length > 0 ? (
           <RowActions
             menu={items}
@@ -576,6 +586,7 @@ function SpeechModelRowView({
           />
         ) : null}
         {control}
+        {slot}
       </div>
     </div>
   );
@@ -1109,7 +1120,7 @@ function AnywhereSettingsRows({
     const suggested =
       snapshot.gnomeWayland || (window.electron.platform === 'darwin' && snapshot.tray)
         ? null
-        : DEFAULT_ANYWHERE_SHORTCUT;
+        : suggestedAnywhereShortcut(window.electron.platform);
     await change(true, snapshot.shortcut || suggested, true);
   };
   return (
@@ -1148,6 +1159,13 @@ function AnywhereSettingsRows({
           data-setting-id="dictation.shortcut"
           label="Dictation shortcut"
           help={dictationMessage('MSG-SHORTCUT-HELP')}
+          status={
+            typesCharacters(shortcut, shortcutSystem()) ? (
+              <span role="status" className="text-text-warning">
+                {TYPES_CHARACTERS}
+              </span>
+            ) : undefined
+          }
         >
           <Input
             machine
@@ -1173,7 +1191,7 @@ function AnywhereSettingsRows({
       {snapshot.shortcutTaken && (
         <Note tone="warning" role="status">
           {dictationMessage('MSG-SHORTCUT-TAKEN', {
-            shortcut: shortcut || DEFAULT_ANYWHERE_SHORTCUT,
+            shortcut: shortcut || suggestedAnywhereShortcut(window.electron.platform),
           })}
         </Note>
       )}

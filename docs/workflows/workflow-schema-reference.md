@@ -65,6 +65,7 @@ Workflows follow this schema structure:
 | [`sub_workflows`](#subworkflows) | Array | No | List of subworkflows |
 | [`decision_settings`](#supervision-decision_settings-and-orchestration_plan) | Object | No | The new chat's default decision model and decision-model monitors |
 | [`orchestration_plan`](#supervision-decision_settings-and-orchestration_plan) | Object | No | The phase plan, with its gates and phase monitors, the new chat starts with |
+| `icon` | String | No | The workflow's own icon: the text of an `icon.svg`, written as a YAML block under `icon: \|`. A JSON workflow carries none, and any other value reads as no icon. See [A workflow's icon](../extensions/package-icons.md#a-workflows-icon) |
 | `version` | String | No | The workflow format version, defaults to "1.0.0" if omitted |
 
 *At least one of `instructions` or `prompt` must be provided.

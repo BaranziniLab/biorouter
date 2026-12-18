@@ -260,8 +260,8 @@ so a card or a scrolling page cannot clip it. react-select forwards no `data-*` 
 `data-testid="llamacpp-model-select"` sits on a wrapper around the select; read the chosen model from its text,
 not from a `value`. `LlamaServerInlineCard.select.browser.test.tsx` measures the trigger (32px, a 16px chevron),
 the menu (one row of at least 32px per model, a trailing check on the chosen one) and the disabled step in
-Chromium, light and dark. The two other native selects in the tree, `components/parameter/NativeSelect.tsx` and
-the enum branch of `components/ui/JsonSchemaForm.tsx`, are not this card's and were left alone.
+Chromium, light and dark. The other native select in the tree, `components/parameter/NativeSelect.tsx`, is not
+this card's and was left alone.
 
 Under the select the panel says one line, the Settings row's facts line (`settings/models/localModelFacts.ts`,
 read by both surfaces: speed, context window, and "Large for this Mac" only when the daemon reports the

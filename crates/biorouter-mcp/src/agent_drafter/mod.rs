@@ -1840,7 +1840,11 @@ impl AgentDrafterServer {
             user sends a message, Biorouter runs the full agent loop (the app's own
             model, enabled capabilities, installed extensions, skills, and knowledge base) and streams the answer back
             into the app. The GUI presents a clickable preview and the CLI prints
-            a browser URL; apps are NOT shown in a chat iframe.
+            a browser URL; apps are NOT shown in a chat iframe. A figure, chart or
+            plot the person wants to see in this chat is not an application: draw
+            it in the answer with the figure tools. Build an application only when
+            they ask for one, or when it needs its own agent, saved data or several
+            screens.
 
             Two kinds:
             - "agentic" (default): a UI plus a live Biorouter agent + chat. Use this
@@ -2046,6 +2050,16 @@ impl AgentDrafterServer {
               `src/main.ts` has nothing to build and skips this).
             5. `launch_app` to open it in the browser (returns the URL).
             6. `export_app` for a standalone runnable project.
+
+            THE APP'S ICON: every app carries one `icon.svg` in its own folder,
+            beside `manifest.json`, which the Applications page draws; write it
+            with `update_app` (path `icon.svg`) as part of making the app, without
+            being asked, and export carries it. Draw it as the guide says, in
+            `references/icon.md` of the `develop-biorouter-skill` skill: one object
+            from the app's work, outlined on a 16 by 16 grid in 2 to 5 shapes,
+            `color` set to the tile's hue. Check it with
+            `biorouter icon check <the app's folder> -o <a picture outside it>.png`
+            and fix it until it says good.
 
             Use `list_apps` and `read_app` to inspect existing apps — `read_app` with
             `view: "card"` renders the preview the user sees. You can query and modify
@@ -3605,6 +3619,38 @@ mod tests {
             assert!(harness.contains(requirement), "missing: {requirement}");
         }
         assert!(!harness.contains("enforces three things"));
+    }
+
+    /// A figure the person wants to see in a chat is drawn in the answer, not built as an
+    /// application. In round 1 of the figure checks (Versa GPT-5.5), a figure with a slider was
+    /// built as a static application, because these instructions never said where the line is.
+    /// The sentence follows the one that says applications are not shown in a chat, and every
+    /// turn that carries the drafter pays for it, so it stays at 60 tokens or fewer.
+    #[test]
+    fn instructions_say_a_figure_in_the_chat_is_not_an_application() {
+        const BOUNDARY: &str = "A figure, chart or plot the person wants to see in this chat is \
+            not an application: draw it in the answer with the figure tools. Build an application \
+            only when they ask for one, or when it needs its own agent, saved data or several \
+            screens.";
+        let (_dir, server) = server();
+        let instructions = server
+            .get_info()
+            .instructions
+            .expect("Application Drafter must advertise authoring instructions");
+        let normalized = instructions
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            normalized.contains(&format!("apps are NOT shown in a chat iframe. {BOUNDARY}")),
+            "missing the figure boundary after the chat iframe sentence"
+        );
+        let tokens = tiktoken_rs::o200k_base()
+            .unwrap()
+            .encode_ordinary(BOUNDARY)
+            .len();
+        eprintln!("the figure boundary is {tokens} tokens");
+        assert!(tokens <= 60, "the figure boundary is {tokens} tokens");
     }
 
     fn text_of(result: &CallToolResult) -> String {
@@ -5464,6 +5510,52 @@ br.run("hello", "#missing");
         assert!(
             !out.path().join(".vault").exists(),
             "the vault must not be exported"
+        );
+    }
+
+    /// The drafter is told to draw the app's icon as the guide says, and the
+    /// export carries the file byte for byte, so the app shows its icon
+    /// wherever it is installed.
+    #[tokio::test]
+    async fn the_drafter_draws_an_icon_and_the_export_carries_it() {
+        let (_d, s) = server();
+        let instructions = s
+            .get_info()
+            .instructions
+            .expect("Application Drafter must advertise authoring instructions");
+        let normalized = instructions
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        for requirement in [
+            "every app carries one `icon.svg` in its own folder",
+            "without being asked",
+            "`references/icon.md` of the `develop-biorouter-skill` skill",
+            "`biorouter icon check <the app's folder> -o <a picture outside it>.png`",
+        ] {
+            assert!(normalized.contains(requirement), "missing: {requirement}");
+        }
+
+        let mut p = create("Iconed", None);
+        p.html = Some("<html><head></head><body>hi</body></html>".into());
+        s.create_app_inner(p, None, &KbCaller::restricted())
+            .await
+            .unwrap();
+        let icon = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\" color=\"#4b7d36\"></svg>\n";
+        s.store().write_file("iconed", "icon.svg", icon).unwrap();
+
+        let out = TempDir::new().unwrap();
+        s.export_app_public(Parameters(ExportAppParams {
+            id: "iconed".into(),
+            target_dir: out.path().to_string_lossy().to_string(),
+            endpoint: None,
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(out.path().join("icon.svg")).unwrap(),
+            icon
         );
     }
 

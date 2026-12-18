@@ -13,6 +13,12 @@ export interface ProviderLineProps {
    */
   note?: string | null;
   /**
+   * Whether the note warns, which is the default. `false` for a note beside the provider's own
+   * address ("Sends the key saved for Baseten decision models."): the key goes where it should, so
+   * the line is as quiet as the address over it.
+   */
+  warns?: boolean;
+  /**
    * The target's tier and institution (`tierWords`: "Public", "Private · UCSF"), before the
    * address, where no catalog tab says them: Check all's list, the decision model rows.
    */
@@ -24,14 +30,15 @@ export interface ProviderLineProps {
 /**
  * Where a saved key is sent, under a row's name (models page design, "Sections"; decision 10 as
  * reversed: every action that sends a saved key shows its provider, tier, institution and
- * destination). The tier words when given, and the address, in muted ink on one line, then, only
- * when the address is not the default, the warning line in ink, never red: the words carry it
- * (design.md 9.14). Draws nothing for a target with no tier words that sends no key anywhere a
+ * destination). The tier words when given, and the address, in muted ink on one line, then the
+ * note: in ink when the address is not the default, never red (the words carry it, design.md 9.14),
+ * and muted when it is. Draws nothing for a target with no tier words that sends no key anywhere a
  * person names (a coding agent's own CLI, a speech model).
  */
 export function ProviderLine({
   host,
   note,
+  warns = true,
   tier,
   className,
   testId = 'provider-line',
@@ -55,7 +62,10 @@ export function ProviderLine({
         </span>
       ) : null}
       {note ? (
-        <span className="br-provider-line__warning" data-testid={`${testId}-warning`}>
+        <span
+          className={warns ? 'br-provider-line__warning' : 'br-provider-line__note'}
+          data-testid={`${testId}-${warns ? 'warning' : 'note'}`}
+        >
           {note}
         </span>
       ) : null}
@@ -65,5 +75,9 @@ export function ProviderLine({
 
 /** A row's line, from its `destination`. */
 export function lineFor(destination: Destination | null | undefined): ProviderLineProps {
-  return { host: destination?.host ?? null, note: destination?.note ?? null };
+  return {
+    host: destination?.host ?? null,
+    note: destination?.note ?? null,
+    warns: destination?.default.kind !== 'default',
+  };
 }

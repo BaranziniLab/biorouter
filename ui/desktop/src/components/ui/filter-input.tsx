@@ -3,8 +3,13 @@
 import * as React from 'react';
 
 import { cn } from '../../utils';
+import { firstPress } from '../../shortcuts/firstPress';
+import { shortcutAria } from '../../shortcuts/format';
+import { matches } from '../../shortcuts/match';
+import { shortcutSurface, shortcutSystem } from '../../shortcuts/platform';
+import { shortcut } from '../../shortcuts/registry';
 import { Search } from '../icons/app-icons';
-import { isMacPlatform, uiCopy } from './copy';
+import { uiCopy } from './copy';
 import { Input } from './input';
 import { Tooltip, TooltipContent, TooltipTrigger } from './Tooltip';
 
@@ -40,11 +45,7 @@ export function useFindShortcut(
   React.useEffect(() => {
     if (!enabled) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      const mac = isMacPlatform();
-      const modifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-      if (!modifier || event.shiftKey || event.altKey) return;
-      if (event.key.toLowerCase() !== 'f') return;
+      if (event.defaultPrevented || !matches(firstPress(event), 'find.open')) return;
       const field = ref.current;
       if (!field || !field.isConnected || field.disabled) return;
       event.preventDefault();
@@ -131,7 +132,11 @@ export const FilterInput = React.forwardRef<HTMLInputElement, FilterInputProps>(
         type="search"
         role="searchbox"
         aria-label={label}
-        aria-keyshortcuts={findShortcut ? (isMacPlatform() ? 'Meta+F' : 'Control+F') : undefined}
+        aria-keyshortcuts={
+          findShortcut
+            ? shortcutAria(shortcut('find.open'), shortcutSystem(), shortcutSurface())
+            : undefined
+        }
         placeholder={shownPlaceholder}
         value={value}
         onChange={(event) => onValueChange(event.target.value)}

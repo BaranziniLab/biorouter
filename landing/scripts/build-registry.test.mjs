@@ -1170,6 +1170,32 @@ function checkWithFeatured(mutate) {
   return r;
 }
 
+test('a character reference in a card reaches the registry as the character a browser shows', () => {
+  // `&#x27;` was published as written: the reader knew `&#39;` and not its hex spelling.
+  const input = join(scratch, `references-${tmpSeq++}.html`);
+  const happy = readFileSync(fixture('happy'), 'utf8');
+  const written = happy
+    .replace('<h3>Public Fixture Agent</h3>', '<h3>Public&#x20;Fixture &amp; Agent</h3>')
+    .replace('A card that declares no privacy at all', 'A lab&#x27;s card, a lab&#39;s card, 1 &lt; 2, and the text &amp;#x27; itself');
+  assert.notEqual(written, happy, 'the fixture must still carry the words this test rewrites');
+  writeFileSync(input, written);
+  const out = outPath();
+  const r = run({ input, out });
+  assert.equal(r.code, 0, r.both);
+  const card = JSON.parse(readFileSync(out, 'utf8')).extensions[0];
+  assert.equal(card.name, 'Public Fixture & Agent');
+  assert.ok(
+    card.description.startsWith("A lab's card, a lab's card, 1 < 2, and the text &#x27; itself"),
+    card.description
+  );
+});
+
+test('no published text holds a character reference', () => {
+  // An app draws these strings as text, so a reference left in one is shown as typed.
+  const published = readFileSync(join(LANDING, 'registry.json'), 'utf8');
+  assert.deepEqual(published.match(/&(?:[a-z]+|#\d+|#x[0-9a-f]+);/gi) ?? [], []);
+});
+
 test('the committed featured strip says exactly what its grid twins say', () => {
   // The green half: the four mutations below all assert a REFUSAL, and a refusal
   // means nothing if the unmutated page was already being refused for some

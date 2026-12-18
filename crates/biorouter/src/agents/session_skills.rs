@@ -192,14 +192,31 @@ pub async fn apply(
     add_skills: &[String],
     remove_skills: &[String],
 ) -> Result<SessionSkillOverride> {
+    apply_clearing(session_manager, session_id, &[], add_skills, remove_skills).await
+}
+
+/// [`apply`], after first dropping `clear` from both halves, in the same
+/// transaction. A bundle switch clears its members' own entries this way,
+/// because a member's own entry beats its bundle's
+/// (`skill_bundles::ChoiceIndex::session_write`).
+pub async fn apply_clearing(
+    session_manager: &SessionManager,
+    session_id: &str,
+    clear: &[String],
+    add_skills: &[String],
+    remove_skills: &[String],
+) -> Result<SessionSkillOverride> {
+    let clear = clear.to_vec();
     let add = add_skills.to_vec();
     let remove = remove_skills.to_vec();
     let stored = session_manager
         .update_extension_state(session_id, STATE_KEY, STATE_VERSION, move |current| {
-            let base = match current {
+            let mut base = match current {
                 Some(value) => decode(value.clone())?,
                 None => SessionSkillOverride::default(),
             };
+            base.add.retain(|name| !clear.contains(name));
+            base.remove.retain(|name| !clear.contains(name));
             Ok(serde_json::to_value(base.merge(&add, &remove))?)
         })
         .await?

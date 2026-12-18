@@ -5,12 +5,10 @@ use rustyline::validate::Validator;
 use rustyline::{Context, Helper, Result};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::CompletionCache;
 use biorouter::agents::resource_refs::{reference_marker, RefKind};
-use biorouter::config::paths::Paths;
 
 /// Available in-session slash commands, in the order they should be offered.
 /// Keep in sync with `input::handle_slash_command` and with the agent-side
@@ -60,96 +58,25 @@ pub(crate) const SLASH_COMMANDS: &[&str] = &[
     "/?",
 ];
 
-fn strip_yaml_quotes(value: &str) -> String {
-    let value = value.trim();
-    if let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
-        return inner.trim().to_string();
-    }
-    if let Some(inner) = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
-        return inner.trim().to_string();
-    }
-    value.to_string()
-}
-
-fn frontmatter_name(contents: &str) -> Option<String> {
-    let mut lines = contents.lines();
-    if lines.next()?.trim() != "---" {
-        return None;
-    }
-
-    for line in lines {
-        let trimmed = line.trim();
-        if trimmed == "---" {
-            break;
-        }
-        if let Some(value) = trimmed.strip_prefix("name:") {
-            let name = strip_yaml_quotes(value);
-            if !name.is_empty() {
-                return Some(name);
-            }
-        }
-    }
-    None
-}
-
-fn skill_name_from_file(skill_md: &Path, fallback: &str) -> String {
-    std::fs::read_to_string(skill_md)
-        .ok()
-        .and_then(|contents| frontmatter_name(&contents))
-        .unwrap_or_else(|| fallback.to_string())
-}
-
-fn configured_skill_dirs() -> Vec<PathBuf> {
-    let mut dirs = BTreeSet::new();
-
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        dirs.insert(home.join(".config/biorouter/skills"));
-        dirs.insert(home.join(".claude/skills"));
-        dirs.insert(home.join(".config/agents/skills"));
-    }
-    dirs.insert(biorouter::agents::skills_extension::skills_root(
-        &Paths::config_dir(),
-    ));
-
-    dirs.into_iter().collect()
-}
-
-fn skill_reference_names_from_dirs(dirs: &[PathBuf]) -> Vec<String> {
+/// What `/skill:` completes to: every skill the catalog holds, by its name,
+/// and each bundle by its choice (`<id>` or `<id>/`), from the daemon's own
+/// discovery over every root (`skill_catalog`), so the terminal offers what
+/// loads and nothing else.
+fn skill_reference_names(
+    skills: &std::collections::HashMap<String, biorouter::agents::skills_extension::Skill>,
+) -> Vec<String> {
     let mut names = BTreeSet::new();
-
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let folder = entry.path();
-            if !folder.is_dir() {
-                continue;
-            }
-            let fallback = entry.file_name().to_string_lossy().to_string();
-            let skill_md = folder.join("SKILL.md");
-            if skill_md.is_file() {
-                names.insert(skill_name_from_file(&skill_md, &fallback));
-                continue;
-            }
-
-            let Ok(sub_entries) = std::fs::read_dir(&folder) else {
-                continue;
-            };
-            if sub_entries
-                .flatten()
-                .any(|sub| sub.path().join("SKILL.md").is_file())
-            {
-                names.insert(fallback);
-            }
+    for skill in skills.values() {
+        names.insert(skill.metadata.name.clone());
+        if let Some(bundle) = skill.bundle_choice() {
+            names.insert(bundle);
         }
     }
-
     names.into_iter().collect()
 }
 
 pub(crate) fn list_skill_reference_names() -> Vec<String> {
-    skill_reference_names_from_dirs(&configured_skill_dirs())
+    skill_reference_names(&biorouter::agents::skill_catalog::current().skills())
 }
 
 /// One extension a `/ext:` reference can name.
@@ -937,12 +864,17 @@ mod tests {
         )
         .unwrap();
 
-        let names = skill_reference_names_from_dirs(&[root]);
+        let skills =
+            biorouter::agents::skills_extension::SkillsClient::discover_skills_in_directories(&[
+                root,
+            ]);
+        let names = skill_reference_names(&skills);
         assert_eq!(
             names,
             vec![
                 "analysis-bundle".to_string(),
-                "literature-review".to_string()
+                "literature-review".to_string(),
+                "summarizer".to_string()
             ]
         );
     }

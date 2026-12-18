@@ -39,7 +39,7 @@
 
 use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -703,7 +703,8 @@ impl<'a> Resolver<'a> {
                 // `function NAME [()] {`: the body after it is a command that runs when the
                 // function is called (`p(){ security dump-keychain; }; p`).
                 Some(text) if is_function_head(text) => i += 1,
-                Some("function") => i += 2,
+                // The name may be missing: `function` alone is a syntax error to the shell.
+                Some("function") => i = (i + 2).min(words.len()),
                 // bash's `time [-p] pipeline`.
                 Some("time") => {
                     i += 1;
@@ -3541,18 +3542,47 @@ fn names_nothing(path: &Path) -> bool {
 /// that writes it to a file and runs nothing, and when nothing else in the
 /// same input can run that file. So every simple command in the input has
 /// to be exactly `cat > FILE <<'DELIM'` (see [`data_write`]), joined only by
-/// newlines, `;`, `&&`, `||` or `&`. One command of any other shape, a pipe
-/// or a subshell, and no body in the input is data: `cat > x.sh <<'EOF' …
-/// EOF` followed by `bash x.sh` keeps today's reading, as does any receiver
+/// newlines, `;`, `&&`, `||` or `&`, or a read-only look at the files those
+/// commands write (see [`inspection`]). One command of any other shape, a
+/// pipe or a subshell, and no body in the input is data: `cat > x.sh <<'EOF'
+/// … EOF` followed by `bash x.sh` keeps today's reading, as does any receiver
 /// the guard cannot classify (`sh`, `python3 -`, `xargs`, `while read`,
 /// `at`, `docker exec -i`).
+///
+/// A look (`ls -l a.html`, `wc -c a.html`, `test -s a.html`) has to name
+/// only files a write in the same input writes, spelled the same way, and
+/// the input then has to be joined only by newlines, `;`, `&&` or `||`. It
+/// reads no file a write did not just write and runs nothing, so it cannot
+/// run a body. Its words are still judged by the ordinary walk, so a written
+/// name that is a link into a secret store is still refused.
 ///
 /// Only a scan's top-level command is classified. A command nested anywhere
 /// (`bash -c`, `eval`, a substitution, another body) may have its output
 /// captured or run, so its bodies stay scripts.
 fn data_heredocs(tokens: &[Token]) -> Vec<(usize, Range<usize>)> {
     let mut found = Vec::new();
+    // The files the writes write, by a spelling no shell expands.
+    let mut written: HashSet<String> = HashSet::new();
+    // The files each look names.
+    let mut looked_at: Vec<String> = Vec::new();
+    let mut looks = false;
+    let mut background = false;
     let mut start = 0;
+    let mut classify = |command: &[Token], offset: usize| -> bool {
+        if let Some(write) = data_write(command, offset) {
+            found.push((write.redirect, write.body));
+            written.extend(write.target);
+            return true;
+        }
+        match inspection(command) {
+            Some(files) => {
+                looks = true;
+                looked_at.extend(files);
+                true
+            }
+            None => false,
+        }
+    };
     for (index, token) in tokens.iter().enumerate() {
         let Token::Op(op) = token else {
             continue;
@@ -3560,30 +3590,39 @@ fn data_heredocs(tokens: &[Token]) -> Vec<(usize, Range<usize>)> {
         if !matches!(*op, "\n" | ";" | "&&" | "||" | "&") {
             return Vec::new();
         }
-        if index > start {
-            match data_write(&tokens[start..index], start) {
-                Some(body) => found.push(body),
-                None => return Vec::new(),
-            }
+        background |= *op == "&";
+        if index > start && !classify(&tokens[start..index], start) {
+            return Vec::new();
         }
         start = index + 1;
     }
-    if tokens.len() > start {
-        match data_write(&tokens[start..], start) {
-            Some(body) => found.push(body),
-            None => return Vec::new(),
-        }
+    if tokens.len() > start && !classify(&tokens[start..], start) {
+        return Vec::new();
+    }
+    if looks && (background || !looked_at.iter().all(|file| written.contains(file))) {
+        return Vec::new();
     }
     found
+}
+
+/// What [`data_write`] found in one `cat > FILE <<'DELIM'`.
+struct DataWrite {
+    /// The index of the here-document redirect in the whole token list.
+    redirect: usize,
+    /// The body's byte span in the lexed input.
+    body: Range<usize>,
+    /// The file written, when no shell could expand its spelling
+    /// ([`inert_name`]); only such a file can be named by an [`inspection`].
+    target: Option<String>,
 }
 
 /// One simple command that is exactly bare `cat`, one output redirection to
 /// a literal file (`>`, `>>` or `>|`) and one here-document whose delimiter is
 /// quoted, read the same way by every POSIX shell, and ended by its line.
 /// `offset` is the index of `command[0]` in the whole token list.
-fn data_write(command: &[Token], offset: usize) -> Option<(usize, Range<usize>)> {
+fn data_write(command: &[Token], offset: usize) -> Option<DataWrite> {
     let mut program = false;
-    let mut output = false;
+    let mut output = None;
     let mut heredoc = None;
     let mut awaiting_target = false;
     for (index, token) in command.iter().enumerate() {
@@ -3591,18 +3630,14 @@ fn data_write(command: &[Token], offset: usize) -> Option<(usize, Range<usize>)>
             Token::Word(word) if awaiting_target => {
                 let literal =
                     !word.is_empty() && word.iter().all(|piece| matches!(piece, Piece::Lit { .. }));
-                if !literal || output {
+                if !literal || output.is_some() {
                     return None;
                 }
-                output = true;
+                output = Some(inert_name(word));
                 awaiting_target = false;
             }
             Token::Word(word) => {
-                let bare_cat = matches!(
-                    word.as_slice(),
-                    [Piece::Lit { text, quoted: false }] if text == "cat"
-                );
-                if !bare_cat || program {
+                if bare_program(word) != Some("cat") || program {
                     return None;
                 }
                 program = true;
@@ -3629,10 +3664,118 @@ fn data_write(command: &[Token], offset: usize) -> Option<(usize, Range<usize>)>
             _ => return None,
         }
     }
-    if awaiting_target || !program || !output {
+    if awaiting_target || !program {
         return None;
     }
-    heredoc
+    let target = output?;
+    let (redirect, body) = heredoc?;
+    Some(DataWrite {
+        redirect,
+        body,
+        target,
+    })
+}
+
+/// A read-only look at files, from a closed list: `ls`, `wc`, `stat` or
+/// `file` with flags that take no value, or `test` and `[ … ]` with `-s`,
+/// `-f`, `-e` or `-r`, each naming at least one file by a spelling no shell
+/// expands ([`inert_name`]). The files it names, or `None` for any other
+/// command: an interpreter, `source`, `eval`, `head`, `cat` reading, a
+/// redirect, a variable, a substitution or a glob.
+///
+/// Each flag set leaves out every flag that takes a value or reads names
+/// from a file (`file -f`, `wc --files0-from`, `stat -f FORMAT`), so every
+/// word that is not a flag is a file the command looks at.
+fn inspection(command: &[Token]) -> Option<Vec<String>> {
+    let mut words = Vec::with_capacity(command.len());
+    for token in command {
+        let Token::Word(word) = token else {
+            return None;
+        };
+        words.push(word);
+    }
+    let (program, args) = words.split_first()?;
+    let flag =
+        |word: &Word, set: &[&str]| literal_text(word).is_some_and(|t| set.contains(&t.as_str()));
+    const TEST_FLAGS: &[&str] = &["-s", "-f", "-e", "-r"];
+    let letters = match bare_program(program)? {
+        "test" => {
+            return match args {
+                [test, file] if flag(test, TEST_FLAGS) => Some(vec![inert_name(file)?]),
+                _ => None,
+            };
+        }
+        "[" => {
+            return match args {
+                [test, file, close] if flag(test, TEST_FLAGS) && flag(close, &["]"]) => {
+                    Some(vec![inert_name(file)?])
+                }
+                _ => None,
+            };
+        }
+        "ls" => "1AadFhlns",
+        "wc" => "clmw",
+        "stat" => "L",
+        "file" => "bhiL",
+        _ => return None,
+    };
+    let mut files = Vec::new();
+    for arg in args {
+        let text = literal_text(arg)?;
+        match text.strip_prefix('-') {
+            Some(cluster) => {
+                if cluster.is_empty() || !cluster.chars().all(|c| letters.contains(c)) {
+                    return None;
+                }
+            }
+            None => files.push(inert_name(arg)?),
+        }
+    }
+    (!files.is_empty()).then_some(files)
+}
+
+/// The program name of a word that is one unquoted literal (`cat`, not
+/// `\cat` or `'cat'`, which skip an alias or a function of that name).
+fn bare_program(word: &Word) -> Option<&str> {
+    match word.as_slice() {
+        [Piece::Lit {
+            text,
+            quoted: false,
+        }] => Some(text.as_str()),
+        _ => None,
+    }
+}
+
+/// A word made only of literal text, with the quotes taken out.
+fn literal_text(word: &Word) -> Option<String> {
+    let mut text = String::new();
+    for piece in word {
+        let Piece::Lit { text: part, .. } = piece else {
+            return None;
+        };
+        text.push_str(part);
+    }
+    Some(text)
+}
+
+/// A file name every shell reads as written: literal text in which each
+/// unquoted part holds only letters, digits and `._/+,@%:-`, so no glob,
+/// brace, `~` or `=` expansion can change it, and which is not empty and
+/// does not start with `-`. Two such words name the same file exactly when
+/// their texts are equal and they run from the same folder.
+fn inert_name(word: &Word) -> Option<String> {
+    let mut text = String::new();
+    for piece in word {
+        let Piece::Lit { text: part, quoted } = piece else {
+            return None;
+        };
+        let plain = |c: char| c.is_ascii_alphanumeric() || "._/+,@%:-".contains(c);
+        if !quoted && !part.chars().all(plain) {
+            return None;
+        }
+        text.push_str(part);
+    }
+    (!text.is_empty() && !text.starts_with('-')).then_some(text)
 }
 
 /// `text` with each span's characters turned to spaces, newlines kept, so

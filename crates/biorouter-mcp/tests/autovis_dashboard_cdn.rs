@@ -42,12 +42,13 @@ async fn cdn_mode_still_produces_a_self_contained_report() {
             serde_json::from_value(json!({
                 "title": "CDN report",
                 "panels": [
-                    {"title": "Counts", "figure": {"tool": "show_chart", "params": {"data": {
-                        "type": "bar", "labels": ["A"], "datasets": [{"label": "S", "data": [1.0]}]
+                    {"title": "Network", "figure": {"tool": "render_network", "params": {"data": {
+                        "nodes": [{"id": "TP53"}, {"id": "MDM2"}],
+                        "links": [{"source": "TP53", "target": "MDM2"}]
                     }}}},
-                    // A second Chart.js panel: the library must still be stored once.
-                    {"title": "Volcano", "figure": {"tool": "render_volcano", "params": {"data": {
-                        "points": [{"label": "MYC", "log2fc": 2.4, "negLog10P": 4.0}]
+                    // A second D3 panel: the library must still be stored once.
+                    {"title": "Shared", "figure": {"tool": "render_chord", "params": {"data": {
+                        "labels": ["A", "B"], "matrix": [[0.0, 2.0], [2.0, 0.0]]
                     }}}}
                 ]
             }))
@@ -77,15 +78,15 @@ async fn cdn_mode_still_produces_a_self_contained_report() {
     );
     assert!(!html.contains("data-kind=\"tag\""));
 
-    // Chart.js is stored exactly once, as inlined source, for both panels.
-    assert_eq!(html.matches("data-autovis-asset=\"chartjs\"").count(), 1);
-    assert!(html.contains("data-autovis-asset=\"chartjs\" data-kind=\"js\""));
+    // D3 is stored exactly once, as inlined source, for both panels.
+    assert_eq!(html.matches("data-autovis-asset=\"d3\"").count(), 1);
+    assert!(html.contains("data-autovis-asset=\"d3\" data-kind=\"js\""));
     assert!(
         html.len() > 200_000,
-        "Chart.js should be inlined (~200 KB), got {} bytes",
+        "D3 should be inlined (~280 KB), got {} bytes",
         html.len()
     );
 
     // Each panel still declares which libraries it needs.
-    assert!(html.contains(r#""assets":["chartjs"]"#));
+    assert!(html.contains(r#""assets":["d3"]"#));
 }

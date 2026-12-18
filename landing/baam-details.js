@@ -57,7 +57,7 @@ window.BAAM_DETAILS = {
       'What relationship types does the TNF gene node have, and how many of each?'
     ],
     tools: ['get_spoke_schema', 'resolve_entity', 'describe_node', 'find_path', 'query_spoke'],
-    skills: ['spoke-knowledge-graph'],
+    skills: ['spoke-knowledge-graph', 'spokeagent-query-jobs'],
     needs: 'UCSF network or VPN access and a gateway username and password from the Baranzini Lab, configured privately in the extension settings. Both credentials are temporarily required; there is no default-account fallback. uv and Python 3.11 or later.',
     sources: [
       'SPOKE knowledge graph (Neo4j, about 43 million nodes)',

@@ -25,12 +25,20 @@
  *
  * * **Hub** (no session): the machine-wide preference, `skills-config.json`,
  *   through the existing `skillOverrides` store — the same file
- *   `biorouter skill enable/disable` writes. The catalog is then refetched
- *   rather than patched, because that file is read fresh on every catalog view.
+ *   `biorouter skill enable/disable` writes, the same way (`machineWrite`). The
+ *   catalog is then refetched rather than patched, because that file is read
+ *   fresh on every catalog view.
  * * **A chat** (session id present): `POST /skills/session`, which persists
  *   `workspace_skills/v1` on the session row and touches no machine-wide file.
  *   Getting this backwards would make one chat's toggle change every other
  *   chat, window and CLI invocation.
+ *
+ * # A bundle and its members
+ *
+ * A bundle is one row that holds its members (`members`), and each has a switch
+ * of its own. What a switch saves is the catalog's `choice`, never a name: a
+ * bundle and the member named after it share a name. `switchState` says whether
+ * the members are all on, all off or some of each. Both come from the daemon.
  *
  * # `catalog:changed` (#112)
  *
@@ -47,7 +55,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { CatalogBundle, CatalogSkill, CatalogView, SkillRoot } from '../../api';
+import type { CatalogBundle, CatalogSkill, CatalogView, SkillRoot, SwitchState } from '../../api';
 import { refreshSkillCatalog, setSessionSkills, skillCatalogHandler } from '../../api';
 import { userActionHeaders } from '../../utils/userAction';
 import { CATALOG_CHANGED_EVENT } from '../../utils/catalogSubscription';
@@ -58,10 +66,12 @@ import {
   type ContextMeta,
 } from '../settings/contexts/contexts';
 import {
+  getSkillOverrides,
   loadSkillOverrides,
   saveSkillOverrides,
   setSkillOverride,
 } from '../../store/skillOverrides';
+import { LIBRARY_COPY } from '../library/copy';
 import { SKILLS_COPY } from './copy';
 
 /**
@@ -73,10 +83,27 @@ import { SKILLS_COPY } from './copy';
  */
 export type SkillMutationResult = { ok: true; notApplied?: string } | { ok: false; error: string };
 
+/** One skill with its switch: a row of its own, or a member inside its bundle's row. */
+export interface SkillCatalogSkillEntry {
+  kind: 'single';
+  key: string;
+  skill: CatalogSkill;
+  enabled: boolean;
+}
+
+/** One bundle: a single row that opens to its members. */
+export interface SkillCatalogBundleEntry {
+  kind: 'bundle';
+  key: string;
+  bundle: CatalogBundle;
+  /** Any member is on. `bundleSwitchState` tells all from some. */
+  enabled: boolean;
+  /** In the catalog's order, the one named after the bundle first. Absent on a row built by hand. */
+  members?: SkillCatalogSkillEntry[];
+}
+
 /** One row in a skill picker: a standalone skill, or a whole bundle. */
-export type SkillCatalogEntry =
-  | { kind: 'single'; key: string; skill: CatalogSkill; enabled: boolean }
-  | { kind: 'bundle'; key: string; bundle: CatalogBundle; enabled: boolean };
+export type SkillCatalogEntry = SkillCatalogSkillEntry | SkillCatalogBundleEntry;
 
 /**
  * One shipped Context, with the catalog row a per-chat switch writes: a single
@@ -93,13 +120,79 @@ export function bundleCatalogEntryKey(bundle: CatalogBundle): string {
   return JSON.stringify([bundle.sourceRoot, bundle.name]);
 }
 
-/** The backend intentionally applies a bundle-name toggle across every source. */
+/** What a skill's switch saves. The catalog says it; a row without one is saved by its name. */
+export function skillChoice(skill: Pick<CatalogSkill, 'name' | 'choice'>): string {
+  return skill.choice || skill.name;
+}
+
+/** What a bundle's switch saves. */
+export function bundleChoice(bundle: Pick<CatalogBundle, 'name' | 'choice'>): string {
+  return bundle.choice || bundle.name;
+}
+
+/** Whether a bundle's members are all on, all off, or some of each, as the catalog says. */
+export function bundleSwitchState(
+  bundle: Pick<CatalogBundle, 'switchState' | 'state'>
+): SwitchState {
+  return bundle.switchState ?? (bundle.state.effective ? 'on' : 'off');
+}
+
+/** The backend intentionally applies a bundle's choice across every source. */
 export function skillCatalogToggleKey(entry: SkillCatalogEntry): string {
-  return entry.kind === 'single' ? entry.skill.name : entry.bundle.name;
+  return entry.kind === 'single' ? skillChoice(entry.skill) : bundleChoice(entry.bundle);
+}
+
+/** What one click on a row's switch asks for. A bundle with some on turns the rest on. */
+export function nextEnabled(entry: SkillCatalogEntry): boolean {
+  return entry.kind === 'single' ? !entry.enabled : bundleSwitchState(entry.bundle) !== 'on';
+}
+
+/** Whether a skill sits in this very bundle: two roots can hold bundles of one name. */
+function isMemberOf(skill: CatalogSkill, bundle: CatalogBundle): boolean {
+  return skill.bundle === bundle.name && skill.sourceRoot === bundle.sourceRoot;
+}
+
+/**
+ * A bundle's members, in the catalog's order. An old name that now stands for another skill
+ * (`replacement`) is left out, as the daemon leaves it out of `switchState`, unless the bundle holds
+ * nothing else.
+ */
+export function bundleMembers(
+  view: Pick<CatalogView, 'skills'>,
+  bundle: CatalogBundle
+): CatalogSkill[] {
+  const place = new Map(bundle.skills.map((name, index) => [name, index]));
+  const at = (skill: CatalogSkill) => place.get(skill.name) ?? bundle.skills.length;
+  const all = view.skills
+    .filter((skill) => isMemberOf(skill, bundle))
+    .sort((a, b) => at(a) - at(b));
+  const live = all.filter((skill) => !skill.replacement);
+  return live.length > 0 ? live : all;
+}
+
+/** What a bundle is, in one line: its description, else the first sentence of its README. */
+export function bundleAbout(bundle: CatalogBundle): string {
+  return bundle.description || bundle.summary || '';
+}
+
+/** How many skills a bundle row stands for, and how many of them are on. */
+export function bundleCounts(entry: SkillCatalogBundleEntry): { total: number; on: number } {
+  const { members, bundle, enabled } = entry;
+  if (!members?.length)
+    return { total: bundle.skills.length, on: enabled ? bundle.skills.length : 0 };
+  return { total: members.length, on: members.filter((member) => member.enabled).length };
+}
+
+/** A bundle row's count: `6 skills`, or `4 of 6 on` while some are. */
+export function bundleCountText(entry: SkillCatalogBundleEntry): string {
+  const { total, on } = bundleCounts(entry);
+  return bundleSwitchState(entry.bundle) === 'some' && on > 0 && on < total
+    ? LIBRARY_COPY.someOn(on, total)
+    : SKILLS_COPY.bundleSummary(total);
 }
 
 export interface SkillCatalogState {
-  /** Rows for the picker: bundles first, then standalone skills, each sorted. */
+  /** Rows for the picker: bundles first, each with its members, then standalone skills, sorted. */
   entries: SkillCatalogEntry[];
   /** Every skill, including bundle members — for search and for detail rows. */
   skills: CatalogSkill[];
@@ -133,7 +226,7 @@ export interface SkillCatalogState {
   /** Refetch. Pass `true` to make the daemon rescan the filesystem first. */
   reload: (rescan?: boolean) => Promise<void>;
   /**
-   * Enable or disable one or more entries by key.
+   * Enable or disable one or more entries by `skillCatalogToggleKey`.
    *
    * ⚠ **The refusal message is carried in the RESULT, not in hook state.** It
    * was a `lastError` field once, and the caller read it immediately after
@@ -232,18 +325,117 @@ export function resolveSkillKeys(
   keys: string[],
   enabled: boolean
 ): { keys: string[]; cleared: string[] } {
-  const replacementOf = new Map(
-    view.skills
-      .filter((skill) => skill.replacement)
-      .map((skill) => [skill.name, skill.replacement as string])
-  );
+  const stubs = movedChoices(view);
+  const replacementOf = new Map(stubs.map(({ old, now }) => [old, now]));
   const resolved = [...new Set(keys.map((key) => replacementOf.get(key) ?? key))];
-  const cleared = enabled
-    ? view.skills
-        .filter((skill) => skill.replacement && resolved.includes(skill.replacement))
-        .map((skill) => skill.name)
-    : [];
+  const reached = reachedBy(view, resolved);
+  const cleared = enabled ? stubs.filter(({ now }) => reached.has(now)).map(({ old }) => old) : [];
   return { keys: resolved, cleared };
+}
+
+/** Every old name's choice, with the choice of the skill that replaced it. */
+function movedChoices(view: CatalogView): Array<{ old: string; now: string }> {
+  const choiceOf = new Map(view.skills.map((skill) => [skill.name, skillChoice(skill)]));
+  return view.skills.flatMap((skill) =>
+    skill.replacement
+      ? [{ old: skillChoice(skill), now: choiceOf.get(skill.replacement) ?? skill.replacement }]
+      : []
+  );
+}
+
+/** The choices named, and for a bundle its members' too: a bundle's switch moves them all. */
+function reachedBy(view: CatalogView, keys: string[]): Set<string> {
+  const reached = new Set(keys);
+  for (const bundle of view.bundles) {
+    if (!keys.includes(bundleChoice(bundle))) continue;
+    for (const member of bundleMembers(view, bundle)) reached.add(skillChoice(member));
+  }
+  return reached;
+}
+
+/**
+ * `skills-config.json`'s `disabled[]` after one switch that applies to all chats: the desktop's
+ * half of `ChoiceIndex::machine_write` (`crates/biorouter/src/agents/skill_bundles.rs`), which the
+ * CLI uses. The two write one file, so they share their cases, `skill_choice_cases.json`.
+ *
+ * A bundle off is the bundle's choice alone, plus each member's for a bundle of links (its choice
+ * ends in `/`), which keeps them off if the links ever stop being a bundle. A member on inside a
+ * bundle that is off takes the bundle's entry apart: every other member keeps its off.
+ */
+export function machineWrite(
+  view: Pick<CatalogView, 'skills' | 'bundles'>,
+  disabled: readonly string[],
+  target: string,
+  on: boolean
+): string[] {
+  const { bundles, skills, canonical } = choiceIndex(view);
+  let keep = disabled.map((entry) => ({ entry, choice: canonical(entry) }));
+  const has = (choice: string) => keep.some((kept) => kept.choice === choice);
+  const drop = (choice: string) => {
+    keep = keep.filter((kept) => kept.choice !== choice);
+  };
+  const push = (choice: string) => {
+    if (!has(choice)) keep.push({ entry: choice, choice });
+  };
+
+  const members = skills.has(target) ? undefined : bundles.get(target);
+  if (members) {
+    members.forEach(drop);
+    drop(target);
+    if (!on) {
+      push(target);
+      if (target.endsWith('/')) members.forEach(push);
+    }
+  } else {
+    const bundle = skills.get(target);
+    if (on) {
+      drop(target);
+      if (bundle && has(bundle)) {
+        drop(bundle);
+        bundles
+          .get(bundle)
+          ?.filter((member) => member !== target)
+          .forEach(push);
+      }
+    } else if (!bundle || !has(bundle)) {
+      push(target);
+    }
+  }
+  return keep.map((kept) => kept.entry);
+}
+
+/** Every installed choice, and how the spellings a file may hold (`X/`, `X/Y`, `X:Y`) read. */
+function choiceIndex(view: Pick<CatalogView, 'skills' | 'bundles'>) {
+  /** A bundle's choice to its members' choices, in name order. */
+  const bundles = new Map<string, string[]>();
+  const idChoice = new Map<string, string>();
+  /** A skill's choice to the choice of the bundle it sits in. */
+  const skills = new Map<string, string | undefined>();
+  const byName = new Map(view.skills.map((skill) => [skill.name, skill]));
+  for (const bundle of view.bundles) {
+    const choice = bundleChoice(bundle);
+    if (!bundles.has(choice)) bundles.set(choice, []);
+    if (!idChoice.has(bundle.name)) idChoice.set(bundle.name, choice);
+  }
+  const inNameOrder = [...view.skills].sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : 0
+  );
+  for (const skill of inNameOrder) {
+    const home = view.bundles.find((bundle) => isMemberOf(skill, bundle));
+    const choice = skillChoice(skill);
+    skills.set(choice, home && bundleChoice(home));
+    if (home) bundles.get(bundleChoice(home))?.push(choice);
+  }
+  const canonical = (entry: string): string => {
+    if (skills.has(entry) || bundles.has(entry)) return entry;
+    const whole = entry.endsWith('/') ? entry.slice(0, -1) : null;
+    if (whole !== null && !whole.includes('/')) return idChoice.get(whole) ?? entry;
+    const slash = entry.indexOf('/');
+    const cut = slash >= 0 ? slash : entry.indexOf(':');
+    const member = cut < 0 ? undefined : byName.get(entry.slice(cut + 1));
+    return member && member.bundle === entry.slice(0, cut) ? skillChoice(member) : entry;
+  };
+  return { bundles, skills, canonical };
 }
 
 /**
@@ -264,7 +456,7 @@ export function movedChoicesNotice(view: Pick<CatalogView, 'skills'>): string | 
  * the bundles keeping it off, both as the list shows them (a bundle by its display name). The
  * daemon reports it on the live row (`keptOffBy`): a skill that moved out of a bundle keeps that
  * bundle's off switch, and turning the skill's own switch on cannot clear it without switching the
- * rest of the bundle on. `only` limits it to the rows named.
+ * rest of the bundle on. `only` limits it to the choices named.
  *
  * ⚠ Machine-wide only. In a chat the chat's own choice decides, so a chat surface never shows it.
  */
@@ -274,15 +466,15 @@ export function keptOffRows(
 ): Array<[string, string[]]> {
   const shown = (name: string) =>
     view.bundles.find((bundle) => bundle.name === name)?.displayName ?? name;
-  const wanted = (name: string) => !only || only.has(name);
+  const wanted = (choice: string) => !only || only.has(choice);
   const rows: Array<[string, string[]]> = [];
   for (const bundle of view.bundles) {
-    if (wanted(bundle.name) && (bundle.keptOffBy?.length ?? 0) > 0) {
+    if (wanted(bundleChoice(bundle)) && (bundle.keptOffBy?.length ?? 0) > 0) {
       rows.push([bundle.displayName, (bundle.keptOffBy ?? []).map(shown)]);
     }
   }
   for (const skill of view.skills) {
-    if (wanted(skill.name) && !skill.replacement && (skill.keptOffBy?.length ?? 0) > 0) {
+    if (wanted(skillChoice(skill)) && !skill.replacement && (skill.keptOffBy?.length ?? 0) > 0) {
       rows.push([skill.name, (skill.keptOffBy ?? []).map(shown)]);
     }
   }
@@ -379,9 +571,9 @@ export function useSkillCatalog(sessionId: string | null): SkillCatalogState {
         // A switch named by a superseded name is saved under its replacement
         // (`resolveSkillKeys`), and the rows that mirror it move with it.
         const { keys: saved, cleared } = resolveSkillKeys(previous, keys, enabled);
-        const mirrors = previous.skills
-          .filter((skill) => skill.replacement && saved.includes(skill.replacement))
-          .map((skill) => skill.name);
+        const mirrors = movedChoices(previous)
+          .filter(({ now }) => saved.includes(now))
+          .map(({ old }) => old);
         // Optimistic, so the switch does not lag the click — and reverted below
         // if the write is refused.
         commit(applyOptimistically(previous, [...saved, ...mirrors], enabled, sessionId !== null));
@@ -401,8 +593,20 @@ export function useSkillCatalog(sessionId: string | null): SkillCatalogState {
             });
             commit(response.data.catalog);
           } else {
-            saved.forEach((key) => setSkillOverride(key, enabled));
-            cleared.forEach((key) => setSkillOverride(key, true));
+            // Read the file first: this is the whole `disabled[]`, and writing
+            // it back from a map nothing had loaded dropped every other choice.
+            if ((await loadSkillOverrides()) === false) {
+              throw new Error(SKILLS_COPY.choicesUnreadable);
+            }
+            const before = [...getSkillOverrides()].filter(([, on]) => !on).map(([key]) => key);
+            const { canonical } = choiceIndex(previous);
+            const after = saved
+              .reduce((disabled, key) => machineWrite(previous, disabled, key, enabled), before)
+              .filter((entry) => !cleared.includes(canonical(entry)));
+            [...before, ...(enabled ? saved : [])]
+              .filter((entry) => !after.includes(entry))
+              .forEach((entry) => setSkillOverride(entry, true));
+            after.forEach((entry) => setSkillOverride(entry, false));
             await saveSkillOverrides();
             // `skills-config.json` is read fresh on every catalog view, so a
             // plain refetch already reflects the write — no rescan needed.
@@ -413,7 +617,9 @@ export function useSkillCatalog(sessionId: string | null): SkillCatalogState {
             commit(response.data);
             // A switch turned on that the old bundle still keeps off reads off
             // again; say why instead of flipping back without a word.
-            const stillOff = enabled ? keptOffRows(response.data, new Set(saved)) : [];
+            const stillOff = enabled
+              ? keptOffRows(response.data, reachedBy(response.data, saved))
+              : [];
             if (stillOff.length > 0) {
               return { ok: true, notApplied: SKILLS_COPY.keptOff(stillOff) };
             }
@@ -441,23 +647,32 @@ export function useSkillCatalog(sessionId: string | null): SkillCatalogState {
   );
 
   const entries = useMemo((): SkillCatalogEntry[] => {
-    const bundles: SkillCatalogEntry[] = pickerBundles(view)
-      .map((bundle) => ({
-        kind: 'bundle' as const,
-        key: bundleCatalogEntryKey(bundle),
-        bundle,
-        enabled: bundle.state.effective,
-      }))
+    const bundles = pickerBundles(view)
+      .map(
+        (bundle): SkillCatalogBundleEntry => ({
+          kind: 'bundle',
+          key: bundleCatalogEntryKey(bundle),
+          bundle,
+          enabled: bundleSwitchState(bundle) !== 'off',
+          members: bundleMembers(view, bundle).map((skill) => ({
+            kind: 'single',
+            key: JSON.stringify([bundle.sourceRoot, bundle.name, skill.name]),
+            skill,
+            enabled: skill.state.effective,
+          })),
+        })
+      )
       .sort((a, b) => a.bundle.displayName.localeCompare(b.bundle.displayName));
 
-    const singles: SkillCatalogEntry[] = view.skills
-      .filter((skill) => !skill.bundle && isPickerSkill(skill))
-      .map((skill) => ({
-        kind: 'single' as const,
-        key: skill.name,
-        skill,
-        enabled: skill.state.effective,
-      }))
+    const singles = standaloneSkills(view)
+      .map(
+        (skill): SkillCatalogSkillEntry => ({
+          kind: 'single',
+          key: skill.name,
+          skill,
+          enabled: skill.state.effective,
+        })
+      )
       .sort((a, b) => a.skill.name.localeCompare(b.skill.name));
 
     return [...bundles, ...singles];
@@ -507,13 +722,14 @@ export function useSkillCatalog(sessionId: string | null): SkillCatalogState {
 }
 
 /**
- * The one-frame optimistic view.
+ * The one-frame optimistic view. `keys` are choices.
  *
- * ⚠ It edits `state.effective` **only**. `machineEnabled` and `session` are the
- * daemon's answer about where the change was persisted, and guessing at them
- * would let the interface claim a per-chat toggle had changed the machine-wide
- * preference. The authoritative catalog replaces this a moment later either
- * way; this exists so the switch does not visibly lag the pointer.
+ * ⚠ It edits `state.effective` and a bundle's `switchState` **only**.
+ * `machineEnabled` and `session` are the daemon's answer about where the change
+ * was persisted, and guessing at them would let the interface claim a per-chat
+ * toggle had changed the machine-wide preference. The authoritative catalog
+ * replaces this a moment later either way; this exists so the switch does not
+ * visibly lag the pointer.
  *
  * Exported for the tests, which assert exactly that restriction.
  */
@@ -524,39 +740,31 @@ export function applyOptimistically(
   scopedToSession: boolean
 ): CatalogView {
   const targeted = new Set(keys);
-  const bundleNames = new Set(
-    view.bundles.filter((bundle) => targeted.has(bundle.name)).map((bundle) => bundle.name)
-  );
-  const hit = (name: string, bundle?: string | null) =>
-    targeted.has(name) || (bundle != null && bundleNames.has(bundle));
+  const whole = view.bundles.filter((bundle) => targeted.has(bundleChoice(bundle)));
+  const moved = <T extends CatalogSkill['state']>(state: T): T => ({
+    ...state,
+    effective: enabled,
+    // A per-chat toggle cannot move the machine-wide answer, and a
+    // machine-wide one cannot invent a per-chat deviation.
+    machineEnabled: scopedToSession ? state.machineEnabled : enabled,
+  });
 
+  const skills = view.skills.map((skill) =>
+    targeted.has(skillChoice(skill)) || whole.some((bundle) => isMemberOf(skill, bundle))
+      ? { ...skill, state: moved(skill.state) }
+      : skill
+  );
   return {
     ...view,
-    skills: view.skills.map((skill) =>
-      hit(skill.name, skill.bundle)
-        ? {
-            ...skill,
-            state: {
-              ...skill.state,
-              effective: enabled,
-              // A per-chat toggle cannot move the machine-wide answer, and a
-              // machine-wide one cannot invent a per-chat deviation.
-              machineEnabled: scopedToSession ? skill.state.machineEnabled : enabled,
-            },
-          }
-        : skill
-    ),
-    bundles: view.bundles.map((bundle) =>
-      targeted.has(bundle.name)
-        ? {
-            ...bundle,
-            state: {
-              ...bundle.state,
-              effective: enabled,
-              machineEnabled: scopedToSession ? bundle.state.machineEnabled : enabled,
-            },
-          }
-        : bundle
-    ),
+    skills,
+    bundles: view.bundles.map((bundle): CatalogBundle => {
+      if (whole.includes(bundle)) {
+        return { ...bundle, state: moved(bundle.state), switchState: enabled ? 'on' : 'off' };
+      }
+      const members = bundleMembers({ skills }, bundle);
+      if (!members.some((member) => targeted.has(skillChoice(member)))) return bundle;
+      const on = members.filter((member) => member.state.effective).length;
+      return { ...bundle, switchState: on === 0 ? 'off' : on < members.length ? 'some' : 'on' };
+    }),
   };
 }

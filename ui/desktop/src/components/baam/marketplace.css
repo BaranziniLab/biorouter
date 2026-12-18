@@ -12,6 +12,7 @@
 .br-marketplace-list {
   flex: 1 1 auto;
   min-height: min(45vh, 420px);
+  position: relative;
   overflow-y: auto;
   /* Full bleed: the body carries 16px of inline padding, the hairline does not. */
   margin-inline: -16px;

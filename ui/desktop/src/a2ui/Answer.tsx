@@ -1,10 +1,11 @@
-import { Fragment, memo, useMemo, type ReactNode } from 'react';
+import { Fragment, memo, useContext, useMemo, type ReactNode } from 'react';
+import type { ArtifactSource } from '../components/artifacts/artifactTypes';
 import { answerParts, type Syntax } from './answerText';
+import { AskStateContext } from './askPane';
 import { byteLength, MAX_BYTES, record } from './data';
 import { A2UIError, foldMessages, MAX_MESSAGES, MAX_SURFACES, parseMessages } from './engine';
 import { compileExpress } from './express';
-import { figurePreview, type FigureRequest } from './figurePreview';
-import type { Component, Prompt, Surface } from './protocol';
+import type { Prompt, Surface } from './protocol';
 import { SurfaceView } from './SurfaceView';
 import './a2ui.css';
 
@@ -119,45 +120,17 @@ function fallback(message: string) {
 
 const Views = memo(function Views({
   view,
-  onPrompt,
-  figure,
-  preview,
-  awaitingClose,
+  ...place
 }: {
   view: View;
-  awaitingClose?: boolean;
-  preview?: Component;
   onPrompt?: Prompt;
-  figure?: ReactNode;
+  viewKey?: string;
+  onOpenArtifact?: (artifact: ArtifactSource) => void;
 }) {
-  if (view.error)
-    return (
-      <>
-        {fallback(view.error)}
-        {figure}
-      </>
-    );
-  const { surfaces } = view;
-  // Only the existing, separately verified resource renderer can provide this
-  // slot. A message cannot duplicate it, nest it or point it at another URL.
-  const standalone =
-    surfaces.length === 1 && surfaces[0].components.get('root')?.component === 'Figure';
-  return (
-    <>
-      {surfaces.map((surface) => (
-        <SurfaceView
-          key={surface.surfaceId}
-          surface={surface}
-          readOnly={!onPrompt}
-          awaitingClose={awaitingClose}
-          onPrompt={onPrompt}
-          figure={standalone ? figure : undefined}
-          preview={standalone ? preview : undefined}
-        />
-      ))}
-      {!standalone && figure}
-    </>
-  );
+  if (view.error) return fallback(view.error);
+  return view.surfaces.map((surface) => (
+    <SurfaceView key={surface.surfaceId} surface={surface} {...place} />
+  ));
 });
 
 interface AnswerProps {
@@ -165,9 +138,19 @@ interface AnswerProps {
   renderText: (markdown: string, key: string) => ReactNode;
   streaming?: boolean;
   onPrompt?: Prompt;
+  /** The message the answer is in. With it and a side panel, a view can be opened there. */
+  viewKey?: string;
+  onOpenArtifact?: (artifact: ArtifactSource) => void;
 }
 
-export function A2UIAnswer({ text, renderText, streaming = false, onPrompt }: AnswerProps) {
+export function A2UIAnswer({
+  text,
+  renderText,
+  streaming = false,
+  onPrompt,
+  viewKey,
+  onOpenArtifact,
+}: AnswerProps) {
   const read = useMemo(createReader, []);
   const parts = useMemo(() => read(text, streaming), [read, text, streaming]);
   return (
@@ -185,7 +168,8 @@ export function A2UIAnswer({ text, renderText, streaming = false, onPrompt }: An
             <Views
               view={part.view}
               onPrompt={part.closed ? onPrompt : undefined}
-              awaitingClose={!part.closed && !!onPrompt}
+              viewKey={viewKey === undefined ? undefined : `${viewKey}/${i}`}
+              onOpenArtifact={onOpenArtifact}
             />
           );
         return <Fragment key={key}>{content}</Fragment>;
@@ -196,22 +180,27 @@ export function A2UIAnswer({ text, renderText, streaming = false, onPrompt }: An
 
 interface ResourceProps {
   source: string;
-  figureRequest?: FigureRequest;
+  /** Whether a question in it can be answered. Otherwise it is drawn as one that is over. */
+  asks?: boolean;
   onPrompt?: Prompt;
-  figure?: ReactNode;
+  viewKey?: string;
+  onOpenArtifact?: (artifact: ArtifactSource) => void;
 }
 
-export function A2UIResource({ source, onPrompt, figure, figureRequest }: ResourceProps) {
+export function A2UIResource({ source, asks = false, ...props }: ResourceProps) {
   const view = useMemo(() => decode(source, 'json'), [source]);
-  const { surfaceUri, artifactUri, args } = figureRequest ?? {};
-  const preview = useMemo(
-    () =>
-      surfaceUri && artifactUri
-        ? figurePreview(view.surfaces, { surfaceUri, artifactUri, args })
-        : undefined,
-    [view, surfaceUri, artifactUri, args]
-  );
+  const standing = useContext(AskStateContext);
   return (
-    <Views view={view} onPrompt={onPrompt} figure={figure} preview={figure ? preview : undefined} />
+    <AskStateContext.Provider value={asks ? standing : 'closed'}>
+      <Views view={view} {...props} />
+    </AskStateContext.Provider>
   );
+}
+
+/** The words a figure tool gives its page, when they are one figure's and nothing else. */
+export function figureSurface(source: string): Surface | null {
+  const { surfaces } = decode(source, 'json');
+  return surfaces.length === 1 && surfaces[0].components.get('root')?.component === 'Figure'
+    ? surfaces[0]
+    : null;
 }

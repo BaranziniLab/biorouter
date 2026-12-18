@@ -14,6 +14,7 @@ import { ACCOUNT_NAME_RULE } from './accountName';
 import { agentCopy } from '../../onboarding/copy';
 import { __resetDisclosureStoreForTests } from '../../privacy/disclosureCopy';
 import type { CodingAgentAuth, CodingAgentAvailability } from '../../onboarding/codingAgentStatus';
+import { menuKeys } from '../../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   getPrivacyDisclosure: vi.fn(),
@@ -443,7 +444,9 @@ describe('ProviderCatalog — institutions', () => {
 
     clickTab('commercial');
     expect(
-      screen.queryByRole('button', { name: catalogCopy.configureRow('Baseten decision models') })
+      screen.queryByRole('button', {
+        name: /(Set up|Configure|Use) Baseten decision models/,
+      })
     ).toBeNull();
     expect(screen.queryByText('Baseten decision models', { exact: true })).toBeNull();
     expect(screen.getByTestId('catalog-decision-models-commercial')).toHaveTextContent(
@@ -687,7 +690,7 @@ describe('ProviderCatalog — AI agents', () => {
     const row = await screen.findByTestId('provider-card-codex');
     await within(row).findByText('Not installed');
 
-    fireEvent.click(within(row).getByRole('button', { name: catalogCopy.configureRow('Codex') }));
+    fireEvent.click(within(row).getByRole('button', { name: catalogCopy.setUpRow('Codex') }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
     // The corrected command re-probed: the stale "Not installed" is gone, and the ready agent
@@ -1585,8 +1588,9 @@ describe('ProviderCatalog — anatomy', () => {
     const row = screen.getByTestId('provider-card-anthropic');
     expect(row).toHaveClass('biorouter-settings-row');
     expect(row.className).not.toMatch(/rounded-container|py-3|px-4/);
-    // The list is the shared settings list, so the rows share one hairline recipe.
-    expect(row.parentElement).toHaveClass('biorouter-settings-list');
+    // The rows share one parent (the list Show all opens), inside the shared settings list.
+    expect(row.parentElement).toHaveClass('br-provider-rows');
+    expect(row.parentElement?.parentElement).toHaveClass('biorouter-settings-list');
     // ...and the catalog opts out of the line by the shared scope (R-27), which draws it again in
     // forced colours; `providers.css` keys the hovered row's fill on this same element.
     const catalog = row.closest('.br-provider-catalog');
@@ -1594,7 +1598,7 @@ describe('ProviderCatalog — anatomy', () => {
     expect(catalog).toHaveClass('br-rows-flat');
   });
 
-  it('puts "Add custom provider" in the API list as a row', () => {
+  it('puts "Add custom provider" at the end of the API list, after its rows', () => {
     render(
       <ProviderCatalog
         providers={[provider('anthropic', {}, 'Anthropic')]}
@@ -1603,10 +1607,12 @@ describe('ProviderCatalog — anatomy', () => {
         initialTab="public"
       />
     );
-    const add = screen.getByTestId('add-custom-provider-card');
-    expect(add).toHaveClass('biorouter-settings-row');
-    expect(add).toHaveTextContent(catalogCopy.addCustom);
+    const add = screen.getByRole('button', { name: catalogCopy.addCustom });
+    expect(add).toBe(screen.getByTestId('add-custom-provider-card'));
     expect(add.querySelector('svg')).not.toBeNull();
+    expect(add.closest('[data-testid="catalog-section-api"]')).not.toBeNull();
+    const end = add.closest('.br-provider-list-end');
+    expect(end?.previousElementSibling).toHaveClass('br-provider-rows');
   });
 
   it('gives the agents’ section its reason as an InfoTip beside the heading', async () => {
@@ -1713,6 +1719,175 @@ describe('ProviderCatalog — anatomy', () => {
  * probe answered: a false empty state and a tab change under the pointer. A held catalog draws a
  * skeleton until its opening tab is known and then opens there at rest, and keeps it.
  */
+/**
+ * A long section opens on what matters (owner, 2026-12): the providers in use, the ones set up and
+ * a few suggestions, with the rest one click away. The order itself is `providerFold.test.ts`'s.
+ */
+describe('ProviderCatalog: folded sections', () => {
+  const NAMES = [
+    'Anthropic',
+    'OpenAI',
+    'Google',
+    'Azure',
+    'Baseten',
+    'Databricks',
+    'Groq',
+    'Mistral',
+    'Venice',
+    'xAI',
+    'Zai',
+  ];
+  const OPENS_ON = ['anthropic', 'openai', 'google', 'azure', 'baseten'];
+  const api = (setUp: readonly string[] = []) =>
+    NAMES.map((display) => {
+      const name = display.toLowerCase();
+      return provider(name, { is_configured: setUp.includes(name) }, display);
+    });
+  const drawn = (section = 'api') =>
+    within(screen.getByTestId(`catalog-section-${section}`))
+      .getAllByTestId(/^provider-card-/)
+      .map((row) => row.getAttribute('data-testid')!.replace('provider-card-', ''));
+  const showAll = () => screen.getByTestId('catalog-show-all-api');
+  const catalog = (
+    providers: ProviderDetails[],
+    over: Partial<React.ComponentProps<typeof ProviderCatalog>> = {}
+  ) => (
+    <ProviderCatalog
+      providers={providers}
+      mode="page"
+      configuredProvider={null}
+      initialTab="public"
+      {...over}
+    />
+  );
+
+  it('opens on what is in use and set up, then suggestions, and counts every provider', () => {
+    render(
+      catalog(api(['mistral', 'groq', 'xai']), {
+        configuredProvider: 'mistral',
+        alsoInUse: ['venice'],
+      })
+    );
+    expect(drawn()).toEqual(['mistral', 'venice', 'groq', 'xai', 'anthropic']);
+    expect(showAll()).toHaveTextContent('Show all 11 providers');
+    expect(showAll()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it.each(['page', 'settings', 'onboarding'] as const)(
+    'opens on suggestions when nothing is set up, with Add custom provider in reach (%s)',
+    (mode) => {
+      render(catalog(api(), { mode }));
+      expect(drawn()).toEqual(OPENS_ON);
+      const end = showAll().parentElement!;
+      expect(within(end).getByRole('button', { name: catalogCopy.addCustom })).toBeInTheDocument();
+    }
+  );
+
+  it('shows every provider on Show all, in the same order, and folds again on Show fewer', async () => {
+    const user = userEvent.setup();
+    render(catalog(api()));
+    const list = document.getElementById(showAll().getAttribute('aria-controls')!);
+    expect(list).toContainElement(screen.getByTestId('provider-card-anthropic'));
+
+    await user.click(showAll());
+    expect(drawn()).toEqual([...OPENS_ON, 'databricks', 'groq', 'mistral', 'venice', 'xai', 'zai']);
+    expect(showAll()).toHaveTextContent('Show fewer');
+    expect(showAll()).toHaveAttribute('aria-expanded', 'true');
+
+    // The rows above the control go, so the short section is brought back into view.
+    const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView');
+    try {
+      await user.click(showAll());
+      expect(drawn()).toEqual(OPENS_ON);
+      expect(showAll()).toHaveFocus();
+      expect(scrolled.mock.contexts).toEqual([screen.getByTestId('catalog-section-api')]);
+    } finally {
+      scrolled.mockRestore();
+    }
+  });
+
+  it('draws a short section whole, with no Show all', () => {
+    render(catalog(api().slice(0, 7)));
+    expect(drawn()).toHaveLength(7);
+    expect(screen.queryByTestId('catalog-show-all-api')).toBeNull();
+  });
+
+  it('leaves every row in place when one is set up, keeps it drawn when folded, and leads with it on the next visit', async () => {
+    const user = userEvent.setup();
+    const visit = render(catalog(api()));
+    await user.click(showAll());
+    const before = drawn();
+
+    visit.rerender(catalog(api(['venice']), { alsoInUse: ['venice'] }));
+    expect(drawn()).toEqual(before);
+    await user.click(showAll());
+    expect(drawn()).toEqual([...OPENS_ON, 'venice']);
+
+    visit.unmount();
+    render(catalog(api(['venice'])));
+    expect(drawn()).toEqual(['venice', 'anthropic', 'openai', 'google', 'azure']);
+  });
+
+  it('shows a provider added during the visit without opening the list', () => {
+    const { rerender } = render(catalog(api()));
+    rerender(catalog([...api(), provider('custom_lab', { is_configured: true }, 'A lab gateway')]));
+    expect(drawn()).toEqual([...OPENS_ON, 'custom_lab']);
+    expect(showAll()).toHaveTextContent('Show all 12 providers');
+  });
+
+  it('takes the order once the bound provider has been read, not before', async () => {
+    const { rerender } = render(
+      catalog(api(), { configuredProvider: undefined, holdUntilSettled: true })
+    );
+    await act(async () => {});
+    expect(screen.queryByTestId('catalog-section-api')).toBeNull();
+    rerender(catalog(api(), { configuredProvider: 'zai', holdUntilSettled: true }));
+    expect(drawn()[0]).toBe('zai');
+  });
+
+  it('keeps a row drawn while its confirm is open, and after the confirm closes', async () => {
+    const user = userEvent.setup();
+    const confirming = (name: string | null) => (row: ProviderDetails) =>
+      row.name === name ? { below: <p>Check anyway?</p> } : null;
+    const { rerender } = render(catalog(api(), { decorateRow: confirming(null) }));
+    await user.click(showAll());
+    rerender(catalog(api(), { decorateRow: confirming('xai') }));
+    await user.click(showAll());
+    expect(drawn()).toEqual([...OPENS_ON, 'xai']);
+    expect(screen.getByText('Check anyway?')).toBeInTheDocument();
+
+    rerender(catalog(api(), { decorateRow: confirming(null) }));
+    expect(drawn()).toEqual([...OPENS_ON, 'xai']);
+  });
+
+  it('folds any section by the same rule, and keeps a row whose panel is open', async () => {
+    const user = userEvent.setup();
+    const gateway = {
+      ...PRIVATE_REMOTE,
+      institutions: UCSF,
+      resolved_tier: 'private' as ProviderTier,
+      affiliation: { kind: 'institutions', institutions: UCSF } as ProviderDetails['affiliation'],
+      is_configured: false,
+    };
+    render(
+      catalog(
+        [
+          ...Array.from({ length: 8 }, (_, i) => provider(`g${i}`, gateway, `Gateway ${i}`)),
+          provider('versa_azure', gateway, 'Versa API Azure'),
+        ],
+        { mode: 'onboarding', initialTab: 'institutional' }
+      )
+    );
+    const fold = screen.getByTestId('catalog-show-all-ucsf');
+    expect(drawn('ucsf')).toEqual(['g0', 'g1', 'g2', 'g3', 'g4']);
+    await user.click(fold);
+    await user.click(screen.getByTestId('provider-row-toggle-versa_azure'));
+    await user.click(fold);
+    expect(drawn('ucsf')).toEqual(['g0', 'g1', 'g2', 'g3', 'g4', 'versa_azure']);
+    expect(screen.getByTestId('provider-row-panel-versa_azure')).toBeInTheDocument();
+  });
+});
+
 describe('ProviderCatalog — settling (FR-R1-1)', () => {
   const rows = [
     provider('llamacpp', PRIVATE_LOCAL, 'Llama Server'),
@@ -2196,6 +2371,47 @@ describe('ProviderCatalog: account menu', () => {
       expect(screen.queryByRole('dialog', { name: 'Sign Codex (Lab) out?' })).toBeNull()
     );
     expect(await screen.findByText('Not signed in')).toBeInTheDocument();
+  });
+
+  it('gives every item its letter, and one S to the sign-in action that fits the account', async () => {
+    const user = userEvent.setup();
+    mocks.listProviderProfiles.mockResolvedValue(listing());
+    const account = (state: string) => ({
+      account: 'codex@lab',
+      provider: 'codex',
+      displayName: 'Codex (Lab)',
+      main: false,
+      state,
+      loginCommand: 'biorouter models profile login codex@lab',
+    });
+    const always: [string, string | null][] = [
+      [catalogCopy.addAccount, 'A'],
+      [catalogCopy.rename, 'R'],
+    ];
+    const signIn: [string, string | null] = [catalogCopy.signIn, 'S'];
+    const signOut: [string, string | null] = [catalogCopy.signOut, 'S'];
+    const remove: [string, string | null] = [catalogCopy.removeAccount, 'Backspace'];
+
+    for (const [accounts, offered] of [
+      [[account('signed_in')], [signOut]],
+      [[account('signed_in_api_key')], [signOut]],
+      [[account('not_signed_in')], [signIn]],
+      // Nothing has read the folder yet, or its CLI could not say: both stay within reach.
+      [[account('unknown')], [signIn, [catalogCopy.signOut, null]]],
+      [[], [signIn, [catalogCopy.signOut, null]]],
+    ] as const) {
+      mocks.codingAgentAccounts.mockClear();
+      mocks.codingAgentAccounts.mockResolvedValue({ data: { accounts } });
+      const { unmount } = render(
+        <ProviderCatalog mode="settings" initialTab="public" accountMenu providers={rows()} />
+      );
+      await screen.findByTestId('provider-row-menu-codex@lab');
+      await waitFor(() => expect(mocks.codingAgentAccounts).toHaveBeenCalled());
+      await act(async () => {});
+      await openMenu(user, 'codex@lab');
+      expect(menuKeys(await screen.findByRole('menu'))).toEqual([...always, ...offered, remove]);
+      unmount();
+    }
   });
 
   it("shows a stored account's state and a same-account warning on its row", async () => {

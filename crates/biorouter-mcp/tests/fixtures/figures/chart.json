@@ -1,0 +1,1 @@
+{"data": {"type": "bar", "title": "Responders by dose level", "subtitle": "Phase II, n=96", "labels": ["0 mg", "25 mg", "50 mg", "100 mg", "200 mg"], "xAxisLabel": "Dose", "yAxisLabel": "Responders (%)", "datasets": [{"label": "Week 12", "data": [8, 19, 34, 52, 58]}, {"label": "Week 24", "data": [6, 17, 36, 57, 66]}]}}

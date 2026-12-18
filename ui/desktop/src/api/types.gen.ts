@@ -138,6 +138,15 @@ export type ActionRequiredData = {
     id: string;
     message: string;
     requested_schema: unknown;
+    /**
+     * The extension that asks, by the name Biorouter has it under.
+     */
+    server?: string | null;
+    /**
+     * The view Biorouter draws the question from, as a list of A2UI messages. Only the
+     * built-in A2UI extension sends one; without it, the card is drawn from the schema.
+     */
+    surface?: unknown;
 } | {
     actionType: 'elicitationResponse';
     id: string;
@@ -524,7 +533,6 @@ export type BrowserGrant = 'observe' | 'act';
 
 export type BrowserUseConsentRequest = {
     challenge_id: string;
-    grant: BrowserGrant;
     lifetime?: ActLifetime | null;
     session_id: string;
 };
@@ -546,7 +554,7 @@ export type BrowserUseStatus = {
     challenge_id: string;
     destination: string;
     /**
-     * The consent the card shows for `requested` (or for the active grant).
+     * The consent the card shows.
      */
     disclosure: string;
     /**
@@ -554,10 +562,6 @@ export type BrowserUseStatus = {
      */
     enabled: boolean;
     model: string;
-    /**
-     * Reading is allowed for this chat.
-     */
-    observe: boolean;
     provider: string;
     public_model: boolean;
     requested?: BrowserGrant | null;
@@ -741,6 +745,11 @@ export type CatalogBundle = {
      */
     builtin: boolean;
     /**
+     * The exact text a switch for the whole bundle saves: the bare id, or
+     * `<id>/` for a links bundle, whose members keep their bare names.
+     */
+    choice?: string;
+    /**
      * The credit line its members' front matter agrees on. Absent when they
      * differ, as in a bundle with components written for Biorouter: the
      * interface then uses the BAAM catalog's line for the bundle's id.
@@ -754,6 +763,12 @@ export type CatalogBundle = {
      * The curator line its members agree on.
      */
     curatedBy?: string | null;
+    /**
+     * The plugin manifest's description, else the description of the member
+     * named after the bundle or of the package's entry point. Safe for a
+     * model.
+     */
+    description?: string | null;
     directory: string;
     /**
      * The package's own display name when a manifest supplied one, else the
@@ -773,6 +788,7 @@ export type CatalogBundle = {
     name: string;
     origin?: CreditOrigin | null;
     package?: PackageSummary | null;
+    removal?: Removal;
     /**
      * Member skill names, sorted.
      */
@@ -780,6 +796,13 @@ export type CatalogBundle = {
     source: SkillSource;
     sourceRoot: string;
     state: SkillState;
+    /**
+     * The first sentence of the bundle folder's `README.md`, read only when
+     * there is no description. For the person's screen only: no model path
+     * reads it.
+     */
+    summary?: string | null;
+    switchState?: SwitchState;
 };
 
 export type CatalogChangeReason = 'install' | 'uninstall' | 'update' | 'enable' | 'disable' | 'import' | 'settings';
@@ -942,6 +965,12 @@ export type CatalogSkill = {
      */
     carried?: Array<CarriedChoice>;
     /**
+     * The exact text a switch for this skill saves, in `add`, `remove` and
+     * `disabled[]`. The bare name, except a member named after its bundle
+     * folder, which saves `<bundle>/<name>` (`skill_bundles`).
+     */
+    choice?: string;
+    /**
      * `metadata.credit`: the credit line, in the BAAM page's words.
      */
     credit?: string | null;
@@ -971,12 +1000,19 @@ export type CatalogSkill = {
      */
     name: string;
     origin?: CreditOrigin | null;
+    removal?: Removal;
     /**
      * The installed skill or bundle the stub resolves to here. While it is
      * set, `state` is that replacement's, so the two rows move together, and
      * every write naming this skill is saved under the replacement.
      */
     replacement?: string | null;
+    /**
+     * The command that loads this skill in a chat: `/name`, or
+     * `/<bundle>:<name>` when a command or workflow holds the name. Null when
+     * the name cannot be typed.
+     */
+    slash?: string | null;
     /**
      * Root-relative logical path, `/`-separated on every platform
      * (`superpowers/brainstorming`). What `biorouter skill list` prints.
@@ -4042,8 +4078,18 @@ export type EffectiveChatLimit = {
 };
 
 export type ElicitationResponseRequest = {
+    /**
+     * Nobody was there to answer.
+     */
     cancelled?: boolean;
+    /**
+     * The answer, one value for each field.
+     */
     data?: unknown;
+    /**
+     * The person passed on the question, or wrote something else instead.
+     */
+    declined?: boolean;
     id: string;
     session_id: string;
 };
@@ -4251,6 +4297,20 @@ export type FieldKind = 'secret' | 'address' | 'setting';
  * Where a field sits in the form.
  */
 export type FieldPlace = 'main' | 'advanced' | 'hidden';
+
+/**
+ * Everything the person has chosen for one figure. An empty list is the figure as it was made.
+ */
+export type FigureLookRequest = {
+    quick: Array<QuickLook>;
+};
+
+export type FigureLookResponse = {
+    /**
+     * What is kept for the figure, each look once.
+     */
+    quick: Array<QuickLook>;
+};
 
 /**
  * A file selection the person made, as `POST /crew/files` and its confirm route answer it:
@@ -4967,6 +5027,12 @@ export type InstalledPackage = {
     directory: string;
     displayName: string;
     entryPoint?: string | null;
+    /**
+     * One fixed sentence when an item this install added shows the plain
+     * mark ([`ImportPlan::icon_note`]), absent when every icon is fine. The
+     * install toast shows it, and nothing else repeats it.
+     */
+    iconNote?: string | null;
     id: string;
     kind: ImportKind;
     /**
@@ -6738,6 +6804,93 @@ export type OrchestrationSnapshot = {
 export type Outcome = 'passed' | 'warning' | 'failed' | 'skipped';
 
 /**
+ * One icon on the wire: numbers and hex colours only. The schema of [`Icon`], as the page reads it.
+ */
+export type PackageIcon = {
+    /**
+     * 0 to 2, `#rrggbb`, already held to the accent's band.
+     */
+    accents?: Array<string>;
+    /**
+     * `#rrggbb`, already held to the tile's band.
+     */
+    color: string;
+    /**
+     * 1 to 10.
+     */
+    marks: Array<PackageIconMark>;
+};
+
+/**
+ * One mark of an icon.
+ */
+export type PackageIconMark = {
+    /**
+     * Absolute `M L C Q A Z` only, numbers with at most 3 decimals, at most 2,000 characters.
+     */
+    d: string;
+    /**
+     * `0` the line colour, `1` and `2` an accent; absent means no fill.
+     */
+    fill?: number | null;
+    /**
+     * `0`, the line colour; absent means no stroke. Accents are never strokes.
+     */
+    stroke?: number | null;
+};
+
+/**
+ * Every item's icon, as the page receives it. Absent means the kind's plain mark, or, while
+ * `pending`, not yet known.
+ */
+export type PackageIcons = {
+    /**
+     * By app id.
+     */
+    applications: {
+        [key: string]: PackageIcon;
+    };
+    /**
+     * By bundle name (`CatalogBundle.name`).
+     */
+    bundles: {
+        [key: string]: PackageIcon;
+    };
+    /**
+     * By config key; Biorouter's own included.
+     */
+    extensions: {
+        [key: string]: PackageIcon;
+    };
+    /**
+     * The marketplace's, by `skill:<registry id>`, `extension:<registry id>`, `workflow:<id>`.
+     */
+    market: {
+        [key: string]: PackageIcon;
+    };
+    /**
+     * Some items were not reached in time, or the marketplace's map is still being read. Ask again.
+     */
+    pending?: boolean;
+    /**
+     * A hash of the six maps: unchanged means nothing new to draw.
+     */
+    revision: string;
+    /**
+     * By skill name.
+     */
+    skills: {
+        [key: string]: PackageIcon;
+    };
+    /**
+     * By the id the Workflows page uses for a local workflow.
+     */
+    workflows: {
+        [key: string]: PackageIcon;
+    };
+};
+
+/**
  * The part of an installed package's record the interface needs. The full
  * record lives beside the skills as `biorouter-package.json`; see
  * `crate::agents::skill_package`.
@@ -7580,6 +7733,11 @@ export type Question = {
     threshold?: Threshold | null;
 };
 
+/**
+ * One of the looks offered under a figure. The page knows them by these names (`quick` in `figure-style.json`).
+ */
+export type QuickLook = 'larger' | 'fewer' | 'other';
+
 export type RawAudioContent = {
     data: string;
     mimeType: string;
@@ -7753,6 +7911,11 @@ export type RedactedThinkingContent = {
  * bridge. "Off" is the absence of a work folder, not a level.
  */
 export type RemoteAccess = 'folder' | 'full';
+
+/**
+ * What Remove would delete for one catalog row.
+ */
+export type Removal = 'folder' | 'link' | 'none';
 
 export type RemoveExtensionRequest = {
     name: string;
@@ -8525,6 +8688,11 @@ export type Session = {
     message_count: number;
     model_config?: ModelConfig | null;
     name: string;
+    /**
+     * Where a chat came from: `workflow` when it carries a saved workflow, as a
+     * scheduled run of one does too.
+     */
+    origin?: 'workflow' | null;
     output_tokens?: number | null;
     /**
      * Id of the parent session that spawned this one as a subagent (BR-71).
@@ -8729,13 +8897,15 @@ export type SessionOrigin = 'all' | 'regular' | 'acp';
  */
 export type SessionSkillsRequest = {
     /**
-     * Skill (or bundle) names to enable for this conversation, even where the
-     * machine-wide preference has them off.
+     * The `choice` of each skill or bundle to enable for this conversation,
+     * even where the machine-wide preference has it off. A bundle's switch
+     * also clears its members' own entries.
      */
     add?: Array<string>;
     /**
-     * Skill (or bundle) names to disable for this conversation, even where the
-     * machine-wide preference has them on.
+     * The `choice` of each skill or bundle to disable for this conversation,
+     * even where the machine-wide preference has it on. A links bundle also
+     * saves each member's own choice, so they stay off if the group goes.
      */
     remove?: Array<string>;
     sessionId: string;
@@ -8798,6 +8968,11 @@ export type SessionSummary = {
     id: string;
     message_count: number;
     name: string;
+    /**
+     * Where a chat came from: `workflow` when it carries a saved workflow, as a
+     * scheduled run of one does too.
+     */
+    origin?: 'workflow' | null;
     /**
      * BR-71: `sub_agent` rows are grouped under this parent in History.
      */
@@ -10183,6 +10358,12 @@ export type SuccessCheck = {
     type: 'JsonSchema';
 };
 
+/**
+ * A bundle's switch, worked out from its members (old-name stubs do not
+ * count).
+ */
+export type SwitchState = 'on' | 'off' | 'some';
+
 export type SystemInfo = {
     app_version: string;
     architecture: string;
@@ -10661,9 +10842,14 @@ export type UpsertProviderProfile = {
 };
 
 /**
+ * What one "By chat" row stands for.
+ */
+export type UsageChatKind = 'chat' | 'scheduled' | 'subagent' | 'deleted' | 'withheld';
+
+/**
  * How `get_usage_report` buckets the per-turn ledger.
  */
-export type UsageGroup = 'day' | 'model' | 'day_model';
+export type UsageGroup = 'day' | 'model' | 'day_model' | 'month' | 'provider' | 'chat';
 
 /**
  * A pair of limits; `null` is unlimited on that axis.
@@ -10738,6 +10924,36 @@ export type UsageLimitsResponse = {
     monthlyTokenLimit?: number | null;
 };
 
+/**
+ * The chat a [`UsageGroup::Chat`](super::UsageGroup::Chat) row belongs to.
+ */
+export type UsageReportChat = {
+    kind: UsageChatKind;
+    /**
+     * The chat's name, or `None` when it has none yet (and always for the
+     * deleted and withheld rows).
+     */
+    name?: string | null;
+    /**
+     * The chat's id, to open it. `None` for the deleted and withheld rows.
+     */
+    sessionId?: string | null;
+    /**
+     * The subagents' priced dollars, already inside the row's own cost.
+     * `None` when nothing of theirs is priced (or there are none).
+     */
+    subagentCost?: number | null;
+    /**
+     * The subagents' billed tokens, already inside the row's own totals.
+     * `None` when one of their requests reported no billed total.
+     */
+    subagentTotalTokens?: number | null;
+    /**
+     * Subagents whose usage is counted in this row.
+     */
+    subagents?: number;
+};
+
 export type UsageReportResponse = {
     /**
      * Echoed resolved window bounds (unix seconds), so the client can render
@@ -10773,6 +10989,7 @@ export type UsageReportRow = {
      * historical incompleteness; it must not be presented as a measured zero.
      */
     cacheReadTokens?: number | null;
+    chat?: UsageReportChat | null;
     cost?: number | null;
     /**
      * `true` when cache cost is omitted because a contributing model has no
@@ -10994,6 +11211,15 @@ export type Workflow = {
     decision_settings?: DecisionSettings | null;
     description: string;
     extensions?: Array<ExtensionConfig> | null;
+    /**
+     * The workflow's own icon: the text of an `icon.svg`, written under `icon: |`, as the
+     * maker's guide (`docs/extensions/package-icons.md`) says. Read as written, and written back
+     * as a block the icon finder reads ([`icon_block_text`]: only its whitespace may change); the
+     * icon reader checks it wherever it is drawn, and a refused or missing icon shows the plain
+     * mark. Any value that is not a string reads as no icon, so a stray `icon:` never costs the
+     * workflow. The last key, so `to_yaml` writes it last.
+     */
+    icon?: string | null;
     instructions?: string | null;
     knowledge_bases?: WorkflowKnowledgeBases | null;
     orchestration_plan?: WorkflowPlan | null;
@@ -17208,6 +17434,33 @@ export type StartTetrateSetupResponses = {
 
 export type StartTetrateSetupResponse = StartTetrateSetupResponses[keyof StartTetrateSetupResponses];
 
+export type PackageIconsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/icons';
+};
+
+export type PackageIconsErrors = {
+    /**
+     * Unauthorized - invalid secret key
+     */
+    401: unknown;
+    /**
+     * The icons could not be read
+     */
+    500: unknown;
+};
+
+export type PackageIconsResponses = {
+    /**
+     * Every item's icon
+     */
+    200: PackageIcons;
+};
+
+export type PackageIconsResponse = PackageIconsResponses[keyof PackageIconsResponses];
+
 export type InterruptData = {
     body: InterruptRequest;
     path?: never;
@@ -20115,6 +20368,54 @@ export type GetSessionExtensionsResponses = {
 
 export type GetSessionExtensionsResponse = GetSessionExtensionsResponses[keyof GetSessionExtensionsResponses];
 
+export type SetFigureLookData = {
+    body: FigureLookRequest;
+    path: {
+        /**
+         * The chat the figure is in
+         */
+        session_id: string;
+        /**
+         * The figure, by the id its result gives it
+         */
+        figure_id: string;
+    };
+    query?: never;
+    url: '/sessions/{session_id}/figures/{figure_id}/look';
+};
+
+export type SetFigureLookErrors = {
+    /**
+     * An invalid session id, figure id or body (plain text)
+     */
+    400: unknown;
+    /**
+     * Unauthorized - Invalid or missing API key
+     */
+    401: unknown;
+    /**
+     * Refused: the chat is out of reach, or the request does not carry the person's proof (plain text)
+     */
+    403: unknown;
+    /**
+     * Session not found (plain text)
+     */
+    404: unknown;
+    /**
+     * Internal server error
+     */
+    500: unknown;
+};
+
+export type SetFigureLookResponses = {
+    /**
+     * What is kept for the figure
+     */
+    200: FigureLookResponse;
+};
+
+export type SetFigureLookResponse = SetFigureLookResponses[keyof SetFigureLookResponses];
+
 export type UpdateSessionNameData = {
     body: UpdateSessionNameRequest;
     path: {
@@ -20743,6 +21044,10 @@ export type RemoveSkillPackageErrors = {
      * No such package
      */
     404: unknown;
+    /**
+     * A folder Biorouter does not delete: one link of a links bundle, or a plugin folder outside Biorouter's own skills root (body = plain text)
+     */
+    409: unknown;
 };
 
 export type RemoveSkillPackageResponses = {
@@ -21318,7 +21623,7 @@ export type GetUsageReportData = {
          */
         to?: number | null;
         /**
-         * Bucketing: day (default), model, or day_model
+         * Bucketing: day (default), month, model, provider, chat, or day_model
          */
         group?: UsageGroup | null;
     };

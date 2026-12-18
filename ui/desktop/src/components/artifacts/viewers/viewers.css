@@ -1,0 +1,97 @@
+/* The viewers' own rules (panel.md 8.1, 22): what a viewer draws beside its content, and the image
+   at a zoom. The paper, the pages and the panel's frame stay in main.css and preview-panel.css.
+
+   Authored CSS keyed on classes and data attributes, never newly written Tailwind strings: under
+   BIOROUTER_NO_HMR the class scanner is blind and a new utility never generates. */
+
+/* A viewer whose content scrolls inside it, with something standing over that content. */
+.br-viewer {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+}
+
+/* Quiet pills over the content's corner: the page, the sheet, the zoom. They float over what they
+   describe, so they keep the hairline a floating surface has, and no shadow. 14px from the edge
+   clears the scrollbar. */
+.br-content-corner {
+  position: absolute;
+  inset-inline-end: 14px;
+  bottom: 12px;
+  z-index: 2;
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: calc(100% - 28px);
+  pointer-events: none;
+}
+
+.br-corner-pill {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 1px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-element);
+  background: var(--background-default);
+  color: var(--text-muted);
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+  pointer-events: auto;
+  user-select: none;
+}
+
+.br-corner-pill__text {
+  overflow: hidden;
+  padding-inline: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A picture of the content is of the content: nothing that stands over it is in it. */
+[data-capturing] .br-content-corner {
+  visibility: hidden;
+}
+
+/* One view of an answer, in the reading column, with air above and below. */
+.br-viewer-surface {
+  box-sizing: content-box;
+  max-width: var(--measure-chat);
+  margin-inline: auto;
+  padding: 24px var(--paper-gutter) 64px;
+}
+
+/* A picture at a zoom that is neither Fit nor 1:1 takes its size from its own pixels. */
+.br-preview-image[data-fit='zoom'] > img {
+  width: calc(var(--image-width) * var(--image-zoom) * 1px);
+  max-width: none;
+  max-height: none;
+  flex: none;
+}
+
+/* The sheet picker stands in a pill, which draws the edge and the ground. */
+.br-corner-pill .br-preview-select {
+  background: transparent;
+  color: var(--text-default);
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+}
+
+.br-corner-pill .br-preview-select:is(:hover, [data-state='open']) {
+  background: var(--background-fill);
+}
+
+/* How many calls the filters leave, or the ones that are new: the end of the filters' line. */
+.br-dh-count,
+.br-dh__filters .br-dh-new-calls {
+  margin-inline-start: auto;
+}
+
+.br-dh-count {
+  color: var(--text-muted);
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+}

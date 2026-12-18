@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ChatTabStrip, ChatTabStripProps } from './ChatTabStrip';
 import { ChatTab } from './chatGroupsTypes';
 
@@ -52,6 +52,30 @@ describe('ChatTabStrip — the privacy marking on the tab glyph', () => {
     const glyph = screen.getAllByTestId('chat-kind-icon')[0];
     expect(glyph).toHaveAttribute('data-privacy', 'unknown');
     expect(glyph.getAttribute('aria-label')).toBe('Chat, privacy not yet known');
+  });
+
+  /** With room for the whole title, the glyph's words are all the tooltip says. */
+  it('says what a marked glyph means on hover, and nothing over an ordinary chat', async () => {
+    const roomy = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue(new DOMRect(0, 0, 196, 20));
+    const hoverText = async (over: Partial<ChatTabStripProps>) => {
+      const { unmount } = renderStrip(over);
+      const button = screen.getByRole('tab');
+      fireEvent.keyDown(document.body, { key: 'Tab' });
+      fireEvent.focus(button);
+      fireEvent.keyUp(document.body, { key: 'Tab' });
+      await act(async () => {});
+      const text = screen.queryByRole('tooltip')?.textContent ?? null;
+      unmount();
+      return text;
+    };
+    expect(await hoverText({ privacyTiers: { s1: 'private' } })).toBe('Private chat');
+    expect(
+      await hoverText({ privacyTiers: { s1: 'public' }, sessionTypes: { s1: 'terminal' } })
+    ).toBe('Terminal chat');
+    expect(await hoverText({ privacyTiers: { s1: 'public' } })).toBeNull();
+    roomy.mockRestore();
   });
 
   it('reports only the fully visible active private icon and clears it on switch', () => {

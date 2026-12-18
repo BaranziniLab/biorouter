@@ -1,6 +1,14 @@
+import { AskPaneContext, offersContinue, useNewAskPane } from '../a2ui/askPane';
 import { useAnswerDraft } from '../a2ui/composerDraft';
-import { proseOnly } from '../a2ui/answerText';
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useOpenChatForSettings } from '../settings/windowOwners';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { SearchView } from './conversation/SearchView';
@@ -10,11 +18,11 @@ import { MainPanelLayout } from './Layout/MainPanelLayout';
 import ChatInput from './ChatInput';
 import { AgentCapabilityControls } from './agentControls/AgentCapabilityControls';
 import { deriveWorkingDirLocked } from './bottom_menu/DirSwitcher';
-import { ScrollArea, ScrollAreaHandle } from './ui/scroll-area';
+import type { ScrollAreaHandle } from './ui/scroll-area';
+import { TranscriptScrollArea } from './TranscriptSelectionMenu';
 import { useFileDrop } from '../hooks/useFileDrop';
 import { selectBilledTokens } from '../utils/billedTokens';
 import { artifactRefreshTarget } from '../utils/artifactRefresh';
-import { imageExtensionAlternation } from '../utils/imageFormats';
 import { useArtifactPanelAccess } from './artifacts/useArtifactPanelAccess';
 import { mostCompleteBilledTokens } from '../utils/usageAccounting';
 import { Message, type Session } from '../api';
@@ -104,7 +112,11 @@ import { getInitialWorkingDir } from '../utils/workingDir';
 import { useConfig } from './ConfigContext';
 import { useTerminalDock } from '../contexts/TerminalDockContext';
 import { runInTerminal } from '../utils/terminalRunChannel';
+import { focusMessageBox, focusTerminal } from '../shortcuts/areas';
+import { useCommandSlot } from '../shortcuts/commandSlots';
+import { keyAria, withKeyHint } from '../shortcuts/hint';
 import { isBrowserSurface } from '../utils/surface';
+import { isTerminalFocused } from '../utils/terminalFocus';
 import { SessionNamePill } from './SessionNamePill';
 import { useBoundAffiliation } from './privacy/useBoundAffiliation';
 import { getSessionTitlePadding } from './Layout/TitlebarControls';
@@ -116,9 +128,27 @@ import { restoreComposerText } from '../utils/composerRestore';
 import { composerDraftKeyForTab, existingChatComposerDraftKey } from '../utils/composerDrafts';
 import { Greeting } from './common/Greeting';
 import { navigateToRoute } from '../utils/navigationUtils';
-import { unwrapGuardrailFrameInContent } from '../utils/guardrailFrame';
 import ArtifactViewer from './artifacts/ArtifactViewer';
 import { useArtifactPanel } from './artifacts/useArtifactPanel';
+import {
+  ArtifactChatProvider,
+  useArtifactIndexStore,
+  useOpenFromTranscript,
+  type ArtifactChatContextValue,
+  type FigureRenderError,
+} from './artifacts/ArtifactChatContext';
+import {
+  artifactSources,
+  buildArtifactIndex,
+  streamingAnswerIndex,
+  type ArtifactEntry,
+  type ArtifactIndex,
+} from './artifacts/artifactIndex';
+import { PanelHeaderButton } from './artifacts/panel/PanelHeaderButton';
+import { panelStore } from './artifacts/panel/panelStore';
+import { usePanelCommands } from './artifacts/panel/panelToggleRegistry';
+import { usePanel } from './artifacts/panel/usePanel';
+import { usePanelSelection } from './artifacts/panel/usePanelSelection';
 import InAppTerminalDock from './InAppTerminalDock';
 import {
   ChatTurnError,
@@ -128,29 +158,13 @@ import {
 import { ChatTurnStopped } from './conversation/ChatTurnStopped';
 import { transcriptEndsStopped } from './conversation/turnStoppedNotice';
 import { latestUsageLimitNoticeKey } from './conversation/usageLimitTranscript';
-import type { ArtifactRenderError } from './artifacts/ArtifactViewer';
 import type { ArtifactSource } from './artifacts/artifactTypes';
-import type { LiveBrowserShare } from './artifacts/WebPagePreview';
-import {
-  artifactSourceFromResourceLink,
-  artifactSourceFromResource,
-  basenameFromPath,
-  fileArtifactPathsFromSuccessfulToolCall,
-} from './artifacts/artifactUtils';
-import { referencedFilePaths } from './artifacts/artifactFileProvenance';
 import {
   useFileLinkExistences,
   type FileLinkExistence,
   type FilePathCheckRequest,
 } from './artifacts/fileLinkStatus';
-import type {
-  CallToolResponse,
-  Content,
-  EmbeddedResource,
-  ProviderDetails,
-  RawResource,
-  ResourceContents,
-} from '../api';
+import type { ProviderDetails } from '../api';
 import { CHAT_COLUMN_CHROME } from './Layout/yieldLadder';
 import { SubagentComposerSlot } from './subagent/SubagentComposerSlot';
 import { composerSlotMode, subagentComposerKind } from './subagent/subagentReadOnly';
@@ -180,41 +194,6 @@ import { useChatGroups } from '../contexts/ChatGroupsContext';
 // from a finished conversation — reopening an old figure, editing an app's code,
 // deleting it — and must not silently resume the chat.
 const ARTIFACT_REPAIR_ACTIVE_GRACE_MS = 15_000;
-// The image half of this alternation is generated from `utils/imageFormats`, so
-// adding a format cannot leave prose discovery behind. The non-image half stays
-// a literal: it is a deliberately closed list, not a mirror of another set.
-//
-// Anchors a path may start with — absolute, home-relative, dot-relative, a
-// Windows drive, a UNC share, or a `file://` URI.
-const ARTIFACT_PATH_ANCHOR = String.raw`(?:file://|~[\\/]|\.{1,2}[\\/]|[a-z]:[\\/]|/|\\\\)`;
-// What may follow the path before the sentence resumes.
-const ARTIFACT_PATH_TAIL = String.raw`(?=$|[\s)\]},;]|[.!?](?=$|[\s)\]},;]))`;
-const ARTIFACT_PATH_BODY = String.raw`[^\s)\]}\x60"'<>]`;
-// ⚠ **A DIRECTORY is recognised by its trailing slash, and by nothing else.**
-// Four sibling files named in prose were offered as artifacts while the folder
-// holding them was not, because the only shape this matched was `.` plus an
-// extension from the closed list above. Everything downstream already handles a
-// folder — `looksLikePreviewableFile` accepts one, the main process stats the
-// path and answers `kind: 'directory'`, and the panel has `DirectoryTreePreview`
-// — so the whole gap was here, in collection.
-//
-// The temptation is to accept any extensionless path. Do not: `/usr/bin`,
-// `/dev/null` and half the command lines in a transcript are indistinguishable
-// from an extensionless file, and every one of them would become a tab. A
-// trailing slash is what the assistant actually writes when it means a folder,
-// and it is unambiguous.
-const PREVIEWABLE_TEXT_ARTIFACT_RE = new RegExp(
-  String.raw`(?<![^\s(\[{])${ARTIFACT_PATH_ANCHOR}(?:` +
-    // A file: named extension, optionally followed by a line/fragment suffix.
-    String.raw`${ARTIFACT_PATH_BODY}+\.(?:` +
-    `html?|${imageExtensionAlternation()}|` +
-    String.raw`pdf|docx|xlsx|pptx|ipynb|sql|md|qmd|rmd|txt|log|json|csv|tsv|ya?ml|toml|xml|css|ts|tsx|js|jsx|py|r|rs|go|java|c|cpp|h|hpp)(?::\d+|#L\d+|%[^\s)\]}\x60"'<>.,!?;]*)?` +
-    // …or a directory, which is any path that ends in a separator. The file
-    // branch is first so `/work/out/plot.png` is never truncated to `/work/out/`.
-    String.raw`|${ARTIFACT_PATH_BODY}*[\\/]` +
-    String.raw`)${ARTIFACT_PATH_TAIL}`,
-  'gi'
-);
 
 // Whether an artifact render failure should be fed back to the agent to fix.
 //
@@ -234,8 +213,9 @@ export function shouldAutoRepairArtifact(
   return now - lastAgentActiveAt < ARTIFACT_REPAIR_ACTIVE_GRACE_MS;
 }
 
-// Bank saved artifacts on hydration so only new non-file resources can
-// auto-open. Disk files enter the preview through transcript clicks.
+// Nothing a chat makes opens the side panel by itself, except an app it has just
+// built or launched (artifacts.md 5). Apps a saved chat already had are banked when
+// it loads, so opening a chat opens nothing.
 export type ArtifactAutoOpenDecision =
   | { action: 'wait' }
   | { action: 'snapshot'; knownKeys: Set<string> }
@@ -249,14 +229,6 @@ export function decideArtifactAutoOpen(params: {
   reportedMessageCount: number;
   loadedMessageCount: number;
   artifactKeys: readonly string[];
-  /**
-   * The mentioned-file existence gate has not settled, so `artifactKeys` is a
-   * PARTIAL list. Required rather than optional: a caller that forgets it takes
-   * a baseline mid-sweep, and every path confirmed a moment later then reads as
-   * newly created — springing the panel on a reopened saved session, which is
-   * the exact failure the snapshot exists to prevent.
-   */
-  gatePending: boolean;
   suppressedKeys?: ReadonlySet<string>;
 }): ArtifactAutoOpenDecision {
   const {
@@ -265,7 +237,6 @@ export function decideArtifactAutoOpen(params: {
     reportedMessageCount,
     loadedMessageCount,
     artifactKeys,
-    gatePending,
     suppressedKeys,
   } = params;
 
@@ -273,8 +244,7 @@ export function decideArtifactAutoOpen(params: {
     // A saved session that claims messages but has not hydrated its transcript
     // yet: snapshotting now would bank an empty baseline and then treat the
     // whole history as "new", springing the panel on reopen. Defer the baseline.
-    // A gate still resolving is the same hazard on a shorter timescale.
-    if ((reportedMessageCount > 0 && loadedMessageCount === 0) || gatePending) {
+    if (reportedMessageCount > 0 && loadedMessageCount === 0) {
       return { action: 'wait' };
     }
     return { action: 'snapshot', knownKeys: new Set(artifactKeys) };
@@ -285,8 +255,8 @@ export function decideArtifactAutoOpen(params: {
   artifactKeys.forEach((key, index) => {
     if (nextKnown.has(key)) return;
     nextKnown.add(key);
-    if (key.startsWith('file:') || suppressedKeys?.has(key)) return;
-    openIndex = index; // the newest unseen artifact wins
+    if (suppressedKeys?.has(key)) return;
+    openIndex = index; // the newest unseen app wins
   });
 
   if (openIndex < 0) {
@@ -307,6 +277,71 @@ export function keepCurrentLiveAppPreview(
     target?.startsWith('app:') === true &&
     candidate.sourceUri === `ui://agent-drafter/${target.slice(4)}`
   );
+}
+
+/**
+ * The apps of a chat, the one worked on last at the end, each with a key for the turn it was last
+ * worked on in. So an app opens once for each message of the person it is built or launched for,
+ * and one they closed stays closed while that turn goes on changing it.
+ */
+export function appsToOpen(index: ArtifactIndex): { key: string; entry: ArtifactEntry }[] {
+  return index.entries
+    .filter((entry) => entry.kind === 'app')
+    .reverse()
+    .map((entry) => ({ key: `${entry.key}@${entry.turn}`, entry }));
+}
+
+/**
+ * The figure a render error is about, when the agent should be asked to make it again: one from
+ * the turn the chat is in, in its current version. An old broken figure, scrolled into view or
+ * opened during a turn, is nobody's new mistake, and an earlier version has been replaced already.
+ */
+export function artifactToRepair(
+  index: ArtifactIndex,
+  error: FigureRenderError,
+  shown: ArtifactSource | null
+): ArtifactEntry | null {
+  const entry = brokenEntry(index, error, shown);
+  if (!entry || entry.turn !== index.lastTurn) return null;
+  if (error.callId && !index.isCurrent(entry.key, error.callId)) return null;
+  return entry;
+}
+
+function brokenEntry(
+  index: ArtifactIndex,
+  error: FigureRenderError,
+  shown: ArtifactSource | null
+): ArtifactEntry | undefined {
+  if (error.artifactKey) return index.current(error.artifactKey);
+  if (error.artifactId) return index.byId(error.artifactId);
+  // A report with only a title: the figure the panel shows, when it has that title.
+  if (shown?.kind === 'html' && shown.title === error.artifactTitle) {
+    if (shown.key) return index.current(shown.key);
+    const same = index.entries.find((entry) => {
+      const source = entry.source();
+      return source?.kind === 'html' && source.html === shown.html;
+    });
+    if (same) return same;
+  }
+  // Else by the title, and only when it can be no older figure's.
+  const named = index.entries.filter(
+    (entry) => entry.title === error.artifactTitle && entry.source()?.kind === 'html'
+  );
+  return named.every((entry) => entry.turn === index.lastTurn) ? named[0] : undefined;
+}
+
+/** The hidden message that asks for a figure again, by the id a new version keeps. */
+export function artifactRepairMessage(error: FigureRenderError, entry: ArtifactEntry): Message {
+  const message = createArtifactRenderRepairMessage(error);
+  if (!entry.id) return message;
+  return {
+    ...message,
+    content: message.content.map((content) =>
+      content.type === 'text'
+        ? { ...content, text: `${content.text}\n\nRender it again with id "${entry.id}".` }
+        : content
+    ),
+  };
 }
 
 /**
@@ -451,80 +486,6 @@ export function createSessionDivergedHandler(deps: {
   };
 }
 
-function isEmbeddedResource(content: Content): content is EmbeddedResource {
-  return 'resource' in content && typeof (content as Record<string, unknown>).resource === 'object';
-}
-
-function isResourceLink(content: Content): content is RawResource {
-  return (
-    !('resource' in content) &&
-    'uri' in content &&
-    typeof (content as Record<string, unknown>).uri === 'string'
-  );
-}
-
-function getToolResultContent(toolResult: Record<string, unknown>): Content[] {
-  const wrapped = toolResult as {
-    status?: string;
-    value?: CallToolResponse;
-  };
-  const response =
-    wrapped.status === 'success'
-      ? wrapped.value
-      : (toolResult as unknown as CallToolResponse | undefined);
-  if (!response || !Array.isArray(response.content)) return [];
-  return (
-    response.content
-      .filter((item) => {
-        const annotations = (item as { annotations?: { audience?: string[] } }).annotations;
-        return (
-          annotations?.audience == null ||
-          (Array.isArray(annotations.audience) && annotations.audience.includes('user'))
-        );
-      })
-      // The artifact collector below reads resources and tool arguments rather
-      // than text blocks, so nothing here shows the frame today. It is stripped
-      // anyway so the rule holds for both copies of this extractor without a
-      // reader having to work out which one renders text: no framed string
-      // leaves a `getToolResultContent`.
-      .map(unwrapGuardrailFrameInContent)
-  );
-}
-
-function artifactKey(artifact: ArtifactSource) {
-  switch (artifact.kind) {
-    case 'html':
-      return `html:${artifact.title}:${artifact.html.length}:${artifact.html.slice(0, 80)}`;
-    case 'externalUrl':
-      return `url:${artifact.url}`;
-    case 'file':
-      return `file:${artifact.path}`;
-    case 'mcpResource': {
-      const resource = artifact.resource as ResourceContents & { blob?: string };
-      const textLength = 'text' in resource ? resource.text.length : 0;
-      const blobLength = typeof resource.blob === 'string' ? resource.blob.length : 0;
-      return `resource:${resource.uri}:${resource.mimeType ?? ''}:${textLength}:${blobLength}`;
-    }
-    case 'decisions':
-      // One decision history tab per chat; never collected from a transcript.
-      return `decisions:${artifact.sessionId}`;
-  }
-}
-
-// Paths pulled out of assistant PROSE. `mentionedOnly` is the whole reason this
-// is a separate function from the tool-call extractor: prose is a claim ("write
-// it to `~/Desktop/spec.md` and tell me the path" names a file that has never
-// existed), a successful tool call is a receipt. The flag follows the artifact
-// to `applyMentionedFileGate`, which is what stops a claim becoming a card.
-function collectTextArtifacts(text: string, workingDir?: string): ArtifactSource[] {
-  return referencedFilePaths(text, workingDir, PREVIEWABLE_TEXT_ARTIFACT_RE).map((path) => ({
-    kind: 'file',
-    title: basenameFromPath(path),
-    path,
-    mentionedOnly: true,
-  }));
-}
-
 /** The paths the gate has to ask about — the mentioned-only ones, in tab order. */
 export function mentionedArtifactPaths(artifacts: readonly ArtifactSource[]): string[] {
   return artifacts.flatMap((artifact) =>
@@ -535,12 +496,9 @@ export function mentionedArtifactPaths(artifacts: readonly ArtifactSource[]): st
 /**
  * Existence gate for prose-derived file cards.
  *
- * The same extractor feeds chat links and this panel, and only the link half was
- * hardened: a path the assistant merely *suggested* still became a card, opened
- * in a tab, and rendered an error. Clicking it was already denied by the
- * main-process allowlist, so this is not a read hole — it is chrome a model (or
- * a prompt injection reaching one) can put in the user's panel, and a panel full
- * of dead cards is a panel nobody trusts.
+ * A path the assistant merely *suggested* names a file that may never have been
+ * written. Opening it is denied by the main process, so this is not a read hole:
+ * it keeps a file that is not there out of what the chat says it made.
  *
  * The rule is the link path's rule, unchanged: a dead path is never a card, **not
  * even for one frame**, so `checking` is excluded and a confirmed hit *upgrades*
@@ -582,27 +540,15 @@ export function applyMentionedFileGate(
 }
 
 /**
- * The artifact list the panel renders: collected from the transcript, then
- * existence-gated.
- *
- * One hook rather than three memos at the call site, because the three steps are
- * a single contract — collect, ask about the prose half, drop what is not there
- * — and the defect this fixes was precisely a step of that contract existing for
- * one consumer and not the other. `gatePending` rides along because the panel's
- * one-time auto-open baseline must not be taken from a half-answered list.
+ * What the chat made or named, for the number in Chat summary: the index's artifacts, less the
+ * files the assistant only named that are not there. The index holds them all; only the prose
+ * half is asked about, because a path a successful tool call wrote is a receipt.
  */
 export function useSessionArtifacts(
-  messages: Message[],
-  workingDir?: string,
-  streamingTextMessageIndex?: number
-): { artifacts: readonly ArtifactSource[]; gatePending: boolean } {
-  const collected = useMemo(
-    () => collectArtifactsFromMessages(messages, workingDir, streamingTextMessageIndex),
-    [messages, workingDir, streamingTextMessageIndex]
-  );
-  // Only the prose half is asked about. A path from a successful tool call is a
-  // receipt, which beats a stat — and gating it would put a round trip in front
-  // of the common case.
+  index: ArtifactIndex,
+  workingDir?: string
+): readonly ArtifactSource[] {
+  const collected = useMemo(() => artifactSources(index), [index]);
   const requests = useMemo<FilePathCheckRequest[]>(
     () =>
       mentionedArtifactPaths(collected).map((path) =>
@@ -611,206 +557,10 @@ export function useSessionArtifacts(
     [collected, workingDir]
   );
   const existence = useFileLinkExistences(requests);
-  const artifacts = useMemo(
+  return useMemo(
     () => applyMentionedFileGate(collected, (path) => existence.of(path, workingDir)),
     [collected, existence, workingDir]
   );
-  return { artifacts, gatePending: existence.pending };
-}
-
-function toolCallOf(content: {
-  toolCall: Record<string, unknown>;
-}): { name: string; arguments: unknown } | null {
-  const call = content.toolCall as {
-    status?: string;
-    value?: { name?: string; arguments?: unknown };
-  };
-  if (call.status !== 'success' || typeof call.value?.name !== 'string') return null;
-  return { name: call.value.name, arguments: call.value.arguments };
-}
-
-// Auto Visualiser combined reports are served as `ui://dashboard/<slug>` resources
-// (slug derived from the report title). Used to collapse a report the agent
-// re-renders within one turn down to its final version.
-const DASHBOARD_URI_PREFIX = 'ui://dashboard/';
-
-/**
- * Distinguish file artifacts whose basenames collide.
- *
- * A folder artifact's tab label and its preview header are its basename only, so
- * two genuinely different folders — `/proj/a/data` and `/proj/b/data`, or the
- * `data/` created under two runs — both read as just "data". The artifact
- * IDENTITY is the full path, so they are correctly two tabs; but a reader
- * glancing at "data" cannot tell which is which and opens the wrong one, and any
- * mis-resolved path hides behind the expected basename. When a basename is
- * shared, widen each colliding label to the shortest trailing path suffix that
- * makes them unique (`a/data` vs `b/data`); the full path stays in the identity
- * and the hover tooltip.
- */
-function disambiguateFileArtifactTitles(artifacts: ArtifactSource[]): ArtifactSource[] {
-  const collisions = new Map<string, number>();
-  for (const artifact of artifacts) {
-    if (artifact.kind === 'file') {
-      collisions.set(artifact.title, (collisions.get(artifact.title) ?? 0) + 1);
-    }
-  }
-  if (![...collisions.values()].some((count) => count > 1)) return artifacts;
-
-  const segmentsOf = (path: string) =>
-    path
-      .replace(/[/\\]+$/, '')
-      .split(/[/\\]/)
-      .filter(Boolean);
-  const suffix = (segments: string[], depth: number) => segments.slice(-depth).join('/');
-
-  // Per colliding basename, find the smallest suffix depth that separates the group.
-  const groups = new Map<string, number[]>();
-  artifacts.forEach((artifact, index) => {
-    if (artifact.kind === 'file' && (collisions.get(artifact.title) ?? 0) > 1) {
-      const arr = groups.get(artifact.title) ?? [];
-      arr.push(index);
-      groups.set(artifact.title, arr);
-    }
-  });
-
-  const result = artifacts.slice();
-  for (const indices of groups.values()) {
-    const segs = indices.map((i) => segmentsOf((result[i] as { path: string }).path));
-    const maxDepth = Math.max(...segs.map((s) => s.length));
-    let depth = 2;
-    while (depth < maxDepth) {
-      const labels = segs.map((s) => suffix(s, depth));
-      if (new Set(labels).size === labels.length) break;
-      depth += 1;
-    }
-    indices.forEach((i, k) => {
-      const label = suffix(segs[k], depth);
-      if (label) result[i] = { ...result[i], title: label } as ArtifactSource;
-    });
-  }
-  return result;
-}
-
-export function collectArtifactsFromMessages(
-  messages: Message[],
-  workingDir?: string,
-  streamingTextMessageIndex?: number
-): ArtifactSource[] {
-  const artifacts: ArtifactSource[] = [];
-  const seen = new Set<string>();
-  const visibleToolCalls = new Map<
-    string,
-    { name: string; arguments: unknown; metadata?: Record<string, unknown> }
-  >();
-  // Where each file path landed, so a prose mention can be promoted in place by
-  // the tool call that later proves it. Indices are stable: artifacts are only
-  // ever appended or replaced, never spliced.
-  const fileArtifactSlot = new Map<string, number>();
-  const addArtifact = (artifact: ArtifactSource | null) => {
-    if (!artifact) return;
-    const key = artifactKey(artifact);
-    if (seen.has(key)) return;
-    seen.add(key);
-    artifacts.push(artifact);
-    if (artifact.kind === 'file') fileArtifactSlot.set(artifact.path, artifacts.length - 1);
-  };
-
-  // A path is not a mere mention once a successful tool call has written it —
-  // even though the prose naming it was collected first and won the dedupe. Drop
-  // the flag rather than the entry, so the card keeps its position in tab order
-  // and skips the existence gate it no longer needs.
-  const confirmWritten = (path: string): boolean => {
-    const slot = fileArtifactSlot.get(path);
-    if (slot === undefined) return false;
-    const existing = artifacts[slot];
-    if (existing.kind === 'file' && existing.mentionedOnly) {
-      artifacts[slot] = { ...existing, mentionedOnly: undefined };
-    }
-    return true;
-  };
-
-  for (const [messageIndex, message] of messages.entries()) {
-    if (message.role !== 'assistant' || message.metadata?.userVisible === false) continue;
-    if (messageIndex !== streamingTextMessageIndex) {
-      for (const artifact of collectTextArtifacts(proseOnly(getTextContent(message)), workingDir)) {
-        addArtifact(artifact);
-      }
-    }
-    for (const content of message.content) {
-      if (content.type !== 'toolRequest') continue;
-      const call = toolCallOf(content);
-      if (call) visibleToolCalls.set(content.id, { ...call, metadata: content.metadata });
-    }
-  }
-
-  // A report the agent re-renders within one turn — a double `render_dashboard`
-  // call, or an in-turn refine — must surface as ONE card (its final version), not
-  // a stack of superseded drafts. `addArtifact` only dedupes byte-identical content
-  // (artifactKey is content-based), so a refined re-render — same `ui://dashboard/`
-  // URI, different bytes — slips through as a second artifact, inflating the
-  // Artifacts count and flipping the panel from the draft to the final. Collapse
-  // per (turn, dashboard URI), last render wins. Scoped to the same turn so a
-  // dashboard the user deliberately refines in a LATER turn stays its own entry.
-  let turnIndex = 0;
-  const dashboardSlotByKey = new Map<string, number>();
-
-  for (const message of messages) {
-    if (message.role === 'user' && message.metadata?.userVisible !== false) turnIndex += 1;
-    for (const content of message.content) {
-      if (content.type !== 'toolResponse') continue;
-      const call = visibleToolCalls.get(content.id);
-      if (!call) continue;
-
-      // A `ui://` resource carries its own preview; a written file only leaves
-      // its path behind, in the arguments of the call that created it (for a
-      // Code Execution script, in the result's record of the calls it made).
-      for (const path of fileArtifactPathsFromSuccessfulToolCall(
-        call.name,
-        call.arguments,
-        workingDir,
-        content.toolResult,
-        call.metadata,
-        content.metadata
-      )) {
-        if (confirmWritten(path)) continue;
-        addArtifact({ kind: 'file', title: basenameFromPath(path), path });
-      }
-
-      for (const resultContent of getToolResultContent(content.toolResult)) {
-        const artifact = isEmbeddedResource(resultContent)
-          ? artifactSourceFromResource({ ...resultContent, type: 'resource' as const }, 'Artifact')
-          : isResourceLink(resultContent)
-            ? artifactSourceFromResourceLink(resultContent)
-            : null;
-        if (!artifact) continue;
-
-        const uri = isEmbeddedResource(resultContent)
-          ? (resultContent.resource as { uri?: string } | undefined)?.uri
-          : undefined;
-        if (uri?.startsWith(DASHBOARD_URI_PREFIX)) {
-          const slotKey = `${turnIndex}:${uri}`;
-          const slot = dashboardSlotByKey.get(slotKey);
-          if (slot !== undefined) {
-            // Same report, re-rendered this turn: replace the earlier draft in place.
-            seen.delete(artifactKey(artifacts[slot]));
-            artifacts[slot] = artifact;
-            seen.add(artifactKey(artifact));
-            continue;
-          }
-          const before = artifacts.length;
-          addArtifact(artifact);
-          // Only claim the slot if it actually landed (a cross-turn byte-identical
-          // copy is dropped by `seen`, and must not shadow a later real render).
-          if (artifacts.length > before) dashboardSlotByKey.set(slotKey, artifacts.length - 1);
-          continue;
-        }
-
-        addArtifact(artifact);
-      }
-    }
-  }
-
-  return disambiguateFileArtifactTitles(artifacts);
 }
 
 /**
@@ -1374,11 +1124,14 @@ export function InAppTerminalHeaderButton({
             open && 'bg-background-fill-strong text-text-default'
           )}
           aria-label={open ? 'Close in-app terminal' : 'Open in-app terminal'}
+          aria-keyshortcuts={keyAria('terminal.toggle')}
         >
           <Terminal />
         </Button>
       </TooltipTrigger>
-      <TooltipContent>{open ? 'Close terminal' : 'Open terminal'}</TooltipContent>
+      <TooltipContent>
+        {withKeyHint(open ? 'Close terminal' : 'Open terminal', 'terminal.toggle')}
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -1660,7 +1413,13 @@ function BaseChatContent({
   // it synchronously before an open or a close changes the grid. The handler is
   // defined below, beside the glide; the panel reads this ref at call time.
   const presentedChangeRef = useRef<((change: ArtifactPanelPresentedChange) => void) | null>(null);
+  // The panel is the chat's (panel.md 2): a new chat's tab holds it until the chat gets its id,
+  // then it moves with the chat. Closing the panel, switching chats or panes keeps its tabs.
+  const panelKey = panelStore.keyFor(sessionId || undefined, terminalKey);
+  const panelOpen = usePanel(panelKey).open;
+  const sidePanelId = useId();
   const artifactPanel = useArtifactPanel({
+    panelKey,
     isMobile,
     allowWindowResize,
     enabled: artifactPanelEnabled,
@@ -1668,13 +1427,14 @@ function BaseChatContent({
   });
   const {
     splitPaneRef,
+    presented: panelPresented,
     artifact: presentedArtifact,
     openArtifact: handleOpenArtifact,
-    reset: resetArtifactPanel,
+    togglePanel,
     previewMode,
     sideWidth: previewSideWidth,
   } = artifactPanel;
-  const previewMounted = Boolean(presentedArtifact && artifactPanelEnabled);
+  const previewMounted = panelPresented && artifactPanelEnabled;
 
   // THE CONVERSATION GLIDE (spec 3.5): when the summary rail or a side preview
   // takes its column, the grid snaps and the transcript cell and composer bar
@@ -1690,17 +1450,13 @@ function BaseChatContent({
       ? captureScrollAnchor(scrollRef.current?.viewportRef.current, document.activeElement)
       : null;
   };
-  const [liveBrowserShare, setLiveBrowserShare] = useState<LiveBrowserShare | null>(null);
-  const [filePreviewRevision, setFilePreviewRevision] = useState<string | null>(null);
   // Publishes this panel to the agent. Chat-only: reading a saved transcript's
   // panel would be reading a different conversation's screen.
   useArtifactPanelAccess({
+    panelKey,
     sessionId,
-    artifact: presentedArtifact,
-    isOpen: Boolean(presentedArtifact && artifactPanelEnabled),
-    liveBrowserShare,
+    active: previewMounted,
     panelRootRef: splitPaneRef,
-    fileSourceRevision: filePreviewRevision,
   });
   const { diverge } = useDiverge();
   const sessionPillPaddingLeft = getSessionTitlePadding(useTitlebarReserve());
@@ -1739,7 +1495,6 @@ function BaseChatContent({
 
   // Reset auto-submit flag when session changes
   useEffect(() => {
-    resetArtifactPanel();
     hasAutoSubmittedRef.current = false;
     setDiagnosticsOpen(false);
     setReviewOpen(false);
@@ -1750,7 +1505,7 @@ function BaseChatContent({
     setShowEditWorkflowModal(false);
     knownArtifactKeysRef.current.clear();
     artifactInitialScanDoneRef.current = false;
-  }, [sessionId, resetArtifactPanel]);
+  }, [sessionId]);
 
   const {
     session,
@@ -1761,7 +1516,7 @@ function BaseChatContent({
     handleSubmit,
     retryTurn,
     submitSystemMessage,
-    submitElicitationResponse,
+    answerWaitingQuestion,
     stopStreaming,
     abandonContinuation,
     recoverPendingContinuation,
@@ -1813,14 +1568,35 @@ function BaseChatContent({
     if (refuseWhileCrewHeld()) return;
     void retryTurn();
   }, [retryTurn, refuseWhileCrewHeld]);
+  // What is selected in the side panel, and the page or sheet each tab is on, go with the message
+  // the person sends, and stay what the agent is told until their next one (context.md 2). Only a
+  // website in front is asked, for at most a tenth of a second.
+  const takePanelSelection = usePanelSelection(panelKey, splitPaneRef);
+  const withPanelLatched = useCallback(
+    (send: () => Promise<boolean>): Promise<boolean> => {
+      const selection = takePanelSelection();
+      if (!(selection instanceof Promise)) {
+        panelStore.latchForSend(panelKey, selection);
+        return send();
+      }
+      return selection.then((taken) => {
+        panelStore.latchForSend(panelKey, taken);
+        return send();
+      });
+    },
+    [panelKey, takePanelSelection]
+  );
   const heldSteer = useCallback(
-    (text: string) => (refuseWhileCrewHeld() ? Promise.resolve(false) : steer(text)),
-    [steer, refuseWhileCrewHeld]
+    (text: string) =>
+      refuseWhileCrewHeld() ? Promise.resolve(false) : withPanelLatched(() => steer(text)),
+    [steer, refuseWhileCrewHeld, withPanelLatched]
   );
   const heldSubmit = useCallback(
     (text: string, attachments?: UserAttachment[]) =>
-      refuseWhileCrewHeld() ? Promise.resolve(false) : handleSubmit(text, attachments),
-    [handleSubmit, refuseWhileCrewHeld]
+      refuseWhileCrewHeld()
+        ? Promise.resolve(false)
+        : withPanelLatched(() => handleSubmit(text, attachments)),
+    [handleSubmit, refuseWhileCrewHeld, withPanelLatched]
   );
 
   // D4: re-send a steer the daemon stored as unanswered. Stable, so the message
@@ -1935,19 +1711,28 @@ function BaseChatContent({
     [chatState, submitSystemMessage, refuseWhileCrewHeld]
   );
 
+  // The chat's artifact index, read when an error arrives: it is built further down.
+  const artifactIndexRef = useRef<ArtifactIndex | null>(null);
   const handleArtifactRenderError = useCallback(
-    (error: ArtifactRenderError) => {
-      const key = `${error.artifactTitle}\n${error.message}\n${error.detail ?? ''}`;
-      if (reportedArtifactRenderErrorsRef.current.has(key)) return;
+    (error: FigureRenderError) => {
+      const index = artifactIndexRef.current;
+      const entry = index && artifactToRepair(index, error, presentedArtifact);
+      if (!entry) return;
+      // Once for a figure in a turn, and once for the same words: a figure with no id is a new
+      // one each time it is made, and must not be asked for without end.
+      const key = `${entry.key}@${entry.turn}`;
+      const words = `${error.artifactTitle}\n${error.message}\n${error.detail ?? ''}`;
+      const reported = reportedArtifactRenderErrorsRef.current;
+      if (reported.has(key) || reported.has(words)) return;
 
       // Only mark the failure as handled if we actually acted on it. Otherwise a
       // failure seen while the chat is dormant would block the agent from fixing
       // the same artifact if it re-renders during a later, active turn.
-      if (submitArtifactRepairMessage(createArtifactRenderRepairMessage(error))) {
-        reportedArtifactRenderErrorsRef.current.add(key);
+      if (submitArtifactRepairMessage(artifactRepairMessage(error, entry))) {
+        reported.add(key).add(words);
       }
     },
-    [submitArtifactRepairMessage]
+    [presentedArtifact, submitArtifactRepairMessage]
   );
 
   // Stamp the last-active time whenever the agent is working, so the grace window
@@ -2260,20 +2045,27 @@ function BaseChatContent({
   // Feed the terminal-dock seam declared at the top of this component. Assigned
   // on every render; only ever READ at the instant the dock opens.
   sessionWorkingDirRef.current = sessionWorkingDir;
-  // The working dir anchors relative paths a tool call names (`results/plot.png`).
-  const streamingTextMessageIndex =
-    chatState !== ChatState.Idle &&
-    chatState !== ChatState.LoadingConversation &&
-    messages[messages.length - 1]?.role === 'assistant'
-      ? messages.length - 1
-      : undefined;
-  // Existence-gated, the way chat links already are (`MarkdownContent` ->
-  // `useFileLinkExistence`): a path the assistant only NAMED is not a card until
-  // the main process confirms it is really there.
-  const { artifacts: sessionArtifacts, gatePending } = useSessionArtifacts(
-    messages,
-    sessionWorkingDir,
-    streamingTextMessageIndex
+  // Every artifact of the chat, for its transcript, its side panel and Chat summary. The working
+  // dir anchors relative paths a tool call names (`results/plot.png`).
+  const streamingAnswer = streamingAnswerIndex(chatState, messages);
+  const artifactIndex = useMemo(
+    () => buildArtifactIndex(messages, sessionWorkingDir, streamingAnswer),
+    [messages, sessionWorkingDir, streamingAnswer]
+  );
+  artifactIndexRef.current = artifactIndex;
+  const sessionArtifacts = useSessionArtifacts(artifactIndex, sessionWorkingDir);
+  const artifactIndexStore = useArtifactIndexStore(artifactIndex);
+  // One value for as long as this chat is on screen, so a new message draws no row again.
+  const artifactRenderErrorRef = useRef(handleArtifactRenderError);
+  artifactRenderErrorRef.current = handleArtifactRenderError;
+  const artifactChat = useMemo<ArtifactChatContextValue>(
+    () => ({
+      index: artifactIndexStore,
+      onRenderError: subagentTabReadOnly
+        ? undefined
+        : (error) => artifactRenderErrorRef.current(error),
+    }),
+    [artifactIndexStore, subagentTabReadOnly]
   );
   const sessionToolCallCount = useMemo(() => countSessionToolCalls(messages), [messages]);
   const codeDelta = useMemo(() => collectCodeDelta(messages), [messages]);
@@ -2284,20 +2076,44 @@ function BaseChatContent({
     modelRows
   );
 
+  // A chat's panel record is dropped when a reissued session id names another chat.
+  const sessionCreatedAt = session && session.id === sessionId ? session.created_at : undefined;
+  useEffect(
+    () => panelStore.attach(panelKey, { createdAt: sessionCreatedAt ?? undefined }),
+    [panelKey, sessionCreatedAt]
+  );
+
+  // Show or Hide Side Panel and Cmd+W in the panel reach the chat on screen.
+  usePanelCommands({
+    key: panelKey,
+    enabled: artifactPanelEnabled && isFocusedChatPane(chatGroups, terminalKey, sessionId),
+    toggle: togglePanel,
+  });
+
   useEffect(() => {
     if (!session) return;
+    const apps = appsToOpen(artifactIndex);
+    // Only in the turn that made it. An app already live in the panel reloads where it is.
+    const live = shouldAutoRepairArtifact(chatState, lastAgentActiveAtRef.current, Date.now());
     const suppressedKeys = new Set(
-      sessionArtifacts
-        .filter((artifact) => keepCurrentLiveAppPreview(presentedArtifact, artifact))
-        .map(artifactKey)
+      apps
+        .filter(({ entry }) => {
+          const source = entry.source();
+          return (
+            !live ||
+            entry.turn !== artifactIndex.lastTurn ||
+            !source ||
+            keepCurrentLiveAppPreview(presentedArtifact, source)
+          );
+        })
+        .map(({ key }) => key)
     );
     const decision = decideArtifactAutoOpen({
       scanDone: artifactInitialScanDoneRef.current,
       knownKeys: knownArtifactKeysRef.current,
       reportedMessageCount: session.message_count ?? 0,
       loadedMessageCount: messages.length,
-      artifactKeys: sessionArtifacts.map(artifactKey),
-      gatePending,
+      artifactKeys: apps.map(({ key }) => key),
       suppressedKeys,
     });
     switch (decision.action) {
@@ -2312,19 +2128,14 @@ function BaseChatContent({
       case 'bank':
         knownArtifactKeysRef.current = decision.knownKeys;
         return;
-      case 'open':
+      case 'open': {
         knownArtifactKeysRef.current = decision.knownKeys;
-        handleOpenArtifact(sessionArtifacts[decision.openIndex]);
+        const source = apps[decision.openIndex].entry.source();
+        if (source) handleOpenArtifact(source);
         return;
+      }
     }
-  }, [
-    gatePending,
-    handleOpenArtifact,
-    messages.length,
-    presentedArtifact,
-    session,
-    sessionArtifacts,
-  ]);
+  }, [artifactIndex, chatState, handleOpenArtifact, messages.length, presentedArtifact, session]);
 
   // Listen for scroll-to-bottom requests (e.g. from MCP UI prompt actions).
   // Dispatched by MCPUIResourceRenderer, which renders INSIDE a chat — so
@@ -2425,6 +2236,23 @@ function BaseChatContent({
   const handleOpenTerminal = () => {
     setIsTerminalDockOpen(!isTerminalDockOpen);
   };
+
+  // The terminal's key goes to it before it hides it, and back to the message box after. A dock
+  // takes the focus itself when it opens.
+  useCommandSlot(
+    'terminal',
+    () => {
+      if (!isTerminalDockOpen) {
+        setIsTerminalDockOpen(true);
+      } else if (!isTerminalFocused()) {
+        focusTerminal();
+      } else {
+        setIsTerminalDockOpen(false);
+        focusMessageBox();
+      }
+    },
+    offersInAppTerminal() && isFocusedChatPane(chatGroups, terminalKey, sessionId)
+  );
 
   const handleWorkflowReviewAction = () => {
     setReviewOpen(false);
@@ -2725,6 +2553,22 @@ function BaseChatContent({
       !submissionBlocked &&
       (sessionId ? session?.id === sessionId : !!terminalKey && !session?.id)
   );
+  // The questions of this pane: their answers may stand above the composer, and every answer is sent
+  // from here. None in a chat that can only be read, or whose model cannot ask: a question there is
+  // drawn closed, so nothing inside the transcript offers an answer the daemon would refuse.
+  const askPane = useNewAskPane(!subagentTabReadOnly && !decisionChat, sessionId, {
+    prompt: onA2UIPrompt,
+    answerWaiting: answerWaitingQuestion,
+    steer: heldSteer,
+    draft: (words) => answerEditor.current?.append(words) ?? false,
+    swap: (old, words) => answerEditor.current?.swap?.(old, words) ?? false,
+  });
+  const canContinue = useMemo(
+    () => chatState === ChatState.Idle && !turnError && offersContinue(messages),
+    [chatState, messages, turnError]
+  );
+  // Where selected words can be asked about: this chat's composer, or nowhere.
+  const quoteTarget = onA2UIPrompt ? { sessionId, scope: quoteScope } : undefined;
 
   // A figure the chat does not know yet is an empty value, never a stand-in the
   // load then replaces (`summaryFigures`: V2-R5-5, V2-R5-6, and a new chat's
@@ -2769,6 +2613,7 @@ function BaseChatContent({
     privacyTier: session?.privacy_tier ?? loadingChatRow?.privacy_tier ?? null,
     decisionChat,
     subagentChat: subagent.isSubagent,
+    quoteTarget,
     onWorkflow: handleWorkflowReviewAction,
     onDiagnostics: handleDiagnosticsReviewAction,
   };
@@ -2813,6 +2658,11 @@ function BaseChatContent({
         runningSubagents={summaryRunningSubagents}
         summary={summaryProps}
       />
+      <PanelHeaderButton
+        expanded={panelOpen}
+        controls={previewMounted ? sidePanelId : undefined}
+        onToggle={togglePanel}
+      />
     </div>
   );
 
@@ -2826,32 +2676,10 @@ function BaseChatContent({
   // dependency here; the callbacks are stable, and a streamed chunk still
   // rebuilds it through `messages`.
   //
-  // `handleOpenArtifact` is the one callback that is NOT stable: the panel
-  // rebuilds it whenever the presented artifact changes, which is exactly the
-  // preview opening or closing. The list gets a wrapper that reads the latest
-  // one at click time instead, so those commits skip the transcript too.
-  const openArtifactRef = useRef(handleOpenArtifact);
-  openArtifactRef.current = handleOpenArtifact;
-  const openArtifactFromTranscript = useCallback(
-    (artifact: Parameters<typeof handleOpenArtifact>[0]) => openArtifactRef.current(artifact),
-    []
-  );
-  // BB-15: main asks this chat's panel to show a tab the agent opened in the Biorouter Browser.
-  // The agent drives only a tab the person can see, so the panel opens on it.
-  useEffect(() => {
-    const agent = window.electron?.browserAgent;
-    if (!sessionId || !agent?.onShowTab) return;
-    return agent.onShowTab((shown) => {
-      if (shown.sessionId !== sessionId) return;
-      void openArtifactRef.current({
-        kind: 'externalUrl',
-        title: shown.title || hostOfUrl(shown.url) || 'Biorouter Browser',
-        url: shown.url || 'about:blank',
-        viewId: shown.viewId,
-        openedBy: 'agent',
-      });
-    });
-  }, [sessionId]);
+  // What opens an artifact is one function for as long as the chat is on screen.
+  const openArtifactFromTranscript = useOpenFromTranscript(artifactIndexStore, handleOpenArtifact);
+  // BB-15: a tab the agent opened in the Biorouter Browser reaches its chat's panel through the
+  // window's page events (artifacts/web/pageEvents.ts), also while this chat is off screen.
   // F-15: a subagent's spawn record is the header's "Instructions", its one
   // place. Drawn again as the transcript's first bubble it repeated the whole
   // record (1,774 words in QA). Only the view drops it: the saved chat and its
@@ -2868,42 +2696,35 @@ function BaseChatContent({
     : null;
   const transcriptList = useMemo(
     () => (
-      <FolderRequesterContext.Provider value={folderRequester}>
-        <ProgressiveMessageList
-          onA2UIPrompt={onA2UIPrompt}
-          quoteScope={quoteScope}
-          sessionIncarnation={sessionIncarnation}
-          messages={transcriptMessages}
-          chat={{ sessionId }}
-          toolCallNotifications={toolCallNotifications}
-          isUserMessage={isUserRow}
-          isStreamingMessage={chatState !== ChatState.Idle}
-          chatState={chatState}
-          turnStartedAt={turnStartedAt}
-          lastMessageAt={lastMessageAt}
-          pendingSteer={pendingSteer}
-          steerRecoveries={steerRecoveries}
-          onSendAgain={subagentTabReadOnly ? undefined : handleSendAgain}
-          canStopTurn={!subagentTabReadOnly}
-          onRenderingComplete={handleRenderingComplete}
-          onMessageUpdate={heldMessageUpdate}
-          // Finding 5.1 (the PR author's own follow-up).
-          // `ElicitationRequest` resolves a waiting tool
-          // through the daemon's human-action endpoint,
-          // and it lives INSIDE the transcript, so removing
-          // the composer never reached it.
-          // `BioRouterMessage` renders the form only when it
-          // is handed a submit callback, so withholding the
-          // callback withholds the control rather than
-          // leaving a Submit that 403s.
-          submitElicitationResponse={subagentTabReadOnly ? undefined : submitElicitationResponse}
-          onOpenArtifact={openArtifactFromTranscript}
-          onRunInTerminal={transcriptRunInTerminal}
-          workingDir={sessionWorkingDir}
-        />
-      </FolderRequesterContext.Provider>
+      <ArtifactChatProvider value={artifactChat}>
+        <FolderRequesterContext.Provider value={folderRequester}>
+          <ProgressiveMessageList
+            onA2UIPrompt={onA2UIPrompt}
+            quoteScope={quoteScope}
+            sessionIncarnation={sessionIncarnation}
+            messages={transcriptMessages}
+            chat={{ sessionId }}
+            toolCallNotifications={toolCallNotifications}
+            isUserMessage={isUserRow}
+            isStreamingMessage={chatState !== ChatState.Idle}
+            chatState={chatState}
+            turnStartedAt={turnStartedAt}
+            lastMessageAt={lastMessageAt}
+            pendingSteer={pendingSteer}
+            steerRecoveries={steerRecoveries}
+            onSendAgain={subagentTabReadOnly ? undefined : handleSendAgain}
+            canStopTurn={!subagentTabReadOnly}
+            onRenderingComplete={handleRenderingComplete}
+            onMessageUpdate={heldMessageUpdate}
+            onOpenArtifact={openArtifactFromTranscript}
+            onRunInTerminal={transcriptRunInTerminal}
+            workingDir={sessionWorkingDir}
+          />
+        </FolderRequesterContext.Provider>
+      </ArtifactChatProvider>
     ),
     [
+      artifactChat,
       transcriptMessages,
       onA2UIPrompt,
       quoteScope,
@@ -2919,7 +2740,6 @@ function BaseChatContent({
       handleSendAgain,
       handleRenderingComplete,
       heldMessageUpdate,
-      submitElicitationResponse,
       openArtifactFromTranscript,
       transcriptRunInTerminal,
       sessionWorkingDir,
@@ -3028,6 +2848,8 @@ function BaseChatContent({
         <PendingChatModelContext.Provider value={pendingChatModelScope}>
           <ChatInput
             answerEditor={onA2UIPrompt ? answerEditor : undefined}
+            askPane={askPane}
+            canContinue={canContinue}
             quoteScope={quoteScope}
             sessionIncarnation={sessionIncarnation}
             sessionId={sessionId}
@@ -3335,8 +3157,9 @@ function BaseChatContent({
                   </div>
                 </div>
               ) : (
-                <ScrollArea
+                <TranscriptScrollArea
                   ref={scrollRef}
+                  quoteTarget={quoteTarget}
                   // `relative`: the transcript cell is the positioned box the
                   // find-in-chat overlay pins itself to (top right), so the bar
                   // floats over the conversation instead of pushing it.
@@ -3394,7 +3217,9 @@ function BaseChatContent({
                                 workingDir={sessionWorkingDir}
                               />
                             ) : (
-                              transcriptList
+                              <AskPaneContext.Provider value={askPane}>
+                                {transcriptList}
+                              </AskPaneContext.Provider>
                             )}
                             {/* §6.1b: skeleton cards for tool calls whose args
                                 are still streaming. They sit at the tail of the
@@ -3422,7 +3247,7 @@ function BaseChatContent({
                       </StoredTurnErrorRetryContext.Provider>
                     ) : null}
                   </div>
-                </ScrollArea>
+                </TranscriptScrollArea>
               )}
             </div>
 
@@ -3533,32 +3358,36 @@ function BaseChatContent({
             />
           )}
 
-          {presentedArtifact && artifactPanelEnabled && (
-            <ArtifactViewer
-              {...artifactPanel.viewerProps}
-              quoteScope={quoteScope}
-              readOnly={!onA2UIPrompt}
-              // Chat-only, and the reason the panel's repair listener exists at
-              // all: a read-only transcript passes nothing here, so
-              // ArtifactViewer never installs the postMessage listener.
-              //
-              // Finding 5.2 (the PR author's own follow-up). A subagent's tab in
-              // a browser is a LIVE chat by every other measure, so
-              // `shouldAutoRepairArtifact` would happily fire inside the child's
-              // running turn and feed the broken figure back to it through
-              // `/reply`. That is the one write the composer's removal could not
-              // reach, because nobody clicks it — a figure failing to render is
-              // the trigger. Same instrument as the read-only transcripts: pass
-              // nothing, and the listener is never installed.
-              onRenderError={subagentTabReadOnly ? undefined : handleArtifactRenderError}
-              onLiveBrowserShareChange={setLiveBrowserShare}
-              onFilePreviewRevisionChange={setFilePreviewRevision}
-              refreshRevision={artifactRefreshRevision}
-              // Chat-only, for the same reason as onRenderError above: it is
-              // what enables the annotate control, and a saved transcript has
-              // no running conversation to attach a region to.
-              sessionId={sessionId}
-            />
+          {previewMounted && (
+            <ArtifactChatProvider value={artifactChat}>
+              <ArtifactViewer
+                {...artifactPanel.viewerProps}
+                surface="chat"
+                id={sidePanelId}
+                quoteScope={quoteScope}
+                workingDir={sessionWorkingDir}
+                readOnly={!onA2UIPrompt}
+                onPrompt={onA2UIPrompt}
+                // Chat-only, and the reason the panel's repair listener exists at
+                // all: a read-only transcript passes nothing here, so
+                // ArtifactViewer never installs the postMessage listener.
+                //
+                // Finding 5.2 (the PR author's own follow-up). A subagent's tab in
+                // a browser is a LIVE chat by every other measure, so
+                // `shouldAutoRepairArtifact` would happily fire inside the child's
+                // running turn and feed the broken figure back to it through
+                // `/reply`. That is the one write the composer's removal could not
+                // reach, because nobody clicks it — a figure failing to render is
+                // the trigger. Same instrument as the read-only transcripts: pass
+                // nothing, and the listener is never installed.
+                onRenderError={subagentTabReadOnly ? undefined : handleArtifactRenderError}
+                refreshRevision={artifactRefreshRevision}
+                // Chat-only, for the same reason as onRenderError above: it is
+                // what enables the annotate control, and a saved transcript has
+                // no running conversation to attach a region to.
+                sessionId={sessionId}
+              />
+            </ArtifactChatProvider>
           )}
         </div>
         {/* The global dock renders ONCE in the shell, below all the groups. When
@@ -3665,15 +3494,6 @@ function BaseChatContent({
       )}
     </div>
   );
-}
-
-/** A page's host, for the panel tab of an agent tab that has no title yet. */
-function hostOfUrl(url: string): string {
-  try {
-    return new URL(url).hostname;
-  } catch {
-    return '';
-  }
 }
 
 export default function BaseChat(props: BaseChatProps) {

@@ -2209,6 +2209,36 @@ enum SkillCommand {
 }
 
 #[derive(Subcommand)]
+enum IconCommand {
+    /// Check a package's icon.svg the way Biorouter reads it
+    #[command(
+        about = "Check an icon.svg, a skill or bundle folder, a .zip, a .brxt or a workflow",
+        long_about = "Check every icon.svg a path holds, the way Biorouter reads it: an icon.svg, \
+                      a skill or bundle folder, a .zip, a .brxt or a workflow YAML. Prints good. or \
+                      not yet. for each icon and one sentence per problem, and exits 1 when an \
+                      icon is refused or a path holds none. With -o it also writes a picture of \
+                      each icon at 16, 36 and 56 pixels, light and dark."
+    )]
+    Check {
+        #[arg(
+            required = true,
+            value_name = "PATH",
+            help = "An icon.svg, a skill or bundle folder, a .zip, a .brxt or a workflow YAML"
+        )]
+        paths: Vec<PathBuf>,
+        #[arg(
+            short = 'o',
+            long = "output",
+            value_name = "PICTURE.png",
+            help = "Write a picture of each icon that passes, at 16, 36 and 56 pixels, light and dark"
+        )]
+        output: Option<PathBuf>,
+        #[arg(long = "json", help = "Print the result as JSON")]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum KnowledgeCommand {
     /// List knowledge bases (hidden ones are dimmed; the primary is marked)
     #[command(about = "List knowledge bases")]
@@ -2894,6 +2924,13 @@ enum Command {
         command: SkillCommand,
     },
 
+    /// Check the icon a skill, an extension or a workflow carries
+    #[command(about = "Check a package's icon")]
+    Icon {
+        #[command(subcommand)]
+        command: IconCommand,
+    },
+
     /// List, open, and serve Biorouter applications (built by Application Drafter)
     #[command(
         about = "List, open, and serve Biorouter applications",
@@ -2916,9 +2953,9 @@ enum Command {
         command: SchedulerCommand,
     },
 
-    /// Report token + cost usage per day or per model, with a month-to-date
-    /// summary against the configured monthly budget.
-    #[command(about = "Report token and cost usage (per day / per model, month-to-date)")]
+    /// Report what was spent: tokens and cost by day, month, model, provider or
+    /// chat, with a month-to-date summary against the configured monthly limit.
+    #[command(about = "Report token and cost usage by day, month, model, provider or chat")]
     Usage {
         /// Start of the range, `YYYY-MM-DD` (local). Defaults to 30 days ago.
         #[arg(long, value_name = "YYYY-MM-DD")]
@@ -2928,13 +2965,27 @@ enum Command {
         #[arg(long, value_name = "YYYY-MM-DD")]
         to: Option<String>,
 
-        /// Break the range down per model instead of per day.
-        #[arg(long = "by-model", help = "Group usage by model instead of by day")]
+        /// How to break the range down.
+        #[arg(
+            long,
+            value_enum,
+            value_name = "GROUP",
+            conflicts_with = "by_model",
+            help = "Group usage by day (default), month, model, provider or chat"
+        )]
+        by: Option<crate::commands::usage::UsageBy>,
+
+        /// Break the range down per model instead of per day (same as `--by model`).
+        #[arg(long = "by-model", help = "Group usage by model (same as --by model)")]
         by_model: bool,
 
         /// Emit machine-readable JSON instead of a table.
         #[arg(long, help = "Print machine-readable JSON")]
         json: bool,
+
+        /// Emit the report's rows as comma-separated values instead of a table.
+        #[arg(long, conflicts_with = "json", help = "Print the rows as CSV")]
+        csv: bool,
     },
 
     /// Check system prerequisites (git, uv, node, …) and the CLI install
@@ -3165,6 +3216,7 @@ fn get_command_name(command: &Option<Command>) -> &'static str {
         Some(Command::Knowledge { .. }) => "knowledge",
         Some(Command::Extension { .. }) => "extension",
         Some(Command::Skill { .. }) => "skill",
+        Some(Command::Icon { .. }) => "icon",
         Some(Command::Apps { .. }) => "apps",
         Some(Command::Doctor { .. }) => "doctor",
         Some(Command::SetupPath { .. }) => "setup-path",
@@ -4391,6 +4443,27 @@ async fn handle_dictation_subcommand(command: DictationCommand) -> Result<()> {
     }
 }
 
+/// Run `biorouter usage`, handed over whole as [`handle_dictate_command`]'s is.
+async fn handle_usage_command(command: Command) -> Result<()> {
+    let Command::Usage {
+        from,
+        to,
+        by,
+        by_model,
+        json,
+        csv,
+    } = command
+    else {
+        unreachable!("dispatch routes only `Command::Usage` here");
+    };
+    let by = by.unwrap_or(if by_model {
+        crate::commands::usage::UsageBy::Model
+    } else {
+        crate::commands::usage::UsageBy::Day
+    });
+    crate::commands::usage::handle_usage(from, to, by, json, csv).await
+}
+
 /// Run `biorouter dictate`. [`dispatch`] hands over the whole `Command::Dictate` so its
 /// table stays one arm per verb; no other variant is routed here.
 async fn handle_dictate_command(command: Command) -> Result<()> {
@@ -4458,6 +4531,20 @@ async fn handle_transcribe_command(command: Command) -> Result<()> {
 
 async fn handle_dictionary_subcommand(command: DictionaryCommand) -> Result<()> {
     crate::commands::dictionary::handle(command.into_action()).await
+}
+
+fn handle_icon_subcommand(command: IconCommand) -> Result<()> {
+    match command {
+        IconCommand::Check {
+            paths,
+            output,
+            json,
+        } => crate::commands::icon::handle_check(crate::commands::icon::CheckArgs {
+            paths,
+            output,
+            json,
+        }),
+    }
 }
 
 async fn handle_skill_subcommand(command: SkillCommand) -> Result<()> {
@@ -4845,12 +4932,7 @@ async fn dispatch(command: Option<Command>) -> anyhow::Result<()> {
             .await
         }
         Some(Command::Schedule { command }) => handle_schedule_command(command).await,
-        Some(Command::Usage {
-            from,
-            to,
-            by_model,
-            json,
-        }) => crate::commands::usage::handle_usage(from, to, by_model, json).await,
+        Some(command @ Command::Usage { .. }) => handle_usage_command(command).await,
         Some(Command::Doctor {
             format,
             no_update,
@@ -4871,6 +4953,7 @@ async fn dispatch(command: Option<Command>) -> anyhow::Result<()> {
         Some(Command::Knowledge { command }) => handle_knowledge_subcommand(command).await,
         Some(Command::Extension { command }) => handle_extension_subcommand(command).await,
         Some(Command::Skill { command }) => handle_skill_subcommand(command).await,
+        Some(Command::Icon { command }) => handle_icon_subcommand(command),
         Some(Command::Apps { command }) => handle_apps_subcommand(command).await,
         Some(Command::Serve(options)) => options.run().await,
         Some(Command::Web {

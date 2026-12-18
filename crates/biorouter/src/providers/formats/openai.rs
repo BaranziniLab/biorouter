@@ -946,7 +946,9 @@ pub fn format_messages(messages: &[Message], image_format: &ImageFormat) -> Vec<
         for content in &message.content {
             match content {
                 MessageContent::Text(text) => {
-                    if !text.text.is_empty() {
+                    // A blank block is left out, as every format does; see
+                    // `formats::is_blank_text`.
+                    if !super::is_blank_text(&text.text) {
                         text_array.push(text.text.clone());
                         content_array.push(json!({"type": "text", "text": text.text}));
                         if let Some(image_path) = detect_image_path(&text.text) {
@@ -1413,7 +1415,7 @@ fn get_reasoning_content(
 /// aligned with the payload it patches.
 fn message_has_assistant_content(message: &Message) -> bool {
     message.content.iter().any(|c| match c {
-        MessageContent::Text(t) => !t.text.is_empty(),
+        MessageContent::Text(t) => !super::is_blank_text(&t.text),
         MessageContent::Image(_) => true,
         MessageContent::ToolRequest(req) => req.tool_call.is_ok(),
         MessageContent::FrontendToolRequest(req) => req.tool_call.is_ok(),

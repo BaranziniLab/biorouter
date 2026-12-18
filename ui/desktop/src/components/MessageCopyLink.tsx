@@ -44,10 +44,20 @@ export default function MessageCopyLink({
         // A view's source can contain unshown data. Copy what the answer
         // says, leaving out the editable controls and local draft previews.
         if (renderedAnswer) {
+          // A question that can still be answered is copied as its words and choices.
+          for (const question of container.querySelectorAll<HTMLElement>('.br-ask[data-copy]')) {
+            question.replaceChildren(
+              ...question.dataset.copy!.split('\n').map((line) => {
+                const words = document.createElement('p');
+                words.textContent = line;
+                return words;
+              })
+            );
+          }
           for (const view of container.querySelectorAll('.br-a2ui')) {
             view
               .querySelectorAll(
-                '[data-a2ui-editor],input,textarea,select,.br-a2ui-guide,.br-a2ui-context,.br-a2ui-field,.br-a2ui-check,[aria-hidden="true"],[hidden]'
+                '[data-a2ui-editor],input,textarea,select,.br-a2ui-guide,.br-a2ui-context,[aria-hidden="true"],[hidden]'
               )
               .forEach((node) => node.remove());
           }

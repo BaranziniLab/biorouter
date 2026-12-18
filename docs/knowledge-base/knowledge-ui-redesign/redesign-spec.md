@@ -109,7 +109,8 @@ twice, and Knowledge joining the larger of the app's two header conventions.
 
 **Rejected — a left "Bases" rail, BioOKF-style.** BioRouter already has a global `AppSidebar`, so a
 second permanent rail puts four columns on screen; and a rail is a poor trade at the base counts
-users actually have. ⌘K already opens the picker.
+users actually have. ⌘K already opens the picker. (2026-12: ⌘K now searches chats everywhere, and
+the base picker opens from its button.)
 
 ### R-02 — A filter is a boxed control on the element radius — not a button, and not a pill
 

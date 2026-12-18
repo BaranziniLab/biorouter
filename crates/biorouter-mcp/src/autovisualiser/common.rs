@@ -7,9 +7,11 @@
 //! `CallToolResult` shape) plus the robustness guards (size limits, semantic
 //! checks, lenient enum parsing helpers).
 
+use super::look::{self, Checked, ReportLook};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rmcp::model::{CallToolResult, Content, ErrorCode, ErrorData, ResourceContents, Role};
-use serde_json::Value;
+use serde_json::{json, Map, Value};
+use std::sync::{Arc, LazyLock, Mutex};
 
 // ---------------------------------------------------------------------------
 // Limits — guard against pathological payloads that would freeze the renderer.
@@ -117,7 +119,12 @@ pub enum Asset {
     D3Sankey,
     ChartJs,
     Leaflet,
+    /// The coastlines and `offlineMap()`, which draws them in a figure's own picture.
+    Land,
     Mermaid,
+    /// The plot kit and its page side, `plotKit` and `plotPage` (generic-plot.md 6.3). Both are only functions
+    /// that read no global when they load, so a report holds them once in its head, before `figure.js` runs.
+    Plot,
 }
 
 impl Asset {
@@ -128,7 +135,9 @@ impl Asset {
             Asset::D3Sankey => "d3-sankey",
             Asset::ChartJs => "chartjs",
             Asset::Leaflet => "leaflet",
+            Asset::Land => "land",
             Asset::Mermaid => "mermaid",
+            Asset::Plot => "plot",
         }
     }
 
@@ -146,7 +155,9 @@ impl Asset {
                 ("js", MARKERCLUSTER_JS),
                 ("js", OFFLINE_MAP),
             ],
+            Asset::Land => vec![("js", OFFLINE_MAP)],
             Asset::Mermaid => vec![("js", MERMAID_MIN)],
+            Asset::Plot => vec![("js", PLOT_ASSET.as_str())],
         }
     }
 }
@@ -166,6 +177,21 @@ pub(super) const LEAFLET_CSS: &str = include_str!("templates/assets/leaflet.min.
 pub(super) const MARKERCLUSTER_JS: &str =
     include_str!("templates/assets/leaflet.markercluster.min.js");
 const MERMAID_MIN: &str = include_str!("templates/assets/mermaid.min.js");
+
+/// An ES module of the figure folder as a page runs it: its one export becomes a plain `const`.
+pub fn plain_script(text: &str, name: &str) -> String {
+    text.trim()
+        .replacen(&format!("export const {name}"), &format!("const {name}"), 1)
+}
+
+/// [`Asset::Plot`]'s source: the kit, then the page side that paints what the kit lays out.
+static PLOT_ASSET: LazyLock<String> = LazyLock::new(|| {
+    [
+        plain_script(include_str!("figure/plot.mjs"), "plotKit"),
+        plain_script(include_str!("figure/plot-page.js"), "plotPage"),
+    ]
+    .join("\n")
+});
 
 /// Path (relative to the repository root) of the file holding the copyright
 /// lines and full licence texts for everything in `templates/assets/`.
@@ -308,7 +334,7 @@ fn script_src(url: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Fragment mode — how `render_dashboard` reuses the 32 single-figure tools.
+// Fragment mode — how `render_dashboard` reuses the 34 single-figure tools.
 //
 // A dashboard is a page of `<iframe srcdoc>` panels, one per figure. Naively it
 // would call each tool and embed the returned document, but each document
@@ -383,8 +409,14 @@ pub fn asset_html(assets: &[Asset]) -> String {
 }
 
 // A saved file can also be opened outside the host sandbox. The dashboard's
-// child frames are all srcdoc. Data URIs are reserved for local marker icons.
-const OFFLINE_POLICY: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src about:; connect-src 'none'; base-uri 'none'; form-action 'none'">"#;
+// child frames are all srcdoc. Data URIs are reserved for local marker icons
+// and for the app's own font, which the host writes into the page.
+const OFFLINE_POLICY: &str = r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; frame-src about:; connect-src 'none'; base-uri 'none'; form-action 'none'">"#;
+
+/// How every version of the policy opens, so a figure saved with an earlier one
+/// is not given a second.
+const OFFLINE_POLICY_START: &str =
+    r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none';"#;
 
 // Old sessions pinned different releases, including a single known ESM
 // bootstrap for Mermaid. Match only generated tags and known package paths.
@@ -509,7 +541,7 @@ pub fn inline_pinned_cdn_assets(html: &str) -> String {
         } else {
             restore_basemap(&mut out);
         }
-        if !out.contains(OFFLINE_POLICY) {
+        if !out.contains(OFFLINE_POLICY_START) {
             out = out.replacen("<head>", &format!("<head>{OFFLINE_POLICY}\n"), 1);
         }
     }
@@ -520,8 +552,320 @@ pub fn inline_pinned_cdn_assets(html: &str) -> String {
 // Template assembly + result construction
 // ---------------------------------------------------------------------------
 
-/// Shared client runtime (theme, palette, auto-resize, error card) injected via `{{COMMON}}`.
-pub const COMMON_JS: &str = include_str!("templates/_common.js");
+/// The figure runtime injected via `{{FIGURE}}`, the same for every figure: the one style file, the look
+/// layer's words, the drawing core the app shares, the look layer, the page side and the css.
+///
+/// `ui/desktop/src/a2ui/figures.browser.test.ts` puts the same files together in the same order and draws
+/// every figure with them, so a change here is a change there. It must begin with the style: a report takes
+/// its own runtime from there on for every panel (see [`FIGURE_MARK`]).
+pub static FIGURE_JS: LazyLock<String> = LazyLock::new(|| {
+    let json = |text: &str| {
+        let value: Value = serde_json::from_str(text).expect("bundled figure table");
+        js_data(&value).expect("figure table as JSON")
+    };
+    // The app imports these files as modules; a page runs them as plain scripts.
+    let plain = |text: &str, name: &str| {
+        text.trim()
+            .replacen(&format!("export const {name}"), &format!("const {name}"), 1)
+    };
+    let css = js_data(&Value::from(include_str!("figure/figure.css").trim())).expect("css as JSON");
+    [
+        format!(
+            "window.__BR_VIZ_STYLE__={};",
+            json(include_str!("figure/figure-style.json"))
+        ),
+        format!("window.__BR_VIZ_LOOK_WORDS__={};", json(look::WORDS_JSON)),
+        plain(include_str!("figure/figure-core.mjs"), "figureCore"),
+        plain(include_str!("figure/look.mjs"), "lookLayer"),
+        include_str!("figure/figure.js").trim().to_owned(),
+        format!("document.head.append(Object.assign(document.createElement('style'),{{textContent:{css}}}));"),
+    ]
+    .join("\n")
+});
+
+/// What a report's panel holds in place of [`FIGURE_JS`]. A report of six figures would otherwise carry the
+/// same 200 KB six times: it holds the runtime once, in its own head, and its page puts it back here. The
+/// mark stands right before the script's end, and nothing a figure is given can spell that: its `<` is
+/// escaped.
+pub const FIGURE_MARK: &str = "/*AUTOVIS_FIGURE*/";
+
+/// The title and caption the model gave with the figure's `data`. Every kind
+/// takes both, whatever its own payload is, and the page prints them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FigureText {
+    pub title: Option<String>,
+    pub caption: Option<String>,
+}
+
+/// What a figure's page is told besides its payload.
+#[derive(Clone, Debug, Default)]
+pub struct Figure {
+    pub text: FigureText,
+    /// The kind, whose marks a look may name.
+    pub kind: &'static str,
+    /// The look sent with this call, as it was written.
+    pub look: Option<Value>,
+    /// The look the figure already had, which this one is laid over.
+    pub stored_look: Option<Value>,
+    /// The look of the report the figure is in, which lies under both.
+    pub report_look: Option<Arc<ReportLook>>,
+    /// The data is what the figure already had, so what its earlier look did not do was said before.
+    pub redrawn: bool,
+}
+
+tokio::task_local! {
+    static FIGURE: (Figure, Mutex<Checked>);
+}
+
+/// Run one figure tool with what its page will be told. The look is checked where the page is put together,
+/// against the payload the page draws, so the second answer says exactly what the page will do with it.
+pub async fn with_figure<F: std::future::Future>(figure: Figure, fut: F) -> (F::Output, Checked) {
+    FIGURE
+        .scope((figure, Mutex::default()), async {
+            let out = fut.await;
+            let checked = FIGURE.with(|(_, checked)| {
+                std::mem::take(&mut *checked.lock().unwrap_or_else(|held| held.into_inner()))
+            });
+            (out, checked)
+        })
+        .await
+}
+
+/// The kind a page gives its look layer, and the payload in the shape it gives it.
+fn look_payload(kind: &'static str, payload: Value) -> (String, Value) {
+    match kind {
+        "chart" => {
+            let which = payload["type"].as_str().unwrap_or("line");
+            (format!("chart.{which}"), payload)
+        }
+        "donut" => (kind.to_owned(), json!({ "data": payload })),
+        // A plot is judged against the marks its dry run drew (6.1). With no dry run there are none to judge,
+        // so its look is judged as a custom figure's that follows the look (the plot page calls `useLook`):
+        // deferred to the page.
+        "plot" => match payload.get("seen") {
+            Some(seen) => {
+                let main = seen["main"].as_str().unwrap_or("point");
+                (format!("plot.{main}"), seen.clone())
+            }
+            None => (
+                "custom".to_owned(),
+                json!({ "script": "V.useLook('plot')" }),
+            ),
+        },
+        _ => (kind.to_owned(), payload),
+    }
+}
+
+/// The marks a page's look may name: its kind's entries, and its types' (`chart.bar`, `chart.line`). A
+/// custom figure that starts from another kind's drawing names that kind, so it gets those entries too.
+fn look_marks(kind: &str, payload: &Value) -> Value {
+    static ADAPTERS: LazyLock<Map<String, Value>> =
+        LazyLock::new(|| serde_json::from_str(look::ADAPTERS_JSON).expect("bundled look marks"));
+    static NAMED: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"\buseLook\(\s*['"`]([a-z_]+)"#).expect("look call pattern")
+    });
+    let mut kinds = vec![kind];
+    if kind == "custom" {
+        for part in ["script", "html"] {
+            let text = payload[part].as_str().unwrap_or_default();
+            kinds.extend(
+                NAMED
+                    .captures_iter(text)
+                    .filter_map(|named| named.get(1))
+                    .map(|named| named.as_str()),
+            );
+        }
+    }
+    ADAPTERS
+        .iter()
+        .filter(|(name, _)| {
+            let own = name.split_once('.').map_or(name.as_str(), |(own, _)| own);
+            kinds.contains(&own)
+        })
+        .map(|(name, marks)| (name.clone(), marks.clone()))
+        .collect::<Map<_, _>>()
+        .into()
+}
+
+/// What `{{FIGURE}}` becomes: what this one figure is told, then the runtime every figure shares.
+fn figure_runtime(template: &str, subs: &[(&str, &str)]) -> String {
+    let told = FIGURE
+        .try_with(|(figure, checked)| told_of(figure, checked, template, subs))
+        // Outside a figure this is a report's page, which prints its own words.
+        .unwrap_or_else(|_| {
+            vec![
+                ("TEXT", json!({})),
+                ("LOOK_ADAPTERS", look_marks("dashboard", &Value::Null)),
+            ]
+        });
+    let mut lines: Vec<String> = told
+        .iter()
+        .map(|(name, value)| {
+            // The page's own data is substituted next: words that spell a slot must not be read as one.
+            let json = js_data(value).expect("figure words as JSON");
+            format!(
+                "window.__BR_VIZ_{name}__={};",
+                json.replace("{{", "{\\u007b")
+            )
+        })
+        .collect();
+    lines.push(if fragment_mode() {
+        FIGURE_MARK.to_owned()
+    } else {
+        FIGURE_JS.clone()
+    });
+    lines.join("\n")
+}
+
+/// The words, the marks, the look and, where the template has no place for it, the payload of one figure.
+fn told_of(
+    figure: &Figure,
+    checked: &Mutex<Checked>,
+    template: &str,
+    subs: &[(&str, &str)],
+) -> Vec<(&'static str, Value)> {
+    // A report prints each figure's title and caption itself.
+    let words: Map<String, Value> = [
+        ("title", &figure.text.title),
+        ("caption", &figure.text.caption),
+    ]
+    .into_iter()
+    .filter(|_| !fragment_mode())
+    .filter_map(|(key, words)| Some((key.to_owned(), Value::from(words.clone()?))))
+    .collect();
+    let unprinted: Vec<&'static str> = ["title", "caption"]
+        .into_iter()
+        .filter(|key| !words.contains_key(*key))
+        .collect();
+    let mut told = vec![("TEXT", Value::Object(words))];
+    let asked =
+        figure.look.is_some() || figure.stored_look.is_some() || figure.report_look.is_some();
+    let payload = subs.iter().find(|(slot, _)| slot.ends_with("_DATA}}"));
+    // A diagram's page is handed its source, so its payload is told beside it.
+    let beside = payload.is_some_and(|(slot, _)| !template.contains(slot));
+    // A chart's bars may turn on their side by themselves, which is said even with no look.
+    // So may its series run past the palette's colors, which is said too.
+    let parse = asked || beside || matches!(figure.kind, "custom" | "chart") || crowds(figure.kind);
+    let data = payload
+        .filter(|_| parse)
+        .and_then(|(_, json)| serde_json::from_str(json).ok())
+        .unwrap_or(Value::Null);
+    told.push(("LOOK_ADAPTERS", look_marks(figure.kind, &data)));
+    if asked {
+        let (kind, data) = look_payload(figure.kind, data.clone());
+        let asked = look::Asked {
+            given: figure.look.as_ref(),
+            stored: figure.stored_look.as_ref(),
+            report: figure.report_look.as_deref(),
+            redrawn: figure.redrawn,
+            unprinted: &unprinted,
+        };
+        let read = look::check_panel(&asked, &kind, &data);
+        told.extend(read.look.clone().map(|look| ("LOOK", look)));
+        *checked.lock().unwrap_or_else(|held| held.into_inner()) = read;
+    } else if figure.kind == "chart" {
+        let (kind, data) = look_payload(figure.kind, data.clone());
+        *checked.lock().unwrap_or_else(|held| held.into_inner()) = Checked::chosen(&kind, &data);
+    }
+    // A chart's data may say which way its bars run, as a look may: its page draws that as the look's `bars`, and
+    // a look that says it wins. A chart whose bars do not turn says so, once.
+    if figure.kind == "chart" {
+        let (kind, data) = look_payload(figure.kind, data.clone());
+        match look::data_bars(&kind, &data) {
+            Ok(Some(way)) => match told.iter_mut().find(|(name, _)| *name == "LOOK") {
+                Some((_, Value::Object(look))) => {
+                    look.entry("bars").or_insert_with(|| way.into());
+                }
+                Some(_) => {}
+                None => told.push(("LOOK", json!({ "bars": way }))),
+            },
+            Ok(None) => {}
+            Err(said) if !figure.redrawn => {
+                checked
+                    .lock()
+                    .unwrap_or_else(|held| held.into_inner())
+                    .not_done(said);
+            }
+            Err(_) => {}
+        }
+    }
+    // Past the palette's tenth color a series is gray. That is said, unless a look gives the page other colors.
+    let painted = told
+        .iter()
+        .any(|(name, look)| *name == "LOOK" && look::gives_colors(look));
+    if let Some(said) = crowded(figure.kind, &data).filter(|_| !painted) {
+        checked
+            .lock()
+            .unwrap_or_else(|held| held.into_inner())
+            .crowded = Some(said);
+    }
+    if beside {
+        told.push(("PAYLOAD", data));
+    }
+    told
+}
+
+/// The kinds whose page gives each series a color of the palette in turn, and gray past the tenth.
+fn crowds(kind: &str) -> bool {
+    matches!(
+        kind,
+        "chart" | "area" | "bubble" | "radar" | "kaplan_meier" | "network"
+    )
+}
+
+/// What a figure says when it has more series than colors, read from the payload its page draws: the names the
+/// page colors, in the order it colors them. A series given its own color is not gray, so it is not named.
+fn crowded(kind: &str, data: &Value) -> Option<String> {
+    let own = |set: &Value, keys: &[&str]| {
+        keys.iter()
+            .any(|key| set[*key].as_str().is_some_and(|c| !c.trim().is_empty()))
+    };
+    let sets = |list: &Value, keys: &[&str]| -> Vec<(String, bool)> {
+        (list.as_array().into_iter().flatten())
+            .map(|set| {
+                (
+                    set["label"].as_str().unwrap_or_default().to_owned(),
+                    own(set, keys),
+                )
+            })
+            .collect()
+    };
+    let (what, series) = match kind {
+        "chart" => (
+            "Series",
+            sets(&data["datasets"], &["borderColor", "backgroundColor"]),
+        ),
+        "area" | "bubble" => ("Series", sets(&data["datasets"], &["color"])),
+        "radar" => ("Series", sets(&data["datasets"], &[])),
+        "kaplan_meier" => ("Series", sets(&data["groups"], &["color"])),
+        // As the page names them: a node's group, "Other" for one with none, and "Nodes" when none has one.
+        "network" => {
+            let group = |n: &Value| {
+                n["group"]
+                    .as_str()
+                    .filter(|g| !g.is_empty())
+                    .map(str::to_owned)
+            };
+            let nodes = data["nodes"].as_array()?;
+            let grouped = nodes.iter().any(|n| group(n).is_some());
+            let mut seen: Vec<(String, bool)> = Vec::new();
+            for n in nodes {
+                let g = group(n).unwrap_or_else(|| if grouped { "Other" } else { "Nodes" }.into());
+                if !seen.iter().any(|(s, _)| *s == g) {
+                    seen.push((g, false));
+                }
+            }
+            ("Groups", seen)
+        }
+        _ => return None,
+    };
+    let names: Vec<String> = series.iter().map(|(name, _)| name.clone()).collect();
+    let past: Vec<String> = (look::past_the_palette(&names).into_iter())
+        .filter(|at| !series[*at].1)
+        .map(|at| look::series_name(&names[at]))
+        .collect();
+    look::past_the_palette_sentence(what, &past)
+}
 
 /// Put [`ATTRIBUTION_COMMENT`] at the top of a template's `<head>`.
 ///
@@ -560,13 +904,14 @@ fn with_attribution(template: &str) -> String {
     out
 }
 
-/// Assemble a template: inject the attribution notice and `{{ASSETS}}`,
-/// `{{COMMON}}`, then any extra `{{KEY}}` substitutions (which callers must have
+/// Assemble a template: inject the attribution notice, `{{ASSETS}}` and
+/// `{{FIGURE}}`, then any extra `{{KEY}}` substitutions (which callers must have
 /// already escaped appropriately).
 pub fn assemble(template: &str, assets: &[Asset], subs: &[(&str, &str)]) -> String {
-    let mut html = with_attribution(template)
-        .replace("{{ASSETS}}", &asset_html(assets))
-        .replace("{{COMMON}}", COMMON_JS);
+    let mut html = with_attribution(template).replace("{{ASSETS}}", &asset_html(assets));
+    if template.contains("{{FIGURE}}") {
+        html = html.replace("{{FIGURE}}", &figure_runtime(template, subs));
+    }
     for (key, val) in subs {
         html = html.replace(key, val);
     }
@@ -695,14 +1040,82 @@ where
 {
     use serde::Deserialize;
     let value = Value::deserialize(deserializer)?;
-    match value {
-        Value::String(s) => serde_json::from_str(&s).map_err(|e| {
-            serde::de::Error::custom(format!(
-                "the 'data' argument was a JSON string that could not be parsed \
-                 into the expected structure: {e}. Pass it as a JSON object, not a string."
-            ))
-        }),
-        other => serde_json::from_value(other).map_err(serde::de::Error::custom),
+    let value = match value {
+        Value::String(text) => open_json_text("data", &text).map_err(serde::de::Error::custom)?,
+        other => other,
+    };
+    serde_json::from_value(value).map_err(serde::de::Error::custom)
+}
+
+/// A field a model sent as JSON in a string, opened, or the one sentence it is told when that text holds no object or
+/// list: "`data` is a JSON string that does not parse (it ends before its last }); send the object itself, not a
+/// string." Models stringify nested arguments, and some drop the last brace when they do.
+pub fn open_json_text(field: &str, text: &str) -> Result<Value, String> {
+    let error = match serde_json::from_str::<Value>(text) {
+        Ok(opened @ (Value::Object(_) | Value::Array(_))) => return Ok(opened),
+        Ok(_) => None,
+        Err(error) => Some(error),
+    };
+    let what = if text.trim_start().starts_with('[') {
+        "list"
+    } else {
+        "object"
+    };
+    let Some(error) = error else {
+        return Err(format!(
+            "`{field}` is a JSON string that holds no {what}; send the {what} itself, not a string."
+        ));
+    };
+    let place = if text.trim().is_empty() {
+        "it is empty".to_owned()
+    } else if error.is_eof() {
+        match unclosed(text) {
+            Unclosed::String => "it ends inside a quoted string".to_owned(),
+            Unclosed::Brackets(closers) if !closers.is_empty() => {
+                format!("it ends before its last {closers}")
+            }
+            Unclosed::Brackets(_) => "it ends early".to_owned(),
+        }
+    } else {
+        format!("line {}, column {}", error.line(), error.column())
+    };
+    Err(format!(
+        "`{field}` is a JSON string that does not parse ({place}); send the {what} itself, not a string."
+    ))
+}
+
+/// What JSON text that stops early leaves open: a quoted string, or the brackets that would close it, innermost first.
+enum Unclosed {
+    String,
+    Brackets(String),
+}
+
+fn unclosed(text: &str) -> Unclosed {
+    let (mut open, mut quoted, mut escaped) = (Vec::new(), false, false);
+    for c in text.chars() {
+        if quoted {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => quoted = false,
+                _ => {}
+            }
+            continue;
+        }
+        match c {
+            '"' => quoted = true,
+            '{' => open.push('}'),
+            '[' => open.push(']'),
+            '}' | ']' => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    if quoted {
+        Unclosed::String
+    } else {
+        Unclosed::Brackets(open.into_iter().rev().collect())
     }
 }
 

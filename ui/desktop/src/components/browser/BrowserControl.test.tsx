@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrowserControl } from './BrowserControl';
 import type { BrowserStatus } from './browserApi';
@@ -25,56 +26,101 @@ const base: BrowserStatus = {
   destination: 'https://provider.example/api',
   public_model: true,
   state: 'approval_required',
-  requested: 'observe',
-  observe: false,
+  requested: 'act',
   act: null,
   challenge_id: 'challenge-a',
   disclosure:
-    'Let Biorouter browse with public-provider/model-a? Pages it opens in the Biorouter Browser, including sites where you are logged in, and screenshots of them go to https://provider.example/api.',
+    'Let Biorouter open websites, click, type and submit forms in the Biorouter Browser, also in the pages you have open in this chat, using public-provider/model-a? Stop cannot undo changes already made.',
   activity_id: 'activity-a',
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.status.mockResolvedValue(base);
-  mocks.allow.mockResolvedValue({ ...base, state: 'active', requested: null, observe: true });
+  mocks.allow.mockImplementation(async (_status: BrowserStatus, act: 'request' | 'chat') => ({
+    ...base,
+    state: 'active',
+    requested: null,
+    act,
+  }));
   mocks.stop.mockResolvedValue({ ...base, state: 'stopped', requested: null });
 });
 afterEach(() => vi.useRealTimers());
 
 describe('BrowserControl (BB-17, BB-18)', () => {
-  it('asks to browse with the full consent, the model and the destination', async () => {
-    render(<BrowserControl sessionId="chat-a" />);
-    expect(
-      await screen.findByText('Biorouter Browser wants to read web pages')
-    ).toBeInTheDocument();
-    expect(
-      screen.getByText(/Let Biorouter browse with public-provider\/model-a/)
-    ).toBeInTheDocument();
-    expect(screen.getByText('Data destination: https://provider.example/api')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Allow reading' }));
-    await waitFor(() => expect(mocks.allow).toHaveBeenCalledWith(base, 'observe', 'request'));
-    expect(await screen.findByText(/Biorouter Browser active/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
-  });
-
-  it('asks to act for the request, or for the chat from the secondary button', async () => {
-    const acting = {
-      ...base,
-      requested: 'act' as const,
-      observe: true,
-      disclosure:
-        'Let Biorouter click, type and submit forms… Stop cannot undo changes already made.',
-    };
-    mocks.status.mockResolvedValue(acting);
+  it('asks to act with the full consent, the model and the destination', async () => {
     render(<BrowserControl sessionId="chat-a" />);
     expect(
       await screen.findByText('Biorouter Browser wants to open or act on websites')
     ).toBeInTheDocument();
+    expect(screen.getByText(/using public-provider\/model-a/)).toBeInTheDocument();
+    expect(screen.getByText('Data destination: https://provider.example/api')).toBeInTheDocument();
     // The consequence is part of the consent text, shown once and in full.
     expect(screen.getAllByText(/Stop cannot undo changes already made\./)).toHaveLength(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Allow for this chat' }));
-    await waitFor(() => expect(mocks.allow).toHaveBeenCalledWith(acting, 'act', 'chat'));
+    // Acting is the one grant: nothing here asks to read.
+    expect(screen.getAllByRole('button', { name: /allow/i })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /read/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Allow for this request' }));
+    await waitFor(() => expect(mocks.allow).toHaveBeenCalledWith(base, 'request'));
+    expect(await screen.findByText('· for this request')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeInTheDocument();
+  });
+
+  it('is answered from the keyboard, for the request, for the chat or not at all', async () => {
+    const user = userEvent.setup();
+    // The daemon answers the poll with what was decided, as it does.
+    const decided = { current: base as BrowserStatus };
+    mocks.status.mockImplementation(async () => decided.current);
+    mocks.allow.mockImplementation(async (_status: BrowserStatus, act: 'request' | 'chat') => {
+      decided.current = { ...base, state: 'active', requested: null, act };
+      return decided.current;
+    });
+
+    const first = render(<BrowserControl sessionId="chat-a" />);
+    await screen.findByRole('button', { name: 'Allow for this request' });
+    const order: (string | null)[] = [];
+    for (let step = 0; step < 4; step += 1) {
+      await user.tab();
+      order.push(
+        document.activeElement?.getAttribute('aria-label') || document.activeElement!.textContent
+      );
+    }
+    expect(order.slice(1)).toEqual(['Allow for this request', 'Allow for this chat', 'Cancel']);
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Allow for this chat' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(mocks.allow).toHaveBeenCalledWith(base, 'chat');
+    expect(await screen.findByText('· for this chat')).toBeInTheDocument();
+    first.unmount();
+
+    decided.current = base;
+    render(<BrowserControl sessionId="chat-a" />);
+    (await screen.findByRole('button', { name: 'Cancel' })).focus();
+    await user.keyboard(' ');
+    expect(mocks.stop).toHaveBeenCalledWith('chat-a');
+    expect(mocks.allow).toHaveBeenCalledTimes(1);
+  });
+
+  it('says under the active line, not inside it, that Stop did not work', async () => {
+    mocks.status.mockResolvedValue({ ...base, state: 'active', act: 'request' });
+    mocks.stop.mockRejectedValue(new Error('Biorouter could not stop the browser. Try again.'));
+    render(<BrowserControl sessionId="chat-a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Biorouter could not stop the browser. Try again.');
+    // In the row with the status it squeezed the status to a letter a line.
+    expect(screen.getByRole('status').parentElement).not.toContainElement(alert);
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled();
+  });
+
+  it('says what went wrong and stays open when the answer does not reach the daemon', async () => {
+    mocks.allow.mockRejectedValue(new Error('The request changed. Review it again.'));
+    render(<BrowserControl sessionId="chat-a" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Allow for this chat' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The request changed. Review it again.'
+    );
+    expect(screen.getByRole('button', { name: 'Allow for this request' })).toBeEnabled();
   });
 
   it('cancels and stops through the one revoke', async () => {
@@ -84,15 +130,11 @@ describe('BrowserControl (BB-17, BB-18)', () => {
   });
 
   it('keeps Stop in view while a grant is held', async () => {
-    mocks.status.mockResolvedValue({
-      ...base,
-      state: 'active',
-      requested: null,
-      observe: true,
-      act: 'request',
-    });
+    mocks.status.mockResolvedValue({ ...base, state: 'active', requested: null, act: 'request' });
     render(<BrowserControl sessionId="chat-a" />);
-    expect(await screen.findByText(/reading, and acting for this request/)).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Biorouter Browser active · for this request'
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     await waitFor(() => expect(mocks.stop).toHaveBeenCalledWith('chat-a'));
   });

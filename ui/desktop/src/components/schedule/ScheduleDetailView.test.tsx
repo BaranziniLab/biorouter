@@ -7,6 +7,7 @@ import { MemoryRouter } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import ScheduleDetailView from './ScheduleDetailView';
 import { scheduleCopy } from './copy';
+import { menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   getScheduleSessions: vi.fn(),
@@ -256,6 +257,11 @@ describe('a run’s privacy glyph', () => {
     expect(privateGlyph).toHaveAttribute('data-chat-kind', 'scheduled');
     expect(privateGlyph).toHaveAttribute('data-privacy', 'private');
     expect(privateGlyph.getAttribute('aria-label')).toBe('Scheduled run, private');
+    // The button's own label hides the glyph's, so the row says it as its description.
+    expect(privateGlyph.closest('button')).toHaveAttribute(
+      'aria-description',
+      'Scheduled run, private'
+    );
     expect(await glyphFor('Nightly news digest')).toHaveAttribute('data-privacy', 'public');
   });
 
@@ -586,6 +592,11 @@ describe('the detail view is rows and hairlines, not boxes', () => {
       'aria-disabled',
       'true'
     );
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [scheduleCopy.inspectRun, 'V'],
+      [scheduleCopy.edit, 'E'],
+      [scheduleCopy.delete, 'Backspace'],
+    ]);
 
     // No prose explains the state: the status says Running.
     expect(screen.queryByText(/This schedule is running/)).not.toBeInTheDocument();

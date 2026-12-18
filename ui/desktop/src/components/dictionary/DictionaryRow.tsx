@@ -77,10 +77,22 @@ function DictionaryRow({
   const common: RowActionItem[] = [
     ...(readOnly
       ? []
-      : [{ label: DICTIONARY_LABELS.editMenu, onSelect: () => actions.onEdit(entry) }]),
-    { label: DICTIONARY_LABELS.copyTerm, onSelect: () => actions.onCopy(entry) },
+      : [
+          {
+            label: DICTIONARY_LABELS.editMenu,
+            action: 'edit' as const,
+            onSelect: () => actions.onEdit(entry),
+          },
+        ]),
+    { label: DICTIONARY_LABELS.copyTerm, action: 'copy', onSelect: () => actions.onCopy(entry) },
     ...(entry.suggested_in && actions.onOpenChat
-      ? [{ label: DICTIONARY_LABELS.openChat, onSelect: () => actions.onOpenChat!(entry) }]
+      ? [
+          {
+            label: DICTIONARY_LABELS.openChat,
+            action: 'open' as const,
+            onSelect: () => actions.onOpenChat!(entry),
+          },
+        ]
       : []),
   ];
 
@@ -133,12 +145,14 @@ function DictionaryRow({
       entry.tier === 'private'
         ? {
             label: DICTIONARY_LABELS.makePublic,
+            action: 'publicity',
             onSelect: () => actions.onMakePublic(entry),
             disabled: !tierChangeAllowed,
             testId: 'dictionary-make-public',
           }
         : {
             label: DICTIONARY_LABELS.makePrivate,
+            action: 'publicity',
             onSelect: () => actions.onMakePrivate(entry),
             disabled: !tierChangeAllowed,
             testId: 'dictionary-make-private',
@@ -156,6 +170,7 @@ function DictionaryRow({
           ]),
       {
         label: DICTIONARY_LABELS.delete,
+        action: 'delete',
         onSelect: () => actions.onDelete(entry),
         disabled: !deleteAllowed,
         destructive: true,

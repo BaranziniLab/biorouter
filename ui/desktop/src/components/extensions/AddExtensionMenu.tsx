@@ -22,9 +22,9 @@ export function AddExtensionMenu({
   onCustom: () => void;
 }) {
   const items: RowActionItem[] = [
-    { label: EXTENSIONS_COPY.browse, onSelect: onBrowse },
-    { label: EXTENSIONS_COPY.fromFile, onSelect: onFromFile },
-    { label: EXTENSIONS_COPY.custom, onSelect: onCustom },
+    { label: EXTENSIONS_COPY.browse, action: 'browse', onSelect: onBrowse },
+    { label: EXTENSIONS_COPY.fromFile, action: 'install-source', onSelect: onFromFile },
+    { label: EXTENSIONS_COPY.custom, action: 'new', onSelect: onCustom },
   ];
   return (
     <DropdownMenu>

@@ -69,6 +69,30 @@ fn bar_chart_figure() -> serde_json::Value {
     })
 }
 
+fn treemap_figure() -> serde_json::Value {
+    json!({
+        "tool": "render_treemap",
+        "params": {
+            "data": {"name": "Reads", "children": [
+                {"name": "A", "value": 3.0}, {"name": "B", "value": 7.0}
+            ]}
+        }
+    })
+}
+
+/// A figure that needs D3.
+fn network_figure() -> serde_json::Value {
+    json!({
+        "tool": "render_network",
+        "params": {
+            "data": {
+                "nodes": [{"id": "A"}, {"id": "B"}],
+                "links": [{"source": "A", "target": "B"}]
+            }
+        }
+    })
+}
+
 fn mermaid_figure() -> serde_json::Value {
     json!({
         "tool": "render_mermaid",
@@ -87,7 +111,7 @@ fn test_dashboard_tool_is_registered_and_advertised() {
 
     // Every figure the dashboard can dispatch to must still BE a tool — it is
     // just no longer an ADVERTISED one. The invariant did not weaken when the
-    // 32 moved behind `render_figure`; it moved to `figure_router`, which is
+    // 33 moved behind `render_figure`; it moved to `figure_router`, which is
     // also what `describe_figure` reads their schemas out of.
     for name in [
         "show_chart",
@@ -121,8 +145,10 @@ fn test_dashboard_tool_is_registered_and_advertised() {
         .find(|t| t.name.as_ref() == "render_dashboard")
         .expect("render_dashboard must be listed");
     let desc = dash.description.as_deref().unwrap_or_default();
-    assert!(desc.to_lowercase().contains("once"), "description must say call it once");
-    assert!(desc.contains("finalise or confirm"));
+    assert!(
+        desc.contains("Call it once for the whole answer"),
+        "description must say call it once"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +215,7 @@ fn test_figure_requires_a_tool() {
 // A panel names `render_figure`, because that is the only figure tool the model
 // can see (#142)
 //
-// The 32 per-figure tools are still REGISTERED but no longer ADVERTISED, so
+// The 34 per-figure tools are still REGISTERED but no longer ADVERTISED, so
 // `render_figure` is the one figure name in the model's roster — and therefore
 // the one it writes into a panel. Measured live on Versa: asked for a dashboard
 // with one chart, the model sent
@@ -354,9 +380,10 @@ async fn test_bad_arguments_name_render_figure_and_the_kind() {
     let router = AutoVisualiserRouter::new();
     let err = router
         .render_figure(Parameters(RenderFigureParams {
-            kind: FigureKind::Volcano,
+            kind: Some(FigureKind::Volcano),
             // `negLog10P` but no `log2fc` — the exact case in the issue.
-            data: json!({"points": [{"label": "MYC", "negLog10P": 4.0}]}),
+            data: Some(json!({"points": [{"label": "MYC", "negLog10P": 4.0}]})),
+            ..Default::default()
         }))
         .await
         .unwrap_err();
@@ -460,20 +487,20 @@ fn test_render_figure_call_unwraps_the_shapes_a_model_sends() {
         // `kind` when the fault was the quoting.
         json!("{\"kind\": \"chart\", \"data\": {\"type\": \"bar\"}}"),
     ] {
-        let (kind, data) = render_figure_call(payload.clone(), FigureVocabulary::RenderFigure)
+        let call = render_figure_call(payload.clone(), FigureVocabulary::RenderFigure)
             .unwrap_or_else(|e| panic!("{payload} was refused: {}", e.message));
-        assert_eq!(kind, FigureKind::Chart, "{payload}");
-        assert_eq!(data["type"], "bar", "{payload}");
+        assert_eq!(call.kind, Some(FigureKind::Chart), "{payload}");
+        assert_eq!(call.data.unwrap()["type"], "bar", "{payload}");
+        assert_eq!(call.id, None, "{payload}");
     }
 
     // A string that is not JSON at all must say so, not fall through to a
     // complaint about a missing `kind`.
     let err =
         render_figure_call(json!("kind=chart"), FigureVocabulary::RenderFigure).unwrap_err();
-    assert!(
-        err.message.contains("did not parse"),
-        "{}",
-        err.message
+    assert_eq!(
+        err.message,
+        "`params` is a JSON string that does not parse (line 1, column 1); send the object itself, not a string."
     );
 
     // `kind` has no aliases on purpose. Two independent reasons: when a panel
@@ -491,7 +518,7 @@ fn test_render_figure_call_unwraps_the_shapes_a_model_sends() {
 //
 // `DashboardFigure` hunts `tool`/`type`/`name`/`kind` for the TOOL name, so
 // `{"kind": "mermaid", "data": "<source>"}` resolves straight to
-// `render_mermaid` and never reaches the `render_figure` unwrap. Thirty-one
+// `render_mermaid` and never reaches the `render_figure` unwrap. Thirty-two
 // kinds survive that by accident — their payload already IS the tool's `data`.
 // `mermaid` is the one that needs reshaping, and it was reshaped in
 // `figure_arguments`, i.e. behind a door this shape does not use. The result was
@@ -746,12 +773,18 @@ async fn test_dashboard_combines_multiple_figures() {
 
     // The assistant is told what happened, and told not to re-render on success.
     if let RawContent::Text(text) = &*result.content[1] {
-        assert!(text.text.contains("2 figures"));
-        assert!(text.text.contains("The report is complete"));
-        assert!(text.text.contains("ready for the artifact panel"));
-        assert!(text.text.contains("Inspect the existing artifact"));
-        assert!(!text.text.contains("already displayed"));
-        assert!(text.text.contains("finalise or confirm"));
+        let id = result.structured_content.as_ref().unwrap()["id"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            text.text,
+            format!(
+                "Report {id} is in the answer with 2 figures. To change how it looks, call \
+                 render_dashboard with id \"{id}\" and a look only, or for one figure \"panels\": \
+                 {{\"2\": {{\"look\": {{...}}}}}}; to change its data, send the whole report too. Do not \
+                 call it again to show, finalize or confirm it."
+            )
+        );
     } else {
         panic!("expected an assistant-audience text note");
     }
@@ -788,31 +821,31 @@ async fn test_panels_carry_placeholders_not_libraries() {
     let router = AutoVisualiserRouter::new();
     let result = router
         .render_dashboard(params_from(json!({
-            "title": "Two charts",
-            "panels": [{"figure": bar_chart_figure()}, {"figure": bar_chart_figure()}]
+            "title": "Two networks",
+            "panels": [{"figure": network_figure()}, {"figure": network_figure()}]
         })))
         .await
         .unwrap();
     let html = dashboard_html(&result);
 
     // Each panel document has exactly one asset placeholder and no library:
-    // Chart.js alone is ~200 KB, so a panel carrying it could not be this small.
+    // D3 alone is ~280 KB, so a panel carrying it could not be this small.
     let panels = panel_documents(&html);
     assert_eq!(panels.len(), 2);
     for panel in &panels {
         assert_eq!(count_occurrences(panel, common::ASSET_PLACEHOLDER), 1);
         assert!(
             panel.len() < 80_000,
-            "panel must not inline Chart.js ({} bytes); the report stores it once",
+            "panel must not inline D3 ({} bytes); the report stores it once",
             panel.len()
         );
     }
 
-    // Chart.js appears exactly once in the whole report, in the shared store.
+    // D3 appears exactly once in the whole report, in the shared store.
     assert_eq!(
-        count_occurrences(&html, "data-autovis-asset=\"chartjs\""),
+        count_occurrences(&html, "data-autovis-asset=\"d3\""),
         1,
-        "Chart.js must be stored once, not once per panel"
+        "D3 must be stored once, not once per panel"
     );
 }
 
@@ -823,16 +856,17 @@ async fn test_shared_store_holds_each_library_once_across_types() {
         .render_dashboard(params_from(json!({
             "title": "Mixed",
             "panels": [
-                {"figure": bar_chart_figure()},   // Chart.js
-                {"figure": volcano_figure()},     // Chart.js again
-                {"figure": mermaid_figure()},     // Mermaid
+                {"figure": network_figure()},   // D3
+                {"figure": {"kind": "chord",      // D3 again
+                    "data": {"labels": ["A", "B"], "matrix": [[0, 1], [2, 0]]}}},
+                {"figure": mermaid_figure()},   // Mermaid
             ]
         })))
         .await
         .unwrap();
     let html = dashboard_html(&result);
 
-    assert_eq!(count_occurrences(&html, "data-autovis-asset=\"chartjs\""), 1);
+    assert_eq!(count_occurrences(&html, "data-autovis-asset=\"d3\""), 1);
     assert_eq!(count_occurrences(&html, "data-autovis-asset=\"mermaid\""), 1);
     assert_eq!(panel_documents(&html).len(), 3);
 }
@@ -882,7 +916,7 @@ async fn test_panel_assets_are_declared_for_the_runtime() {
         &router
             .render_dashboard(params_from(json!({
                 "title": "Mixed",
-                "panels": [{"figure": bar_chart_figure()}, {"figure": mermaid_figure()}]
+                "panels": [{"figure": network_figure()}, {"figure": mermaid_figure()}]
             })))
             .await
             .unwrap(),
@@ -890,7 +924,7 @@ async fn test_panel_assets_are_declared_for_the_runtime() {
 
     // The page data tells the runtime which stored libraries each panel needs.
     let panels = &dashboard_data(&html)["sections"][0]["panels"];
-    assert_eq!(panels[0]["assets"], json!(["chartjs"]));
+    assert_eq!(panels[0]["assets"], json!(["d3"]));
     assert_eq!(panels[1]["assets"], json!(["mermaid"]));
     assert_eq!(panels[0]["index"], json!(0));
     assert_eq!(panels[1]["index"], json!(1));
@@ -903,15 +937,15 @@ async fn test_fragment_mode_does_not_leak_into_standalone_figures() {
     router
         .render_dashboard(params_from(json!({
             "title": "First",
-            "panels": [{"figure": bar_chart_figure()}]
+            "panels": [{"figure": treemap_figure()}]
         })))
         .await
         .unwrap();
 
     let standalone = dashboard_html(
         &router
-            .show_chart(Parameters(
-                serde_json::from_value(bar_chart_figure()["params"].clone()).unwrap(),
+            .render_treemap(Parameters(
+                serde_json::from_value(treemap_figure()["params"].clone()).unwrap(),
             ))
             .await
             .unwrap(),
@@ -919,7 +953,7 @@ async fn test_fragment_mode_does_not_leak_into_standalone_figures() {
     assert!(!standalone.contains(common::ASSET_PLACEHOLDER));
     assert!(
         standalone.len() > 150_000,
-        "a standalone chart must still inline Chart.js, got {} bytes",
+        "a standalone treemap must still inline D3, got {} bytes",
         standalone.len()
     );
 }
@@ -1064,7 +1098,7 @@ async fn dashboard_receipt_keeps_guidance_for_a_successful_long_title() {
     assert_eq!(receipt["figuresFailed"], 0);
     assert_eq!(receipt["failuresOmitted"], 0);
     assert_eq!(receipt["failures"], json!([]));
-    assert!(receipt["recovery"].as_str().unwrap().contains("Inspect the existing artifact"));
+    assert!(receipt["recovery"].as_str().unwrap().contains("with this id"));
     assert!(serde_json::to_string(receipt).unwrap().len() < 1_000);
 }
 
@@ -1147,7 +1181,9 @@ async fn test_unknown_tool_fails_only_its_own_panel() {
 
     // ...and the model is told precisely which figure to fix.
     if let RawContent::Text(text) = &*result.content[1] {
-        assert!(text.text.contains("1 figure(s) could not be rendered"));
+        assert!(text.text.contains("is in the answer with 1 of 2 figures."));
+        assert!(text.text.contains("1 figure failed and shows an error card."));
+        assert!(text.text.contains("again with the same id"));
         assert!(text.text.contains("Figure 2 (Bad)"));
     } else {
         panic!("expected assistant text");
@@ -1464,11 +1500,11 @@ fn exactly_five_a2ui_tools_are_advertised() {
 /// hand-written list — registration and dispatch are different maps, and a name
 /// can be in one and not the other.
 /// `every_kind_reports_bad_arguments_against_render_figure` below covers that
-/// join, by walking all 32 kinds through the dispatcher itself.
+/// join, by walking all 34 kinds through the dispatcher itself.
 #[test]
 fn every_kind_resolves_to_a_real_figure_tool() {
     let router = AutoVisualiserRouter::new();
-    assert_eq!(FigureKind::ALL.len(), 32);
+    assert_eq!(FigureKind::ALL.len(), 34);
     for kind in FigureKind::ALL {
         assert!(
             router.figure_router.has_route(kind.tool_name()),
@@ -1502,7 +1538,7 @@ fn every_kind_resolves_to_a_real_figure_tool() {
 /// call it — #150's exact failure).
 ///
 /// An empty payload is used because every figure's parameter struct requires
-/// its data: `render_mermaid` wants a source and the other 31 want `data`.
+/// its data: `render_mermaid` wants a source and the other 32 want `data`.
 #[tokio::test]
 async fn every_kind_reports_bad_arguments_against_render_figure() {
     let router = AutoVisualiserRouter::new();
@@ -1574,7 +1610,7 @@ async fn the_standalone_vocabulary_keeps_naming_the_tool() {
 
 /// The no-regression proof, aimed at the only place behaviour could differ.
 ///
-/// For 31 of the 32 kinds `render_figure` builds `{"data": …}` and calls
+/// For 33 of the 34 kinds `render_figure` builds `{"data": …}` and calls
 /// `call_figure_tool` — byte for byte the call the dashboard already makes, so
 /// equivalence there is structural, and `every_kind_resolves_to_a_real_figure_tool`
 /// covers the part that could actually be wrong (the kind → tool join). What
@@ -1625,8 +1661,9 @@ async fn the_entry_point_renders_what_the_legacy_call_rendered() {
             .unwrap_or_else(|e| panic!("legacy call for `{}` failed: {e:?}", kind.slug()));
         let via_entry = router
             .render_figure(Parameters(RenderFigureParams {
-                kind,
-                data: payload,
+                kind: Some(kind),
+                data: Some(payload),
+                ..Default::default()
             }))
             .await
             .unwrap_or_else(|e| panic!("render_figure for `{}` failed: {e:?}", kind.slug()));
@@ -1675,8 +1712,9 @@ async fn mermaid_accepts_the_shapes_a_model_will_send_and_refuses_the_rest() {
     ] {
         let rendered = router
             .render_figure(Parameters(RenderFigureParams {
-                kind: FigureKind::Mermaid,
-                data: shape.clone(),
+                kind: Some(FigureKind::Mermaid),
+                data: Some(shape.clone()),
+                ..Default::default()
             }))
             .await
             .unwrap_or_else(|e| panic!("mermaid rejected {shape}: {e:?}"));
@@ -1687,8 +1725,9 @@ async fn mermaid_accepts_the_shapes_a_model_will_send_and_refuses_the_rest() {
     // empty diagram.
     let err = router
         .render_figure(Parameters(RenderFigureParams {
-            kind: FigureKind::Mermaid,
-            data: serde_json::json!({ "nodes": [] }),
+            kind: Some(FigureKind::Mermaid),
+            data: Some(serde_json::json!({ "nodes": [] })),
+            ..Default::default()
         }))
         .await
         .unwrap_err();
@@ -1702,7 +1741,7 @@ async fn describe_figure_answers_for_every_kind_and_lists_them_all() {
     let router = AutoVisualiserRouter::new();
 
     let catalog = router
-        .describe_figure(Parameters(DescribeFigureParams { kind: None }))
+        .describe_figure(Parameters(DescribeFigureParams::default()))
         .await
         .expect("catalog");
     let catalog = result_text(&catalog);
@@ -1716,9 +1755,18 @@ async fn describe_figure_answers_for_every_kind_and_lists_them_all() {
 
     for kind in FigureKind::ALL {
         let described = router
-            .describe_figure(Parameters(DescribeFigureParams { kind: Some(*kind) }))
+            .describe_figure(Parameters(DescribeFigureParams { kind: Some(*kind), ..Default::default() }))
             .await
             .unwrap_or_else(|e| panic!("describe_figure({}) failed: {e:?}", kind.slug()));
+        // A plot's words are the guide itself, as plain text: escaped into JSON they cost 50 tokens more.
+        if *kind == FigureKind::Plot {
+            let guide = result_text(&described);
+            assert_eq!(guide.trim(), include_str!("figure/text/plot-guide.md").trim());
+            for word in ["title", "caption", "table", "script"] {
+                assert!(guide.contains(word), "the plot guide does not say it takes a {word}");
+            }
+            continue;
+        }
         let body: serde_json::Value =
             serde_json::from_str(&result_text(&described)).expect("describe returns JSON");
         assert_eq!(body["kind"], kind.slug());
@@ -1733,6 +1781,21 @@ async fn describe_figure_answers_for_every_kind_and_lists_them_all() {
              per-kind documentation now",
             kind.slug()
         );
+        // The page prints a title and a caption for every kind, so every kind
+        // says it takes them.
+        let data = &body["schema"]["properties"]["data"];
+        let own = data["$ref"]
+            .as_str()
+            .and_then(|target| body["schema"].pointer(target.strip_prefix('#')?))
+            .unwrap_or(data);
+        for word in ["title", "caption"] {
+            assert!(
+                [data, own].iter().any(|at| at["properties"][word].is_object())
+                    || body["dataIs"].as_str().is_some_and(|is| is.contains(word)),
+                "`{}` does not say it takes a {word}",
+                kind.slug()
+            );
+        }
     }
 }
 
@@ -1947,7 +2010,7 @@ async fn render_figure_accepts_the_first_call_shapes_a_model_sends() {
 ///
 /// Goes through `serde_json::from_value` rather than a helper so it exercises
 /// the same door `rmcp` uses. Fails the shipped implementation, whose derived
-/// enum `Deserialize` accepted the 32 slugs and nothing else.
+/// enum `Deserialize` accepted the 33 slugs and nothing else.
 #[test]
 fn figure_kind_resolves_the_names_a_model_writes() {
     for (written, expected) in [
@@ -2065,59 +2128,16 @@ async fn render_figure_refusals_name_render_figure_the_kind_and_describe_figure(
 /// description on the way out.
 ///
 /// `per_kind_documentation_stays_out_of_the_declarations` caps the SUM at 4096,
-/// which a single 1500-byte description passes. Nothing pinned the per-tool
-/// limit until now.
-///
-/// ⚠ **`render_dashboard` is already over it**, at 2705 bytes, measured on
-/// `main` at f350cdfc — so this is a RATCHET, not a clean gate. A gate that
-/// fails on arrival gets disabled rather than obeyed. Every other advertised
-/// tool must fit the real cap, and the one that does not may only shrink toward
-/// it; when it fits, delete its entry. Fixing that description is a change to
-/// `render_dashboard`'s call-once guidance and belongs to whoever owns it.
+/// which a single 1500-byte description passes. This pins the per-tool limit.
 #[test]
 fn every_advertised_description_fits_the_provider_cap() {
-    /// Tools measured over the cap today, with the size they must not exceed.
-    const KNOWN_OVER_CAP: &[(&str, usize)] = &[("render_dashboard", 2_705)];
-
-    let router = AutoVisualiserRouter::new();
-    for tool in router.tool_router.list_all() {
+    for tool in AutoVisualiserRouter::new().tool_router.list_all() {
         let len = tool.description.as_deref().unwrap_or_default().len();
-        let (cap, note) = match KNOWN_OVER_CAP
-            .iter()
-            .find(|(name, _)| *name == tool.name.as_ref())
-        {
-            Some((_, allowed)) => (
-                *allowed,
-                "it is a known offender and may only shrink; it must never grow",
-            ),
-            None => (
-                1_024,
-                "Azure and OpenAI reject a tool description over 1024 characters \
-                 with a non-retryable 400",
-            ),
-        };
         assert!(
-            len <= cap,
-            "`{}`'s description is {len} bytes against a budget of {cap}: {note}",
+            len <= 1_024,
+            "`{}`'s description is {len} bytes: Azure and OpenAI reject a tool description over \
+             1024 characters with a non-retryable 400",
             tool.name
-        );
-    }
-
-    // An entry that has become unnecessary must be deleted, not left to rot into
-    // a licence for a description that now fits to grow again.
-    for (name, allowed) in KNOWN_OVER_CAP {
-        let len = router
-            .tool_router
-            .list_all()
-            .iter()
-            .find(|tool| tool.name.as_ref() == *name)
-            .and_then(|tool| tool.description.as_deref())
-            .map(str::len)
-            .unwrap_or_else(|| panic!("`{name}` is exempted here but is not advertised"));
-        assert!(
-            len > 1_024,
-            "`{name}` now fits the 1024-byte cap at {len} bytes; remove its \
-             KNOWN_OVER_CAP entry (budget was {allowed})"
         );
     }
 }

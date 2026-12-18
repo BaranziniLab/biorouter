@@ -59,7 +59,7 @@ export interface LaunchedApp {
  * (`crates/biorouter/src/workflow/runtime.rs:17-30`) adds nothing back.
  *
  * The arguments are spelled out literally because `render_figure` is one of only
- * three advertised tools; the 32 figure *kinds* are not callable tool names.
+ * five advertised tools; the 34 figure *kinds* are not callable tool names.
  */
 export function writeBarChartWorkflow(root: string): string {
   const dir = path.join(root, 'workflows');

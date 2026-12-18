@@ -1,9 +1,9 @@
 /**
- * The Cmd+T hand-off between App.tsx and ChatGroupsProvider.
+ * The Cmd+T hand-off between `shortcuts/useAppCommands.ts` and ChatGroupsProvider.
  *
  * The same seam, and deliberately the same shape, as closeActiveTabRegistry —
- * for the same reason. Cmd+T is an Electron MENU accelerator (the built menu
- * dump shows "Go > New Chat" holding CmdOrCtrl+T), so the keystroke arrives as
+ * for the same reason. Cmd+T is an Electron MENU accelerator (File > New
+ * Chat in `applicationMenu.ts`), so the keystroke arrives as
  * IPC and is answered at the app root; but ChatGroupsProvider, which owns the
  * tab state, is mounted only under /pair. The root cannot read tab state out of
  * context, so the provider registers a claim while it is mounted and the root
@@ -18,6 +18,8 @@
  * arrive with a fresh tab, the way Cmd+T in a browser opens a tab from whatever
  * page you were on.
  */
+import type { ClosedTab } from './closedTabs';
+
 export type NewTabHandler = () => void;
 
 let handler: NewTabHandler | null = null;
@@ -101,6 +103,11 @@ export function consumePendingNewTab(): boolean {
  * a live provider stays visible here too, until the provider commits the tab.
  */
 export function hasPendingNewTab(): boolean {
+  return hasPendingNewChat() || pendingTab?.kind === 'reopen' || handledReopen;
+}
+
+/** The same peek for Cmd+T alone: a blank chat is on its way, and not a closed tab. */
+export function hasPendingNewChat(): boolean {
   return pendingNewTab || handledNewTab;
 }
 
@@ -111,7 +118,67 @@ export function hasPendingNewTab(): boolean {
  * AFTER the child redirect effect from the same commit has taken its peek.
  */
 export function acknowledgeNewTabCommit(tabCount: number): void {
-  if (tabCount > 0) handledNewTab = false;
+  if (tabCount === 0) return;
+  handledNewTab = false;
+  handledReopen = false;
+}
+
+/**
+ * The other keys that act on the chats: a tab's number (⌘1 to ⌘9, Ctrl off macOS), Reopen closed
+ * tab, and the next and the previous tab.
+ *
+ * A number and Reopen work from any page, and follow Cmd+T above: away from the chat page there is
+ * no strip to act on, so the request is remembered, the caller opens /pair, and the mounting
+ * provider cashes it in once. A step has no meaning there, and is never remembered.
+ */
+export type TabRequest =
+  /** Tabs are counted from 1, left to right. */
+  | { kind: 'select'; place: number | 'last' }
+  /** Found by `takeClosedTab` before it is asked for, so there is always a tab to open. */
+  | { kind: 'reopen'; tab: ClosedTab }
+  /** Along the strip in use, around from the last tab to the first. */
+  | { kind: 'step'; offset: 1 | -1 };
+
+/** False when there is nothing to step to. */
+export type TabRequestHandler = (request: TabRequest) => boolean | void;
+
+let tabHandler: TabRequestHandler | null = null;
+/** Asked for with no provider mounted. The last one wins: it is the last key that was pressed. */
+let pendingTab: TabRequest | null = null;
+/** A reopened tab on its way to an empty strip: see `handledNewTab`. */
+let handledReopen = false;
+
+export function registerTabRequests(next: TabRequestHandler): () => void {
+  tabHandler = next;
+  return () => {
+    if (tabHandler === next) tabHandler = null;
+  };
+}
+
+/**
+ * True when the strip took it. On false a number or a closed tab is remembered, and the caller
+ * goes to /pair. A step that found nothing to step to is false as well, and nothing is owed.
+ */
+export function requestTab(request: TabRequest): boolean {
+  if (!tabHandler) {
+    if (request.kind !== 'step') pendingTab = request;
+    return false;
+  }
+  if (request.kind === 'reopen') handledReopen = true;
+  return tabHandler(request) !== false;
+}
+
+/** Non-consuming, for the provider's first state. It is cashed in by `consumePendingTab`. */
+export function peekPendingTab(): TabRequest | null {
+  return pendingTab;
+}
+
+/** Consume-once, by the provider on mount, like `consumePendingNewTab`. */
+export function consumePendingTab(): TabRequest | null {
+  const request = pendingTab;
+  pendingTab = null;
+  handledReopen = request?.kind === 'reopen';
+  return request;
 }
 
 /** Tests only — the singleton must not leak across cases. */
@@ -119,4 +186,7 @@ export function resetNewTabRegistry(): void {
   handler = null;
   pendingNewTab = false;
   handledNewTab = false;
+  tabHandler = null;
+  pendingTab = null;
+  handledReopen = false;
 }

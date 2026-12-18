@@ -3,7 +3,7 @@
 //! A per-chat limit and the monthly limit are checked before every model
 //! request, so this read has to agree with the figures the person sees: the
 //! cost card in the composer footer (a chat's own ledger rows plus its
-//! subagents') and Settings > Advanced > Usage (month to date over
+//! subagents') and Settings > Usage and cost (month to date over
 //! [`BILLABLE_USAGE`], deleted chats included, LOCAL calendar month).
 //!
 //! Tokens are the billed total of every event (input, output, cache read and

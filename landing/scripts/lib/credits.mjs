@@ -177,11 +177,18 @@ function skillLinks(row, commit) {
 /**
  * Extensions whose NOTICE is not at the root of their repository, by registry
  * id. The row names the repository and the release tag but not the folder the
- * extension is built from. gptr (once gptr Agent) moved into the gptr package repository
- * at 1.3.1 and is built from mcp-bridge/ (the tree at v1.3.1 has no root
- * NOTICE; read 2026-11-28).
+ * extension is built from. That folder is also where the catalog reads the
+ * README, the manifest and icon.svg (check-catalog.mjs's extensionRepoFileUrl
+ * and extensionIconUrl, which sync-icons.mjs uses).
+ *
+ * gptr (once gptr Agent) moved into the gptr package repository at 1.3.1 and is
+ * built from mcp-bridge/ (the tree at v1.3.1 has no root NOTICE; read
+ * 2026-11-28). BiorOffice's .brxt is every file under extension/
+ * (scripts/build_brxt.sh), where its README.md, NOTICE and manifest.json are;
+ * the repository root has no manifest.json (read 2026-12-16).
  */
 export const EXTENSION_NOTICE_PATHS = Object.freeze({
+  bioroffice: 'extension/NOTICE',
   gptr: 'mcp-bridge/NOTICE',
 });
 

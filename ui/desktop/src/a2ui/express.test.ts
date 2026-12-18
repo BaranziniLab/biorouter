@@ -51,6 +51,24 @@ describe('A2UI Express local compilation', () => {
     });
   });
 
+  // Arguments without a name follow the catalog's order, so a new field goes last.
+  it('reads axis titles by name and leaves the order of the other fields alone', () => {
+    const [surface] = foldMessages(
+      compileExpress(
+        'root = Histogram("Age", "Pilot cohort", [41, 52, 58], xTitle="Age (years)", yTitle="People")'
+      )
+    );
+    expect(resolveComponent(surface, 'root')).toEqual({
+      component: 'Histogram',
+      id: 'root',
+      title: 'Age',
+      caption: 'Pilot cohort',
+      values: [41, 52, 58],
+      xTitle: 'Age (years)',
+      yTitle: 'People',
+    });
+  });
+
   it('keeps a numeric map key, escaped pointer segments and literal nulls', () => {
     const [surface] = foldMessages(
       compileExpress(

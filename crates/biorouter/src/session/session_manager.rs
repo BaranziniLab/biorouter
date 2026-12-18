@@ -74,6 +74,8 @@ pub mod deferred_writes;
 pub mod side_usage;
 mod spend;
 pub use spend::{compaction_event_key, RequestUsage, SpendSnapshot, COMPACTION_EVENT_KEY_PREFIX};
+mod usage_by_chat;
+pub use usage_by_chat::{UsageChatKind, UsageReportChat};
 
 /// A chat's subagents by their parent, for the usage limits' spend read
 /// (`spend::CHAT_ROWS_FILTER`), which runs before every model request.
@@ -535,6 +537,8 @@ CREATE TABLE IF NOT EXISTS deleted_chat_usage (
 /// can lower a long-context chat's priced total to its base-rate figure.
 /// `side_requests` marks side calls, which count in tokens and dollars but not
 /// in `turns` (a deleted chat's side calls were folded in as turns).
+/// `session_id` names the chat a live row belongs to, and is `NULL` for a
+/// deleted chat's row, which names none (the report's "By chat" grouping).
 const BILLABLE_USAGE: &str = concat!(
     "(
     SELECT te.ts AS ts,
@@ -557,7 +561,8 @@ const BILLABLE_USAGE: &str = concat!(
     " AS prompt_band,
            ",
     side_request_sql!("te."),
-    " AS side_requests
+    " AS side_requests,
+           te.session_id AS session_id
       FROM token_events te
       JOIN sessions s ON s.id = te.session_id
      WHERE te.session_type IN ('user', 'scheduled', 'sub_agent')
@@ -573,7 +578,8 @@ const BILLABLE_USAGE: &str = concat!(
            d.cache_read_tokens, d.cache_read_known,
            d.cache_creation_tokens, d.cache_creation_known,
            0,
-           0
+           0,
+           NULL
       FROM deleted_chat_usage d
 ) u"
 );
@@ -584,9 +590,21 @@ const BILLABLE_USAGE: &str = concat!(
 /// `WHERE` clause. One builder, so the three priced totals cannot drift apart
 /// in how they turn `turns` and `*_known` back into completeness.
 fn billable_usage_grain_sql(day: &str, filter: &str) -> String {
+    billable_usage_grain_sql_keyed(day, None, filter)
+}
+
+/// [`billable_usage_grain_sql`] with one more grouping key: `chat`, when given,
+/// is the expression for a `chat_id` column the grain is also grouped by
+/// (`usage_by_chat` passes `u.session_id`). The same aggregates over the same
+/// relation, so a total split by chat equals the total split any other way.
+fn billable_usage_grain_sql_keyed(day: &str, chat: Option<&str>, filter: &str) -> String {
+    let (chat_column, chat_group) = match chat {
+        Some(expr) => (format!("{expr} AS chat_id,\n                "), ", chat_id"),
+        None => (String::new(), ""),
+    };
     format!(
         "SELECT {day} AS day,
-                u.model_id,
+                {chat_column}u.model_id,
                 u.provider,
                 COALESCE(SUM(u.input_tokens), 0)  AS input_tokens,
                 COALESCE(SUM(u.output_tokens), 0) AS output_tokens,
@@ -605,7 +623,7 @@ fn billable_usage_grain_sql(day: &str, filter: &str) -> String {
                 SUM(u.side_requests) AS side_requests
            FROM {BILLABLE_USAGE}
           WHERE {filter}
-          GROUP BY 1, u.model_id, u.provider, u.prompt_band"
+          GROUP BY 1{chat_group}, u.model_id, u.provider, u.prompt_band"
     )
 }
 
@@ -761,6 +779,16 @@ pub struct AcpOrigin {
     pub project_name: Option<String>,
 }
 
+/// Where a chat came from: `workflow` when it carries a saved workflow, as a
+/// scheduled run of one does too.
+// Derived from `sessions.workflow_json` on every read, never stored. Not
+// `SessionOrigin`, which is the listings' `origin` FILTER (all, regular, ACP).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatOrigin {
+    Workflow,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionOrigin {
@@ -781,6 +809,10 @@ pub struct Session {
     pub user_set_name: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp: Option<AcpOrigin>,
+    /// Absent on a chat that did not come from a workflow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(inline)]
+    pub origin: Option<ChatOrigin>,
     #[serde(default)]
     pub session_type: SessionType,
     pub created_at: DateTime<Utc>,
@@ -877,6 +909,10 @@ pub struct SessionSummary {
     pub user_set_name: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub acp: Option<AcpOrigin>,
+    /// Absent on a chat that did not come from a workflow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(inline)]
+    pub origin: Option<ChatOrigin>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub message_count: i64,
@@ -1183,6 +1219,13 @@ pub enum UsageGroup {
     Model,
     /// One row per `(day, model, provider)`.
     DayModel,
+    /// One row per local calendar month (`YYYY-MM` in `date`).
+    Month,
+    /// One row per provider over the whole range (`modelId` is `null`).
+    Provider,
+    /// One row per chat over the whole range, named in `chat`. A subagent's
+    /// usage is in its parent chat's row; deleted chats share one row.
+    Chat,
 }
 
 /// The decision-model share of a usage bucket: the requests whose provider is a
@@ -1259,6 +1302,10 @@ pub struct UsageReportRow {
     #[serde(default)]
     #[schema(inline)]
     pub decisions: Option<DecisionUsageSubtotal>,
+    /// The chat a [`UsageGroup::Chat`] bucket belongs to; `None` in every
+    /// other grouping.
+    #[serde(default)]
+    pub chat: Option<UsageReportChat>,
 }
 
 /// Token + cost totals for a time span, priced through [`model_cost_with_cache`].
@@ -1562,6 +1609,27 @@ impl BucketAcc {
         ((self.priced_any || self.unmetered_any) && !(self.unpriced_any && self.cost_sum == 0.0))
             .then_some(self.cost_sum)
     }
+
+    /// The report row this bucket reads as, naming no chat.
+    fn into_row(self) -> UsageReportRow {
+        UsageReportRow {
+            cost: self.cost(),
+            has_unpriced: self.unpriced_any,
+            cost_excludes_cache: self.cache_excluded_any,
+            decision_requests: self.decision_requests,
+            decisions: self.decisions.subtotal(),
+            date: self.date,
+            model_id: self.model_id,
+            provider: self.provider,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            total_tokens: self.total_tokens,
+            cache_read_tokens: self.cache_read_tokens,
+            cache_creation_tokens: self.cache_creation_tokens,
+            turns: self.turns,
+            chat: None,
+        }
+    }
 }
 
 fn sum_complete(left: Option<i64>, right: Option<i64>) -> Option<i64> {
@@ -1608,6 +1676,12 @@ fn rollup_report_with_pricing(
                 row.model_id.clone(),
                 row.provider.clone(),
             ),
+            // `day` is `YYYY-MM-DD`; its first seven characters are the month.
+            UsageGroup::Month => (Some(row.day.chars().take(7).collect()), None, None),
+            UsageGroup::Provider => (None, None, row.provider.clone()),
+            // A chat's grain carries its chat, which this grain does not:
+            // `usage_by_chat` keys by chat first and sums each chat's rows here.
+            UsageGroup::Chat => (None, None, None),
         };
         map.entry((date.clone(), model_id.clone(), provider.clone()))
             .or_insert_with(|| BucketAcc {
@@ -1619,25 +1693,7 @@ fn rollup_report_with_pricing(
             .add(row, resolved);
     }
 
-    let mut rows: Vec<UsageReportRow> = map
-        .into_values()
-        .map(|a| UsageReportRow {
-            cost: a.cost(),
-            has_unpriced: a.unpriced_any,
-            cost_excludes_cache: a.cache_excluded_any,
-            decision_requests: a.decision_requests,
-            decisions: a.decisions.subtotal(),
-            date: a.date,
-            model_id: a.model_id,
-            provider: a.provider,
-            input_tokens: a.input_tokens,
-            output_tokens: a.output_tokens,
-            total_tokens: a.total_tokens,
-            cache_read_tokens: a.cache_read_tokens,
-            cache_creation_tokens: a.cache_creation_tokens,
-            turns: a.turns,
-        })
-        .collect();
+    let mut rows: Vec<UsageReportRow> = map.into_values().map(BucketAcc::into_row).collect();
 
     // Day-bearing groups read as a chronological series (day asc, then heaviest
     // model first within a day); a pure per-model report is heaviest-first.
@@ -4211,6 +4267,7 @@ impl Default for Session {
             name: String::new(),
             user_set_name: false,
             acp: None,
+            origin: None,
             session_type: SessionType::default(),
             created_at: Default::default(),
             updated_at: Default::default(),
@@ -4604,6 +4661,10 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for SessionSummary {
             acp: row
                 .try_get::<Option<sqlx::types::Json<AcpOrigin>>, _>("acp_origin")?
                 .map(|origin| origin.0),
+            origin: row
+                .try_get::<Option<bool>, _>("has_workflow")?
+                .unwrap_or(false)
+                .then_some(ChatOrigin::Workflow),
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
             message_count: row.try_get("message_count")?,
@@ -4667,6 +4728,10 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
         use sqlx::Row;
 
         let workflow_json: Option<String> = row.try_get("workflow_json")?;
+        let origin = workflow_json
+            .as_deref()
+            .is_some_and(|json| !json.is_empty())
+            .then_some(ChatOrigin::Workflow);
         let workflow = workflow_json.and_then(|json| serde_json::from_str(&json).ok());
 
         let user_workflow_values_json: Option<String> = row.try_get("user_workflow_values_json")?;
@@ -4701,6 +4766,7 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
             acp: row
                 .try_get::<Option<sqlx::types::Json<AcpOrigin>>, _>("acp_origin")?
                 .map(|origin| origin.0),
+            origin,
             session_type,
             created_at: row.try_get("created_at")?,
             updated_at: row.try_get("updated_at")?,
@@ -9428,6 +9494,7 @@ impl SessionStorage {
                    COALESCE(NULLIF(s.name, ''), NULLIF(s.description, ''), 'Untitled chat') AS name,
                    s.user_set_name,
                    s.acp_origin,
+                   (s.workflow_json <> '') AS has_workflow,
                    s.created_at,
                    s.updated_at,
                    CAST(s.updated_at AS TEXT) AS cursor_updated_at,
@@ -10248,6 +10315,9 @@ impl SessionStorage {
         to: i64,
         group: UsageGroup,
     ) -> Result<Vec<UsageReportRow>> {
+        if group == UsageGroup::Chat {
+            return self.get_chat_usage_report(from, to, &|_, _| false).await;
+        }
         let pool = self.pool().await?;
         let grain = sqlx::query_as::<_, UsageGrainRow>(&billable_usage_grain_sql(
             "u.day",
@@ -16561,6 +16631,92 @@ mod tests {
         assert!(serde_json::to_string(&data).unwrap().contains(&key));
     }
 
+    /// Both listings say which chats came from a workflow, and neither says it of
+    /// a chat whose stored workflow is missing or empty. The sidebar's row carries
+    /// only that fact, never the workflow. A private workflow chat is absent, not
+    /// anonymised, for a caller who is shown public chats only.
+    #[tokio::test]
+    async fn both_listings_report_a_workflow_origin() {
+        let temp_dir = TempDir::new().unwrap();
+        let sm = SessionManager::new(temp_dir.path().to_path_buf());
+        let workflow = || {
+            Workflow::builder()
+                .title("Weekly cohort refresh")
+                .description("fixture")
+                .prompt("refresh")
+                .build()
+                .unwrap()
+        };
+        let run = seed_session_with_messages(&sm, 1).await.id;
+        sm.update(&run)
+            .workflow(Some(workflow()))
+            .apply()
+            .await
+            .unwrap();
+        let private_run = seed_session_with_messages(&sm, 1).await.id;
+        sm.update(&private_run)
+            .workflow(Some(workflow()))
+            .raise_privacy(SessionClassification::Private, "test: a private chat")
+            .apply()
+            .await
+            .unwrap();
+        let plain = seed_session_with_messages(&sm, 1).await.id;
+        let emptied = seed_session_with_messages(&sm, 1).await.id;
+        sqlx::query("UPDATE sessions SET workflow_json = '' WHERE id = ?")
+            .bind(&emptied)
+            .execute(sm.storage().pool().await.unwrap())
+            .await
+            .unwrap();
+
+        let from_workflow = Some(ChatOrigin::Workflow);
+        for public_only in [false, true] {
+            let mut expected = std::collections::BTreeMap::from([
+                (run.clone(), from_workflow),
+                (plain.clone(), None),
+                (emptied.clone(), None),
+            ]);
+            if !public_only {
+                expected.insert(private_run.clone(), from_workflow);
+            }
+
+            let sidebar = sm
+                .list_session_summaries_page_excluding(50, None, false, false, public_only, &[])
+                .await
+                .unwrap();
+            for row in &sidebar {
+                let wire = serde_json::to_value(&row.summary).unwrap();
+                assert_eq!(
+                    wire.get("origin").and_then(|origin| origin.as_str()),
+                    row.summary.origin.map(|_| "workflow"),
+                    "{wire}"
+                );
+                for key in ["workflow", "workflow_json", "has_workflow"] {
+                    assert!(wire.get(key).is_none(), "{wire}");
+                }
+            }
+            let sidebar: std::collections::BTreeMap<_, _> = sidebar
+                .into_iter()
+                .map(|row| (row.summary.id, row.summary.origin))
+                .collect();
+            assert_eq!(sidebar, expected, "the sidebar, public_only={public_only}");
+
+            let history: std::collections::BTreeMap<_, _> = sm
+                .list_sessions_page_excluding(
+                    &[SessionType::User, SessionType::Scheduled],
+                    50,
+                    None,
+                    public_only,
+                    &[],
+                )
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|row| (row.session.id, row.session.origin))
+                .collect();
+            assert_eq!(history, expected, "History, public_only={public_only}");
+        }
+    }
+
     /// DR-33, owner decision 3: the sidebar page says which PUBLIC rows hold a
     /// `public_basis.v1` record, so the route reads only those in full to ask
     /// whether a decision model made them public. A private row is never
@@ -17670,6 +17826,7 @@ mod tests {
             name: "an old chat".into(),
             user_set_name: false,
             acp: None,
+            origin: None,
             session_type: SessionType::User,
             created_at: historical,
             updated_at: historical,

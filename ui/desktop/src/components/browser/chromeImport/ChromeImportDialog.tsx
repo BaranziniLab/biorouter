@@ -41,12 +41,12 @@ type Step =
  * sites' logins; then the operating system's prompt on macOS (BB-23); then a summary with
  * **Remove imported data** (BB-25).
  *
- * Opened only by the person: from the browser's first use card, its ⋯ menu, or Settings. The
+ * Opened only by the person: from the browser's first use offer, its ⋯ menu, or Settings. The
  * dialog talks to main over the `browserImport` bridge, which answers only the app's own windows
  * and returns counts and names, never a value.
  *
- * ⚠ A caller inside the browser panel must hide the native page while this is open: the page is
- * a native view that paints above every DOM layer, this dialog included.
+ * A page in the side panel gives its place up by itself while this is open, as for every dialog
+ * (`artifacts/web/pageCover.ts`).
  */
 export function ChromeImportDialog({
   open,

@@ -1239,6 +1239,269 @@ fn remove_and_install_both_refuse_a_shipped_name_through_their_own_bodies() {
         .expect("and must be removable again");
 }
 
+/// Removing a skill that is a link takes the link away and never what it
+/// points to, and a link whose folder is gone can still be removed.
+#[cfg(unix)]
+#[test]
+fn removing_a_link_leaves_its_target() {
+    let tmp = TempDir::new().unwrap();
+    let seeded = tmp.path().join("seeded");
+    let root = tmp.path().join("skills");
+    let mine = tmp.path().join("mine/kit-mail");
+    std::fs::create_dir_all(&seeded).unwrap();
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&mine).unwrap();
+    std::fs::write(
+        mine.join("SKILL.md"),
+        "---\nname: kit-mail\ndescription: x\n---\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(&mine, root.join("kit-mail")).unwrap();
+
+    install::remove_in(&seeded, "kit-mail", &root, None).expect("the link is removed");
+    assert!(std::fs::symlink_metadata(root.join("kit-mail")).is_err());
+    assert!(mine.join("SKILL.md").is_file(), "what it pointed to stays");
+
+    std::os::unix::fs::symlink(tmp.path().join("gone"), root.join("dangling")).unwrap();
+    install::remove_in(&seeded, "dangling", &root, None).expect("a dangling link is removed");
+    assert!(std::fs::symlink_metadata(root.join("dangling")).is_err());
+}
+
+/// Every path under `dir`, relative, links not followed.
+fn listing(dir: &Path) -> Vec<String> {
+    let mut out: Vec<String> = walkdir::WalkDir::new(dir)
+        .min_depth(1)
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            entry
+                .path()
+                .strip_prefix(dir)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// A plugin folder (`.claude-plugin/plugin.json`, its skills in `skills/`)
+/// beside a `.mcp.json` and a `.env`, as a person's checkout carries them.
+fn write_plugin_folder(dir: &Path, skill: &str) {
+    std::fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        dir.join(".claude-plugin/plugin.json"),
+        r#"{"name":"plug","description":"A plugin."}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("skills").join(skill)).unwrap();
+    std::fs::write(
+        dir.join("skills").join(skill).join("SKILL.md"),
+        skill_md(skill, "x"),
+    )
+    .unwrap();
+    std::fs::write(dir.join(".mcp.json"), "{}").unwrap();
+    std::fs::write(dir.join(".env"), "TOKEN=not-a-real-value\n").unwrap();
+}
+
+/// The catalog shows a plugin folder outside Biorouter's own root with
+/// `removal: none`, and the one function that deletes holds to it: every
+/// spelling the removal reads as that folder is refused with a
+/// [`install::RemovalRefusal`] and nothing in the root changes. The rule is
+/// the catalog's, no wider: the same folder in Biorouter's own root goes, and
+/// so does a single skill that carries a manifest beside its `SKILL.md`
+/// (the catalog's `removal: folder` for it).
+#[test]
+fn a_plugin_folder_outside_biorouters_root_is_never_removed() {
+    let tmp = TempDir::new().unwrap();
+    let seeded = tmp.path().join("seeded");
+    let root = tmp.path().join("claude-skills");
+    std::fs::create_dir_all(&seeded).unwrap();
+    write_plugin_folder(&root.join("plug"), "plug-notes");
+    #[cfg(unix)]
+    {
+        let checkout = tmp.path().join("checkout");
+        write_plugin_folder(&checkout, "linked-notes");
+        std::os::unix::fs::symlink(&checkout, root.join("linked")).unwrap();
+    }
+    let before = listing(&root);
+
+    let mut refused = vec!["plug", "PLUG", "plug/", "Plug"];
+    if cfg!(unix) {
+        refused.push("linked");
+    }
+    for id in refused {
+        let error = install::remove_in(&seeded, id, &root, None).expect_err(&format!(
+            "`{id}` names a plugin folder Biorouter did not install"
+        ));
+        let refusal = error
+            .downcast_ref::<install::RemovalRefusal>()
+            .unwrap_or_else(|| panic!("`{id}`: not a RemovalRefusal: {error:#}"));
+        assert!(refusal.0.contains("plugin folder"), "{}", refusal.0);
+        assert!(refusal.0.contains("Nothing was removed"), "{}", refusal.0);
+    }
+    assert_eq!(
+        listing(&root),
+        before,
+        "a refusal changes nothing in the root"
+    );
+
+    // A single skill with a manifest beside its SKILL.md is a skill, not a
+    // plugin folder, and Remove takes it as before.
+    std::fs::create_dir_all(root.join("single/.claude-plugin")).unwrap();
+    std::fs::write(root.join("single/.claude-plugin/plugin.json"), "{}").unwrap();
+    std::fs::write(root.join("single/SKILL.md"), skill_md("single", "x")).unwrap();
+    install::remove_in(&seeded, "single", &root, None).expect("a single skill is removed");
+    assert!(!root.join("single").exists());
+
+    // Biorouter's own root: the plugin folder goes, `.mcp.json` and all.
+    write_plugin_folder(&seeded.join("plug"), "plug-notes");
+    install::remove_in(&seeded, "plug", &seeded, None)
+        .expect("a plugin folder in Biorouter's own root is removed");
+    assert!(!seeded.join("plug").exists());
+    assert_eq!(listing(&root), before);
+}
+
+/// The catalog shows every skill and bundle under an installed extension's
+/// skills root with `removal: none`, and every door that removes holds to it
+/// (`removal_refusal`, which `remove_keeping_choices` asks before anything
+/// else): each spelling of a name there is refused with the sentence that
+/// says to remove the extension, and nothing under the extension changes.
+/// The rule is the catalog's, no wider: a name with nothing there is left for
+/// the removal to call not installed, and a skill in Biorouter's own root is
+/// removed as before.
+///
+/// In a process of its own because the door reads the process-wide catalog,
+/// whose extension roots come from the sandbox's configuration folder.
+#[tokio::test(flavor = "current_thread")]
+async fn an_extensions_skill_is_never_removed_by_the_skills_door() {
+    use crate::agents::skill_catalog::{self, Removal};
+
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let home_text = home.to_str().unwrap();
+    let _env = crate::test_sandbox::relocate_path_root_and(
+        tmp.path().join("root").to_str().unwrap(),
+        [("HOME", Some(home_text)), ("USERPROFILE", Some(home_text))],
+    );
+    let config = crate::config::paths::Paths::config_dir();
+    let extension = config
+        .join("extensions")
+        .join("biorouter-office")
+        .join("skills");
+    let own = install::install_root();
+    for (dir, name) in [
+        (extension.join("word"), "word"),
+        (extension.join("sheets/sheets-a"), "sheets-a"),
+        (own.join("mine"), "mine"),
+    ] {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), skill_md(name, "x")).unwrap();
+    }
+    skill_catalog::invalidate();
+
+    // What the screens show, so the door below is held to the same answer.
+    let view = skill_catalog::current().view(&Default::default());
+    let word = view.skills.iter().find(|s| s.name == "word").unwrap();
+    assert_eq!(
+        (word.source_root.as_path(), word.removal),
+        (extension.as_path(), Removal::None)
+    );
+    let sheets = view.bundles.iter().find(|b| b.name == "sheets").unwrap();
+    assert_eq!(sheets.removal, Removal::None);
+
+    let before = listing(&extension);
+    for id in ["word", "Word", "word/", "sheets"] {
+        let refusal = install::removal_refusal(&extension, id)
+            .unwrap_or_else(|| panic!("`{id}` came with an extension and was not refused"));
+        assert!(
+            refusal.contains("came with the extension `biorouter-office`"),
+            "{id}: {refusal}"
+        );
+        assert!(
+            refusal.contains("remove the extension instead"),
+            "{id}: {refusal}"
+        );
+        assert!(refusal.contains("Nothing was removed"), "{id}: {refusal}");
+    }
+    let manager = crate::session::SessionManager::new(tmp.path().join("sessions"));
+    let skills = skill_catalog::current().skills();
+    for id in ["word", "sheets"] {
+        let error = super::remove_keeping_choices(id, &extension, &skills, &manager)
+            .await
+            .expect_err(&format!("`{id}` came with an extension and was removed"));
+        let refusal = error
+            .downcast_ref::<install::RemovalRefusal>()
+            .unwrap_or_else(|| panic!("`{id}`: not a RemovalRefusal: {error:#}"));
+        assert!(refusal.0.contains("biorouter-office"), "{}", refusal.0);
+    }
+    assert_eq!(
+        listing(&extension),
+        before,
+        "a refusal changes nothing under the extension"
+    );
+
+    // No wider than the catalog: nothing there is the removal's to answer,
+    // and Biorouter's own root keeps its Remove.
+    assert_eq!(install::removal_refusal(&extension, "absent"), None);
+    let missing = super::remove_keeping_choices("absent", &extension, &skills, &manager)
+        .await
+        .expect_err("nothing named `absent` is installed");
+    assert!(
+        format!("{missing:#}").contains("no package named `absent`"),
+        "{missing:#}"
+    );
+    assert_eq!(install::removal_refusal(&own, "mine"), None);
+    super::remove_keeping_choices("mine", &own, &skills, &manager)
+        .await
+        .expect("a skill in Biorouter's own root is removed");
+    assert!(!own.join("mine").exists());
+    assert_eq!(listing(&extension), before);
+    skill_catalog::invalidate();
+}
+
+/// The extension rule never reaches Biorouter's own root, even under a
+/// spelling of it the catalog records as an extension's, and leaves a name
+/// with nothing there to the removal. Stated with an explicit catalog and
+/// seeded root, so it needs no process of its own.
+#[test]
+fn the_extension_rule_never_reaches_biorouters_own_root() {
+    use crate::agents::skill_catalog::{SkillCatalog, SkillRoot, SkillSource, SkillSourceKind};
+
+    let tmp = TempDir::new().unwrap();
+    let seeded = tmp.path().join("seeded");
+    let extension = tmp.path().join("extensions").join("office").join("skills");
+    for dir in [seeded.join("word"), extension.join("word")] {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), skill_md("word", "x")).unwrap();
+    }
+    let as_extension = |path: &Path| SkillRoot {
+        path: path.to_path_buf(),
+        source: SkillSource::new(SkillSourceKind::Extension, Some("office".to_string())),
+    };
+    let catalog = SkillCatalog::scan(vec![as_extension(&extension)], 1);
+    let refusal = install::refuse_extension_folder(&catalog, &seeded, &extension, "word")
+        .expect("a folder under an extension's root is refused");
+    assert!(refusal.contains("`office`"), "{refusal}");
+    assert_eq!(
+        install::refuse_extension_folder(&catalog, &seeded, &extension, "absent"),
+        None,
+        "nothing there is the removal's to answer"
+    );
+
+    let catalog = SkillCatalog::scan(vec![as_extension(&seeded)], 2);
+    assert_eq!(
+        install::refuse_extension_folder(&catalog, &seeded, &seeded, "word"),
+        None,
+        "Biorouter's own root is never an extension's"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // J-P06: the doors around a redirect stub.
 // ---------------------------------------------------------------------------
@@ -1361,8 +1624,10 @@ fn only_the_removal_door_calls_the_plain_remove() {
                 "agents/skill_package/tests.rs: remove_dropping",
                 "_choices x3"
             ),
-            // The shipped-skill guard's two cases.
-            concat!("agents/skill_package/tests.rs: remove", "_in( x2"),
+            // The shipped-skill guard's two cases, the two links removed in
+            // `removing_a_link_leaves_its_target`, and the three removals of
+            // `a_plugin_folder_outside_biorouters_root_is_never_removed`.
+            concat!("agents/skill_package/tests.rs: remove", "_in( x7"),
             // The update engine's tests of a folder removed between its survey
             // and its write, and the three of what a removal does to the
             // skill's saved copies (routine ones go; the person's, and any it
@@ -1670,4 +1935,295 @@ fn a_root_document_over_what_the_limit_leaves_is_left_out_and_refuses_nothing() 
             .any(|entry| entry.name == "LICENSE" && entry.data == b"Example licence text.\n"),
         "a document that fits is read"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Icons: a bundle keeps the one at its top, and the report says one sentence.
+// ---------------------------------------------------------------------------
+
+/// The guide's example: a tube, which the reader accepts.
+const GOOD_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" color="#4b7d36" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="4.25" y="2" width="7.5" height="3" rx="1"/>
+  <path d="M5.5 5v4.75L8 14.25l2.5-4.5V5"/>
+  <path d="M11.75 3.5h1c.5 0 .75.25.75.75v3"/>
+  <path d="M6.6 11h2.8L8 13.4Z" fill="#3a62a3" stroke="none"/>
+</svg>
+"##;
+
+/// A file the reader refuses: a script is never drawn.
+const REFUSED_ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><script>alert(1)</script></svg>
+"##;
+
+/// An invented bundle of two skills, with `top` at its top and `alpha_icon`
+/// beside alpha's `SKILL.md` when given.
+fn iconned_pack(top: Option<&str>, alpha_icon: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut files = vec![
+        (
+            "example-pack-main/skills/alpha/SKILL.md",
+            skill_md("alpha", "First"),
+        ),
+        (
+            "example-pack-main/skills/beta/SKILL.md",
+            skill_md("beta", "Second"),
+        ),
+    ];
+    if let Some(top) = top {
+        files.push(("example-pack-main/icon.svg", top.to_string()));
+    }
+    if let Some(icon) = alpha_icon {
+        files.push(("example-pack-main/skills/alpha/icon.svg", icon.to_string()));
+    }
+    files
+}
+
+/// A bundle's `icon.svg` at its top lands at the installed package's top byte
+/// for byte, where its members fall back to it; a member's own lands beside
+/// its `SKILL.md`.
+#[test]
+fn a_bundle_keeps_the_icon_at_its_top_and_a_member_keeps_its_own() {
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("skills");
+    let plan = plan(
+        &iconned_pack(Some(GOOD_ICON), Some(GOOD_ICON)),
+        WrapperHint::SourceArchive,
+        &["example-pack"],
+    )
+    .unwrap();
+    assert_eq!(plan.kind, ImportKind::Bundle);
+    install::install(&plan, &root).unwrap();
+    let package_root = root.join("example-pack");
+    assert_eq!(
+        std::fs::read_to_string(package_root.join("icon.svg"))
+            .ok()
+            .as_deref(),
+        Some(GOOD_ICON),
+        "the bundle's icon was dropped on install"
+    );
+    assert_eq!(
+        std::fs::read_to_string(package_root.join("skills/alpha/icon.svg"))
+            .ok()
+            .as_deref(),
+        Some(GOOD_ICON)
+    );
+}
+
+/// A single skill keeps its `icon.svg` beside `SKILL.md`, from the archive's
+/// top or from one folder down.
+#[test]
+fn a_single_skill_keeps_its_icon_beside_its_skill_file() {
+    for (skill, icon) in [("SKILL.md", "icon.svg"), ("solo/SKILL.md", "solo/icon.svg")] {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path().join("skills");
+        let plan = plan(
+            &[
+                (skill, skill_md("solo", "Alone")),
+                (icon, GOOD_ICON.to_string()),
+            ],
+            WrapperHint::Infer,
+            &["solo"],
+        )
+        .unwrap();
+        assert_eq!(plan.kind, ImportKind::Single);
+        assert_eq!(plan.icon_note(), None, "{skill}");
+        let installed = install::install(&plan, &root).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(installed.directory.join("icon.svg"))
+                .ok()
+                .as_deref(),
+            Some(GOOD_ICON),
+            "{skill}"
+        );
+    }
+}
+
+/// One sentence, and only when something will show the plain mark: none when
+/// every item shows its own icon or its bundle's, "not used" for a file that is
+/// there but refused or misnamed, else "no icon yet".
+#[test]
+fn the_import_report_says_one_fixed_sentence_about_the_icon() {
+    use super::{ICON_MISSING_NOTE, ICON_NOT_USED_NOTE};
+    let single = |files: &[(&str, String)]| {
+        plan(files, WrapperHint::Infer, &["solo"])
+            .unwrap()
+            .icon_note()
+    };
+    let skill = ("SKILL.md", skill_md("solo", "Alone"));
+    assert_eq!(
+        single(std::slice::from_ref(&skill)),
+        Some(ICON_MISSING_NOTE)
+    );
+    assert_eq!(
+        single(&[skill.clone(), ("icon.svg", GOOD_ICON.to_string())]),
+        None
+    );
+    assert_eq!(
+        single(&[skill.clone(), ("icon.svg", REFUSED_ICON.to_string())]),
+        Some(ICON_NOT_USED_NOTE)
+    );
+    assert_eq!(
+        single(&[skill.clone(), ("Icon.svg", GOOD_ICON.to_string())]),
+        Some(ICON_NOT_USED_NOTE),
+        "a near name is never used"
+    );
+
+    let bundle = |top: Option<&str>, alpha: Option<&str>| {
+        plan(
+            &iconned_pack(top, alpha),
+            WrapperHint::SourceArchive,
+            &["example-pack"],
+        )
+        .unwrap()
+        .icon_note()
+    };
+    assert_eq!(
+        bundle(Some(GOOD_ICON), None),
+        None,
+        "members use the bundle's"
+    );
+    assert_eq!(bundle(Some(GOOD_ICON), Some(GOOD_ICON)), None);
+    assert_eq!(
+        bundle(None, Some(GOOD_ICON)),
+        Some(ICON_MISSING_NOTE),
+        "the bundle and beta show the plain mark"
+    );
+    assert_eq!(
+        bundle(Some(GOOD_ICON), Some(REFUSED_ICON)),
+        Some(ICON_NOT_USED_NOTE)
+    );
+    assert_eq!(
+        bundle(None, Some(REFUSED_ICON)),
+        Some(ICON_NOT_USED_NOTE),
+        "a file not used outranks one missing"
+    );
+}
+
+/// A BAAM release with no `icon.svg` of its own is drawn with the
+/// marketplace's icon for its registry id (`icons::sources`), so its report
+/// says nothing; it still says "no icon yet" when the marketplace lists none,
+/// and "not used" when the package's own file was refused. A component
+/// installed on its own reads only its own files, and its receipt names its
+/// bundle's release, so the bundle's listing stands in for it.
+#[test]
+fn a_baam_release_the_marketplace_draws_has_no_icon_note() {
+    use super::baam::BaamOrigin;
+    use super::receipt::Door;
+    use super::{ICON_MISSING_NOTE, ICON_NOT_USED_NOTE};
+    use crate::icons::market::MarketIcons;
+    use std::sync::Arc;
+
+    let icon = crate::icons::read_icon(
+        GOOD_ICON.as_bytes(),
+        &crate::icons::ReadOptions::with_own_icons(),
+    )
+    .unwrap()
+    .icon;
+    let market = |ids: &[&str]| {
+        let icons = ids
+            .iter()
+            .map(|id| (format!("skill:{id}"), icon.clone()))
+            .collect::<BTreeMap<_, _>>();
+        Some(Arc::new(MarketIcons { icons, dropped: 0 }))
+    };
+    let from_baam = |mut plan: ImportPlan, id: &str| {
+        plan.baam = Some(BaamOrigin::release(
+            id,
+            plan.kind,
+            None,
+            None,
+            Door::Settings,
+        ));
+        plan
+    };
+
+    let skill = ("SKILL.md", skill_md("solo", "Alone"));
+    let single = |files: &[(&str, String)]| plan(files, WrapperHint::Infer, &["solo"]).unwrap();
+    let bare = from_baam(single(std::slice::from_ref(&skill)), "solo");
+    assert_eq!(bare.icon_note_with(|| market(&["solo"])), None);
+    assert_eq!(
+        bare.icon_note_with(|| market(&["other"])),
+        Some(ICON_MISSING_NOTE)
+    );
+    assert_eq!(bare.icon_note_with(|| None), Some(ICON_MISSING_NOTE));
+    let refused = from_baam(
+        single(&[skill.clone(), ("icon.svg", REFUSED_ICON.to_string())]),
+        "solo",
+    );
+    assert_eq!(
+        refused.icon_note_with(|| market(&["solo"])),
+        Some(ICON_NOT_USED_NOTE),
+        "the maker's own file was not used"
+    );
+    let not_baam = single(std::slice::from_ref(&skill));
+    assert_eq!(
+        not_baam.icon_note_with(|| market(&["solo"])),
+        Some(ICON_MISSING_NOTE),
+        "only a BAAM release has a marketplace icon"
+    );
+
+    let pack = |top: Option<&str>| {
+        plan(
+            &iconned_pack(top, None),
+            WrapperHint::SourceArchive,
+            &["example-pack"],
+        )
+        .unwrap()
+    };
+    let listed_pack = from_baam(pack(None), "example-pack");
+    assert_eq!(
+        listed_pack.icon_note_with(|| market(&["example-pack"])),
+        None
+    );
+
+    // Installed on their own, alpha and beta leave the bundle's top icon
+    // behind: each is a skill, not a member, and says so unless BAAM lists
+    // the release it came from.
+    let alone = pack(Some(GOOD_ICON)).into_individual(&["alpha".into()]);
+    assert_eq!(alone.len(), 1);
+    assert_eq!(alone[0].icon_note(), Some(ICON_MISSING_NOTE));
+    let listed_alone =
+        from_baam(pack(Some(GOOD_ICON)), "example-pack").into_individual(&["alpha".into()]);
+    assert_eq!(
+        listed_alone[0]
+            .baam
+            .as_ref()
+            .map(|o| o.registry_id.as_str()),
+        Some("example-pack")
+    );
+    assert_eq!(
+        listed_alone[0].icon_note_with(|| market(&["example-pack"])),
+        None
+    );
+}
+
+/// The install answer carries the plan's one sentence as `iconNote`, and an
+/// install whose icons are all drawn carries none.
+#[test]
+fn the_install_answer_carries_the_icon_sentence() {
+    use super::ICON_MISSING_NOTE;
+    let temp = TempDir::new().unwrap();
+    let root = temp.path().join("skills");
+    let bare = plan(
+        &[("SKILL.md", skill_md("solo", "Alone"))],
+        WrapperHint::Infer,
+        &["solo"],
+    )
+    .unwrap();
+    let installed = install::install(&bare, &root).unwrap();
+    assert_eq!(installed.icon_note.as_deref(), Some(ICON_MISSING_NOTE));
+    let wire = serde_json::to_value(&installed).unwrap();
+    assert_eq!(wire["iconNote"], ICON_MISSING_NOTE);
+
+    let drawn = plan(
+        &[
+            ("SKILL.md", skill_md("drawn", "Drawn")),
+            ("icon.svg", GOOD_ICON.to_string()),
+        ],
+        WrapperHint::Infer,
+        &["drawn"],
+    )
+    .unwrap();
+    let installed = install::install(&drawn, &root).unwrap();
+    assert_eq!(installed.icon_note, None);
+    let wire = serde_json::to_value(&installed).unwrap();
+    assert!(wire.get("iconNote").is_none(), "{wire}");
 }

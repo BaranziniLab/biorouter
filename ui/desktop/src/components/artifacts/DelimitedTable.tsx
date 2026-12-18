@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { useTableSort, type QuotedColumn } from '../TableSort';
 import { analyzeDelimitedColumns, isMissingCell } from './artifactUtils';
+import type { ScrollPlace } from './viewers/viewerEntry';
 
 /**
  * A written CSV/TSV as a data table on the panel's paper.
@@ -15,9 +16,9 @@ import { analyzeDelimitedColumns, isMissingCell } from './artifactUtils';
  * - Every row is one line: numbers right-align in tabular figures, a sentence
  *   column is clipped with its full value as the title, and a missing value
  *   (`NA`, `null`, …) recedes.
- * - Past the cap, the bar above says "500 of 620 rows" and its InfoTip says
+ * - Past the cap, the viewer's corner says "500 of 620 rows" and its InfoTip says
  *   why; the table itself carries no note.
- * - The frame's left edge is the column edge the bar's name shares, whatever the
+ * - The frame's left edge is the column edge prose and code share, whatever the
  *   table's width; the one exception is a table that fits only by sitting nearer
  *   the panel's edge (`data-yield`). A table wider than the panel scrolls, and
  *   fades out at the right edge while more lies that way (`data-overflow`).
@@ -29,10 +30,15 @@ export default function DelimitedTable({
   rows,
   maxRows,
   quotedColumn,
+  initialScroll,
+  onScroll,
 }: {
   rows: string[][];
   maxRows: number;
   quotedColumn?: QuotedColumn;
+  /** Where the table starts: it scrolls inside the panel's own scroller, which cannot say. */
+  initialScroll?: ScrollPlace;
+  onScroll?: (at: ScrollPlace) => void;
 }) {
   const { header, shown, columns } = useMemo(() => {
     const [head = [], ...body] = rows;
@@ -47,8 +53,8 @@ export default function DelimitedTable({
   }, [rows, maxRows]);
   const { order, headings } = useTableSort(header, shown, quotedColumn);
 
-  // The frame's left edge is the column edge, the edge the bar's name and the
-  // prose share (checklist 11). It yields from it only when yielding is what
+  // The frame's left edge is the column edge, the edge prose and code
+  // share (checklist 11). It yields from it only when yielding is what
   // brings the whole table into view, and only as far as that takes; a table
   // wider than the panel could not be shown whole from any edge, so it keeps
   // the column edge and scrolls. Both answers need the table's real width, which
@@ -91,15 +97,35 @@ export default function DelimitedTable({
     };
   }, [rows]);
 
+  const startAt = useRef(initialScroll);
+  useLayoutEffect(() => {
+    if (startAt.current) scrollerRef.current?.scrollTo?.(startAt.current);
+  }, []);
+
   if (rows.length === 0) {
-    return <div className="br-preview-measure br-paper-empty">This file has no rows.</div>;
+    return (
+      <div className="br-preview-state">
+        <p className="br-preview-state__line text-body text-text-muted">This file has no rows.</p>
+      </div>
+    );
   }
 
   return (
     // Its own scroller, so the header can stick: a sticky cell sticks to its
     // nearest scrolling ancestor, and the frame's left padding puts the table on
     // the column edge while letting a wide table run past the column's right.
-    <div ref={scrollerRef} className="br-paper-table-scroll" data-preview-scroller="">
+    <div
+      ref={scrollerRef}
+      className="br-paper-table-scroll"
+      data-preview-scroller=""
+      onScroll={
+        onScroll &&
+        ((event) => {
+          const { scrollTop: top, scrollLeft: left } = event.currentTarget;
+          onScroll({ top, left });
+        })
+      }
+    >
       <div ref={frameRef} className="br-paper-table-frame">
         <table ref={tableRef} className="br-md-table br-paper-table" data-preview-intrinsic="">
           <thead>
@@ -112,8 +138,7 @@ export default function DelimitedTable({
                   data-numeric={columns[index]?.numeric || undefined}
                   {...headings[index]?.props}
                 >
-                  {cell}
-                  {headings[index]?.control}
+                  {headings[index]?.named(cell) ?? cell}
                 </th>
               ))}
               {/* The filler of every row is also where the right-edge fade is

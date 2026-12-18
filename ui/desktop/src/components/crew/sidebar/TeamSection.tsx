@@ -267,19 +267,20 @@ export function TeamSection({
               <TooltipContent>{copy.team.options(section.name)}</TooltipContent>
             </Tooltip>
             <DropdownMenuContent align="start" data-crew-menu="team">
-              <DropdownMenuItem disabled={!actionable} onSelect={openMembers}>
+              <DropdownMenuItem action="members" disabled={!actionable} onSelect={openMembers}>
                 {copy.teamMenu.members(section.name)}
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={!actionable} onSelect={createChannel}>
+              <DropdownMenuItem action="new" disabled={!actionable} onSelect={createChannel}>
                 {copy.teamMenu.createChannel}
               </DropdownMenuItem>
               {canAddPeople && (
-                <DropdownMenuItem disabled={!actionable} onSelect={openPeople}>
+                <DropdownMenuItem action="add-people" disabled={!actionable} onSelect={openPeople}>
                   {copy.teamMenu.addPeople(section.name)}
                 </DropdownMenuItem>
               )}
               {canRename && renameEnabled && (
                 <DropdownMenuItem
+                  action="rename"
                   disabled={!actionable}
                   onSelect={() =>
                     crew.openDialog({ kind: 'rename', target: 'team', targetId: section.id })
@@ -289,12 +290,13 @@ export function TeamSection({
                 </DropdownMenuItem>
               )}
               {canBrowse && (
-                <DropdownMenuItem disabled={!actionable} onSelect={browse}>
+                <DropdownMenuItem action="browse" disabled={!actionable} onSelect={browse}>
                   {copy.teamMenu.browse(section.name)}
                 </DropdownMenuItem>
               )}
               {canDelete && (
                 <DropdownMenuItem
+                  action="delete"
                   variant="destructive"
                   disabled={!actionable}
                   onSelect={() =>
@@ -309,11 +311,12 @@ export function TeamSection({
               )}
               <DropdownMenuSeparator />
               <DropdownMenuSub>
-                <DropdownMenuSubTrigger data-crew-copy-for-support="">
+                <DropdownMenuSubTrigger action="support" data-crew-copy-for-support="">
                   {copy.teamMenu.copyForSupport}
                 </DropdownMenuSubTrigger>
                 <DropdownMenuSubContent data-crew-menu="team-support">
                   <DropdownMenuItem
+                    action="copy-id"
                     data-crew-copy-state={copyState}
                     onSelect={(event) => {
                       // Stay open: the item itself shows whether the copy landed.

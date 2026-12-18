@@ -1381,7 +1381,7 @@ describe('summarizeToolCall', () => {
     );
 
     expect(onOpenArtifact).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Open report.txt in the artifact viewer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open report.txt in the side panel' }));
     expect(onOpenArtifact).toHaveBeenCalledExactlyOnceWith({
       kind: 'file',
       title: 'report.txt',
@@ -1423,9 +1423,7 @@ describe('summarizeToolCall', () => {
         onOpenArtifact={onOpenArtifact}
       />
     );
-    expect(
-      screen.queryByRole('button', { name: /in the artifact viewer/ })
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /in the side panel/ })).not.toBeInTheDocument();
     expect(onOpenArtifact).not.toHaveBeenCalled();
   });
 
@@ -1453,7 +1451,7 @@ describe('summarizeToolCall', () => {
       />
     );
     const { rerender, unmount } = render(view());
-    const card = { name: 'Open /work/results/report.md in the artifact viewer' };
+    const card = { name: 'Open /work/results/report.md in the side panel' };
     expect(screen.queryByRole('button', card)).not.toBeInTheDocument();
 
     const receipt: ToolResponseMessageContent = {
@@ -2749,6 +2747,78 @@ describe('ToolCallWithResponse: a failed row and an empty output say so (V2-11, 
     fireEvent.click(screen.getByText('Ran true').closest('button') as HTMLElement);
     expect(screen.queryByText('Output')).not.toBeInTheDocument();
     expect(screen.queryByText('No output')).not.toBeInTheDocument();
+  });
+});
+
+describe('a page a tool made', () => {
+  const call = (id: string): ToolRequestMessageContent => ({
+    type: 'toolRequest',
+    id,
+    toolCall: { status: 'success', value: { name: 'lab__plate_map', arguments: { plate: 1 } } },
+  });
+  const pageOf = (id: string, uri: string) => ({
+    type: 'toolResponse' as const,
+    id,
+    toolResult: {
+      status: 'success',
+      value: {
+        content: [
+          {
+            type: 'resource',
+            resource: { uri, mimeType: 'text/html', blob: btoa('<p>One plate</p>') },
+          },
+        ],
+      },
+    },
+  });
+  const row = (id: string, uri: string, onOpenArtifact = noopOpenArtifact) => (
+    <ToolCallWithResponse
+      sessionId="s1"
+      isCancelledMessage={false}
+      toolRequest={call(id)}
+      toolResponse={pageOf(id, uri)}
+      onOpenArtifact={onOpenArtifact}
+    />
+  );
+
+  it('is drawn under its row and is neither output nor a lack of it', async () => {
+    const { container } = render(row('plates', 'ui://plates/map'));
+    await waitFor(() => expect(container.querySelector('iframe')).not.toBeNull());
+    expect(container.querySelector('.br-artifact-card')).toBeNull();
+    fireEvent.click(screen.getAllByRole('button', { expanded: false })[0]);
+    expect(screen.queryByText('Output')).not.toBeInTheDocument();
+    expect(screen.queryByText('No output')).not.toBeInTheDocument();
+    expect(container).not.toHaveTextContent(btoa('<p>One plate</p>'));
+  });
+
+  it('is not read again when only the chat around it changes', () => {
+    const decode = vi.spyOn(window, 'atob');
+    const { rerender } = render(row('again', 'ui://plates/again'));
+    const reads = decode.mock.calls.length;
+    expect(reads).toBeGreaterThan(0);
+    const response = pageOf('again', 'ui://plates/again');
+    const same = (onOpenArtifact: typeof noopOpenArtifact) => (
+      <ToolCallWithResponse
+        sessionId="s1"
+        isCancelledMessage={false}
+        toolRequest={call('again')}
+        toolResponse={response}
+        onOpenArtifact={onOpenArtifact}
+      />
+    );
+    rerender(same(vi.fn()));
+    const once = decode.mock.calls.length;
+    rerender(same(vi.fn()));
+    expect(decode.mock.calls.length).toBe(once);
+    decode.mockRestore();
+  });
+
+  it('keeps its card when it is an application', () => {
+    const open = vi.fn();
+    const { container } = render(row('app', 'ui://agent-drafter/desk-planner', open));
+    expect(container.querySelector('iframe')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Desk Planner in the side panel' }));
+    expect(open).toHaveBeenCalledOnce();
   });
 });
 

@@ -29,11 +29,10 @@ const DIM: Style = Style::new().add_modifier(Modifier::DIM);
 const USER_BG: Color = Color::Indexed(237);
 const USER_FG: Color = Color::Indexed(252);
 
-/// A modal asking the user to choose: a tool call's approval, a dictionary row's review, or
-/// a field of an extension's request.
+/// A modal asking the user to choose: a tool call's approval, or a dictionary row's review.
 pub struct PermissionModal {
-    /// The frame's title, before the scroll hint: [`TOOL_APPROVAL_TITLE`],
-    /// [`DICTIONARY_REVIEW_TITLE`] or [`ELICITATION_TITLE`].
+    /// The frame's title, before the scroll hint: [`TOOL_APPROVAL_TITLE`] or
+    /// [`DICTIONARY_REVIEW_TITLE`].
     pub title: &'static str,
     pub prompt: Option<String>,
     pub options: Vec<ModalOption>,
@@ -41,8 +40,7 @@ pub struct PermissionModal {
     pub scroll: u16,
 }
 
-/// One option of a [`PermissionModal`]: its label, then a dim hint. Fixed text for every
-/// built-in modal; an extension's request brings its own choices.
+/// One option of a [`PermissionModal`]: its label, then a dim hint.
 pub type ModalOption = (Cow<'static, str>, Cow<'static, str>);
 
 /// The options of a modal whose labels are fixed text.
@@ -57,8 +55,6 @@ pub fn fixed_options(options: &[(&'static str, &'static str)]) -> Vec<ModalOptio
 pub const TOOL_APPROVAL_TITLE: &str = "Tool approval";
 /// The title of `/dictionary review`, which is not a tool approval.
 pub const DICTIONARY_REVIEW_TITLE: &str = "Dictionary review";
-/// The title of an extension's request for input (an MCP elicitation).
-pub const ELICITATION_TITLE: &str = "Extension request";
 /// How many of a turn's replies [`App::turn_replies`] keeps.
 const MAX_TURN_REPLIES: usize = 8;
 
@@ -216,6 +212,8 @@ pub struct App {
     pub subagents: super::subagents::SubagentPane,
     /// A subagent's chat shown read-only in place of the history, if open.
     pub child: Option<Box<super::subagents::ChildView>>,
+    /// The questions a tool waits on, answered in the message box.
+    pub questions: super::question::Questions,
     /// The `/decisions` overlay, while open.
     pub decisions: Option<super::decisions::DecisionsOverlay>,
     /// Decision-log rows of decision-chat replies, read before the reply is
@@ -296,6 +294,7 @@ impl App {
             last_tool_result: None,
             subagents: super::subagents::SubagentPane::default(),
             child: None,
+            questions: Default::default(),
             decisions: None,
             decision_records: std::collections::HashMap::new(),
             pending_spawn_calls: Vec::new(),
@@ -400,7 +399,8 @@ impl App {
     /// lists everything.
     pub fn refresh_completion(&mut self) {
         self.completion = None;
-        if self.completion_dismissed {
+        // An answer is words, never a command.
+        if self.completion_dismissed || self.questions.asking().is_some() {
             return;
         }
         let before_cursor = self.input.get(..self.cursor).unwrap_or(&self.input);

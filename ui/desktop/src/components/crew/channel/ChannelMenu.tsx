@@ -133,16 +133,16 @@ export function ChannelMenu({
         }}
       >
         <DropdownMenuGroup>
-          <DropdownMenuItem onSelect={openDetails('about')}>
+          <DropdownMenuItem action="details" onSelect={openDetails('about')}>
             {channelCopy.menu.details}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={openDetails('members')}>
+          <DropdownMenuItem action="members" onSelect={openDetails('members')}>
             {channelCopy.menu.members}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={openDetails('files')}>
+          <DropdownMenuItem action="files" onSelect={openDetails('files')}>
             {channelCopy.menu.files}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={openDetails('access')}>
+          <DropdownMenuItem action="agent-access" onSelect={openDetails('access')}>
             {channelHeaderCopy.agentAccess}
           </DropdownMenuItem>
         </DropdownMenuGroup>
@@ -150,12 +150,14 @@ export function ChannelMenu({
         <DropdownMenuGroup>
           {manageTools && (
             <DropdownMenuItem
+              action="add-people"
               onSelect={openDialog({ kind: 'add-people', target: 'channel', targetId: channel.id })}
             >
               {channelCopy.menu.addPeople}
             </DropdownMenuItem>
           )}
           <DropdownMenuItem
+            action="mark-read"
             disabled={!latest || crew.isPending('mutate:channel.read')}
             onSelect={() => {
               if (!latest) return;
@@ -168,6 +170,7 @@ export function ChannelMenu({
             {channelCopy.menu.markRead}
           </DropdownMenuItem>
           <DropdownMenuItem
+            action="refresh"
             onSelect={() => {
               if (onRefresh) onRefresh();
               else
@@ -177,6 +180,7 @@ export function ChannelMenu({
             {channelCopy.menu.refresh}
           </DropdownMenuItem>
           <DropdownMenuItem
+            action="copy"
             data-crew-copy-state={menuCopy.state('name')}
             onSelect={menuCopy.select('name', channelName(channel))}
           >
@@ -189,6 +193,7 @@ export function ChannelMenu({
             <DropdownMenuGroup>
               {manageTools && canRename && (
                 <DropdownMenuItem
+                  action="rename"
                   onSelect={openDialog({ kind: 'rename', target: 'channel', targetId: channel.id })}
                 >
                   {channelCopy.menu.rename}
@@ -196,6 +201,7 @@ export function ChannelMenu({
               )}
               {canTransfer && (
                 <DropdownMenuItem
+                  action="transfer"
                   onSelect={openDialog({ kind: 'transfer-ownership', channelId: channel.id })}
                 >
                   {channelCopy.menu.transfer}
@@ -203,6 +209,7 @@ export function ChannelMenu({
               )}
               {manageTools && (
                 <DropdownMenuItem
+                  action="archive"
                   variant="destructive"
                   onSelect={handOff(() =>
                     crew.openPane({
@@ -221,6 +228,7 @@ export function ChannelMenu({
               )}
               {canDelete && (
                 <DropdownMenuItem
+                  action="delete"
                   variant="destructive"
                   onSelect={handOff(() =>
                     crew.openPane({
@@ -242,6 +250,7 @@ export function ChannelMenu({
         )}
         <CopyForSupport label={channelHeaderCopy.copyForSupport}>
           <DropdownMenuItem
+            action="copy-id"
             data-crew-copy-state={menuCopy.state('id')}
             onSelect={menuCopy.select('id', channel.id)}
           >

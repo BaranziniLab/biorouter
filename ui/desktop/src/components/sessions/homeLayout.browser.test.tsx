@@ -46,7 +46,8 @@ const SHOTS = process.env.HOME_LAYOUT_SHOTS_DIR;
 
 /** Hub's wrappers, exactly as `Hub.tsx` writes them (asserted below). */
 const HUB = {
-  root: 'biorouter-home flex h-full min-h-0 flex-col bg-background-canvas',
+  root: 'biorouter-home relative flex h-full min-h-0 flex-col bg-background-canvas',
+  header: 'z-[var(--z-sticky)] flex h-chrome items-center justify-end pr-4',
   content: 'biorouter-home-content min-h-0 flex-1 overflow-y-auto overflow-x-hidden',
   composer: 'biorouter-home-composer shrink-0 px-4 pb-6 sm:px-6',
   column: 'mx-auto w-full max-w-measure-chat',
@@ -111,7 +112,7 @@ import { createRoot } from 'react-dom/client';
 import { SessionInsights } from './SessionsInsights';
 import { composerCardClassName } from '../composer/composerCard';
 import { Button } from '../ui/button';
-import { ArrowUp, Folder, Mic, Plus } from '../icons/app-icons';
+import { ArrowUp, Folder, Mic, PanelRight, Plus } from '../icons/app-icons';
 
 const HUB = ${JSON.stringify(HUB)};
 
@@ -175,6 +176,11 @@ function Composer({ pane = false }) {
 function Home() {
   return (
     <div className={HUB.root} style={{ height: '100vh' }}>
+      <div id="header" className={HUB.header + ' absolute right-0 top-0'}>
+        <Button id="panel-button" type="button" variant="ghost" shape="round" aria-label="Show side panel">
+          <PanelRight />
+        </Button>
+      </div>
       <div className={HUB.content}>
         <SessionInsights />
       </div>
@@ -381,7 +387,12 @@ describe('Home at real window sizes', () => {
 
   it('copies Hub’s own wrappers', () => {
     const hub = readFileSync(resolve(here, '../Hub.tsx'), 'utf8');
-    for (const className of Object.values(HUB)) expect(hub).toContain(`"${className}"`);
+    for (const className of Object.values(HUB)) {
+      expect(hub.includes(`"${className}"`) || hub.includes(`'${className}'`), className).toBe(
+        true
+      );
+    }
+    expect(hub).toContain("panelAbove ? 'relative' : 'absolute right-0 top-0'");
   });
 
   /**
@@ -451,6 +462,41 @@ describe('Home at real window sizes', () => {
       expect(m.clipped).toBeLessThanOrEqual(0);
     } finally {
       await tab.close();
+    }
+  });
+
+  /** Home without a panel is laid out as it was before it had the button (panel.md 11). */
+  it('lays the side panel’s button over empty ground, and moves nothing for it', async (ctx) => {
+    if (!browser) return ctx.skip();
+    for (const c of [
+      { width: WINDOW_MIN_WIDTH, height: 600 },
+      { width: 1048, height: 600, scale: 1.15, greeting: LONG_GREETING },
+      { width: 1048, height: 480, greeting: LONG_GREETING },
+      { width: 1440, height: 900 },
+    ] as Case[]) {
+      const tab = await open(c);
+      try {
+        const button = await tab.evaluate(() => {
+          const rect = document.querySelector('#panel-button')!.getBoundingClientRect();
+          const over = document.elementFromPoint(rect.left + 4, rect.top + rect.height / 2);
+          return {
+            bottom: rect.bottom,
+            right: innerWidth - rect.right,
+            hit: !!over?.closest('#panel-button'),
+          };
+        });
+        const before = await measure(tab);
+        expect(button.right).toBeCloseTo(16 * (c.scale ?? 1), 0);
+        expect(button.hit).toBe(true);
+        expect(button.bottom).toBeLessThanOrEqual(
+          before.heroShown ? before.greeting.top : before.usage.top
+        );
+        await tab.evaluate(() => document.querySelector('#header')!.remove());
+        await tab.waitForTimeout(100);
+        expect(await measure(tab)).toEqual(before);
+      } finally {
+        await tab.close();
+      }
     }
   });
 

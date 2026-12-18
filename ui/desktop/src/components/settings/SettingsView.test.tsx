@@ -142,6 +142,18 @@ describe('Settings scrolling', () => {
     expect(row).not.toHaveClass('br-highlight');
   });
 
+  it('washes the Privacy switch, which the link names, and not the model row above it', async () => {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'setTimeout', 'clearTimeout'] });
+    renderSettings({ section: 'privacy' });
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    const panel = document.querySelector('[data-privacy-panel]')!;
+    expect(scrollIntoView.mock.contexts[0]).toBe(panel);
+    expect(panel.querySelector('[data-setting-id="privacy.tiers"]')).toHaveClass('br-highlight');
+    expect(panel.querySelectorAll('.br-highlight')).toHaveLength(1);
+  });
+
   it('washes the whole section when it holds no row, and ends the wash with its animation', async () => {
     vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'setTimeout', 'clearTimeout'] });
     renderSettings({ section: 'styles' });

@@ -34,9 +34,6 @@ interface Props {
  * `KBManagerDialog`, because a 760px modal is not what clicking a selector
  * should open.
  *
- * ⌘K in the Knowledge view opens THIS, not the manager: ⌘K has always meant
- * "switch base".
- *
  * ⚠ The list is `visibleBases`, not `bases`. A base hidden from this chat is
  * not a thing the chat can be pointed at, so offering it here would present a
  * choice that silently also un-hides. `Manage bases…` is one row away.

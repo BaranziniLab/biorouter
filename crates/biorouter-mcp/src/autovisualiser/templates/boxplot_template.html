@@ -3,101 +3,70 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Box Plot</title>
+    <title>Box plot</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>.tooltip{position:absolute;opacity:0;pointer-events:none;}#chart{display:block;}#chart line{pointer-events:none;}#layoutNote{overflow-wrap:anywhere;}#figureData td:nth-child(2){min-width:10em;}</style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Box Plot</h1></div>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Scientific figure"><svg id="chart" role="img" aria-label="Scientific figure; exact values follow in the data table"></svg></div>
-            <p class="figure-description" id="layoutNote"></p>
-        </div>
-    </div>
-    <div class="tooltip" id="tooltip"></div>
-    <details class="figure-data"><summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main class="fig"></main>
     <script>
-        const boxplotData = {{BOXPLOT_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            if (boxplotData.title) document.getElementById('title').textContent = boxplotData.title;
-
-            function quantile(sorted, q) {
-                const pos = (sorted.length - 1) * q;
-                const base = Math.floor(pos), rest = pos - base;
-                return sorted[base + 1] !== undefined ? sorted[base] + rest * (sorted[base + 1] - sorted[base]) : sorted[base];
-            }
-            const groups = boxplotData.groups.map(function (g, index) {
-                const s = g.values.slice().sort(d3.ascending);
-                if (!s.every(Number.isFinite)) throw new Error('Box plot observations must be finite numbers.');
-                if (!s.length) return { index: index, label: g.label, all: s, outliers: [] };
-                const q1 = quantile(s, 0.25), med = quantile(s, 0.5), q3 = quantile(s, 0.75);
-                const iqr = q3 - q1;
-                const lo = q1 - 1.5 * iqr, hi = q3 + 1.5 * iqr;
-                const inliers = s.filter(function (v) { return v >= lo && v <= hi; });
-                const whiskLo = inliers.length ? d3.min(inliers) : q1;
-                const whiskHi = inliers.length ? d3.max(inliers) : q3;
-                const outliers = s.filter(function (v) { return v < lo || v > hi; });
-                return { index: index, label: g.label, q1: q1, med: med, q3: q3, whiskLo: whiskLo, whiskHi: whiskHi, outliers: outliers, all: s };
+        const DATA = {{BOXPLOT_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, M = V.marks, S = V.style, host = document.querySelector('main'), look = V.useLook('boxplot', DATA);
+            const groups = DATA.groups, labels = groups.map((g) => g.label), title = DATA.yAxisLabel || '';
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // A value as a person reads it: whole numbers whole, the rest to three figures.
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            // The unit an axis title ends in, for the reading: "Time (Hours)" reads "4 hours", "Serum IL-6 (pg/mL)" reads "5.1 pg/mL".
+            const unitOf = (title) => {
+                const unit = /\(([^()]{1,14})\)\s*$/.exec(title)?.[1] ?? /^(?:%|[^\s\d]+\/\S+|(?:years|months|weeks|days|hours|minutes|seconds)\b)/i.exec(title)?.[0];
+                return !unit || /^(n|count|vs .*)$/i.test(unit) ? '' : unit === '%' ? '%' : ' ' + unit.replace(/^[A-Z][a-z]{3,}$/, (word) => word.toLowerCase());
+            };
+            // A drawing that needs more height than it was given sets it here; the frame grows with it.
+            const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+            // A look that names a whole group names it where the figure does, not at each of its points.
+            const entire = (from, n) => look.on && n > 2 && Array.from({ length: n }, (_, j) => look.style('point', from + j, {})).every((st) => st.label);
+            const unit = unitOf(title);
+            // Two groups take two colors; more are one color, since the axis names them.
+            const color = groups.length === 2 ? V.colors(labels) : look.on ? V.colors(labels, labels.map(() => 'series:0')) : labels.map(() => S.series[0]);
+            // Every value with its payload index, lowest first. Past 2,000 values only those beyond the whiskers are drawn.
+            let i = 0;
+            const sets = groups.map((g) => g.values.map((v) => ({ i: i++, v })).sort((p, q) => p.v - q.v)), all = i <= M.observationsUpTo;
+            const boxes = sets.map((set) => (set.length ? V.box(set.map((p) => p.v)) : null));
+            const dots = sets.map((set, k) => (all ? set : set.filter((p) => p.v < boxes[k].low || p.v > boxes[k].high)));
+            V.figure(host, {
+                data: { columns: ['Group', title || 'Value'], rows: groups.flatMap((g) => g.values.map((v) => [g.label, v])) },
+                draw(svg, { width, height, size }) {
+                    // Boxes stand upright while their names fit, wrapped, over two rows or turned; past that the plot lies on its side.
+                    const band = (width - size * 3.6) / labels.length, up = V.namesStand(labels, band, size) || Math.max(...labels.map((l) => V.measure(l, size))) <= 2 * band - 10;
+                    const tall = up ? height : Math.max(height, labels.length * Math.max(size * 2.6, 40) + size * 5);
+                    grow(svg, width, tall);
+                    const value = { domain: V.domain(extent(sets.flat().map((p) => p.v))), title }, name = { names: labels };
+                    const a = V.axes(svg, { width, height: tall, size, x: up ? name : value, y: up ? value : name }), at = up ? a.y : a.x;
+                    const w = Math.min(M.boxMax, a.band * M.box) , swarm = V.swarm(dots.map((set) => set.map((p) => p.v)), at, Math.min(a.band * M.swarm, w * 1.4)), marks = [], points = [], edges = [], whole = dots.map((set) => entire(Math.min(...set.map((p) => p.i)), set.length));
+                    groups.forEach((group, g) => {
+                        const b = boxes[g], c = up ? a.x(g) : a.y(g), own = swarm.groups[g].map((p, k) => ({ i: dots[g][k].i, g, x: up ? c + p.dx : p.y, y: up ? p.y : c + p.dx, color: color[g], value: say(p.v) + unit, name: group.label }));
+                        points.push(...own);
+                        const st = b && look.style('box', g, { color: color[g] });
+                        if (!b || st.hidden) return;
+                        // Across and along are swapped when the plot lies on its side.
+                        const line = (p, q) => (up ? `M${p[0]} ${p[1]}L${q[0]} ${q[1]}` : `M${p[1]} ${p[0]}L${q[1]} ${q[0]}`), [lo, q1, md, q3, hi] = [b.low, b.q1, b.median, b.q3, b.high].map(at);
+                        const ink = { stroke: st.edge ?? S.ink, 'stroke-width': M.boxLine, fill: 'none' }, box = up ? [c - w / 2, q3, c + w / 2, q1] : [q1, c - w / 2, q3, c + w / 2], el = V.el(svg, 'g', { opacity: st.opacity });
+                        V.el(el, 'path', { d: line([c, lo], [c, q1]) + line([c, q3], [c, hi]), ...ink });
+                        const body = V.el(el, 'rect', { x: box[0], y: box[1], width: box[2] - box[0], height: box[3] - box[1], ...ink, fill: st.color === color[g] ? S.ground : V.body(st.color, true).fill });
+                        V.el(el, 'path', { d: line([c - w / 2, md], [c + w / 2, md]), stroke: S.ink, 'stroke-width': M.median });
+                        const [l, t, r, m] = box;
+                        edges.push(...[[l, t, r, t], [l, m, r, m], [l, t, l, m], [r, t, r, m], up ? [l, at(b.median), r, at(b.median)] : [at(b.median), t, at(b.median), m]].map(([x1, y1, x2, y2]) => [{ x: x1, y: y1 }, { x: x2, y: y2 }]));
+                        // The box is read where no point of its own is nearer.
+                        const inside = (x, y) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3] && !own.some((p) => Math.hypot(p.x - x, p.y - y) < swarm.diameter / 2 + 3);
+                        marks.push({ g, x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2, box, inside, el: body, value: `Median ${say(b.median)}${unit}`, name: `${group.label}, ${say(b.q1)} to ${say(b.q3)}, n = ${V.format(group.values.length, 1)}` });
+                    });
+                    const drawn = V.points(svg, points, swarm.diameter);
+                    // A point is named by its value, and only where a look names it; its group already stands on the axis.
+                    V.nameMarks(svg, [], drawn.map((p) => Object.assign(Object.create(p), { name: p.value }, whole[p.g] && { look: null })), { size, plot: a.plot, links: edges, of: 'g' });
+                    return [...marks, ...drawn].sort((p, q) => p.g - q.g);
+                },
             });
-
-            const margin = { top: 24, right: 30, bottom: 72, left: 86 };
-            const innerW = Math.max(360, groups.length * 110);
-            const innerH = 420;
-            const width = margin.left + innerW + margin.right;
-            const height = margin.top + innerH + margin.bottom;
-            const svg = d3.select('#chart').attr('width', width).attr('height', height);
-            const g = svg.append('g').attr('transform', 'translate(' + margin.left + ',' + margin.top + ')');
-            const tooltip = d3.select('#tooltip');
-
-            const allV = [];
-            groups.filter(function (gr) { return gr.all.length; }).forEach(function (gr) { allV.push(gr.whiskLo, gr.whiskHi); gr.outliers.forEach(function (o) { allV.push(o); }); });
-            if (!allV.length) throw new Error('Box plot groups require at least one value.');
-            const y = d3.scaleLinear().domain([d3.min(allV), d3.max(allV)]).nice().range([innerH, 0]);
-            const x = d3.scaleBand().domain(groups.map(function (gr) { return gr.index; })).range([0, innerW]).padding(0.4);
-
-            g.append('g').call(d3.axisLeft(y));
-            g.append('g').attr('transform', 'translate(0,' + innerH + ')').call(d3.axisBottom(x).tickFormat(function (index) { return index + 1; }));
-            if (boxplotData.yAxisLabel) {
-                g.append('text').attr('transform', 'rotate(-90)').attr('x', -innerH / 2).attr('y', -60).attr('text-anchor', 'middle')
-                    .each(function () { BioRouterViz.fitSvgLabel(this, boxplotData.yAxisLabel, innerH); });
-            }
-
-            groups.forEach(function (gr, i) {
-                const cx = x(gr.index) + x.bandwidth() / 2;
-                const bw = x.bandwidth();
-                if (!gr.all.length) {
-                    g.append('text').attr('x', cx).attr('y', innerH / 2).attr('text-anchor', 'middle').text('No observations');
-                    return;
-                }
-                const col = BioRouterViz.palette[i % BioRouterViz.palette.length];
-                g.append('line').attr('x1', cx).attr('x2', cx).attr('y1', y(gr.whiskLo)).attr('y2', y(gr.whiskHi)).attr('stroke', BioRouterViz.colors.muted);
-                g.append('rect').attr('x', cx - bw / 2).attr('y', y(gr.q3)).attr('width', bw).attr('height', Math.max(1, y(gr.q1) - y(gr.q3)))
-                    .attr('fill', col + '99').attr('stroke', col)
-                    .on('mouseover', function (event) {
-                        const values = BioRouterViz.formatScaleValues([gr.q1, gr.med, gr.q3]);
-                        tooltip.style('opacity', 1).text(gr.label + '\nmedian: ' + values[1] + '\nQ1–Q3: ' + values[0] + '–' + values[2] + '\nn=' + gr.all.length)
-                            .style('left', (event.pageX + 12) + 'px').style('top', (event.pageY - 10) + 'px');
-                    })
-                    .on('mouseout', function () { tooltip.style('opacity', 0); });
-                g.append('line').attr('x1', cx - bw / 2).attr('x2', cx + bw / 2).attr('y1', y(gr.med)).attr('y2', y(gr.med)).attr('stroke', col).attr('stroke-width', 2);
-                [gr.whiskLo, gr.whiskHi].forEach(function (wv) {
-                    g.append('line').attr('x1', cx - bw / 4).attr('x2', cx + bw / 4).attr('y1', y(wv)).attr('y2', y(wv)).attr('stroke', BioRouterViz.colors.muted);
-                });
-                gr.outliers.forEach(function (o) {
-                    g.append('circle').attr('cx', cx).attr('cy', y(o)).attr('r', 3).attr('fill', 'none').attr('stroke', col);
-                });
-            });
-            document.getElementById('layoutNote').textContent = 'Numbered groups match the data table; repeated labels remain separate groups.';
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Group', 'Label', 'n', 'Lower whisker', 'Q1', 'Median', 'Q3', 'Upper whisker', 'Outliers'],
-                groups.map(function (group) { return [group.index + 1, group.label, group.all.length, group.whiskLo, group.q1, group.med, group.q3, group.whiskHi, group.outliers.join(', ')]; }),
-                (boxplotData.yAxisLabel || 'Observed values') + '. Linear-interpolated quartiles; whiskers are observations within 1.5 IQR. Empty groups have no estimates.');
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

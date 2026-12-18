@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { pictureMark } from '../utils/pictureMark';
 import { transcriptCopy } from './transcript/copy';
 
 const copy = transcriptCopy.image;
@@ -102,6 +103,7 @@ export function InlineImage(props: InlineImageProps) {
           aria-label={isExpanded ? copy.collapse : copy.expand}
         >
           <img
+            {...pictureMark({ path: props.kind === 'temp-path' ? props.path : undefined })}
             src={imageData}
             alt={alt}
             onError={handleError}

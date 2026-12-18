@@ -22,6 +22,8 @@ import { answer, listing, scan, settings } from '../../dictionary/dictionaryTest
 import { resetDictionaryStoreForTests } from '../../dictionary/useDictionary';
 import { resetSuggestionScanForTests } from '../../dictionary/useSuggestionScan';
 import { SETTINGS_GROUP_IDS, SETTINGS_SECTION_IDS } from '../settingsSections';
+import { menuKeys } from '../../../test/menuKeys';
+import { TYPES_CHARACTERS } from '../../../shortcuts/systemKeys';
 import { WINDOW_SETTING_CHANGED_EVENT } from '../../../settings/windowSettingChanged';
 import { speechModelsCopy as copy } from './copy';
 
@@ -452,7 +454,10 @@ describe('the model rows', () => {
     );
     const view = render(<SpeechModelSection rowSlot={slot} />);
     await screen.findByTestId('speech-privacy-line');
-    expect(within(row(TURBO)).getByTestId(`slot-${TURBO}`)).toBeInTheDocument();
+    const chip = within(row(TURBO)).getByTestId(`slot-${TURBO}`);
+    // Last in the row, as on the chat and decision rows, so the chips share one column.
+    expect(chip.parentElement).toHaveClass('br-local-model-actions');
+    expect(chip.parentElement?.lastElementChild).toBe(chip);
     expect(within(row(SMALL)).queryByTestId(`slot-${SMALL}`)).toBeNull();
     expect(slot).not.toHaveBeenCalledWith(SMALL);
     view.unmount();
@@ -521,6 +526,22 @@ describe('the model rows', () => {
     expect(dialog).not.toHaveTextContent('in use');
     await user.click(within(dialog).getByRole('button', { name: copy.remove }));
     await waitFor(() => expect(modelsApi.remove).toHaveBeenCalledWith(SMALL));
+  });
+
+  it('shows a letter on every item of the row’s menu, and the letter runs it', async () => {
+    serve(status({ models: both(), active_model: TURBO }));
+    await renderSection();
+    const user = userEvent.setup();
+    await user.click(
+      within(row(SMALL)).getByRole('button', { name: copy.more(model(SMALL).display_name) })
+    );
+    const menu = await screen.findByRole('menu');
+    expect(menuKeys(menu)).toEqual([
+      [copy.use, 'S'],
+      [copy.remove, 'Backspace'],
+    ]);
+    await user.keyboard('s');
+    await waitFor(() => expect(modelsApi.select).toHaveBeenCalledWith({ model: SMALL }));
   });
 
   it('says which model takes the place of the one in use before removing it', async () => {
@@ -1346,8 +1367,8 @@ describe('Dictate into other apps', () => {
   });
 
   // The shortcut used to be saved only when the menu bar icon was missing, while the field showed
-  // the suggestion as grey placeholder text: it read as set and was never registered, so
-  // Ctrl+Alt+Shift+D did nothing on Windows and Linux.
+  // the suggestion as grey placeholder text: it read as set and was never registered, so the
+  // suggested key did nothing on Windows and Linux.
   it('off macOS, turning on registers the suggested shortcut, and the field shows it as its value', async () => {
     Object.assign(window.electron, { platform: 'win32' });
     const { set } = bridge(anywhere({ disclosureShown: true }));
@@ -1359,12 +1380,45 @@ describe('Dictate into other apps', () => {
     await waitFor(() =>
       expect(set).toHaveBeenCalledWith({
         enabled: true,
-        shortcut: 'CommandOrControl+Alt+Shift+D',
+        shortcut: 'Ctrl+Shift+F9',
         disclosureShown: true,
       })
     );
     const field = await screen.findByRole('textbox', { name: 'Dictation shortcut' });
-    expect(field).toHaveValue('CommandOrControl+Alt+Shift+D');
+    expect(field).toHaveValue('Ctrl+Shift+F9');
+    expect(screen.queryByText(TYPES_CHARACTERS)).toBeNull();
+  });
+
+  // The key suggested before this one. On a German or a French keyboard it types a character.
+  it('off macOS, says so beside a key that also types a character, and saves it all the same', async () => {
+    Object.assign(window.electron, { platform: 'win32' });
+    const saved = 'CommandOrControl+Alt+Shift+D';
+    const { set } = bridge(anywhere({ enabled: true, disclosureShown: true, shortcut: saved }));
+    const user = userEvent.setup();
+    await renderSection();
+    const field = await screen.findByRole('textbox', { name: 'Dictation shortcut' });
+    expect(field).toHaveValue(saved);
+    expect(screen.getByText(TYPES_CHARACTERS)).toBeInTheDocument();
+
+    await user.clear(field);
+    expect(screen.queryByText(TYPES_CHARACTERS)).toBeNull();
+    await user.type(field, 'Ctrl+Alt+E');
+    expect(screen.getByText(TYPES_CHARACTERS)).toBeInTheDocument();
+    await user.tab();
+    await waitFor(() =>
+      expect(set).toHaveBeenLastCalledWith({
+        enabled: true,
+        shortcut: 'Ctrl+Alt+E',
+        disclosureShown: true,
+      })
+    );
+  });
+
+  it('on a Mac no key is warned about: Control and Option type nothing together', async () => {
+    bridge(anywhere({ enabled: true, disclosureShown: true, shortcut: 'Ctrl+Alt+E' }));
+    await renderSection();
+    await screen.findByRole('textbox', { name: 'Dictation shortcut' });
+    expect(screen.queryByText(TYPES_CHARACTERS)).toBeNull();
   });
 
   it('an empty shortcut field says None rather than showing a shortcut that is not set', async () => {

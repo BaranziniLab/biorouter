@@ -33,7 +33,10 @@ tracing-appender = "0.2"
 url = "2.5"
 base64 = "0.21"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = { workspace = true }
+# Key order is meaning here: the look layer reads a look's settings in the order they were written and
+# lists a kind's marks and fields in the order of `look-adapters.json`, as the page's own script does.
+# The shipped binaries already have this through `biorouter-server`; here it holds for this crate alone too.
+serde_json = { workspace = true, features = ["preserve_order"] }
 # RFC-6902 JSON Patch for the Apps SDK v2 shared-state document (agent_drafter).
 json-patch = "4.2"
 # JSON Schema validation for Apps SDK v2 custom `component` widget props
@@ -129,6 +132,8 @@ colored = "2"
 serial_test = { workspace = true }
 wiremock = { workspace = true }
 env-lock = { workspace = true }
+# Counts what the figure tools cost in every turn. The version `biorouter` uses.
+tiktoken-rs = "0.6.0"
 # `test_tracing`'s before-main registration in this crate's own test binary.
 ctor = "0.2"
 

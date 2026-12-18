@@ -5,6 +5,7 @@ import { ChatTabStrip, ChatTabStripProps } from './ChatTabStrip';
 import { ChatTab } from './chatGroupsTypes';
 import { consumeTabKeyboardFocus, isTabKeyboardFocusPending } from './chatTabKeyboardFocus';
 import { chatRowCopy } from '../chats/copy';
+import { menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({ toastSuccess: vi.fn(), toastError: vi.fn() }));
 
@@ -67,13 +68,12 @@ describe('ChatTabStrip right-click menu', () => {
     renderStrip({ tabs: threeTabs() });
     fireEvent.contextMenu(screen.getByRole('tab', { name: /Cohort query/ }));
 
-    const items = await screen.findAllByRole('menuitem');
-    expect(items.map((item) => item.textContent)).toEqual([
-      `${chatRowCopy.menu.rename}${chatRowCopy.menu.renameShortcut}`,
-      chatRowCopy.menu.openInNewWindow,
-      chatRowCopy.menu.copyId,
-      chatRowCopy.menu.closeTab,
-      chatRowCopy.menu.closeOtherTabs,
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [chatRowCopy.menu.rename, 'R'],
+      [chatRowCopy.menu.openInNewWindow, 'W'],
+      [chatRowCopy.menu.copyId, 'I'],
+      [chatRowCopy.menu.closeTab, 'Q'],
+      [chatRowCopy.menu.closeOtherTabs, 'O'],
     ]);
     expect(screen.queryByText(chatRowCopy.menu.openInNewTab)).toBeNull();
     // Rename · window · copy · the closers: a hairline between each group.

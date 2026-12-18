@@ -10,7 +10,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { AlertCircle, ChevronDown, RefreshCw, SlidersHorizontal, X } from '../icons/app-icons';
+import { AlertCircle, ChevronDown, SlidersHorizontal, X } from '../icons/app-icons';
 import { Button } from '../ui/button';
 import { Disclosure } from '../ui/disclosure';
 import {
@@ -25,7 +25,7 @@ import { InfoTip } from '../ui/info-tip';
 import { Input } from '../ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { SegmentedControl } from '../ui/segmented-control';
-import { PreviewBarActions, PreviewBarMeta, PreviewTip } from '../artifacts/PreviewBar';
+import { useBarSpec, type BarSpec } from '../artifacts/panel/barSpec';
 import { formatCount } from '../../utils/usageStats';
 import {
   answerKey,
@@ -71,6 +71,7 @@ import {
   verdictWord,
   watchedProbability,
 } from './decisionWords';
+import '../artifacts/viewers/viewers.css';
 import './decisionsPanel.css';
 
 /** Every list row is this tall (two lines). The list's windowing depends on it. */
@@ -890,11 +891,14 @@ function Filters({
   summary,
   onChange,
   onClear,
+  children,
 }: {
   filter: DecisionHistoryFilter;
   summary: SessionDecisionSummary | null;
   onChange: (next: DecisionHistoryFilter) => void;
   onClear: () => void;
+  /** What the filters leave: the count, or the calls that are new. */
+  children: ReactNode;
 }) {
   return (
     <div
@@ -934,6 +938,7 @@ function Filters({
           {copy.clear}
         </Button>
       ) : null}
+      {children}
     </div>
   );
 }
@@ -1665,44 +1670,43 @@ export default function DecisionHistory({
   const filtered = filterIsSet(filter);
   const selected = selectedIndex >= 0 ? records[selectedIndex] : null;
 
+  const readAgain = useCallback(() => {
+    setNewCalls(0);
+    setReload((value) => value + 1);
+  }, []);
+  useBarSpec(
+    useMemo<BarSpec>(
+      () => ({
+        more: [{ id: 'refresh-decisions', action: 'refresh', label: copy.refresh, run: readAgain }],
+      }),
+      [readAgain]
+    )
+  );
+
   return (
     <div className="br-dh" data-testid="decision-history">
-      <PreviewBarMeta>
-        <span data-testid="decision-history-count">{state.loaded ? copy.calls(total) : ''}</span>
-      </PreviewBarMeta>
-      <PreviewBarActions>
-        {newCalls > 0 && (
-          <button
-            type="button"
-            className="br-dh-new-calls"
-            data-testid="decision-history-new-calls"
-            onClick={() => {
-              setNewCalls(0);
-              setReload((value) => value + 1);
-            }}
-          >
-            {copy.showNew(newCalls)}
-          </button>
-        )}
-        <PreviewTip content={copy.refresh}>
-          <button
-            type="button"
-            className="br-dh-icon-button"
-            aria-label={copy.refresh}
-            data-testid="decision-history-refresh"
-            onClick={() => setReload((value) => value + 1)}
-          >
-            <RefreshCw aria-hidden="true" />
-          </button>
-        </PreviewTip>
-      </PreviewBarActions>
       <Filters
         filter={filter}
         summary={summary}
         // A filter the person sets is browsing: the one call a link named lets go.
         onChange={(next) => setFilter(normalizeFilter({ ...next, decisionId: null }))}
         onClear={() => setFilter(normalizeFilter({}))}
-      />
+      >
+        {newCalls > 0 ? (
+          <button
+            type="button"
+            className="br-dh-new-calls"
+            data-testid="decision-history-new-calls"
+            onClick={readAgain}
+          >
+            {copy.showNew(newCalls)}
+          </button>
+        ) : (
+          <span className="br-dh-count br-digits" data-testid="decision-history-count">
+            {state.loaded ? copy.calls(total) : ''}
+          </span>
+        )}
+      </Filters>
       <div className="br-dh__split">
         <div
           className="br-dh__list-pane"
@@ -1712,6 +1716,7 @@ export default function DecisionHistory({
           <div
             ref={listRef}
             className="br-dh-list biorouter-focus-region"
+            data-preview-scroller=""
             role="listbox"
             tabIndex={0}
             aria-label={copy.listLabel}

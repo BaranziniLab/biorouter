@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ComposerPlusMenu, type ComposerPlusMenuProps } from './ComposerPlusMenu';
 import { COMPOSER_COPY } from './copy';
+import { askCommandSlot } from '../../shortcuts/commandSlots';
+import { menuKeys } from '../../test/menuKeys';
 import { TOOLTIP_DELAY_MS } from '../ui/Tooltip';
 
 /**
@@ -162,9 +164,13 @@ describe('ComposerPlusMenu', () => {
     ]);
     expect(screen.getByRole('radio', { name: 'Add' })).toHaveAttribute('aria-checked', 'true');
     const add = screen.getByRole('menu', { name: COPY.addListLabel });
-    expect(
-      Array.from(add.querySelectorAll('[role="menuitem"]')).map((row) => row.textContent)
-    ).toEqual([COPY.attachFile, COPY.quoteFile, `${COPY.mention}@`, `${COPY.commands}/`]);
+    // Each row's letter, after the character that opens the same list in the message.
+    expect(menuKeys(add)).toEqual([
+      [COPY.attachFile, 'A'],
+      [COPY.quoteFile, 'F'],
+      [`${COPY.mention}@`, 'M'],
+      [`${COPY.commands}/`, 'S'],
+    ]);
     expect(screen.queryByTestId('extensions-panel')).toBeNull();
 
     fireEvent.click(screen.getByRole('radio', { name: 'Extensions' }));
@@ -257,6 +263,42 @@ describe('ComposerPlusMenu', () => {
     expect(screen.getByRole('menuitem', { name: COPY.decisionMonitors })).toHaveFocus();
   });
 
+  it('runs a row of Add by its letter, and leaves the letters of a search to the search', async () => {
+    const user = userEvent.setup();
+    const onOpenDecisionMonitors = vi.fn();
+    render(<Plus sessionId="chat-1" onOpenDecisionMonitors={onOpenDecisionMonitors} />);
+    const open = async () => {
+      await user.click(screen.getByTestId('composer-plus'));
+      const attach = await screen.findByRole('menuitem', { name: COPY.attachFile });
+      await waitFor(() => expect(attach).toHaveFocus());
+    };
+
+    await open();
+    await user.keyboard('m');
+    await waitFor(() => expect(handlers.onInsertTrigger).toHaveBeenCalledExactlyOnceWith('@'));
+    expect(screen.queryByTestId('composer-plus-popover')).toBeNull();
+
+    await open();
+    await user.keyboard('f');
+    expect(handlers.onQuoteFile).toHaveBeenCalledTimes(1);
+
+    await open();
+    await user.keyboard('d');
+    await waitFor(() => expect(onOpenDecisionMonitors).toHaveBeenCalledTimes(1));
+
+    const picked = vi.spyOn(screen.getByTestId<HTMLInputElement>('composer-file-input'), 'click');
+    await open();
+    await user.keyboard('a');
+    expect(picked).toHaveBeenCalledTimes(1);
+
+    await open();
+    await user.click(screen.getByRole('radio', { name: 'Skills' }));
+    await waitFor(() => expect(screen.getByTestId('skills-panel')).toHaveFocus());
+    await user.keyboard('famd');
+    expect(screen.getByTestId('skills-panel')).toHaveValue('famd');
+    expect(handlers.onQuoteFile).toHaveBeenCalledTimes(1);
+  });
+
   it('opens on Add every time, whichever list it was left on', async () => {
     const user = userEvent.setup();
     render(<Plus sessionId="chat-1" />);
@@ -285,6 +327,33 @@ describe('ComposerPlusMenu', () => {
     await user.click(screen.getByTestId('composer-plus'));
     await user.click(await screen.findByRole('menuitem', { name: /Commands/ }));
     await waitFor(() => expect(handlers.onInsertTrigger).toHaveBeenLastCalledWith('/'));
+  });
+
+  it('opens the system dialog for its key, in the pane in use', () => {
+    render(
+      <>
+        <div data-active-group="true">
+          <Plus sessionId="chat-1" />
+        </div>
+        <div data-active-group="false">
+          <Plus sessionId="chat-2" />
+        </div>
+      </>
+    );
+    const [inUse, other] = screen
+      .getAllByTestId<HTMLInputElement>('composer-file-input')
+      .map((input) => vi.spyOn(input, 'click'));
+    expect(askCommandSlot('attach-files')).toBe(true);
+    expect([inUse.mock.calls.length, other.mock.calls.length]).toEqual([1, 0]);
+  });
+
+  it('leaves its key alone in a pane too small for its chat', () => {
+    render(
+      <div inert>
+        <Plus sessionId="chat-1" />
+      </div>
+    );
+    expect(askCommandSlot('attach-files')).toBe(false);
   });
 
   it('attaches the files picked in the system dialog, and opens the monitors from the last row', async () => {

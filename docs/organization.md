@@ -84,6 +84,7 @@ Current top-level areas:
 | `agent-drafter/` | the applications platform: Application Drafter, the extension that builds applications (the folder keeps the extension's legacy key) |
 | `apps-sdk/` | the SDK those applications are built against |
 | `extensions/` | the extension system, and `built-in/` for each shipped extension |
+| `a2ui/` | A2UI interactive answers for the person answering: questions, forms, controls and how each surface asks them |
 | `integrations/` | adapters that let another host application run a Biorouter agent |
 | `knowledge-base/` | personal knowledge bases |
 | `dictation/` | local voice dictation: the speech to text engine, its opt-in model, and the personal dictionary |

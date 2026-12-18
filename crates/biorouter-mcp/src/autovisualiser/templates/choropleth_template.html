@@ -3,120 +3,66 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Choropleth Map</title>
+    <title>Map by region</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>#map{width:100%;height:560px;}.legend,.info-box{background:var(--surface);color:var(--text);padding:8px;font-size:14px;line-height:20px;max-width:min(260px,calc(100vw - 80px));overflow-wrap:anywhere;}.legend i{display:inline-block;width:14px;height:14px;margin-right:6px;vertical-align:middle;}</style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Choropleth Map</h1></div>
-            <div id="map"></div>
-        </div>
-    </div>
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main></main>
     <script>
-        const choroplethData = {{CHOROPLETH_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            if (choroplethData.title) document.getElementById('title').textContent = choroplethData.title;
-            if (typeof L === 'undefined') throw new Error('Leaflet failed to load.');
+        const DATA = {{CHOROPLETH_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, { style: S } = V, look = V.useLook('choropleth', DATA), shapes = DATA.geojson.features;
+            const of = (f) => f.properties || {}, called = (f) => of(f)[DATA.nameProperty ?? 'name'] ?? of(f).name ?? of(f).NAME ?? of(f)[DATA.idProperty ?? 'id'] ?? f.id ?? '';
+            const number = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v)), amount = (f) => { for (const id of [of(f)[DATA.idProperty ?? 'id'], of(f).id, f.id]) { const v = number(id == null ? null : DATA.values?.[id]); if (v != null) return v; } return number(of(f)[DATA.valueProperty ?? 'value']); };
+            const values = shapes.map(amount), known = values.filter((v) => v != null);
+            if (!known.length) return V.fail('No region has a value.', 'Check that the ids of the values match the ids of the regions.');
+            const low = known.reduce((a, b) => Math.min(a, b)), high = known.reduce((a, b) => Math.max(a, b)), across = low < 0 && high > 0, far = Math.max(-low, high), ends = across ? [-far, far] : [low, high];
+            const hatch = 'url(#fig-none)', say = (v) => (across && v > 0 ? '+' : '') + V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0), tone = (v) => (across ? V.diverge(v / far) : V.ramp(high > low ? (v - low) / (high - low) : 0.6));
+            const view = offlineMap(); view.fit(shapes.flatMap((f) => view.rings(f.geometry).flat()));
+            if (DATA.center) view.setView([DATA.center.lat, DATA.center.lng], DATA.zoom ?? 4);
+            const unit = DATA.legendTitle || '', missing = known.length < values.length;
 
-            const valueProp = choroplethData.valueProperty;
-            const idProp = choroplethData.idProperty;
-            const nameProp = choroplethData.nameProperty;
-            const values = choroplethData.values || null;
-
-            function featureValue(f) {
-                const props = f.properties || {};
-                let value = null;
-                if (valueProp && props[valueProp] != null) value = props[valueProp];
-                else if (values && idProp && props[idProp] != null && values[props[idProp]] != null) value = values[props[idProp]];
-                else if (values && props.id != null && values[props.id] != null) value = values[props.id];
-                if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
-                const numeric = Number(value);
-                return Number.isFinite(numeric) ? numeric : null;
-            }
-            function featureName(f) {
-                const props = f.properties || {};
-                if (nameProp && props[nameProp] != null) return props[nameProp];
-                return props.name ?? props.NAME ?? (idProp ? props[idProp] : '') ?? '';
-            }
-
-            const allVals = (choroplethData.geojson.features || []).map(featureValue).filter(Number.isFinite);
-            if (!allVals.length) throw new Error('No numeric values found for the regions.');
-            const vmin = Math.min.apply(null, allVals), vmax = Math.max.apply(null, allVals);
-            const span = vmax - vmin;
-            const missingColor = BioRouterViz.dark ? '#454541' : '#e4e4e0';
-            function color(v) { return Number.isFinite(v) ? BioRouterViz.sequential(span ? (v - vmin) / span : 0.5) : missingColor; }
-
-            const map = offlineMap();
-            const info = L.control();
-            info.onAdd = function () { this._div = L.DomUtil.create('div', 'info-box'); this.update(); return this._div; };
-            info.update = function (props, v) {
-                this._div.textContent = props ? featureName({ properties: props }) + ': ' + (v == null ? 'No data' : v) : 'Hover or select a region';
+            // The key: what is measured, then the low end, the ramp and the high end. It takes a second line where one is too short.
+            const plan = (width, size) => {
+                const bar = Math.min(160, width * 0.28), tail = V.measure(say(ends[0]), size) + V.measure(say(ends[1]), size) + bar + 16, blank = missing ? 34 + V.measure('No data', size) : 0, uw = unit ? V.measure(unit, size) + 12 : 0;
+                const two = uw + tail > width, three = (two ? 0 : uw) + tail + blank > width, lines = 1 + two + (missing && three);
+                return { bar, tail, uw, two, three, top: size * 1.25 * lines + 10 };
             };
-            info.addTo(map);
+            V.figure(document.querySelector('main'), {
+                label: DATA.title || 'Map by region', zoom: true, height: (width, size) => Math.round(Math.min(620, plan(width, size).top + view.height(width))),
+                data: { columns: ['Region', unit || 'Value'], rows: shapes.map((f, i) => [called(f), values[i] ?? 'No data']) },
+                draw: (svg, { width, height, size }) => {
+                    const { bar, tail, uw, two, three, top } = plan(width, size), line = size * 1.25, id = 'fig-ramp', fade = V.el(V.el(svg, 'defs'), 'linearGradient', { id }), y = two ? line : 0, x0 = two ? 0 : uw, x1 = x0 + V.measure(say(ends[0]), size) + 8;
+                    for (let i = 0; i <= 8; i++) V.el(fade, 'stop', { offset: i / 8, 'stop-color': tone(ends[0] + ((ends[1] - ends[0]) * i) / 8) });
+                    // A region without a value is ruled, so it is not read as the low end of the ramp or as land.
+                    const none = V.el(svg.querySelector('defs'), 'pattern', { id: 'fig-none', width: 5, height: 5, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+                    V.el(none, 'rect', { width: 5, height: 5, fill: S.ground }); V.el(none, 'rect', { width: 1, height: 5, fill: S.other });
+                    if (unit) V.write(svg, unit, { x: 0, y: size * 0.95, 'font-size': size });
+                    V.write(svg, say(ends[0]), { x: x0, y: y + size * 0.95, 'font-size': size });
+                    V.el(svg, 'rect', { x: x1, y: y + size * 0.3, width: bar, height: size * 0.7, rx: 1, fill: `url(#${id})` });
+                    V.write(svg, say(ends[1]), { x: x1 + bar + 8, y: y + size * 0.95, 'font-size': size });
+                    if (missing) { const [bx, by] = three ? [0, y + line] : [x0 + tail + 20, y]; V.el(svg, 'rect', { x: bx, y: by + size * 0.3, width: size * 0.7, height: size * 0.7, rx: 1, fill: hatch, stroke: S.other, 'stroke-width': 0.75 }); V.write(svg, 'No data', { x: bx + size * 0.7 + 7, y: by + size * 0.95, 'font-size': size }); }
 
-            const layer = L.geoJSON(choroplethData.geojson, {
-                pointToLayer: (_, latlng) => L.circleMarker(latlng, { radius: 5 }),
-                style: function (f) {
-                    return { fillColor: color(featureValue(f)), weight: 1, color: BioRouterViz.colors.bg, fillOpacity: 0.8 };
+                    const map = view.draw(svg, [0, top, width, height], 2), marks = [], words = [], coast = V.el(map.layer, 'g'), g = V.el(map.layer, 'g');
+                    shapes.forEach((f, i) => {
+                        const d = map.path(f.geometry), st = look.style('region', i, { color: values[i] == null ? hatch : tone(values[i]), edge: S.ground, width: 0.75 });
+                        if (!d || st.hidden) return;
+                        // One thin gray line round the whole of them, so that a region at the low end still ends somewhere.
+                        V.el(coast, 'path', { d, fill: 'none', stroke: S.other, 'stroke-width': 2, 'stroke-linejoin': 'round', opacity: st.opacity });
+                        const el = V.el(g, 'path', { d, fill: st.color, 'fill-rule': 'evenodd', stroke: st.edge, 'stroke-width': st.width, 'stroke-linejoin': 'round', opacity: st.opacity });
+                        // The name goes in the middle of the largest part of the region.
+                        const parts = d.split('M').slice(1).map((p) => { const q = p.slice(0, -1).split('L').map((t) => t.split(' ').map(Number)); let a = 0, x = 0, y = 0; q.forEach(([ax, ay], k) => { const [bx, by] = q[(k + 1) % q.length], c = ax * by - bx * ay; a += c; x += (ax + bx) * c; y += (ay + by) * c; }); return { a: Math.abs(a), x: a ? x / (3 * a) : q[0][0], y: a ? y / (3 * a) : q[0][1] }; }).sort((p, q) => q.a - p.a);
+                        const { x, y } = parts[0], point = svg.createSVGPoint(), within = (px, py) => { point.x = px; point.y = py; return el.isPointInFill(point); }, b = el.getBBox();
+                        marks.push({ x, y, el, i, inside: (px, py) => px >= b.x && px <= b.x + b.width && py >= b.y && py <= b.y + b.height && within(px, py), value: values[i] == null ? 'No data' : say(values[i]), name: String(called(f)) });
+                        const st0 = look.style('name', i, { size, color: null }), own = typeof st.label === 'string' ? st.label : String(called(f)), w = V.measure(own, st0.size) / 2 + 3, h = st0.size * 0.6;
+                        if (own && st.label !== false && !st0.hidden && look.labels !== 'none' && (shapes.length <= 60 || st.label || look.labels === 'all') && (st.label || [[0, 0], [-w, -h], [w, -h], [-w, h], [w, h], [0, -h], [0, h]].every(([dx, dy]) => within(x + dx, y + dy)))) words.push({ own, x, y, size: st0.size, edge: st.color === hatch ? { stroke: S.ground, 'stroke-width': 4, 'stroke-linejoin': 'round', 'paint-order': 'stroke' } : {}, color: st0.color ?? (st.color === hatch || st.opacity < 0.6 ? S.ink : V.inkOn(st.color)) });
+                    });
+                    for (const { own, x, y, size, edge, color } of words) V.write(svg, own, { ...edge, x, y: y + size * 0.35, 'text-anchor': 'middle', 'font-size': size, fill: color, 'data-s': 0 }); // a name the reading would half cover is hidden whole
+                    map.bar(Math.max(12, size * 0.8), marks);
+                    return marks;
                 },
-                onEachFeature: function (f, lyr) {
-                    const v = featureValue(f);
-                    const popup = document.createElement('div');
-                    const title = document.createElement('strong'); title.textContent = featureName(f);
-                    const value = document.createElement('p'); value.textContent = v == null ? 'No data' : String(v);
-                    popup.append(title, value); lyr.bindPopup(popup);
-                    lyr.on('mouseover', function (e) { e.target.setStyle({ weight: 3, color: BioRouterViz.colors.text }); info.update(f.properties, v); });
-                    lyr.on('mouseout', function (e) { layer.resetStyle(e.target); info.update(); });
-                }
-            }).addTo(map);
-
-            if (choroplethData.center) {
-                map.setView([choroplethData.center.lat, choroplethData.center.lng], choroplethData.zoom ?? 4);
-            } else {
-                try { map.fitBounds(layer.getBounds().pad(0.05), { animate: false }); } catch (e) { map.setView([20, 0], 2); }
-            }
-
-            const legend = L.control({ position: 'bottomright' });
-            legend.onAdd = function () {
-                const div = L.DomUtil.create('div', 'legend');
-                if (choroplethData.legendTitle) {
-                    const title = document.createElement('strong'); title.textContent = choroplethData.legendTitle; div.appendChild(title);
-                }
-                const legendValues = span ? Array.from({ length: 5 }, (_, index) => vmin + span * index / 4) : [vmin];
-                const labels = BioRouterViz.formatScaleValues(legendValues);
-                const items = legendValues.map((value, index) => ({ label: labels[index], color: color(value) }));
-                items.push({ label: 'No data', color: missingColor });
-                items.forEach((item) => {
-                    const row = document.createElement('div');
-                    const swatch = document.createElement('i'); swatch.style.backgroundColor = item.color; swatch.setAttribute('aria-hidden', 'true');
-                    const label = document.createElement('span'); label.textContent = item.label;
-                    row.append(swatch, label); div.appendChild(row);
-                });
-                return div;
-            };
-            legend.addTo(map);
-
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Region', 'Region ID', choroplethData.legendTitle || 'Value'],
-                choroplethData.geojson.features.map((feature) => [featureName(feature), (feature.properties || {})[idProp || 'id'], featureValue(feature)]),
-                'Missing or non-numeric observations are distinct from observed zero.');
-            let previousWidth = document.getElementById('map').clientWidth;
-            new ResizeObserver(() => {
-                const width = document.getElementById('map').clientWidth;
-                if (width === previousWidth) return;
-                previousWidth = width; map.invalidateSize();
-                if (!choroplethData.center) map.fitBounds(layer.getBounds().pad(0.05), { animate: false });
-            }).observe(document.getElementById('map'));
-
-            setTimeout(function () { map.invalidateSize(); BioRouterViz.reportSize(); }, 200);
+            });
         });
     </script>
 </body>

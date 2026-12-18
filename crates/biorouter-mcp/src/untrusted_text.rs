@@ -4,6 +4,9 @@
 //! The one definition in the workspace: `biorouter::utils` re-exports these, and both the
 //! Biorouter Browser and Biorouter Copilot quote app and page labels through them (AD-13).
 
+use regex::Regex;
+use std::sync::LazyLock;
+
 /// Whether a character is in the Unicode Tags Block (U+E0000 to U+E007F): invisible characters
 /// that can carry a hidden message.
 pub fn is_in_unicode_tag_range(c: char) -> bool {
@@ -92,9 +95,57 @@ pub fn framed_label(value: &str, max_chars: usize) -> String {
     neutralize_markup(&sanitize_untrusted_label(value, max_chars)).replace('"', "”")
 }
 
+/// Words from an agent or an extension as they are drawn, compared and sent.
+///
+/// What cannot be seen is removed, and a run of spaces of any kind becomes one, so two answers that
+/// look the same are the same. `long` keeps line breaks; every other text is one line.
+/// `plainText` in `ui/desktop/src/a2ui/plainText.ts` is the same function, and both are held to
+/// `tests/fixtures/a2ui/plain-text.json`.
+pub fn plain_text(text: &str, long: bool) -> String {
+    static BREAKS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\r\n?|[\x{2028}\x{2029}\x{85}]").unwrap());
+    // Zero width, direction marks, tags, variation selectors and Hangul fillers, plus the
+    // interlinear annotation marks, which no font draws.
+    static UNSEEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[\p{Default_Ignorable_Code_Point}\x{fff9}-\x{fffb}]").unwrap()
+    });
+    // The blank Braille cell is drawn as an empty space and is no space to Unicode.
+    static SPACES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Zs}\t\x{2800}]+").unwrap());
+    static EDGES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" ?\n ?").unwrap());
+
+    let lines = BREAKS.replace_all(text, "\n");
+    let kept: String = lines
+        .chars()
+        .filter_map(|c| match c {
+            '\n' if long => Some(c),
+            '\n' | '\u{b}' | '\u{c}' => Some(' '),
+            '\t' => Some(c),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect();
+    let seen = UNSEEN.replace_all(&kept, "");
+    let spaced = SPACES.replace_all(&seen, " ");
+    EDGES.replace_all(&spaced, "\n").trim().to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_text_reads_the_same_as_in_the_app() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../tests/fixtures/a2ui/plain-text.json")).unwrap();
+        assert!(cases.len() > 10);
+        for case in cases {
+            let long = case["long"].as_bool().unwrap_or(false);
+            let expected = case["plain"].as_str().unwrap();
+            let plain = plain_text(case["text"].as_str().unwrap(), long);
+            assert_eq!(plain, expected, "{}", case["name"]);
+            assert_eq!(plain_text(&plain, long), expected, "{}", case["name"]);
+        }
+    }
 
     #[test]
     fn a_framed_label_is_one_line_without_markup_or_hidden_characters() {

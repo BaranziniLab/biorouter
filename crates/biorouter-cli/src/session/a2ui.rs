@@ -1,7 +1,10 @@
 //! Display-only projections. Stored messages, tool calls and machine output stay verbatim.
 use biorouter::conversation::message::{Message, MessageContent, ToolRequest, ToolResponse};
 use biorouter::guardrails::tool_output_display::a2ui_summary_sibling;
-use biorouter_mcp::a2ui::{parse_messages, project_text, summarize, MIME};
+use biorouter_mcp::a2ui::answer::{self, PlainAsk};
+use biorouter_mcp::a2ui::{
+    parse_messages, project_text, summarize, summarize_in_prose, TextProjector, MIME,
+};
 use rmcp::model::{CallToolResult, Content, ResourceContents, Role};
 use std::borrow::Cow;
 
@@ -189,6 +192,113 @@ impl ToolCalls {
     }
 }
 
+/// Whether a tool said nothing to the person, as with the answer they just gave.
+pub fn for_the_model_only(response: &ToolResponse) -> bool {
+    let result = response.tool_result.as_ref().ok();
+    result.is_some_and(|result| {
+        let hidden = |part: &Content| {
+            let audience = part.audience();
+            audience.is_some_and(|roles| !roles.contains(&Role::User))
+        };
+        !result.content.is_empty() && result.content.iter().all(hidden)
+    })
+}
+
+/// A reply of `2`, `1,3` or a label as the words of the answer it picks, if the chat ends with one
+/// question. Anything else is the person's own message and goes as it was typed.
+pub fn short_reply(messages: &[Message], reply: &str) -> Option<String> {
+    let asks = last_question(messages);
+    let [ask] = &asks[..] else {
+        return None;
+    };
+    let words = answer::words(ask, reply).filter(|_| ask.picks())?;
+    let said = [(ask.name.clone(), words.into())].into_iter().collect();
+    Some(answer::answer(&asks, &said))
+}
+
+/// What the last thing on the screen asks. Empty when that is not a question.
+fn last_question(messages: &[Message]) -> Vec<PlainAsk> {
+    let mut calls = ToolCalls::default();
+    let mut last = Vec::new();
+    for message in messages.iter().filter(|message| message.is_user_visible()) {
+        let role = tool_role(message);
+        for part in content_as_stored(message) {
+            match part {
+                Part::Text(text) if assistant_prose(message) => last = ends_with_question(&text),
+                Part::Text(_) => last.clear(),
+                Part::Other(MessageContent::ToolRequest(request)) => {
+                    if calls.request(role, request) == RequestDisplay::Ordinary {
+                        last.clear();
+                    }
+                }
+                Part::Other(MessageContent::ToolResponse(response)) => {
+                    if calls.take(role, response) {
+                        last = views(response).last().unwrap_or_default();
+                    }
+                }
+                Part::Other(_) => {}
+            }
+        }
+    }
+    last
+}
+
+enum Part<'a> {
+    Text(String),
+    Other(&'a MessageContent),
+}
+
+/// The parts of a message with its running text in one piece, as [`content`] shows it, and empty
+/// text left out.
+fn content_as_stored(message: &Message) -> Vec<Part<'_>> {
+    let mut parts: Vec<Part> = Vec::new();
+    for part in &message.content {
+        match (part, parts.last_mut()) {
+            (MessageContent::Text(next), Some(Part::Text(text))) => {
+                text.push('\n');
+                text.push_str(&next.text);
+            }
+            (MessageContent::Text(text), _) if text.text.trim().is_empty() => {}
+            (MessageContent::Text(text), _) => parts.push(Part::Text(text.text.clone())),
+            _ => parts.push(Part::Other(part)),
+        }
+    }
+    parts
+}
+
+fn ends_with_question(prose: &str) -> Vec<PlainAsk> {
+    let mut projector = TextProjector::with_messages();
+    let mut shown = projector.push(prose);
+    shown.push_str(&projector.finish());
+    let view = projector.take_messages().pop().unwrap_or_default();
+    if view.is_empty()
+        || !shown
+            .trim_end()
+            .ends_with(summarize_in_prose(&view).trim_end())
+    {
+        return Vec::new();
+    }
+    answer::plain(&view)
+}
+
+/// What the views of a result ask, in order.
+fn views(response: &ToolResponse) -> impl Iterator<Item = Vec<PlainAsk>> + '_ {
+    let result = response.tool_result.as_ref().ok();
+    let result = result.filter(|result| result.is_error != Some(true));
+    let parts = result.into_iter().flat_map(|result| &result.content);
+    parts.filter_map(|part| match &part.as_resource()?.resource {
+        ResourceContents::TextResourceContents {
+            uri,
+            mime_type,
+            text,
+            ..
+        } if mime_type.as_deref() == Some(MIME) && valid_resource_uri(uri) => {
+            Some(answer::plain(&parse_messages(text).ok()?))
+        }
+        _ => None,
+    })
+}
+
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
@@ -248,6 +358,7 @@ pub(crate) mod fixtures {
 #[cfg(test)]
 mod tests {
     use super::{fixtures::*, *};
+    use biorouter_mcp::a2ui::compile_express;
 
     #[test]
     fn exported_surfaces_require_one_visible_assistant_request_and_one_user_result() {
@@ -374,5 +485,68 @@ mod tests {
         assert!(serde_json::to_string(&response)
             .unwrap()
             .contains("createSurface"));
+    }
+
+    fn asked(express: &str) -> Message {
+        Message::assistant().with_text(format!("Two sites differ.\n<a2ui>\n{express}\n</a2ui>\n"))
+    }
+
+    const STAGES: &str = r#"root = Question("Which patients next?", ["Stage II", "Stage III"])"#;
+
+    #[test]
+    fn a_short_reply_to_the_open_question_becomes_its_words() {
+        let chat = [
+            Message::user().with_text("Compare the sites"),
+            asked(STAGES),
+        ];
+        for (reply, words) in [
+            ("2", Some("Stage III")),
+            (" 1 ", Some("Stage II")),
+            ("stage iii", Some("Stage III")),
+            // The person's own words, and a number that is no answer, go as they are.
+            ("only the men", None),
+            ("7", None),
+            ("", None),
+        ] {
+            assert_eq!(short_reply(&chat, reply).as_deref(), words, "{reply}");
+        }
+        let genes = r#"root = Question("Which genes?", ["HBB", "EPAS1", "EGLN1"], many=true)"#;
+        assert_eq!(
+            short_reply(&[asked(genes)], "1,3").as_deref(),
+            Some("HBB, EGLN1")
+        );
+        // The same question from a direct tool call with nothing said after it.
+        let (request, mut response) = tool_pair();
+        assert_eq!(short_reply(&[request.clone(), response.clone()], "2"), None);
+        let question = serde_json::to_string(&compile_express(STAGES).unwrap()).unwrap();
+        response.content.clear();
+        let result = CallToolResult::success(vec![resource(Role::User, &question)]);
+        let response = response.with_tool_response("call", Ok(result));
+        let chat = [request, response];
+        assert_eq!(short_reply(&chat, "2").as_deref(), Some("Stage III"));
+    }
+
+    #[test]
+    fn a_digit_is_left_alone_when_no_single_question_ends_the_chat() {
+        let after = Message::assistant().with_text("Or tell me more about the sites first.");
+        let same = Message::assistant().with_text(format!("<a2ui>\n{STAGES}\n</a2ui>\nOr not."));
+        let form = r#"root = Form("Cut", [{name:"w", label:"Width", type:"number", value:7}])"#;
+        let two = r#"root = Column([a, b])
+a = Question("Which stage?", ["II", "III"])
+b = Question("Which sex?", ["Women", "Men"])"#;
+        let chats = [
+            vec![],
+            vec![Message::assistant().with_text("1. Stage II\n2. Stage III")],
+            vec![asked(STAGES), after],
+            vec![same],
+            vec![asked(STAGES), Message::user().with_text("Both")],
+            vec![asked(form)],
+            vec![asked(two)],
+            // Text of the person's, or of a tool, asks nothing.
+            vec![Message::user().with_text(format!("<a2ui>\n{STAGES}\n</a2ui>"))],
+        ];
+        for chat in &chats {
+            assert_eq!(short_reply(chat, "2"), None, "{chat:?}");
+        }
     }
 }

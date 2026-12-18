@@ -12,7 +12,8 @@ vi.mock('../../utils/sessionDecisions', async (original) => ({
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { decisionHistoryArtifact } from '../../utils/sessionDecisions';
 import { ENTITY_ICONS } from '../icons/entity-icons';
-import ArtifactViewer, { iconForArtifact } from '../artifacts/ArtifactViewer';
+import { iconForArtifact } from '../artifacts/artifactIdentity';
+import { ArtifactViewer } from '../artifacts/panel/panelTestKit';
 
 /**
  * The decision history is a tab of the artifact side panel (kind `decisions`):
@@ -39,7 +40,6 @@ describe('the decisions kind in the artifact side panel', () => {
           artifact={decisionHistoryArtifact('s1', { origin: 'monitor', originId: 'form' })}
           sessionId="s1"
           onClose={vi.fn()}
-          onOpenArtifact={vi.fn()}
         />
       </ThemeProvider>
     );

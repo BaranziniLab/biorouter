@@ -119,12 +119,19 @@ fn format_messages_with_policy(messages: &[Message], gemini4: bool) -> Vec<Value
     let filtered: Vec<_> = messages
         .iter()
         .filter(|m| m.is_agent_visible())
+        // A turn that holds only what is for the person, or only blank text,
+        // is left out before anything counts it.
         .filter(|message| {
-            message.content.iter().any(|content| {
-                !matches!(
-                    content,
-                    MessageContent::ToolConfirmationRequest(_) | MessageContent::ActionRequired(_)
-                )
+            message.content.iter().any(|content| match content {
+                MessageContent::Text(text) => {
+                    !super::is_blank_text(&text.text)
+                        || (gemini4
+                            && text
+                                .meta
+                                .as_ref()
+                                .is_some_and(|meta| meta.0.contains_key(NATIVE_PART_KEY)))
+                }
+                other => !super::is_for_the_person_only(other),
             })
         })
         .collect();
@@ -193,7 +200,10 @@ fn format_messages_with_policy(messages: &[Message], gemini4: bool) -> Vec<Value
                                 }
                             }
                         }
-                        if !text.text.is_empty() {
+                        // A blank block is left out, as every format does
+                        // (`formats::is_blank_text`); Gemini's own native
+                        // part, above, is replayed as it came.
+                        if !super::is_blank_text(&text.text) {
                             parts.push(json!({"text": text.text}));
                         }
                     }
@@ -361,6 +371,14 @@ fn format_messages_with_policy(messages: &[Message], gemini4: bool) -> Vec<Value
                 }
             }
             json!({"role": role, "parts": parts})
+        })
+        // A turn left with no parts (it held only blank text) is refused by
+        // Gemini, so it is left out.
+        .filter(|content| {
+            content
+                .get("parts")
+                .and_then(Value::as_array)
+                .is_some_and(|parts| !parts.is_empty())
         })
         .collect()
 }

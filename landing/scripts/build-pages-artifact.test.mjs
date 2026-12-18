@@ -109,7 +109,7 @@ test('the real list publishes exactly the list, and nothing that is not the webs
 });
 
 test('the contract: what a deploy may never go without', () => {
-  for (const rel of ['registry.json', 'credits.json', 'CNAME', 'sitemap.xml', 'robots.txt', 'llms.txt', 'assets/og/biorouter-card.png']) {
+  for (const rel of ['registry.json', 'credits.json', 'icons.json', 'CNAME', 'sitemap.xml', 'robots.txt', 'llms.txt', 'assets/og/biorouter-card.png']) {
     assert.ok(REQUIRED.includes(rel), `${rel} is not required`);
   }
   for (const page of PAGES) assert.ok(REQUIRED.includes(page.file), `${page.file} is not required`);
@@ -155,7 +155,7 @@ test('a WHEN_PRESENT entry that is excluded fails too', () => {
 
 // ── A needed file that falls off the list, or is missing ─────────────────────
 
-for (const rel of ['registry.json', 'credits.json', 'CNAME', 'sitemap.xml', 'robots.txt', 'llms.txt',
+for (const rel of ['registry.json', 'credits.json', 'icons.json', 'CNAME', 'sitemap.xml', 'robots.txt', 'llms.txt',
   ...PAGES.filter((page) => page.sitemap).map((page) => page.file)]) {
   test(`a list without ${rel} fails`, () => {
     const f = fixture();
@@ -210,10 +210,26 @@ test('an artifact that drops the Baseten feed the deploy produced fails', () => 
   const f = fixture();
   try {
     // The list without the feed stages a site without it ...
-    const { problems } = f.stage({ whenPresent: [] });
+    const { problems } = f.stage({ whenPresent: WHEN_PRESENT.filter((rel) => rel !== 'provider-catalogs/baseten.json') });
     assert.deepEqual(problems, []);
     // ... which the artifact check, holding the real list, refuses.
     assertProblem(checkArtifact(f.out, { landing: f.landing }), 'provider-catalogs/baseten.json', 'the artifact lacks it');
+  } finally {
+    f.done();
+  }
+});
+
+// ── icons.json: the app and the BAAM page draw every listing from it ─────────
+
+test('the BAAM page fetches icons.json, so a list without it fails, and an artifact that drops it fails', () => {
+  const f = fixture();
+  try {
+    assertProblem(f.list({ keep: KEEP.filter((rel) => rel !== 'icons.json') }), 'baam.js names icons.json');
+    rmSync(f.out, { recursive: true, force: true });
+    const { problems } = f.stage();
+    assert.deepEqual(problems, []);
+    rmSync(join(f.out, 'icons.json'));
+    assertProblem(checkArtifact(f.out, { landing: f.landing }), 'the artifact lacks icons.json');
   } finally {
     f.done();
   }

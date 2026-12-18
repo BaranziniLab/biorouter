@@ -57,7 +57,7 @@ describe('the Biorouter Browser address field', () => {
     expect(target).toEqual({
       kind: 'refused',
       scheme,
-      reason: `${scheme}: addresses do not open in the Biorouter Browser. It opens web pages (http and https) only.`,
+      reason: `Biorouter does not open ${scheme}: addresses.`,
     });
   });
 

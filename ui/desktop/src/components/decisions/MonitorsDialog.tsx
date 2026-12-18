@@ -2276,10 +2276,18 @@ function MonitorRow({
   const peekId = useInfoTipId();
   const errorId = `${base}-error`;
   const items: RowActionItem[] = [
-    { label: copy.edit, onSelect: onEdit, disabled: locked, testId: 'monitor-edit' },
+    {
+      label: copy.edit,
+      action: 'edit',
+      onSelect: onEdit,
+      disabled: locked,
+      testId: 'monitor-edit',
+    },
     { kind: 'separator' },
     {
       label: copy.remove,
+      // It takes effect at once and offers Undo, so it keeps the delete key.
+      action: 'delete',
       onSelect: onRemove,
       destructive: true,
       disabled: locked,

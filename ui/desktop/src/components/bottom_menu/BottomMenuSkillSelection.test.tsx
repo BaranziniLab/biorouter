@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SkillsPanel, useSkillPicker } from './BottomMenuSkillSelection';
 import { SKILLS_COPY, TOOLS_COPY } from './copy';
 import { SKILLS_COPY as SKILLS_VIEW_COPY } from '../skills/copy';
+import { writingBundle } from '../skills/bundleTestHelpers';
 import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
 import { CATALOG_CHANGED_EVENT } from '../../utils/catalogSubscription';
 
@@ -375,9 +376,11 @@ describe('BottomMenuSkillSelection', () => {
     const rows = await openMenu();
     expect(rows).toHaveLength(4);
     expect(screen.queryAllByRole('switch')).toHaveLength(0);
-    expect(screen.getAllByRole('switch', { hidden: true })).toHaveLength(4);
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
     for (const name of ['example-skill', 'r-scripting', 'word', 'HyperFrames']) {
-      const picture = screen.getByRole('switch', { name, hidden: true });
+      // A bundle's can also say "some", which only a checkbox can.
+      const role = name === 'HyperFrames' ? 'checkbox' : 'switch';
+      const picture = screen.getByRole(role, { name, hidden: true });
       expect(picture.closest('[role="option"]')).toHaveAttribute('aria-selected', 'true');
       expect(picture).toHaveAttribute('aria-checked', 'true');
     }
@@ -452,7 +455,7 @@ describe('BottomMenuSkillSelection', () => {
     expect(mocks.setSessionSkills.mock.calls[0][0].body.remove).toEqual(['hyperframes']);
   });
 
-  it('shows a package bundle as one row with its member count, members in its tooltip', async () => {
+  it('shows a package bundle as one row with its member count', async () => {
     serve(
       view({
         skills: [],
@@ -479,12 +482,87 @@ describe('BottomMenuSkillSelection', () => {
     const items = await openMenu();
     expect(items).toHaveLength(1);
     expect(screen.getByText('HyperFrames')).toBeInTheDocument();
-    expect(screen.getByText(SKILLS_COPY.bundleCount(2))).toBeInTheDocument();
-    // The members are one hover away; no entry-point subline (spec 3.7).
+    expect(screen.getByText(SKILLS_VIEW_COPY.bundleSummary(2))).toBeInTheDocument();
+    // No entry-point subline (spec 3.7).
     expect(screen.queryByText(/entry point/)).not.toBeInTheDocument();
-    expect(SKILLS_COPY.bundleMembers(['hyperframes', 'media-use'])).toBe(
-      'Includes hyperframes, media-use'
-    );
+  });
+
+  describe('a bundle that opens', () => {
+    const NAME = 'wanjun-writing-skills';
+    const EMAIL = 'wanjun-email-style';
+    const chevron = () => screen.getByRole('button', { name: `Show the 6 skills in ${NAME}` });
+    const search = (value: string) =>
+      fireEvent.change(screen.getByRole('combobox'), { target: { value } });
+
+    async function openOn(off: string[] = []) {
+      const members = writingBundle(off);
+      const next = view({ ...members, skills: [...members.skills, skill('zotero')] });
+      serve(next);
+      mocks.setSessionSkills.mockResolvedValue({
+        data: { catalog: next, sessionAdd: [], sessionRemove: [] },
+      });
+      render(<BottomMenuSkillSelection sessionId="20260824_1" />);
+      const rows = await openMenu();
+      expect(rows).toHaveLength(2);
+      return rows;
+    }
+    const saved = () => {
+      const { add, remove } = mocks.setSessionSkills.mock.calls[0][0].body;
+      return { add: add ?? [], remove: remove ?? [] };
+    };
+
+    it('is one row and one in the count, and its chevron opens the skills in it', async () => {
+      const [row] = await openOn([EMAIL]);
+      expect(screen.getByLabelText('Manage skills (2 enabled)')).toBeInTheDocument();
+      expect(row).toHaveTextContent('5 of 6 on');
+      expect(screen.queryByText(EMAIL)).toBeNull();
+      fireEvent.click(chevron());
+      expect(mocks.setSessionSkills).not.toHaveBeenCalled();
+      expect(screen.getAllByRole('option')).toHaveLength(8);
+
+      fireEvent.click(screen.getByText(EMAIL));
+      await waitFor(() => expect(saved().add).toEqual([EMAIL]));
+    });
+
+    it('turns all of it on from some, by the bundle’s own choice', async () => {
+      const [row] = await openOn([EMAIL]);
+      fireEvent.click(row);
+      await waitFor(() => expect(saved()).toEqual({ add: [NAME + '/'], remove: [] }));
+    });
+
+    it('opens and closes the highlighted bundle with Right and Left at the end of the search', async () => {
+      await openOn();
+      const field = screen.getByRole('combobox');
+      field.focus();
+      fireEvent.keyDown(field, { key: 'ArrowRight' });
+      expect(screen.getAllByRole('option')).toHaveLength(8);
+      fireEvent.keyDown(field, { key: 'ArrowLeft' });
+      expect(screen.getAllByRole('option')).toHaveLength(2);
+    });
+
+    it('opens on the skills a search finds, and changes only those in bulk', async () => {
+      await openOn();
+      search('manuscript');
+      expect(screen.getAllByRole('option')).toHaveLength(3);
+      expect(screen.getByText('wanjun-manuscript-review')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: SKILLS_COPY.disableAll(2) }));
+      await waitFor(() =>
+        expect(saved()).toEqual({
+          add: [],
+          remove: ['wanjun-manuscript-review', 'wanjun-manuscript-writing'],
+        })
+      );
+    });
+
+    it('is as it was once the search is cleared', async () => {
+      await openOn();
+      search('email');
+      expect(screen.getAllByRole('option')).toHaveLength(2);
+      expect(screen.getByText(EMAIL)).toBeInTheDocument();
+      search('');
+      expect(screen.queryByText(EMAIL)).toBeNull();
+      expect(screen.getAllByRole('option')).toHaveLength(2);
+    });
   });
 
   // -------------------------------------------------------------- hub (machine)

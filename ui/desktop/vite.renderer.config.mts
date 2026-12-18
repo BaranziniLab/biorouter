@@ -24,6 +24,8 @@ export default defineConfig({
 
   optimizeDeps: {
     entries: ['index.html'],
+    // Vite does not look inside a worker, so it met this one at the first PDF and reloaded the page.
+    include: ['pdfjs-dist/legacy/build/pdf.worker.min.mjs'],
   },
 
   build: {

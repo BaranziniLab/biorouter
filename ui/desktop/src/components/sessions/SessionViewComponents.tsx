@@ -5,13 +5,13 @@ import { AlertCircle } from '../icons/app-icons';
 import { ENTITY_ICONS } from '../icons/entity-icons';
 import { Spinner } from '../ui/spinner';
 import { Button } from '../ui/button';
-import { ScrollArea } from '../ui/scroll-area';
 import MarkdownContent from '../MarkdownContent';
 import { ResourceRefChip } from '../ResourceRefChip';
 import { splitComposerText } from '../../utils/composerRefs';
 import ToolCallWithResponse from '../ToolCallWithResponse';
 import ImagePreview from '../ImagePreview';
 import { UserMessageProse, visibleUserText } from '../UserMessageProse';
+import { TranscriptScrollArea } from '../TranscriptSelectionMenu';
 import { ProvenanceChip } from '../ProvenanceChip';
 import { getTextContent, getToolRequests, getToolResponsePairs } from '../../types/message';
 import { formatMessageTimestamp } from '../../utils/timeUtils';
@@ -69,7 +69,7 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
   return (
     // `data-preview-transcript`: the box rung 2 measures as a replay's transcript,
     // so the page header above it counts as the conversation's chrome.
-    <ScrollArea className="h-full w-full" data-preview-transcript="">
+    <TranscriptScrollArea className="h-full w-full" data-preview-transcript="">
       <div className="flex flex-col gap-6 pt-4 pb-24">
         {isLoading ? (
           <div className="flex justify-center items-center py-12">
@@ -188,9 +188,7 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
                         )}
                       />
                     ) : isUser && prose ? (
-                      <UserMessageProse message={message} text={proseText}>
-                        {prose}
-                      </UserMessageProse>
+                      <UserMessageProse>{prose}</UserMessageProse>
                     ) : (
                       prose
                     )}
@@ -251,6 +249,6 @@ export const SessionMessages: React.FC<SessionMessagesProps> = ({
           />
         )}
       </div>
-    </ScrollArea>
+    </TranscriptScrollArea>
   );
 };

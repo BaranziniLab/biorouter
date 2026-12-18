@@ -357,6 +357,22 @@ chat's own provider and model, and up to 5 rounds of rewriting. Say what it
 costs before anything runs (up to 360 short runs) and offer fewer repeats or
 rounds.
 
+## The icon
+
+Every skill carries an `icon.svg` beside `SKILL.md`, and a bundle carries one at
+its top, which its skills use unless they have their own. People find the skill
+by it in a long list. Draw it as part of making the skill, local or shareable,
+without being asked: the rules, the colors and an example are in
+`references/icon.md`, included below. Check it and look at the picture:
+
+```bash
+biorouter icon check path/to/my-skill -o icon-preview.png
+```
+
+Keep `icon-preview.png` out of the skill folder and out of the zip. A skill
+without an icon, or with one the check refuses, still works and shows a plain
+mark.
+
 ## Bundles (grouping related skills)
 
 A **bundle** is a parent folder containing multiple skill folders; Biorouter
@@ -435,6 +451,9 @@ quickly.
 [ ] For a skill that matters: evaluated against a baseline, reviewed by the
     person on the review page, description tuned on held-out queries
 [ ] Evaluation workspace kept outside every skills folder and out of the zip
+[ ] icon.svg drawn: choose a subject, write icon.svg beside SKILL.md (a
+    bundle's at its top), run `biorouter icon check <folder> -o <picture>.png`,
+    look at the picture, and fix it until it says good
 [ ] Packs as SKILL.md at root, <slug>/SKILL.md, or a named parent for a
     bundle, never several skills loose at the zip root with no manifest,
     which install refuses as ambiguous

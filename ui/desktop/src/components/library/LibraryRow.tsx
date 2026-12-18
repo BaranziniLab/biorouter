@@ -1,9 +1,14 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { cn } from '../../utils';
 import { Plus } from '../icons/app-icons';
 import { Button } from '../ui/button';
+import { PrivacyBadge } from '../ui/PrivacyBadge';
 import { IconAction, RowActions, RowContextMenu, type RowActionItem } from '../ui/row-actions';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
+import { Switch } from '../ui/switch';
 import { Tile } from './Artwork';
+import { BundleSwitch, MembersButton } from './BundleControls';
+import { CARD_COPY } from './copy';
 import { highlightedParts } from './search';
 import type { LibraryAction, LibraryItem, LibraryKind } from './types';
 
@@ -18,76 +23,29 @@ export function installedWord(kind: LibraryKind) {
 }
 
 export function toggleAction(item: LibraryItem): LibraryAction {
+  // A bundle with some on is not all on yet, so the next press turns on the rest.
+  const on = item.switchState ? item.switchState === 'on' : !!item.enabled;
   return {
-    label: item.enabled ? 'Turn off' : 'Turn on',
+    label: on ? 'Turn off' : 'Turn on',
+    action: 'toggle',
     disabled: !!item.busy,
-    onSelect: () => item.onToggle?.(!item.enabled),
+    onSelect: () => item.onToggle?.(!on),
   };
 }
 
-export function fitLine(text: string, width: number, measure: (value: string) => number) {
-  if (!width || measure(text) <= width) return text;
-  const words = text.trim().split(/\s+/);
-  let low = 0,
-    high = words.length;
-  const candidate = (n: number) =>
-    words
-      .slice(0, n)
-      .join(' ')
-      .replace(/[,;:]$/, '') + '…';
-  while (low < high) {
-    const mid = Math.ceil((low + high) / 2);
-    if (measure(candidate(mid)) <= width) low = mid;
-    else high = mid - 1;
-  }
-  if (!low) return text;
-  const fit = candidate(low);
-  const limit = measure(fit) * 0.9;
-  for (let i = low; i > 0; i--) {
-    if (!/[.!?,;:]$/.test(words[i - 1])) continue;
-    const cut = /[.!?]$/.test(words[i - 1]) ? words.slice(0, i).join(' ') : candidate(i);
-    if (measure(cut) < limit) break;
-    return cut;
-  }
-  return fit;
+/** Whether a name or its line is cut, so the row's tooltip says only what the row could not. */
+function isCut(copy: HTMLElement | null) {
+  return [...(copy?.children ?? [])].some(
+    (line) => line.scrollWidth > line.clientWidth || line.scrollHeight > line.clientHeight + 1
+  );
 }
 
-function useLabels(name: string, description: string) {
-  const ref = useRef<HTMLSpanElement>(null);
-  const [labels, setLabels] = useState([name, description]);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
-    function measure() {
-      if (!node?.clientWidth || cancelled) return;
-      const context = document.createElement('canvas').getContext('2d');
-      if (!context) return;
-      const next = [name, description].map((text, index) => {
-        const line = node.children[index] as HTMLElement;
-        const styles = getComputedStyle(line);
-        context.font = styles.fontWeight + ' ' + styles.fontSize + ' ' + styles.fontFamily;
-        return fitLine(text, line.clientWidth, (value) => context.measureText(value).width);
-      });
-      setLabels(next);
-    }
-    setLabels([name, description]);
-    measure();
-    const resize = () => {
-      clearTimeout(timer);
-      timer = setTimeout(measure, 80);
-    };
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resize) : null;
-    observer?.observe(node);
-    void document.fonts?.ready.then(measure);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      observer?.disconnect();
-    };
-  }, [name, description]);
-  return { ref, labels };
+/** The chip's help: where the tier comes from, then whose it is. Who made it is in the card. */
+function tierHelp({ tierHelp, affiliation }: LibraryItem) {
+  if (!affiliation) return tierHelp;
+  return [tierHelp?.replace(/\.$/, ''), CARD_COPY.affiliation(affiliation) + '.']
+    .filter(Boolean)
+    .join('. ');
 }
 
 interface RowProps extends ItemControl {
@@ -95,21 +53,40 @@ interface RowProps extends ItemControl {
   open: () => void;
   selected: boolean;
   progress?: string;
+  /** A row inside an open bundle, under the bundle's name. */
+  member?: boolean;
+  /** For a bundle, the rows of the members it shows. Closed, it has none in the page. */
+  members?: { rows: ReactNode[] | null; eased?: boolean; toggle: () => void };
 }
 
-export function LibraryRow({ kind, item, query, open, selected, progress, run }: RowProps) {
+export function LibraryRow({
+  kind,
+  item,
+  query,
+  open,
+  selected,
+  progress,
+  run,
+  member,
+  members,
+}: RowProps) {
   const { primary, name } = item;
   const descriptionId = useId();
+  const tierId = useId();
+  const membersId = useId();
+  const isPrivate = item.tier === 'private';
   const market = item.source === 'market';
+  // The words that can stand where a control does, which the list keeps room for (`library.css`).
+  const says = market ? item.installed && 'installed' : item.updateVersion && 'update';
   const description = [
     item.enabled === false && 'Off',
-    item.private && 'Private',
     item.prefix,
-    item.description,
+    item.waiting ?? item.description,
   ]
     .filter(Boolean)
     .join(' · ');
-  const { ref, labels } = useLabels(name, description);
+  const copy = useRef<HTMLSpanElement>(null);
+  const [hint, setHint] = useState(false);
   const menu: RowActionItem[] = [];
   if (item.onToggle) {
     const toggle = toggleAction(item);
@@ -127,55 +104,84 @@ export function LibraryRow({ kind, item, query, open, selected, progress, run }:
     menu.push(entry);
   }
   if (menu.length) menu.push({ kind: 'separator' });
-  menu.push({ label: 'Show details', onSelect: open });
+  menu.push({ label: 'Show details', action: 'details', onSelect: open });
   const label = 'More actions for ' + name;
   const directInstall = kind === 'skill' && !item.secondary && !item.notice;
+  const bundle = members && item.members?.length ? members : undefined;
+  const switchProps = {
+    'aria-label': name,
+    'aria-describedby': descriptionId,
+    disabled: !!item.busy,
+    // The switch shows the change itself, so it waits for nothing and no progress word follows it.
+    onCheckedChange: () => {
+      const action = toggleAction(item);
+      run(item, { ...action, onSelect: () => void action.onSelect() });
+    },
+  };
   const opener = (
     <button
       type="button"
       className="br-library-open"
       data-library-open=""
       aria-label={name}
-      aria-describedby={descriptionId}
+      aria-describedby={isPrivate ? descriptionId + ' ' + tierId : descriptionId}
       aria-haspopup="dialog"
       onClick={open}
     >
-      <Tile kind={kind} item={item} />
-      <span className="br-library-copy" ref={ref}>
+      {!member && <Tile kind={kind} item={item} />}
+      <span className="br-library-copy" ref={copy}>
         <span>
-          {highlightedParts(labels[0], query).map((part, i) =>
+          {highlightedParts(name, query).map((part, i) =>
             i % 2 ? <mark key={i}>{part}</mark> : part
           )}
         </span>
-        <span id={labels[1] === description ? descriptionId : undefined}>{labels[1]}</span>
+        <span id={descriptionId}>{description}</span>
       </span>
-      {labels[1] !== description && (
-        <span hidden id={descriptionId}>
-          {description}
-        </span>
-      )}
     </button>
   );
-  const row = (
-    <li
-      id={item.rowId}
-      {...item.rowAttributes}
-      data-library-id={item.id}
-      data-selected={selected}
-      className="br-library-row"
-    >
-      <div className="br-library-line">
-        <Tooltip>
-          <TooltipTrigger asChild>{opener}</TooltipTrigger>
-          {(labels[0] !== name || labels[1] !== description) && (
-            <TooltipContent>
-              <strong className="font-semibold">{name}</strong>
-              <br />
-              {description}
-            </TooltipContent>
-          )}
-        </Tooltip>
-        {item.badges && <div className="br-library-badges">{item.badges}</div>}
+  const withMenu = (row: ReactElement) =>
+    market ? (
+      row
+    ) : (
+      <RowContextMenu items={menu} disabled={!!item.busy}>
+        {row}
+      </RowContextMenu>
+    );
+  const line = (
+    <div className={cn('br-library-line', bundle && 'br-library-ground')}>
+      <Tooltip open={hint} onOpenChange={(next) => setHint(next && isCut(copy.current))}>
+        <TooltipTrigger asChild>{opener}</TooltipTrigger>
+        <TooltipContent>
+          <strong className="font-semibold">{name}</strong>
+          <br />
+          {description}
+        </TooltipContent>
+      </Tooltip>
+      {isPrivate && (
+        <div className="br-library-badges" id={tierId}>
+          <PrivacyBadge tier="private" help={tierHelp(item)} />
+        </div>
+      )}
+      <div className="br-library-action" data-says={says || undefined}>
+        {/* Before the switch, so every switch of the page stands in one column. */}
+        {bundle && (
+          <MembersButton
+            kind={kind}
+            name={name}
+            count={item.members?.length ?? 0}
+            open={!!bundle.rows}
+            controls={membersId}
+            onOpenChange={bundle.toggle}
+          />
+        )}
+        {kind === 'skill' &&
+          !market &&
+          item.onToggle &&
+          (item.switchState ? (
+            <BundleSwitch {...switchProps} state={item.switchState} />
+          ) : (
+            <Switch {...switchProps} checked={!!item.enabled} />
+          ))}
         {progress ? (
           <span className="br-library-status">{progress}</span>
         ) : market && item.installed ? (
@@ -211,19 +217,42 @@ export function LibraryRow({ kind, item, query, open, selected, progress, run }:
           />
         )}
       </div>
+    </div>
+  );
+  const row = (
+    <li
+      id={item.rowId}
+      {...item.rowAttributes}
+      data-library-id={item.id}
+      data-selected={selected}
+      className={cn(
+        'br-library-row',
+        member && 'br-library-member',
+        // What answers the pointer: the whole row, or only a bundle's own line over its members.
+        !bundle && 'br-library-ground'
+      )}
+    >
+      {bundle ? withMenu(line) : line}
       {item.notice && <div className="br-library-notice">{item.notice}</div>}
       {item.error && (
         <p className="br-library-error" role="alert">
           {item.error}
         </p>
       )}
+      {bundle && (
+        <ul
+          role="list"
+          id={membersId}
+          className="br-library-members"
+          aria-label={name}
+          data-eased={bundle.eased || undefined}
+          hidden={!bundle.rows}
+        >
+          {bundle.rows}
+        </ul>
+      )}
     </li>
   );
-  return market ? (
-    row
-  ) : (
-    <RowContextMenu items={menu} disabled={!!item.busy}>
-      {row}
-    </RowContextMenu>
-  );
+  // A bundle's menu hangs from its own line, so a member's is never two menus deep.
+  return bundle ? row : withMenu(row);
 }

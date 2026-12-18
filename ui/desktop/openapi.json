@@ -9613,6 +9613,34 @@
         }
       }
     },
+    "/icons": {
+      "get": {
+        "tags": [
+          "super::routes::icons"
+        ],
+        "summary": "Every item's icon.",
+        "description": "Absent means the kind's plain mark, or, while `pending`, not yet known. An item's own file wins;\na bundle's member without one wears its bundle's; an item installed from the marketplace without\none wears the marketplace's.",
+        "operationId": "package_icons",
+        "responses": {
+          "200": {
+            "description": "Every item's icon",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageIcons"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized - invalid secret key"
+          },
+          "500": {
+            "description": "The icons could not be read"
+          }
+        }
+      }
+    },
     "/interrupt": {
       "post": {
         "tags": [
@@ -13417,6 +13445,76 @@
         ]
       }
     },
+    "/sessions/{session_id}/figures/{figure_id}/look": {
+      "post": {
+        "tags": [
+          "Session Management"
+        ],
+        "operationId": "set_figure_look",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "description": "The chat the figure is in",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "figure_id",
+            "in": "path",
+            "description": "The figure, by the id its result gives it",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FigureLookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "What is kept for the figure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FigureLookResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An invalid session id, figure id or body (plain text)"
+          },
+          "401": {
+            "description": "Unauthorized - Invalid or missing API key"
+          },
+          "403": {
+            "description": "Refused: the chat is out of reach, or the request does not carry the person's proof (plain text)"
+          },
+          "404": {
+            "description": "Session not found (plain text)"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/sessions/{session_id}/name": {
       "put": {
         "tags": [
@@ -14253,6 +14351,9 @@
           },
           "404": {
             "description": "No such package"
+          },
+          "409": {
+            "description": "A folder Biorouter does not delete: one link of a links bundle, or a plugin folder outside Biorouter's own skills root (body = plain text)"
           }
         },
         "security": [
@@ -15048,7 +15149,7 @@
           {
             "name": "group",
             "in": "query",
-            "description": "Bucketing: day (default), model, or day_model",
+            "description": "Bucketing: day (default), month, model, provider, chat, or day_model",
             "required": false,
             "schema": {
               "allOf": [
@@ -15843,7 +15944,16 @@
               "message": {
                 "type": "string"
               },
-              "requested_schema": {}
+              "requested_schema": {},
+              "server": {
+                "type": "string",
+                "description": "The extension that asks, by the name Biorouter has it under.",
+                "nullable": true
+              },
+              "surface": {
+                "description": "The view Biorouter draws the question from, as a list of A2UI messages. Only the\nbuilt-in A2UI extension sends one; without it, the card is drawn from the schema.",
+                "nullable": true
+              }
             }
           },
           {
@@ -16685,15 +16795,11 @@
         "type": "object",
         "required": [
           "session_id",
-          "challenge_id",
-          "grant"
+          "challenge_id"
         ],
         "properties": {
           "challenge_id": {
             "type": "string"
-          },
-          "grant": {
-            "$ref": "#/components/schemas/BrowserGrant"
           },
           "lifetime": {
             "allOf": [
@@ -16730,7 +16836,6 @@
           "destination",
           "public_model",
           "state",
-          "observe",
           "challenge_id",
           "disclosure"
         ],
@@ -16760,7 +16865,7 @@
           },
           "disclosure": {
             "type": "string",
-            "description": "The consent the card shows for `requested` (or for the active grant)."
+            "description": "The consent the card shows."
           },
           "enabled": {
             "type": "boolean",
@@ -16768,10 +16873,6 @@
           },
           "model": {
             "type": "string"
-          },
-          "observe": {
-            "type": "boolean",
-            "description": "Reading is allowed for this chat."
           },
           "provider": {
             "type": "string"
@@ -17056,6 +17157,10 @@
             "type": "boolean",
             "description": "Shipped with Biorouter, so the interface offers no Delete for it.\n\n⚠ **The bundle needs its own answer**, because `CatalogSkill.builtin`\ngates the Delete on a *skill* row and a bundle row is a different\ncontrol over a different directory.\n\n⚠ **This is defence in depth, not the live fix, and saying otherwise\ninvites someone to delete the real one.** Today the only shipped bundle\nis a Context, and `pickerBundles` strips Contexts before `SkillsView`\nrenders a row at all, so this flag cannot fire on it. What actually\nclosed the \"delete succeeds, toast confirms, next startup rewrites it\"\nregression on every surface is `skill_package::refuse_shipped`, which\n`biorouter skill remove` bypassed entirely while the interface gate held.\nThis field earns its place for the case the filter does not cover: a\nbundle that is seeded but not a Context, should one ever ship."
           },
+          "choice": {
+            "type": "string",
+            "description": "The exact text a switch for the whole bundle saves: the bare id, or\n`<id>/` for a links bundle, whose members keep their bare names."
+          },
           "credit": {
             "type": "string",
             "description": "The credit line its members' front matter agrees on. Absent when they\ndiffer, as in a bundle with components written for Biorouter: the\ninterface then uses the BAAM catalog's line for the bundle's id.",
@@ -17069,6 +17174,11 @@
           "curatedBy": {
             "type": "string",
             "description": "The curator line its members agree on.",
+            "nullable": true
+          },
+          "description": {
+            "type": "string",
+            "description": "The plugin manifest's description, else the description of the member\nnamed after the bundle or of the package's entry point. Safe for a\nmodel.",
             "nullable": true
           },
           "directory": {
@@ -17105,6 +17215,9 @@
             ],
             "nullable": true
           },
+          "removal": {
+            "$ref": "#/components/schemas/Removal"
+          },
           "skills": {
             "type": "array",
             "items": {
@@ -17120,6 +17233,14 @@
           },
           "state": {
             "$ref": "#/components/schemas/SkillState"
+          },
+          "summary": {
+            "type": "string",
+            "description": "The first sentence of the bundle folder's `README.md`, read only when\nthere is no description. For the person's screen only: no model path\nreads it.",
+            "nullable": true
+          },
+          "switchState": {
+            "$ref": "#/components/schemas/SwitchState"
           }
         }
       },
@@ -17413,6 +17534,10 @@
             },
             "description": "Choices saved under this old name that now decide `replacement`: what\nthe interface's one-line \"moved\" notice reports."
           },
+          "choice": {
+            "type": "string",
+            "description": "The exact text a switch for this skill saves, in `add`, `remove` and\n`disabled[]`. The bare name, except a member named after its bundle\nfolder, which saves `<bundle>/<name>` (`skill_bundles`)."
+          },
           "credit": {
             "type": "string",
             "description": "`metadata.credit`: the credit line, in the BAAM page's words.",
@@ -17453,9 +17578,17 @@
             ],
             "nullable": true
           },
+          "removal": {
+            "$ref": "#/components/schemas/Removal"
+          },
           "replacement": {
             "type": "string",
             "description": "The installed skill or bundle the stub resolves to here. While it is\nset, `state` is that replacement's, so the two rows move together, and\nevery write naming this skill is saved under the replacement.",
+            "nullable": true
+          },
+          "slash": {
+            "type": "string",
+            "description": "The command that loads this skill in a chat: `/name`, or\n`/<bundle>:<name>` when a command or workflow holds the name. Null when\nthe name cannot be typed.",
             "nullable": true
           },
           "slug": {
@@ -23424,10 +23557,16 @@
         ],
         "properties": {
           "cancelled": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Nobody was there to answer."
           },
           "data": {
+            "description": "The answer, one value for each field.",
             "nullable": true
+          },
+          "declined": {
+            "type": "boolean",
+            "description": "The person passed on the question, or wrote something else instead."
           },
           "id": {
             "type": "string"
@@ -23996,6 +24135,37 @@
           "advanced",
           "hidden"
         ]
+      },
+      "FigureLookRequest": {
+        "type": "object",
+        "description": "Everything the person has chosen for one figure. An empty list is the figure as it was made.",
+        "required": [
+          "quick"
+        ],
+        "properties": {
+          "quick": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuickLook"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "FigureLookResponse": {
+        "type": "object",
+        "required": [
+          "quick"
+        ],
+        "properties": {
+          "quick": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/QuickLook"
+            },
+            "description": "What is kept for the figure, each look once."
+          }
+        }
       },
       "FileCapability": {
         "type": "object",
@@ -25331,6 +25501,11 @@
           },
           "entryPoint": {
             "type": "string",
+            "nullable": true
+          },
+          "iconNote": {
+            "type": "string",
+            "description": "One fixed sentence when an item this install added shows the plain\nmark ([`ImportPlan::icon_note`]), absent when every icon is fine. The\ninstall toast shows it, and nothing else repeats it.",
             "nullable": true
           },
           "id": {
@@ -28725,6 +28900,130 @@
           "skipped"
         ]
       },
+      "PackageIcon": {
+        "type": "object",
+        "description": "One icon on the wire: numbers and hex colours only. The schema of [`Icon`], as the page reads it.",
+        "required": [
+          "color",
+          "marks"
+        ],
+        "properties": {
+          "accents": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "0 to 2, `#rrggbb`, already held to the accent's band."
+          },
+          "color": {
+            "type": "string",
+            "description": "`#rrggbb`, already held to the tile's band."
+          },
+          "marks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PackageIconMark"
+            },
+            "description": "1 to 10."
+          }
+        },
+        "additionalProperties": false
+      },
+      "PackageIconMark": {
+        "type": "object",
+        "description": "One mark of an icon.",
+        "required": [
+          "d"
+        ],
+        "properties": {
+          "d": {
+            "type": "string",
+            "description": "Absolute `M L C Q A Z` only, numbers with at most 3 decimals, at most 2,000 characters."
+          },
+          "fill": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`0` the line colour, `1` and `2` an accent; absent means no fill.",
+            "nullable": true,
+            "maximum": 2,
+            "minimum": 0
+          },
+          "stroke": {
+            "type": "integer",
+            "format": "int32",
+            "description": "`0`, the line colour; absent means no stroke. Accents are never strokes.",
+            "nullable": true,
+            "maximum": 0,
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false
+      },
+      "PackageIcons": {
+        "type": "object",
+        "description": "Every item's icon, as the page receives it. Absent means the kind's plain mark, or, while\n`pending`, not yet known.",
+        "required": [
+          "revision",
+          "skills",
+          "bundles",
+          "extensions",
+          "workflows",
+          "applications",
+          "market"
+        ],
+        "properties": {
+          "applications": {
+            "type": "object",
+            "description": "By app id.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          },
+          "bundles": {
+            "type": "object",
+            "description": "By bundle name (`CatalogBundle.name`).",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          },
+          "extensions": {
+            "type": "object",
+            "description": "By config key; Biorouter's own included.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          },
+          "market": {
+            "type": "object",
+            "description": "The marketplace's, by `skill:<registry id>`, `extension:<registry id>`, `workflow:<id>`.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          },
+          "pending": {
+            "type": "boolean",
+            "description": "Some items were not reached in time, or the marketplace's map is still being read. Ask again."
+          },
+          "revision": {
+            "type": "string",
+            "description": "A hash of the six maps: unchanged means nothing new to draw."
+          },
+          "skills": {
+            "type": "object",
+            "description": "By skill name.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          },
+          "workflows": {
+            "type": "object",
+            "description": "By the id the Workflows page uses for a local workflow.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PackageIcon"
+            }
+          }
+        }
+      },
       "PackageSummary": {
         "type": "object",
         "description": "The part of an installed package's record the interface needs. The full\nrecord lives beside the skills as `biorouter-package.json`; see\n`crate::agents::skill_package`.",
@@ -30140,6 +30439,15 @@
         },
         "additionalProperties": false
       },
+      "QuickLook": {
+        "type": "string",
+        "description": "One of the looks offered under a figure. The page knows them by these names (`quick` in `figure-style.json`).",
+        "enum": [
+          "larger",
+          "fewer",
+          "other"
+        ]
+      },
       "RawAudioContent": {
         "type": "object",
         "required": [
@@ -30526,6 +30834,15 @@
         "enum": [
           "folder",
           "full"
+        ]
+      },
+      "Removal": {
+        "type": "string",
+        "description": "What Remove would delete for one catalog row.",
+        "enum": [
+          "folder",
+          "link",
+          "none"
         ]
       },
       "RemoveExtensionRequest": {
@@ -32069,6 +32386,18 @@
           "name": {
             "type": "string"
           },
+          "origin": {
+            "allOf": [
+              {
+                "type": "string",
+                "description": "Where a chat came from: `workflow` when it carries a saved workflow, as a\nscheduled run of one does too.",
+                "enum": [
+                  "workflow"
+                ]
+              }
+            ],
+            "nullable": true
+          },
           "output_tokens": {
             "type": "integer",
             "format": "int32",
@@ -32470,14 +32799,14 @@
             "items": {
               "type": "string"
             },
-            "description": "Skill (or bundle) names to enable for this conversation, even where the\nmachine-wide preference has them off."
+            "description": "The `choice` of each skill or bundle to enable for this conversation,\neven where the machine-wide preference has it off. A bundle's switch\nalso clears its members' own entries."
           },
           "remove": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Skill (or bundle) names to disable for this conversation, even where the\nmachine-wide preference has them on."
+            "description": "The `choice` of each skill or bundle to disable for this conversation,\neven where the machine-wide preference has it on. A links bundle also\nsaves each member's own choice, so they stay off if the group goes."
           },
           "sessionId": {
             "type": "string"
@@ -32592,6 +32921,18 @@
           },
           "name": {
             "type": "string"
+          },
+          "origin": {
+            "allOf": [
+              {
+                "type": "string",
+                "description": "Where a chat came from: `workflow` when it carries a saved workflow, as a\nscheduled run of one does too.",
+                "enum": [
+                  "workflow"
+                ]
+              }
+            ],
+            "nullable": true
           },
           "parent_session_id": {
             "type": "string",
@@ -35216,6 +35557,15 @@
           "propertyName": "type"
         }
       },
+      "SwitchState": {
+        "type": "string",
+        "description": "A bundle's switch, worked out from its members (old-name stubs do not\ncount).",
+        "enum": [
+          "on",
+          "off",
+          "some"
+        ]
+      },
       "SystemInfo": {
         "type": "object",
         "required": [
@@ -36425,13 +36775,27 @@
         },
         "additionalProperties": false
       },
+      "UsageChatKind": {
+        "type": "string",
+        "description": "What one \"By chat\" row stands for.",
+        "enum": [
+          "chat",
+          "scheduled",
+          "subagent",
+          "deleted",
+          "withheld"
+        ]
+      },
       "UsageGroup": {
         "type": "string",
         "description": "How `get_usage_report` buckets the per-turn ledger.",
         "enum": [
           "day",
           "model",
-          "day_model"
+          "day_model",
+          "month",
+          "provider",
+          "chat"
         ]
       },
       "UsageLimitAmounts": {
@@ -36567,6 +36931,45 @@
           }
         }
       },
+      "UsageReportChat": {
+        "type": "object",
+        "description": "The chat a [`UsageGroup::Chat`](super::UsageGroup::Chat) row belongs to.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/UsageChatKind"
+          },
+          "name": {
+            "type": "string",
+            "description": "The chat's name, or `None` when it has none yet (and always for the\ndeleted and withheld rows).",
+            "nullable": true
+          },
+          "sessionId": {
+            "type": "string",
+            "description": "The chat's id, to open it. `None` for the deleted and withheld rows.",
+            "nullable": true
+          },
+          "subagentCost": {
+            "type": "number",
+            "format": "double",
+            "description": "The subagents' priced dollars, already inside the row's own cost.\n`None` when nothing of theirs is priced (or there are none).",
+            "nullable": true
+          },
+          "subagentTotalTokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The subagents' billed tokens, already inside the row's own totals.\n`None` when one of their requests reported no billed total.",
+            "nullable": true
+          },
+          "subagents": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Subagents whose usage is counted in this row."
+          }
+        }
+      },
       "UsageReportResponse": {
         "type": "object",
         "required": [
@@ -36616,6 +37019,14 @@
             "type": "integer",
             "format": "int64",
             "description": "Prompt-cache read/creation tokens in the bucket. `None` preserves\nhistorical incompleteness; it must not be presented as a measured zero.",
+            "nullable": true
+          },
+          "chat": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/UsageReportChat"
+              }
+            ],
             "nullable": true
           },
           "cost": {
@@ -36972,6 +37383,11 @@
             "items": {
               "$ref": "#/components/schemas/ExtensionConfig"
             },
+            "nullable": true
+          },
+          "icon": {
+            "type": "string",
+            "description": "The workflow's own icon: the text of an `icon.svg`, written under `icon: |`, as the\nmaker's guide (`docs/extensions/package-icons.md`) says. Read as written, and written back\nas a block the icon finder reads ([`icon_block_text`]: only its whitespace may change); the\nicon reader checks it wherever it is drawn, and a refused or missing icon shows the plain\nmark. Any value that is not a string reads as no icon, so a stray `icon:` never costs the\nworkflow. The last key, so `to_yaml` writes it last.",
             "nullable": true
           },
           "instructions": {

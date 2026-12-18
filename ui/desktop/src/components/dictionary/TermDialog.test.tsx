@@ -25,12 +25,14 @@ vi.mock('../../toasts', async (importOriginal) => ({
   toastError: toasts.toastError,
 }));
 
+import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
 import { userActionHeaders } from '../../utils/userAction';
 import { DICTATION_MESSAGES } from '../dictation/copy';
 import type { DictationStatus } from '../dictation/dictationApi';
 import { refreshDictationStatus, resetDictationStoreForTests } from '../dictation/dictationStore';
 import { fakeStatusApi, speechStatus } from '../dictation/dictationTestKit';
 import DictionaryTermDoor, { prepareAddFromMenu, startsPrivate } from './DictionaryTermDoor';
+import { TranscriptSelectionMenu } from '../TranscriptSelectionMenu';
 import TermDialog, { addRequestOf, editPatchOf, spokenFormsOf } from './TermDialog';
 import { historyEntryOrigin, originAt } from './termOrigin';
 import { resetDictionaryStoreForTests } from './useDictionary';
@@ -708,5 +710,74 @@ describe('the context menu door', () => {
     expect(await screen.findByTestId('dictionary-term-written')).toHaveValue('UCSF');
     expect(api.getDictionarySettings).not.toHaveBeenCalled();
     expect(toasts.toastError).not.toHaveBeenCalled();
+  });
+});
+
+/** A conversation opens its own menu, so the same door is reached from there. */
+describe('the conversation menu door', () => {
+  const ITEM = 'Add to Biorouter dictionary…';
+
+  beforeEach(() => {
+    (window as { electron?: unknown }).electron = {};
+  });
+  afterEach(() => {
+    document.getSelection()?.removeAllRanges();
+    delete document.documentElement.dataset.biorouterSurface;
+  });
+
+  async function rightClick(text: string) {
+    render(
+      <>
+        <DictionaryTermDoor />
+        <div data-chat-group-id="grp-2">
+          <TranscriptSelectionMenu target={{ sessionId: 'private-chat' }}>
+            <div data-preview-transcript="">
+              <p data-testid="word">{text}</p>
+            </div>
+          </TranscriptSelectionMenu>
+        </div>
+      </>
+    );
+    const word = screen.getByTestId('word');
+    document.getSelection()!.selectAllChildren(word);
+    fireEvent.contextMenu(word, { clientX: 20, clientY: 30 });
+    await screen.findByRole('menuitem', { name: 'Copy' });
+  }
+
+  it('opens the same dialog, prefilled, ticked and naming the chat the word is in', async () => {
+    await rightClick('EPAS1');
+    // Another right click moves the point main's menu goes by; this item keeps its own.
+    fireEvent.contextMenu(screen.getByRole('menuitem', { name: ITEM }), { clientX: 60 });
+    fireEvent.click(screen.getByRole('menuitem', { name: ITEM }));
+    expect(await screen.findByTestId('dictionary-term-written')).toHaveValue('EPAS1');
+    expect(screen.getByTestId('dictionary-term-private')).toBeChecked();
+    await userEvent.click(screen.getByTestId('dictionary-term-save'));
+    await waitFor(() => expect(api.addDictionaryEntry).toHaveBeenCalled());
+    expect(api.addDictionaryEntry.mock.calls[0][0].body).toMatchObject({
+      written: 'EPAS1',
+      private: true,
+      origin_session_id: 'private-chat',
+    });
+  });
+
+  it.each([
+    ['two lines', 'EPAS1\nEGLN1'],
+    ['more than 64 characters', 'x'.repeat(65)],
+  ])('offers nothing for %s', async (_name, text) => {
+    await rightClick(text);
+    expect(screen.queryByRole('menuitem', { name: ITEM })).toBeNull();
+  });
+
+  it('offers nothing once the status reads a policy that turns the dictionary off', async () => {
+    resetDictationStoreForTests(fakeStatusApi(() => dictionaryOff()).api);
+    await refreshDictationStatus();
+    await rightClick('EPAS1');
+    expect(screen.queryByRole('menuitem', { name: ITEM })).toBeNull();
+  });
+
+  it('offers nothing in a browser, whose own menu never had it', async () => {
+    document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
+    await rightClick('EPAS1');
+    expect(screen.queryByRole('menuitem', { name: ITEM })).toBeNull();
   });
 });

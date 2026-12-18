@@ -10,7 +10,8 @@ import {
   resolveComponents,
   setModelValue,
 } from './engine';
-import { CATALOG_ID, VERSION } from './protocol';
+import { CATALOG_ID, MIME, VERSION } from './protocol';
+import { selectToolSurface } from './toolResource';
 
 const version = VERSION;
 const surfaceId = 'sample';
@@ -41,7 +42,8 @@ describe('A2UI 1.0 wire format and catalog', () => {
       ),
       'utf8'
     );
-    const surfaces = foldMessages(parseMessages(source));
+    const groups: unknown[] = JSON.parse(source);
+    const surfaces = groups.flatMap((group) => foldMessages(parseMessages(JSON.stringify(group))));
     const types = surfaces.flatMap((s) =>
       Array.from(resolveComponents(s).values(), (c) => c.component)
     );
@@ -52,6 +54,22 @@ describe('A2UI 1.0 wire format and catalog', () => {
         context: { mode: 'mean', showLabels: true, notes: 'Include the range' },
       },
     });
+  });
+
+  it('describes a custom view and takes its card', () => {
+    const component = { component: 'Figure', kind: 'custom', summary: 'Two linked charts.' };
+    expect(resolveComponent(view(component), 'root')).toMatchObject(component);
+    const resource = (value: object) => ({ type: 'resource' as const, resource: value as never });
+    const page = (uri: string) => resource({ uri, mimeType: 'text/html', blob: '' });
+    const surface = resource({
+      uri: 'ui://biorouter/a2ui/00000000-0000-4000-8000-000000000000',
+      mimeType: MIME,
+      text: '[]',
+    });
+    const figure = (uri: string) =>
+      selectToolSurface('a2ui__render_figure', [surface, page(uri)])?.figure;
+    expect(figure('ui://custom/view')).toEqual(page('ui://custom/view'));
+    expect(figure('ui://custom/other')).toBeUndefined();
   });
 
   it('supports inline, JSON Lines, and messages split within one list', () => {

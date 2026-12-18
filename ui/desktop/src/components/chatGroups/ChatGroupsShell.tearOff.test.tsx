@@ -326,7 +326,9 @@ describe('ChatGroupsShell — committing a drag that left the window', () => {
     const { container } = render(<ChatGroupsShell onChatChange={() => {}} />);
     dragTabOutAndRelease(container, 't1');
     await waitFor(() => expect(electron.tabDragCommit).toHaveBeenCalled());
-    await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: 'closeTab', tabId: 't1' }));
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith({ type: 'closeTab', tabId: 't1', moved: true })
+    );
   });
 
   it('KEEPS the tab on `noop` — the answer to every way this can fail', async () => {
@@ -387,7 +389,9 @@ describe('ChatGroupsShell — committing a drag that left the window', () => {
     electron.tabDragCommit.mockResolvedValue({ outcome: 'merge' });
     const { container } = render(<ChatGroupsShell onChatChange={() => {}} />);
     dragTabOutAndRelease(container, 't1');
-    await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: 'closeTab', tabId: 't1' }));
+    await waitFor(() =>
+      expect(dispatch).toHaveBeenCalledWith({ type: 'closeTab', tabId: 't1', moved: true })
+    );
     expect(electron.closeWindow).not.toHaveBeenCalled();
   });
 });

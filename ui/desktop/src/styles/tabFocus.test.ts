@@ -432,7 +432,7 @@ describe('a scroll region with no role opts out of the focus fill by class', () 
    * silence the fill and take the rows' list semantics with it.
    */
   it('is carried by the summary body, and the To do list inside it stays a list', () => {
-    const tag = CHAT_SUMMARY.match(/<div\s[^>]*data-summary-body=""[^>]*>/);
+    const tag = CHAT_SUMMARY.match(/<QuotableBox\s[^>]*data-summary-body=""[^>]*>/);
     expect(tag, 'the summary body is no longer recognisable').toBeTruthy();
     expect(tag![0]).toContain('tabIndex={0}');
     expect(tag![0]).toMatch(/className="[^"]*\bbiorouter-focus-region\b/);

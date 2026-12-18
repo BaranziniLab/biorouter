@@ -1,6 +1,8 @@
 import { load } from 'js-yaml';
 import isEqual from 'lodash/isEqual';
+import omit from 'lodash/omit';
 import type { Workflow } from '../../api';
+import credits from '../baam/credits.fallback.json';
 import type { LibraryItem } from '../library/types';
 import { workflowsCopy as copy } from './copy';
 
@@ -18,6 +20,11 @@ activities:
   - Build Shiny dashboard
   - Age distribution analysis
 parameters: []
+icon: |
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" color="#3a62a3" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M8 14.25a4.5 4.5 0 0 0 4.5-4.5c0-1.3-.65-2.5-1.95-3.55S8.35 3.6 8 2c-.35 1.6-1.25 3.15-2.55 4.2C4.15 7.25 3.5 8.45 3.5 9.75A4.5 4.5 0 0 0 8 14.25Z"/>
+    <path d="M5.5 11.25 7 9.75l1.5 1 2-2"/>
+  </svg>
 `;
 
 const template = load(workflowYaml) as Workflow;
@@ -36,17 +43,18 @@ export const workflowListing: LibraryItem = {
     filename: 'ehr-diabetes-dashboard.yaml',
     url: 'https://biorouter.ucsf.edu/assets/ehr-diabetes-recipe.yaml',
   },
-  credit: 'BaranziniLab',
-  facts: [
-    ['Format', 'YAML'],
-    ['Version', template.version],
-  ],
-  summary: 'Adding saves a copy. ' + copy.reviewData,
-  details: template.instructions,
+  // The page names the publisher on the listing and the curator under the Workflows shelf.
+  credit: { line: 'BaranziniLab', curator: credits.curated_by },
+  release: template.version ? [template.version] : undefined,
+  facts: [['Format', 'YAML']],
+  about: ['Adding saves a copy. ' + copy.reviewData],
+  sections: [{ title: 'Instructions', text: template.instructions ?? undefined }],
 };
 
 // Manifests store no origin. Only the unchanged definition identifies a copy.
 // The manifest's path, slash command and schedule belong to its owner.
+// The icon is left out on both sides: a copy saved before the listing had one, or by a
+// client that drops the `icon:` key, is still the same definition.
 export function matchesWorkflowListing(workflow: Workflow): boolean {
-  return isEqual(workflow, template);
+  return isEqual(omit(workflow, 'icon'), omit(template, 'icon'));
 }

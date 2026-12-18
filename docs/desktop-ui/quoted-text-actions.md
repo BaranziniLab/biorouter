@@ -9,6 +9,10 @@
 
 Select text in your own message or an agent reply and right-click. **Ask about it** attaches a removable quotation with its source and focuses the composer in that chat. **Copy** copies the selection. Neither action sends a message. Draft text, attachments, references and queued messages stay intact.
 
+With nothing selected, a right click selects what is under the pointer first and opens the same menu on it, on every system: the word, the whole of a link or a button, a table's cell (beside its words too), or a block of code from the line above it. A cell that holds one value, such as `n.s.`, `<0.001`, `0.4 ± 0.1` or `—`, is taken whole with its symbols. In a longer cell, as in any other text, it is the word under the pointer. A symbol with no word beside it opens nothing. Right-click a picture in an answer, a tool's output or a document to ask about the picture or copy it. Empty space opens nothing. The same holds in a saved or shared conversation and in the side panel's previews. The system's own menu opens only in a text field, for its spelling.
+
+**Shift+F10**, or the Menu key on a keyboard that has one, opens the menu on the selected text. With nothing selected it opens on the row, link or block of code that has the keyboard focus.
+
 For a message you wrote, select the visible words between attachments or reference chips. Choose **Show more** to select text below the fold. You can ask while a reply is streaming. Read-only transcripts offer **Copy** alone.
 
 In a new or existing chat, choose **+ → Quote from a file…** to preview a UTF-8 `.txt`, `.md`, `.log`, `.csv` or `.tsv` file up to 1 MiB on this device. Select a passage, choose **Ask about it**, and review the removable quotation in the composer. The file stays local. Only the selected text and its source label join your message when you send it. For a sorted local table, the label identifies the sort by column number and direction so unselected column names stay private.
@@ -28,6 +32,8 @@ Quotes preserve the original selected text and source locator/revision when avai
 The wire format uses a JSON-escaped `biorouter-quote` envelope. Validated quotation blocks are excluded from deterministic resource-reference extraction, so examples such as `/ext:developer`, `/skill(example)` and `kb_id:fixture` remain source data. Explicit resource references outside a quote still work normally.
 
 The sidebar's chat list now offers **Delete chat…** with a permanent-deletion confirmation. It shares History’s authorized API request, cache removal and open-tab notification. **Copy chat ID** uses a native write-only clipboard bridge restricted to registered app main frames; embedded frames retain no clipboard access.
+
+On a Mac, Chromium selects the word under the pointer only after the page has had its `contextmenu` event, so `readPointed` (`utils/pointedText.ts`) selects it first and `TranscriptSelectionMenu` and `QuotedTextSelection` open on it. A previewed page does the same inside its frame (`utils/previewInteraction.ts`). Where nothing opens, the page still cancels the event, and `opensSystemMenu` (`utils/nativeContextMenu.ts`) keeps a click that a frame lets through from the system's menu. `components/transcriptSelection.browser.test.tsx` presses the real right button on each kind of content.
 
 ## Related documentation
 

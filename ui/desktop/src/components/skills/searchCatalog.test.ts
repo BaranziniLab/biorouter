@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { CatalogBundle, CatalogSkill } from '../../api';
 import type { SkillCatalogEntry } from './useSkillCatalog';
-import { catalogSearchFields, rankCatalogEntries } from './searchCatalog';
+import { catalogSearchFields, matchCatalog, rankCatalogEntries } from './searchCatalog';
+import { WRITING_SKILLS, writingBundle } from './bundleTestHelpers';
 import { Weight } from '../baam/search';
 
 const state = {
@@ -184,5 +185,49 @@ describe('installed-catalog search', () => {
   it('returns every row in catalog order when nothing is typed', () => {
     const entries = [pack('tidyverse', ['ggplot']), single('pdf')];
     expect(names(entries, '   ')).toEqual(['tidyverse', 'pdf']);
+  });
+});
+
+describe('a search and a bundle’s skills', () => {
+  const { skills, bundles } = writingBundle();
+  const members = skills.map((skill) => ({
+    kind: 'single' as const,
+    key: skill.name,
+    skill,
+    enabled: true,
+  }));
+  const bundle: SkillCatalogEntry = {
+    kind: 'bundle',
+    key: 'bundle',
+    bundle: bundles[0],
+    enabled: true,
+    members,
+  };
+  /** What the row shows: its own name for a closed bundle, else the skills it opens on. */
+  const found = (query: string, options = {}) =>
+    matchCatalog([bundle, single('pdf')], query, options).map(
+      (match) => match.members?.map((member) => member.skill.name) ?? label(match.entry)
+    );
+
+  it('opens the bundle on the skills that match, best first', () => {
+    expect(found('wanjun-email-style')).toEqual([['wanjun-email-style']]);
+    expect(found('email')).toEqual([['wanjun-email-style']]);
+    expect(found('manuscript')).toEqual([
+      ['wanjun-manuscript-review', 'wanjun-manuscript-writing'],
+    ]);
+    expect(found('emai', { typeahead: true })).toEqual([['wanjun-email-style']]);
+  });
+
+  it('keeps it one closed row for its own name, though a skill in it has the same one', () => {
+    for (const query of ['wanjun-writing-skills', 'wanjun', 'writing skills'])
+      expect(found(query), query).toEqual(['wanjun-writing-skills']);
+    expect(found('wanj', { typeahead: true })).toEqual(['wanjun-writing-skills']);
+  });
+
+  it('finds it by its description and by what its skills say, and lists all when nothing is typed', () => {
+    expect(found('router')).toEqual(['wanjun-writing-skills']);
+    expect(found('posters')).toEqual([['wanjun-slide-style']]);
+    expect(found('')).toEqual(['wanjun-writing-skills', 'pdf']);
+    expect(WRITING_SKILLS).toHaveLength(6);
   });
 });

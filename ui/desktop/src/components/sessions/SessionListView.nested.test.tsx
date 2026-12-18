@@ -116,7 +116,10 @@ describe('a run nested under its parent reads as subordinate', () => {
       [{ ...parent, acp: { client: 'Explorer' } }, run('a', 10), session('r', 'Regular')],
       'Regular'
     );
-    const section = await screen.findByRole('button', { name: /ACP chats 1/, expanded: false });
+    const section = await screen.findByRole('button', {
+      name: /From other apps 1/,
+      expanded: false,
+    });
     expect(screen.queryByText('Run a')).not.toBeInTheDocument();
     const user = userEvent.setup();
     section.focus();

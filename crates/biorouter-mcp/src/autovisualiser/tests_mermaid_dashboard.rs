@@ -6,10 +6,7 @@ async fn mermaid_preserves_safe_source_and_readable_viewport() {
     });
     let html = decode_html(&result);
     assert!(html.contains("securityLevel: 'strict'"));
-    assert!(html.contains("document.getElementById('diagramSource').textContent = mermaidCode"));
-    assert!(html.contains("tabindex=\"0\" role=\"region\""));
-    assert!(html.contains("svg.style.width = bounds.width + 'px'"));
-    assert!(html.contains("fontSize: '16px'"));
+    assert_figure_shell(&html);
     assert!(!html.contains(source));
     assert!(html.contains("\\u003cimg"));
 }
@@ -21,7 +18,7 @@ async fn dashboard_documented_example_renders_all_panels() {
         .split("Example:\n")
         .nth(1)
         .unwrap()
-        .split("\n\nPanel width")
+        .split("\n\nA panel's `figure`")
         .next()
         .unwrap();
     let params: RenderDashboardParams = serde_json::from_str(example).unwrap();
@@ -30,12 +27,9 @@ async fn dashboard_documented_example_renders_all_panels() {
         .await
         .unwrap();
     let receipt = result.structured_content.as_ref().unwrap();
-    assert_eq!(receipt["figuresCreated"], 2);
+    assert_eq!(receipt["figuresCreated"], 1);
     assert_eq!(receipt["figuresFailed"], 0);
     let html = decode_html(&result);
-    assert!(html.contains("updateExpandControl(fig.classList.contains('span-full'))"));
-    assert!(html.contains("expandBtn.setAttribute('aria-expanded', String(full))"));
-    assert!(html.contains("minmax(min(100%, 260px), 1fr)"));
     assert!(html.contains("f.el.contentWindow === event.source"));
 }
 
@@ -154,12 +148,6 @@ async fn typed_mermaid_fixture_results() -> Vec<(&'static str, CallToolResult)> 
             }),
         ),
         (
-            "timeline",
-            ok_render!(render_timeline, RenderTimelineParams, "ui://mermaid/diagram", {
-                "data":{"periods":[{"period":"2025","events":["Observations"]},{"period":"2026","events":["Review"]}]}
-            }),
-        ),
-        (
             "er",
             ok_render!(render_er_diagram, RenderErParams, "ui://mermaid/diagram", {
                 "data":{"entities":[{"name":"A-B","attributes":[{"name":"sample_id","type":"string","key":"PK"}]},{"name":"A B"},{"name":"A_B"}],"relationships":[{"from":"A-B","to":"A B"},{"from":"A B","to":"A_B"}]}
@@ -184,7 +172,7 @@ async fn typed_mermaid_fixture_results() -> Vec<(&'static str, CallToolResult)> 
 async fn typed_mermaid_wrappers_preserve_distinct_definitions_references_and_labels() {
     for (name, result) in typed_mermaid_fixture_results().await {
         let source = diagram_source(&result);
-        if ["raw", "mindmap", "timeline"].contains(&name) {
+        if ["raw", "mindmap"].contains(&name) {
             continue;
         }
         for (raw, expected) in [

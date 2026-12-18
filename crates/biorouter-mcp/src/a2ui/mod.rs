@@ -1,6 +1,7 @@
 //! The local A2UI 1.0 subset shared by the tool and text-only clients.
 //! Apply the projector only to assistant prose. Stored messages stay intact.
 
+pub mod answer;
 mod express;
 mod project;
 mod summary;
@@ -10,6 +11,7 @@ mod validate;
 #[cfg(test)]
 mod tests;
 
+use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -73,6 +75,54 @@ pub fn summarize(messages: &[Value]) -> String {
     fold(messages)
         .map(|surfaces| summary::render(&surfaces))
         .unwrap_or_else(project::unavailable)
+}
+
+/// [`summarize`] for an answer, whose other words are read as Markdown. There a line after a list
+/// joins its last item, and two fields run together on one line.
+pub fn summarize_in_prose(messages: &[Value]) -> String {
+    in_prose(messages, summarize(messages))
+}
+
+fn in_prose(messages: &[Value], summary: String) -> String {
+    if answer::plain(messages).is_empty() {
+        return summary;
+    }
+    static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d+\. ").unwrap());
+    let lines: Vec<&str> = summary.lines().collect();
+    let mut text = String::new();
+    for (at, line) in lines.iter().enumerate() {
+        text.push_str(line);
+        text.push_str(match lines.get(at + 1) {
+            None => "",
+            Some(next) if next.is_empty() || line.is_empty() || ITEM.is_match(next) => "\n",
+            Some(_) if ITEM.is_match(line) => "\n\n",
+            Some(_) => "  \n",
+        });
+    }
+    text
+}
+
+/// What a view shows beside its questions, for a client that asks them one at a time. Plain text,
+/// not the Markdown of [`summarize`], and empty when there is nothing but the questions.
+pub fn summarize_around(messages: &[Value]) -> String {
+    let Ok(mut surfaces) = fold(messages) else {
+        return String::new();
+    };
+    let components = surfaces.iter_mut().flat_map(|s| s.components.values_mut());
+    let shown = components.fold(false, |shown, c| {
+        if matches!(c["component"].as_str(), Some("Question" | "Form")) {
+            *c = Value::Null;
+            return shown;
+        }
+        shown || children(c).next().is_none()
+    });
+    if !shown {
+        return String::new();
+    }
+    static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(.)").unwrap());
+    ESCAPED
+        .replace_all(&summary::render(&surfaces), "$1")
+        .into_owned()
 }
 
 #[derive(Default)]
@@ -158,6 +208,7 @@ fn fold(messages: &[Value]) -> Checked<Vec<Surface>> {
         }
     }
 
+    validate::questions(surfaces.iter().map(|(_, surface)| &surface.components))?;
     // A component can arrive before its children or its bound values.
     let mut budget = MAX_BYTES;
     surfaces

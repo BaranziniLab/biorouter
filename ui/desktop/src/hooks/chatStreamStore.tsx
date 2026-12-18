@@ -498,6 +498,24 @@ async function disambiguateSessionName(
   return proposed;
 }
 
+/**
+ * What one part of a message is, for telling a replayed part from one a stored row already holds:
+ * a call, its result and a question by their ids, anything else by what it says.
+ */
+function replayedPartKey(part: Message['content'][number]): string {
+  switch (part.type) {
+    case 'toolRequest':
+    case 'toolResponse':
+      return `${part.type}:${part.id}`;
+    case 'actionRequired':
+      return 'id' in part.data
+        ? `${part.type}:${part.data.actionType}:${part.data.id}`
+        : JSON.stringify(part);
+    default:
+      return JSON.stringify(part);
+  }
+}
+
 function sameContent(a: Message, b: Message): boolean {
   return a.role === b.role && JSON.stringify(a.content) === JSON.stringify(b.content);
 }
@@ -702,6 +720,9 @@ export interface StopConfirmedView {
   /** The exact generation the confirmed cancel named. */
   turnId: string;
 }
+
+/** How an answer to a waiting question landed: the agent has it, or it had gone on without it. */
+export type WaitingAnswerOutcome = 'taken' | 'gone';
 
 /** A tool call announced before its arguments finished streaming (§6.1b). */
 export interface PendingToolCallView {
@@ -1517,26 +1538,34 @@ class ChatStreamController {
    * protocol should fail in.
    *
    * Returns the message to apply, or `null` when the transcript already holds
-   * it. Only same-id single-text deltas are eligible — anything carrying
-   * structure passes straight through.
+   * it. A single-text delta is matched against the held row's text. A frame
+   * that carries structure (a tool call, its result, a question) loses the
+   * parts a held row of the same id already has: `pushMessage` merges only
+   * into the LAST row, so a stored call replayed under a later row was drawn a
+   * second time, and a stored question a second card (live check F8).
    */
   private dedupeReplayedMessage(
     incoming: Message,
     currentMessages: Message[],
     replay: boolean
   ): Message | null {
-    if (!replay || !incoming.id || incoming.content.length !== 1) return incoming;
-    const fragment = incoming.content[0];
-    if (fragment.type !== 'text') return incoming;
+    if (!replay || !incoming.id) return incoming;
+    const held = [...currentMessages].reverse().find((m) => m.id === incoming.id);
+    const fragment = incoming.content.length === 1 ? incoming.content[0] : undefined;
+    if (fragment?.type !== 'text') {
+      if (!held) return incoming;
+      const have = new Set(held.content.map(replayedPartKey));
+      const fresh = incoming.content.filter((part) => !have.has(replayedPartKey(part)));
+      if (fresh.length === 0) return null;
+      return fresh.length === incoming.content.length ? incoming : { ...incoming, content: fresh };
+    }
 
     const reconstructed = (this.replayReconstruction.get(incoming.id) ?? '') + fragment.text;
     this.replayReconstruction.set(incoming.id, reconstructed);
 
-    const held = [...currentMessages].reverse().find((m) => m.id === incoming.id);
-    const heldText =
-      held && held.content.length === 1 && held.content[0].type === 'text'
-        ? held.content[0].text
-        : undefined;
+    // A row of text and a call holds its text too: the call's part is matched above.
+    const texts = held?.content.flatMap((part) => (part.type === 'text' ? [part.text] : []));
+    const heldText = texts?.length ? texts.join('') : undefined;
     if (heldText === undefined) return incoming;
 
     // Everything the replay has rebuilt for this message so far is already in
@@ -4651,7 +4680,7 @@ class ChatStreamController {
     const response = await respondToElicitation({
       body:
         userData === null
-          ? { session_id: this.sessionId, id: elicitationId, cancelled: true }
+          ? { session_id: this.sessionId, id: elicitationId, declined: true }
           : { session_id: this.sessionId, id: elicitationId, data: userData },
       headers: await this.sessionHeaders(),
       throwOnError: true,
@@ -4663,6 +4692,29 @@ class ChatStreamController {
       response.data.status !== 'delivered'
     ) {
       throw new Error('This information request is no longer waiting. Refresh the session.');
+    }
+  };
+
+  /**
+   * Answers a question the agent waits for, or passes it with `null`. The one place that knows how
+   * the daemon is told. `gone` means the wait had ended, so the words must be sent another way; any
+   * other failure throws and the question can be answered again.
+   */
+  answerWaitingQuestion = async (
+    questionId: string,
+    answer: Record<string, unknown> | null
+  ): Promise<WaitingAnswerOutcome> => {
+    try {
+      await this.submitElicitationResponse(questionId, answer);
+      return 'taken';
+    } catch (failure) {
+      // The client throws the body of a refusal, and a 409 says which one it is.
+      const status =
+        typeof failure === 'object' && failure !== null && 'status' in failure
+          ? failure.status
+          : undefined;
+      if (status === 'unknown' || status === 'recorded_not_delivered') return 'gone';
+      throw failure;
     }
   };
 

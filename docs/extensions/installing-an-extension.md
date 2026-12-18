@@ -113,6 +113,12 @@ A refusal at step 2 or 3, and a write the disk refuses after the rule passed (a 
 
 An exported application's archive (`utils/appExport.ts`) is not an extension bundle and keeps its own path guard, `safeZipEntryTarget`.
 
+### The icon
+
+An extension's icon is the `icon.svg` at the top of the `.brxt`, beside `manifest.json`. It is unpacked with the rest of the bundle, and the app reads it from the install folder. The manifest's own `icon` key is never read.
+
+When the extension will show the plain mark, the daemon's install answer (`/headless/brxt/install` and `/headless/brxt/upload-install`) carries one sentence as `iconNote` (`extension_install::icon`). With no file it says "This extension has no icon yet, so it shows a plain one." With a file that was refused, named almost but not exactly `icon.svg`, or not a plain file, it says "Its icon was not used. Run biorouter icon check to see why." An extension installed from BAAM whose marketplace icon is drawn in its place gets no note about a missing file. The install notice shows the sentence, on the desktop and in a `biorouter serve` page; `biorouter extension install` and the chat's install tool do not report it. Where the file goes and the rules it must pass are in [Package icons](package-icons.md).
+
 ---
 
 ## The credential path
@@ -130,7 +136,7 @@ An exported application's archive (`utils/appExport.ts`) is not an extension bun
                                             ├─ declared secret → OS credential store
                                             ├─ ordinary setting → config.yaml
                                             └─ release the install with the NAMES
- install ◀──── configuredKeys: ["SPOKEAGENT_PASSCODE"] ─────┘
+ install ◀──── configuredKeys: ["MY_SERVICE_TOKEN"] ────────┘
 ```
 
 ### Why the obvious implementation is wrong
@@ -173,7 +179,7 @@ Choose **Extensions → Add extension → Install from file (.brxt)**. This path
 ### CLI
 
 ```bash
-biorouter extension install ./spokeagent-0.4.1.brxt
+biorouter extension install ./my-service-1.0.0.brxt
 ```
 
 At a terminal, missing values are prompted for with **echo off** for anything the manifest declares secret. Unattended, the install stops with a non-zero exit naming the keys it needs and registers nothing.
@@ -183,7 +189,7 @@ At a terminal, missing values are prompted for with **echo off** for anything th
 For unattended runs:
 
 ```bash
-printf '%s\n' 'SPOKEAGENT_PASSCODE=…' | biorouter extension install ./bundle.brxt --secret-stdin
+printf '%s\n' 'MY_SERVICE_TOKEN=…' | biorouter extension install ./my-service-1.0.0.brxt --secret-stdin
 ```
 
 `--secret KEY=VALUE` still works and now says out loud that the value is in your shell history and visible to `ps`. Do not put a credential in a command-line argument.
@@ -191,7 +197,7 @@ printf '%s\n' 'SPOKEAGENT_PASSCODE=…' | biorouter extension install ./bundle.b
 To re-enter credentials later without reinstalling:
 
 ```bash
-biorouter extension configure spokeagent
+biorouter extension configure my-service
 ```
 
 Already-configured keys are listed **by name** and never read back to pre-fill a field — reading one back would put it on screen, which is the one thing an echo-off prompt exists to prevent.
@@ -330,6 +336,7 @@ The desktop suite adds a structural assertion for the same reason: `types/messag
 - [Extensions, skills, and MCP agents](extensions-and-skills-guide.md) — the end-user guide to all three extension kinds.
 - [Extension Manager](built-in/extension-manager.md) — the built-in that hosts `install_extension`.
 - [Extension id renames](extension-renames.md): the rename map, and the updater's rules for which release it applies.
+- [Package icons](package-icons.md): where an extension's `icon.svg` goes and the rules it must pass.
 - [Secret storage](../security/secret-storage.md) — where a credential actually lives once stored.
 - [Privacy tiers](../security/privacy-tiers.md) — Gate F1, and why it lands on the attach.
 - [Browser access decisions](../deployment/serve-decisions.md) — SD-1, and why a browser daemon cannot accept credentials over HTTP.

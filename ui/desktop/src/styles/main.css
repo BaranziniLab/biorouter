@@ -1473,7 +1473,6 @@
 }
 /* THEMES:GENERATED:FAMILIES:END */
 
-
 @theme inline {
   --color-background-canvas: var(--background-canvas);
   --color-background-default: var(--background-default);
@@ -1671,6 +1670,22 @@
     border-color: var(--border-subtle);
   }
 
+  /* A box that cuts or scrolls its content holds all of it. An absolutely positioned descendant
+     (an InfoTip's `sr-only` text, a radio's hidden input) belongs to its nearest POSITIONED
+     ancestor, so an unpositioned box neither cuts nor scrolls it, and the page outside grows by
+     however far down it sits: Settings scrolled 3,238px for 1,446px of content (2026-12-14).
+     This holds it for every Tailwind overflow utility; a position utility on the same element
+     still wins. An authored rule says it beside its own `overflow`.
+     `styles/clipContains.test.ts` holds both. */
+  :where(
+    .overflow-hidden, .overflow-x-hidden, .overflow-y-hidden,
+    .overflow-clip, .overflow-x-clip, .overflow-y-clip,
+    .overflow-auto, .overflow-x-auto, .overflow-y-auto,
+    .overflow-scroll, .overflow-x-scroll, .overflow-y-scroll
+  ) {
+    position: relative;
+  }
+
   /* @ws WS-TOKENS begin: body size */
   /* The document default is `text-body`, 14px: the scale's UI-prose step, so
      anything that names no size (a dialog's paragraph, a raw input, a menu's
@@ -1694,30 +1709,77 @@
   }
   /* @ws WS-TOKENS end: body size */
 
-  :where(button, [role='tab'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option']) {
+  /* What a drag, a double click or Cmd+A can select.
+
+     App chrome is not text to take: navigation, tab strips, headings, control
+     labels, row titles, badges, counts and menus. So nothing is selectable
+     until a rule below says it is content, and a new screen is chrome by
+     default. Every selector is in `:where()`, so a local rule or a `select-text`
+     / `select-none` utility wins wherever it is written, and where two rules
+     here meet on one element the later one wins. `text`, not `auto`: Firefox
+     reads `auto` under a `none` parent as `none`.
+     `styles/userSelect.test.ts` holds the hooks to the components. */
+  :where(body) {
     user-select: none;
   }
 
-  /* Controls inside a conversation stay selectable. The rule above is for app
-     chrome: a drag across the sidebar, a tab strip or a menu must not select
-     its labels. A conversation holds buttons too (the head of an expandable
-     tool row, an artifact card with its title and path, the rows of the Chat
-     summary), and a range copy or a Cmd+A copy of the conversation must still
-     carry their text, so inside content they go back to `auto`, the value
-     they had before the chrome rule.
+  /* Surfaces made to be read or quoted: a conversation, the Chat summary, Crew's
+     messages, a file preview, rendered markdown, a listing's details, a
+     decision's record and the knowledge graph's panels. */
+  :where(
+    [data-preview-transcript]:not(.biorouter-clean-conversation), .br-summary__body,
+    [role='log'], .br-paper, .br-preview-state__line, .biorouter-markdown,
+    .br-library-card-scroll, .br-dh-detail__body, .br-graph-preview
+  ) {
+    user-select: text;
+  }
 
-     The transcript is `[data-preview-transcript]`, the box the live chat,
-     History (and a schedule's run) and a shared chat all render; the empty
-     chat's box carries it too but holds only the greeting and the composer,
-     which are chrome, so it is left out. The summary is `.br-summary__body`,
-     its scroll region in the rail and in the popover; the footer's actions
-     stay chrome. `styles/userSelect.test.ts` holds the hooks to the
-     components. */
-  [data-preview-transcript]:not(.biorouter-clean-conversation)
-    :where(button, [role='tab'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option']),
-  .br-summary__body
-    :where(button, [role='tab'], [role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio'], [role='option']) {
-    user-select: auto;
+  /* Content by kind, wherever it stands but in a control. First a person's data:
+     code, paths, ids and versions (mono is the face of a value to retype, design
+     D-42), table values, labelled facts and text that came from elsewhere
+     (`break-words`). Then what may need to be reported: an alert, a status, a
+     Note, a toast (by its role), a model check. Then the sentences of a dialog
+     or a filled box, but not the titles of its rows. */
+  :where(
+    :is(
+      pre, code, samp, td, dd, .font-mono, .break-words:not(h2, h3),
+      .br-footer-card__value, .br-footer-card__detail, .br-settings-version,
+      [role='alert'], [role='status'], [style*='--note-fade-ground'],
+      .br-model-check, .br-model-check__fix,
+      [data-slot='dialog-description'],
+      :is([data-slot='dialog-content'], [data-slot='sheet-content'], .br-fill-surface) p:not(.truncate, .text-label)
+    ):not(:is(button, [role='button'], [role='tab'], [role='switch'], [role='option'], [role^='menuitem'], [data-slot='tooltip-content']) *)
+  ) {
+    user-select: text;
+  }
+
+  /* Controls stay chrome inside content: a drag through a listing's details must
+     not pick up its buttons. */
+  :where(button, [role='button'], [role='tab'], [role='switch'], [role='option'], [role^='menuitem'], [data-slot='tooltip-content']) {
+    user-select: none;
+  }
+
+  /* Except in a conversation. It holds buttons that are its content (the head of
+     an expandable tool row, an artifact card with its title and path, the rows of
+     the Chat summary), and a range copy or a Cmd+A copy must still carry their
+     text. The empty chat's box carries the transcript hook too but holds only the
+     greeting and the composer, so it is left out; the summary's footer actions
+     stay chrome. */
+  :where(
+    :is([data-preview-transcript]:not(.biorouter-clean-conversation), .br-summary__body)
+      :is(button, [role='button'], [role='tab'], [role='switch'], [role='option'], [role^='menuitem'], [data-slot='tooltip-content'])
+  ) {
+    user-select: text;
+  }
+
+  /* In a conversation but not on the page as its text: a screen reader's line,
+     the actions and the time a message shows on hover, and the find bar. */
+  :where(.sr-only, .br-message-actions, .br-find-overlay, :is(.br-message-actions, .br-find-overlay) button) {
+    user-select: none;
+  }
+
+  :where(input, textarea, [contenteditable]:not([contenteditable='false'])) {
+    user-select: text;
   }
 
   /* P5 / D-15 — focus is a SURFACE SHIFT, never a ring.
@@ -2679,7 +2741,6 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
 }
 /* @ws WS-PRIMITIVES end: nested modal stacking */
 
-
 .biorouter-modal-surface {
   background: var(--background-default);
   border: 1px solid color-mix(in srgb, var(--border-subtle) 44%, transparent);
@@ -2918,6 +2979,7 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
   padding: 0 8px;
   background: transparent;
   flex-wrap: nowrap;
+  position: relative;
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -4855,6 +4917,7 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
 .biorouter-home-usage[data-fit='hidden'],
 .biorouter-home-usage[data-fit='compact'] .br-usage-card-extra {
   block-size: 0;
+  position: relative;
   overflow: clip;
   visibility: hidden;
 }
@@ -5175,6 +5238,29 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
   }
 }
 
+/* The letter of a menu item (`ui/menu-key.tsx`): at the end of the line, so every letter of a menu
+   shares one edge, on the left in a right-to-left interface. After a trailing value or check the
+   letter follows it. A screen with no pointer that hovers (a phone, a tablet) has no keyboard to
+   press it on, so it is not drawn there; with a keyboard it still works. */
+.br-menu-key {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+}
+
+:is(.br-menu-row-trailing, [data-slot='dropdown-menu-shortcut']) + .br-menu-key {
+  margin-inline-start: 0;
+  padding-inline-start: 0;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .br-menu-key {
+    display: none;
+  }
+}
+
 /* Six pixels around the glyph increase the hit area without increasing line height. */
 .br-info-tip {
   position: relative;
@@ -5336,6 +5422,30 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
   font-weight: 400;
   text-align: start;
   white-space: normal;
+}
+
+/* InfoTip's long form (`card`): paragraphs to read, so the light popover surface, the reading size
+   and a 360px column instead of the tip's inverse plate. Radix reports the height the window leaves
+   it, and a card taller than that scrolls. Unlayered, so it beats PopoverContent's `w-60 p-1`. */
+.br-info-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  inline-size: min(360px, calc(100vw - 16px));
+  max-block-size: var(--radix-popover-content-available-height, 80vh);
+  padding: 14px 16px 16px;
+  position: relative;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--text-default);
+  font-size: var(--text-body);
+  line-height: var(--text-body--line-height);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.br-info-card p {
+  margin: 0;
 }
 
 /* SegmentedControl: a 28px track (2px padding) of 24px segments; one thumb slides under the
@@ -5707,7 +5817,6 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-
 
 .br-setting-row-value {
   min-inline-size: 0;
@@ -6146,7 +6255,8 @@ body:has(.biorouter-modal-surface [data-slot='select-content'][data-state='open'
    first find (`SearchHighlighter` sets it inline, and never unsets it), and the component views
    (Workflows, the Scheduler, Applications, Extensions, Skills, Chat history) wrap their content in a
    positioned box of their own, so neither moves. `settings/pageHeadroom.browser.test.tsx` opens
-   Settings at a section and wheels back to the top. */
+   Settings at a section and wheels back to the top. Every other box that cuts or scrolls is held
+   to the same since 2026-12-14 (`styles/clipContains.test.ts`). */
 .br-scroll-viewport {
   position: relative;
   scrollbar-color: transparent transparent;
@@ -6857,6 +6967,7 @@ body.biorouter-sidebar-compact [data-side='right'] > [data-slot='sidebar-contain
      strip's `scrollIntoView` scrolled it — measured at a 250px pane, the whole
      split sat 20px to the left, the preview and the transcript with it. A
      clipped box cannot be scrolled at all. */
+  position: relative;
   overflow: clip;
 }
 
@@ -7371,6 +7482,7 @@ body.biorouter-sidebar-resizing [data-slot='sidebar-gap'] {
    ground the syntax palettes are measured against (`themes/*.theme.mjs`), so a
    code block keeps it rather than moving to a ground nobody measured. */
 .br-md-code {
+  position: relative;
   overflow: hidden;
   border: 1px solid transparent;
   border-radius: var(--radius-container);
@@ -7396,6 +7508,7 @@ body.biorouter-sidebar-resizing [data-slot='sidebar-gap'] {
 .br-md-code-body {
   margin: 0;
   padding: 10px 12px;
+  position: relative;
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: var(--text-code);
@@ -7442,6 +7555,7 @@ body.biorouter-sidebar-resizing [data-slot='sidebar-gap'] {
 
 .br-md-table-scroll {
   max-width: 100%;
+  position: relative;
   overflow-x: auto;
   /* The table's own radius, so the keyboard's focus edge (drawn on this box
      only while it scrolls) follows the fill's corners. */
@@ -7456,6 +7570,7 @@ body.biorouter-sidebar-resizing [data-slot='sidebar-gap'] {
   border-spacing: 0;
   border: 1px solid transparent;
   border-radius: var(--radius-element);
+  position: relative;
   overflow: hidden;
   background-color: var(--background-fill);
   font-size: var(--text-secondary);
@@ -7532,16 +7647,26 @@ body.biorouter-sidebar-resizing [data-slot='sidebar-gap'] {
   border-radius: 0;
   overflow: visible;
   background-color: transparent;
+  /* A table reads as the words around it do (DataTools.css has the same for a drawn table). */
+  font-size: var(--text-prose);
+  line-height: 1.45;
+  font-variant-numeric: lining-nums;
 }
 
 .biorouter-markdown[data-variant='chat'] .br-md-table thead :where(th, td),
 .biorouter-markdown[data-variant='chat'] .br-md-table th[data-head] {
   background-color: transparent;
+  font-size: var(--text-secondary);
+  line-height: var(--text-secondary--line-height);
   border-block-end: 1px solid var(--border-strong);
 }
 
 .biorouter-markdown[data-variant='chat'] .br-md-table tbody tr:first-child > td {
   border-block-start: 0;
+}
+
+.biorouter-markdown[data-variant='chat'] [data-narrow] .br-md-table :where(th, td) {
+  padding-inline: 8px;
 }
 
 .biorouter-markdown[data-variant='chat'] .br-md-table :where(th, td):first-child {
@@ -7652,6 +7777,7 @@ body.biorouter-sidebar-resizing [data-slot='sidebar-gap'] {
 .katex-display {
   margin: 0.75em 0;
   padding: 0.5em 0;
+  position: relative;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: thin;
@@ -7922,9 +8048,9 @@ code [class~='token'] {
      edge to hang it whole. */
   --paper-lead: 10px;
   /* The code view's gutter is `PAPER_GUTTER_EM` (3.5em, artifactUtils.ts) at
-     the 13px code size; hanging it this far left of the column edge puts code
-     text ON the edge. */
-  --paper-code-gutter: calc(3.5 * 13px);
+     the panel's code size, so it follows Text size with the code; hanging it
+     this far left of the column edge puts code text ON the edge. */
+  --paper-code-gutter: calc(3.5 * var(--panel-code));
   --paper-code-start-numbered: max(
     var(--paper-lead),
     calc(var(--paper-inset) - var(--paper-code-gutter))
@@ -7940,6 +8066,51 @@ code [class~='token'] {
   container-type: inline-size;
 }
 
+/* THE PANEL'S READING SIZES (panel.md 15; the tokens are preview-panel.css's).
+   Prose 15/24, tables 14/22, code 13/21, scaled by Text size. Chat keeps its
+   own, so a table or a fence in the transcript is untouched. */
+.br-paper .biorouter-markdown.prose {
+  font-size: var(--panel-prose);
+  line-height: var(--panel-prose--line-height);
+}
+
+/* Code in a document is the panel's code size too, a fence and a span alike.
+   The highlighter writes chat's 12/20 INLINE on a fence (MarkdownContent.tsx
+   shares it with the transcript), which only `!important` outranks. */
+.br-paper .br-md-code-body,
+.br-paper .br-md-code-body > div,
+.br-paper .br-md-code-body code {
+  font-size: var(--panel-code) !important;
+  line-height: var(--panel-code--line-height) !important;
+}
+
+.br-paper .biorouter-markdown .biorouter-inline-code {
+  font-size: var(--panel-code);
+}
+
+/* Digits that line up, and nothing else that moves: Schibsted's tabular figures
+   also widen its points and commas ("5 . 5"), so only a numeric cell takes the
+   digits-only face (figures.css). Alma Mater's Helvetica has no such flaw. */
+.br-paper .br-md-table {
+  font-size: var(--panel-table);
+  line-height: var(--panel-table--line-height);
+  font-variant-numeric: lining-nums;
+}
+
+html:not([data-theme='alma-mater'])
+  :is(.br-paper, .biorouter-markdown[data-variant='chat'])
+  .br-md-table
+  td:is([data-numeric], [align='right']) {
+  font-family: 'Schibsted Grotesk Digits', var(--font-body);
+}
+
+html[data-theme='alma-mater']
+  :is(.br-paper, .biorouter-markdown[data-variant='chat'])
+  .br-md-table
+  td:is([data-numeric], [align='right']) {
+  font-variant-numeric: tabular-nums;
+}
+
 /* The shared 760px preview measure is inside the scroller, with responsive gutters. */
 .br-preview-measure {
   box-sizing: content-box;
@@ -7950,41 +8121,6 @@ code [class~='token'] {
 
 .br-paper-doc {
   padding-block: 40px 88px;
-}
-
-.br-paper-empty {
-  padding-block: 40px;
-  color: var(--text-muted);
-  font-size: var(--text-body);
-  line-height: var(--text-body--line-height);
-}
-
-/* The status strip's count — `88 lines`, `70 rows · 11 columns` — is the first
-   thing to give way when the strip is narrow. The label and the controls never
-   shrink, and the file name gives up nothing until the count has gone.
-
-   The count leaves WHOLE, never as a clipped half ("70 rows · 11 co"): it is a
-   one-line-tall wrapping flex row whose first item is an empty, line-tall
-   `::before`, so the moment the text no longer fits beside it, it wraps onto a
-   second line that `overflow: hidden` cuts away. The huge shrink factor is what
-   makes it yield before the name: flex shrinks items in proportion to
-   `flex-shrink × base size`. It stays in the DOM, so it is still read aloud.
-   (A `shrink-0` count once squeezed the name to nothing and then pushed Table /
-   Raw out past the panel's edge.) */
-.br-paper-strip-count {
-  display: flex;
-  flex: 0 100000 auto;
-  flex-wrap: wrap;
-  min-width: 0;
-  height: 1lh;
-  overflow: hidden;
-  white-space: nowrap;
-}
-
-.br-paper-strip-count::before {
-  content: '';
-  width: 0;
-  height: 1lh;
 }
 
 /* Overflow hint for the code view. Long lines used to clip at the panel edge
@@ -8102,6 +8238,7 @@ code [class~='token'] {
 /* ── Delimited table (CSV / TSV, DelimitedTable.tsx) ── */
 .br-paper-table-scroll {
   height: 100%;
+  position: relative;
   overflow: auto;
   container-type: inline-size;
 }
@@ -8284,6 +8421,11 @@ code [class~='token'] {
   user-select: none;
 }
 
+/* On the panel's paper a row is the table's 22px line, so its index is too. */
+.br-paper .br-paper-table.br-md-table .br-paper-rownum {
+  line-height: var(--panel-table--line-height);
+}
+
 /* Every row is one line tall. A column of sentences is clipped with an
    ellipsis (the cell carries the full value as its title); an identifier or an
    exponent is never broken. */
@@ -8313,7 +8455,7 @@ code [class~='token'] {
    docstring's middle lines arrive as `<span data-source-line class="token
    triple-quoted-string">`. Those stay under the unlayered token rule above
    (`display: inline`), so no `.token` is ever a layout box; each still ends in
-   its own newline, so the rows are the same 20px rows. Only a SELECTED line
+   its own newline, so the rows are the same 21px rows. Only a SELECTED line
    needs a row box, and it gets one whatever its classes. */
 .br-paper-code code,
 .br-paper-code [data-source-line]:not([class~='token']),
@@ -8379,6 +8521,7 @@ code [class~='token'] {
    already draws 12, so 10 put two radii in one notebook). The source is the
    code well, which is the code's fill (the syntax palettes are measured on it). */
 .br-paper-well {
+  position: relative;
   overflow-x: auto;
   border-radius: var(--radius-container);
   background-color: var(--background-well);
@@ -8391,7 +8534,8 @@ code [class~='token'] {
   top: 12px;
   right: calc(100% + 14px);
   color: var(--text-subtle);
-  font: 12px/20px var(--font-mono);
+  /* The source's own size, so the prompt sits on the first line of code. */
+  font: var(--panel-code) / var(--panel-code--line-height) var(--font-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -8415,6 +8559,8 @@ code [class~='token'] {
 .br-paper-nb-stream {
   margin: 0;
   padding: 2px 16px;
+  font-size: var(--panel-code);
+  line-height: var(--panel-code--line-height);
   color: var(--text-default);
   white-space: pre-wrap;
 }
@@ -8422,6 +8568,8 @@ code [class~='token'] {
 .br-paper-nb-error {
   margin: 0;
   padding: 10px 16px;
+  font-size: var(--panel-code);
+  line-height: var(--panel-code--line-height);
   border-radius: var(--radius-container);
   background-color: color-mix(in srgb, var(--text-danger) 8%, transparent);
   color: var(--text-danger);
@@ -8446,17 +8594,20 @@ code [class~='token'] {
 }
 /* @ws WS-PREVIEW end: notebook figure tile */
 
-/* A `sandbox=""` frame cannot be measured from here, so a short DataFrame
-   keeps the frame's `min-h-40` floor and leaves some air under it. Sizing it
-   would need `allow-same-origin`, a sandbox relaxation this surface does not
-   make.
+/* An output written as HTML is a frame as tall as what it holds, which the frame itself says
+   (`NotebookPreview.tsx`). Until it has, the box is a header and three rows at the panel's 14/22
+   table size; a table longer than the tallest box scrolls in it.
 
    The frame spans the cell's width: the DataFrame is a filled box (R-27) like the
    source well and the figure tile, so its box starts on their left edge, and the
    text inside it sits in its own 12px cell padding. */
-.br-paper-nb-output > iframe {
+.br-paper-nb-frame {
+  height: calc(168px * var(--app-font-scale, 1));
+  max-height: min(640px, 80vh);
+}
+
+.br-paper-nb-frame > iframe {
   display: block;
-  width: 100%;
 }
 
 .br-paper-nb-output > .br-paper-prose {
@@ -8570,7 +8721,9 @@ code [class~='token'] {
    Reserving the same gutter on the left keeps the two equal. With overlay
    scrollbars it reserves nothing. It also keeps the width from changing when a
    long deck first overflows, which the PowerPoint renderer otherwise has to
-   correct after the fact.
+   correct after the fact. Chromium leaves these gutters out of how far a page
+   wider than the panel scrolls sideways, so each page box takes them back as
+   room after it (`pageEndRoom` in viewers/useDocumentZoom.ts).
 
    Authored CSS, not Tailwind strings: under BIOROUTER_NO_HMR the class scanner
    is blind and a new utility silently never generates.
@@ -8771,10 +8924,6 @@ code [class~='token'] {
   opacity: 0;
 }
 
-.br-preview-measure-strip {
-  padding-inline: max(14px, calc((100% - var(--measure-chat)) / 2));
-}
-
 /* ── Shared primitives: CopyField, StatusDot, Disclosure, Avatar ──────────
    Four `components/ui/` primitives the Crew redesign needed and the app did
    not have. Every rule below is AUTHORED rather than written as utilities at
@@ -8957,6 +9106,7 @@ code [class~='token'] {
 
 .biorouter-copy-field[data-clamp='collapsed'] .biorouter-copy-field-value {
   max-height: calc(4 * var(--text-code--line-height) + 8px);
+  position: relative;
   overflow-y: hidden;
   -webkit-mask-image: linear-gradient(
     to bottom,
@@ -9147,6 +9297,7 @@ code [class~='token'] {
 }
 
 .biorouter-disclosure-panel {
+  position: relative;
   overflow-x: visible;
   overflow-y: clip;
 }

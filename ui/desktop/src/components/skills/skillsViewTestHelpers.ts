@@ -1,14 +1,12 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 
-export async function showLocal(builtin = false) {
-  for (const key of builtin ? ['installed', 'builtin'] : ['installed']) {
-    const toggle = await waitFor(() => {
-      const button = document.querySelector<HTMLElement>('[data-library-fold="' + key + '"]');
-      if (!button) throw new Error('Missing ' + key + ' disclosure');
-      return button;
-    });
-    if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
-  }
+export async function showLocal() {
+  const toggle = await waitFor(() => {
+    const button = document.querySelector<HTMLElement>('[data-library-fold="installed"]');
+    if (!button) throw new Error('Missing installed disclosure');
+    return button;
+  });
+  if (toggle.getAttribute('aria-expanded') !== 'true') fireEvent.click(toggle);
 }
 
 export async function openCard(name: string) {

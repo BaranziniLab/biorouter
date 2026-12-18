@@ -1,6 +1,13 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { useWorkspaceChannel, buildEchoFrame } from './useWorkspaceChannel';
+import {
+  buildEchoFrame,
+  resetWorkspaceChannelForTests,
+  sendWorkspaceEcho,
+  sendWorkspaceLeft,
+  useWorkspaceChannel,
+  type EchoFrame,
+} from './useWorkspaceChannel';
 import {
   registerWorkspaceCommands,
   resetWorkspaceCommandRegistry,
@@ -43,9 +50,23 @@ class FakeWebSocket {
   }
 }
 
+const echo = (over: Partial<EchoFrame> = {}): EchoFrame => ({
+  type: 'workspace_echo',
+  window_id: 'w1',
+  focused_session: 's-1',
+  layout: [],
+  ...over,
+});
+const settled = () =>
+  act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, ECHO_DEBOUNCE_WAIT_MS));
+  });
+
 describe('useWorkspaceChannel', () => {
   beforeEach(() => {
     resetWorkspaceCommandRegistry();
+    resetWorkspaceChannelForTests();
+    Object.assign(window, { electron: { getSecretKey: async () => 's' } });
     vi.stubGlobal('WebSocket', FakeWebSocket as unknown as typeof WebSocket);
     // getApiUrl reads window.appConfig, which the preload supplies in the real
     // app and jsdom does not. Without it the hook's first connect throws before
@@ -63,7 +84,8 @@ describe('useWorkspaceChannel', () => {
       applied.push(cmd.cmd);
       return { ok: true, detail: 'done' };
     });
-    renderHook(() => useWorkspaceChannel({ secret: 's', windowId: 'w1', enabled: true }));
+    sendWorkspaceEcho(echo());
+    renderHook(() => useWorkspaceChannel());
     await act(async () => {});
     const ws = FakeWebSocket.instances[0];
     act(() => {
@@ -93,7 +115,8 @@ describe('useWorkspaceChannel', () => {
     registerWorkspaceCommands(() => {
       throw new Error('boom');
     });
-    renderHook(() => useWorkspaceChannel({ secret: 's', windowId: 'w1', enabled: true }));
+    sendWorkspaceEcho(echo());
+    renderHook(() => useWorkspaceChannel());
     await act(async () => {});
     const ws = FakeWebSocket.instances[0];
     act(() => {
@@ -119,38 +142,88 @@ describe('useWorkspaceChannel', () => {
     // shared ref unconditionally therefore clears a socket that is perfectly
     // open — and every echo after that is dropped in silence, with no reconnect,
     // because the live socket never closed.
-    const { result, rerender } = renderHook(
-      ({ windowId }) => useWorkspaceChannel({ secret: 's', windowId, enabled: true }),
-      { initialProps: { windowId: 'w1' } }
-    );
+    renderHook(() => useWorkspaceChannel());
+    act(() => sendWorkspaceEcho(echo()));
     await act(async () => {});
     expect(FakeWebSocket.instances).toHaveLength(1);
 
-    rerender({ windowId: 'w2' });
+    act(() => sendWorkspaceEcho(echo({ window_id: 'w2' })));
     await act(async () => {});
     expect(FakeWebSocket.instances).toHaveLength(2);
     const stale = FakeWebSocket.instances[0];
     const live = FakeWebSocket.instances[1];
     expect(stale.readyState).toBe(FakeWebSocket.CLOSED);
     expect(live.readyState).toBe(FakeWebSocket.OPEN);
+    await settled();
 
     const before = live.sent.length;
-    act(() => {
-      result.current.sendEcho({
-        type: 'workspace_echo',
-        window_id: 'w2',
-        focused_session: 's-1',
-        layout: [],
-      });
-    });
-    // Past the debounce window.
-    await act(async () => {
-      await new Promise<void>((resolve) => setTimeout(resolve, ECHO_DEBOUNCE_WAIT_MS));
-    });
+    act(() => sendWorkspaceEcho(echo({ window_id: 'w2', focused_session: 's-2' })));
+    await settled();
     expect(live.sent.length).toBe(before + 1);
     expect(JSON.parse(live.sent[live.sent.length - 1])).toMatchObject({
       type: 'workspace_echo',
       window_id: 'w2',
+      focused_session: 's-2',
+    });
+  });
+
+  it('opens no socket before a chat was opened here, nor without the key', async () => {
+    const first = renderHook(() => useWorkspaceChannel());
+    await act(async () => {});
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    first.unmount();
+
+    Object.assign(window, { electron: {} });
+    sendWorkspaceEcho(echo());
+    renderHook(() => useWorkspaceChannel());
+    await act(async () => {});
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  it('stays open with another page in front: the chats are still here, none is in focus', async () => {
+    const layout = [
+      {
+        group_id: 'g',
+        active_tab: 't',
+        tabs: [{ tab_id: 't', session_id: 's-1', title: 'A' }],
+      },
+    ];
+    renderHook(() => useWorkspaceChannel());
+    act(() => sendWorkspaceEcho(echo({ layout })));
+    await settled();
+    act(() => sendWorkspaceLeft());
+    await settled();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    const [ws] = FakeWebSocket.instances;
+    expect(ws.readyState).toBe(FakeWebSocket.OPEN);
+    expect(JSON.parse(ws.sent[ws.sent.length - 1])).toEqual(
+      echo({ layout, focused_session: null })
+    );
+  });
+
+  it('a reply cannot be forged by what a handler puts in its data', async () => {
+    registerWorkspaceCommands(() => ({
+      ok: false,
+      detail: 'no',
+      data: { type: 'x', request_id: 'other', ok: true, detail: 'yes', tab: 'p-1' },
+    }));
+    sendWorkspaceEcho(echo());
+    renderHook(() => useWorkspaceChannel());
+    await act(async () => {});
+    const ws = FakeWebSocket.instances[0];
+    act(() => {
+      ws.onmessage?.({
+        data: JSON.stringify({ type: 'workspace', cmd: 'open_tab', request_id: 'wsreq-2' }),
+      });
+    });
+    await act(async () => {});
+    const reply = ws.sent.map((s) => JSON.parse(s)).find((f) => f.type === 'workspace_result');
+    expect(reply).toEqual({
+      type: 'workspace_result',
+      request_id: 'wsreq-2',
+      ok: false,
+      detail: 'no',
+      tab: 'p-1',
     });
   });
 
@@ -194,6 +267,8 @@ describe('useWorkspaceChannel', () => {
     expect(leaves).not.toEqual(Object.keys(state.groups));
 
     const echo = buildEchoFrame('w1', 's-focused', state);
+    // What the panel shows stays in the window until the model asks, behind every guard.
+    expect(echo).not.toHaveProperty('panel');
     expect(echo.type).toBe('workspace_echo');
     expect(echo.window_id).toBe('w1');
     expect(echo.focused_session).toBe('s-focused');

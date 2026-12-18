@@ -538,11 +538,16 @@ if (needsHeadlessElectron || typeof window.appConfig === 'undefined') {
       onTerminalExit: () => () => {},
       addRecentDir: async () => {},
       openDirectoryInExplorer: async () => {},
-      openArtifactInBrowser: async (payload: { html: string } | string) => {
+      // The page arrives with its host values already written (`openInBrowser` in
+      // frameDocument.ts), so the theme needs no second pass here.
+      openArtifactInBrowser: async (
+        payload: { html: string; title?: string; theme?: 'light' | 'dark' } | string
+      ) => {
         const html = typeof payload === 'string' ? payload : payload.html;
         const prepared = await prepareArtifactHtml(html);
         const blob = new Blob([wrapArtifactForBrowser(prepared)], { type: 'text/html' });
         window.open(URL.createObjectURL(blob), '_blank', 'noopener,noreferrer');
+        return { ok: true };
       },
       prepareArtifactHtml: async ({ html }: { html: string }) => ({
         html: await prepareArtifactHtml(html),

@@ -72,6 +72,7 @@
    transparent, as every filled box's is: forced colours draw it in the system
    ink, so the command keeps its box there. */
 .br-tool-preview {
+  position: relative;
   overflow: hidden;
   border: 1px solid transparent;
   border-radius: var(--shape-block);

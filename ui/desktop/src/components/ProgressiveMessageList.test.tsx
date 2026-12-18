@@ -4,6 +4,7 @@ import ProgressiveMessageList from './ProgressiveMessageList';
 import { ChatState } from '../types/chatState';
 import type { Message } from '../api';
 import { transcriptCopy } from './transcript/copy';
+import { testAskPane } from '../test/askPane';
 
 // The transcript is no longer a display surface for artifacts — it can only hand
 // one to the panel — so `onOpenArtifact` is required all the way down the chain.
@@ -685,5 +686,133 @@ describe('ProgressiveMessageList opens a long live chat at its end (vision V2-R7
     } finally {
       (window as unknown as { electron?: unknown }).electron = electron;
     }
+  });
+});
+
+/**
+ * The daemon keeps a question the moment it is asked and the call that asked it when that step of
+ * the turn ends, so the store reads them back the wrong way round (`a2ui/ask/callOrder.ts`). A
+ * reloaded chat draws them as the live chat did: the call's row above its question.
+ */
+describe('ProgressiveMessageList draws a question below the call that asked it', () => {
+  const seen = { userVisible: true, agentVisible: true };
+  const call = (id: string, created: number): Message =>
+    ({
+      id: `a-${id}`,
+      role: 'assistant',
+      created,
+      metadata: seen,
+      content: [
+        {
+          type: 'toolRequest',
+          id,
+          toolCall: {
+            status: 'success',
+            value: { name: 'a2ui__present_surface', arguments: { wait: true } },
+          },
+        },
+      ],
+    }) as Message;
+  const result = (id: string, created: number, status: 'success' | 'error'): Message =>
+    ({
+      id: `r-${id}`,
+      role: 'user',
+      created,
+      metadata: seen,
+      content: [
+        {
+          type: 'toolResponse',
+          id,
+          toolResult:
+            status === 'success'
+              ? {
+                  status,
+                  value: { content: [{ type: 'text', text: 'The person answered: Lima' }] },
+                }
+              : { status, error: 'Expected an A2UI Express literal' },
+        },
+      ],
+    }) as Message;
+  const question = {
+    id: 'q',
+    role: 'assistant',
+    created: 715,
+    metadata: seen,
+    content: [
+      {
+        type: 'actionRequired',
+        data: {
+          actionType: 'elicitation',
+          id: 'ask-1',
+          message: 'Which sites?',
+          requested_schema: {
+            type: 'object',
+            properties: { root: { type: 'string', title: 'Which sites?' } },
+          },
+          server: 'a2ui',
+        },
+      },
+    ],
+  } as Message;
+  const person = (id: string, text: string, created: number): Message => ({
+    id,
+    role: 'user',
+    created,
+    metadata: seen,
+    content: [{ type: 'text', text }],
+  });
+  const before = (a: Element, b: Element) =>
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+  it('keeps the call’s row above an answered question after a reload', () => {
+    const stored = [
+      person('u', 'Ask me which sites', 700),
+      question,
+      person('words', 'Lima', 735),
+      call('t2', 715),
+      result('t2', 715, 'success'),
+    ];
+    render(
+      <ProgressiveMessageList
+        {...liveProps}
+        messages={stored}
+        chatState={ChatState.Idle}
+        onOpenArtifact={noopOpenArtifact}
+      />
+    );
+    const row = screen.getByText(/interactive view/i);
+    const asked = screen.getAllByText('Which sites?')[0];
+    const answer = screen.getByText('Lima');
+    expect(before(row, asked)).toBe(true);
+    expect(before(asked, answer)).toBe(true);
+  });
+
+  it('keeps a question reloaded while it waits answerable, not “Ready when the reply ends”', () => {
+    // The store's rows after a mid-turn reload: the rejected call, its error, the question, and the
+    // retried call the replay brought.
+    const held = [
+      person('u', 'Ask me which sites', 700),
+      call('t1', 705),
+      result('t1', 705, 'error'),
+      question,
+      call('t2', 715),
+    ];
+    const chat = testAskPane();
+    render(
+      chat.inChat(
+        <ProgressiveMessageList
+          {...liveProps}
+          messages={held}
+          chatState={ChatState.Streaming}
+          isStreamingMessage
+          onA2UIPrompt={vi.fn()}
+          onOpenArtifact={noopOpenArtifact}
+        />
+      )
+    );
+    expect(screen.queryByText('Ready when the reply ends')).toBeNull();
+    // One card: the rejected call draws none.
+    expect(screen.getAllByRole('button', { name: 'Skip' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled();
   });
 });

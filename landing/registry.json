@@ -71,7 +71,7 @@
       "name": "SPOKE Knowledge Graph",
       "organization": "BaranziniLab · UCSF",
       "version": "v0.5.5",
-      "description": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and a bundled spoke-knowledge-graph skill. Connects through the read-only SPOKE gateway. A gateway username and password from the Baranzini Lab are temporarily required, along with UCSF network or VPN access. Both credentials must be configured privately; there is no default-account fallback. Replaces SPOKEAgent.",
+      "description": "Structure-aware access to the SPOKE biomedical knowledge graph (43M nodes): live schema introspection, entity/identifier resolution with label validation, node profiling, shortest-path finding, and guarded read-only Cypher across diseases, genes, proteins, drugs, and pathways, with query jobs for long queries. 8 tools and two bundled skills, spoke-knowledge-graph and spokeagent-query-jobs. Connects through the read-only SPOKE gateway. A gateway username and password from the Baranzini Lab are temporarily required, along with UCSF network or VPN access. Both credentials must be configured privately; there is no default-account fallback. Replaces SPOKEAgent.",
       "tags": [
         "UCSF",
         "MCP",
@@ -2849,7 +2849,7 @@
       "name": "Manuscript Docx Typesetting",
       "category": "Core",
       "type": "Auto-applied",
-      "description": "Typesets a finished scientific manuscript as a Word file in a journal&#x27;s layout through BiorOffice: style profile, citation and caption rules, live figure and table numbers, equations, columns, line numbers, a blinded copy, honest field limits, and an optional sandboxed Pandoc citeproc route.",
+      "description": "Typesets a finished scientific manuscript as a Word file in a journal's layout through BiorOffice: style profile, citation and caption rules, live figure and table numbers, equations, columns, line numbers, a blinded copy, honest field limits, and an optional sandboxed Pandoc citeproc route.",
       "tags": [
         "Docx",
         "Word",
@@ -3051,7 +3051,7 @@
       "name": "Drug Safety and Pharmacovigilance",
       "category": "Core",
       "type": "User-invocable · /drug-safety-pharmacovigilance",
-      "description": "Research lookups of FDA drug safety and regulatory records through the BioMCP extension&#x27;s openFDA tools (FAERS reports, label sections and boxed warnings by set id and date, recalls, shortages, approvals), openFDA query discipline, and a local script for the 2x2 table with PRR, ROR with its interval, the information component and EBGM. A signal is a hypothesis for review, never a risk, and never advice for a patient.",
+      "description": "Research lookups of FDA drug safety and regulatory records through the BioMCP extension's openFDA tools (FAERS reports, label sections and boxed warnings by set id and date, recalls, shortages, approvals), openFDA query discipline, and a local script for the 2x2 table with PRR, ROR with its interval, the information component and EBGM. A signal is a hypothesis for review, never a risk, and never advice for a patient.",
       "tags": [
         "Pharmacovigilance",
         "FAERS",
@@ -3108,7 +3108,7 @@
       "name": "Lab Protocol and SOP Writing",
       "category": "Core",
       "type": "User-invocable · /lab-protocol-sop-writing",
-      "description": "Turn a method the person already has into a draft bench or computational SOP: a fixed section skeleton with a step table, [ASSUMED] and [NEEDS INPUT] markers so nothing invented reads as fact, unit and calculation checks, safety lines that point to the institution&#x27;s EHS office and biosafety committee, coded identifiers only, no secrets, and an offline draft linter. Adds no hazardous detail beyond the person&#x27;s documented method and is never a validation.",
+      "description": "Turn a method the person already has into a draft bench or computational SOP: a fixed section skeleton with a step table, [ASSUMED] and [NEEDS INPUT] markers so nothing invented reads as fact, unit and calculation checks, safety lines that point to the institution's EHS office and biosafety committee, coded identifiers only, no secrets, and an offline draft linter. Adds no hazardous detail beyond the person's documented method and is never a validation.",
       "tags": [
         "SOP",
         "Protocol",

@@ -1,317 +1,349 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import ElicitationRequest from './ElicitationRequest';
-import { APPROVAL_COPY } from './toolCallCopy';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CATALOG_ID, type Component } from '../a2ui/protocol';
+import { testAskPane } from '../test/askPane';
 import { BROWSER_SURFACE_MARKER } from '../utils/surface';
+import { toastWarning } from '../toasts';
+import ElicitationRequest from './ElicitationRequest';
 
-afterEach(() => {
-  delete document.documentElement.dataset.biorouterSurface;
-});
+vi.mock('../toasts', () => ({ toastWarning: vi.fn() }));
 
-vi.mock('./ui/JsonSchemaForm', () => ({
-  default: ({
-    onSubmit,
-    onCancel,
-    cancelLabel,
-    submitLabel,
-  }: {
-    onSubmit: (data: Record<string, unknown>) => void;
-    onCancel?: () => void;
-    cancelLabel?: string;
-    submitLabel?: string;
-  }) => (
-    <>
-      <button type="button" onClick={() => onSubmit({ cohort: 'synthetic' })}>
-        {submitLabel ?? 'Submit'}
-      </button>
-      {onCancel ? (
-        <button type="button" onClick={onCancel}>
-          {cancelLabel ?? 'Cancel'}
-        </button>
-      ) : null}
-    </>
-  ),
-}));
+type Request = Parameters<typeof ElicitationRequest>[0]['request'];
 
-const action = {
-  type: 'actionRequired' as const,
-  data: {
-    actionType: 'elicitation' as const,
-    id: 'request-1',
-    message: 'Which cohort?',
-    requested_schema: { type: 'object' },
+/** What another server asks: a JSON Schema, and the extension's name. */
+const form: Request = {
+  actionType: 'elicitation',
+  id: 'request-7',
+  message: 'Choose a display.',
+  server: 'github',
+  requested_schema: {
+    type: 'object',
+    properties: {
+      name: { type: 'string', title: 'Label', minLength: 2 },
+      axis: {
+        type: 'string',
+        title: 'Axis',
+        oneOf: [
+          { const: 'a', title: 'Horizontal' },
+          { const: 'b', title: 'Vertical' },
+        ],
+      },
+      legend: { type: 'boolean', title: 'Show legend' },
+      size: { type: 'integer', title: 'Size', minimum: 1, maximum: 5 },
+    },
+    required: ['name'],
   },
 };
 
-describe('ElicitationRequest', () => {
-  it('keeps the form visible and reports a failed delivery', async () => {
-    const onSubmit = vi.fn(async () => {
-      throw new Error('request expired');
+/** What `present_surface` asks: the schema for a terminal, and the view that was drawn. */
+const own = (...components: Component[]): Request => ({
+  actionType: 'elicitation',
+  id: 'request-8',
+  message: 'Which patients next?',
+  requested_schema: {
+    type: 'object',
+    properties: { next: { type: 'string', title: 'Which patients next?' } },
+  },
+  surface: [
+    {
+      version: '1.0',
+      createSurface: { surfaceId: 'wait', catalogId: CATALOG_ID, components },
+    },
+  ] as unknown as Request['surface'],
+});
+const stages = own({
+  id: 'root',
+  component: 'Question',
+  question: 'Delete the old counts?',
+  options: ['Delete them', 'Only the copies'],
+});
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name });
+let chat = testAskPane();
+
+beforeEach(() => {
+  chat = testAskPane();
+  vi.mocked(toastWarning).mockClear();
+});
+afterEach(() => {
+  delete document.documentElement.dataset.biorouterSurface;
+  vi.restoreAllMocks();
+});
+
+describe('a question of another extension, while its call waits', () => {
+  it('says who asks, and returns the typed values to that call alone', async () => {
+    const user = userEvent.setup();
+    render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    expect(screen.getByRole('group', { name: 'Choose a display.' })).toBeVisible();
+    // Exactly as written: the `github` key once read "Asked by the Github extension".
+    expect(screen.getByText('Asked by the GitHub extension')).toBeVisible();
+    expect(button('Send')).toBeDisabled();
+    await user.type(screen.getByRole('textbox', { name: 'Label' }), 'Example');
+    await user.click(screen.getByRole('radio', { name: 'Vertical' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Show legend' }));
+    const size = screen.getByRole('slider', { name: /Size/ });
+    fireEvent.keyDown(size, { key: 'Home' });
+    fireEvent.keyDown(size, { key: 'ArrowRight' });
+    fireEvent.keyDown(size, { key: 'ArrowRight' });
+    await user.click(button('Send'));
+    await waitFor(() =>
+      expect(chat.parts.answerWaiting).toHaveBeenCalledExactlyOnceWith('request-7', {
+        name: 'Example',
+        axis: 'b',
+        legend: true,
+        size: 3,
+      })
+    );
+    expect(chat.parts.steer).not.toHaveBeenCalled();
+    expect(chat.parts.prompt).not.toHaveBeenCalled();
+  });
+
+  it('never offers its answers as buttons that send at once', () => {
+    render(
+      chat.inChat(
+        <ElicitationRequest
+          request={{
+            ...form,
+            requested_schema: {
+              type: 'object',
+              properties: { go: { type: 'string', title: 'Go on?', enum: ['Yes', 'No'] } },
+              required: ['go'],
+            },
+          }}
+        />,
+        'waiting'
+      )
+    );
+    expect(screen.queryByRole('button', { name: 'Yes' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Yes' })).not.toBeChecked();
+  });
+
+  it('is passed with Skip, which answers with nothing', async () => {
+    render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    fireEvent.click(button('Skip'));
+    await waitFor(() =>
+      expect(chat.parts.answerWaiting).toHaveBeenCalledExactlyOnceWith('request-7', null)
+    );
+  });
+
+  it('keeps what was filled in when the answer did not arrive, and says why', async () => {
+    chat.parts.answerWaiting.mockRejectedValueOnce({
+      error: 'Verified human authority is required to answer this request',
     });
-    render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={onSubmit}
-      />
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('request expired'));
-    expect(screen.getByRole('button', { name: 'Submit' })).toBeInTheDocument();
-    expect(screen.queryByText('Information sent')).toBeNull();
+    render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    const label = screen.getByRole('textbox', { name: 'Label' });
+    fireEvent.change(label, { target: { value: 'Example' } });
+    fireEvent.click(button('Send'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/^Biorouter did not get the answer\. /);
+    expect(alert).toHaveTextContent('Verified human authority is required');
+    expect(alert).not.toHaveTextContent('[object Object]');
+    // Said once, beside the form, and not again in a toast.
+    expect(toastWarning).not.toHaveBeenCalled();
+    expect(label).toHaveValue('Example');
+    expect(button('Send')).toBeEnabled();
+    fireEvent.click(button('Send'));
+    await waitFor(() => expect(chat.parts.answerWaiting).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('marks the request submitted only after delivery succeeds', async () => {
-    const onSubmit = vi.fn(async () => undefined);
-    render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={onSubmit}
-      />
+  it('says once, beside the question, when a Skip did not arrive', async () => {
+    chat.parts.answerWaiting.mockRejectedValueOnce(new Error('The chat is not running'));
+    render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    fireEvent.click(button('Skip'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Biorouter did not get the answer. The chat is not running'
     );
-
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    // The answered card collapses to a transcript row.
-    await waitFor(() =>
-      expect(screen.getByText('Information sent')).toHaveClass('br-transcript-row-label')
-    );
-    expect(onSubmit).toHaveBeenCalledWith('request-1', { cohort: 'synthetic' });
+    expect(toastWarning).not.toHaveBeenCalled();
+    expect(button('Skip')).toBeEnabled();
   });
 
-  it('answers Cancel with a null response and settles as canceled', async () => {
-    const onSubmit = vi.fn(async () => undefined);
-    render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={onSubmit}
-      />
+  it('says in one plain sentence that the background service restarted, and keeps the question', async () => {
+    // What the desktop's proxy answers once the service it was talking to is gone.
+    const restarted = {
+      error: "Biorouter's background service restarted.",
+      message: "Biorouter's background service restarted.",
+      code: 'daemon_restarted',
+    };
+    chat.parts.answerWaiting.mockRejectedValueOnce(restarted);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(chat.inChat(<ElicitationRequest request={stages} />, 'waiting'));
+    fireEvent.click(screen.getByRole('radio', { name: 'Delete them' }));
+    fireEvent.click(button('Send'));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe(
+      'Biorouter did not get the answer because its background service restarted.'
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() =>
-      expect(screen.getByText('Information request canceled')).toBeInTheDocument()
-    );
-    expect(onSubmit).toHaveBeenCalledWith('request-1', null);
+    expect(alert.textContent).not.toMatch(/=|code|daemon_/);
+    expect(toastWarning).not.toHaveBeenCalled();
+    // The question and its choices stay, to be sent again.
+    expect(screen.getByRole('group', { name: 'Delete the old counts?' })).toBeVisible();
+    expect(screen.getByRole('radio', { name: 'Delete them' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Only the copies' })).toBeEnabled();
+    expect(button('Send')).toBeEnabled();
   });
 
-  it('asks in the one card recipe with the question as its title', () => {
-    const { container } = render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={vi.fn(async () => undefined)}
-      />
+  it.for([
+    {
+      what: 'an unreachable service',
+      failure: { error: 'x', message: 'x', code: 'daemon_unavailable' },
+    },
+    { what: 'a request that never left', failure: new TypeError('Failed to fetch') },
+  ])('says plainly that $what could not be reached', async ({ failure }) => {
+    chat.parts.answerWaiting.mockRejectedValueOnce(failure);
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    fireEvent.click(button('Skip'));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Biorouter did not get the answer because it could not reach its background service.'
     );
-    const card = container.querySelector('.biorouter-message-content')!;
-    expect(card).toHaveClass('br-action-card');
-    // A filled card (R-27): its fields step back to the page ground.
-    expect(card).toHaveClass('br-fill-surface');
-    expect(card.className).not.toContain('rounded-2xl');
-    expect(screen.getByText('Which cohort?')).toHaveClass('text-label');
   });
 
-  // Owner, 2026-11-13: a server's paragraph of instructions does not become a wall of title.
-  // The first sentence is the title; a short rest is the info icon's, a long one folds.
-  it('titles a long request with its first sentence and folds the rest', () => {
-    const first = 'Choose the cohort this analysis should run on before anything is computed.';
-    const short = 'Only cohorts you can read are listed.';
-    const { unmount } = render(
-      <ElicitationRequest
-        actionRequiredContent={{
-          ...action,
-          data: { ...action.data, message: `${first} ${short}` },
-        }}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={vi.fn(async () => undefined)}
-      />
+  it('says a refusal’s own words once, without the names of its fields', async () => {
+    chat.parts.answerWaiting.mockRejectedValueOnce({
+      error: 'The question was already answered.',
+      message: 'The question was already answered.',
+      code: 'conflict',
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    fireEvent.click(button('Skip'));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Biorouter did not get the answer. The question was already answered.'
     );
-    expect(screen.getByText(first)).toHaveClass('text-label');
-    expect(screen.getByRole('button', { name: 'About this request' })).toHaveAccessibleDescription(
-      short
-    );
-    unmount();
-
-    const long =
-      'Only cohorts you can read are listed. Each one is named by its study. Pick one and press Submit.';
-    render(
-      <ElicitationRequest
-        actionRequiredContent={{ ...action, data: { ...action.data, message: `${first} ${long}` } }}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={vi.fn(async () => undefined)}
-      />
-    );
-    expect(screen.getByText(first)).toHaveClass('text-label');
-    expect(screen.queryByText(long)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Details' }));
-    expect(screen.getByText(long)).toBeInTheDocument();
   });
 
-  it('shows a canceled request as a quiet row', () => {
-    render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage
-        isClicked={false}
-        onSubmit={vi.fn(async () => undefined)}
-      />
-    );
-    expect(screen.getByText('Information request canceled')).toHaveClass('br-transcript-row-label');
-  });
-
-  it('honors a settled answer received after the form mounted', () => {
-    const onSubmit = vi.fn(async () => undefined);
-    const view = render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={onSubmit}
-      />
-    );
-    expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
-
-    view.rerender(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={false}
-        isClicked
-        onSubmit={onSubmit}
-      />
-    );
-
-    expect(screen.getByText('Information sent')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
-    expect(onSubmit).not.toHaveBeenCalled();
-  });
-
-  it('keeps a request canceled if an already in-flight delivery finishes after Stop', async () => {
-    let finish!: () => void;
-    const onSubmit = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve;
-        })
-    );
-    const view = render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={onSubmit}
-      />
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    view.rerender(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage
-        isClicked={false}
-        onSubmit={onSubmit}
-      />
-    );
-    finish();
-
-    await waitFor(() =>
-      expect(screen.getByText('Information request canceled')).toBeInTheDocument()
-    );
-    expect(screen.queryByText('Information sent')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps an acknowledged answer sent when Stop arrives before its durable transcript row', async () => {
-    const onSubmit = vi.fn(async () => undefined);
-    const view = render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={onSubmit}
-      />
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    await waitFor(() => expect(screen.getByText('Information sent')).toBeInTheDocument());
-
-    view.rerender(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage
-        isClicked={false}
-        onSubmit={onSubmit}
-      />
-    );
-
-    expect(screen.getByText('Information sent')).toBeInTheDocument();
-    expect(screen.queryByText('Information request canceled')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
-    expect(onSubmit).toHaveBeenCalledTimes(1);
+  it('closes once its call is over: nobody else can take its answer', () => {
+    const { rerender } = render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    for (const state of ['soon', 'open', 'closed'] as const) {
+      rerender(chat.inChat(<ElicitationRequest request={form} />, state));
+      expect(screen.queryByRole('button')).toBeNull();
+      expect(screen.queryByRole('textbox')).toBeNull();
+      expect(screen.getByText('Choose a display.')).toBeVisible();
+    }
+    rerender(chat.inChat(<ElicitationRequest request={form} skipped />, 'closed'));
+    expect(screen.getByText('Skipped')).toBeVisible();
   });
 });
 
-describe('ordinary elicitation surface boundaries', () => {
-  it('explains the desktop requirement before offering an unusable browser form', () => {
-    document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
-    const onSubmit = vi.fn(async () => undefined);
-    render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={onSubmit}
-      />
+describe('a question of Biorouter’s own, while its call waits', () => {
+  it('is the same block as in an answer, with its words sent under the part’s own name', async () => {
+    render(chat.inChat(<ElicitationRequest request={stages} />, 'waiting'));
+    expect(screen.getByRole('group', { name: 'Delete the old counts?' })).toBeVisible();
+    expect(screen.queryByText(/^Asked by/)).toBeNull();
+    fireEvent.click(screen.getByRole('radio', { name: 'Only the copies' }));
+    fireEvent.click(button('Send'));
+    await waitFor(() =>
+      expect(chat.parts.answerWaiting).toHaveBeenCalledExactlyOnceWith('request-8', {
+        root: 'Only the copies',
+      })
     );
-
-    expect(screen.getByRole('status')).toHaveTextContent(APPROVAL_COPY.browserCannotApprove);
-    expect(
-      screen.getByRole('button', { name: 'About ' + APPROVAL_COPY.browserCannotApproveName })
-    ).toHaveAccessibleDescription(APPROVAL_COPY.browserCannotApproveWhy);
-    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
-    expect(onSubmit).not.toHaveBeenCalled();
+    expect(chat.parts.prompt).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { isClicked: true, isCancelledMessage: false, label: 'Information sent' },
-    { isClicked: false, isCancelledMessage: true, label: 'Information request canceled' },
-  ])('keeps the settled $label row in the browser', ({ isClicked, isCancelledMessage, label }) => {
-    document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
-    render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={isCancelledMessage}
-        isClicked={isClicked}
-        onSubmit={vi.fn(async () => undefined)}
-      />
-    );
+  const elsewhere = async (words: string) => {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('radio', { name: 'Something else' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Something else' }), words);
+    await user.click(button('Send'));
+  };
 
-    expect(screen.getByText(label)).toHaveClass('br-transcript-row-label');
-    expect(screen.queryByText(APPROVAL_COPY.browserCannotApprove)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
+  it('sends other words to the running turn, and only then ends the wait without an answer', async () => {
+    render(chat.inChat(<ElicitationRequest request={stages} />, 'waiting'));
+    await elsewhere('Ask me after the backup');
+    await waitFor(() =>
+      expect(chat.parts.answerWaiting).toHaveBeenCalledExactlyOnceWith('request-8', null)
+    );
+    expect(chat.parts.steer).toHaveBeenCalledExactlyOnceWith('Ask me after the backup');
+    expect(chat.parts.steer.mock.invocationCallOrder[0]).toBeLessThan(
+      chat.parts.answerWaiting.mock.invocationCallOrder[0]
+    );
   });
 
-  it('shows the generated client error body without marking an answer sent', async () => {
-    const message = 'Verified human authority is required to answer this request';
-    const onSubmit = vi.fn().mockRejectedValue({ error: message });
-    render(
-      <ElicitationRequest
-        actionRequiredContent={action}
-        isCancelledMessage={false}
-        isClicked={false}
-        onSubmit={onSubmit}
-      />
+  it('is left as it was when the turn does not take the words', async () => {
+    chat.parts.steer.mockResolvedValueOnce(false);
+    render(chat.inChat(<ElicitationRequest request={stages} />, 'waiting'));
+    await elsewhere('Ask me after the backup');
+    expect(chat.parts.steer).toHaveBeenCalledOnce();
+    expect(chat.parts.answerWaiting).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: 'Something else' })).toHaveValue(
+      'Ask me after the backup'
     );
+    await waitFor(() => expect(button('Send')).toBeEnabled());
+  });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(message));
-    expect(screen.getByRole('alert')).not.toHaveTextContent('[object Object]');
-    expect(screen.getByRole('button', { name: 'Submit' })).toBeInTheDocument();
-    expect(screen.queryByText('Information sent')).toBeNull();
+  it('hands the words to the composer when the agent went on in that moment', async () => {
+    chat.parts.answerWaiting.mockResolvedValueOnce('gone');
+    render(chat.inChat(<ElicitationRequest request={stages} />, 'waiting'));
+    fireEvent.click(screen.getByRole('radio', { name: 'Only the copies' }));
+    fireEvent.click(button('Send'));
+    await waitFor(() =>
+      expect(chat.parts.draft).toHaveBeenCalledExactlyOnceWith('Only the copies')
+    );
+  });
+
+  it('can be answered as a message once the agent stopped waiting, with what was filled in', async () => {
+    const { rerender } = render(chat.inChat(<ElicitationRequest request={stages} />, 'waiting'));
+    fireEvent.click(screen.getByRole('radio', { name: 'Only the copies' }));
+    rerender(chat.inChat(<ElicitationRequest request={stages} />, 'soon'));
+    expect(button('Send')).toBeDisabled();
+    expect(screen.getByText('Ready when the reply ends')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull();
+    rerender(chat.inChat(<ElicitationRequest request={stages} />, 'open'));
+    fireEvent.click(button('Send'));
+    await waitFor(() => expect(chat.sent()).toEqual(['Only the copies']));
+    expect(chat.parts.answerWaiting).not.toHaveBeenCalled();
+  });
+
+  it('draws the whole view that asked, and moves nothing but the question', () => {
+    render(
+      chat.inChat(
+        <ElicitationRequest
+          request={own(
+            { id: 'root', component: 'Column', children: ['words', 'ask'] },
+            { id: 'words', component: 'Text', text: 'Two folders hold the same counts.' },
+            { id: 'ask', component: 'Question', question: 'Which one stays?', options: ['A', 'B'] }
+          )}
+        />,
+        'waiting'
+      )
+    );
+    expect(screen.getByText('Two folders hold the same counts.')).toBeVisible();
+    expect(screen.getByRole('group', { name: 'Which one stays?' })).toBeVisible();
+  });
+
+  it('is read from its schema when the view cannot be drawn', () => {
+    const broken = { ...stages, surface: [{ version: '9' }] } as unknown as Request;
+    render(chat.inChat(<ElicitationRequest request={broken} />, 'waiting'));
+    expect(screen.getAllByText('Which patients next?').length).toBeGreaterThan(0);
+    expect(screen.getByRole('textbox')).toBeEnabled();
+  });
+});
+
+describe('where a wait cannot be ended', () => {
+  it('waits for the reply in a served page, and is sent there as a message', async () => {
+    document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
+    const { rerender } = render(chat.inChat(<ElicitationRequest request={stages} />, 'waiting'));
+    fireEvent.click(screen.getByRole('radio', { name: 'Delete them' }));
+    expect(button('Send')).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull();
+    rerender(chat.inChat(<ElicitationRequest request={stages} />, 'open'));
+    await act(async () => void fireEvent.click(button('Send')));
+    expect(chat.sent()).toEqual(['Delete them']);
+
+    rerender(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(chat.parts.answerWaiting).not.toHaveBeenCalled();
+  });
+
+  it('is words alone in History, in a shared chat and in a tab that is only read', () => {
+    for (const request of [stages, form]) {
+      const { unmount, container } = render(<ElicitationRequest request={request} />);
+      expect(screen.queryByRole('button')).toBeNull();
+      expect(screen.queryByRole('radio')).toBeNull();
+      expect(container.querySelector('[data-state="closed"]')).toBeVisible();
+      unmount();
+    }
   });
 });

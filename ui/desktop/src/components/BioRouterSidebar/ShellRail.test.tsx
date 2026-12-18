@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
 import { ShellRail, type RailItem } from './ShellRail';
 
 const toggle = vi.hoisted(() => vi.fn());
@@ -44,6 +45,22 @@ afterEach(() => {
 });
 
 describe('Main navigation', () => {
+  it.each([
+    ['darwin', false, true],
+    ['win32', false, false],
+    ['linux', false, false],
+    ['darwin', true, false],
+  ])('on %s (served: %s) leaves room for window buttons: %s', (platform, served, room) => {
+    vi.stubGlobal('electron', { ...window.electron, platform });
+    if (served) document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
+    try {
+      show();
+      expect(screen.getByRole('navigation').hasAttribute('data-window-buttons')).toBe(room);
+    } finally {
+      delete document.documentElement.dataset.biorouterSurface;
+    }
+  });
+
   it('keeps a single active route, the real count, and the same toggle', async () => {
     const user = userEvent.setup();
     const { crew } = show();

@@ -81,6 +81,8 @@ landing/scripts/build-provider-catalog.mjs     its bounds are read by a test in 
 landing/marketplace-search.js                  its thresholds are read by tests/catalog_search_mirrors.rs
 landing/declarations.json                      compiled in: crates/biorouter-mcp/src/secret_guard/declared.rs
 landing/scripts/lib/declarations-cases.json    compiled in by tests: secret_guard/declared/tests.rs, marketplace_declarations/tests.rs
+landing/icons.json                             compiled in: crates/biorouter/src/icons/market.rs
+landing/scripts/lib/icon-check.mjs             hashed by a test in crates/biorouter/src/icons/tests.rs: the fixtures follow it
 docs/website/**/*.md                           read by the two walks of docs/ in RUST_WALKS
 '
 
@@ -100,6 +102,7 @@ crates/biorouter/src/providers/coding_agent/mod.rs  docs/  **/*.md  no_living_do
 NAMED_NOT_READ='
 docs/website/pages/<page>.html  crates/biorouter/src/agents/bug_report/mod.rs       tells the model where a docs page lives
 docs/                           crates/biorouter/src/agents/skill_package/tests.rs  a folder inside a test package archive, which it walks, not the docs/ of this repository
+website                         crates/biorouter/src/agents/panel_context.rs        the kind of a side panel tab, not a path
 '
 
 # What --check counts as a walk of a folder: a call that lists a folder's files,

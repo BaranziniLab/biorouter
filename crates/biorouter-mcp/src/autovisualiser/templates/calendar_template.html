@@ -3,96 +3,89 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Calendar Heatmap</title>
+    <title>Calendar</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>.tooltip{position:absolute;opacity:0;pointer-events:none;}</style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Calendar Heatmap</h1></div>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Scientific figure"><svg id="chart" role="img" aria-label="Scientific figure; exact values follow in the data table"></svg></div>
-            <div class="figure-legend" id="valueLegend"></div>
-        </div>
-    </div>
-    <div class="tooltip" id="tooltip"></div>
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main class="fig"></main>
     <script>
-        const calendarData = {{CALENDAR_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            if (calendarData.title) document.getElementById('title').textContent = calendarData.title;
-
-            const cell = 22, pad = 4;
-            const parsed = calendarData.values
-                .map(function (d) { return { key: d.date, date: new Date(d.date + 'T00:00:00Z'), value: d.value }; })
-                .filter(function (d) { return /^\d{4}-\d{2}-\d{2}$/.test(d.key) && !isNaN(d.date.getTime()) && d.date.toISOString().slice(0, 10) === d.key; })
-                .sort(function (a, b) { return a.date - b.date; });
-            if (!parsed.length) throw new Error('No valid dates (use YYYY-MM-DD).');
-
-            const byKey = {};
-            parsed.forEach(function (d) { byKey[d.date.toISOString().slice(0, 10)] = d.value; });
-            const observations = Object.values(byKey);
-            const vmin = d3.min(observations, function (value) { return value; });
-            const vmax = d3.max(observations, function (value) { return value; });
-            const span = vmax - vmin;
-            const color = (value) => BioRouterViz.sequential(span ? (value - vmin) / span : 0.5);
-
-            const start = parsed[0].date, end = parsed[parsed.length - 1].date;
-            const dayCount = Math.round((end - start) / 864e5) + 1;
-            if (dayCount > 3660) throw new Error('Calendar date range exceeds 3,660 days. Choose a shorter range; no dates were silently omitted.');
-            // Anchor weeks to the Sunday before the first date.
-            const anchor = new Date(start); anchor.setUTCDate(anchor.getUTCDate() - anchor.getUTCDay());
-            function weekIndex(d) { return Math.floor((d - anchor) / (7 * 864e5)); }
-            const weeks = weekIndex(end) + 1;
-            const margin = { top: 24, left: 48, right: 20, bottom: 20 };
-            const width = margin.left + weeks * (cell + pad) + margin.right;
-            const height = margin.top + 7 * (cell + pad) + margin.bottom;
-            const svg = d3.select('#chart').attr('width', Math.max(width, 320)).attr('height', height);
-            const g = svg.append('g').attr('transform', 'translate(' + margin.left + ',' + margin.top + ')');
-            const tooltip = d3.select('#tooltip');
-            const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-            days.forEach(function (dn, i) {
-                g.append('text').attr('x', -8).attr('y', i * (cell + pad) + cell - 3).attr('text-anchor', 'end').text(dn);
+        const DATA = {{CALENDAR_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, S = V.style, host = document.querySelector('main'), look = V.useLook('calendar_heatmap', DATA), unit = DATA.valueLabel || '';
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // A drawing that needs more height than it was given sets it here; the frame grows with it.
+            const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+            const DAY = 864e5, months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+            const days = new Map(DATA.values.map((d, i) => [Date.parse(d.date + 'T00:00:00Z') / DAY, { i, v: d.value }])), [first, last] = extent([...days.keys()]), weekday = (d) => (((d + 4) % 7) + 7) % 7;
+            const told = (d) => { const t = new Date(d * DAY); return `${weekdays[weekday(d)]}, ${months[t.getUTCMonth()]} ${t.getUTCDate()}, ${t.getUTCFullYear()}`; };
+            const numbers = [...days.values()].map((d) => d.v), [least, most] = extent(numbers), signed = least < 0 && most > 0, far = Math.max(-least, most);
+            const [low, high] = signed ? [-far, far] : [least > 0 && least < most * 0.4 ? 0 : least, most > least ? most : least + 1], step = numbers.every(Number.isInteger) || high - low >= 200 ? 1 : high - low < 1 ? 0.01 : 0.1;
+            const say = (v) => { const r = Math.round(v / step) * step; return (signed && r > 0 ? '+' : '') + V.format(r, step); };
+            const paint = (v) => (signed ? V.diverge(v / far) : V.ramp((v - low) / (high - low)));
+            // The key of a ramp: what is measured, the low end, the ramp and the high end, from the left like any key. What is
+            // measured takes a line of its own when the four do not fit.
+            const keySize = (width, size, unit) => {
+                const ramp = Math.min(160, width * 0.28), word = unit ? V.measure(unit, size) + 12 : 0, two = word + V.measure(say(low), size) + 16 + ramp + V.measure(say(high), size) > width;
+                return { ramp, word: two ? 0 : word, down: two ? size * 1.25 : 0, tall: size * (two ? 2.5 : 1.25) };
+            };
+            const drawKey = (svg, width, size, unit) => {
+                if (look.legend === 'none') return;
+                const { ramp, word, down } = keySize(width, size, unit), y = down + size * 0.95, x = word + V.measure(say(low), size) + 8, steps = 40, g = V.el(svg, 'g');
+                if (unit) V.write(g, unit, { x: 0, y: size * 0.95, 'font-size': size });
+                V.write(g, say(low), { x: word, y, 'font-size': size });
+                for (let k = 0; k < steps; k++) V.el(g, 'rect', { x: x + (ramp * k) / steps, y: down + size * 0.3, width: ramp / steps + (k < steps - 1 ? 0.5 : 0), height: size * 0.7, fill: paint(low + ((high - low) * k) / (steps - 1)) });
+                V.write(g, say(high), { x: x + ramp + 8, y, 'font-size': size });
+            };
+            // One column a week, Sunday first. The weeks break into as many equal bands as the page needs for days of 14px or more.
+            const sunday = first - weekday(first), weeks = Math.floor((last - sunday) / 7) + 1;
+            const shape = (width, size) => {
+                const left = Math.ceil(Math.max(V.measure('Wed', size), V.measure('2026', size))) + 10, bands = Math.max(1, Math.ceil(weeks / Math.floor((width - left) / 14))), per = Math.ceil(weeks / bands), pitch = Math.min(24, (width - left) / per);
+                const top = keySize(width, size, unit).tall + size * 0.9, band = size * 1.5 + pitch * 7 + size * 0.9;
+                return { left, bands, per, pitch, top, band, tall: Math.ceil(top + bands * band - size * 0.7) };
+            };
+            V.figure(host, {
+                height: (width, size) => shape(width, size).tall,
+                data: { columns: ['Date', unit || 'Value'], rows: DATA.values.map((d) => [d.date, d.value]) },
+                draw(svg, { width, size }) {
+                    const { left, bands, per, pitch, top, band, tall } = shape(width, size), marks = [], gap = pitch > 16 ? 2 : 1;
+                    grow(svg, width, tall); // the days set the height
+                    let printed = null;
+                    drawKey(svg, width, size, unit);
+                    for (let b = 0; b < bands; b++) {
+                        const y0 = top + b * band + size * 1.5;
+                        let year = new Date(Math.max(first, sunday + b * per * 7) * DAY).getUTCFullYear();
+                        const heads = [];
+                        if (year !== printed) V.write(svg, String(year), { x: 0, y: y0 - size * 0.45, 'font-size': size });
+                        printed = year;
+                        for (const k of [1, 3, 5]) V.write(svg, weekdays[k], { x: 0, y: y0 + (k + 0.5) * pitch + size * 0.35 - gap / 2, 'font-size': size });
+                        for (let w = 0; w < per; w++) {
+                            const x = left + w * pitch, begins = sunday + (b * per + w) * 7;
+                            // A month is named over the week that holds its first day; a band or a range that starts inside one names it there.
+                            const opening = [0, 1, 2, 3, 4, 5, 6].map((k) => begins + k).find((d) => d >= first && d <= last && (new Date(d * DAY).getUTCDate() === 1 || (w === 0 && d === Math.max(first, begins))));
+                            if (opening != null) {
+                                const t = new Date(opening * DAY), text = months[t.getUTCMonth()] + (t.getUTCFullYear() !== year ? ' ' + t.getUTCFullYear() : '');
+                                year = t.getUTCFullYear();
+                                heads.push({ x, text, year, end: x + V.measure(text, size) });
+                            }
+                            for (let k = 0; k < 7; k++) {
+                                const d = begins + k, day = days.get(d), y = y0 + k * pitch;
+                                if (d < first || d > last) continue;
+                                const color = day ? paint(day.v) : S.fill, st = day ? look.style('cell', day.i, { color }) : { color };
+                                if (st.hidden) continue;
+                                const el = V.el(svg, 'rect', { x, y, width: pitch - gap, height: pitch - gap, fill: st.color, opacity: st.opacity });
+                                if (st.ring) V.el(svg, 'rect', { x: x + 1, y: y + 1, width: pitch - gap - 2, height: pitch - gap - 2, fill: 'none', stroke: st.ring, 'stroke-width': 2 });
+                                if (day) marks.push({ d, x: x + pitch / 2, y, box: [x, y, x + pitch - gap, y + pitch - gap], el, value: say(day.v), name: told(d) });
+                            }
+                        }
+                        // The days before the first full month go unnamed where its name needs the room.
+                        if (heads[1] && heads[0].end + size * 0.4 > heads[1].x) heads.shift();
+                        let end = -Infinity;
+                        for (const t of heads) if (t.x >= end && t.end <= width) { V.write(svg, t.text, { x: t.x, y: y0 - size * 0.45, 'font-size': size }); end = t.end + size * 0.4; printed = t.year; }
+                    }
+                    return marks.sort((p, q) => p.d - q.d);
+                },
             });
-
-            let d = new Date(start);
-            while (d <= end) {
-                const key = d.toISOString().slice(0, 10);
-                const has = Object.prototype.hasOwnProperty.call(byKey, key);
-                const v = byKey[key];
-                const wi = weekIndex(d), wd = d.getUTCDay();
-                g.append('rect')
-                    .attr('x', wi * (cell + pad)).attr('y', wd * (cell + pad))
-                    .attr('width', cell).attr('height', cell).attr('rx', 2)
-                    .attr('fill', has ? color(v) : (BioRouterViz.dark ? '#454541' : '#e4e4e0'))
-                    .on('mouseover', function (event) {
-                        tooltip.style('opacity', 1).text(key + '\n' + (has ? v : 'No data'))
-                            .style('left', (event.pageX + 12) + 'px').style('top', (event.pageY - 10) + 'px');
-                    })
-                    .on('mouseout', function () { tooltip.style('opacity', 0); });
-                d = new Date(d.getTime() + 864e5);
-            }
-            const legendValues = span ? [vmin, (vmin + vmax) / 2, vmax] : [vmin];
-            const legendLabels = BioRouterViz.formatScaleValues(legendValues);
-            BioRouterViz.renderFigureLegend(document.getElementById('valueLegend'), [
-                ...legendValues.map((value, index) => ({ label: legendLabels[index], color: color(value) })),
-                { label: 'No data', color: BioRouterViz.dark ? '#454541' : '#e4e4e0' }
-            ]);
-            function* dayRows() {
-                for (let date = new Date(start); date <= end; date = new Date(date.getTime() + 864e5)) {
-                    const key = date.toISOString().slice(0, 10);
-                    yield [key, byKey[key]];
-                }
-            }
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Date', 'Value'], dayRows(),
-                'Calendar dates are timezone-independent. For duplicate dates, the last supplied value is used. A dash means no supplied observation, not zero.', dayCount);
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

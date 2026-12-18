@@ -673,8 +673,8 @@ async function runSelftest() {
         !fr.hasAttribute("srcdoc"),
       fr && fr.outerHTML.slice(0, 200)
     );
-    // A figure reports its height as `{ payload: { height } }` (`reportSize` in
-    // the autovis `_common.js`), and the frame grows to it. The SDK read a bare
+    // A figure reports its height as `{ payload: { height } }` (`figure.js` in
+    // the Auto Visualiser), and the frame grows to it. The SDK read a bare
     // `height`, which no figure sends, so every figure stayed clipped at the
     // frame's minimum (measured in Chrome).
     const fwin = fr && fr.contentWindow;

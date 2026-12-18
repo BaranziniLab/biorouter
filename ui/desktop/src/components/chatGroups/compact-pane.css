@@ -13,6 +13,7 @@
    the call, and ChatPaneFrame resets its own scroll to 0. */
 .br-chat-pane[data-pane-fit='compact'] {
   overflow: hidden;
+  position: relative;
 }
 
 /* Out of the flow, at a box of at least 360 by 270 that stops changing while
@@ -89,6 +90,7 @@
   gap: 4px;
   height: var(--chrome-height);
   padding-inline-end: 8px;
+  position: relative;
   overflow: hidden;
   box-shadow: inset 0 -1px var(--border-subtle);
 }
@@ -103,6 +105,7 @@
   display: grid;
   place-items: center;
   padding: 8px;
+  position: relative;
   overflow: hidden;
 }
 

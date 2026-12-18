@@ -11,6 +11,7 @@ import { transcriptCopy } from '../components/transcript/copy';
 
 const activityCopy = transcriptCopy.activity;
 
+/** `steerQueued`: nothing works until the person answers. With their words when some are waiting. */
 export type TrailingPhase = 'thinking' | 'running' | 'compacting' | 'steering' | 'steerQueued';
 
 export interface TrailingActivity {
@@ -140,11 +141,12 @@ export function deriveTrailingActivity({
     pendingSteer?.waitingOn?.reason === 'approval';
   if (chatState === ChatState.LoadingConversation) return null;
   if (waitsOnTheUser) {
-    if (!pendingSteer) return null;
+    // A question says it waits too. An approval or a credential card says so itself.
+    if (!pendingSteer && !(last && getElicitationContent(last))) return null;
     return {
       phase: 'steerQueued',
       label: activityCopy.waitingForAnswer,
-      steerText: pendingSteer.text,
+      steerText: pendingSteer?.text,
       since: undefined,
     };
   }

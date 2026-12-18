@@ -1,14 +1,21 @@
 /**
  * BR-71 §4.3 renderer side: one WebSocket per window to GET /ui/workspace.
  * Inbound workspace frames are applied through workspaceCommandRegistry (the
- * ChatGroupsProvider registers the real handler); every frame carrying a
+ * ChatGroupsProvider registers the real handler for the chat strip, and the app
+ * root the one for the side panel and the browser); every frame carrying a
  * request_id is answered with workspace_result. Outbound: debounced
- * workspace_echo layout reports (sendEcho is handed back to the provider).
+ * workspace_echo layout reports.
+ *
+ * Mounted once, at the app root, so the daemon still reaches this window with
+ * Settings or another page in front: a running chat's model goes on reading the
+ * side panel. The chat strip reports the layout (`sendWorkspaceEcho`), and the
+ * socket opens with the first report, because nothing here can be asked about a
+ * chat before one was opened.
  *
  * Reconnects with backoff; the daemon side is generation-guarded, so a
  * reconnect simply claims a new generation (WorkspaceBridge.attach).
  */
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getApiUrl } from '../config';
 import {
   applyWorkspaceCommand,
@@ -18,7 +25,6 @@ import {
 // State + layout types live in chatGroupsTypes, never in chatGroupsReducer —
 // the reducer imports them and re-exports nothing.
 import { leafGroupIds, type ChatGroupsState } from '../components/chatGroups/chatGroupsTypes';
-import { describePanel, type PanelDescriptor } from '../components/artifacts/panelAccessRegistry';
 
 type EchoLayoutGroup = {
   group_id: string;
@@ -31,15 +37,6 @@ export type EchoFrame = {
   window_id: string;
   focused_session: string | null;
   layout: EchoLayoutGroup[];
-  /**
-   * What the focused chat's preview panel is showing, if anything.
-   *
-   * Rides the echo rather than needing a round-trip, so "what is on screen?" is
-   * free. Deliberately a *descriptor* and never content: the daemon caps an
-   * inbound frame at 128 KiB and hands stored echoes to the model verbatim, so
-   * this must stay a handful of short strings.
-   */
-  panel?: PanelDescriptor;
 };
 
 /** How long a burst of layout changes is allowed to settle before it is reported. */
@@ -70,7 +67,6 @@ export function buildEchoFrame(
     type: 'workspace_echo',
     window_id: windowId,
     focused_session: focusedSession,
-    panel: describePanel(focusedSession),
     layout: leafGroupIds(state.layout)
       .map((groupId) => state.groups[groupId])
       .filter(Boolean)
@@ -86,21 +82,79 @@ export function buildEchoFrame(
   };
 }
 
-export function useWorkspaceChannel({
-  secret,
-  windowId,
-  enabled,
-}: {
-  secret: string | null;
-  windowId: string;
-  enabled: boolean;
-}): { sendEcho: (echo: EchoFrame) => void } {
+/** The chat strip's last report, kept here because the strip is unmounted on other pages. */
+let lastEcho: EchoFrame | null = null;
+let onEcho: ((echo: EchoFrame) => void) | null = null;
+
+/** Reports this window's layout to the daemon, after a burst of changes settles. */
+export function sendWorkspaceEcho(echo: EchoFrame): void {
+  lastEcho = echo;
+  onEcho?.(echo);
+}
+
+/**
+ * Another page is in front. The chats stay open here, so the layout stays as it was and the daemon
+ * still finds them in this window; none of them is the one the person is in.
+ */
+export function sendWorkspaceLeft(): void {
+  if (lastEcho) sendWorkspaceEcho({ ...lastEcho, focused_session: null });
+}
+
+/** Tests only: the last report must not leak across cases. */
+export function resetWorkspaceChannelForTests(): void {
+  lastEcho = null;
+  onEcho = null;
+}
+
+/** The daemon's key. Null: a page that has none, or is not in the desktop app's window. */
+function useSecret(): string | null {
+  const [secret, setSecret] = useState<string | null>(null);
+  useEffect(() => {
+    // The same capability probe renderer.tsx uses to detect the headless case.
+    if (typeof window.electron?.getSecretKey !== 'function') return;
+    let cancelled = false;
+    void Promise.resolve(window.electron.getSecretKey())
+      .then((key) => {
+        if (!cancelled) setSecret(key || null);
+      })
+      .catch(() => {
+        // No secret, no channel. The window keeps working without it.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return secret;
+}
+
+/** Keeps this window's channel to the daemon. Mounted once, at the app root. */
+export function useWorkspaceChannel(): void {
+  const secret = useSecret();
+  const [windowId, setWindowId] = useState<string | null>(() => lastEcho?.window_id ?? null);
   const socketRef = useRef<WebSocket | null>(null);
-  const echoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastEcho = useRef<EchoFrame | null>(null);
 
   useEffect(() => {
-    if (!enabled || !secret) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const report = (echo: EchoFrame) => {
+      setWindowId(echo.window_id);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        const ws = socketRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN && lastEcho) ws.send(JSON.stringify(lastEcho));
+      }, ECHO_DEBOUNCE_MS); // debounced (§4.3)
+    };
+    onEcho = report;
+    // The chat strip's effects run before this one, so its first report may be here already.
+    if (lastEcho) report(lastEcho);
+    return () => {
+      if (onEcho === report) onEcho = null;
+      if (timer) clearTimeout(timer);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!secret || !windowId) return;
     let disposed = false;
     let retryMs = 1000;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -123,7 +177,7 @@ export function useWorkspaceChannel({
       socketRef.current = ws;
       ws.onopen = () => {
         retryMs = 1000;
-        if (lastEcho.current) ws.send(JSON.stringify(lastEcho.current));
+        if (lastEcho) ws.send(JSON.stringify(lastEcho));
       };
       ws.onmessage = (event) => {
         let frame: WorkspaceCommand;
@@ -162,13 +216,13 @@ export function useWorkspaceChannel({
             if (ws.readyState !== WebSocket.OPEN) return;
             ws.send(
               JSON.stringify({
+                // First, so a handler can never overwrite the envelope's own
+                // fields and forge a different reply.
+                ...(result.data ?? {}),
                 type: 'workspace_result',
                 request_id: frame.request_id,
                 ok: result.ok,
                 detail: result.detail ?? '',
-                // Spread last so a handler can never overwrite the envelope's
-                // own fields and forge a different reply.
-                ...(result.data ?? {}),
               })
             );
           });
@@ -194,33 +248,5 @@ export function useWorkspaceChannel({
       if (retryTimer) clearTimeout(retryTimer);
       socketRef.current?.close();
     };
-  }, [enabled, secret, windowId]);
-
-  // A debounced echo must not outlive the provider: an unmounted window's timer
-  // firing into a torn-down environment is a leak, and in tests it is a leak
-  // that reports as an unrelated failure.
-  useEffect(
-    () => () => {
-      if (echoTimer.current) clearTimeout(echoTimer.current);
-      echoTimer.current = null;
-    },
-    []
-  );
-
-  return useMemo(
-    () => ({
-      sendEcho: (echo: EchoFrame) => {
-        lastEcho.current = echo;
-        if (echoTimer.current) clearTimeout(echoTimer.current);
-        echoTimer.current = setTimeout(() => {
-          echoTimer.current = null;
-          const ws = socketRef.current;
-          if (ws && ws.readyState === WebSocket.OPEN && lastEcho.current) {
-            ws.send(JSON.stringify(lastEcho.current));
-          }
-        }, ECHO_DEBOUNCE_MS); // debounced (§4.3)
-      },
-    }),
-    []
-  );
+  }, [secret, windowId]);
 }

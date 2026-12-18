@@ -1,7 +1,6 @@
-import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import MCPUIResourceRenderer from './MCPUIResourceRenderer';
+import MCPUIResourceRenderer, { artifactCardKind } from './MCPUIResourceRenderer';
 import { ThemeProvider } from '../contexts/ThemeContext';
 import type { EmbeddedResource } from '../api';
 import type { ArtifactSource } from './artifacts/artifactTypes';
@@ -9,20 +8,6 @@ import { toastError } from '../toasts';
 import { OPEN_IN_BROWSER_COPY } from '../utils/openInBrowser';
 
 vi.mock('../toasts', () => ({ toastError: vi.fn() }));
-
-// MCPUIResourceRenderer no longer imports '@mcp-ui/client' at all — the panel is
-// the only surface that renders a ui:// document. The mock stays anyway: it is
-// what makes `queryByTestId('mcp-ui-frame')` a real assertion. Without it, "no
-// iframe rendered" would pass even if the component started rendering one again,
-// since a bare UIResourceRenderer emits no identifiable test id.
-vi.mock('@mcp-ui/client', () => ({
-  UIResourceRenderer: vi.fn(() =>
-    React.createElement('iframe', {
-      'data-testid': 'mcp-ui-frame',
-      title: 'mock mcp ui frame',
-    })
-  ),
-}));
 
 function installElectron() {
   const openExternal = vi.fn().mockResolvedValue(undefined);
@@ -68,7 +53,7 @@ function renderResource(
   return { ...result, ...electron, onOpenArtifact };
 }
 
-function renderSubject(uri = 'ui://chart/visualization', onOpenArtifact = vi.fn()) {
+function renderSubject(uri = 'ui://agent-drafter/desk-planner', onOpenArtifact = vi.fn()) {
   const html = '<!doctype html><html><body><h1>Chart</h1></body></html>';
   const blob = window.btoa(html);
   return {
@@ -78,21 +63,16 @@ function renderSubject(uri = 'ui://chart/visualization', onOpenArtifact = vi.fn(
 }
 
 describe('MCPUIResourceRenderer', () => {
-  it('renders an HTML ui:// resource as a click-to-open card, never as an inline frame', () => {
-    // The whole point of this component: a figure has one display surface, the
-    // artifact side panel. An inline iframe here would be a second renderer of
-    // the same document with its own CSP and its own action channel.
-    const { html, onOpenArtifact } = renderSubject();
+  it('is a card that opens the application in the side panel, and draws nothing itself', () => {
+    // A figure never comes here: it is drawn in the answer (artifacts/InlineFigure.tsx).
+    const { container, html, onOpenArtifact } = renderSubject();
 
-    expect(screen.queryByTestId('mcp-ui-frame')).not.toBeInTheDocument();
-
-    const card = screen.getByRole('button', {
-      name: 'Open Chart Visualization in the artifact viewer',
-    });
+    const card = screen.getByRole('button', { name: 'Open Desk Planner in the side panel' });
+    expect(container.querySelector('iframe')).toBeNull();
     fireEvent.click(card);
 
     expect(onOpenArtifact).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'html', title: 'Chart Visualization', html })
+      expect.objectContaining({ kind: 'html', title: 'Desk Planner', html })
     );
   });
 
@@ -108,7 +88,7 @@ describe('MCPUIResourceRenderer', () => {
 
     expect(screen.getByRole('status')).toHaveTextContent('No browser-safe preview');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('mcp-ui-frame')).not.toBeInTheDocument();
+    expect(document.querySelector('iframe')).toBeNull();
     expect(onOpenArtifact).not.toHaveBeenCalled();
   });
 
@@ -127,7 +107,7 @@ describe('MCPUIResourceRenderer', () => {
       onOpenArtifact
     );
 
-    expect(screen.queryByTestId('mcp-ui-frame')).not.toBeInTheDocument();
+    expect(document.querySelector('iframe')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /open untrusted chart/i }));
 
     await waitFor(() =>
@@ -146,7 +126,7 @@ describe('MCPUIResourceRenderer', () => {
       onOpenArtifact
     );
 
-    expect(screen.queryByTestId('mcp-ui-frame')).not.toBeInTheDocument();
+    expect(document.querySelector('iframe')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /open report published/i }));
     await waitFor(() =>
       expect(openExternal).toHaveBeenCalledWith('https://example.test/report.html')
@@ -220,19 +200,29 @@ describe('MCPUIResourceRenderer', () => {
     );
   });
 
-  it.each([
-    ['ui://chart/visualization', 'figure', 'Figure'],
-    ['ui://dashboard/report', 'report', 'Report'],
-    ['ui://agent-drafter/researcher-impact-dashboard', 'app', 'Application'],
-  ])('names %s by its kind (%s), never by a MIME type', (uri, kind, label) => {
-    renderSubject(uri);
+  it('names an application by its kind, never by a MIME type', () => {
+    renderSubject();
     const card = screen.getByRole('button', { name: /^Open / });
-    expect(card).toHaveAttribute('data-artifact-kind', kind);
-    expect(card).toHaveTextContent(label);
+    expect(card).toHaveAttribute('data-artifact-kind', 'app');
+    expect(card).toHaveTextContent('Application');
     expect(card).not.toHaveTextContent('text/html');
   });
 
-  it('draws the card on the page: a hairline, no shadow, the full column', () => {
+  it('tells a page’s kind from its address, for the list of a chat’s artifacts', () => {
+    const page = { kind: 'html', title: 'Page', html: '<p>page</p>' } as ArtifactSource;
+    expect(artifactCardKind(page, 'ui://chart/visualization')).toBe('figure');
+    expect(artifactCardKind(page, 'ui://dashboard/report')).toBe('report');
+    expect(artifactCardKind(page, 'ui://agent-drafter/desk-planner')).toBe('app');
+    expect(
+      artifactCardKind({
+        kind: 'externalUrl',
+        title: 'Page',
+        url: 'https://example.test',
+      } as ArtifactSource)
+    ).toBe('page');
+  });
+
+  it('draws the card on the page: a quiet fill, no shadow, the full column', () => {
     renderSubject();
     const card = screen.getByRole('button', { name: /^Open / });
     expect(card).toHaveClass('br-artifact-card');

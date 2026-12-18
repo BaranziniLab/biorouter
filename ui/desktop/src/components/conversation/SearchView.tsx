@@ -8,6 +8,8 @@ import React, {
   useRef,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { firstPress } from '../../shortcuts/firstPress';
+import { matches } from '../../shortcuts/match';
 import SearchBar from './SearchBar';
 import {
   FindClearance,
@@ -383,10 +385,10 @@ export const SearchView: React.FC<PropsWithChildren<SearchViewProps>> = ({
   // Listen for keyboard events
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      const isMac = window.electron.platform === 'darwin';
+      const press = firstPress(e);
 
       // Handle ⌘F/Ctrl+F to show/focus search
-      if ((isMac ? e.metaKey : e.ctrlKey) && !e.shiftKey && e.key === 'f') {
+      if (matches(press, 'find.open')) {
         e.preventDefault();
         if (isSearchVisible && searchInputRef.current) {
           // If search is already visible, focus and select the input
@@ -400,7 +402,7 @@ export const SearchView: React.FC<PropsWithChildren<SearchViewProps>> = ({
       }
 
       // Handle ⌘E to use selection for find (Mac only)
-      if (isMac && e.metaKey && !e.shiftKey && e.key === 'e') {
+      if (matches(press, 'find.selection')) {
         // Don't handle ⌘E if we're in the search input - let the native behavior work
         if (e.target instanceof HTMLInputElement && e.target.id === 'search-input') {
           return;
@@ -411,16 +413,14 @@ export const SearchView: React.FC<PropsWithChildren<SearchViewProps>> = ({
         return;
       }
 
-      // Only handle ⌘G and ⇧⌘G if search is visible (Mac only)
-      if (isSearchVisible && isMac && e.metaKey && e.key === 'g') {
+      // Find next and previous (⌘G and ⇧⌘G, Ctrl+G and Ctrl+Shift+G), while the bar is open
+      if (!isSearchVisible) return;
+      if (matches(press, 'find.next')) {
         e.preventDefault();
-        if (e.shiftKey) {
-          // ⇧⌘G - Find Previous
-          handleNavigate('prev');
-        } else {
-          // ⌘G - Find Next
-          handleNavigate('next');
-        }
+        handleNavigate('next');
+      } else if (matches(press, 'find.previous')) {
+        e.preventDefault();
+        handleNavigate('prev');
       }
     };
 

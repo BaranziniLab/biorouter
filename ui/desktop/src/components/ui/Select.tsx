@@ -356,6 +356,7 @@ export const Select = (props: React.ComponentProps<typeof ReactSelect>) => {
         menuPortal: (base) => ({ ...base, zIndex: MENU_Z }),
         menuList: (base) => ({
           ...base,
+          position: 'relative',
           maxHeight: '240px',
           overflowY: 'auto',
           pointerEvents: 'auto',

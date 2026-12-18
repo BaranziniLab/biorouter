@@ -29,6 +29,10 @@ export function canResumeTransfer(transfer: CrewTransfer): boolean {
  * The `⋯` items every transfer record shares: Resume… (reopens the secure picker for the same
  * file or destination) and Remove from list, with what removing does and does not touch.
  * Nothing is offered while the transfer moves: Pause is its one action then.
+ *
+ * Removing an upload has no menu key: nothing asks first, and without its record an unfinished one
+ * cannot be resumed, nor a finished one attached. A finished download loses its record only, and
+ * an unfinished one asks in the system's file window (`forgetTransfer`), so those have Delete's.
  */
 export function TransferMenuItems({
   transfer,
@@ -41,26 +45,25 @@ export function TransferMenuItems({
 }) {
   const helpId = useId();
   if (transferStatePresentation(transfer).active) return null;
+  const unfinishedUpload = transfer.direction === 'upload' && transfer.state !== 'completed';
   return (
     <>
       {canResumeTransfer(transfer) ? (
-        <DropdownMenuItem onSelect={() => onResume(transfer)}>
+        <DropdownMenuItem action="pause-resume" onSelect={() => onResume(transfer)}>
           <Play aria-hidden />
           {filesCopy.resume}
         </DropdownMenuItem>
       ) : null}
       <DropdownMenuItem
+        action={transfer.direction === 'upload' ? null : 'delete'}
         onSelect={() => onRemove(transfer)}
         aria-describedby={helpId}
-        className="items-start"
       >
-        <Trash2 aria-hidden className="mt-0.5" />
+        <Trash2 aria-hidden className="mt-0.5 self-start" />
         <span className="flex min-w-0 flex-col">
           <span>{filesCopy.removeFromList}</span>
           <span id={helpId} className="crew-menu-help">
-            {transfer.direction === 'upload' && transfer.state !== 'completed'
-              ? filesCopy.removeUnfinishedUploadHelp
-              : filesCopy.removeFromListHelp}
+            {unfinishedUpload ? filesCopy.removeUnfinishedUploadHelp : filesCopy.removeFromListHelp}
           </span>
         </span>
       </DropdownMenuItem>

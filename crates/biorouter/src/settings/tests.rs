@@ -1246,7 +1246,7 @@ const VALUE_LABELS_WITH_THEIR_SETTING: &[(&str, &str)] = &[
     ("dictation.key", "fn"),
 ];
 
-/// `settings_search_paraphrases`: sixty phrases a person might use, written by hand, each with
+/// `settings_search_paraphrases`: sixty-two phrases a person might use, written by hand, each with
 /// the setting it should find in its top 3 (`settings_search_paraphrases.json`). Search is
 /// lexical, so a miss is fixed by a `words` entry or by the phrase, never by the ranker.
 #[test]
@@ -1258,7 +1258,7 @@ fn settings_search_paraphrases() {
     }
     let phrases: Vec<Phrase> =
         serde_json::from_str(include_str!("settings_search_paraphrases.json")).unwrap();
-    assert_eq!(phrases.len(), 60);
+    assert_eq!(phrases.len(), 62);
     let registry = registry();
     let mut misses = Vec::new();
     for Phrase { phrase, in_top_3 } in &phrases {

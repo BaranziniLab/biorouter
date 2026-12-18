@@ -4,7 +4,7 @@ import { InlineImage } from './InlineImage';
 import { extractImagePaths, removeImagePathsFromText } from '../utils/imageUtils';
 import { Message } from '../api';
 import MessageCopyLink from './MessageCopyLink';
-import { UserMessageProse, visibleUserText, type UserQuoteTarget } from './UserMessageProse';
+import { UserMessageProse, visibleUserText } from './UserMessageProse';
 import { MessageActions, MessageMetaAction } from './MessageMeta';
 import { ProvenanceChip } from './ProvenanceChip';
 import { formatMessageTimestamp } from '../utils/timeUtils';
@@ -71,7 +71,6 @@ const openSettingsByRoute = (): void => {
 };
 
 interface UserMessageProps {
-  quoteTarget?: UserQuoteTarget;
   message: Message;
   /**
    * Save an edit. Returning `false` refuses it before anything changed — a chat held for its Crew
@@ -101,7 +100,6 @@ interface UserMessageProps {
 }
 
 export default function UserMessage({
-  quoteTarget,
   message,
   onMessageUpdate,
   onSendAgain,
@@ -543,10 +541,6 @@ export default function UserMessage({
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLElement>) => {
       if (e.nativeEvent.isComposing || editComposing.current) return;
-      window.electron.logInfo(
-        `Key pressed: ${e.key}, metaKey: ${e.metaKey}, ctrlKey: ${e.ctrlKey}`
-      );
-
       // Dictation first: the chord, Enter (stops, never saves) and Escape (cancels
       // the dictation, not the edit) while it holds the editor.
       if (dictation.handleKeyDown(e)) return;
@@ -567,7 +561,6 @@ export default function UserMessage({
       } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
         // ⌘↵ is the card's primary action, Save, the same as its filled button.
         e.preventDefault();
-        window.electron.logInfo('Cmd+Enter detected, calling handleSave');
         handleSave('edit');
       }
     },
@@ -656,6 +649,8 @@ export default function UserMessage({
           // tooltips do.
           <div
             data-testid="message-edit-card"
+            // Escape in here is the edit's, its buttons included (`useStopKey`).
+            data-message-editor=""
             className={cn(
               'w-full rounded-container px-4 pt-3 pb-2 text-text-default',
               composerCardSurfaceClassName
@@ -825,9 +820,6 @@ export default function UserMessage({
                       the text it is, which is honest: the backend ignored it
                       too. */}
                   <UserMessageProse
-                    message={message}
-                    text={displayText}
-                    target={quoteTarget}
                     contentRef={contentRef}
                     clamped={isClamped}
                     className="min-w-0 text-body leading-[calc(var(--text-body)+8px)] text-text-default whitespace-pre-wrap break-words"

@@ -23,6 +23,18 @@
     box-shadow var(--dur-fast) var(--ease-out);
 }
 
+/* ── The answers to a question, above the card ──────────────────────────── */
+
+/* With the composer's own 4px gap this stands 8px above the card. While something is typed the row
+   is gone to the eye, the pointer and Tab, and keeps its place: nothing moves with the first letter. */
+.br-composer-answers {
+  margin-bottom: 4px;
+}
+
+.br-composer-answers[inert] {
+  visibility: hidden;
+}
+
 /* ── The queue, at the top of the card ───────────────────────────────────── */
 
 .br-queue {
@@ -83,6 +95,7 @@
   max-height: 14rem;
   margin: 0;
   padding: 0;
+  position: relative;
   overflow-y: auto;
   list-style: none;
 }
@@ -357,6 +370,7 @@
 
 .br-quote-chip__text {
   max-height: calc(4 * var(--text-secondary--line-height));
+  position: relative;
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -959,6 +973,30 @@
 .br-mention-menu [role='option'][data-selected] {
   background-color: var(--overlay-hover);
   color: var(--text-default);
+}
+
+/* A bundle's skills follow its row with no mark of their own, one step in from its name: the row's
+   12px inset, its 16px mark and the 8px gap after it, then the 12px step the Skills list of the `+`
+   popover takes. The mark alone does not grow with the text. */
+.br-mention-menu [role='option'][data-member] {
+  padding-inline-start: calc(16px + 32px * var(--app-font-scale, 1));
+}
+
+.br-mention-chevron {
+  width: var(--icon-chip);
+  height: var(--icon-chip);
+  color: var(--text-muted);
+  transition: rotate var(--dur-fast) var(--ease-out);
+}
+
+.br-mention-chevron[data-open] {
+  rotate: 90deg;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .br-mention-chevron {
+    transition: none;
+  }
 }
 
 /* @ws WS-COMPOSER end: the chat composer's own recipes */

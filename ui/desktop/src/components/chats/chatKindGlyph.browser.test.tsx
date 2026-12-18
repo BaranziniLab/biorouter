@@ -4,9 +4,9 @@
  *
  * jsdom computes no colour and no box, so `ChatKindIcon.test.tsx` can only
  * assert that the rules exist. This file checks what they do: the lock badge
- * of a private glyph uses its body's ink, an ACP chat retains its distinct
- * plug with and without that badge, and the glyph takes the 16px row slot even when
- * a caller still passes a 14px size class. A second test paints the document
+ * of a private glyph uses its body's ink, every kind can be told from every
+ * other at 16px on a 1x screen, public and private, and the glyph takes the 16px
+ * row slot even when a caller still passes a 14px size class. Another test paints the document
  * tab strip: the active tab's glyph follows the tab's ink (and the unfocused
  * group's muted ink), and a tier nobody has read is dimmed while a private
  * glyph under the master switch's "off" draws no badge.
@@ -30,7 +30,7 @@ vi.mock('../ConfigContext', () => ({ usePrivacyTiersEnabled: () => true }));
 
 import { ChatKindIcon } from './ChatKindIcon';
 import { Clock, Info, Skill } from '../icons/app-icons';
-import type { ChatKindSource } from './chatKind';
+import { chatIconFor, type ChatKind, type ChatKindSource } from './chatKind';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // A browser ignores Tailwind's `@theme` at-rule, and the palette scale
@@ -57,31 +57,33 @@ body { margin: 0; padding: 16px; background: var(--background-default); color: v
 .probe-default { color: var(--text-default); }
 .sheet { display: grid; grid-template-columns: repeat(2, 220px); gap: 0 16px; }`;
 
-const KINDS: Array<[string, ChatKindSource]> = [
-  ['Chat', { name: 'Cohort query' }],
-  ['ACP chat', { name: 'Renamed', acp: { client: 'Explorer' } }],
-  ['Crew task', { name: 'Crew · #methods · Plot', working_dir: '/x/crew/tasks' }],
-  ['Sub-agent', { name: 'Worker', session_type: 'sub_agent' }],
-  ['Branch', { name: 'Fork', diverged_from: 's0' }],
-  ['Application', { name: 'app:spec-002' }],
-  ['Scheduled run', { name: 'Nightly', session_type: 'scheduled' }],
-  ['Terminal', { name: 'zsh', session_type: 'terminal' }],
-];
+const KIND_SOURCES: Record<ChatKind, ChatKindSource> = {
+  chat: { name: 'Cohort query' },
+  acp: { name: 'Renamed', acp: { client: 'Explorer' } },
+  crew: { name: 'Crew · #methods · Plot', working_dir: '/x/crew/tasks' },
+  branch: { name: 'Fork', diverged_from: 's0' },
+  subagent: { name: 'Worker', session_type: 'sub_agent' },
+  app: { name: 'app:spec-002' },
+  scheduled: { name: 'Nightly', session_type: 'scheduled' },
+  workflow: { name: 'Weekly refresh', origin: 'workflow' },
+  terminal: { name: 'zsh', session_type: 'terminal' },
+};
+const KINDS = Object.entries(KIND_SOURCES) as Array<[ChatKind, ChatKindSource]>;
 
 function sheet(): string {
-  const rows = KINDS.flatMap(([label, session], i) =>
+  const rows = KINDS.flatMap(([kind, session], i) =>
     (['public', 'private'] as const).map(
       (tier) =>
         `<div class="row"${i === 0 ? ' data-active' : ''}>${renderToStaticMarkup(
           <ChatKindIcon
             session={session}
             tier={tier}
-            testId={`${label}-${tier}`}
+            testId={`${kind}-${tier}`}
             isActive={i === 0}
             // A caller that still passes the old 14px box: the slot must win.
             className="h-3.5 w-3.5"
           />
-        )}<span>${label}${tier === 'private' ? ', private' : ''}</span></div>`
+        )}<span>${chatIconFor(kind, tier).label}</span></div>`
     )
   );
   return `<div class="sheet">${rows.join('')}</div>
@@ -152,7 +154,6 @@ interface Paint {
     height: number;
     body: string;
     badge: string | null;
-    plug: boolean;
     label: string | null;
   }>;
 }
@@ -177,7 +178,6 @@ const paint = (page: Page): Promise<Paint> =>
           height: rect.height,
           body: body ? getComputedStyle(body).stroke : '',
           badge: badge ? getComputedStyle(badge).stroke : null,
-          plug: !!body?.closest('svg.lucide-plug'),
           label: svg.getAttribute('aria-label'),
         };
       }),
@@ -244,7 +244,10 @@ describe('chat glyphs in a real engine', () => {
             'g[mask] svg path',
             '.br-icon-lock-badge rect',
           ].map(read),
-          mask: read('mask rect'),
+          mask: [...document.querySelectorAll('mask rect')].map((rect) => {
+            const style = getComputedStyle(rect);
+            return [style.stroke, style.vectorEffect];
+          }),
           chart: read('#data'),
         };
       });
@@ -252,7 +255,12 @@ describe('chat glyphs in a real engine', () => {
       expect(marks.viewport).toEqual([24, 24]);
       for (const extent of marks.drawn) expect(extent).toBeCloseTo(16, 3);
       for (const stroke of marks.strokes) expect(stroke).toEqual(['1.25px', 'non-scaling-stroke']);
-      expect(marks.mask).toEqual(['1.5px', 'none']);
+      // The cutout is plain geometry: a stroke would widen it and grey its edges.
+      expect(marks.mask).toEqual([
+        ['none', 'none'],
+        ['none', 'none'],
+        ['none', 'none'],
+      ]);
       expect(marks.chart).toEqual(['2px', 'none']);
     } finally {
       await page.close();
@@ -265,7 +273,7 @@ describe('chat glyphs in a real engine', () => {
         if (!browser) return;
         const dir = process.env.WS_ICONS_SHOT_DIR;
         const page = await browser.newPage({
-          viewport: { width: 520, height: 280 },
+          viewport: { width: 520, height: 310 },
           deviceScaleFactor: dir ? 2 : 1,
         });
         try {
@@ -276,14 +284,9 @@ describe('chat glyphs in a real engine', () => {
           expect(result.accent).not.toBe(result.muted);
           for (const glyph of result.glyphs) {
             expect([glyph.width, glyph.height], glyph.id).toEqual([16, 16]);
-            const acp = glyph.id.startsWith('ACP chat-');
-            expect(glyph.plug, glyph.id).toBe(acp);
-            if (acp) {
-              expect(glyph.label, glyph.id).toBe(
-                glyph.id.endsWith('-private') ? 'ACP chat, private' : 'ACP chat'
-              );
-            }
-            const active = glyph.id.startsWith('Chat-');
+            const [kind, tier] = glyph.id.split('-') as [ChatKind, 'public' | 'private'];
+            expect(glyph.label, glyph.id).toBe(chatIconFor(kind, tier).label);
+            const active = kind === 'chat';
             expect(glyph.body, glyph.id).toBe(active ? result.ink : result.muted);
             if (glyph.id.endsWith('-private')) {
               expect(glyph.badge, glyph.id).toBe(glyph.body);
@@ -302,6 +305,63 @@ describe('chat glyphs in a real engine', () => {
       }, 30_000);
     }
   }
+
+  /**
+   * Nine kinds, each with and without the lock, at the size and density where
+   * they are hardest to tell apart. Read back from the painted pixels: the share
+   * of ink two glyphs have in common. A private Crew task and a private chat, one
+   * bubble under one lock, share the most (0.79).
+   */
+  it('tells every kind apart at 16px on a 1x screen, public and private', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const page = await browser.newPage({ viewport: { width: 520, height: 310 } });
+    try {
+      await page.setContent(html('parchment', false), { waitUntil: 'load' });
+      const shot = (await page.screenshot()).toString('base64');
+      const glyphs = await page.evaluate(async (png) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.width;
+        canvas.height = image.height;
+        const context = canvas.getContext('2d')!;
+        context.drawImage(image, 0, 0);
+        return [...document.querySelectorAll<SVGSVGElement>('svg.br-chat-kind-icon')].map((svg) => {
+          const box = svg.getBoundingClientRect();
+          const { data } = context.getImageData(box.x, box.y, 16, 16);
+          const grey = Array.from({ length: 256 }, (_, i) => data[i * 4]);
+          const ground = Math.max(...grey);
+          const ink = ground - Math.min(...grey);
+          return {
+            id: svg.getAttribute('data-testid')!,
+            whole: [box.x % 1, box.y % 1],
+            cover: grey.map((value) => (ground - value) / ink),
+          };
+        });
+      }, shot);
+      expect(glyphs).toHaveLength(KINDS.length * 2);
+      const alike: Array<[number, string]> = [];
+      for (const [i, a] of glyphs.entries()) {
+        expect(a.whole, a.id).toEqual([0, 0]);
+        for (const b of glyphs.slice(i + 1)) {
+          let shared = 0;
+          let either = 0;
+          for (const [at, cover] of a.cover.entries()) {
+            shared += Math.min(cover, b.cover[at]);
+            either += Math.max(cover, b.cover[at]);
+          }
+          alike.push([shared / either, `${a.id} / ${b.id}`]);
+        }
+      }
+      alike.sort((x, y) => y[0] - x[0]);
+      const [most, pair] = alike[0];
+      expect(most, `the two most alike: ${pair}`).toBeLessThan(0.85);
+    } finally {
+      await page.close();
+    }
+  }, 30_000);
+
   /**
    * The strip's "active row". The tab family sets `color` on `.br-tab`, and the
    * glyph's own `text-text-muted` utility would pin it muted beside a

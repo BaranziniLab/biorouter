@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { isBrowserSurface } from '../../utils/surface';
+import { keyAria, withKeyHint } from '../../shortcuts/hint';
 import { SidebarTrigger, useSidebar } from '../ui/sidebar';
 
 export { SIDEBAR_RAIL_MIN_WIDTH as SIDEBAR_COMPACT_TITLE_WIDTH } from './yieldLadder';
@@ -37,8 +37,6 @@ export function TitlebarControls({ hidden, isMacOS }: TitlebarControlsProps) {
   if (hidden || showRail) return null;
 
   const expanded = isMobile ? openMobile : open;
-  const desktop = !isBrowserSurface();
-  const shortcut = !desktop ? '' : isMacOS ? ' ⌘B' : ' Ctrl+B';
   return (
     <div
       data-testid="titlebar-controls"
@@ -58,9 +56,9 @@ export function TitlebarControls({ hidden, isMacOS }: TitlebarControlsProps) {
         shape="round"
         aria-label="Conversations"
         aria-controls="conversations-column"
-        aria-keyshortcuts={desktop ? (isMacOS ? 'Meta+B' : 'Control+B') : undefined}
+        aria-keyshortcuts={keyAria('conversations.toggle')}
         aria-pressed={expanded}
-        title={`${expanded ? 'Hide' : 'Show'} conversations${shortcut}`}
+        title={withKeyHint(`${expanded ? 'Hide' : 'Show'} conversations`, 'conversations.toggle')}
         style={{ width: TOGGLE_SIZE, height: TOGGLE_SIZE }}
         className="no-drag text-text-muted hover:!bg-background-fill-strong hover:text-text-default"
       />

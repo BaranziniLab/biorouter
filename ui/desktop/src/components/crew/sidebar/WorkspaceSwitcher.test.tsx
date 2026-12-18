@@ -5,6 +5,7 @@ import { groupedFingerprint, workspaceKeyFingerprint } from '../dialogs/fingerpr
 import { forgetJoinContext, updateJoinContext } from '../onboarding/joinContext';
 import { connectionBarCopy } from '../channel/copy';
 import { crewStatusCopy } from '../state/copy';
+import { itemLabel, menuKeys } from '../test/menuKeys';
 import { sidebarCopy } from './copy';
 import { offersReconnect, unavailableReason } from './WorkspaceMenu';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
@@ -407,9 +408,7 @@ describe('WorkspaceSwitcher', () => {
   it('lists the workspace items, the connection tools, and Add a workspace', async () => {
     renderWithCrew(<WorkspaceSwitcher />);
     const { menu } = await openMenu();
-    const names = within(menu)
-      .getAllByRole('menuitem')
-      .map((item) => item.textContent);
+    const names = within(menu).getAllByRole('menuitem').map(itemLabel);
     // Signed in: no "Sign in…" under "Signed in as @alice" (T-40).
     expect(names).toEqual([
       copy.general,
@@ -686,6 +685,104 @@ describe('unavailableReason', () => {
   });
 });
 
+describe('the workspace menu’s keys', () => {
+  /** Every item at once: an open workspace, a known fingerprint, and a sign-in that is needed. */
+  const everything = () => {
+    const snapshot = makeSnapshot();
+    const keyed = {
+      ...connection,
+      workspace_public_key: '9dacd3e46f083a8a5b76c22ba7c39d939c81538ed20c6ee33e46c9d92931cad3',
+    };
+    return makeController({
+      connection: keyed,
+      connections: [keyed],
+      snapshot: { ...snapshot, workspace: { ...snapshot.workspace, governance: 'open' } },
+    });
+  };
+  /** The items of a connected workspace, in order, each with its letter. */
+  const CONNECTED: [string, string][] = [
+    [copy.general, 'T'],
+    [copy.invite('Fixture'), 'P'],
+    [copy.people, 'M'],
+    [copy.privacy, 'Y'],
+    [copy.access, 'G'],
+    [copy.createTeam, 'N'],
+    [copy.browse, 'B'],
+    [copy.disconnect, 'D'],
+    [copy.settings, 'F'],
+    [copy.add, 'A'],
+  ];
+
+  it('gives every item its letter, the fingerprint’s Copy too', async () => {
+    renderWithCrew(<WorkspaceSwitcher />, everything());
+    const { menu } = await openMenu();
+    await within(menu).findByRole('menuitem', { name: copy.copyFingerprintLabel });
+    expect(menuKeys(menu)).toEqual([[copy.copyFingerprint, 'C'], ...CONNECTED]);
+  });
+
+  it('gives Reconnect and Sign in… theirs while a sign-in is needed', async () => {
+    renderWithCrew(<WorkspaceSwitcher />, { ...everything(), status: 'sign-in-needed' });
+    const { menu } = await openMenu();
+    const keys = new Map(menuKeys(menu));
+    expect(keys.get(copy.reconnect)).toBe('O');
+    expect(keys.get(copy.signIn)).toBe('S');
+    expect(keys.get(copy.disconnect)).toBe('D');
+  });
+
+  it('runs an item by its letter, right after a click opened the menu', async () => {
+    const controller = everything();
+    renderWithCrew(<WorkspaceSwitcher />, controller);
+    const { user } = await openMenu();
+    await user.keyboard('y');
+    expect(controller.openDialog).toHaveBeenCalledWith({
+      kind: 'workspace-settings',
+      tab: 'privacy',
+    });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+
+  it('leaves an item that is not ready alone', async () => {
+    const controller = makeController({ snapshot: null, observedPrivacy: null, status: 'offline' });
+    renderWithCrew(<WorkspaceSwitcher />, controller);
+    const { user, menu } = await openMenu();
+    await user.keyboard('t');
+    expect(controller.openDialog).not.toHaveBeenCalled();
+    expect(menu).toBeInTheDocument();
+  });
+
+  it('opens Add a workspace by its letter, then answers the submenu’s', async () => {
+    const controller = everything();
+    renderWithCrew(<WorkspaceSwitcher />, controller);
+    const { user } = await openMenu();
+    await user.keyboard('a');
+    const join = await screen.findByRole('menuitem', { name: copy.addJoin });
+    await waitFor(() => expect(join).toHaveFocus());
+    expect(menuKeys(join.closest<HTMLElement>('[role="menu"]')!)).toEqual([
+      [copy.addJoin, 'J'],
+      [copy.addOpen, 'O'],
+      [copy.addHost, 'H'],
+    ]);
+    await user.keyboard('h');
+    expect(controller.openDialog).toHaveBeenCalledWith({ kind: 'host' });
+  });
+
+  it('keeps a joiner’s helper under its label, and the letter beside both', async () => {
+    renderWithCrew(
+      <WorkspaceSwitcher />,
+      makeController({ snapshot: null, observedPrivacy: null, status: 'not-joined' })
+    );
+    const { menu } = await openMenu();
+    for (const name of [copy.reconnect, copy.disconnect]) {
+      const item = within(menu).getByRole('menuitem', { name });
+      const [words, hint] = Array.from(item.children);
+      expect(item.children).toHaveLength(2);
+      expect(words).toHaveClass('flex-col');
+      expect(words.querySelector('[data-crew-join-code-kept]')).not.toBeNull();
+      expect(hint).toHaveAttribute('data-slot', 'menu-key');
+    }
+  });
+});
+
 describe('the workspace menu in an open workspace (OW-2)', () => {
   it('adds Browse channels… after Create team…, opening the whole workspace’s list', async () => {
     const snapshot = makeSnapshot();
@@ -696,9 +793,7 @@ describe('the workspace menu in an open workspace (OW-2)', () => {
       })
     );
     const { user, menu } = await openMenu();
-    const names = within(menu)
-      .getAllByRole('menuitem')
-      .map((item) => item.textContent);
+    const names = within(menu).getAllByRole('menuitem').map(itemLabel);
     expect(names.indexOf(copy.browse)).toBe(names.indexOf(copy.createTeam) + 1);
     await user.click(within(menu).getByRole('menuitem', { name: copy.browse }));
     expect(view.controller.openDialog).toHaveBeenCalledWith({ kind: 'browse-channels' });

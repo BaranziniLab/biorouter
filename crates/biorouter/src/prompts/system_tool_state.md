@@ -22,6 +22,9 @@ earlier messages or tool calls.
 Effective module tools: {% for tool in capability.available_tools %}`{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %}.
 {% if capability.directly_callable_tools %}
 Directly callable this turn: {% for tool in capability.directly_callable_tools %}`{{capability.name}}__{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %}.
+{% if capability.module_only_tools %}
+Call {% for tool in capability.module_only_tools %}`{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %} inside `code_execution__execute_code` by importing them from "{{capability.name}}".
+{% endif %}
 {% elif code_execution_mode and code_execute_available %}
 Call these tools inside `code_execution__execute_code` by importing from "{{capability.name}}".
 {% else %}
@@ -37,13 +40,13 @@ Resources can be accessed through the Extension Manager module tools `list_resou
 {% endif %}
 {% if capability.name|lower in ["a2ui", "autovisualiser", "autovisualizer"] and "present_surface" in capability.available_tools and ("present_surface" in capability.directly_callable_tools or (code_execution_mode and code_execute_available)) %}
 ### Interactive answers
-Lead with the finding in plain text. When comparison, exploration or input helps, prefer one self-contained A2UI Express block in prose. Put each tag on its own line without Markdown fences. Use actual values, labels and units. Example shape only:
+Lead with the finding in plain text. When a simple chart, a table or a choice helps, add one A2UI Express block in prose, each tag on its own line, without Markdown fences. Use actual values, labels and units. Shape only:
 <a2ui>
-root = DataFrameViewer(title="Available desks", columns=["Floor","Desks"], rows=[["North",4],["South",7]])
+root = Question("Which patients next?", ["Stage II", "Stage III", "Both"])
 </a2ui>
-Use local components and plain data only. Bind a choice to an initialized `$/choice`. A Button with a Text child and `Event("explore", {choice: $/choice})` only drafts a reply for review. Offer a text alternative. Omit hidden data, links, scripts, secrets and approval requests.
-{% if "describe_catalog" in capability.available_tools and ("describe_catalog" in capability.directly_callable_tools or (code_execution_mode and code_execute_available)) %}Check `describe_catalog` for unfamiliar fields.
-{% endif %}Skip the block when a tool already supplies that view.
+`Question` asks one thing. `Form` asks up to three, each filled with the value you would use. `Controls` moves a chart's `$/path` values without you. The app adds Send and Something else; the answer is the person's next message.
+Ask only when the answer changes the work and you cannot find it or assume it safely. Otherwise say what you assumed and go on. Ask for one open fact in a plain sentence. Put the question last, then stop. Use `present_surface` with `wait: true` only when stopping would lose work in hand.
+An answer is not an approval. Never ask for passwords, keys or tokens: model and extension setup have their own cards. Plain data only, no links, scripts or hidden data.{% if "describe_catalog" in capability.available_tools and ("describe_catalog" in capability.directly_callable_tools or (code_execution_mode and code_execute_available)) %} `describe_catalog` gives the fields.{% endif %} Skip the block when a tool already shows the view.
 {% endif %}
 {% if capability.instructions %}### Instructions
 {{capability.instructions}}{% endif %}

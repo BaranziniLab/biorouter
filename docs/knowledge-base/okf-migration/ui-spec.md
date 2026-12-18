@@ -426,7 +426,8 @@ file is **split in two**: `KBSelectorMenu.tsx` (the `Popover` + `Command` picker
 an implementer would otherwise have to discover:
 
 - **`KnowledgeView.tsx`'s ⌘K handler currently toggles the palette.** It re-points at the picker, not
-  the manager — ⌘K is "switch base", which is what it has always meant.
+  the manager — ⌘K is "switch base", which is what it has always meant. (2026-12: ⌘K now searches
+  chats everywhere, and the base picker opens from its button.)
 - **`KBSelectorTrigger` has two consumers**, the Knowledge view and
   `components/bottom_menu/BottomMenuKnowledgeSelection.tsx`, the chat-side KB chip. **The chip adopts
   the new trigger.** The same task should be the same shape in both places, and the chip is the

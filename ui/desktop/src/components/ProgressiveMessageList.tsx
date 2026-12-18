@@ -1,3 +1,4 @@
+import { inCallOrder } from '../a2ui/ask/callOrder';
 import type { Prompt } from '../a2ui/protocol';
 import { withSteerRecoveries, type SteerRecovery } from '../utils/steerRecovery';
 /**
@@ -28,6 +29,7 @@ import { ChatType } from '../types/chat';
 import TurnActivityIndicator from './TurnActivityIndicator';
 import { deriveTrailingActivity, type PendingSteer } from '../utils/trailingActivity';
 import { ChatState } from '../types/chatState';
+import { matches } from '../shortcuts/match';
 import type { ArtifactSource } from './artifacts/artifactTypes';
 import { cn } from '../utils';
 import {
@@ -46,6 +48,20 @@ import { asTranscriptNotice, isTurnStoppedNotice } from './conversation/turnStop
 
 /** A row's key: its id, or its place and time for a row the daemon has not named yet. */
 const rowKey = (message: Message, index: number) => message.id ?? `msg-${index}-${message.created}`;
+
+/**
+ * Who a quotation of this row names. A message another chat or Biorouter itself
+ * wrote is neither the person's nor the agent's, so it names the conversation.
+ */
+function quoteTitle({ content, metadata }: Message, isUser: boolean): string | undefined {
+  if (metadata.provenance) return undefined;
+  if (!isUser) return 'Agent response';
+  const typed =
+    !metadata.decisionId &&
+    !metadata.decisionSummary &&
+    content.every(({ type }) => type === 'text' || type === 'image');
+  return typed ? 'Your message' : undefined;
+}
 
 /**
  * The transcript's viewport: the scroll area's own, else the nearest scroll
@@ -93,10 +109,6 @@ interface ProgressiveMessageListProps {
     editType?: 'diverge' | 'edit'
   ) => unknown;
   onRenderingComplete?: () => void; // Callback when all messages are rendered
-  submitElicitationResponse?: (
-    elicitationId: string,
-    userData: Record<string, unknown> | null
-  ) => Promise<void>;
   onA2UIPrompt?: Prompt;
   quoteScope?: string;
   onOpenArtifact: (artifact: ArtifactSource) => void;
@@ -142,7 +154,6 @@ export default function ProgressiveMessageList({
   isStreamingMessage = false, // Whether messages are currently being streamed
   onMessageUpdate,
   onRenderingComplete,
-  submitElicitationResponse,
   onA2UIPrompt,
   quoteScope,
   onOpenArtifact,
@@ -156,8 +167,9 @@ export default function ProgressiveMessageList({
   onSendAgain,
   canStopTurn = true,
 }: ProgressiveMessageListProps) {
+  // A question is kept before the call that asked it, so a reloaded chat draws them as they came.
   const messages = useMemo(
-    () => withSteerRecoveries(storedMessages, steerRecoveries),
+    () => inCallOrder(withSteerRecoveries(storedMessages, steerRecoveries)),
     [storedMessages, steerRecoveries]
   );
   const recoveryIds = useMemo(
@@ -327,11 +339,8 @@ export default function ProgressiveMessageList({
       return;
     }
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const isMac = window.electron.platform === 'darwin';
-      const isSearchShortcut = (isMac ? e.metaKey : e.ctrlKey) && e.key === 'f';
-
-      if (isSearchShortcut) {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (matches(event, 'find.open')) {
         // Immediately render all messages when search is triggered (the batch
         // timer is cleared by the effect above when `hidden` changes).
         rememberEnd();
@@ -447,6 +456,7 @@ export default function ProgressiveMessageList({
               data-role="assistant"
               data-gap={gap}
               data-motion-still={motionStill}
+              data-message-id={message.id ?? undefined}
               data-testid="message-container"
             >
               {decisionMarker ? (
@@ -475,16 +485,14 @@ export default function ProgressiveMessageList({
             // The answer under this row floats its actions into it.
             data-actions-below={underActions[index] ? '' : undefined}
             data-motion-still={motionStill}
+            // Where a quotation of this row comes from (`TranscriptSelectionMenu`).
+            data-message-id={message.id ?? undefined}
+            data-quote-title={quoteTitle(message, isUser)}
             data-testid="message-container"
           >
             {isUser ? (
               !isToolResponseOnly(message) && (
                 <UserMessage
-                  quoteTarget={
-                    liveChat && onA2UIPrompt
-                      ? { sessionId: chat.sessionId, scope: quoteScope }
-                      : undefined
-                  }
                   sessionIncarnation={sessionIncarnation}
                   message={message}
                   onMessageUpdate={recoveryIds.has(message.id) ? undefined : onMessageUpdate}
@@ -506,7 +514,6 @@ export default function ProgressiveMessageList({
                   index === messages.length - 1 &&
                   message.role === 'assistant'
                 }
-                submitElicitationResponse={submitElicitationResponse}
                 onOpenArtifact={onOpenArtifact}
                 onRunInTerminal={onRunInTerminal}
                 workingDir={workingDir}
@@ -531,7 +538,6 @@ export default function ProgressiveMessageList({
     toolCallNotifications,
     isStreamingMessage,
     onMessageUpdate,
-    submitElicitationResponse,
     onA2UIPrompt,
     quoteScope,
     onOpenArtifact,

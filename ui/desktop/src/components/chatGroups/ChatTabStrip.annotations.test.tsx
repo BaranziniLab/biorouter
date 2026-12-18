@@ -115,15 +115,17 @@ describe('ChatTabStrip — the subagent badge', () => {
       expect(badgeIn(container, 'tab-1')).toBeNull();
     });
 
-    it('takes only sub_agent from the row, not the other kinds', () => {
+    it('takes the other kinds from the row as they are, and calls none a sub-agent', () => {
       const { container } = renderStrip({
         tabs: [tab(), tab({ tabId: 'tab-2', sessionId: 's2', title: 'Nightly' })],
         sessionTypes: { s1: 'terminal', s2: 'scheduled' },
       });
-      for (const id of ['tab-1', 'tab-2']) {
-        const glyph = container.querySelector(`[data-tab-id="${id}"] [data-chat-kind]`);
-        expect(glyph?.getAttribute('data-chat-kind')).toBe('chat');
-      }
+      const kindOf = (id: string) =>
+        container
+          .querySelector(`[data-tab-id="${id}"] [data-chat-kind]`)
+          ?.getAttribute('data-chat-kind');
+      expect(kindOf('tab-1')).toBe('terminal');
+      expect(kindOf('tab-2')).toBe('scheduled');
     });
 
     it('still marks from the annotation when the row has not answered', () => {

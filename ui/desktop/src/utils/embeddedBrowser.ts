@@ -28,6 +28,9 @@ import {
   type ManagedAppPreviewBackend,
 } from './managedAppPreviewPolicy';
 import { managedAppSession, type ManagedAppPreviewSession } from './managedAppPreviewSession';
+import { launchPrivateModel } from './appLaunchLink';
+import { panelBench } from './panelBench';
+import { attachPageContextMenu } from '../browser/pageContextMenu';
 import { PREVIEW_ACTIVITY_IDLE, PREVIEW_ACTIVITY_INSTALL } from './previewActivity';
 import {
   canonicalHost,
@@ -51,6 +54,10 @@ import {
   type BrowserPreferencesStore,
 } from '../browser/preferences';
 import type { SearchEngine } from '../browser/addressBar';
+import { matches, matchesChord, type KeyPress } from '../shortcuts/match';
+import { ANSWERED_THERE, pageCommand } from '../shortcuts/pageCommand';
+import { systemFromPlatform } from '../shortcuts/platform';
+import { shortcut, type CommandId } from '../shortcuts/registry';
 import type {
   EmbeddedBrowserBookmark,
   EmbeddedBrowserDownload,
@@ -106,6 +113,18 @@ const EMBEDDED_PARTITION = 'persist:biorouter-embedded-browser';
 export type EmbeddedBrowserBounds = { x: number; y: number; width: number; height: number };
 
 /**
+ * A page's state as the panel draws it (context.md 4.1): what the model may read is main's
+ * answer, shown there and never decided there. `answer` is under the chat's current provider.
+ * `local` is true for a page on this computer or its network, and for an application whose own
+ * agent may run on a private model, which a public model can never be allowed to read.
+ */
+export type PanelPageState = EmbeddedBrowserState & {
+  site: string | null;
+  answer: 'yes' | 'no' | null;
+  local: boolean;
+};
+
+/**
  * What the main process knows about one web contents of the browser partition: a tab or a
  * popup window. The local network rule (BB-06) and the popup rule (BB-04) read it.
  */
@@ -144,12 +163,33 @@ type Entry = {
   claimTimer: ReturnType<typeof setTimeout> | null;
   noticedPermissions: Set<string>;
   /**
-   * BB-15: the chat whose agent opened this tab, or opened the tab that opened it. `null` for a
-   * tab the person opened, which the agent cannot see.
+   * The chat whose agent opened this page, or whose agent's operation opened the page that
+   * opened it. Driving no longer asks it (context.md 4.1): `chat` and `agentMayUse` decide.
    */
   agentSession: string | null;
-  /** The tab's id in the agent's tool results (`t2`). */
-  agentLabel: string | null;
+  /**
+   * Whose panel holds the page (context.md 4.1): set by `bind`, from the renderer's panel. `null`
+   * before the chat has an id. An agent tab knows its chat from the start.
+   */
+  chat: string | null;
+  /** The panel tab whose CURRENT place this page is (`p-4`), else null: only in a tab's history. */
+  panelTab: string | null;
+  /** The person hid the tab from the agent (context.md 4.3); copied from the opener until `bind`. */
+  hidden: boolean;
+  /** Who opened the page: the agent's own tab is open to a public model without an answer (4.2). */
+  openedBy: PageOwner;
+  /**
+   * A Biorouter application's own agent works with a private model: `true`, `false`, or `null`
+   * when the launch answer did not say (the stricter side each way, 4.6). Unused for a website.
+   */
+  appPrivateModel: boolean | null;
+  /**
+   * Answers the person gave before the chat had an id, with the provider the line named; they go to
+   * the chat on `bind`.
+   */
+  pendingAnswers: Map<string, { answer: SiteAnswer; provider: string | null }>;
+  /** Agent operations running on this page: a visit made meanwhile is not the person's history. */
+  agentOps: number;
   /** While an agent operation dispatches input, input events are the agent's, not the person's. */
   agentInputDepth: number;
   /** When the person (not the agent) last pressed a key, clicked or touched this page. */
@@ -208,6 +248,168 @@ function viewKey(window: BrowserWindow, viewId: string): string {
 
 function entryFor(window: BrowserWindow, viewId: string): Entry | undefined {
   return views.get(viewKey(window, viewId));
+}
+
+// ---------------------------------------------------------------------------------------------
+// What a chat's agent may use (context.md 4.1). One rule, asked before every read, picture,
+// snapshot and act and again before anything taken from a page is handed back. `tier` and
+// `provider` are the daemon's, copied from its frame by the window's own renderer.
+// ---------------------------------------------------------------------------------------------
+
+export type PageOwner = 'person' | 'agent';
+export type SiteAnswer = 'yes' | 'no';
+export type AgentUse = 'yes' | 'hidden' | 'ask' | 'declined' | 'local' | 'gone';
+export type AgentTier = 'private' | 'public';
+
+/** What the rule reads about one page. Pure data, so the rule is one table to test. */
+export type AgentUseFacts = {
+  chat: string | null;
+  panelTab: string | null;
+  /** The page has a document (not dropped, not ended). */
+  loaded: boolean;
+  hidden: boolean;
+  openedBy: PageOwner;
+  /** On this computer or its network (`record.localPageHost`). */
+  local: boolean;
+  /** A Biorouter application, and what its launch said about its own model. */
+  app: boolean;
+  appPrivateModel: boolean | null;
+};
+
+/**
+ * The one rule (context.md 4.1), in its order: gone, hidden, local, declined, ask, yes. With a
+ * private model every bound, loaded page that is not hidden is open; with a public model a page
+ * needs the site's `yes` in this chat, unless the agent opened it.
+ */
+export function decideAgentUse(
+  facts: AgentUseFacts,
+  sessionId: string,
+  tier: AgentTier,
+  answer: SiteAnswer | null
+): AgentUse {
+  if (facts.chat !== sessionId || facts.panelTab === null || !facts.loaded) return 'gone';
+  if (facts.hidden) return 'hidden';
+  if (tier === 'public') {
+    // Unknown is the stricter side: an application that did not say runs on a private model.
+    if (facts.local || (facts.app && facts.appPrivateModel !== false)) return 'local';
+    if (answer === 'no') return 'declined';
+    if (answer !== 'yes' && facts.openedBy !== 'agent') return 'ask';
+  }
+  return 'yes';
+}
+
+/** A site, as the person is asked about it: the host without `www.`; `app:<id>` for an application. */
+export function siteOfUrl(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+  const host = canonicalHost(parsed.hostname);
+  if (!host) return null;
+  return host.startsWith('www.') ? host.slice(4) : host;
+}
+
+/**
+ * The person's answers per chat, under the provider they were given for (context.md 4.1). In
+ * memory only: nothing of this is written to disk. A private frame or a frame naming another
+ * provider empties a chat's answers, so a move to another provider asks again by itself.
+ */
+export class SiteAnswerBook {
+  private readonly chats = new Map<
+    string,
+    { provider: string | null; sites: Map<string, SiteAnswer> }
+  >();
+
+  /**
+   * The daemon spoke for `sessionId` with this tier and provider. True when the chat's answers
+   * or their stamp changed, so the chat's pages are sent again and the line comes back.
+   */
+  noteFrame(sessionId: string, tier: AgentTier, provider: string): boolean {
+    const chat = this.chats.get(sessionId);
+    if (!chat) {
+      this.chats.set(sessionId, { provider, sites: new Map() });
+      return false;
+    }
+    if (tier === 'private') {
+      const changed = chat.sites.size > 0 || chat.provider !== provider;
+      chat.sites.clear();
+      chat.provider = provider;
+      return changed;
+    }
+    if (chat.provider === null) {
+      // Only a "no" is kept without a provider (`record`): it stays a no for the one that speaks.
+      chat.provider = provider;
+      return false;
+    }
+    if (chat.provider === provider) return false;
+    // Another provider: its answers start empty, and the stamp moved, so the line comes back.
+    chat.provider = provider;
+    chat.sites.clear();
+    return true;
+  }
+
+  answer(sessionId: string, site: string | null): SiteAnswer | null {
+    if (!site) return null;
+    return this.chats.get(sessionId)?.sites.get(site) ?? null;
+  }
+
+  /**
+   * `provider` is the one the line named, and the answer is for that one and no other: the chat's
+   * answers for another provider go first, and a frame of another provider will not adopt this
+   * one. A yes that names nobody is not recorded.
+   */
+  record(sessionId: string, site: string, answer: SiteAnswer, provider: string | null): void {
+    if (provider === null && answer === 'yes') return;
+    let chat = this.chats.get(sessionId);
+    if (!chat) {
+      chat = { provider, sites: new Map() };
+      this.chats.set(sessionId, chat);
+    } else if (provider !== null && chat.provider !== provider) {
+      chat.sites.clear();
+      chat.provider = provider;
+    }
+    chat.sites.set(site, answer);
+  }
+
+  /**
+   * The person moved the chat to `provider` in the window. Answers for another one go at once, so
+   * moving away and back asks again although the daemon never spoke in between. This never adds an
+   * answer. True when some went.
+   */
+  movedTo(sessionId: string, provider: string): boolean {
+    const chat = this.chats.get(sessionId);
+    if (!chat || chat.provider === provider) return false;
+    const changed = chat.sites.size > 0;
+    chat.provider = provider;
+    chat.sites.clear();
+    return changed;
+  }
+
+  forget(sessionId: string): void {
+    this.chats.delete(sessionId);
+  }
+
+  clear(): void {
+    this.chats.clear();
+  }
+}
+
+const siteAnswers = new SiteAnswerBook();
+
+/**
+ * The size a page view takes before its first load: the rectangle the panel last reported in
+ * that window, else 540 by 800. A hidden view never takes a new size, and one loaded at 0 by 0
+ * can never be pictured (context.md 3.6).
+ */
+const lastPanelRects = new Map<number, EmbeddedBrowserBounds>();
+const DEFAULT_PAGE_SIZE = { width: 540, height: 800 };
+
+function initialBounds(window: BrowserWindow): EmbeddedBrowserBounds {
+  const last = window.isDestroyed() ? undefined : lastPanelRects.get(window.webContents.id);
+  return last ? { ...last } : { x: 0, y: 0, ...DEFAULT_PAGE_SIZE };
 }
 
 /** The browser's own state folder (history, bookmarks, settings, the import manifest). */
@@ -577,10 +779,93 @@ function currentUrl(entry: Entry): string {
   return entry.view.webContents.isDestroyed() ? '' : entry.view.webContents.getURL();
 }
 
-function readState(entry: Entry): EmbeddedBrowserState {
+/** The site the person is asked about for this page; an application's is `app:<id>`. */
+function siteOfEntry(entry: Entry): string | null {
+  if (entry.managed) return `app:${entry.managed.scope.appId}`;
+  if (entry.view.webContents.isDestroyed() || entry.blankRefusal) return null;
+  return siteOfUrl(entry.view.webContents.getURL());
+}
+
+function entryLoaded(entry: Entry): boolean {
+  const contents = entry.view.webContents;
+  if (contents.isDestroyed() || contents.isCrashed()) return false;
+  const url = contents.getURL();
+  return url !== '' && url !== 'about:blank';
+}
+
+function agentUseFactsOf(entry: Entry): AgentUseFacts {
+  return {
+    chat: entry.chat,
+    panelTab: entry.panelTab,
+    loaded: entryLoaded(entry),
+    hidden: entry.hidden,
+    openedBy: entry.openedBy,
+    local: entry.record.localPageHost !== null,
+    app: Boolean(entry.managed),
+    appPrivateModel: entry.appPrivateModel,
+  };
+}
+
+/** The one rule for one page of this main process (context.md 4.1). */
+function agentMayUseEntry(
+  entry: Entry,
+  sessionId: string,
+  tier: AgentTier,
+  provider: string
+): AgentUse {
+  siteAnswersHeard(sessionId, tier, provider);
+  return decideAgentUse(
+    agentUseFactsOf(entry),
+    sessionId,
+    tier,
+    siteAnswers.answer(sessionId, siteOfEntry(entry))
+  );
+}
+
+/**
+ * The daemon spoke for a chat (a panel or a browser frame). When that empties the chat's answers
+ * or moves its stamp, the chat's pages are sent again, so the line above each comes back.
+ */
+export function siteAnswersHeard(sessionId: string, tier: AgentTier, provider: string): void {
+  if (!siteAnswers.noteFrame(sessionId, tier, provider)) return;
+  for (const entry of views.values()) {
+    if (entry.chat === sessionId) pushState(entry);
+  }
+}
+
+/** The person gave the chat another model in the window: answers for another provider go. */
+export function chatMovedToProvider(sessionId: string, provider: string): void {
+  if (!siteAnswers.movedTo(sessionId, provider)) return;
+  for (const entry of views.values()) {
+    if (entry.chat === sessionId) pushState(entry);
+  }
+}
+
+/** A chat was deleted: its answers go. */
+export function forgetChatSiteAnswers(sessionId: string): void {
+  siteAnswers.forget(sessionId);
+  for (const entry of views.values()) {
+    if (entry.chat === sessionId) pushState(entry);
+  }
+}
+
+/** The page's own answer for the bar: under the chat's current stamp, or one given before the chat had an id. */
+function answerOfEntry(entry: Entry): SiteAnswer | null {
+  const site = siteOfEntry(entry);
+  if (!site) return null;
+  if (entry.chat === null) return entry.pendingAnswers.get(site)?.answer ?? null;
+  return siteAnswers.answer(entry.chat, site);
+}
+
+function readState(entry: Entry): PanelPageState {
   const contents = entry.view.webContents;
   const url = contents.getURL();
   return {
+    site: siteOfEntry(entry),
+    answer: answerOfEntry(entry),
+    local:
+      entry.record.localPageHost !== null ||
+      Boolean(entry.managed && entry.appPrivateModel !== false),
     url: entry.blankRefusal ? '' : shownUrl(entry, url).slice(0, MAX_PAGE_URL_CHARS),
     title: contents.getTitle().slice(0, MAX_PAGE_TITLE_CHARS),
     managedApp: Boolean(entry.managed),
@@ -661,12 +946,75 @@ function sendToOwner(entry: Entry, channel: string, payload: unknown): void {
   if (!entry.window.isDestroyed() && !owner.isDestroyed()) owner.send(channel, payload);
 }
 
-function sendShortcut(entry: Entry, action: EmbeddedBrowserShortcut['action']): void {
-  if (action !== 'close-tab' && !entry.window.isDestroyed()) {
-    // The address field and the find field live in the renderer, which must hold focus first.
+type PageShortcut = EmbeddedBrowserShortcut extends infer Sent
+  ? Sent extends { viewId: string }
+    ? Omit<Sent, 'viewId'>
+    : never
+  : never;
+
+function sendShortcut(entry: Entry, shortcut: PageShortcut): void {
+  if (shortcut.action !== 'close-tab' && !entry.window.isDestroyed()) {
+    // What the key acts on lives in the renderer, which must hold focus first.
     entry.window.webContents.focus();
   }
-  sendToOwner(entry, 'embedded-browser:shortcut', { viewId: entry.viewId, action });
+  sendToOwner(entry, 'embedded-browser:shortcut', { viewId: entry.viewId, ...shortcut });
+}
+
+const SYSTEM = systemFromPlatform(process.platform);
+
+/** Electron's report of a key, as the app's own listeners read one. A repeat reads as a press. */
+const keyPressOf = (input: Electron.Input): KeyPress => ({
+  key: input.key,
+  code: input.code,
+  metaKey: input.meta,
+  ctrlKey: input.control,
+  altKey: input.alt,
+  shiftKey: input.shift,
+  isComposing: input.isComposing,
+});
+
+const hasModifier = (press: KeyPress) => press.metaKey || press.ctrlKey || press.altKey;
+
+/**
+ * The app's command for a key pressed in a web page, when the app's page is the one to answer it
+ * (⌃Tab, the numbers, F6). The menu's own keys reach it from here as they are. Two stay with the
+ * web page: F2 edits a cell in a spreadsheet, and ⌘U underlines.
+ */
+export function appCommandOf(press: KeyPress, system = SYSTEM): CommandId | null {
+  const id = pageCommand(press, { system, surface: 'desktop', inTerminal: false, inText: true });
+  if (!id || ANSWERED_THERE.has(id) || id === 'files.attach') return null;
+  return id === 'chat.rename' && !hasModifier(press) ? null : id;
+}
+
+/** A key that writes in a page or submits it; Space and the arrows only scroll one. */
+export function typesIntoPage(
+  input: Pick<Electron.Input, 'key' | 'meta' | 'control' | 'alt'>
+): boolean {
+  if (input.meta || input.control || input.alt) return false;
+  return input.key === 'Enter' || (input.key !== ' ' && [...input.key].length === 1);
+}
+
+/**
+ * The person typed in a tab the agent opened: it is theirs from now on (context.md 4.2), so a
+ * public model is asked about for its sites like in any other tab of theirs. The panel's own record
+ * of the tab follows, and binds the page again as the person's.
+ */
+function takenOver(entry: Entry): void {
+  if (entry.openedBy !== 'agent') return;
+  entry.openedBy = 'person';
+  sendToOwner(entry, 'embedded-browser:taken-over', { viewId: entry.viewId });
+  pushState(entry);
+}
+
+/**
+ * The person's own press in a page the agent opened sends it to another site. The agent chose the
+ * site its tab was on, not this one, so the tab is the person's from here on. Within the site the
+ * tab stays the agent's, and what an operation of the agent does is never the person's.
+ */
+function personLeavesSite(entry: Entry, url: string): boolean {
+  if (entry.openedBy !== 'agent' || entry.agentOps > 0 || entry.agentInputDepth > 0) return false;
+  if (Date.now() - entry.personInputAt > USER_GESTURE_WINDOW_MS) return false;
+  return siteOfUrl(url) !== siteOfEntry(entry);
 }
 
 const HARDENED_PREFERENCES = {
@@ -799,10 +1147,14 @@ function installWindowOpenHandler(
               sendToOwnerByWindow(entry.window, 'embedded-browser:state', { viewId, state }),
             inherit: record,
           });
-          // A tab an agent tab opened is the agent's too, and the agent sees it (BB-04).
-          if (entry.agentSession) {
-            child.agentSession = entry.agentSession;
-            child.agentLabel = nextAgentLabel(entry.window, entry.agentSession);
+          // The agent's when its own running operation caused it, else the person's (context.md
+          // 4.1). It starts hidden when the page that opened it is hidden, so a document opened
+          // from a hidden page cannot be read through its new tab; `bind` takes over from here.
+          child.chat = entry.chat;
+          child.hidden = entry.hidden;
+          if (entry.agentOps > 0 && entry.chat) {
+            child.openedBy = 'agent';
+            child.agentSession = entry.chat;
           }
           child.claimTimer = setTimeout(() => {
             child.claimTimer = null;
@@ -814,6 +1166,8 @@ function installWindowOpenHandler(
             viewId,
             url: target,
             foreground: details.disposition !== 'background-tab',
+            hidden: child.hidden,
+            openedBy: child.openedBy,
           });
           return view.webContents;
         },
@@ -963,7 +1317,7 @@ function registerEntry(
   }
 ): Entry {
   const contents = view.webContents;
-  const bounds = { x: 0, y: 0, width: 0, height: 0 };
+  const bounds = initialBounds(window);
   const entry: Entry = {
     view,
     window,
@@ -984,7 +1338,13 @@ function registerEntry(
     claimTimer: null,
     noticedPermissions: new Set(),
     agentSession: null,
-    agentLabel: null,
+    chat: null,
+    panelTab: null,
+    hidden: false,
+    openedBy: 'person',
+    appPrivateModel: null,
+    pendingAnswers: new Map(),
+    agentOps: 0,
     agentInputDepth: 0,
     personInputAt: 0,
     agentDownload: null,
@@ -1028,6 +1388,7 @@ function registerEntry(
     // address bar, so it never carries the person's local access.
     entry.record.personNavigation = false;
     guardNavigation(event, url);
+    if (!event.defaultPrevented && personLeavesSite(entry, url)) takenOver(entry);
   });
   contents.on('will-redirect', guardNavigation);
 
@@ -1071,21 +1432,26 @@ function registerEntry(
     entry.record.personNavigation = false;
     pushState(entry);
   });
+  // The person's own history only (context.md 4.1): a visit the agent's operation made is not
+  // written, and neither is one in a tab the agent opened that the person has not taken over.
+  const visitIsPersons = () =>
+    !managed &&
+    entry.agentOps === 0 &&
+    (entry.openedBy === 'person' || entry.record.personNavigation);
   contents.on('did-navigate', (_event, url) => {
     if (entry.leavingRefusal) dropRefusedEntry(entry);
     entry.revision += 1;
+    const persons = visitIsPersons();
     commitRecord(entry.record, url);
-    // The person's own history only: pages the agent opened are not suggestions for the person.
-    if (!managed && !entry.agentSession) browserStore().recordVisit(url, contents.getTitle());
+    if (persons) browserStore().recordVisit(url, contents.getTitle());
     pushState(entry);
   });
   // Without this the URL bar goes stale on every single-page-app route change.
   contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
     entry.revision += 1;
+    const persons = visitIsPersons();
     if (isMainFrame) entry.record.personNavigation = false;
-    if (!managed && isMainFrame && !entry.agentSession) {
-      browserStore().recordVisit(url, contents.getTitle());
-    }
+    if (isMainFrame && persons) browserStore().recordVisit(url, contents.getTitle());
     pushState(entry);
   });
   contents.on('page-title-updated', (_event, title) => {
@@ -1145,58 +1511,74 @@ function registerEntry(
   // application menu, so these also win over its accelerators.
   contents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
-    const mod = process.platform === 'darwin' ? input.meta : input.control;
-    const key = input.key.toLowerCase();
+    if (entry.agentInputDepth === 0 && typesIntoPage(input)) takenOver(entry);
+    const press = keyPressOf(input);
     const take = () => event.preventDefault();
-    if (mod && !input.alt && key === 'l') {
+    // A held key runs once. Its repeats are taken as well, or the page or the menu would have them.
+    // Zooming is the one that goes on.
+    const takeOnce = () => {
       take();
-      sendShortcut(entry, 'focus-address');
-    } else if (mod && !input.alt && key === 'r') {
-      take();
+      return !input.isAutoRepeat;
+    };
+    const pressed = (...ids: CommandId[]) =>
+      ids.some((id) => matches(press, id, SYSTEM, 'desktop'));
+    // The page's own history. `go.back` has other keys, which move the caret in a page's field.
+    const goes = (id: 'go.back' | 'go.forward') => matchesChord(press, shortcut(id).keys[SYSTEM]!);
+    if (pressed('composer.focus')) {
+      if (takeOnce()) sendShortcut(entry, { action: 'focus-address' });
+    } else if (matches({ ...press, shiftKey: false }, 'view.reload', SYSTEM, 'desktop')) {
+      if (!takeOnce()) return;
       entry.record.personNavigation = true;
       if (input.shift) contents.reloadIgnoringCache();
       else contents.reload();
-    } else if (mod && !input.alt && (key === '[' || key === ']')) {
-      take();
+    } else if (goes('go.back')) {
+      if (!takeOnce()) return;
       entry.record.personNavigation = true;
-      if (key === '[' && contents.navigationHistory.canGoBack())
-        contents.navigationHistory.goBack();
-      if (key === ']' && contents.navigationHistory.canGoForward())
-        contents.navigationHistory.goForward();
-    } else if (
-      process.platform !== 'darwin' &&
-      input.alt &&
-      !input.control &&
-      (key === 'arrowleft' || key === 'arrowright')
-    ) {
-      take();
+      if (contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack();
+    } else if (goes('go.forward')) {
+      if (!takeOnce()) return;
       entry.record.personNavigation = true;
-      if (key === 'arrowleft' && contents.navigationHistory.canGoBack())
-        contents.navigationHistory.goBack();
-      if (key === 'arrowright' && contents.navigationHistory.canGoForward())
-        contents.navigationHistory.goForward();
-    } else if (mod && !input.alt && !input.shift && key === 'f' && !managed) {
-      take();
-      sendShortcut(entry, 'find');
-    } else if (mod && !input.alt && !input.shift && key === 'w') {
-      take();
-      sendShortcut(entry, 'close-tab');
-    } else if (mod && !input.alt && (key === '=' || key === '+') && !managed) {
+      if (contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward();
+    } else if (pressed('find.open') && !managed) {
+      if (takeOnce()) sendShortcut(entry, { action: 'find' });
+    } else if (pressed('tab.close')) {
+      if (takeOnce()) sendShortcut(entry, { action: 'close-tab' });
+    } else if (pressed('view.zoomIn') && !managed) {
       take();
       stepZoom(contents, 'in');
       pushState(entry);
-    } else if (mod && !input.alt && key === '-' && !managed) {
+    } else if (pressed('view.zoomOut') && !managed) {
       take();
       stepZoom(contents, 'out');
       pushState(entry);
-    } else if (mod && !input.alt && key === '0' && !managed) {
+    } else if (pressed('view.zoomReset') && !managed) {
       take();
       stepZoom(contents, 'reset');
       pushState(entry);
-    } else if (!mod && !input.alt && key === 'escape' && contents.isLoading()) {
+    } else if (press.key === 'Escape' && !hasModifier(press) && contents.isLoading()) {
       take();
       contents.stop();
+    } else {
+      const command = appCommandOf(press);
+      if (command && takeOnce()) sendShortcut(entry, { action: 'command', command });
     }
+  });
+
+  // A page's own menu (context.md 8): Ask about it and Copy on a selection or an image, the edit
+  // items in a field, never a password field. It works on every page, hidden or the agent's.
+  attachPageContextMenu(contents, {
+    owner: () => (entryFor(window, viewId) === entry && !window.isDestroyed() ? window : null),
+    page: () => ({
+      viewId,
+      title: contents.isDestroyed() ? '' : contents.getTitle().slice(0, MAX_PAGE_TITLE_CHARS),
+      url: entry.managed
+        ? `application ${entry.managed.scope.appId}`
+        : shownUrl(entry, contents.isDestroyed() ? '' : contents.getURL()).slice(
+            0,
+            MAX_PAGE_URL_CHARS
+          ),
+    }),
+    send: (ask) => sendToOwnerByWindow(window, 'embedded-browser:ask', ask),
   });
 
   window.contentView.addChildView(view);
@@ -1288,6 +1670,8 @@ export function createEmbeddedBrowser(
           void managedAppLaunchUrl(managed.scope).then(
             (url) => {
               if (entryFor(window, viewId) === entry && !contents.isDestroyed()) {
+                // Asked again with every launch link (context.md 4.6).
+                entry.appPrivateModel = launchPrivateModel(url);
                 void contents.loadURL(url);
               }
             },
@@ -1344,6 +1728,15 @@ export function setEmbeddedBrowserBounds(
   const entry = entryFor(window, viewId);
   if (!entry) return;
   entry.bounds = bounds;
+  // The next page made in this window starts at this size (context.md 3.6).
+  if (bounds.width >= 1 && bounds.height >= 1 && !window.isDestroyed()) {
+    lastPanelRects.set(window.webContents.id, {
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.round(bounds.width),
+      height: Math.round(bounds.height),
+    });
+  }
   entry.view.setBounds({
     x: Math.round(bounds.x),
     y: Math.round(bounds.y),
@@ -1468,12 +1861,17 @@ export function dismissEmbeddedBrowserNotice(window: BrowserWindow, viewId: stri
   pushState(entry);
 }
 
+/**
+ * Show downloads: the file this tab just saved, in its folder, else the person's Downloads folder.
+ * The renderer names neither path.
+ */
 export function showEmbeddedBrowserDownload(window: BrowserWindow, viewId: string): boolean {
   const entry = entryFor(window, viewId);
-  const id = entry?.download?.id;
+  if (!entry) return false;
+  const id = entry.download?.id;
   const saved = id ? completedDownloadPath(id) : null;
-  if (!saved) return false;
-  shell.showItemInFolder(saved);
+  if (saved) shell.showItemInFolder(saved);
+  else void shell.openPath(app.getPath('downloads'));
   return true;
 }
 
@@ -1554,87 +1952,6 @@ async function reloadManagedAppIfIdle(
   }
 }
 
-export function embeddedBrowserState(
-  window: BrowserWindow,
-  viewId: string
-): EmbeddedBrowserState | null {
-  const entry = entryFor(window, viewId);
-  return entry ? readState(entry) : null;
-}
-
-/**
- * The visible text of the embedded page, for the agent.
- *
- * Runs in the page's own world via `executeJavaScript`, which is the only way
- * in: the view shares no origin with the renderer and has no preload. The
- * expression interpolates only a main-process-clamped integer limit, and the
- * result remains untrusted page content.
- */
-export async function readEmbeddedBrowserText(
-  window: BrowserWindow,
-  viewId: string,
-  maxChars: number
-): Promise<{
-  url: string;
-  title: string;
-  sourceRevision: string;
-  text: string;
-  truncated: boolean;
-} | null> {
-  const entry = entryFor(window, viewId);
-  if (!entry) return null;
-  const contents = entry.view.webContents;
-  const limit = Number.isFinite(maxChars) ? Math.min(40_000, Math.max(0, Math.floor(maxChars))) : 0;
-  // Never return the previous document while a navigation is visibly in
-  // progress. A caller can retry once the toolbar reports the committed state.
-  if (contents.isLoadingMainFrame()) return null;
-
-  // A navigation can commit while executeJavaScript is crossing the process
-  // boundary. Retry once so text, URL and revision always describe one document.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const revision = entry.revision;
-    const url = contents.getURL();
-    const snapshot = (await contents.executeJavaScript(
-      `(() => { const text = (document.body && document.body.innerText) || ""; const limit = ${limit}; return { text: text.slice(0, limit), truncated: text.length > limit }; })()`
-    )) as { text?: unknown; truncated?: unknown };
-    if (revision !== entry.revision || url !== contents.getURL()) continue;
-    return {
-      url: shownUrl(entry, url).slice(0, MAX_PAGE_URL_CHARS),
-      title: contents.getTitle().slice(0, MAX_PAGE_TITLE_CHARS),
-      sourceRevision: sourceRevision(entry),
-      text: typeof snapshot?.text === 'string' ? snapshot.text : '',
-      truncated: snapshot?.truncated === true,
-    };
-  }
-  return null;
-}
-
-/**
- * A PNG of the embedded page.
- *
- * `capturePage` grabs the compositor's current surface rather than forcing a
- * render, so it works while the view is occluded or off-screen, but returns the
- * *last painted frame* for a hidden window and an **empty image** if the view
- * was hidden and then navigated. Callers must check for the empty case — the
- * failure mode is a zero-byte buffer, not a rejection.
- */
-export async function captureEmbeddedBrowser(
-  window: BrowserWindow,
-  viewId: string
-): Promise<{ png: Buffer; width: number; height: number; sourceRevision: string } | null> {
-  const entry = entryFor(window, viewId);
-  if (!entry) return null;
-  const contents = entry.view.webContents;
-  if (contents.isLoadingMainFrame()) return null;
-  const revision = sourceRevision(entry);
-  const url = contents.getURL();
-  const image = await contents.capturePage();
-  if (image.isEmpty()) return null;
-  if (revision !== sourceRevision(entry) || url !== contents.getURL()) return null;
-  const size = image.getSize();
-  return { png: image.toPNG(), width: size.width, height: size.height, sourceRevision: revision };
-}
-
 /** Everything a page stores, except cookies: see `clearManagedAppSiteData`. */
 const MANAGED_APP_SITE_STORAGES: NonNullable<Electron.ClearStorageDataOptions['storages']> = [
   'filesystem',
@@ -1712,6 +2029,13 @@ export function destroyEmbeddedBrowser(window: BrowserWindow, viewId: string): v
 
 /** Tears down every view belonging to a window that is closing. */
 export function destroyEmbeddedBrowsersForWindow(window: BrowserWindow): void {
+  try {
+    lastPanelRects.delete(window.webContents.id);
+    // The agent's copies of this window's figures and files go with it (context.md 4.7).
+    panelBench().drop(window);
+  } catch {
+    // The window is already gone, and its rectangle with it at the next window id.
+  }
   for (const [key, entry] of [...views.entries()]) {
     if (entry.window !== window) continue;
     views.delete(key);
@@ -1731,48 +2055,54 @@ export function registerEmbeddedBrowserOwnerTeardown(window: BrowserWindow): voi
 }
 
 // ---------------------------------------------------------------------------------------------
-// Agent tabs (BB-12 to BB-15). The driver in `browser/agent/driver.ts` uses these; nothing else
-// in main gives the agent a way to a page. An agent tab is an ordinary browser tab of the
-// window, on the same partition and with the same guards, that remembers which chat's agent
-// opened it. The person's own tabs have no `agentSession` and stay invisible to the agent.
+// The agent's pages (BB-12 to BB-15, context.md 4). The driver in `browser/agent/driver.ts` and
+// `panelPages.ts` use these; nothing else in main gives the agent a way to a page. Every page of
+// a chat's panel counts, the person's and the agent's, applications included, and the one rule
+// above decides each use. An agent tab is an ordinary page of the window, on the same partition
+// and with the same guards, that the agent opened.
 // ---------------------------------------------------------------------------------------------
 
-const agentLabelCounters = new Map<string, number>();
 let agentTabSequence = 0;
-
-function agentKey(window: BrowserWindow, sessionId: string): string {
-  return `${window.webContents.id}:${sessionId}`;
-}
-
-function nextAgentLabel(window: BrowserWindow, sessionId: string): string {
-  const key = agentKey(window, sessionId);
-  const next = (agentLabelCounters.get(key) ?? 0) + 1;
-  agentLabelCounters.set(key, next);
-  return `t${next}`;
-}
 
 export type AgentTabInfo = {
   viewId: string;
-  label: string;
+  /** The side panel's id for this page (`p-4`), or null before the panel bound it. */
+  tab: string | null;
   contents: WebContents;
   visible: boolean;
+  /** The address; for an application never its address, `application <id>` (4.6). */
   url: string;
   title: string;
   isLoading: boolean;
   personInputAt: number;
+  openedBy: PageOwner;
+  hidden: boolean;
+  /** A Biorouter application's id, and what its launch said about its own model. */
+  appId: string | null;
+  appPrivateModel: boolean | null;
+  /** The site the person answers for, `app:<id>` for an application. */
+  site: string | null;
 };
 
 function agentTabInfo(entry: Entry): AgentTabInfo {
   const contents = entry.view.webContents;
+  const raw = contents.isDestroyed() ? '' : contents.getURL();
   return {
     viewId: entry.viewId,
-    label: entry.agentLabel ?? entry.viewId,
+    tab: entry.panelTab,
     contents,
     visible: isShown(entry),
-    url: contents.isDestroyed() ? '' : contents.getURL().slice(0, MAX_PAGE_URL_CHARS),
+    url: entry.managed
+      ? `application ${entry.managed.scope.appId}`
+      : shownUrl(entry, raw).slice(0, MAX_PAGE_URL_CHARS),
     title: contents.isDestroyed() ? '' : contents.getTitle().slice(0, MAX_PAGE_TITLE_CHARS),
     isLoading: !contents.isDestroyed() && contents.isLoading(),
     personInputAt: entry.personInputAt,
+    openedBy: entry.openedBy,
+    hidden: entry.hidden,
+    appId: entry.managed ? entry.managed.scope.appId : null,
+    appPrivateModel: entry.managed ? entry.appPrivateModel : null,
+    site: siteOfEntry(entry),
   };
 }
 
@@ -1786,22 +2116,93 @@ function isShown(entry: Entry): boolean {
   );
 }
 
-/** The agent tabs of one chat in one window, oldest first. */
+/**
+ * Every page of one chat in one window, oldest first: the panel's pages bound to the chat and
+ * the agent's own tabs (which know their chat before the panel binds them). The rule decides
+ * what each may be used for; this only says they exist.
+ */
 export function agentBrowserTabs(window: BrowserWindow, sessionId: string): AgentTabInfo[] {
   return [...views.values()]
     .filter(
       (entry) =>
-        entry.window === window &&
-        entry.agentSession === sessionId &&
-        !entry.view.webContents.isDestroyed()
+        entry.window === window && entry.chat === sessionId && !entry.view.webContents.isDestroyed()
     )
     .map(agentTabInfo);
 }
 
 export function agentBrowserTab(window: BrowserWindow, viewId: string): AgentTabInfo | null {
   const entry = entryFor(window, viewId);
-  if (!entry || !entry.agentSession || entry.view.webContents.isDestroyed()) return null;
+  if (!entry || entry.view.webContents.isDestroyed()) return null;
   return agentTabInfo(entry);
+}
+
+/** The page whose current place is panel tab `tab` of the chat, in this window. */
+export function agentBrowserTabByPanelId(
+  window: BrowserWindow,
+  sessionId: string,
+  tab: string
+): AgentTabInfo | null {
+  for (const entry of views.values()) {
+    if (
+      entry.window === window &&
+      entry.chat === sessionId &&
+      entry.panelTab === tab &&
+      !entry.view.webContents.isDestroyed()
+    ) {
+      return agentTabInfo(entry);
+    }
+  }
+  return null;
+}
+
+/**
+ * The one rule for a page of this window (context.md 4.1): `gone` when there is no such page.
+ * `tier` and `provider` are the daemon's frame's.
+ */
+export function agentMayUse(
+  window: BrowserWindow,
+  viewId: string,
+  sessionId: string,
+  tier: AgentTier,
+  provider: string
+): AgentUse {
+  const entry = entryFor(window, viewId);
+  if (!entry) return 'gone';
+  return agentMayUseEntry(entry, sessionId, tier, provider);
+}
+
+/**
+ * With a public model, whether a frame of `site` inside this page is closed to the agent
+ * (context.md 4.4): a frame of another site the chat has not allowed, declined or local. With a
+ * private model none is.
+ */
+export function agentFrameClosed(
+  window: BrowserWindow,
+  viewId: string,
+  sessionId: string,
+  tier: AgentTier,
+  frameUrl: string
+): boolean {
+  if (tier !== 'public') return false;
+  const entry = entryFor(window, viewId);
+  if (!entry) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(frameUrl);
+  } catch {
+    return false;
+  }
+  // `about:blank`, `about:srcdoc`, data and blob frames are the page's own documents.
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  const host = canonicalHost(parsed.hostname);
+  if (literalHostClass(host) !== null && literalHostClass(host) !== 'public') return true;
+  if (entry.managed) {
+    // An application's frames are its own page's, on the exact origin; any other is closed.
+    return parsed.origin !== entry.managed.scope.origin;
+  }
+  const site = siteOfUrl(frameUrl);
+  if (!site || site === siteOfEntry(entry)) return false;
+  return siteAnswers.answer(sessionId, site) !== 'yes';
 }
 
 /** A new, empty agent tab for this chat. The driver loads it once the panel shows it. */
@@ -1819,48 +2220,356 @@ export function createAgentBrowserTab(
     onState: (state) => sendToOwnerByWindow(window, 'embedded-browser:state', { viewId, state }),
   });
   entry.agentSession = sessionId;
-  entry.agentLabel = nextAgentLabel(window, sessionId);
+  entry.chat = sessionId;
+  entry.openedBy = 'agent';
   // A renderer for the debugger to attach to: a web contents that never loaded has none, and
   // CDP commands to it wait for one.
   void view.webContents.loadURL('about:blank').catch(() => undefined);
   return agentTabInfo(entry);
 }
 
-/** Ask the chat's panel to show an agent tab (BB-15: the agent drives only what is visible). */
+/**
+ * Ask the chat's panel to bring a page forward, without moving the keyboard focus, before the
+ * agent acts in it (BB-15 for acting, context.md 4.5). Looking never calls this.
+ */
 export function showAgentBrowserTab(window: BrowserWindow, viewId: string): void {
   const entry = entryFor(window, viewId);
-  if (!entry?.agentSession) return;
+  if (!entry?.chat) return;
   const contents = entry.view.webContents;
   sendToOwnerByWindow(window, 'biorouter-browser:show-tab', {
-    sessionId: entry.agentSession,
+    sessionId: entry.chat,
     viewId,
-    url: contents.isDestroyed() ? '' : contents.getURL(),
-    title: contents.isDestroyed() ? '' : contents.getTitle(),
+    url: entry.managed
+      ? ''
+      : contents.isDestroyed()
+        ? ''
+        : shownUrl(entry, contents.getURL()).slice(0, MAX_PAGE_URL_CHARS),
+    title: contents.isDestroyed() ? '' : contents.getTitle().slice(0, MAX_PAGE_TITLE_CHARS),
+    tab: entry.panelTab,
   });
 }
 
-/** The agent stopped using a tab it opened: the panel closes its tab, and the view ends. */
+/**
+ * The agent stopped using a tab it opened: the panel closes its tab, and the view ends. Only
+ * the agent's own tabs; a person's tab is theirs to close (context.md 4.1).
+ */
 export function closeAgentBrowserTab(window: BrowserWindow, viewId: string): boolean {
   const entry = entryFor(window, viewId);
-  if (!entry?.agentSession) return false;
+  if (!entry?.chat || entry.openedBy !== 'agent') return false;
   sendToOwnerByWindow(window, 'biorouter-browser:close-tab', {
-    sessionId: entry.agentSession,
+    sessionId: entry.chat,
     viewId,
   });
   destroyEmbeddedBrowser(window, viewId);
   return true;
 }
 
-/** An agent operation started or ended on a tab: the bar shows it, with Stop (BB-15). */
+/** An agent operation started or ended on a page: the bar shows it, with Stop (BB-15). */
 export function reportAgentActivity(window: BrowserWindow, viewId: string, active: boolean): void {
   const entry = entryFor(window, viewId);
-  if (!entry?.agentSession) return;
+  if (!entry?.chat) return;
+  entry.agentOps = Math.max(0, entry.agentOps + (active ? 1 : -1));
   sendToOwnerByWindow(window, 'biorouter-browser:activity', {
-    sessionId: entry.agentSession,
+    sessionId: entry.chat,
     viewId,
     active,
   });
 }
+
+// ---------------------------------------------------------------------------------------------
+// The panel's side of it (panel.md 20, context.md 4.1 to 4.4): whose page this is, the person's
+// answers, the selection at send, a still picture for covering, and what the agent's side reads.
+// ---------------------------------------------------------------------------------------------
+
+/** Told when a page closes to the agent (hidden, its site declined), so what runs in it stops. */
+const closedToAgentListeners = new Set<(contents: WebContents) => void>();
+
+export function onPageClosedToAgent(listener: (contents: WebContents) => void): () => void {
+  closedToAgentListeners.add(listener);
+  return () => closedToAgentListeners.delete(listener);
+}
+
+function closedToAgent(entry: Entry): void {
+  if (entry.view.webContents.isDestroyed()) return;
+  for (const listener of closedToAgentListeners) listener(entry.view.webContents);
+}
+
+export type EmbeddedBrowserBinding = {
+  sessionId: string | null;
+  tab: string | null;
+  hidden: boolean;
+  openedBy: PageOwner;
+};
+
+/**
+ * Whose page this is (panel.md 13.1): the chat, the panel tab whose current place it is (null
+ * while it is only in a tab's history), the hidden mark and who opened it. Answers given before
+ * the chat had an id go to the chat here. Hiding stops what the agent runs in the page.
+ */
+export function bindEmbeddedBrowser(
+  window: BrowserWindow,
+  viewId: string,
+  to: EmbeddedBrowserBinding
+): boolean {
+  const entry = entryFor(window, viewId);
+  if (!entry) return false;
+  const wasOpen = !entry.hidden && entry.panelTab !== null;
+  entry.chat = to.sessionId;
+  entry.panelTab = to.tab;
+  entry.hidden = to.hidden;
+  entry.openedBy = to.openedBy;
+  if (to.sessionId !== null && entry.pendingAnswers.size > 0) {
+    for (const [site, { answer, provider }] of entry.pendingAnswers)
+      siteAnswers.record(to.sessionId, site, answer, provider);
+    entry.pendingAnswers.clear();
+  }
+  if (wasOpen && (entry.hidden || entry.panelTab === null)) closedToAgent(entry);
+  pushState(entry);
+  return true;
+}
+
+/**
+ * Allow, Hide and Show to the agent (context.md 4.2, 4.3): `answer` for the site the line named.
+ * Recorded only while the page is still on that site; otherwise nothing is recorded and the line
+ * is drawn again for the site the page is on now. `provider` is the one the line was about.
+ */
+export function answerEmbeddedBrowserSite(
+  window: BrowserWindow,
+  viewId: string,
+  site: string,
+  answer: SiteAnswer,
+  provider: string | null
+): boolean {
+  const entry = entryFor(window, viewId);
+  if (!entry) return false;
+  if (siteOfEntry(entry) !== site) {
+    pushState(entry);
+    return false;
+  }
+  if (entry.chat === null) {
+    entry.pendingAnswers.set(site, { answer, provider });
+    pushState(entry);
+    return true;
+  }
+  siteAnswers.record(entry.chat, site, answer, provider);
+  // Every page of that site in this chat draws its line again, and a "no" stops what runs there.
+  for (const other of views.values()) {
+    if (other.chat !== entry.chat || siteOfEntry(other) !== site) continue;
+    if (answer === 'no') closedToAgent(other);
+    pushState(other);
+  }
+  return true;
+}
+
+const SELECTION_WORLD_ID = 1911;
+const SELECTION_MAX_CHARS = 400;
+
+/** The page's selected text when the person sends (panel.md 2.4): at most 400 characters, none from a hidden page. */
+export async function embeddedBrowserSelection(
+  window: BrowserWindow,
+  viewId: string
+): Promise<string | null> {
+  const entry = entryFor(window, viewId);
+  if (!entry || entry.hidden || entry.view.webContents.isDestroyed()) return null;
+  try {
+    const text = (await entry.view.webContents.executeJavaScriptInIsolatedWorld(
+      SELECTION_WORLD_ID,
+      [
+        {
+          code: `(() => { const s = String(globalThis.getSelection ? getSelection() : '').trim(); return s.slice(0, ${SELECTION_MAX_CHARS}); })()`,
+        },
+      ]
+    )) as unknown;
+    return typeof text === 'string' && text ? text.slice(0, SELECTION_MAX_CHARS) : null;
+  } catch {
+    return null;
+  }
+}
+
+export type EmbeddedBrowserStill = {
+  dataUrl: string;
+  width: number;
+  height: number;
+  url: string;
+  title: string;
+  sourceRevision: string;
+};
+
+/**
+ * A picture of a page the person sees, in memory, for the panel to draw while something covers
+ * it (panel.md 13.5). Never a file, and never for the agent.
+ */
+export async function embeddedBrowserStill(
+  window: BrowserWindow,
+  viewId: string
+): Promise<EmbeddedBrowserStill | null> {
+  const entry = entryFor(window, viewId);
+  if (!entry || !isShown(entry)) return null;
+  const contents = entry.view.webContents;
+  if (contents.isDestroyed()) return null;
+  const revision = sourceRevision(entry);
+  const image = await contents.capturePage().catch(() => null);
+  if (!image || image.isEmpty() || revision !== sourceRevision(entry)) return null;
+  const size = image.getSize();
+  const state = readState(entry);
+  return {
+    dataUrl: image.toDataURL(),
+    width: size.width,
+    height: size.height,
+    url: state.url,
+    title: state.title,
+    sourceRevision: revision,
+  };
+}
+
+export type PanelPageFacts = {
+  tab: string;
+  viewId: string;
+  title: string;
+  /** `null` for an application, and for a page the model may not read: its address is never shown. */
+  url: string | null;
+  appId?: string;
+  closed?: 'ask' | 'declined' | 'local';
+  /** The person hid it: nothing else of it is given. */
+  hidden?: true;
+  /** Not loaded (dropped, or not shown since a reload): it answers nothing. */
+  ended?: true;
+};
+
+/**
+ * The chat's pages as its agent may know them (context.md 4.1): a page closed to the model is
+ * named by its host only, a hidden one by its id only, an application by its id.
+ */
+export function panelAgentPages(
+  window: BrowserWindow,
+  sessionId: string,
+  tier: AgentTier,
+  provider: string
+): PanelPageFacts[] {
+  const out: PanelPageFacts[] = [];
+  for (const entry of views.values()) {
+    if (entry.window !== window || entry.chat !== sessionId || entry.panelTab === null) continue;
+    if (entry.view.webContents.isDestroyed()) continue;
+    const tab = entry.panelTab;
+    const use = agentMayUseEntry(entry, sessionId, tier, provider);
+    if (use === 'hidden') {
+      out.push({ tab, viewId: entry.viewId, title: '', url: null, hidden: true });
+      continue;
+    }
+    if (use === 'gone') {
+      out.push({ tab, viewId: entry.viewId, title: '', url: null, ended: true });
+      continue;
+    }
+    const info = agentTabInfo(entry);
+    const appId = info.appId ?? undefined;
+    if (use === 'yes') {
+      out.push({
+        tab,
+        viewId: entry.viewId,
+        title: info.title,
+        url: appId ? null : info.url,
+        appId,
+      });
+      continue;
+    }
+    // Closed to this model: the host only, never the title, the path or the query.
+    out.push({
+      tab,
+      viewId: entry.viewId,
+      title: '',
+      url: appId || use === 'local' ? null : (info.site ?? null),
+      appId,
+      closed: use,
+    });
+  }
+  return out;
+}
+
+export type PanelPageAnswer =
+  | {
+      ok: true;
+      title: string;
+      url: string | null;
+      sourceRevision: string;
+      text?: string;
+      totalChars?: number;
+      path?: string;
+    }
+  | {
+      ok: false;
+      why: 'hidden' | 'ask' | 'declined' | 'local' | 'gone' | 'loading' | 'no_capture';
+    };
+
+/** The page in this window that is panel tab `tab` of the chat, or null. */
+export function panelPageViewId(
+  window: BrowserWindow,
+  sessionId: string,
+  tab: string
+): string | null {
+  return agentBrowserTabByPanelId(window, sessionId, tab)?.viewId ?? null;
+}
+
+/**
+ * The text of panel tab `tab` for the chat's agent (context.md 4.4), after the rule, and again
+ * after reading: a page that moved meanwhile gives nothing. The page's own world reads it; the
+ * text is untrusted page content. Frames are never read as text.
+ */
+export async function panelAgentPageText(
+  window: BrowserWindow,
+  p: { sessionId: string; tier: AgentTier; provider: string; tab: string; maxChars?: number }
+): Promise<PanelPageAnswer> {
+  const viewId = panelPageViewId(window, p.sessionId, p.tab);
+  const entry = viewId ? entryFor(window, viewId) : undefined;
+  if (!entry) return { ok: false, why: 'gone' };
+  const first = agentMayUseEntry(entry, p.sessionId, p.tier, p.provider);
+  if (first !== 'yes') return { ok: false, why: first };
+  const contents = entry.view.webContents;
+  if (contents.isLoadingMainFrame()) return { ok: false, why: 'loading' };
+  const limit = Math.min(48_000, Math.max(1, Math.floor(Number(p.maxChars) || 20_000)));
+  const revision = sourceRevision(entry);
+  let value: { text?: unknown; total?: unknown } | null = null;
+  try {
+    value = (await contents.executeJavaScriptInIsolatedWorld(SELECTION_WORLD_ID, [
+      {
+        code: `(() => { const t = (document.body && document.body.innerText) || ''; return { text: t.slice(0, ${limit}), total: t.length }; })()`,
+      },
+    ])) as { text?: unknown; total?: unknown } | null;
+  } catch {
+    value = null;
+  }
+  if (entryFor(window, entry.viewId) !== entry) return { ok: false, why: 'gone' };
+  const again = agentMayUseEntry(entry, p.sessionId, p.tier, p.provider);
+  if (again !== 'yes') return { ok: false, why: again };
+  if (revision !== sourceRevision(entry) || !value) return { ok: false, why: 'loading' };
+  const info = agentTabInfo(entry);
+  return {
+    ok: true,
+    title: info.title,
+    url: info.appId ? null : info.url,
+    sourceRevision: revision,
+    text: typeof value.text === 'string' ? value.text : '',
+    totalChars: typeof value.total === 'number' ? value.total : 0,
+  };
+}
+
+export function panelPageRevision(window: BrowserWindow, viewId: string): string | null {
+  const entry = entryFor(window, viewId);
+  return entry ? sourceRevision(entry) : null;
+}
+
+/** The size a page view has now, for a picture: a view at 0 by 0 is never pictured (3.6). */
+export function panelPageSize(
+  window: BrowserWindow,
+  viewId: string
+): { width: number; height: number } | null {
+  const entry = entryFor(window, viewId);
+  if (!entry || entry.view.webContents.isDestroyed()) return null;
+  const bounds = entry.view.getBounds();
+  return { width: bounds.width, height: bounds.height };
+}
+
+/** Quit: nothing of the person's answers outlives the app. */
+app?.once?.('before-quit', () => siteAnswers.clear());
 
 /**
  * Navigate an agent tab (BB-06 and BB-20). A public chat's agent never opens a private network
@@ -1874,8 +2583,11 @@ export async function navigateAgentBrowserTab(
   tier: 'public' | 'private'
 ): Promise<{ ok: true } | { ok: false; reason: string; blocked: boolean }> {
   const entry = entryFor(window, viewId);
-  if (!entry?.agentSession || entry.view.webContents.isDestroyed()) {
+  if (!entry?.chat || entry.view.webContents.isDestroyed()) {
     return { ok: false, reason: 'The tab is gone.', blocked: false };
+  }
+  if (entry.managed) {
+    return { ok: false, reason: 'An application tab only reloads.', blocked: true };
   }
   if (!isNavigableEmbeddedUrl(url)) {
     return {
@@ -1919,14 +2631,18 @@ export async function navigateAgentBrowserTab(
   return { ok: true };
 }
 
-/** Back, forward, reload, stop on an agent tab: page navigation, never the person's. */
+/**
+ * Back, forward, reload, stop on a page the agent may act in: the agent's navigation, never
+ * the person's (no local admission, no history). An application only reloads (context.md 4.6).
+ */
 export function controlAgentBrowserTab(
   window: BrowserWindow,
   viewId: string,
   action: 'back' | 'forward' | 'reload' | 'stop'
 ): boolean {
   const entry = entryFor(window, viewId);
-  if (!entry?.agentSession || entry.view.webContents.isDestroyed()) return false;
+  if (!entry?.chat || entry.view.webContents.isDestroyed()) return false;
+  if (entry.managed && action !== 'reload' && action !== 'stop') return false;
   const history = entry.view.webContents.navigationHistory;
   entry.record.personNavigation = false;
   if (action === 'back') {

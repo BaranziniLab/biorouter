@@ -364,13 +364,18 @@ impl Redirects {
     /// choice naming that word has always meant the bundle, and a redirect
     /// would turn a bundle switch into a component switch.
     pub fn from_skills(skills: &HashMap<String, Skill>) -> Self {
+        // Keyed by the bundle's saved spelling: a links bundle's is `<id>/`,
+        // so a stub named after it is not hidden, and a target naming the bare
+        // id resolves to the skill of that name, as its switch does.
+        let choices: Vec<(String, &Skill)> = skills
+            .values()
+            .filter_map(|skill| Some((skill.bundle_choice()?, skill)))
+            .collect();
         let mut bundles: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-        for skill in skills.values() {
-            if let Some(bundle) = skill.bundle_name.as_deref() {
-                let members = bundles.entry(bundle).or_default();
-                if !skill.is_stub() {
-                    members.push(skill.metadata.name.clone());
-                }
+        for (bundle, skill) in &choices {
+            let members = bundles.entry(bundle.as_str()).or_default();
+            if !skill.is_stub() {
+                members.push(skill.metadata.name.clone());
             }
         }
         for members in bundles.values_mut() {
@@ -1190,6 +1195,7 @@ mod tests {
                 supporting_files: Vec::new(),
                 bundle_name: bundle.map(str::to_string),
                 source_root: PathBuf::from("/skills"),
+                links_bundle_dir: None,
             },
         )
     }

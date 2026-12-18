@@ -1303,7 +1303,7 @@ fn master_switch_refusal_words() -> String {
 const S2_USAGE_WORDS: &str = "Biorouter's usage limits are a setting only the person at the \
      keyboard may change, and this request carried no proof it came from them. Nothing was \
      changed. Do not retry; the same call will be refused again. Tell the user the limit was \
-     reached and let them raise it from the chat's cost card or Settings > Advanced > Usage.";
+     reached and let them raise it from the chat's cost card or Settings > Usage and cost.";
 
 const S2_MIXING_NEEDS_USER_WORDS: &str = "Biorouter's cross-institution mixing policy is a \
      setting only the person at the keyboard may change, and this request carried no proof it \

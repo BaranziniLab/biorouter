@@ -7,16 +7,21 @@ import {
   Agent,
   AgentPrivate,
   AppWindow,
+  AppWindowPrivate,
+  BranchedChat,
+  BranchedChatPrivate,
   ChatBubble,
   ChatBubblePrivate,
   Clock,
+  ClockPrivate,
   CrewChat,
   CrewChatPrivate,
-  GitBranch,
+  IncomingChat,
+  IncomingChatPrivate,
   Pipeline,
-  Plug,
-  Terminal,
-  withPrivateBadge,
+  PipelinePrivate,
+  TerminalChat,
+  TerminalChatPrivate,
 } from '../icons/app-icons';
 import type { Session, SessionClassification } from '../../api/types.gen';
 
@@ -56,11 +61,10 @@ export interface ChatKindSource {
   /** As stored: `user` / `scheduled` / `sub_agent` / `hidden` / `terminal`. */
   session_type?: string | null;
   /**
-   * Where the chat came from, when the daemon says: `crew` for a Crew task
-   * (`routes/crew.rs` `create_run_session`), `workflow` for a chat a workflow
-   * started (`sessions.workflow_json` is set). `SessionSummary` does not carry
-   * it today (owner decision 6.10: no backend change), so `workflow` is
-   * dormant and Crew falls back to `working_dir`, then the title.
+   * Where the chat came from, when the daemon says: `workflow` for a chat that
+   * carries a saved workflow (`sessions.workflow_json` is set), a scheduled run
+   * of one included. The daemon never says `crew` today, so a Crew task is
+   * found by `working_dir`, then the title.
    */
   origin?: string | null;
   /** The chat's working folder. Every Crew task runs in `<data>/crew/tasks`. */
@@ -94,7 +98,9 @@ export function isCrewTask(session: ChatKindSource): boolean {
  * is the more consequential fact about it (it is not a chat the user is holding),
  * so it wins. A client may choose any title, so ACP origin outranks every
  * title heuristic, including `app:`. A fork belongs to the person who made
- * it and keeps its branch glyph. A scheduled workflow run reads as scheduled.
+ * it and keeps its branch glyph. A workflow comes last of the recorded facts: a
+ * scheduled run of one, a subagent running one and a branch of one all carry
+ * `origin: 'workflow'` too, and what they are says more than what they ran.
  */
 export function chatKindOf(session: ChatKindSource): ChatKind {
   const name = (session.name ?? '').trim();
@@ -165,9 +171,9 @@ export function chatPrivacyMark(
 }
 
 /**
- * The words each mark adds to a glyph's accessible name. A `Record` over the
- * union, so a new mark — or a third tier on the wire — is a compile error here
- * rather than a state that silently reads as one of the others.
+ * The words each mark adds to a glyph's name. A `Record` over the union, so a
+ * new mark, or a third tier on the wire, is a compile error here rather than a
+ * state that silently reads as one of the others.
  */
 const PRIVACY_SUFFIX: Record<ChatPrivacyMark, string> = {
   private: ', private',
@@ -185,36 +191,24 @@ interface KindGlyph {
 
 /**
  * One row per kind, so a new kind is a compile error until it has a glyph, a
- * private glyph and a name. A kind that is an entity draws that entity's glyph
- * (a scheduled run is the Scheduler's Clock, an application's chat is Applications'
- * AppWindow, a workflow run is the Workflows mark).
+ * private glyph and a name. A kind that is an entity draws that entity's glyph:
+ * a scheduled run is the Scheduler's clock, an application's chat the
+ * Applications window, a workflow run the Workflows mark.
+ *
+ * The labels are the one place a kind is put into words. Every surface reads
+ * them from here, through `chatIconFor` (the glyph's name) or `chatKindHint`
+ * (what a hover says).
  */
 const KIND_GLYPHS: Record<ChatKind, KindGlyph> = {
   chat: { label: 'Chat', Icon: ChatBubble, Private: ChatBubblePrivate },
-  acp: { label: 'ACP chat', Icon: Plug, Private: withPrivateBadge(Plug, 'acp') },
+  acp: { label: 'Chat from another app', Icon: IncomingChat, Private: IncomingChatPrivate },
   crew: { label: 'Crew task', Icon: CrewChat, Private: CrewChatPrivate },
-  branch: {
-    label: 'Diverged chat',
-    Icon: GitBranch,
-    Private: withPrivateBadge(GitBranch, 'branch'),
-  },
-  subagent: { label: 'Sub-agent', Icon: Agent, Private: AgentPrivate },
-  app: { label: 'Application', Icon: AppWindow, Private: withPrivateBadge(AppWindow, 'app') },
-  scheduled: {
-    label: 'Scheduled run',
-    Icon: Clock,
-    Private: withPrivateBadge(Clock, 'scheduled'),
-  },
-  workflow: {
-    label: 'Workflow run',
-    Icon: Pipeline,
-    Private: withPrivateBadge(Pipeline, 'workflow'),
-  },
-  terminal: {
-    label: 'Terminal',
-    Icon: Terminal,
-    Private: withPrivateBadge(Terminal, 'terminal'),
-  },
+  branch: { label: 'Branched chat', Icon: BranchedChat, Private: BranchedChatPrivate },
+  subagent: { label: 'Subagent', Icon: Agent, Private: AgentPrivate },
+  app: { label: 'Application chat', Icon: AppWindow, Private: AppWindowPrivate },
+  scheduled: { label: 'Scheduled run', Icon: Clock, Private: ClockPrivate },
+  workflow: { label: 'Workflow run', Icon: Pipeline, Private: PipelinePrivate },
+  terminal: { label: 'Terminal chat', Icon: TerminalChat, Private: TerminalChatPrivate },
 };
 
 interface ChatIcon {
@@ -226,11 +220,9 @@ interface ChatIcon {
 /**
  * The glyph for one chat, from its kind and its privacy mark.
  *
- * ⚠ **Privacy is a SHAPE on every kind**: the lock badge, bottom right. It
- * used to be a shape only on a plain chat (a padlocked bubble), and the other
- * kinds relied on a coral ink plus the label, which made an all-private list a
- * wall of coral glyphs and left a private branch distinguishable from a public
- * one by hue alone. The label still says the word for every kind.
+ * ⚠ **Privacy is a SHAPE on every kind**: the lock badge, bottom right, in the
+ * glyph's own ink. A hue would leave a private branch told from a public one by
+ * colour alone. The label says the word for every kind.
  *
  * `unknown` keeps the unmarked SHAPE (a padlock is a claim, and this state
  * makes none) and says so in the label. What sets it apart from Public on
@@ -246,4 +238,14 @@ export function chatIconFor(kind: ChatKind, mark: ChatPrivacyMark): ChatIcon {
     };
   }
   return { Icon: glyph.Icon, label: `${glyph.label}${PRIVACY_SUFFIX[mark]}` };
+}
+
+/**
+ * What a hover says about a glyph: its kind and privacy in words, or `null` for
+ * an ordinary chat that is not private. Its plain bubble already says that, and
+ * a tooltip on every row to read "Chat" teaches people to ignore the others.
+ */
+export function chatKindHint(kind: ChatKind, mark: ChatPrivacyMark): string | null {
+  if (kind === 'chat' && (mark === 'public' || mark === 'off')) return null;
+  return chatIconFor(kind, mark).label;
 }

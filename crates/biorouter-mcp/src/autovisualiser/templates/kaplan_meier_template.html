@@ -3,89 +3,164 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Kaplan–Meier</title>
+    <title>Survival curves</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>.tooltip{position:absolute;opacity:0;pointer-events:none;}</style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Kaplan–Meier</h1></div>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Scientific figure"><svg id="chart" role="img" aria-label="Scientific figure; exact values follow in the data table"></svg></div>
-            <div class="figure-legend" id="groupLegend"></div>
-        </div>
-    </div>
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main class="fig"></main>
     <script>
-        const kmData = {{KM_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            if (kmData.title) document.getElementById('title').textContent = kmData.title;
-
-            const margin = { top: 24, right: 24, bottom: 72, left: 76 };
-            const svg = d3.select('#chart');
-            const g = svg.append('g').attr('transform', 'translate(' + margin.left + ',' + margin.top + ')');
-
-            let maxT = 0;
-            kmData.groups.forEach(function (grp) { grp.points.forEach(function (p) { if (p.time > maxT) maxT = p.time; }); });
-            const x = d3.scaleLinear().domain([0, maxT || 1]);
-            const y = d3.scaleLinear().domain([0, 1]);
-            const timeAxis = g.append('g'), survivalAxis = g.append('g');
-            const timeLabel = g.append('text').attr('text-anchor', 'middle');
-            const survivalLabel = g.append('text').attr('transform', 'rotate(-90)').attr('y', -54).attr('text-anchor', 'middle');
-
-            const step = d3.line().curve(d3.curveStepAfter).x(function (d) { return x(d.time); }).y(function (d) { return y(d.survival); });
-
-            kmData.groups.forEach(function (grp, i) {
-                const col = d3.color(grp.color) ? grp.color : BioRouterViz.palette[i % BioRouterViz.palette.length];
-                const pts = grp.points.slice().sort(function (a, b) { return a.time - b.time; });
-                g.append('path').datum(pts).attr('class', 'survival-curve').attr('fill', 'none').attr('stroke', col).attr('stroke-width', 2)
-                    .attr('stroke-dasharray', i % 2 ? '6,3' : null);
-                // Censoring ticks.
-                pts.filter(function (p) { return p.censored; }).forEach(function (p) {
-                    g.append('line').datum(p).attr('class', 'censor').attr('stroke', col).attr('stroke-width', 1.5);
-                });
+        const DATA = {{KM_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, M = V.marks, S = V.style, host = document.querySelector('main'), look = V.useLook('kaplan_meier', DATA);
+            const sets = DATA.groups, names = sets.map((g) => g.label), many = sets.length > 1;
+            const path = (points) => 'M' + points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L');
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // The unit an axis title ends in, for the reading: "Time (Hours)" reads "4 hours", "Serum IL-6 (pg/mL)" reads "5.1 pg/mL".
+            const unitOf = (title) => {
+                const unit = /\(([^()]{1,14})\)\s*$/.exec(title)?.[1] ?? /^(?:%|[^\s\d]+\/\S+|(?:years|months|weeks|days|hours|minutes|seconds)\b)/i.exec(title)?.[0];
+                return !unit || /^(n|count|vs .*)$/i.test(unit) ? '' : unit === '%' ? '%' : ' ' + unit.replace(/^[A-Z][a-z]{3,}$/, (word) => word.toLowerCase());
+            };
+            // A color the request brought, as the hex the palette's own helpers take; null when it is not a color.
+            const pen = document.createElement('canvas').getContext('2d');
+            const hue = (color) => {
+                if (!color || !CSS.supports('color', color)) return null;
+                pen.fillStyle = color;
+                const [r, g, b, alpha] = pen.fillStyle.match(/[\d.]+/g) ?? [];
+                return pen.fillStyle[0] === '#' ? pen.fillStyle : +alpha ? '#' + [r, g, b].map((v) => (+v).toString(16).padStart(2, '0')).join('') : null;
+            };
+            const plain = S.colors(names), color = V.colors(names).map((c, k) => (c !== plain[k] ? c : hue(sets[k].color) ?? c));
+            // Survival is drawn as a percentage, and every curve starts with everyone.
+            let n = 0;
+            const arms = sets.map((g) => {
+                const points = g.points.map((p) => ({ t: p.time, s: 100 * p.survival, lo: p.lower == null ? null : 100 * p.lower, hi: p.upper == null ? null : 100 * p.upper, censor: p.censored ? n++ : null })).sort((p, q) => p.t - q.t);
+                return points[0].t > 0 ? [{ t: 0, s: 100, lo: points[0].lo == null ? null : 100, hi: points[0].hi == null ? null : 100, censor: null }, ...points] : points;
             });
-            BioRouterViz.responsiveFigure(svg.node(), 800, function (width) {
-                const innerW = Math.max(1, Math.min(width, 800) - margin.left - margin.right);
-                const innerH = Math.min(420, Math.max(240, innerW * 0.7));
-                svg.attr('width', margin.left + innerW + margin.right).attr('height', margin.top + innerH + margin.bottom);
-                x.range([0, innerW]);
-                y.range([innerH, 0]);
-
-                const times = x.ticks(Math.max(2, Math.floor(innerW / 52))).filter(function (time) { return x(time) < innerW - 40; });
-                times.push(maxT || 1);
-                const labels = BioRouterViz.formatScaleValues(times);
-                timeAxis.attr('transform', 'translate(0,' + innerH + ')')
-                    .call(d3.axisBottom(x).tickValues(times).tickFormat(function (_, i) { return labels[i]; }));
-                timeAxis.selectAll('.tick text').attr('text-anchor', function (_, i) {
-                    return i === times.length - 1 && this.getComputedTextLength() > 2 * margin.right ? 'end' : 'middle';
-                });
-                survivalAxis.call(d3.axisLeft(y).ticks(innerH < 320 ? 5 : 10).tickFormat(d3.format('.0%')));
-                timeLabel.attr('x', innerW / 2).attr('y', innerH + 52);
-                survivalLabel.attr('x', -innerH / 2);
-                BioRouterViz.fitSvgLabel(timeLabel.node(), kmData.xAxisLabel || 'Time', innerW);
-                BioRouterViz.fitSvgLabel(survivalLabel.node(), kmData.yAxisLabel || 'Survival probability', innerH);
-                BioRouterViz.hideOverlappingSvgLabels(svg.node(), 'text');
-
-                g.selectAll('.survival-curve').attr('d', step);
-                g.selectAll('.censor')
-                    .attr('x1', function (p) { return x(p.time); }).attr('x2', function (p) { return x(p.time); })
-                    .attr('y1', function (p) { return y(p.survival) - 5; }).attr('y2', function (p) { return y(p.survival) + 5; });
+            for (const [p] of arms) if (p.t === 0 && p.s === 100) { p.lo ??= 100; p.hi ??= 100; }
+            // The band runs as far as its interval is known.
+            const banded = arms.map((arm) => { const known = arm.filter((p) => p.lo != null && p.hi != null); return known.length > 1 && known.length >= arm.length - 1 && known; }), least = extent(arms.flat().map((p) => p.t))[0], end = extent(arms.flat().map((p) => p.t))[1] || 1;
+            const at = (arm, t) => arm.findLast((p) => p.t <= t + 1e-9);
+            const xTitle = DATA.xAxisLabel || 'Time', yTitle = `${(DATA.yAxisLabel || 'Survival').replace(/\s*\([^()]*\)\s*$|\s*%\s*$/g, '').replace(/\s*\b(probability|proportion|fraction)( of)?\b/gi, '').trim() || 'Survival'} (%)`;
+            const xUnit = unitOf(xTitle), head = xTitle.replace(/\s*\([^()]*\)\s*$/, ''), percent = (v) => V.format(v, Math.abs(v - Math.round(v)) < 0.05 ? 1 : 0.1);
+            // Read at the times the curves change; a long follow-up at sixty even steps.
+            const every = [...new Set(arms.flat().map((p) => p.t))].sort((p, q) => p - q), times = every.length <= 60 ? every : Array.from({ length: 61 }, (_, k) => Number((least + ((end - least) * k) / 60).toPrecision(3))).filter((t) => t <= end);
+            // The width and the text size the figure will have, read before it is drawn since its key depends on them.
+            const about = { width: host.clientWidth || 720 };
+            if (look.on) about.width = look.width(about.width);
+            about.core = figureCore(__BR_VIZ_STYLE__, V.measure);
+            about.size = about.core.textSize(about.width) * S.scale;
+            if (look.on) about.size = look.text(about.size);
+            // The numbers at risk under the plot: a row for each arm, its columns under the numbers of the time axis, all at their size.
+            // The names stand beside their numbers while the plot keeps its room, else above them.
+            const RISK = DATA.at_risk, keys = many ? names.map((name, k) => ({ name, group: name, color: color[k], mark: 'line' })) : null;
+            // `base` is the size of the table's words: the plot's numbers, unless the fit below steps it down.
+            const riskOf = (width, size, right = 0, base) => {
+                const tick = look.style('tick', null, { size, color: S.ink });
+                const rows = (RISK?.rows ?? []).map((row, k) => ({ k, st: look.style('risk', k, { size: base ?? tick.size, color: color[k] }), name: V.calledNow(names, k), text: row.values.map((v) => (v == null ? '' : V.format(v, 1))) })).filter(({ k, st }) => !st.hidden && !look.style('line', k, {}).hidden);
+                if (!rows.length) return null;
+                const big = Math.max(...rows.map((r) => r.st.size)), line = big * 1.4, wide = RISK.times.map((t, j) => Math.max(V.measure(V.format(t), tick.size), ...rows.map((r) => V.measure(r.text[j], r.st.size))));
+                const left = (many ? Math.max(...rows.map((r) => V.measure(r.name, r.st.size))) + big * 0.9 : 0) + wide[0] / 2, stacked = many && (left > width * 0.34 || left + right > width * 0.5);
+                return { rows, big, line, wide, stacked, left: stacked ? wide[0] / 2 : left, beside: left, tall: Math.ceil(size * 1.1 + line * (1 + rows.length * (stacked ? 2 : 1))) };
+            };
+            // Up to five lines are named at their ends, while the names leave the plot its room; else a key names them.
+            const longest = Math.max(...names.map((n) => V.measure(n, about.size))), direct = many && sets.length <= M.endLabelsUpTo && longest <= about.width * 0.34 && (!RISK || (riskOf(about.width, about.size)?.beside ?? 0) + longest + 16 <= about.width * 0.5);
+            // A line that stops early is named where it stops, beside any other line; the rest at the right edge.
+            const nameEnds = (svg, a, last, lines, dots, size) => {
+                const links = lines.flatMap((line) => line.slice(1).map(([x, y], j) => [{ x: line[j][0], y: line[j][1] }, { x, y }])), far = Math.max(...last.map((m) => m.x));
+                const early = last.filter((m) => m.x < far - 24 && m.x >= a.plot.left && m.x <= a.plot.right);
+                const near = new Set(V.nameMarks(svg, early, dots, { size, plot: a.plot, links, of: 's' }).map((n) => n.mark.s));
+                V.endLabels(svg, last.filter((m) => !near.has(m.s)), { plot: a.plot, size });
+            };
+            // As many of its times as stand clear of each other, the first and the last always: a time too near the one kept before it,
+            // or the last, is left out, and the figure says which. Past eight columns, only every second, third, ... time is a candidate.
+            const columns = (risk, span) => {
+                const T = RISK.times, end = T.length - 1, px = (t) => ((t - least) / (last - least)) * span;
+                const clear = (i, j) => Math.abs(px(T[i]) - px(T[j])) >= (risk.wide[i] + risk.wide[j]) / 2 + risk.big * 0.8;
+                for (let every = 1; ; every++) {
+                    const kept = [0];
+                    for (let j = every; j < end; j += every) if (clear(j, kept.at(-1)) && clear(j, end)) kept.push(j);
+                    if (end > 0 && clear(end, kept.at(-1))) kept.push(end);
+                    if (kept.length <= __BR_VIZ_STYLE__.axis.valuesUpTo) return kept;
+                }
+            };
+            const and = (words) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0]);
+            const last = Math.max(end, ...(RISK?.times ?? []));
+            // The table and the columns it keeps. Its words take the plot's size. Where a time has no room at that size, they step
+            // down through the style's own smaller sizes before any time is left out (the panel's 18 px words left 3 months out where
+            // the chat's 15 px kept it), and the largest size that keeps as many times as the smallest is used. A text, tick or risk
+            // size the look asks for is kept.
+            const same = (size) => [16, 19].every((px) => size(px) === px);
+            const free = same(look.text) && same((px) => look.style('tick', null, { size: px }).size) && (RISK?.rows ?? []).every((_, k) => same((px) => look.style('risk', k, { size: px }).size));
+            const sizes = [...new Set([__BR_VIZ_STYLE__.type.text].flat().map((t) => t?.size ?? t))].filter(Number.isFinite).map((px) => Math.round(px * S.scale * 100) / 100);
+            const fit = (width, size, named = 0) => {
+                const tried = [];
+                for (const base of [look.style('tick', null, { size }).size, ...(free ? sizes : [])].filter((px, i, all) => !i || px < all[0]).sort((p, q) => q - p)) {
+                    const risk = riskOf(width, size, named, base);
+                    if (!risk) return null;
+                    tried.push({ ...risk, under: columns(risk, width - Math.max(risk.left, size * 4) - Math.max(named, risk.wide.at(-1) / 2 + 2)) });
+                }
+                return tried.find((risk) => risk.under.length >= tried.at(-1).under.length);
+            };
+            // What "Show data" lists for an arm: where its curve changes, and where it is counted.
+            const listed = (arm, k) => {
+                const counts = new Map(RISK?.times.map((t, j) => [t, RISK.rows[k]?.values[j]])), more = [...counts.keys()].filter((t) => !arm.some((p) => p.t === t)).map((t) => ({ ...(t <= arm.at(-1).t ? at(arm, t) : {}), t, censor: null }));
+                return [...arm, ...more].sort((p, q) => p.t - q.t).map((p) => [names[k], p.t, p.s == null ? null : Math.round(p.s * 100) / 100, ...(banded.some(Boolean) ? [p.lo ?? null, p.hi ?? null] : []), p.censor == null ? '' : 'Yes', ...(RISK ? [counts.get(p.t) ?? null] : [])]);
+            };
+            V.figure(host, {
+                cursor: true,
+                select: 'x',
+                direct,
+                height: RISK && ((width, size) => about.core.height(width) + (fit(width, size, V.endNames(names, direct && V.ends(), width, size).right)?.tall ?? 0)),
+                key: keys,
+                data: { columns: ['Group', xTitle, yTitle, ...(banded.some(Boolean) ? ['Lower 95%', 'Upper 95%'] : []), 'Censored', ...(RISK ? ['At risk'] : [])], rows: arms.flatMap(listed) },
+                draw(svg, { width, height, size }) {
+                    const ends = direct && V.ends(), { printed, right: named } = V.endNames(names, ends, width, size), risk = RISK && fit(width, size, named), right = Math.max(named, risk ? risk.wide.at(-1) / 2 + 2 : 0), tall = height - (risk?.tall ?? 0);
+                    const under = risk?.under, range = svg.view?.x, counted = under?.map((j) => RISK.times[j]).filter((t) => !range || (t >= range[0] && t <= range[1]));
+                    // Curves that run past the last count keep their axis: evenly spaced counts go on at the same step.
+                    const T = RISK?.times ?? [], gap = T.length > 1 ? T[1] - T[0] : 0, even = gap > 0 && T.every((t, j) => !j || Math.abs(t - T[j - 1] - gap) < gap * 1e-6);
+                    const past = even && counted?.length > 1 && counted.at(-1) === T.at(-1) ? Array.from({ length: Math.floor((end - T.at(-1)) / gap + 1e-6) }, (_, k) => T.at(-1) + (k + 1) * gap).filter((t) => !range || t <= range[1]) : [];
+                    // Months are counted in years and half years.
+                    const step = !risk && /month/i.test(xUnit || head) && least === 0 && end >= 12 && [6, 12, 24, 36, 60, 120].find((s) => end / s <= Math.min(7, (width - right - size * 4) / (size * 3.4)));
+                    const a = V.axes(svg, {
+                        width, height: tall, size, right, left: risk?.left,
+                        x: { domain: [least, last], keep: !!risk, values: counted?.length > 1 ? [...counted, ...past] : step ? Array.from({ length: Math.floor(end / step) + 1 }, (_, k) => k * step) : undefined, title: xTitle },
+                        y: { domain: [0, 102], values: [0, 20, 40, 60, 80, 100], title: yTitle },
+                    });
+                    if (risk) {
+                        const top = tall + size * 1.1, x = (j) => a.x(RISK.times[j]), seen = under.filter((j) => x(j) >= a.plot.left - 1 && x(j) <= a.plot.right + 1);
+                        // A count given is never dropped without a word: the times with no room are named, and the data lists them.
+                        const out = RISK.times.filter((t, j) => !under.includes(j) && (!range || (t >= range[0] && t <= range[1]))).map((t) => V.format(t));
+                        if (out.length) V.note(svg, `Numbers at risk at ${xUnit ? and(out) + xUnit : `${head.toLowerCase()} ${and(out)}`} are left out for room; the data lists them.`);
+                        V.write(svg, 'Number at risk', { x: 0, y: top + risk.big * 0.8, 'font-size': risk.big });
+                        risk.rows.forEach(({ k, st, name, text }, n) => {
+                            const y = top + risk.line * (1 + n * (risk.stacked ? 2 : 1)) + risk.big * 0.8, own = { 'data-s': k, 'font-size': st.size }, asked = st.color !== color[k];
+                            if (many) V.write(svg, name, { x: 0, y, fill: asked ? st.color : V.wordOf(color[k]), ...own });
+                            for (const j of seen) V.write(svg, text[j], { x: x(j), y: y + (risk.stacked ? risk.line : 0), 'text-anchor': 'middle', ...(asked && { fill: st.color }), ...own });
+                        });
+                    }
+                    const steps = (arm, side) => arm.flatMap((p, k) => [...(k ? [[a.x(p.t), a.y(arm[k - 1][side])]] : []), [a.x(p.t), a.y(p[side])]]), marks = [], tips = [], lines = [];
+                    const drawn = arms.map((arm, k) => ({ arm, k, st: look.style('line', k, { color: color[k], width: M.line }) })).filter(({ st }) => !st.hidden);
+                    for (const { arm, k, st } of drawn) if (banded[k]) V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path([...steps(banded[k], 'hi'), ...steps(banded[k], 'lo').reverse()]) + 'Z', fill: st.color, 'fill-opacity': M.band });
+                    for (const { arm, k, st } of drawn) {
+                        const line = V.lineOf(st.color);
+                        V.el(svg, 'path', { 'data-s': k, 'clip-path': a.clip, d: path(steps(arm, 's')), fill: 'none', stroke: line, 'stroke-width': st.width, 'stroke-dasharray': st.dash, opacity: st.opacity, 'stroke-linejoin': 'miter' });
+                        for (const p of arm) {
+                            const c = p.censor != null && look.style('censor', p.censor, { color: line, width: 1.5, size: 11 });
+                            if (c && !c.hidden) V.el(svg, 'line', { 'data-s': k, 'clip-path': a.clip, x1: a.x(p.t), x2: a.x(p.t), y1: a.y(p.s) - c.size / 2, y2: a.y(p.s) + c.size / 2, stroke: c.color, 'stroke-width': c.width, opacity: c.opacity ?? st.opacity });
+                        }
+                        for (const t of times) {
+                            const p = at(arm, t), x = a.x(t);
+                            if (p && t <= arm.at(-1).t && x >= a.plot.left - 1 && x <= a.plot.right + 1) marks.push({ x, y: a.y(p.s), r: 3, s: k, color: st.color, at: xUnit ? V.format(t) + xUnit : `${head} ${V.format(t)}`, value: `${percent(p.s)}%${banded[k] && p.lo != null && p.hi != null ? ` (${percent(p.lo)} to ${percent(p.hi)})` : ''}`, name: names[k] });
+                        }
+                        // In a closer look the curve is named where it leaves the plot.
+                        const end = Math.min(a.plot.right, a.x(arm.at(-1).t)), seen = arm.filter((p) => a.x(p.t) <= end + 0.5).at(-1);
+                        if (seen && end >= a.plot.left) tips.push({ name: printed[k], s: k, i: k, x: end, y: a.y(seen.s), r: 4, color: st.color });
+                        lines.push(steps(arm, 's'));
+                    }
+                    if (ends) nameEnds(svg, a, tips, lines, [], size);
+                    return marks;
+                },
             });
-            BioRouterViz.renderFigureLegend(document.getElementById('groupLegend'), kmData.groups.map((group, index) => ({
-                label: group.label, color: d3.color(group.color) ? group.color : BioRouterViz.palette[index % BioRouterViz.palette.length], dashed: Boolean(index % 2)
-            })));
-            const rows = kmData.groups.flatMap((group) => group.points.slice().sort((a, b) => a.time - b.time)
-                .map((point) => [group.label, point.time, point.survival, point.censored ? 'Yes' : 'No']));
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Group', kmData.xAxisLabel || 'Time', kmData.yAxisLabel || 'Survival probability', 'Censored'],
-                rows, 'Supplied cumulative survival probabilities; censor marks do not add a survival drop.');
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

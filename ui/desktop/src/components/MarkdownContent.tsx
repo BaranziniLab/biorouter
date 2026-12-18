@@ -63,6 +63,7 @@ import { isOpenableFileLink, useFileLinkExistence } from './artifacts/fileLinkSt
 import { opensInDefaultBrowser, withLinkClickOrigin } from './artifacts/browserLinks';
 import { readLinkTarget } from './artifacts/linkPreference';
 import { openInBrowser } from '../utils/openInBrowser';
+import { pictureMark } from '../utils/pictureMark';
 import { remoteImageTarget, type RemoteImageTarget } from '../utils/remoteImage';
 
 const codeCopy = transcriptCopy.code;
@@ -590,6 +591,7 @@ const RemoteMarkdownImage = memo(function RemoteMarkdownImage({
   if (state.phase === 'shown') {
     return (
       <img
+        {...pictureMark({ url: target.url })}
         src={state.src}
         alt={alt ?? ''}
         referrerPolicy="no-referrer"
@@ -747,6 +749,7 @@ const NonRemoteMarkdownImage = memo(function NonRemoteMarkdownImage({
   if (!resolvedSrc) return <LoadingImage alt={alt} />;
   return (
     <img
+      {...pictureMark({ path: source.kind === 'local' ? source.path : undefined })}
       src={resolvedSrc}
       alt={alt ?? ''}
       className="mx-auto my-2 h-auto max-w-full rounded-element"
@@ -1217,8 +1220,7 @@ function MarkdownTable({ node: _node, className, children, ...props }: SlotProps
       React.cloneElement(
         cell,
         { scope: 'col', ...headings[index].props },
-        cell.props.children,
-        headings[index].control
+        headings[index].named(cell.props.children)
       )
     );
     const header = React.cloneElement(grid.header, {}, cells);
@@ -1235,6 +1237,7 @@ function MarkdownTable({ node: _node, className, children, ...props }: SlotProps
     <div
       ref={measure}
       className="br-md-table-scroll biorouter-md-table-scroll"
+      data-narrow={overflow.narrow || undefined}
       {...scrollRegionProps(overflow, codeCopy.tableRegion)}
     >
       <table {...props} className={['br-md-table', className].filter(Boolean).join(' ')}>
@@ -1244,17 +1247,25 @@ function MarkdownTable({ node: _node, className, children, ...props }: SlotProps
   );
 }
 
+/** A column its author set to the right is one of numbers. The parser says so in a style. */
+const setRight = ({ style }: { style?: React.CSSProperties }) =>
+  style?.textAlign === 'right' || undefined;
+
 function MarkdownTableCell({ children, node: _node, ...props }: SlotProps<'td'>) {
   const { onOpenArtifact, workingDir, knownFilePaths } = useContext(MarkdownRenderContext);
   return (
-    <td {...props}>{linkifyFilePaths(children, onOpenArtifact, workingDir, knownFilePaths)}</td>
+    <td data-numeric={setRight(props)} {...props}>
+      {linkifyFilePaths(children, onOpenArtifact, workingDir, knownFilePaths)}
+    </td>
   );
 }
 
 function MarkdownTableHeader({ children, node: _node, ...props }: SlotProps<'th'>) {
   const { onOpenArtifact, workingDir, knownFilePaths } = useContext(MarkdownRenderContext);
   return (
-    <th {...props}>{linkifyFilePaths(children, onOpenArtifact, workingDir, knownFilePaths)}</th>
+    <th data-numeric={setRight(props)} {...props}>
+      {linkifyFilePaths(children, onOpenArtifact, workingDir, knownFilePaths)}
+    </th>
   );
 }
 

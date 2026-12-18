@@ -82,13 +82,10 @@ describe("BaseChat — a subagent's composer in a browser", () => {
     // The PR author's own follow-up. Neither is reachable from the composer, so
     // removing the composer never closed them.
     //
-    // 5.1 — an elicitation card lives INSIDE the transcript and posts `/reply`.
-    // `BioRouterMessage` renders the form only when handed a submit callback.
-    const list = /<ProgressiveMessageList\b[\s\S]*?\/>/.exec(source);
-    expect(list, 'BaseChat no longer renders ProgressiveMessageList').not.toBeNull();
-    expect(list![0]).toMatch(
-      /submitElicitationResponse=\{\s*subagentTabReadOnly \? undefined : submitElicitationResponse\s*\}/
-    );
+    // 5.1 — a question lives INSIDE the transcript and posts `/reply`. Every way to
+    // answer one goes through the pane, and a read-only tab makes none.
+    expect(source).toContain('useNewAskPane(!subagentTabReadOnly && !decisionChat, sessionId, {');
+    expect(source).toMatch(/<AskPaneContext\.Provider value=\{askPane\}>/);
     // 5.2 — artifact auto-repair feeds a broken figure back to the child on a
     // render error, with no click at all. `ArtifactViewer` installs the
     // postMessage listener only when handed the callback.

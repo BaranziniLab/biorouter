@@ -5,65 +5,78 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dendrogram</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>.link{fill:none;stroke:var(--muted);stroke-width:1.5px;}</style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Dendrogram</h1></div>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Scientific figure"><svg id="chart" role="img" aria-label="Scientific figure; exact values follow in the data table"></svg></div>
-        </div>
-    </div>
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main class="fig"></main>
     <script>
-        const dendrogramData = {{DENDROGRAM_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            document.getElementById('title').textContent = dendrogramData.name || 'Dendrogram';
-
-            const root = d3.hierarchy(dendrogramData);
-            const leaves = root.leaves().length;
-            const height = Math.max(220, leaves * 28 + 60);
-            const margin = { top: 20, right: 280, bottom: 20, left: 30 };
-            const innerW = 760;
-            const width = margin.left + innerW + margin.right;
-            const svg = d3.select('#chart').attr('width', width).attr('height', height + margin.top + margin.bottom);
-            const g = svg.append('g').attr('transform', 'translate(' + margin.left + ',' + margin.top + ')');
-
-            d3.cluster().size([height, innerW])(root);
-
-            g.selectAll('path.link').data(root.links()).join('path')
-                .attr('class', 'link')
-                .attr('d', function (d) {
-                    return 'M' + d.target.y + ',' + d.target.x
-                        + 'C' + (d.source.y + d.target.y) / 2 + ',' + d.target.x
-                        + ' ' + (d.source.y + d.target.y) / 2 + ',' + d.source.x
-                        + ' ' + d.source.y + ',' + d.source.x;
-                });
-
-            const node = g.selectAll('g.node').data(root.descendants()).join('g')
-                .attr('transform', function (d) { return 'translate(' + d.y + ',' + d.x + ')'; });
-            node.append('circle').attr('r', 4)
-                .attr('fill', function (d) { return d.children ? BioRouterViz.colors.muted : BioRouterViz.palette[0]; });
-            node.append('text')
-                .attr('dy', 3)
-                .attr('x', function (d) { return d.children ? -8 : 8; })
-                .attr('text-anchor', function (d) { return d.children ? 'end' : 'start'; })
-                .each(function (d) {
-                    BioRouterViz.fitSvgLabel(this, d.depth ? d.data.name : '', d.children ? Math.min(220, d.y + margin.left - 20) : margin.right - 20);
-                });
-
-            BioRouterViz.hideOverlappingSvgLabels(svg.node(), 'text');
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Leaf', 'Hierarchy path', 'Supplied value'],
-                root.leaves().map((leaf) => [leaf.data.name, leaf.ancestors().reverse().map((node) => node.data.name).join(' / '), leaf.data.value]),
-                'The hierarchy is preserved; branch lengths are a layout, not measured distances.');
-
-            BioRouterViz.reportSize();
+        const DATA = {{DENDROGRAM_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, M = V.marks, S = V.style, host = document.querySelector('main'), look = V.useLook('dendrogram', DATA);
+            const path = (points) => 'M' + points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L');
+            // A line has no points of its own, until a look gives some a shape, a ring, a size, a color or a name. A look that names
+            // the whole line (`whole`) does not name its points.
+            const asked = (type, i, color, whole) => {
+                const st = look.style(type, i, { color, size: 7 });
+                return look.on && !st.hidden && !!(look.shapes || st.shape || st.ring || st.hollow || (st.label && !whole) || st.size !== 7 || st.color !== color);
+            };
+            // Every node with its payload index, depth first. A node's own value beside its children's is a part of its own.
+            let count = 0;
+            const grown = (node, depth, above) => {
+                const it = { i: count++, name: node.name, depth, above, own: Math.max(0, node.value ?? 0) };
+                it.kids = (node.children ?? []).map((kid) => grown(kid, depth + 1, it));
+                it.total = it.own + it.kids.reduce((t, kid) => t + kid.total, 0);
+                return it;
+            };
+            const root = grown(DATA, 0, null), leaves = [], deepest = (it) => (it.kids.length ? Math.max(...it.kids.map(deepest)) : it.depth);
+            (function gather(it) { if (!it.kids.length) leaves.push(it); else it.kids.forEach(gather); })(root);
+            const trail = (it) => (it.above ? [...trail(it.above), it] : []), branchOf = (it) => trail(it)[0] ?? root;
+            // A drawing that needs more height than it was given sets it here; the frame grows with it.
+            const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+            // A height a look asks for, which the drawing keeps while it can still be read; 0 when its content sets the height.
+            const held = (height) => (look.look?.height != null ? height : 0);
+            // The joins stand by how many steps are below them, so every leaf ends at the same line and the names make a column.
+            const rise = (it) => (it.kids.length ? 1 + Math.max(...it.kids.map(rise)) : 0), tall = Math.max(1, rise(root)), joins = [];
+            (function gather(it) { it.rise = rise(it); if (it.kids.length) joins.push(it); it.kids.forEach(gather); })(root);
+            const gone = (it) => look.style('node', it.i, {}).hidden || (it.above ? gone(it.above) : false); // a hidden join takes what hangs on it
+            const line = (size) => size * 1.25, shape = (width, size, given) => {
+                const widest = Math.max(...leaves.map((it) => V.measure(it.name, size))), room = Math.min(widest, width * 0.42), few = leaves.length <= 48, names = leaves.map((it) => (few ? V.wrap(it.name, room, size).lines : [it.name]));
+                const deep = Math.max(...names.map((l) => l.length)), usual = few ? deep * line(size) + size * 0.2 : Math.max(3, 900 / leaves.length), row = given ? Math.max(deep > 1 ? usual : 4, (given - size) / leaves.length) : usual, stub = root.name ? Math.min(width * 0.2, V.measure(root.name, size) + 8) : 0, fits = root.name && V.measure(root.name, size) + 4 <= stub + 1;
+                return { room: Math.min(room, Math.max(...names.flat().map((t) => V.measure(t, size)))) + 8, names, row, stub: fits ? stub : 0, every: deep > 1 ? 1 : Math.ceil((size * 1.15) / row), tall: Math.max(44, Math.ceil(row * leaves.length + size)) };
+            };
+            V.figure(host, {
+                label: root.name || 'Tree',
+                zoom: true,
+                height: (width, size) => shape(width, size).tall,
+                data: { columns: ['Name', 'Group'], rows: leaves.map((it) => [it.name, trail(it).slice(0, -1).map((n) => n.name).filter(Boolean).join(' / ')]) },
+                draw(svg, { width, height, size }) {
+                    const { room, names, row, stub, every, tall: deep } = shape(width, size, held(height)), end = width - room, marks = [], dots = [], x = (it) => stub + ((end - stub) * (tall - it.rise)) / tall;
+                    grow(svg, width, deep);
+                    leaves.forEach((it, k) => { it.y = size * 0.5 + (leaves.length > 1 ? k + 0.5 : 0.9) * row; });
+                    for (const it of [...joins].reverse()) it.y = (it.kids[0].y + it.kids.at(-1).y) / 2;
+                    const g = V.el(svg, 'g', { fill: 'none', 'stroke-linecap': 'square' });
+                    if (stub) V.el(g, 'path', { d: `M1 ${root.y}H${root.kids.length ? stub : end}`, stroke: S.ink, 'stroke-width': M.link });
+                    for (const it of joins) for (const kid of it.kids) {
+                        const st = look.style('edge', kid.i, { color: look.style('node', kid.i, { color: S.ink }).color, width: M.link });
+                        if (!st.hidden && !gone(kid)) V.el(g, 'path', { d: path([[x(it), it.y], [x(it), kid.y], [x(kid), kid.y]]), stroke: st.color, 'stroke-width': st.width, 'stroke-dasharray': st.dash, opacity: st.opacity });
+                    }
+                    const note = (it, at, size0, put) => { const st = look.style('name', it.i, { size: size0, color: S.ink }); if (!st.hidden && st.label !== false && look.labels !== 'none') put(typeof st.label === 'string' ? st.label : null, st); };
+                    for (const it of [...joins, ...leaves]) {
+                        if (gone(it)) continue;
+                        const m = { i: it.i, x: x(it), y: it.y, r: 3, value: it.name || 'Join', name: trail(it).slice(0, -1).map((n) => n.name).filter(Boolean).reverse().join(', ') };
+                        marks.push(m);
+                        if (asked('node', it.i, S.ink)) dots.push({ ...m, r: 3.5, color: S.ink, type: 'node' });
+                    }
+                    leaves.forEach((it, k) => k % every === 0 && !gone(it) && note(it, 0, size, (text, st) => (text ? [text] : names[k]).forEach((t, j, all) => V.write(svg, t, { x: end + 8, y: it.y + st.size * 0.35 + (j - (all.length - 1) / 2) * line(size), 'font-size': st.size, fill: st.color }))));
+                    // A join is named over the line that leads to it, where that line is long enough.
+                    for (const it of joins) if (it.name && !gone(it) && (it.above || stub)) note(it, 0, size, (text, st) => {
+                        const from = it.above ? x(it.above) : 0, name = text ?? it.name, near = [...joins, ...leaves].some((o) => o !== it && o.above && o.y < it.y - 1 && o.y > it.y - st.size * 1.1 && x(o.above) < x(it) && x(o) > from);
+                        if (V.measure(name, st.size) + 8 <= x(it) - from && !near) V.write(svg, name, { x: x(it) - 4, y: it.y - st.size * 0.35, 'text-anchor': 'end', 'font-size': st.size, fill: st.color });
+                    });
+                    if (dots.length) V.points(svg, dots);
+                    return marks.sort((p, q) => p.y - q.y || p.x - q.x);
+                },
+            });
         });
     </script>
 </body>

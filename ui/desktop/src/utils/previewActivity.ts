@@ -1,3 +1,5 @@
+import { atDocumentStart } from './documentStart';
+
 /** Fixed, value-free activity tracking. A document stays dirty until explicitly refreshed. */
 export const PREVIEW_ACTIVITY_INSTALL = `(() => {
   const key = Symbol.for('biorouter.preview.activity.v1');
@@ -41,18 +43,5 @@ export const PREVIEW_ACTIVITY_IDLE = `(() => {
 })()`;
 
 export function withPreviewActivityTracking(html: string): string {
-  const script = `<script>${PREVIEW_ACTIVITY_INSTALL}</script>`;
-  const head = /<head\b[^>]*>/i.exec(html);
-  if (head) {
-    const end = head.index + head[0].length;
-    return `${html.slice(0, end)}${script}${html.slice(end)}`;
-  }
-  const root = /<html\b[^>]*>/i.exec(html);
-  if (root) {
-    const end = root.index + root[0].length;
-    return `${html.slice(0, end)}<head>${script}</head>${html.slice(end)}`;
-  }
-  const doctype = /^\s*<!doctype\b[^>]*>/i.exec(html);
-  const end = doctype?.[0].length ?? 0;
-  return `${html.slice(0, end)}<head>${script}</head>${html.slice(end)}`;
+  return atDocumentStart(html, `<script>${PREVIEW_ACTIVITY_INSTALL}</script>`);
 }

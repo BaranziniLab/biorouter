@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ViewInteraction } from '../viewInteraction';
 import { KaplanMeierPlot, ManhattanPlot, VolcanoPlot } from './StatPlots';
@@ -12,7 +12,6 @@ const changes = {
     { label: 'High', log2FoldChange: 2, pValue: 0 },
   ],
 };
-
 const positions = {
   id: 'root',
   component: 'ManhattanPlot',
@@ -23,7 +22,6 @@ const positions = {
     { label: 'First', chromosome: '2', position: 0, pValue: 5e-8 },
   ],
 };
-
 const curves = {
   id: 'root',
   component: 'KaplanMeierPlot',
@@ -46,359 +44,286 @@ const curves = {
   ],
 };
 
-const askButton = () => screen.getByRole('button', { name: 'Ask about point' });
+const plot = () => screen.getByRole('slider');
+const press = (key: string) => fireEvent.keyDown(plot(), { key });
+const said = () => plot().getAttribute('aria-valuetext');
+const button = (name: string | RegExp) => screen.queryByRole('button', { name });
+const askHeld = () => {
+  press('Enter');
+  fireEvent.click(button('Ask about this')!);
+};
+/** The words on the plot, with lowered and raised parts run together. */
+const words = () => [...plot().querySelectorAll('text')].map((t) => t.textContent);
+const names = () =>
+  [...document.querySelectorAll('.br-figure__key button')].map((b) => b.textContent);
+const rows = () => {
+  fireEvent.click(button('Show data')!);
+  return screen
+    .getAllByRole('row')
+    .map((row) => [...row.children].map((cell) => cell.textContent).join(' | '));
+};
 
-describe('Statistical plots', () => {
-  it('sorts complete feature identifiers and clears a selection when only its suffix changes', () => {
-    const prefix = 'x'.repeat(160);
-    const points = [
-      { ...changes.points[1], label: prefix + 'B' },
-      { ...changes.points[0], label: prefix + 'A' },
-    ];
+describe('volcano plot', () => {
+  it('counts a gene on the thresholds as changed, and gives a reported zero its own level', () => {
+    render(<VolcanoPlot component={changes} ask={vi.fn()} readOnly={false} />);
+    expect(names()).toEqual(['Up', 'Down', 'Not significant']);
+    // Both groups that pass are named beside their marks; the rest are read one at a time.
+    expect(words()).toEqual(expect.arrayContaining(['∞', 'High', 'Low']));
+    expect(words()).not.toContain('Center');
+    expect(plot().querySelectorAll('[stroke-dasharray]')).toHaveLength(3);
+  });
+
+  it('reads the strongest first and asks with the values as given', () => {
     const ask = vi.fn();
-    const { rerender } = render(
-      <VolcanoPlot component={{ ...changes, points }} ask={ask} readOnly={false} />
-    );
-    fireEvent.click(screen.getByText('View figure data (2)'));
-    const table = within(screen.getByRole('table'));
-    fireEvent.click(table.getByRole('button', { name: 'Feature' }));
-    const labels = table.getAllByRole('rowheader');
-    expect(labels.map((row) => row.textContent)).toEqual([prefix + 'A', prefix + 'B']);
-    fireEvent.click(within(labels[0]).getByRole('button'));
-    fireEvent.click(askButton());
-    expect(ask).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({ Feature: prefix + 'A' })
-    );
+    render(<VolcanoPlot component={changes} ask={ask} readOnly={false} />);
+    press('Home');
+    expect(said()).toBe('High, log2 fold change 2, P = 0');
+    press('End');
+    expect(said()).toBe('Low, log2 fold change −1, P = 0.05');
+    expect(ask).not.toHaveBeenCalled();
+    askHeld();
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Low'), {
+      Feature: 'Low',
+      'log2 fold change': -1,
+      P: 0.05,
+      Class: 'Down',
+    });
+  });
+
+  it('classifies again and lets go of what was held when a threshold changes', () => {
+    const { rerender } = render(<VolcanoPlot component={changes} ask={vi.fn()} readOnly={false} />);
+    press('End');
+    press('Enter');
+    expect(button('Ask about this')).toBeInTheDocument();
     rerender(
+      <VolcanoPlot component={{ ...changes, pThreshold: 0 }} ask={vi.fn()} readOnly={false} />
+    );
+    expect(button('Ask about this')).toBeNull();
+    expect(names()).toEqual(['Up', 'Not significant']);
+  });
+
+  it('counts, names and colors by the threshold a control moves, on axes that stand still', () => {
+    const genes = {
+      ...changes,
+      points: [
+        { label: 'ALB', log2FoldChange: 2.4, pValue: 1e-8 },
+        { label: 'TTR', log2FoldChange: 1.2, pValue: 1e-6 },
+        { label: 'EPO', log2FoldChange: -1.6, pValue: 1e-5 },
+        { label: 'GCK', log2FoldChange: 0.2, pValue: 0.4 },
+      ],
+      foldChangeThreshold: 1,
+      pThreshold: 0.05,
+    };
+    const at = (foldChangeThreshold: number) => (
       <VolcanoPlot
-        component={{ ...changes, points: [points[0], { ...points[1], label: prefix + 'C' }] }}
-        ask={ask}
+        component={{ ...genes, foldChangeThreshold }}
+        ask={vi.fn()}
         readOnly={false}
+        moves
       />
     );
-    expect(screen.queryByRole('button', { name: 'Ask about point' })).toBeNull();
+    const ticks = () =>
+      [...plot().querySelectorAll('[data-tick]')].map((t) => [t.textContent, t.getAttribute('x')]);
+    const lines = () =>
+      [...plot().querySelectorAll('line[stroke-dasharray]')].map((l) => l.getAttribute('x1'));
+    const { rerender } = render(at(1));
+    expect(names()).toEqual(['Up, 2', 'Down, 1', 'Not significant']);
+    expect(words()).toEqual(expect.arrayContaining(['ALB', 'TTR', 'EPO']));
+    const [axis, rules] = [ticks(), lines()];
+    // A closer look and the open table survive a moved threshold: it is the same figure.
+    fireEvent.click(button('Show data')!);
+    rerender(at(1.5));
+    expect(screen.getByRole('table')).toBeInTheDocument();
+    fireEvent.click(button('Show plot')!);
+    expect(names()).toEqual(['Up, 1', 'Down, 1', 'Not significant']);
+    expect(words()).toEqual(expect.arrayContaining(['ALB', 'EPO']));
+    expect(words()).not.toContain('TTR');
+    expect(ticks()).toEqual(axis);
+    expect(lines()).not.toEqual(rules);
+    // Past the last gene nothing passes. The key keeps its place, and no line is drawn on the edge.
+    rerender(at(9));
+    expect(names()).toEqual(['Up, 0', 'Down, 0', 'Not significant']);
+    expect(lines()).toHaveLength(1);
+    expect(ticks()).toEqual(axis);
   });
 
-  it('retains exact chromosome and feature names when sorting and inspecting a row', async () => {
-    const prefix = 'x'.repeat(200);
-    const points = ['A', 'B'].map((suffix) => ({
-      ...positions.points[0],
-      label: prefix + suffix,
-      chromosome: 'chr' + prefix + suffix,
+  it('names eight genes at most, the strongest first, each clear of the lines and the others', () => {
+    const points = Array.from({ length: 60 }, (_, i) => ({
+      label: 'GENE' + i,
+      log2FoldChange: (i % 2 ? 1 : -1) * (1.1 + (i % 13) / 4),
+      pValue: 10 ** -(3 + i / 4),
     }));
-    const onAsk = vi.fn();
-    render(
-      <ViewInteraction onAsk={onAsk}>
-        <ManhattanPlot component={{ ...positions, points }} ask={vi.fn()} readOnly={false} />
-      </ViewInteraction>
-    );
-    fireEvent.click(screen.getByText('View figure data (2)'));
-    const table = within(screen.getByRole('table'));
-    const sort = table.getByRole('button', { name: 'Chromosome' });
-    fireEvent.click(sort);
-    fireEvent.click(sort);
-    const first = table.getAllByRole('rowheader')[0];
-    expect(first.textContent).toBe(points[1].label);
-    fireEvent.contextMenu(first);
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
-    expect(onAsk).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining(points[1].chromosome),
-      expect.objectContaining({ Feature: points[1].label, Chromosome: points[1].chromosome }),
-      expect.objectContaining({ 'Sorted by': 'Chromosome (descending)' })
-    );
-
-    fireEvent.click(screen.getByText('View figure data (2)'));
-    fireEvent.contextMenu(document.querySelector('.br-stat-note')!);
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
-    expect(onAsk).toHaveBeenCalledTimes(2);
-    expect(onAsk.mock.calls[1][2]).not.toHaveProperty('Sorted by');
-    expect(onAsk.mock.calls[1][2]).not.toHaveProperty('Figure data');
+    render(<VolcanoPlot component={{ ...changes, points }} ask={vi.fn()} readOnly={false} />);
+    const named = [...plot().querySelectorAll('text[data-m]')];
+    expect(named.length).toBeLessThanOrEqual(8);
+    expect(named.length).toBeGreaterThan(3);
+    expect(named[0]).toHaveTextContent('GENE59');
+    for (const name of named) expect(name).toHaveAttribute('font-style', 'italic');
   });
 
-  it('carries a visible figure filter into Ask without leaking a hidden or oversized search', async () => {
-    const onAsk = vi.fn();
-    const points = ['sample A', 'sample B'].map((label) => ({ ...positions.points[0], label }));
-    render(
-      <ViewInteraction onAsk={onAsk}>
-        <ManhattanPlot component={{ ...positions, points }} ask={vi.fn()} readOnly={false} />
-      </ViewInteraction>
-    );
-    const toggle = screen.getByText('View figure data (2)');
-    fireEvent.click(toggle);
-    const search = screen.getByRole('searchbox', { name: 'Find a label' });
-    const inspect = async () => {
-      fireEvent.contextMenu(document.querySelector('.br-stat-note')!);
-      fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
-      return onAsk.mock.lastCall![2];
-    };
-    fireEvent.change(search, { target: { value: ' sample A ' } });
-    expect(await inspect()).toMatchObject({ 'Figure data': '1–1 of 1', Filter: 'sample A' });
-    fireEvent.change(search, { target: { value: 'a'.repeat(257) } });
-    expect(await inspect()).toMatchObject({
-      'Figure data': 'No matches',
-      Filter: 'Long filter applied',
-    });
-    fireEvent.click(toggle);
-    expect(await inspect()).not.toHaveProperty('Filter');
-  });
-
-  it('uses the actual long-pressed location even when a different series is selected', async () => {
-    const prefix = 'series'.repeat(30);
-    const series = [
-      { label: prefix + 'B', points: [{ time: 0, survival: 1 }] },
-      { label: prefix + 'A', points: [{ time: 1, survival: 0 }] },
-    ];
-    const onAsk = vi.fn();
+  it('tells features apart by their whole name', () => {
+    const prefix = 'x'.repeat(160);
+    const points = ['B', 'A'].map((end, i) => ({ ...changes.points[i], label: prefix + end }));
     const ask = vi.fn();
-    render(
-      <ViewInteraction onAsk={onAsk}>
-        <KaplanMeierPlot component={{ ...curves, series }} ask={ask} readOnly={false} />
-      </ViewInteraction>
-    );
-    fireEvent.click(screen.getByText('View figure data (2)'));
-    const table = within(screen.getByRole('table'));
-    fireEvent.click(table.getByRole('button', { name: 'Series' }));
-    expect(table.getAllByRole('rowheader')[0].textContent).toBe(series[1].label);
-    const plot = screen.getByRole('slider');
-    fireEvent.keyDown(plot, { key: 'Home' });
-    fireEvent.click(askButton());
+    render(<VolcanoPlot component={{ ...changes, points }} ask={ask} readOnly={false} />);
+    press('Home');
+    askHeld();
     expect(ask).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ Series: series[0].label })
-    );
-    const width = Number.parseFloat(plot.style.width);
-    const height = Number.parseFloat(plot.style.height);
-    vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width, height));
-    const press = new MouseEvent('pointerdown', {
-      bubbles: true,
-      clientX: width - 28,
-      clientY: height - 48,
-    });
-    Object.defineProperty(press, 'pointerType', { value: 'touch' });
-    fireEvent(plot, press);
-    const action = await screen.findByRole('menuitem', { name: 'Ask about it' }, { timeout: 2500 });
-    expect(onAsk).not.toHaveBeenCalled();
-    fireEvent.click(action);
-    expect(onAsk).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining(series[1].label),
-      { Series: series[1].label, Time: 1, Survival: 0 },
-      expect.objectContaining({ 'Highlighted series': series[0].label })
+      expect.objectContaining({ Feature: prefix + 'B' })
     );
   });
 
-  it('classifies raw p-values inclusively, separates zeros and asks only after an explicit click', () => {
-    const ask = vi.fn();
-    const { container } = render(<VolcanoPlot component={changes} ask={ask} readOnly={false} />);
-    expect(screen.getByText('Negative · 1')).toBeInTheDocument();
-    expect(screen.getByText('Positive · 1')).toBeInTheDocument();
-    expect(screen.getByText('Other · 1')).toBeInTheDocument();
-    expect(screen.getByText(/Reported zeros/)).toBeInTheDocument();
-    expect(container.querySelectorAll('.br-stat-rule')).toHaveLength(3);
-    expect(screen.queryByRole('button', { name: 'Ask about point' })).toBeNull();
-
-    const plot = screen.getByRole('slider', { name: 'Volcano plot point' });
-    fireEvent.keyDown(plot, { key: 'End' });
-    expect(plot).toHaveAttribute(
-      'aria-valuetext',
-      expect.stringContaining('High, log₂ fold change 2, p-value 0, −log₁₀(p) ∞')
+  it('lists the smallest P first, with the rule it was classed by', () => {
+    render(<VolcanoPlot component={changes} ask={vi.fn()} readOnly />);
+    expect(rows()).toEqual([
+      'Feature | log2 fold change | P | Class',
+      'High | 2.0 | 0.000 | Up',
+      'Center | 0.5 | 0.001 | Not significant',
+      'Low | −1.0 | 0.050 | Down',
+    ]);
+    expect(screen.getByRole('region')).toHaveTextContent(
+      'Up and down: a log2 fold change of at least 1 and P ≤ 0.05.'
     );
-    fireEvent.keyDown(plot, { key: 'Home' });
-    expect(plot).toHaveAttribute(
-      'aria-valuetext',
-      expect.stringContaining('Low, log₂ fold change -1, p-value 0.05')
-    );
-    expect(ask).not.toHaveBeenCalled();
-    fireEvent.click(askButton());
-    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Volcano plot'), {
-      Feature: 'Low',
-      'log₂ fold change': -1,
-      'p-value': 0.05,
-      '−log₁₀(p)': '1.301',
-      Class: 'Negative',
-    });
-    fireEvent.keyDown(plot, { key: 'Escape' });
-    expect(plot).toHaveAttribute('aria-valuenow', '0');
-    expect(screen.queryByRole('button', { name: 'Ask about point' })).toBeNull();
   });
 
-  it('updates thresholds and clears a stale point before another ask', () => {
-    const ask = vi.fn();
-    const { rerender } = render(<VolcanoPlot component={changes} ask={ask} readOnly={false} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Next point' }));
-    expect(askButton()).toBeInTheDocument();
-    rerender(<VolcanoPlot component={{ ...changes, pThreshold: 0 }} ask={ask} readOnly={false} />);
-    expect(screen.getByText('Negative · 0')).toBeInTheDocument();
-    expect(screen.getByText('Positive · 1')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Ask about point' })).toBeNull();
-    expect(ask).not.toHaveBeenCalled();
+  it('explains what is missing or wrong, and says what it leaves out', () => {
+    const show = (more: Record<string, unknown>) => (
+      <VolcanoPlot component={{ ...changes, ...more }} ask={vi.fn()} readOnly />
+    );
+    const { container, rerender } = render(show({ points: [] }));
+    expect(container).toHaveTextContent('No fold changes to plot.');
+    rerender(show({ pThreshold: 2 }));
+    expect(container).toHaveTextContent('a p threshold between 0 and 1');
+    rerender(show({ points: [{ label: 'A', log2FoldChange: 1, pValue: 3 }] }));
+    expect(container).toHaveTextContent('Each point needs a label');
+    rerender(
+      show({
+        points: [...changes.points, null, { label: 'A', log2FoldChange: 1, pValue: -0.1 }],
+      })
+    );
+    expect(container).toHaveTextContent('2 invalid points were omitted.');
+    expect(container.innerHTML).not.toMatch(/NaN|Infinity/);
   });
 
-  it('sorts chromosomes and positions naturally, preserving exact labels and raw values in context', () => {
+  it('draws ten thousand genes in a few elements, and no more than that', () => {
+    const points = Array.from({ length: 10_000 }, (_, i) => ({
+      label: 'Row ' + i,
+      log2FoldChange: i - 5000,
+      pValue: 0.5,
+    }));
+    const { container, rerender } = render(
+      <VolcanoPlot component={{ ...changes, points }} readOnly ask={vi.fn()} />
+    );
+    expect(container.querySelectorAll('.br-figure__plot *').length).toBeLessThan(100);
+    expect(plot()).toHaveAttribute('aria-valuemax', '10000');
+    rerender(
+      <VolcanoPlot
+        component={{ ...changes, points: [...points, points[0]] }}
+        readOnly
+        ask={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole('slider')).toBeNull();
+    expect(container).toHaveTextContent('10,000');
+  });
+});
+
+describe('manhattan plot', () => {
+  it('orders chromosomes as a person would and names what passes the threshold', () => {
+    render(<ManhattanPlot component={positions} ask={vi.fn()} readOnly={false} />);
+    const order = words().filter((w) => ['2', '10', 'X'].includes(w!));
+    expect(order.slice(-3)).toEqual(['2', '10', 'X']);
+    expect(words()).toContain('First');
+    expect(words()).not.toContain('Second');
+  });
+
+  it('asks with the chromosome and position as given', () => {
     const ask = vi.fn();
     render(<ManhattanPlot component={positions} ask={ask} readOnly={false} />);
-    expect(screen.getByText('Meets cutoff · 1')).toBeInTheDocument();
-    const plot = screen.getByRole('slider');
-    fireEvent.keyDown(plot, { key: 'ArrowRight' });
-    expect(plot).toHaveAttribute(
-      'aria-valuetext',
-      expect.stringContaining('First, Chromosome 2, Position 0')
-    );
-    fireEvent.keyDown(plot, { key: 'ArrowRight' });
-    fireEvent.click(askButton());
-    expect(ask).toHaveBeenCalledWith(expect.any(String), {
+    press('Home');
+    expect(said()).toBe('First, 2:0, P = 5 × 10−8');
+    press('ArrowRight');
+    askHeld();
+    expect(ask).toHaveBeenCalledExactlyOnceWith(expect.any(String), {
       Feature: 'Second',
       Chromosome: 'chr2',
       Position: 25,
-      'p-value': 0.01,
-      '−log₁₀(p)': '2',
-      'Meets cutoff': 'No',
+      P: 0.01,
+      'Below the threshold': 'No',
     });
-    fireEvent.click(screen.getByText('View figure data (4)'));
-    const table = screen.getByRole('table');
-    expect(
-      within(table)
-        .getAllByRole('rowheader')
-        .map((el) => el.textContent)
-    ).toEqual(['First', 'Second', 'Third', 'Last']);
-    fireEvent.click(within(table).getByRole('button', { name: 'Last' }));
-    expect(plot).toHaveAttribute('aria-valuenow', '4');
-    expect(ask).toHaveBeenCalledTimes(1);
   });
 
-  it('picks the nearest plotted value with the pointer and keeps read-only inspection available', () => {
-    const ask = vi.fn();
-    const component = { ...positions, points: [positions.points[0]] };
-    render(<ManhattanPlot component={component} ask={ask} readOnly />);
-    const plot = screen.getByRole('slider');
-    const width = Number.parseFloat(plot.style.width);
-    const height = Number.parseFloat(plot.style.height);
-    vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, width, height));
-    const pointer = { clientX: width / 2 + 12, clientY: height - 48 };
-    fireEvent.pointerMove(plot, { ...pointer, pointerType: 'mouse' });
-    expect(plot).toHaveAttribute('aria-valuenow', '0');
-    fireEvent.click(plot, pointer);
-    expect(plot).toHaveAttribute(
-      'aria-valuetext',
-      expect.stringContaining('Last, Chromosome X, Position 3')
-    );
-    expect(screen.queryByRole('button', { name: 'Ask about point' })).toBeNull();
-    expect(ask).not.toHaveBeenCalled();
-  });
-
-  it('preserves chart navigation while sorting and filtering exact values in the data table', () => {
-    const ask = vi.fn();
-    const component = {
-      ...changes,
-      points: [...changes.points, { label: 'Fourth', log2FoldChange: 3, pValue: 0.00100001 }],
-    };
-    render(<VolcanoPlot component={component} ask={ask} readOnly />);
-    fireEvent.click(screen.getByText('View figure data (4)'));
-    const table = within(screen.getByRole('table'));
-    const labels = () => table.getAllByRole('rowheader').map((h) => h.textContent);
-    const sort = table.getByRole('button', { name: '−log₁₀(p)' });
-    fireEvent.click(sort);
-    expect(labels()).toEqual(['Low', 'Fourth', 'Center', 'High']);
-    expect(sort.closest('th')).toHaveAttribute('aria-sort', 'ascending');
-    fireEvent.click(sort);
-    expect(labels()).toEqual(['High', 'Center', 'Fourth', 'Low']);
-    expect(sort.closest('th')).toHaveAttribute('aria-sort', 'descending');
-    fireEvent.click(table.getByRole('button', { name: 'High' }));
-    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '3');
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'four' } });
-    expect(labels()).toEqual(['Fourth']);
-    fireEvent.click(sort);
-    expect(sort.closest('th')).not.toHaveAttribute('aria-sort');
-    expect(ask).not.toHaveBeenCalled();
-  });
-
-  it('zooms the plot and reports the right-clicked point at its transformed position, ignoring hover', async () => {
+  it('opens the menu on the mark under a right click, with what the view shows', async () => {
     const onAsk = vi.fn();
-    const ask = vi.fn();
     render(
       <ViewInteraction onAsk={onAsk}>
-        <VolcanoPlot component={changes} ask={ask} readOnly={false} />
+        <ManhattanPlot component={positions} ask={vi.fn()} readOnly={false} />
       </ViewInteraction>
     );
-    const plot = screen.getByRole('slider');
-    fireEvent.keyDown(plot, { key: 'Home' });
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    const width = Number.parseFloat(plot.style.width);
-    const height = Number.parseFloat(plot.style.height);
-    const rect = new DOMRect(-62, 45, width * 1.25, height * 1.25);
-    vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue(rect);
-    const pointer = { clientX: rect.right - 28 * 1.25, clientY: rect.top + 16 * 1.25 };
-    fireEvent.pointerMove(plot, {
-      pointerType: 'mouse',
-      clientX: rect.left + (52 + (width - 80) * 0.625) * 1.25,
-      clientY: rect.top + (height - 48 - 0.75 * (height - 64)) * 1.25,
+    press('End');
+    press('Enter');
+    const mark = plot().querySelector('[data-m]')!;
+    fireEvent.contextMenu(plot(), {
+      button: 2,
+      clientX: Number(mark.getAttribute('cx')),
+      clientY: Number(mark.getAttribute('cy')),
     });
-    fireEvent.contextMenu(plot, { ...pointer, button: 2 });
     expect(onAsk).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
     expect(onAsk).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining('High'),
-      expect.objectContaining({
-        Feature: 'High',
-        'log₂ fold change': 2,
-        'p-value': 0,
-        Class: 'Positive',
-      }),
-      expect.objectContaining({ Zoom: '125%', Points: 3 })
-    );
-    expect(plot).toHaveAttribute('aria-valuenow', '1');
-    expect(ask).not.toHaveBeenCalled();
-    fireEvent.click(await screen.findByRole('button', { name: 'Reset zoom' }));
-    expect(screen.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
-  });
-
-  it('opens the focused series point from the keyboard with only its supplied values', async () => {
-    const onAsk = vi.fn();
-    render(
-      <ViewInteraction onAsk={onAsk}>
-        <KaplanMeierPlot component={curves} ask={vi.fn()} readOnly={false} />
-      </ViewInteraction>
-    );
-    const plot = screen.getByRole('slider');
-    plot.focus();
-    fireEvent.keyDown(plot, { key: 'End' });
-    fireEvent.contextMenu(plot, { button: 0, clientX: 0, clientY: 0 });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
-    expect(onAsk).toHaveBeenCalledExactlyOnceWith(
-      expect.stringContaining('B, Time 4'),
-      { Series: 'B', Time: 4, Survival: 0.75 },
-      expect.objectContaining({ 'Highlighted series': 'B' })
+      expect.any(String),
+      expect.objectContaining({ Chromosome: 'chr2' }),
+      { Selected: expect.stringContaining('Last') }
     );
   });
+});
 
-  it('draws steps after observations, preserves censor marks and displays reported counts at risk', () => {
+describe('survival plot', () => {
+  it('steps down after each observation and marks who left', () => {
+    const { container } = render(
+      <KaplanMeierPlot component={curves} ask={vi.fn()} readOnly={false} />
+    );
+    const lines = container.querySelectorAll('path[data-s]');
+    expect(lines).toHaveLength(2);
+    // Across, then down: never a slope between two observations.
+    const steps = lines[0]
+      .getAttribute('d')!
+      .match(/-?[\d.]+/g)!
+      .map(Number);
+    for (let i = 2; i < steps.length; i += 2)
+      expect(steps[i] === steps[i - 2] || steps[i + 1] === steps[i - 1]).toBe(true);
+    expect(container.querySelectorAll('line[data-s]')).toHaveLength(1);
+    expect([...container.querySelectorAll('.br-figure__names button')].length).toBe(2);
+  });
+
+  it('reads every curve at one time, and asks with the step each is on', () => {
     const ask = vi.fn();
     const { container } = render(<KaplanMeierPlot component={curves} ask={ask} readOnly={false} />);
-    const paths = container.querySelectorAll('.br-stat-curve');
-    expect(paths).toHaveLength(2);
-    expect(paths[0].getAttribute('d')).toMatch(/^M[\d.]+,16H[\d.]+V([\d.]+)H[\d.]+V\1$/);
-    expect(paths[1]).toHaveAttribute('stroke-dasharray', '7 4');
-    expect(container.querySelectorAll('.br-stat-censor')).toHaveLength(1);
-    fireEvent.click(
-      within(screen.getByRole('group', { name: 'Legend' })).getByRole('button', { name: 'B' })
-    );
-    expect(paths[1]).toHaveAttribute('stroke-width', '3');
-    fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowLeft' });
-    expect(screen.getByRole('slider')).toHaveAttribute(
-      'aria-valuetext',
-      '3 of 5, A, Time 3, Survival 0.85, Censored Yes, At risk 15'
-    );
-    fireEvent.click(askButton());
-    expect(ask).toHaveBeenCalledWith(expect.any(String), {
-      Series: 'A',
-      Time: 3,
-      Survival: 0.85,
-      Censored: 'Yes',
-      'At risk': 15,
+    press('Home');
+    press('ArrowRight');
+    press('ArrowRight');
+    expect(said()).toBe('Time 3, A, 85%');
+    const values = [...container.querySelectorAll('[data-value]')].map((v) => v.textContent);
+    expect(values).toEqual(['85%', '100%']);
+    askHeld();
+    expect(ask).toHaveBeenCalledExactlyOnceWith('Tell me about Time 3: A 85%, B 100%.', {
+      at: 'Time 3',
+      points: [
+        {
+          Group: 'A',
+          At: 'Time 3',
+          'Last step': 3,
+          Survival: 0.85,
+          Censored: 'Yes',
+          'At risk': 15,
+        },
+        { Group: 'B', At: 'Time 3', 'Last step': 0, Survival: 1 },
+      ],
     });
   });
 
-  it('skips an invalid series in full instead of bridging a gap or inventing survival', () => {
+  it('leaves an invalid series out whole instead of inventing survival', () => {
     const component = {
       ...curves,
       series: [
@@ -420,59 +345,8 @@ describe('Statistical plots', () => {
       ],
     };
     const { container } = render(<KaplanMeierPlot component={component} ask={vi.fn()} readOnly />);
-    expect(screen.getByRole('status')).toHaveTextContent('2 incomplete or invalid series omitted');
-    expect(container.querySelectorAll('.br-stat-curve')).toHaveLength(1);
-    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuemax', '3');
-  });
-
-  it('explains missing, invalid and partially displayable inputs without emitting bad geometry', () => {
-    const ask = vi.fn();
-    const { rerender, container } = render(
-      <VolcanoPlot component={{ ...changes, points: [] }} ask={ask} readOnly />
-    );
-    expect(screen.getByRole('status')).toHaveTextContent('No fold changes');
-    rerender(<VolcanoPlot component={{ ...changes, pThreshold: Number.NaN }} ask={ask} readOnly />);
-    expect(screen.getByRole('status')).toHaveTextContent('threshold');
-    rerender(
-      <VolcanoPlot
-        component={{
-          ...changes,
-          points: [...changes.points, null, { label: 'A', log2FoldChange: 1, pValue: -0.1 }],
-        }}
-        ask={ask}
-        readOnly
-      />
-    );
-    expect(screen.getByRole('status')).toHaveTextContent('2 invalid points');
-    expect(container.querySelector('.br-stat-wrap')?.innerHTML).not.toMatch(/NaN|Infinity/);
-    expect(ask).not.toHaveBeenCalled();
-  });
-
-  it('keeps every observation selectable while bounding the number of rendered elements', () => {
-    const points = Array.from({ length: 10_000 }, (_, i) => ({
-      label: 'Row ' + i,
-      log2FoldChange: i - 5000,
-      pValue: 0.5,
-    }));
-    const component = { ...changes, points };
-    const { container, rerender } = render(
-      <VolcanoPlot component={component} readOnly ask={vi.fn()} />
-    );
-    expect(container.querySelectorAll('.br-stat-wrap svg *').length).toBeLessThan(80);
-    fireEvent.click(screen.getByText('View figure data (10000)'));
-    expect(screen.getAllByRole('rowheader')).toHaveLength(12);
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    expect(screen.getByRole('button', { name: 'Row 12' })).toBeInTheDocument();
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Row 9999' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Row 9999' }));
-    expect(screen.getByRole('slider')).toHaveAttribute('aria-valuenow', '10000');
-    rerender(
-      <VolcanoPlot
-        component={{ ...component, points: [...points, points[0]] }}
-        readOnly
-        ask={vi.fn()}
-      />
-    );
-    expect(screen.getByRole('status')).toHaveTextContent('10,000');
+    expect(container).toHaveTextContent('2 incomplete or invalid series omitted.');
+    expect(container.querySelectorAll('path[data-s]')).toHaveLength(1);
+    expect(rows()).toHaveLength(4);
   });
 });

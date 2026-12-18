@@ -485,6 +485,7 @@ mod tests {
             working_dir: PathBuf::from("/tmp/x"),
             name: "Analysing HRV".into(),
             acp: None,
+            origin: None,
             user_set_name: true,
             session_type: SessionType::User,
             created_at: chrono::Utc::now(),

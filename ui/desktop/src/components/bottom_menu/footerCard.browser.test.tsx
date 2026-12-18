@@ -563,8 +563,7 @@ describe('the footer cards under a real pointer', () => {
         const tab = await load();
         try {
           const trigger = await box(tab, item.trigger);
-          const onTrigger = centre(trigger);
-          await tab.mouse.move(onTrigger.x, onTrigger.y);
+          const onTrigger = await approachTrigger(tab, trigger);
 
           // Not before the delay...
           await tab.waitForTimeout(FOOTER_CARD_OPEN_DELAY_MS / 2);

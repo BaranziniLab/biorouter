@@ -4,23 +4,40 @@ import { readFileSync } from 'node:fs';
 import type { Message } from '../api';
 import {
   applyMentionedFileGate,
-  collectArtifactsFromMessages,
+  appsToOpen,
+  artifactToRepair,
   decideArtifactAutoOpen,
   mentionedArtifactPaths,
   shouldAutoRepairArtifact,
   useSessionArtifacts,
 } from './BaseChat';
+import { artifactSources, buildArtifactIndex } from './artifacts/artifactIndex';
 import type { ArtifactSource } from './artifacts/artifactTypes';
 import {
   resetFileLinkStatusForTests,
   type FileLinkExistence,
   type FilePathCheckRequest,
 } from './artifacts/fileLinkStatus';
-import {
-  getArtifactPanelExpansionContentWidth,
-  getDefaultArtifactPanelWidth,
-} from './artifacts/useArtifactPanel';
+import { getArtifactPanelExpansionContentWidth } from './artifacts/useArtifactPanel';
 import { ChatState } from '../types/chatState';
+
+/**
+ * What the chat holds, as the index gives it, less what the index adds to a figure's source: its
+ * key, its call and the rest have their own tests (artifacts/artifactIndex.test.ts).
+ */
+const artifactsOf = (...args: Parameters<typeof buildArtifactIndex>): ArtifactSource[] =>
+  artifactSources(buildArtifactIndex(...args)).map((source) => {
+    if (source.kind !== 'html') return source;
+    const {
+      key: _key,
+      id: _id,
+      callId: _call,
+      figure: _figure,
+      titleKnown: _known,
+      ...rest
+    } = source;
+    return rest;
+  });
 
 const visibleMessage = (content: Message['content']): Message => ({
   id: crypto.randomUUID(),
@@ -89,7 +106,7 @@ const textToolResponse = (id: string, text: string, isError = false): Message =>
   ],
 });
 
-describe('collectArtifactsFromMessages', () => {
+describe('what a chat holds', () => {
   // Measured with GPT-5.5: a Code Execution script built its command in a
   // variable, the file was written, and the panel never offered it. The
   // result records the call with the arguments it really ran with.
@@ -125,23 +142,19 @@ describe('collectArtifactsFromMessages', () => {
       status,
     });
 
-    expect(collectArtifactsFromMessages([request, scriptResponse([call('ok')])], '/work')).toEqual([
+    expect(artifactsOf([request, scriptResponse([call('ok')])], '/work')).toEqual([
       { kind: 'file', path: '/work/smoke-notes.md', title: 'smoke-notes.md' },
     ]);
-    expect(collectArtifactsFromMessages([request, scriptResponse([])], '/work')).toEqual([]);
+    expect(artifactsOf([request, scriptResponse([])], '/work')).toEqual([]);
     expect(
-      collectArtifactsFromMessages(
+      artifactsOf(
         [request, scriptResponse([{ ...call('ok'), builtin_file_writer: false }])],
         '/work'
       )
     ).toEqual([]);
     // A call that failed, or a script that failed, offers nothing.
-    expect(
-      collectArtifactsFromMessages([request, scriptResponse([call('error')])], '/work')
-    ).toEqual([]);
-    expect(
-      collectArtifactsFromMessages([request, scriptResponse([call('ok')], true)], '/work')
-    ).toEqual([]);
+    expect(artifactsOf([request, scriptResponse([call('error')])], '/work')).toEqual([]);
+    expect(artifactsOf([request, scriptResponse([call('ok')], true)], '/work')).toEqual([]);
   });
 
   it('file-link reliability: does not substitute the launch cwd for an unloaded session', () => {
@@ -162,9 +175,9 @@ describe('collectArtifactsFromMessages', () => {
   ])(
     'file-link reliability: auto-artifact collection shares the click path for %s',
     (text, path, title) => {
-      expect(
-        collectArtifactsFromMessages([visibleMessage([{ type: 'text', text }])], '/work')
-      ).toEqual([{ kind: 'file', path, title, mentionedOnly: true }]);
+      expect(artifactsOf([visibleMessage([{ type: 'text', text }])], '/work')).toEqual([
+        { kind: 'file', path, title, mentionedOnly: true },
+      ]);
     }
   );
 
@@ -173,7 +186,7 @@ describe('collectArtifactsFromMessages', () => {
       visibleMessage([{ type: 'text', text: 'Created `/work/run/results/report.md`.' }]),
       visibleMessage([{ type: 'text', text: '[Report](report.md)' }]),
     ];
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([
+    expect(artifactsOf(messages, '/work')).toEqual([
       {
         kind: 'file',
         path: '/work/run/results/report.md',
@@ -183,54 +196,15 @@ describe('collectArtifactsFromMessages', () => {
     ]);
   });
 
-  it('file-link reliability: collects the settled streaming path without opening it', () => {
-    const fileKeys = (artifacts: ReturnType<typeof collectArtifactsFromMessages>) =>
-      artifacts.map((artifact) => {
-        if (artifact.kind !== 'file') throw new Error('expected a file artifact');
-        return `file:${artifact.path}`;
-      });
+  it('file-link reliability: reads the answer being written only once it is done', () => {
     const streaming = visibleMessage([{ type: 'text', text: 'Created `/tmp/report.js`' }]);
-    const partialArtifacts = collectArtifactsFromMessages([streaming], '/work', 0);
-    expect(partialArtifacts).toEqual([]);
-    expect(
-      decideArtifactAutoOpen({
-        scanDone: true,
-        knownKeys: new Set(),
-        reportedMessageCount: 1,
-        loadedMessageCount: 1,
-        artifactKeys: fileKeys(partialArtifacts),
-        gatePending: false,
-      })
-    ).toEqual({ action: 'none' });
+    expect(artifactsOf([streaming], '/work', 0)).toEqual([]);
 
-    streaming.content = [{ type: 'text', text: 'Created `/tmp/report.json`' }];
-    expect(collectArtifactsFromMessages([streaming], '/work', 0)).toEqual([]);
-
-    const stableArtifacts = collectArtifactsFromMessages([streaming], '/work');
-    expect(stableArtifacts).toEqual([
+    const done = visibleMessage([{ type: 'text', text: 'Created `/tmp/report.json`' }]);
+    expect(artifactsOf([done], '/work', 0)).toEqual([]);
+    expect(artifactsOf([done], '/work')).toEqual([
       { kind: 'file', path: '/tmp/report.json', title: 'report.json', mentionedOnly: true },
     ]);
-    const artifactKeys = fileKeys(stableArtifacts);
-    const firstDecision = decideArtifactAutoOpen({
-      scanDone: true,
-      knownKeys: new Set(),
-      reportedMessageCount: 1,
-      loadedMessageCount: 1,
-      artifactKeys,
-      gatePending: false,
-    });
-    expect(firstDecision.action).toBe('bank');
-    if (firstDecision.action !== 'bank') throw new Error('unreachable');
-    expect(
-      decideArtifactAutoOpen({
-        scanDone: true,
-        knownKeys: firstDecision.knownKeys,
-        reportedMessageCount: 1,
-        loadedMessageCount: 1,
-        artifactKeys,
-        gatePending: false,
-      })
-    ).toEqual({ action: 'none' });
   });
 
   it('file-link reliability: keeps successful structured artifacts available mid-stream', () => {
@@ -249,7 +223,7 @@ describe('collectArtifactsFromMessages', () => {
       },
     ]);
     const response = hiddenToolResponse('stream-write', '<p>not a file resource</p>', true);
-    const artifacts = collectArtifactsFromMessages([request, response], '/work', 0);
+    const artifacts = artifactsOf([request, response], '/work', 0);
     expect(artifacts).toContainEqual({
       kind: 'file',
       path: '/tmp/report.json',
@@ -263,7 +237,7 @@ describe('collectArtifactsFromMessages', () => {
 
   it('file-link reliability: does not auto-open malformed source locators', () => {
     expect(
-      collectArtifactsFromMessages(
+      artifactsOf(
         [
           visibleMessage([
             { type: 'text', text: 'See /tmp/source.rs:42:7 and /tmp/source.rs#L42:7.' },
@@ -292,7 +266,7 @@ describe('collectArtifactsFromMessages', () => {
       hiddenToolResponse('tool-1', '<html><body>Chart</body></html>'),
     ];
 
-    const artifacts = collectArtifactsFromMessages(messages);
+    const artifacts = artifactsOf(messages);
 
     expect(artifacts).toHaveLength(1);
     expect(artifacts[0]).toMatchObject({
@@ -339,7 +313,7 @@ describe('collectArtifactsFromMessages', () => {
       ],
     };
 
-    expect(collectArtifactsFromMessages([request, response])).toEqual([
+    expect(artifactsOf([request, response])).toEqual([
       {
         kind: 'externalUrl',
         title: 'Study report',
@@ -349,9 +323,7 @@ describe('collectArtifactsFromMessages', () => {
   });
 
   it('ignores orphaned hidden tool responses without a visible request', () => {
-    expect(collectArtifactsFromMessages([hiddenToolResponse('tool-1', '<p>Hidden</p>')])).toEqual(
-      []
-    );
+    expect(artifactsOf([hiddenToolResponse('tool-1', '<p>Hidden</p>')])).toEqual([]);
   });
 
   it('previews a markdown file the agent wrote', () => {
@@ -363,7 +335,7 @@ describe('collectArtifactsFromMessages', () => {
       textToolResponse('t1', 'wrote /work/report.md'),
     ];
 
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([
+    expect(artifactsOf(messages, '/work')).toEqual([
       { kind: 'file', title: 'report.md', path: '/work/report.md' },
     ]);
   });
@@ -401,7 +373,7 @@ describe('collectArtifactsFromMessages', () => {
       failedResponse,
     ];
 
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([]);
+    expect(artifactsOf(messages, '/work')).toEqual([]);
   });
 
   it('does not auto-preview protocol examples or hidden repository metadata', () => {
@@ -414,7 +386,7 @@ describe('collectArtifactsFromMessages', () => {
       ]),
     ];
 
-    expect(collectArtifactsFromMessages(messages, '/Users/ada/Desktop')).toEqual([]);
+    expect(artifactsOf(messages, '/Users/ada/Desktop')).toEqual([]);
   });
 
   it('still discovers a concrete file URI without trailing prose punctuation', () => {
@@ -424,7 +396,7 @@ describe('collectArtifactsFromMessages', () => {
       ]),
     ];
 
-    expect(collectArtifactsFromMessages(messages)).toEqual([
+    expect(artifactsOf(messages)).toEqual([
       {
         kind: 'file',
         title: 'report.pdf',
@@ -444,7 +416,7 @@ describe('collectArtifactsFromMessages', () => {
       ]),
     ];
 
-    expect(collectArtifactsFromMessages(messages)).toEqual([]);
+    expect(artifactsOf(messages)).toEqual([]);
   });
 
   it('drops a relative prose path when there is no working dir to anchor it', () => {
@@ -454,14 +426,14 @@ describe('collectArtifactsFromMessages', () => {
     const messages = [
       visibleMessage([{ type: 'text', text: 'See ./results/plot.png in the output folder.' }]),
     ];
-    expect(collectArtifactsFromMessages(messages)).toEqual([]);
+    expect(artifactsOf(messages)).toEqual([]);
   });
 
   it('anchors a relative prose path once a working dir is available', () => {
     const messages = [
       visibleMessage([{ type: 'text', text: 'See ./results/plot.png in the output folder.' }]),
     ];
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([
+    expect(artifactsOf(messages, '/work')).toEqual([
       { kind: 'file', title: 'plot.png', path: '/work/results/plot.png', mentionedOnly: true },
     ]);
   });
@@ -476,7 +448,7 @@ describe('collectArtifactsFromMessages', () => {
         { type: 'text', text: 'Compare /proj/alpha/report.pdf and /proj/bravo/report.pdf here.' },
       ]),
     ];
-    expect(collectArtifactsFromMessages(messages)).toEqual([
+    expect(artifactsOf(messages)).toEqual([
       {
         kind: 'file',
         title: 'alpha/report.pdf',
@@ -496,17 +468,14 @@ describe('collectArtifactsFromMessages', () => {
     const messages = [
       visibleMessage([{ type: 'text', text: 'Compare /x/data/out.csv and /y/data/out.csv here.' }]),
     ];
-    expect(collectArtifactsFromMessages(messages).map((a) => a.title)).toEqual([
-      'x/data/out.csv',
-      'y/data/out.csv',
-    ]);
+    expect(artifactsOf(messages).map((a) => a.title)).toEqual(['x/data/out.csv', 'y/data/out.csv']);
   });
 
   it('leaves a unique basename untouched', () => {
     const messages = [
       visibleMessage([{ type: 'text', text: 'Open /proj/alpha/report.pdf now please.' }]),
     ];
-    expect(collectArtifactsFromMessages(messages)).toEqual([
+    expect(artifactsOf(messages)).toEqual([
       { kind: 'file', title: 'report.pdf', path: '/proj/alpha/report.pdf', mentionedOnly: true },
     ]);
   });
@@ -519,7 +488,7 @@ describe('collectArtifactsFromMessages', () => {
       textToolResponse('t2', 'done'),
     ];
 
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([
+    expect(artifactsOf(messages, '/work')).toEqual([
       { kind: 'file', title: 'analysis.R', path: '/work/analysis.R' },
     ]);
   });
@@ -527,7 +496,7 @@ describe('collectArtifactsFromMessages', () => {
   it('does not crash on a file whose name contains a literal percent sign', () => {
     // Regression: the agent writes a file like "results 100%.csv". basenameFromPath
     // called decodeURIComponent on it, which throws URIError: "URI malformed" on the
-    // stray `%`. Because collectArtifactsFromMessages runs during chat render, that
+    // stray `%`. Because buildArtifactIndex runs during chat render, that
     // throw crashed the whole app into the "Something went wrong" error boundary mid-task.
     const messages: Message[] = [
       writeRequest('t1', 'developer__text_editor', {
@@ -537,8 +506,8 @@ describe('collectArtifactsFromMessages', () => {
       textToolResponse('t1', 'ok'),
     ];
 
-    expect(() => collectArtifactsFromMessages(messages, '/work')).not.toThrow();
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([
+    expect(() => artifactsOf(messages, '/work')).not.toThrow();
+    expect(artifactsOf(messages, '/work')).toEqual([
       { kind: 'file', title: 'results 100%.csv', path: '/work/results 100%.csv' },
     ]);
   });
@@ -555,7 +524,7 @@ describe('collectArtifactsFromMessages', () => {
       }
     ).toolResult.value.content[0].resource.uri = 'ui://charts/effect 50% panel.html';
 
-    expect(() => collectArtifactsFromMessages(messages)).not.toThrow();
+    expect(() => artifactsOf(messages)).not.toThrow();
   });
 
   it('does not preview a file whose write failed', () => {
@@ -564,7 +533,7 @@ describe('collectArtifactsFromMessages', () => {
       textToolResponse('t1', 'permission denied', true),
     ];
 
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([]);
+    expect(artifactsOf(messages, '/work')).toEqual([]);
   });
 
   it('does not preview a file the agent only viewed', () => {
@@ -573,7 +542,7 @@ describe('collectArtifactsFromMessages', () => {
       textToolResponse('t1', '# Report'),
     ];
 
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([]);
+    expect(artifactsOf(messages, '/work')).toEqual([]);
   });
 
   it('does not duplicate a file already named in the assistant text', () => {
@@ -595,7 +564,7 @@ describe('collectArtifactsFromMessages', () => {
       textToolResponse('t1', 'ok'),
     ];
 
-    const artifacts = collectArtifactsFromMessages(messages, '/work');
+    const artifacts = artifactsOf(messages, '/work');
     expect(artifacts).toHaveLength(1);
     // …and the surviving entry is no longer a mere mention. The prose was
     // collected first and won the dedupe, but a successful write is a receipt:
@@ -615,7 +584,7 @@ describe('collectArtifactsFromMessages', () => {
       { type: 'text', text: 'Open the generated page at ./dist/index.html' },
     ]);
 
-    expect(collectArtifactsFromMessages([messages], '/work/site')).toEqual([
+    expect(artifactsOf([messages], '/work/site')).toEqual([
       {
         kind: 'file',
         title: 'index.html',
@@ -679,7 +648,7 @@ describe('collectArtifactsFromMessages', () => {
       ),
     ];
 
-    const artifacts = collectArtifactsFromMessages(messages);
+    const artifacts = artifactsOf(messages);
 
     expect(artifacts).toHaveLength(1);
     expect(artifacts[0]).toMatchObject({
@@ -705,7 +674,7 @@ describe('collectArtifactsFromMessages', () => {
       ),
     ];
 
-    expect(collectArtifactsFromMessages(messages)).toHaveLength(2);
+    expect(artifactsOf(messages)).toHaveLength(2);
   });
 
   it('keeps two genuinely different dashboards produced in the same turn', () => {
@@ -716,7 +685,7 @@ describe('collectArtifactsFromMessages', () => {
       dashboardResponse('d2', 'ui://dashboard/thermal-report', '<html><body>thermal</body></html>'),
     ];
 
-    expect(collectArtifactsFromMessages(messages)).toHaveLength(2);
+    expect(artifactsOf(messages)).toHaveLength(2);
   });
 });
 
@@ -727,17 +696,6 @@ describe('getArtifactPanelExpansionContentWidth', () => {
 
   it('does not request expansion when the split pane already fits the artifact panel', () => {
     expect(getArtifactPanelExpansionContentWidth(1200, 1100)).toBeNull();
-  });
-});
-
-describe('getDefaultArtifactPanelWidth', () => {
-  it('uses 48% of the available width for a squarer initial preview', () => {
-    expect(getDefaultArtifactPanelWidth(1600)).toBe(768);
-  });
-
-  it('preserves the panel bounds and minimum chat width', () => {
-    expect(getDefaultArtifactPanelWidth(900)).toBe(360);
-    expect(getDefaultArtifactPanelWidth(3000)).toBe(920);
   });
 });
 
@@ -849,7 +807,7 @@ describe('applyMentionedFileGate', () => {
       ]),
       textToolResponse('t1', 'ok'),
     ];
-    const collected = collectArtifactsFromMessages(messages, '/work');
+    const collected = artifactsOf(messages, '/work');
     expect(mentionedArtifactPaths(collected)).toEqual(['/work/notes.md']);
 
     expect(applyMentionedFileGate(collected, always('missing'))).toEqual([
@@ -857,16 +815,14 @@ describe('applyMentionedFileGate', () => {
     ]);
   });
 
-  it('feeds the panel the GATED list, not the raw collection', () => {
+  it('counts the GATED list in Chat summary, not the raw one', () => {
     // The defect was one consumer of a shared extractor left unhardened, which
     // is invisible to a unit test of either half. `useSessionArtifacts` is the
     // seam BaseChatContent actually reads, so this asserts the wiring at the
     // source; `useSessionArtifacts` itself is exercised for real below.
     const source = readFileSync(`${process.cwd()}/src/components/BaseChat.tsx`, 'utf8');
-    expect(source).toMatch(
-      /const \{ artifacts: sessionArtifacts, gatePending \} = useSessionArtifacts\(/
-    );
-    expect(source).toMatch(/gatePending,/);
+    expect(source).toMatch(/const sessionArtifacts = useSessionArtifacts\(artifactIndex, /);
+    expect(source).toMatch(/artifacts: sessionArtifacts\.length,/);
   });
 });
 
@@ -907,15 +863,16 @@ describe('useSessionArtifacts', () => {
 
   it('never cards a prose path that does not exist', async () => {
     const checkFilePaths = installCheckBridge(() => false);
-    const messages = suggestion();
+    const index = buildArtifactIndex(suggestion(), '/work');
 
-    const { result } = renderHook(() => useSessionArtifacts(messages, '/work'));
+    const { result } = renderHook(() => useSessionArtifacts(index, '/work'));
 
     // Not even for one frame: the first render is already empty, and it stays
     // empty once the answer lands.
-    expect(result.current.artifacts).toEqual([]);
-    await waitFor(() => expect(result.current.gatePending).toBe(false));
-    expect(result.current.artifacts).toEqual([]);
+    expect(result.current).toEqual([]);
+    await waitFor(() => expect(checkFilePaths).toHaveBeenCalled());
+    await checkFilePaths.mock.results[0].value;
+    expect(result.current).toEqual([]);
     expect(checkFilePaths.mock.calls[0][0]).toEqual([
       { path: '/Users/ada/Desktop/kdps-intent.md', workingDir: '/work' },
     ]);
@@ -923,27 +880,27 @@ describe('useSessionArtifacts', () => {
 
   it('cards a prose path that is really on disk', async () => {
     installCheckBridge(() => true);
-    const messages = suggestion();
+    const index = buildArtifactIndex(suggestion(), '/work');
 
-    const { result } = renderHook(() => useSessionArtifacts(messages, '/work'));
+    const { result } = renderHook(() => useSessionArtifacts(index, '/work'));
 
-    await waitFor(() => expect(result.current.artifacts).toHaveLength(1));
-    expect(result.current.artifacts[0]).toEqual({
+    await waitFor(() => expect(result.current).toHaveLength(1));
+    expect(result.current[0]).toEqual({
       kind: 'file',
       title: 'kdps-intent.md',
       path: '/Users/ada/Desktop/kdps-intent.md',
       // Confirmed on disk, so a later read failure is a real disappearance.
       mentionedOnly: undefined,
     });
-    expect(result.current.gatePending).toBe(false);
   });
 
   it('cards every prose path where no bridge can answer', () => {
     // `biorouter serve` and every bridgeless suite. Hiding here would silently
     // strip the panel of every prose artifact on the browser surface.
-    const { result } = renderHook(() => useSessionArtifacts(suggestion(), '/work'));
+    const index = buildArtifactIndex(suggestion(), '/work');
+    const { result } = renderHook(() => useSessionArtifacts(index, '/work'));
 
-    expect(result.current.artifacts).toEqual([
+    expect(result.current).toEqual([
       {
         kind: 'file',
         title: 'kdps-intent.md',
@@ -951,38 +908,25 @@ describe('useSessionArtifacts', () => {
         mentionedOnly: true,
       },
     ]);
-    // Nothing to wait for, so the panel's baseline must not defer on our account.
-    expect(result.current.gatePending).toBe(false);
   });
 
   it('cards a tool-written file without asking about it at all', async () => {
     const checkFilePaths = installCheckBridge(() => false);
-    const messages: Message[] = [
-      writeRequest('t1', 'developer__text_editor', { command: 'write', path: '/work/report.md' }),
-      textToolResponse('t1', 'ok'),
-    ];
+    const index = buildArtifactIndex(
+      [
+        writeRequest('t1', 'developer__text_editor', { command: 'write', path: '/work/report.md' }),
+        textToolResponse('t1', 'ok'),
+      ],
+      '/work'
+    );
 
-    const { result } = renderHook(() => useSessionArtifacts(messages, '/work'));
+    const { result } = renderHook(() => useSessionArtifacts(index, '/work'));
 
     // A successful write is a receipt: it survives a bridge that says "no", and
     // costs no round trip.
-    expect(result.current.artifacts).toEqual([
-      { kind: 'file', title: 'report.md', path: '/work/report.md' },
-    ]);
-    expect(result.current.gatePending).toBe(false);
+    expect(result.current).toEqual([{ kind: 'file', title: 'report.md', path: '/work/report.md' }]);
     await Promise.resolve();
     expect(checkFilePaths).not.toHaveBeenCalled();
-  });
-
-  it('reports the gate pending until the sweep settles', async () => {
-    installCheckBridge(() => true);
-
-    const { result } = renderHook(() => useSessionArtifacts(suggestion(), '/work'));
-
-    // The panel's one-time auto-open baseline reads this: taken now, it would
-    // bank an empty list and then treat the confirmed card as newly created.
-    expect(result.current.gatePending).toBe(true);
-    await waitFor(() => expect(result.current.gatePending).toBe(false));
   });
 });
 
@@ -992,7 +936,7 @@ describe('decideArtifactAutoOpen', () => {
   it('waits for a saved transcript to hydrate before taking a baseline', () => {
     // Session claims history but the transcript has not loaded (0 messages).
     // Snapshotting now would bank an empty baseline and spring the panel on
-    // every old artifact once they load.
+    // every old app once they load.
     expect(
       decideArtifactAutoOpen({
         scanDone: false,
@@ -1000,58 +944,27 @@ describe('decideArtifactAutoOpen', () => {
         reportedMessageCount: 8,
         loadedMessageCount: 0,
         artifactKeys: [],
-        gatePending: false,
       })
     ).toEqual({ action: 'wait' });
   });
 
   it('SNAPSHOTS a reopened session and opens NOTHING (historical-reload guard)', () => {
     // The prove-by-revert gate: reopening an old chat whose transcript already
-    // holds artifacts must bank them as known and open none. If the first scan
+    // holds apps must bank them as known and open none. If the first scan
     // were ever changed to open, this asserts against it.
     const decision = decideArtifactAutoOpen({
       scanDone: false,
       knownKeys: empty,
       reportedMessageCount: 8,
       loadedMessageCount: 8,
-      artifactKeys: ['file:/w/a.png', 'file:/w/b.png'],
-      gatePending: false,
+      artifactKeys: ['app:dose@1', 'app:queue@2'],
     });
-    expect(decision.action).toBe('snapshot');
-    if (decision.action !== 'snapshot') throw new Error('unreachable');
-    expect([...decision.knownKeys]).toEqual(['file:/w/a.png', 'file:/w/b.png']);
-    // No `openIndex` field exists on a snapshot decision — nothing opens.
+    expect(decision).toEqual({
+      action: 'snapshot',
+      knownKeys: new Set(['app:dose@1', 'app:queue@2']),
+    });
+    // No `openIndex` field exists on a snapshot decision: nothing opens.
     expect('openIndex' in decision).toBe(false);
-  });
-
-  it('waits for the mentioned-file gate before taking a baseline', () => {
-    // The transcript has hydrated, but the prose paths are still being checked,
-    // so `artifactKeys` is PARTIAL. Snapshotting now would bank the short list
-    // and then treat every path confirmed a moment later as newly created —
-    // springing the panel on a reopened saved session, which is the exact
-    // failure the baseline exists to prevent, on a shorter timescale.
-    expect(
-      decideArtifactAutoOpen({
-        scanDone: false,
-        knownKeys: empty,
-        reportedMessageCount: 8,
-        loadedMessageCount: 8,
-        artifactKeys: ['file:/w/a.png'],
-        gatePending: true,
-      })
-    ).toEqual({ action: 'wait' });
-  });
-
-  it('still presents an embedded figure while file existence checks are pending', () => {
-    const decision = decideArtifactAutoOpen({
-      scanDone: true,
-      knownKeys: new Set(['file:/w/a.png']),
-      reportedMessageCount: 2,
-      loadedMessageCount: 4,
-      artifactKeys: ['file:/w/a.png', 'html:figure', 'file:/w/b.png'],
-      gatePending: true,
-    });
-    expect(decision.action).toBe('open');
   });
 
   it('snapshots an empty new session without waiting', () => {
@@ -1062,57 +975,211 @@ describe('decideArtifactAutoOpen', () => {
         reportedMessageCount: 0,
         loadedMessageCount: 0,
         artifactKeys: [],
-        gatePending: false,
       })
     ).toEqual({ action: 'snapshot', knownKeys: new Set() });
   });
 
-  it('opens the newest previously-unseen artifact of a live turn', () => {
+  it('opens the newest app not seen before, and banks the others', () => {
     const decision = decideArtifactAutoOpen({
       scanDone: true,
-      knownKeys: new Set(['file:/w/a.png']),
+      knownKeys: new Set(['app:old@1']),
       reportedMessageCount: 2,
       loadedMessageCount: 4,
-      artifactKeys: ['file:/w/a.png', 'html:older', 'html:newer', 'file:/w/b.png'],
-      gatePending: false,
-    });
-    expect(decision.action).toBe('open');
-    if (decision.action !== 'open') throw new Error('unreachable');
-    // The LAST unseen artifact is the one that opens.
-    expect(decision.openIndex).toBe(2);
-    // Every newly-seen artifact is banked, not only the opened one.
-    expect(decision.knownKeys.has('file:/w/b.png')).toBe(true);
-    expect(decision.knownKeys.has('html:older')).toBe(true);
-  });
-
-  it('banks office deliverables and logs without presenting them', () => {
-    const office = 'file:/work/report.xlsx';
-    const log = 'file:/work/debug.log';
-    const decision = decideArtifactAutoOpen({
-      scanDone: true,
-      knownKeys: new Set(['file:/work/old.docx']),
-      reportedMessageCount: 2,
-      loadedMessageCount: 4,
-      artifactKeys: [office, log],
-      gatePending: false,
+      artifactKeys: ['app:old@1', 'app:dose@2', 'app:queue@2'],
     });
     expect(decision).toEqual({
-      action: 'bank',
-      knownKeys: new Set(['file:/work/old.docx', office, log]),
+      action: 'open',
+      openIndex: 2,
+      knownKeys: new Set(['app:old@1', 'app:dose@2', 'app:queue@2']),
     });
   });
 
-  it('does not re-open artifacts already seen (tab switch / re-render)', () => {
+  it('banks what may not open now, so it never opens later', () => {
+    const decision = decideArtifactAutoOpen({
+      scanDone: true,
+      knownKeys: empty,
+      reportedMessageCount: 2,
+      loadedMessageCount: 4,
+      artifactKeys: ['app:dose@1'],
+      suppressedKeys: new Set(['app:dose@1']),
+    });
+    expect(decision).toEqual({ action: 'bank', knownKeys: new Set(['app:dose@1']) });
+  });
+
+  it('does not re-open apps already seen (tab switch / re-render)', () => {
     expect(
       decideArtifactAutoOpen({
         scanDone: true,
-        knownKeys: new Set(['file:/w/a.png', 'file:/w/b.png']),
+        knownKeys: new Set(['app:dose@1', 'app:queue@2']),
         reportedMessageCount: 2,
         loadedMessageCount: 4,
-        artifactKeys: ['file:/w/a.png', 'file:/w/b.png'],
-        gatePending: false,
+        artifactKeys: ['app:dose@1', 'app:queue@2'],
       })
     ).toEqual({ action: 'none' });
+  });
+});
+
+/** A person's message, so what follows it is in a new turn. */
+const asked = (): Message => ({
+  id: crypto.randomUUID(),
+  role: 'user',
+  created: 1,
+  metadata: { userVisible: true, agentVisible: true },
+  content: [{ type: 'text', text: 'next' }],
+});
+const figureId = (id: string, title: string) => ({
+  'biorouter/artifact': { id, kind: 'bar', title },
+});
+/** One tool call and the page it gave back. */
+const made = (
+  callId: string,
+  tool: string,
+  uri: string,
+  html: string,
+  meta?: Record<string, unknown>
+): Message[] => [
+  writeRequest(callId, tool, {}),
+  {
+    id: crypto.randomUUID(),
+    role: 'tool',
+    created: 2,
+    metadata: { userVisible: false, agentVisible: true },
+    content: [
+      {
+        type: 'toolResponse',
+        id: callId,
+        toolResult: {
+          status: 'success',
+          value: {
+            isError: false,
+            content: [
+              {
+                resource: {
+                  uri,
+                  mimeType: 'text/html',
+                  text: html,
+                  ...(meta ? { _meta: meta } : {}),
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+  },
+];
+const drawn = (callId: string, html: string, meta?: Record<string, unknown>) =>
+  made(callId, 'a2ui__render_figure', 'ui://bar/chart', html, meta);
+const app = (callId: string, id: string, html: string, tool = 'agent_drafter__build_app') =>
+  made(callId, tool, `ui://agent-drafter/${id}`, html);
+
+describe('appsToOpen', () => {
+  it('names apps and nothing else: no figure, file, folder or website', () => {
+    const index = buildArtifactIndex(
+      [
+        asked(),
+        visibleMessage([
+          { type: 'text', text: 'See /work/plot.png, /work/out/ and https://example.com/docs.' },
+        ]),
+        ...drawn('c1', '<p>bars</p>', figureId('fig-a', 'Dose')),
+        ...made('c2', 'a2ui__render_dashboard', 'ui://dashboard/dose', '<p>report</p>'),
+        writeRequest('c3', 'developer__text_editor', { command: 'write', path: '/work/a.md' }),
+        textToolResponse('c3', 'ok'),
+        ...app('c4', 'dose', '<p>app</p>'),
+      ],
+      '/work'
+    );
+    expect(index.entries.length).toBeGreaterThan(5);
+    expect(appsToOpen(index).map(({ key }) => key)).toEqual(['app:dose@1']);
+  });
+
+  it('takes an app only from Application Drafter, whatever address a tool gives its page', () => {
+    const index = buildArtifactIndex([
+      asked(),
+      ...app('c1', 'dose', '<p>real</p>'),
+      ...app('c2', 'dose', '<p>not it</p>', 'other__page'),
+      ...made('c3', 'agent_drafter__build_app', 'ui://agent-drafter/dose/extra', '<p>deep</p>'),
+    ]);
+    expect(appsToOpen(index).map(({ key }) => key)).toEqual(['app:dose@1']);
+    expect(index.current('app:dose')).toMatchObject({ version: 1, callId: 'c1' });
+  });
+
+  it('gives one key for each turn an app is worked on in, the app worked on last at the end', () => {
+    const messages = [
+      asked(),
+      ...app('c1', 'dose', '<p>one</p>'),
+      ...app('c2', 'queue', '<p>other</p>'),
+      ...app('c3', 'dose', '<p>two</p>'),
+    ];
+    expect(appsToOpen(buildArtifactIndex(messages)).map(({ key }) => key)).toEqual([
+      'app:queue@1',
+      'app:dose@1',
+    ]);
+    const later = [...messages, asked(), ...app('c4', 'queue', '<p>new</p>')];
+    expect(appsToOpen(buildArtifactIndex(later)).map(({ key }) => key)).toEqual([
+      'app:dose@1',
+      'app:queue@2',
+    ]);
+  });
+});
+
+describe('artifactToRepair', () => {
+  const chat = [
+    asked(),
+    ...drawn('c1', '<p>old</p>', figureId('fig-old', 'Dose')),
+    asked(),
+    ...drawn('c2', '<p>first</p>', figureId('fig-new', 'Response')),
+    ...drawn('c3', '<p>second</p>', figureId('fig-new', 'Response')),
+  ];
+  const index = buildArtifactIndex(chat);
+  const error = { artifactTitle: 'Response', message: 'boom' };
+
+  it('takes a figure of the last turn, by its key, its id or its title', () => {
+    for (const named of [{ artifactKey: 'fig:fig-new' }, { artifactId: 'fig-new' }, {}]) {
+      expect(artifactToRepair(index, { ...error, ...named }, null)?.id).toBe('fig-new');
+    }
+  });
+
+  it('leaves an older broken figure alone, however it is named', () => {
+    const old = { artifactTitle: 'Dose', message: 'boom' };
+    for (const named of [{ artifactKey: 'fig:fig-old' }, { artifactId: 'fig-old' }, {}]) {
+      expect(artifactToRepair(index, { ...old, ...named }, null)).toBeNull();
+    }
+    expect(artifactToRepair(index, old, index.byId('fig-old')?.source() ?? null)).toBeNull();
+  });
+
+  it('leaves an earlier version alone', () => {
+    const named = { ...error, artifactKey: 'fig:fig-new' };
+    expect(artifactToRepair(index, { ...named, callId: 'c2' }, null)).toBeNull();
+    expect(artifactToRepair(index, { ...named, callId: 'c3' }, null)?.callId).toBe('c3');
+  });
+
+  it('goes by the figure in the panel when two share a title, and by neither without one', () => {
+    const twins = buildArtifactIndex([
+      asked(),
+      ...drawn('c1', '<p>old</p>'),
+      asked(),
+      ...drawn('c2', '<p>new</p>'),
+    ]);
+    const [before, after] = twins.ordered;
+    expect(before.title).toBe(after.title);
+    const twin = { artifactTitle: after.title, message: 'boom' };
+    const shown = (entry: typeof before): ArtifactSource => {
+      const source = entry.source();
+      if (source?.kind !== 'html') throw new Error('expected a figure');
+      // As a card opened it before figures had keys.
+      return { kind: 'html', title: source.title, html: source.html };
+    };
+    expect(artifactToRepair(twins, twin, null)).toBeNull();
+    expect(artifactToRepair(twins, twin, shown(before))).toBeNull();
+    expect(artifactToRepair(twins, twin, shown(after))?.callId).toBe('c2');
+  });
+
+  it('asks for nothing that is no figure of this chat', () => {
+    const file: ArtifactSource = { kind: 'file', title: 'report.html', path: '/work/report.html' };
+    const unknown = { artifactTitle: 'report.html', message: 'boom' };
+    expect(artifactToRepair(index, unknown, file)).toBeNull();
+    expect(artifactToRepair(index, { ...unknown, artifactKey: 'call:gone' }, null)).toBeNull();
   });
 });
 
@@ -1153,10 +1220,10 @@ describe('shouldAutoRepairArtifact', () => {
  * Defect 3.5. Four sibling FILES named in the assistant's prose were offered as
  * artifacts and the DIRECTORY holding them was not. Nothing downstream is at
  * fault — `looksLikePreviewableFile` accepts a folder, the main process stats
- * the path and answers `kind: 'directory'`, and the panel has
- * `DirectoryTreePreview` ready for it. The gap is in collection:
- * `PREVIEWABLE_TEXT_ARTIFACT_RE` requires a literal `.` plus an extension from
- * a closed allowlist, and a directory has neither.
+ * the path and answers `kind: 'directory'`, and the panel lists
+ * it (`files/FolderListing.tsx`). The gap was in the index's pattern for
+ * paths, which required a literal `.` plus an extension from a closed
+ * allowlist, and a directory has neither.
  *
  * The signal used is a TRAILING SLASH, not "any extensionless path". A bare
  * `/usr/bin` is indistinguishable from an extensionless file and would drag
@@ -1174,7 +1241,7 @@ describe('a directory named in prose', () => {
       ]),
     ];
 
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([
+    expect(artifactsOf(messages, '/work')).toEqual([
       { kind: 'file', title: 'results', path: '/work/results', mentionedOnly: true },
       { kind: 'file', title: 'plot.png', path: '/work/results/plot.png', mentionedOnly: true },
     ]);
@@ -1183,10 +1250,10 @@ describe('a directory named in prose', () => {
   it('anchors a relative folder against the working dir, and drops it without one', () => {
     const messages = [visibleMessage([{ type: 'text', text: 'Wrote them all to ./results/.' }])];
 
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([
+    expect(artifactsOf(messages, '/work')).toEqual([
       { kind: 'file', title: 'results', path: '/work/results', mentionedOnly: true },
     ]);
-    expect(collectArtifactsFromMessages(messages)).toEqual([]);
+    expect(artifactsOf(messages)).toEqual([]);
   });
 
   // The discipline the trailing slash buys. Without it every one of these
@@ -1198,6 +1265,6 @@ describe('a directory named in prose', () => {
       ]),
     ];
 
-    expect(collectArtifactsFromMessages(messages, '/work')).toEqual([]);
+    expect(artifactsOf(messages, '/work')).toEqual([]);
   });
 });

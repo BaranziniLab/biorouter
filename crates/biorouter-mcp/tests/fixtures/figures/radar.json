@@ -1,0 +1,1 @@
+{"data": {"labels": ["Sensitivity", "Specificity", "PPV", "NPV", "AUC", "F1"], "datasets": [{"label": "Model A", "data": [88, 92, 85, 94, 93, 86]}, {"label": "Model B", "data": [79, 96, 90, 89, 90, 84]}]}}

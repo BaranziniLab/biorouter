@@ -4,9 +4,18 @@ import {
   insertRefusalMessage,
   insertRestoreMessage,
 } from '../components/dictation/copy';
+import { systemFromPlatform } from '../shortcuts/platform';
+import { shortcut } from '../shortcuts/registry';
 import type { InsertRefusal, InsertRestored, InsertResult } from './textInsertHelper';
 
-export const DEFAULT_ANYWHERE_SHORTCUT = 'CommandOrControl+Alt+Shift+D';
+/**
+ * The key Settings suggests for Dictate to clipboard. Ctrl+Alt+Shift+D, the one it suggested
+ * before on Windows and Linux, types a character on keyboards with AltGr. One that is saved stays.
+ */
+export function suggestedAnywhereShortcut(platform: string): string {
+  return shortcut('dictate.clipboard').suggested?.[systemFromPlatform(platform)] ?? '';
+}
+
 export const REVIEW_TEXT_MS = 5 * 60 * 1000;
 /**
  * How long a failed clipboard dictation keeps its recording for **Retry**: the composer's

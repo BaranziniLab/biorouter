@@ -243,7 +243,7 @@ describe('costSummary: one card from each of the three data paths', () => {
 
 /**
  * The owner's chat (versa_azure gpt-5.5, 2026-11): the card read "22,788 input · 382 output"
- * while the summary's Tokens value read 89k and Settings > Advanced > Usage listed "Cache read 65,408".
+ * while the summary's Tokens value read 89k and Settings > Usage and cost listed "Cache read 65,408".
  * The ledger's four buckets are disjoint and add up to the billed total, so the card lists the
  * cache too.
  */
@@ -311,7 +311,7 @@ describe('the cost card’s token lines', () => {
     ]);
   });
 
-  it('keeps one cache bucket on the same line, after output, as Settings > Advanced > Usage orders them', () => {
+  it('keeps one cache bucket on the same line, after output, as Settings > Usage and cost orders them', () => {
     expect(plain(COST_CARD_COPY.tokens(ownersChat))).toEqual([
       '22,788 input · 382 output · 65,408 cache read',
     ]);
@@ -358,7 +358,7 @@ describe('the cost card’s token lines', () => {
   });
 });
 
-describe('the card’s tokens reconcile with the summary’s Tokens value and Settings > Advanced > Usage', () => {
+describe('the card’s tokens reconcile with the summary’s Tokens value and Settings > Usage and cost', () => {
   it('adds up, in the owner’s chat, to the 89k the summary shows', () => {
     const rows = [ownersChat];
     const summary = costSummary({
@@ -388,7 +388,7 @@ describe('the card’s tokens reconcile with the summary’s Tokens value and Se
       mostCompleteBilledTokens(null, rows)
     );
     for (const row of rows) {
-      // `billedTokens` is the Billed figure Settings > Advanced > Usage shows for a model.
+      // `billedTokens` is the Billed figure Settings > Usage and cost shows for a model.
       expect(
         sum(tokenFigures(COST_CARD_COPY.modelDetail(formatTooltipMoney(row.totalCost), row)))
       ).toBe(billedTokens(row));

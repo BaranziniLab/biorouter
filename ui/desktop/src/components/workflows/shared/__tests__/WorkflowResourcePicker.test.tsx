@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { WorkflowResourcePicker } from '../WorkflowResourcePicker';
+import { skillResourceItems } from '../skillResourceItems';
+import { writingBundle } from '../../../skills/bundleTestHelpers';
 import { workflowFormCopy } from '../../copy';
 
 function renderPicker({
@@ -211,5 +214,116 @@ describe('WorkflowResourcePicker default summary', () => {
     );
 
     expect(screen.queryByTestId('resource-picker-default-summary')).toBeNull();
+  });
+});
+
+describe('WorkflowResourcePicker and a bundle of skills', () => {
+  const NAME = 'wanjun-writing-skills';
+  const EMAIL = 'wanjun-email-style';
+  const { skills, bundles } = writingBundle();
+  const items = skillResourceItems({
+    generation: 1,
+    roots: [],
+    bundles,
+    skills: [
+      ...skills,
+      { ...skills[1], name: 'zotero', description: 'References', bundle: null, choice: 'zotero' },
+    ],
+  });
+
+  beforeAll(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      }
+    );
+  });
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function openPicker(initial: string[] = []) {
+    const saved = vi.fn();
+    function Form() {
+      const [ids, setIds] = useState(initial);
+      return (
+        <WorkflowResourcePicker
+          label="Skills"
+          items={items}
+          selectedIds={ids}
+          onSelectedIdsChange={(next) => {
+            saved(next);
+            setIds(next);
+          }}
+          emptyText="No skills found"
+          searchPlaceholder="Search skills…"
+          noun="skill"
+        />
+      );
+    }
+    const user = userEvent.setup();
+    render(<Form />);
+    await user.click(screen.getByRole('button', { name: /selected/ }));
+    return { user, saved };
+  }
+  const box = (name: string) => screen.getByRole('checkbox', { name });
+  /** The bundle's own box, above the one of the skill it is named for. */
+  const all = () => screen.getAllByRole('checkbox', { name: NAME })[0];
+  const boxes = () => screen.getAllByRole('checkbox').length;
+  const chevron = () => screen.getByRole('button', { name: `Show the 6 skills in ${NAME}` });
+
+  it('is one row that saves the bundle’s own choice, its skills ticked and locked while it is', async () => {
+    const { user, saved } = await openPicker();
+    expect(boxes()).toBe(2);
+    expect(box(NAME)).toHaveAccessibleDescription(/^6 skills · Wanjun Gu's shared writing voice/);
+    await user.click(box(NAME));
+    expect(saved).toHaveBeenLastCalledWith([NAME + '/']);
+
+    await user.click(chevron());
+    expect(boxes()).toBe(8);
+    expect(box(EMAIL)).toBeChecked();
+    expect(box(EMAIL)).toBeDisabled();
+
+    await user.click(all());
+    expect(saved).toHaveBeenLastCalledWith([]);
+    expect(box(EMAIL)).not.toBeChecked();
+    expect(box(EMAIL)).toBeEnabled();
+  });
+
+  it('takes one skill alone, and gives it up to the bundle', async () => {
+    const { user, saved } = await openPicker(['zotero']);
+    await user.click(chevron());
+    await user.click(box(EMAIL));
+    expect(saved).toHaveBeenLastCalledWith(['zotero', EMAIL]);
+    expect(all()).toBePartiallyChecked();
+    await user.click(all());
+    expect(saved).toHaveBeenLastCalledWith(['zotero', NAME + '/']);
+  });
+
+  it('keeps every row in its place while it is open, with what was ticked first', async () => {
+    const { user } = await openPicker([EMAIL]);
+    const order = () => screen.getAllByRole('checkbox').map((one) => one.id);
+    expect(all()).toBePartiallyChecked();
+    expect(screen.getAllByRole('checkbox')[0]).toBe(all());
+    await user.click(box('zotero'));
+    const before = order();
+    await user.click(all());
+    expect(order()).toEqual(before);
+    expect(screen.getAllByRole('checkbox')[0]).toBe(all());
+  });
+
+  it('opens on the skills a search finds, and closes again without it', async () => {
+    const { user } = await openPicker();
+    const search = screen.getByRole('searchbox');
+    await user.type(search, 'email');
+    expect(boxes()).toBe(2);
+    expect(box(EMAIL)).toBeInTheDocument();
+    await user.clear(search);
+    expect(boxes()).toBe(2);
+    await user.type(search, NAME);
+    expect(boxes()).toBe(1);
   });
 });

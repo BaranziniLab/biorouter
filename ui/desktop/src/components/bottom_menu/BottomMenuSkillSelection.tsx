@@ -1,13 +1,20 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  bundleAbout,
+  bundleCounts,
+  bundleCountText,
+  bundleSwitchState,
   keptOffNotice,
   movedChoicesNotice,
+  nextEnabled,
   skillCatalogToggleKey,
   useSkillCatalog,
+  type SkillCatalogBundleEntry,
   type SkillCatalogEntry,
+  type SkillCatalogSkillEntry,
 } from '../skills/useSkillCatalog';
-import { rankCatalogEntries } from '../skills/searchCatalog';
+import { matchCatalog } from '../skills/searchCatalog';
 import { rankEntries, SKILL_NOISE, Weight, type SearchField } from '../baam/search';
 import { useConfig } from '../ConfigContext';
 import { contextConfigKey, type ContextMeta } from '../settings/contexts/contexts';
@@ -17,7 +24,13 @@ import { InfoTip } from '../ui/info-tip';
 import { uiCopy } from '../ui/copy';
 import { SKILLS_COPY, TOOLS_COPY } from './copy';
 import { SKILLS_COPY as SKILL_LIST_COPY } from '../skills/copy';
-import { PickerDisclosure, PickerPanel, PickerRow, useBuiltInDisclosure } from './PickerPanel';
+import {
+  PickerBundle,
+  PickerDisclosure,
+  PickerPanel,
+  PickerRow,
+  useBuiltInDisclosure,
+} from './PickerPanel';
 
 /** What the skills list needs from its picker state (see `useSkillPicker`). */
 export interface SkillPicker {
@@ -34,6 +47,12 @@ export interface SkillPicker {
   setQuery: (query: string) => void;
   entries: SkillCatalogEntry[];
   toggle: (entry: SkillCatalogEntry) => void;
+  /**
+   * The open bundles by key, each with the rows it shows: all of its skills, or the ones the
+   * search found. Optional, like `contexts`: a picker built by hand has closed rows.
+   */
+  opened?: ReadonlyMap<string, SkillCatalogSkillEntry[]>;
+  setOpened?: (entry: SkillCatalogBundleEntry, open: boolean) => void;
   bulk: { label: string; onClick: () => void } | null;
   emptyText: string;
   /**
@@ -140,7 +159,7 @@ export function useSkillPicker(sessionId: string | null, { open }: { open: boole
 
   const toggle = useCallback(
     (entry: SkillCatalogEntry) => {
-      void applyToggle([skillCatalogToggleKey(entry)], !entry.enabled);
+      void applyToggle([skillCatalogToggleKey(entry)], nextEnabled(entry));
     },
     [applyToggle]
   );
@@ -155,9 +174,37 @@ export function useSkillPicker(sessionId: string | null, { open }: { open: boole
   // ⚠ It also feeds "Enable all", which writes every row left on screen — so a
   // filter that leaks (`R` matching the letter anywhere) is a bulk write over
   // rows the user never asked about, not just a long list.
+  const matches = useMemo(() => matchCatalog(entries, searchQuery), [entries, searchQuery]);
+
+  // Bundles are closed until a person opens one, or a search finds something inside it. What the
+  // person chose is kept per search, so clearing a search leaves the list as it was.
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (!open) setChosen(new Map());
+  }
+  const search = searchQuery.trim();
+  const opened = useMemo(() => {
+    const rows = new Map<string, SkillCatalogSkillEntry[]>();
+    for (const { entry, members } of matches) {
+      if (entry.kind !== 'bundle' || !entry.members) continue;
+      if (chosen.get(JSON.stringify([search, entry.key])) ?? !!members)
+        rows.set(entry.key, members ?? entry.members);
+    }
+    return rows;
+  }, [matches, chosen, search]);
+  const setOpened = useCallback(
+    (entry: SkillCatalogBundleEntry, next: boolean) =>
+      setChosen((prev) => new Map(prev).set(JSON.stringify([search, entry.key]), next)),
+    [search]
+  );
+
+  const rows = useMemo(() => matches.map(({ entry }) => entry), [matches]);
+  // What "Enable all" reaches: each row, and for a bundle found by its members only those.
   const filteredEntries = useMemo(
-    () => rankCatalogEntries(entries, searchQuery).hits.map((hit) => hit.entry),
-    [entries, searchQuery]
+    () => matches.flatMap(({ entry, members }): SkillCatalogEntry[] => members ?? [entry]),
+    [matches]
   );
 
   const activeCount = useMemo(() => entries.filter((e) => e.enabled).length, [entries]);
@@ -310,8 +357,10 @@ export function useSkillPicker(sessionId: string | null, { open }: { open: boole
     answered,
     query: searchQuery,
     setQuery: setSearchQuery,
-    entries: filteredEntries,
+    entries: rows,
     toggle,
+    opened,
+    setOpened,
     bulk:
       filteredEntries.length > 0
         ? {
@@ -415,9 +464,25 @@ export function SkillsPanel({
         ) : undefined
       }
     >
-      {picker.entries.map((entry) => (
-        <SkillRow key={entry.key} entry={entry} onToggle={picker.toggle} />
-      ))}
+      {picker.entries.map((entry) => {
+        const row = <SkillRow key={entry.key} entry={entry} onToggle={picker.toggle} />;
+        if (entry.kind === 'single' || !entry.members?.length || !picker.setOpened) return row;
+        const members = picker.opened?.get(entry.key);
+        return (
+          <PickerBundle
+            key={entry.key}
+            name={entry.bundle.displayName}
+            count={entry.members.length}
+            open={!!members}
+            onOpenChange={(open) => picker.setOpened?.(entry, open)}
+            row={row}
+          >
+            {members?.map((member) => (
+              <SkillRow key={member.key} entry={member} onToggle={picker.toggle} />
+            ))}
+          </PickerBundle>
+        );
+      })}
     </PickerPanel>
   );
 }
@@ -447,15 +512,18 @@ function SkillRow({
     );
   }
 
-  // A bundle: its count beside the name, its members in the tooltip.
-  const { bundle, enabled } = entry;
+  // A bundle: how much of it is on beside its name, and what it is in the tooltip.
+  const state = bundleSwitchState(entry.bundle);
+  const { total, on } = bundleCounts(entry);
   return (
     <PickerRow
-      name={bundle.displayName}
-      checked={enabled}
+      name={entry.bundle.displayName}
+      checked={state === 'on'}
+      switchState={state}
       onToggle={() => onToggle(entry)}
-      meta={SKILLS_COPY.bundleCount(bundle.skills.length)}
-      description={SKILLS_COPY.bundleMembers(bundle.skills)}
+      meta={bundleCountText(entry)}
+      digits={state === 'some' ? `${on}/${total}` : `${total}`}
+      description={bundleAbout(entry.bundle) || undefined}
     />
   );
 }

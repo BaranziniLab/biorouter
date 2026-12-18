@@ -59,7 +59,7 @@ const ENTRY = `
 import * as React from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { Slider } from './slider';
+import { NumberSlider, Slider } from './slider';
 
 const STEPS = [
   { value: 'quick', label: 'Quick' },
@@ -84,6 +84,15 @@ function Controlled({ id, initial, dir, width = 240 }: { id: string; initial: st
   );
 }
 
+function Numbers({ id, initial, dir, max = 100 }: { id: string; initial: number | readonly [number, number]; dir?: 'ltr' | 'rtl'; max?: number }) {
+  const [value, setValue] = React.useState(initial);
+  return (
+    <div style={{ width: 240, padding: '8px 16px' }}>
+      <NumberSlider aria-label={id} labels={[id + ' from', id + ' to']} data-testid={id} dir={dir} min={0} max={max} value={value} onValueChange={setValue} />
+    </div>
+  );
+}
+
 function App() {
   return (
     <div>
@@ -95,6 +104,9 @@ function App() {
       <div id="scaled" style={{ transform: 'scale(0.97)', transformOrigin: '0 0' }}>
         <Controlled id="scaled-slider" initial="quick" />
       </div>
+      <Numbers id="number" initial={33.3} />
+      <Numbers id="pair" initial={[20, 70]} />
+      <div dir="rtl"><Numbers id="pair-rtl" initial={[20, 70]} /></div>
     </div>
   );
 }
@@ -542,6 +554,64 @@ describe('the Slider in a real layout engine (R-26, spec 5.7)', () => {
       }
       expect(look.track, 'track and fill differ').not.toBe(look.fill);
       expect(look.thumb).toBe(look.fill);
+    } finally {
+      await tab.close();
+    }
+  });
+
+  it('puts a number where it is on the track, with no marks', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const tab = await open();
+    try {
+      const m = await measure(tab, 'number');
+      expect(m.marks).toHaveLength(0);
+      near(centre(m.thumb), m.rail.left + 0.333 * m.rail.width, 'thumb');
+      expect(await filledAt(tab, 'number', m.rail.left + 0.25 * m.rail.width)).toBe(true);
+      expect(await filledAt(tab, 'number', m.rail.left + 0.42 * m.rail.width)).toBe(false);
+    } finally {
+      await tab.close();
+    }
+  });
+
+  it('fills only between two thumbs, from either side', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const tab = await open();
+    try {
+      for (const [id, shares] of [
+        ['pair', [0.2, 0.7]],
+        ['pair-rtl', [0.8, 0.3]],
+      ] as const) {
+        const { rail } = await measure(tab, id);
+        const thumbs = await tab
+          .locator(`[data-testid="${id}"] [role="slider"]`)
+          .evaluateAll((nodes) =>
+            nodes.map((node) => {
+              const box = node.getBoundingClientRect();
+              return box.left + box.width / 2;
+            })
+          );
+        thumbs.forEach((x, i) => near(x, rail.left + shares[i] * rail.width, `${id} thumb ${i}`));
+        const [from, to] = [...shares].sort();
+        for (const [share, filled] of [
+          [from - 0.08, false],
+          [from + 0.08, true],
+          [to - 0.08, true],
+          [to + 0.08, false],
+        ] as const)
+          expect(await filledAt(tab, id, rail.left + share * rail.width), `${id} at ${share}`).toBe(
+            filled
+          );
+      }
+      // Dragging the upper one down stops it at the lower one.
+      const { rail, root } = await measure(tab, 'pair');
+      await tab.mouse.move(rail.left + 0.7 * rail.width, middle(root));
+      await tab.mouse.down();
+      await tab.mouse.move(rail.left, middle(root), { steps: 4 });
+      await tab.mouse.up();
+      const values = await tab
+        .locator('[data-testid="pair"] [role="slider"]')
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('aria-valuenow')));
+      expect(values).toEqual(['20', '20']);
     } finally {
       await tab.close();
     }

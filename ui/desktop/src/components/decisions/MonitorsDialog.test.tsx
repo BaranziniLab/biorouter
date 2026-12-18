@@ -29,6 +29,7 @@ import {
 } from './MonitorsDialog';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AlertCircle } from '../icons/app-icons';
+import { menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   save: vi.fn(),
@@ -689,6 +690,21 @@ describe('each change applies when it is made', () => {
     );
     fireEvent.click(screen.getByRole('switch', { name: 'Form reached' }));
     expect((await savedMonitors(2))[0].enabled).toBe(true);
+  });
+
+  it('gives a monitor’s Edit the letter E and its Remove, which can be undone, the delete key', async () => {
+    const user = userEvent.setup();
+    await drawReady();
+    await user.click(screen.getByRole('button', { name: 'More actions for Form reached' }));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      ['Edit', 'E'],
+      ['Remove', 'Backspace'],
+    ]);
+    await user.keyboard('{Backspace}');
+    expect(await savedMonitors()).toEqual([]);
+    expect(
+      await screen.findByRole('button', { name: 'Undo removing Form reached' })
+    ).toBeInTheDocument();
   });
 
   it('removes with Undo: focus on Undo, the status holds words only, Undo puts it back', async () => {

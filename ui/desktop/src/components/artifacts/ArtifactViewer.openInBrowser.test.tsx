@@ -10,7 +10,7 @@ vi.mock('../../toasts', async (original) => ({
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { toastError } from '../../toasts';
 import { OPEN_IN_BROWSER_COPY } from '../../utils/openInBrowser';
-import ArtifactViewer from './ArtifactViewer';
+import { ArtifactViewer } from './panel/panelTestKit';
 
 /**
  * "Open in default browser" on a live app's link used to do nothing at all: the main process
@@ -38,7 +38,6 @@ describe('opening a live app’s link in the browser from the panel', () => {
         <ArtifactViewer
           artifact={{ kind: 'externalUrl', title: 'Cohort explorer', url: appLink }}
           onClose={vi.fn()}
-          onOpenArtifact={vi.fn()}
         />
       </ThemeProvider>
     );

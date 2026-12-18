@@ -1,7 +1,9 @@
 import { act, render, renderHook } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ARTIFACT_PANEL_EXIT_MS, useArtifactPanel } from './useArtifactPanel';
 import type { ArtifactSource } from './artifactTypes';
+import { resetPanelStoreForTests } from './panel/panelStore';
+import type { PanelKey } from './panel/panelTypes';
 
 const first: ArtifactSource = { kind: 'file', path: '/tmp/first.txt', title: 'First' };
 const second: ArtifactSource = { kind: 'file', path: '/tmp/second.txt', title: 'Second' };
@@ -22,9 +24,15 @@ function setup() {
   vi.stubGlobal('electron', {
     ensureWindowContentWidth: vi.fn(() => new Promise<void>((resolve) => pending.push(resolve))),
   });
-  const hook = renderHook(() => useArtifactPanel({ isMobile: false, allowWindowResize: true }));
+  const hook = renderHook(
+    ({ panelKey }: { panelKey: PanelKey }) =>
+      useArtifactPanel({ panelKey, isMobile: false, allowWindowResize: true }),
+    { initialProps: { panelKey: 'chat:first' as PanelKey } }
+  );
   return { ...hook, pending };
 }
+
+beforeEach(() => resetPanelStoreForTests());
 
 afterEach(() => {
   vi.useRealTimers();
@@ -38,29 +46,40 @@ describe('opening while the window grows', () => {
       void result.current.openArtifact(first);
     });
     expect(pending).toHaveLength(1);
-    expect(result.current.artifact).toBe(first);
+    expect(result.current.artifact).toMatchObject({ path: first.path });
   });
 
-  it.each(['reset', 'closePanel'] as const)(
-    'cannot resurrect a preview after %s when the grow settles late',
-    async (cancel) => {
-      vi.useFakeTimers();
-      const { result, pending } = setup();
-      act(() => {
-        void result.current.openArtifact(first);
-      });
-      act(() => result.current[cancel]());
-      act(() => {
-        vi.advanceTimersByTime(ARTIFACT_PANEL_EXIT_MS * 2);
-      });
-      await act(async () => {
-        pending[0]();
-        await Promise.resolve();
-      });
-      expect(result.current.artifact).toBeNull();
-      expect(result.current.viewerProps.isOpen).toBe(false);
-    }
-  );
+  it('cannot resurrect a preview after a close when the grow settles late', async () => {
+    vi.useFakeTimers();
+    const { result, pending } = setup();
+    act(() => {
+      void result.current.openArtifact(first);
+    });
+    act(() => result.current.closePanel());
+    act(() => {
+      vi.advanceTimersByTime(ARTIFACT_PANEL_EXIT_MS * 2);
+    });
+    await act(async () => {
+      pending[0]();
+      await Promise.resolve();
+    });
+    expect(result.current.artifact).toBeNull();
+    expect(result.current.viewerProps.isOpen).toBe(false);
+  });
+
+  it('cannot open the panel on a chat it was never opened in when the grow settles late', async () => {
+    const { result, pending, rerender } = setup();
+    act(() => {
+      void result.current.openArtifact(first);
+    });
+    rerender({ panelKey: 'chat:second' });
+    await act(async () => {
+      pending[0]();
+      await Promise.resolve();
+    });
+    expect(result.current.artifact).toBeNull();
+    expect(result.current.viewerProps.isOpen).toBe(false);
+  });
 
   it('keeps the newest artifact when an earlier grow settles after it', async () => {
     const { result, pending } = setup();
@@ -73,20 +92,20 @@ describe('opening while the window grows', () => {
     // The second open swaps the artifact in the panel that is already up; only
     // the first asked the window to grow.
     expect(pending).toHaveLength(1);
-    expect(result.current.artifact).toBe(second);
+    expect(result.current.artifact).toMatchObject({ path: second.path });
     await act(async () => {
       pending[0]();
       await Promise.resolve();
     });
-    expect(result.current.artifact).toBe(second);
+    expect(result.current.artifact).toMatchObject({ path: second.path });
   });
 
   it('keeps a new session preview when an earlier session grow settles', async () => {
-    const { result, pending } = setup();
+    const { result, pending, rerender } = setup();
     act(() => {
       void result.current.openArtifact(first);
     });
-    act(() => result.current.reset());
+    rerender({ panelKey: 'chat:second' });
     act(() => {
       void result.current.openArtifact(second);
     });
@@ -94,7 +113,7 @@ describe('opening while the window grows', () => {
       for (const resolve of pending) resolve();
       await Promise.resolve();
     });
-    expect(result.current.artifact).toBe(second);
+    expect(result.current.artifact).toMatchObject({ path: second.path });
   });
 
   // While the window grows, rung 2 decides on the width the box is growing TO,
@@ -110,7 +129,7 @@ describe('opening while the window grows', () => {
     });
     let panel: ReturnType<typeof useArtifactPanel> | null = null;
     function Host() {
-      panel = useArtifactPanel({ isMobile: false, allowWindowResize: true });
+      panel = useArtifactPanel({ panelKey: 'chat:grow', isMobile: false, allowWindowResize: true });
       return <div ref={panel.splitPaneRef} data-testid="split" />;
     }
     const { getByTestId } = render(<Host />);

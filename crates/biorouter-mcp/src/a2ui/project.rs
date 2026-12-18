@@ -281,7 +281,7 @@ impl TextProjector {
             Delimiter::Express => compile_express(&source)
                 .map_err(|_| "Invalid or unsupported A2UI Express content.")?,
         };
-        let summary = summary::render(&fold(&messages)?);
+        let summary = super::in_prose(&messages, summary::render(&fold(&messages)?));
         if let Some(captured) = &mut self.captured {
             captured.push(messages);
         }

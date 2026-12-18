@@ -1059,10 +1059,18 @@ export function PhaseGateDialog({
   const menuItems: RowActionItem[] = gate
     ? [
         ...(gate.attempts > 0 || gate.blocked
-          ? [{ label: copy.retry, onSelect: () => decide('retry'), testId: 'phase-gate-retry' }]
+          ? [
+              {
+                label: copy.retry,
+                action: 'try-again' as const,
+                onSelect: () => decide('retry'),
+                testId: 'phase-gate-retry',
+              },
+            ]
           : []),
         {
           label: copy.edit,
+          action: 'edit',
           testId: 'phase-gate-edit',
           onSelect: () => {
             setOutcome(null);
@@ -1072,11 +1080,19 @@ export function PhaseGateDialog({
           },
         },
         ...(onOpenHistory
-          ? [{ label: copy.history, onSelect: showHistory, testId: 'phase-gate-history' }]
+          ? [
+              {
+                label: copy.history,
+                action: 'history' as const,
+                onSelect: showHistory,
+                testId: 'phase-gate-history',
+              },
+            ]
           : []),
         { kind: 'separator' as const },
         {
           label: copy.remove,
+          action: 'delete',
           destructive: true,
           testId: 'phase-gate-remove',
           onSelect: () => setConfirmingRemove(true),

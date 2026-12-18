@@ -3,327 +3,105 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Radar Chart</title>
-
+    <title>Radar plot</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    
-    <style>
-        * { box-sizing: border-box; }
-        body { margin: 0; padding: clamp(12px, 2.5vw, 28px); background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
-        .container { max-width: 1200px; min-width: 0; margin: 0 auto; }
-        h1, .chart-title { margin: 0 0 14px; font-size: clamp(18px, 2vw, 22px); font-weight: 600; line-height: 1.3; text-align: left; overflow-wrap: anywhere; }
-        .figure-subtitle { margin: -6px 0 14px; color: var(--muted); overflow-wrap: anywhere; }
-        .figure-scroll { max-width: 100%; overflow: auto; }
-        svg { display: block; }
-        .tooltip { position: absolute; white-space: pre-line; opacity: 0; pointer-events: none; }
-        .figure-data { max-width: 1200px; margin: 16px auto 0; padding-top: 10px; border-top: 1px solid var(--border); }
-        summary { width: fit-content; color: var(--muted); cursor: pointer; }
-        .table-scroll { max-height: 360px; overflow: auto; margin-top: 10px; }
-        table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; text-align: left; }
-        caption { text-align: left; color: var(--muted); padding-bottom: 8px; overflow-wrap: anywhere; }
-        th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-        th { font-weight: 600; overflow-wrap: normal; }
-        td { font-variant-numeric: tabular-nums; }
-        .numeric { white-space: nowrap; }
-        button { color: inherit; font: inherit; }
-        button:focus-visible, summary:focus-visible, .figure-scroll:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-        .stats-panel { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); }
-        .stat-card, .stat-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-        .stat-value { font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text); }
-        .stat-title, .stat-label { font-size: 12px; }
-        .chart-legend, .legend-items { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
-        .legend-panel { margin-top: 14px; }
-        .legend-title { font-weight: 500; }
-        .legend-item { display: flex; align-items: baseline; gap: 6px; max-width: 100%; min-width: 0; border: 0; padding: 2px 0; background: none; cursor: pointer; text-align: left; }
-        .legend-label { min-width: 0; overflow-wrap: anywhere; }
-        .legend-value { color: var(--muted); font-variant-numeric: tabular-nums; }
-        .legend-color { width: 14px; height: 3px; flex: 0 0 14px; align-self: center; }
-        .legend-item[aria-pressed="false"] { opacity: 0.55; text-decoration: line-through; }
-        .chart-container { position: relative; width: 100%; min-width: 0; height: clamp(360px, 70vw, 560px); }
-        #radarChart { max-width: 100%; max-height: 100%; }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="container">
-        
-        <h1>Category profiles</h1>
-        <div class="chart-container">
-            <canvas id="radarChart" role="img" aria-label="Category profiles; Values follow in the data table"></canvas>
-        </div>
-        
-        <div class="stats-panel" id="statsPanel">
-            <div class="stat-item">
-                <div class="stat-value" id="dimensions">0</div>
-                <div class="stat-label">Dimensions</div>
-            </div>
-            <div class="stat-item">
-                <div class="stat-value" id="datasets">0</div>
-                <div class="stat-label">Datasets</div>
-            </div>
-            <div class="stat-item">
-                <div class="stat-value" id="maxScore">0</div>
-                <div class="stat-label">Max Score</div>
-            </div>
-            <div class="stat-item">
-                <div class="stat-value" id="avgScore">0</div>
-                <div class="stat-label">Average</div>
-            </div>
-        </div>
-        
-        <div class="legend-panel">
-            <div class="legend-title">Dataset Legend</div>
-            <div class="legend-items" id="legendItems">
-                <!-- Legend items will be populated by JavaScript -->
-            </div>
-        </div>
-        
-        <div class="tooltip" id="tooltip"></div>
-    </div>
-
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
-
+    <main class="fig"></main>
     <script>
-
-        BioRouterViz.applyPageTheme();
-
-        // Data will be injected here
-        const radarData = {{RADAR_DATA}};
-        BioRouterViz.applyChartDefaults();
-
-        let chart;
-        
-        // Default color schemes for datasets
-        const defaultColors = BioRouterViz.palette;
-        
-        function getColor(index, alpha = 1) {
-            const color = defaultColors[index % defaultColors.length];
-            return alpha === 1 ? color : color + Math.round(alpha * 255).toString(16).padStart(2, '0');
-        }
-        
-        function processData(data) {
-            // Ensure datasets have proper colors and styling
-            const processedData = {
-                labels: data.labels || [],
-                datasets: (data.datasets || []).map((dataset, index) => {
-                    const borderColor = dataset.borderColor || getColor(index);
-                    const backgroundColor = dataset.backgroundColor || getColor(index, 0.2);
-                    
-                    return {
-                        label: dataset.label || `Dataset ${index + 1}`,
-                        data: dataset.data || [],
-                        borderColor: borderColor,
-                        backgroundColor: backgroundColor,
-                        borderWidth: dataset.borderWidth ?? 2,
-                        pointBackgroundColor: dataset.pointBackgroundColor || borderColor,
-                        pointBorderColor: dataset.pointBorderColor || BioRouterViz.colors.bg,
-                        pointHoverBackgroundColor: dataset.pointHoverBackgroundColor || BioRouterViz.colors.bg,
-                        pointHoverBorderColor: dataset.pointHoverBorderColor || borderColor,
-                        fill: dataset.fill !== undefined ? dataset.fill : true,
-                        pointRadius: dataset.pointRadius !== undefined ? dataset.pointRadius : 4,
-                        pointHoverRadius: dataset.pointHoverRadius !== undefined ? dataset.pointHoverRadius : 6
-                    };
-                })
+        const DATA = {{RADAR_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, S = V.style, host = document.querySelector('main'), look = V.useLook('radar', DATA);
+            const sets = DATA.datasets, names = sets.map((s) => s.label), many = sets.length > 1, n = DATA.labels.length;
+            const path = (points) => 'M' + points.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join('L');
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // A value as a person reads it: whole numbers whole, the rest to three figures.
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            // A look that names a whole group names it where the figure does, not at each of its points.
+            const entire = (from, n) => look.on && n > 2 && Array.from({ length: n }, (_, j) => look.style('point', from + j, {})).every((st) => st.label);
+            // A line has no points of its own, until a look gives some a shape, a ring, a size, a color or a name. A look that names
+            // the whole line (`whole`) does not name its points.
+            const asked = (type, i, color, whole) => {
+                const st = look.style(type, i, { color, size: 7 });
+                return look.on && !st.hidden && !!(look.shapes || st.shape || st.ring || st.hollow || (st.label && !whole) || st.size !== 7 || st.color !== color);
             };
-            
-            return processedData;
-        }
-        
-        function initChart() {
-            const ctx = document.getElementById('radarChart').getContext('2d');
-            
-            const data = processData(radarData);
-            
-            // Determine scale max from data
-            let maxValue = 100;
-            if (data.datasets.length > 0) {
-                const allValues = data.datasets.flatMap(d => d.data);
-                const dataMax = Math.max(...allValues);
-                maxValue = Math.max(10, Math.ceil(dataMax / 10) * 10); // Round up to nearest 10
-            }
-            
-            chart = new Chart(ctx, {
-                type: 'radar',
-                data: data,
-                plugins: [{
-                    id: 'readableRadialTicks',
-                    afterDraw(chart) {
-                        const scale = chart.scales.r;
-                        const context = chart.ctx;
-                        context.save();
-                        context.font = '14px ' + Chart.defaults.font.family;
-                        context.fillStyle = BioRouterViz.colors.muted;
-                        context.textAlign = 'right'; context.textBaseline = 'middle';
-                        scale.ticks.forEach((tick) => {
-                            if (!tick.value) return;
-                            const point = scale.getPointPositionForValue(0, tick.value);
-                            context.fillText(tick.label, point.x - 10, point.y);
-                        });
-                        context.restore();
-                    }
-                }],
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: {
-                            displayColors: true,
-                            callbacks: {
-                                title: (items) => items.length ? BioRouterViz.wrapChartTooltip(items[0].label, items[0].chart) : [],
-                                label: function(context) {
-                                    const value = context.parsed.r;
-                                    const percentage = ((value / maxValue) * 100).toFixed(1);
-                                    return BioRouterViz.wrapChartTooltip(`${context.dataset.label}: ${value} (${percentage}%)`, context.chart);
-                                }
-                            }
+            // A drawing that needs more height than it was given sets it here; the frame grows with it.
+            const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+            // A height a look asks for, which the drawing keeps while it can still be read; 0 when its content sets the height.
+            const held = (height) => (look.look?.height != null ? height : 0);
+            const { crosses } = figureCore(__BR_VIZ_STYLE__, V.measure);
+            const color = V.colors(names), [least, most] = extent([0, ...sets.flatMap((s) => s.data).filter(Number.isFinite)]);
+            // Three to five rings a round step apart, about four, from zero, or from a round number below the lowest value: the step whose
+            // rings end nearest the data.
+            const ten = 10 ** Math.floor(Math.log10((most - least || 1) / 4));
+            const { step, low, count } = [1, 2, 2.5, 5, 10, 20, 25].map((m) => { const step = Number((m * ten).toPrecision(3)), low = Math.floor(least / step + 1e-9) * step; return { step, low, count: Math.max(3, Math.ceil((most - low) / step - 1e-9)) }; })
+                .filter((s) => s.count <= 5).sort((p, q) => p.count * p.step - q.count * q.step || Math.abs(p.count - 4) - Math.abs(q.count - 4))[0];
+            const digits = /25$/.test(String(step).replace('.', '')) ? step / 10 : step, rings = Array.from({ length: count }, (_, k) => low + (k + 1) * step), high = rings.at(-1);
+            const turn = (k) => (2 * Math.PI * k) / n, meets = (a, b, by) => a[0] < b[2] + by && a[2] > b[0] - by && a[1] < b[3] + by && a[3] > b[1] - by;
+            // Each measure's name outside a circle of radius R about 0, 0: beside it, or centered over and under it.
+            const around = (texts, R, lift, size) => texts.map((lines, k) => {
+                const [sin, cos] = [Math.sin(turn(k)), Math.cos(turn(k))], out = R + 10 + (Math.abs(sin) < 1e-9 ? lift : 0), flat = Math.abs(sin) <= 0.2, rest = (lines.length - 1) * size * 1.25;
+                const x = out * sin, y = -out * cos + (flat ? (cos > 0 ? -rest : size * 0.8) : size * 0.35 - rest / 2), w = Math.max(...lines.map((t) => V.measure(t, size))), left = flat ? x - w / 2 : sin > 0 ? x : x - w;
+                return { lines, x, y, anchor: flat ? 'middle' : sin > 0 ? 'start' : 'end', box: [left, y - size * 0.78, left + w, y + rest + size * 0.22] };
+            });
+            const shape = (width, size, given) => {
+                const beside = DATA.labels.map((_, k) => Math.abs(Math.sin(turn(k)))), texts = DATA.labels.map((t, k) => V.wrap(t, beside[k] > 0.2 ? Math.max(width * 0.25, ...t.split(' ').map((w) => V.measure(w, size))) : width * 0.7, size).lines), over = Math.max(...texts.map((l) => l.length)) * size * 1.25 + 10;
+                const fit = (top) => Math.max(32, Math.min(given ? given / 2 - top : 180, width / 2 - V.measure(V.format(high, digits), size) / 2 - 2, ...texts.map((l, k) => (beside[k] > 0.2 ? (width / 2 - Math.max(...l.map((t) => V.measure(t, size)))) / beside[k] - 12 : Infinity))));
+                // Among many measures the names over and under the circle step out of their neighbors' way, up to a line.
+                const flat = around(texts, fit(over), 0, size).map((m) => m.box), pole = (k, sign) => [k - 1, k + 1].map((j) => flat[(j + n) % n]).filter((b) => b !== flat[k] && meets(b, flat[k], 4)).map((b) => (sign > 0 ? flat[k][3] - b[1] : b[3] - flat[k][1]) + 4);
+                const lift = Math.min(size * 1.6, Math.max(0, ...(n > 2 ? pole(0, 1) : []), ...(n > 2 && n % 2 === 0 ? pole(n / 2, -1) : []))), top = over + lift, R = fit(top), all = around(texts, R, lift, size);
+                // Where they still touch, every nth is printed, and the figure says so; the reading and the data table hold the rest.
+                const every = DATA.labels.findIndex((_, k) => { const kept = all.filter((_, j) => j % (k + 1) === 0); return kept.length < 3 || kept.every((m, j) => !meets(m.box, kept[(j + 1) % kept.length].box, 2)); }) + 1 || 1;
+                return { R, names: all.filter((_, k) => k % every === 0), every, top, tall: Math.ceil(2 * (R + top)) };
+            };
+            V.figure(host, {
+                label: `${names.slice(0, 6).join(', ')} over ${n} measures`,
+                height: (width, size) => shape(width, size).tall,
+                key: many && names.map((name, k) => ({ name, group: name, color: color[k], mark: 'line' })),
+                data: { columns: ['', ...names], rows: DATA.labels.map((t, j) => [t, ...sets.map((s) => s.data[j])]) },
+                draw(svg, { width, height, size }) {
+                    const { R, names: round, every, top, tall } = shape(width, size, held(height)), cx = width / 2, cy = top + R, pale = { fill: 'none', stroke: S.hairline, 'stroke-width': 1 };
+                    const at = (k, v) => { const r = (R * (v - low)) / (high - low); return [cx + r * Math.sin(turn(k)), cy - r * Math.cos(turn(k))]; };
+                    grow(svg, width, tall);
+                    if (every > 1) V.note(svg, V.printedEvery(every, "measure's name"));
+                    for (const v of rings) V.el(svg, 'circle', { cx, cy, r: (R * (v - low)) / (high - low), ...pale });
+                    DATA.labels.forEach((_, k) => V.el(svg, 'path', { d: path([[cx, cy], at(k, high)]), ...pale }));
+                    for (const { lines, x, y, anchor } of round) lines.forEach((t, j) => V.write(svg, t, { x: cx + x, y: cy + y + j * size * 1.25, 'text-anchor': anchor, 'font-size': size }));
+                    const marks = [], dots = [], sides = [];
+                    let i = 0;
+                    sets.forEach((s, k) => {
+                        const st = look.style('area', k, { color: color[k], width: 2 }), from = i, whole = entire(from, s.data.length);
+                        i += s.data.length;
+                        if (st.hidden) return;
+                        const points = s.data.map((v, j) => (Number.isFinite(v) ? { v, j, p: at(j, v) } : null)).filter(Boolean);
+                        points.forEach((q, j) => { const [p, [x, y]] = [q.p, points[(j + 1) % points.length].p]; sides.push([{ x: p[0], y: p[1] }, { x, y }]); });
+                        V.el(svg, 'path', { 'data-s': k, d: path(points.map((q) => q.p)) + (points.length > 2 ? 'Z' : ''), fill: 'none', stroke: V.lineOf(st.color), 'stroke-width': st.width, 'stroke-dasharray': st.dash, opacity: st.opacity, 'stroke-linejoin': 'round' });
+                        for (const { v, j, p } of points) {
+                            const m = { i: from + j, x: p[0], y: p[1], s: k, r: 3, color: color[k], value: say(v), name: many ? `${DATA.labels[j]}, ${names[k]}` : DATA.labels[j] };
+                            marks.push(m);
+                            if (points.length === 1 || asked('point', m.i, color[k], whole)) dots.push({ ...m, r: 3.5 });
                         }
-                    },
-                    scales: {
-                        r: {
-                            beginAtZero: true,
-                            max: maxValue,
-                            min: 0,
-                            ticks: {
-                                display: false,
-                                stepSize: maxValue / 5,
-                                font: {
-                                    size: 14
-                                },
-                                color: BioRouterViz.colors.muted,
-                                backdropColor: BioRouterViz.colors.bg
-                            },
-                            grid: {
-                                color: BioRouterViz.colors.grid
-                            },
-                            angleLines: {
-                                color: BioRouterViz.colors.grid
-                            },
-                            pointLabels: {
-                                display: data.labels.length <= 16,
-                                font: { size: 14, weight: '500' },
-                                color: BioRouterViz.colors.text,
-                                callback: (label, index) => {
-                                    ctx.save(); ctx.font = '14px ' + Chart.defaults.font.family;
-                                    const fits = ctx.measureText(label).width <= Math.max(60, Math.min(140, ctx.canvas.clientWidth * 0.18));
-                                    ctx.restore();
-                                    return fits ? label : String(index + 1);
-                                }
-                            }
-                        }
-                    },
-                    animation: false,
-                    interaction: {
-                        intersect: false,
-                        mode: 'point'
-                    }
-                }
+                    });
+                    if (dots.length) V.points(svg, dots);
+                    // The scale, on its rings along one ray: the ray that keeps the most values clear of the lines and of the names, between two
+                    // spokes first, then on one, then beside one. A value that would stand on either is left out. The outer one may also
+                    // stand just outside its ring.
+                    const scaled = (k) => [high, ...rings.slice(0, -1).reverse(), low].reduce((put, v) => {
+                        const text = V.format(v, digits), w = V.measure(text, size) / 2, h = size * 0.36, [x0, y0] = at(k, v), [sin, cos] = [Math.sin(turn(k)), Math.cos(turn(k))], off = Math.abs(sin) * w + Math.abs(cos) * h + 4;
+                        const place = (v === high ? [0, off] : [0]).map((by) => {
+                            const x = x0 + by * sin, y = y0 - by * cos, box = [x - w, y - h, x + w, y + h];
+                            return { text, x, y, box, clear: x > w && x < width - w && y > h && !put.some((o) => meets(o.box, box, 6)) && !round.some((m) => meets(m.box, box.map((q, j) => q - (j % 2 ? cy : cx)), 4)) && !sides.some((side) => crosses(box, side, 5)) };
+                        }).find((q) => q.clear);
+                        return place ? [...put, place] : put;
+                    }, []);
+                    let best = [];
+                    for (const by of [0.5, 0, 0.25, 0.75]) for (let j = 0, gaps = Math.min(n, 24); j < gaps && best.length <= rings.length; j++) { const put = scaled(Math.floor((j * n) / gaps) + by); if (put.length > best.length) best = put; }
+                    for (const { text, x, y } of best) V.write(svg, text, { x, y: y + size * 0.35, 'text-anchor': 'middle', 'font-size': size, fill: S.muted, stroke: S.ground, 'stroke-width': 4, 'stroke-linejoin': 'round', 'paint-order': 'stroke' });
+                    return marks;
+                },
             });
-            
-            updateStats();
-            updateLegend();
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Dimension', 'Category', ...data.datasets.map((dataset) => dataset.label)],
-                data.labels.map((label, index) => [index + 1, label, ...data.datasets.map((dataset) => dataset.data[index])]),
-                'Category values; numbers identify shortened axis labels.');
-        }
-        
-        function updateStats() {
-            const data = processData(radarData);
-            const dimensions = data.labels.length;
-            const datasets = data.datasets.length;
-            
-            let allValues = [];
-            data.datasets.forEach(dataset => {
-                allValues = allValues.concat(dataset.data);
-            });
-            
-            const maxScore = allValues.length > 0 ? Math.max(...allValues) : 0;
-            const avgScore = allValues.length > 0 
-                ? allValues.reduce((a, b) => a + b, 0) / allValues.length 
-                : 0;
-            
-            document.getElementById('dimensions').textContent = dimensions;
-            document.getElementById('datasets').textContent = datasets;
-            document.getElementById('maxScore').textContent = maxScore.toFixed(0);
-            document.getElementById('avgScore').textContent = avgScore.toFixed(1);
-        }
-        
-        function updateLegend() {
-            const legendContainer = document.getElementById('legendItems');
-            const data = processData(radarData);
-            
-            legendContainer.innerHTML = '';
-            
-            data.datasets.forEach((dataset, index) => {
-                const legendItem = document.createElement('button');
-                legendItem.type = 'button';
-                legendItem.setAttribute('aria-pressed', 'true');
-                legendItem.addEventListener('click', () => {
-                    const visible = !chart.isDatasetVisible(index);
-                    chart.setDatasetVisibility(index, visible);
-                    legendItem.setAttribute('aria-pressed', String(visible)); chart.update();
-                });
-                legendItem.className = 'legend-item';
-                
-                const colorBox = document.createElement('div');
-                colorBox.className = 'legend-color';
-                colorBox.style.backgroundColor = dataset.borderColor;
-                
-                const label = document.createElement('span');
-                label.className = 'legend-label';
-                label.textContent = dataset.label;
-                
-                legendItem.appendChild(colorBox);
-                legendItem.appendChild(label);
-                legendContainer.appendChild(legendItem);
-            });
-        }
-        
-        // Function to measure and report content size for iframe auto-resizing
-        function reportContentSize() {
-            // Get the actual content height
-            const contentHeight = Math.max(
-                document.body.scrollHeight,
-                document.body.offsetHeight,
-                document.documentElement.clientHeight,
-                document.documentElement.scrollHeight,
-                document.documentElement.offsetHeight
-            );
-            
-            // Send size change message to parent window (for MCP-UI iframe auto-resize)
-            if (window.parent !== window) {
-                window.parent.postMessage({
-                    type: 'ui-size-change',
-                    payload: {
-                        height: contentHeight
-                    }
-                }, '*');
-            }
-        }
-        
-        // Initialize and render on load
-        window.onload = function() {
-            initChart();
-            BioRouterViz.autoResize();
-            
-            // Report initial size
-            setTimeout(reportContentSize, 100);
-            
-            // Watch for size changes using ResizeObserver if available
-            if (typeof ResizeObserver !== 'undefined') {
-                const resizeObserver = new ResizeObserver(() => {
-                    reportContentSize();
-                });
-                resizeObserver.observe(document.body);
-                resizeObserver.observe(document.documentElement);
-            }
-            
-            // Fallback: also report on window resize
-            window.addEventListener('resize', reportContentSize);
-        };
+        });
     </script>
 </body>
 </html>

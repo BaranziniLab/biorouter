@@ -34,6 +34,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { fontScale } from '../../../vite-plugins/fontScale.mjs';
+import { windowButtonPosition } from '../../utils/windowButtons';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const STYLES = resolve(here, '../../styles');
@@ -107,9 +108,9 @@ createRoot(document.getElementById('root')!).render(
  * The window globals the real sidebar reads (the preload bridge and the app config). `daemon` is
  * what the main process says about the shared daemon: 'lost' shows the footer's notice.
  */
-const stubs = (daemon: 'attached' | 'lost') => `
+const stubs = (daemon: 'attached' | 'lost', platform = 'darwin') => `
 window.electron = {
-  platform: 'darwin',
+  platform: '${platform}',
   getUserActionKey: async () => 'test-key',
   createChatWindow: () => {},
   copyConversationId: async () => {},
@@ -249,6 +250,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       init?: string;
       scale?: number;
       fixedTime?: number;
+      platform?: 'darwin' | 'linux';
     } = {}
   ): Promise<Page> {
     const tab = await browser!.newPage({
@@ -262,7 +264,7 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       (list.scale ? ` style="--app-font-scale: ${list.scale}"` : '') +
       `><head><style>${list.scale ? await scaledCss() : css}</style></head>` +
       `<body class="${(list.width ?? 1200) < 1170 ? 'biorouter-sidebar-compact' : ''}" style="margin:0"><div id="root"></div>` +
-      `<script>${stubs(daemon)}</script><script>${script.replace(/<\/script/gi, '<\\/script')}</script>` +
+      `<script>${stubs(daemon, list.platform)}</script><script>${script.replace(/<\/script/gi, '<\\/script')}</script>` +
       `</body></html>`;
     await tab.route(`${ORIGIN}/**`, async (route) => {
       const url = route.request().url();
@@ -397,6 +399,109 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       }
     }
   }, 120_000);
+
+  it('starts the rail below the macOS window buttons and keeps it full height elsewhere', async (ctx) => {
+    if (!browser) return ctx.skip();
+    // The group as macOS 26 draws it: three 14px circles, 23px apart.
+    const buttons = (width: number) => ({ ...windowButtonPosition(width), width: 60, height: 14 });
+    const middle = (box: { x: number; y: number; width: number; height: number }) => [
+      box.x + box.width / 2,
+      box.y + box.height / 2,
+    ];
+    const tops = (tab: Page) =>
+      tab
+        .locator('nav.shell-rail button.shell-btn')
+        .evaluateAll((items) => items.map((item) => item.getBoundingClientRect().top));
+    for (const [width, height] of [
+      [1440, 1000],
+      [1170, 769],
+      [815, 705],
+    ] as const) {
+      const size = `${width}×${height}`;
+      const mac = await open('light', false, 'attached', { width, height });
+      const linux = await open('light', false, 'attached', { width, height, platform: 'linux' });
+      try {
+        const rail = (await mac.locator('nav.shell-rail').boundingBox())!;
+        expect(rail, size).toEqual({ x: 10, y: 54, width: 64, height: height - 64 });
+        const group = buttons(width);
+        expect(middle(group), size).toEqual([middle(rail)[0], 10 + 44 / 2]);
+        expect(group.y + group.height, size).toBeLessThan(rail.y);
+
+        // The mark stays inside the shorter card.
+        const mark = (await mac.locator('.shell-mark').boundingBox())!;
+        expect(mark.y, size).toBeGreaterThanOrEqual(rail.y + 6);
+        expect(mark.y + mark.height, size).toBeLessThanOrEqual((await tops(mac))[0]);
+
+        // A development build's dot (this bundle is a release, so it is stood in for, on the
+        // badge's own classes): 8px, in the card's top corner, clear of what the mark draws.
+        for (const tab of [mac, linux]) {
+          const { dot, card, ink } = await tab.locator('nav.shell-rail').evaluate((nav) => {
+            const badge = document.createElement('div');
+            badge.className = 'w-3 h-3 rounded-full';
+            badge.dataset.testid = 'environment-badge';
+            nav.append(badge);
+            const rect = (node: Element) => node.getBoundingClientRect();
+            const shapes = Array.from(nav.querySelectorAll('.shell-mark *'))
+              .map(rect)
+              .filter((r) => r.width > 0 && r.height > 0);
+            const out = {
+              dot: rect(badge),
+              card: rect(nav),
+              ink: Math.max(...shapes.map((r) => r.right)),
+            };
+            badge.remove();
+            return out;
+          });
+          expect([dot.width, dot.height], size).toEqual([8, 8]);
+          expect([card.right - dot.right, dot.top - card.top], size).toEqual([6, 6]);
+          expect(Number.isFinite(ink), size).toBe(true);
+          expect(dot.left - ink, size).toBeGreaterThanOrEqual(4);
+        }
+
+        // All of the canvas above the card moves the window, up to the conversations column.
+        const strip = await mac.locator('nav.shell-rail').evaluate((nav) => {
+          const before = getComputedStyle(nav, '::before');
+          const box = nav.getBoundingClientRect();
+          return {
+            region: before.getPropertyValue('-webkit-app-region').trim(),
+            left: box.left + parseFloat(before.left),
+            right: box.right - parseFloat(before.right),
+            top: box.top - parseFloat(before.height),
+            bottom: box.bottom - parseFloat(before.bottom),
+          };
+        });
+        expect(strip, size).toEqual({ region: 'drag', left: 0, right: 84, top: 0, bottom: 54 });
+
+        expect(await linux.locator('nav.shell-rail').boundingBox(), `linux ${size}`).toEqual({
+          x: 10,
+          y: 10,
+          width: 64,
+          height: height - 20,
+        });
+        expect(
+          await linux
+            .locator('nav.shell-rail')
+            .evaluate((nav) => getComputedStyle(nav, '::before').content),
+          `linux ${size}`
+        ).toBe('none');
+        // Lowering the card moves no target, so one set of height breakpoints serves both.
+        expect(await tops(mac), size).toEqual(await tops(linux));
+      } finally {
+        await mac.close();
+        await linux.close();
+      }
+    }
+
+    const narrow = await open('light', false, 'attached', { width: 814, height: 700 });
+    try {
+      const toggle = (await narrow.getByTestId('titlebar-sidebar-toggle').boundingBox())!;
+      const group = buttons(814);
+      expect(middle(group)[1]).toBe(middle(toggle)[1]);
+      expect(group.x + group.width).toBeLessThan(toggle.x);
+    } finally {
+      await narrow.close();
+    }
+  }, 60_000);
 
   it('keeps every rail target clickable across simultaneous width and height changes', async (ctx) => {
     if (!browser) return ctx.skip();
@@ -791,7 +896,8 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
         const pointed = await active(tab);
         expect(pointed, `${mode}: pointed-at row in the row menu`).toMatchObject({
           role: 'menuitem',
-          label: 'Diverge',
+          // The label, then its letter.
+          label: 'DivergeD',
           surface: 'pointer',
           shadow: 'none',
         });
@@ -1809,6 +1915,75 @@ describe('the app sidebar under the whole stylesheet (R-27)', () => {
       }
     });
   });
+
+  /**
+   * The glyph column says what each chat is, so no row may leave it blank. An ordinary public
+   * chat once did (its bubble was `visibility: hidden`), and a list of them read as untyped.
+   */
+  for (const mode of ['light', 'dark'] as const) {
+    it(`draws a kind glyph on every row in ${mode}, an ordinary public chat included`, async (ctx) => {
+      if (!browser) return ctx.skip();
+      const kinds: Array<[string, Record<string, unknown>]> = [
+        ['chat', {}],
+        ['acp', { acp: { client: 'Explorer' } }],
+        ['crew', { working_dir: '/Users/me/data/crew/tasks' }],
+        ['branch', { diverged_from: 's1' }],
+        ['subagent', { parent_session_id: 's1' }],
+        ['app', { name: 'app:variant-browser' }],
+        ['scheduled', { session_type: 'scheduled' }],
+        ['workflow', { origin: 'workflow' }],
+        ['terminal', { session_type: 'terminal' }],
+      ];
+      const listed = kinds.flatMap(([kind, extra], i) =>
+        (['public', 'private'] as const).map((tier, j) => ({
+          ...sessions()[0],
+          id: `s${i * 2 + j + 1}`,
+          name: `A ${kind} titled by a person`,
+          ...extra,
+          privacy_tier: tier,
+        }))
+      );
+      const tab = await open(mode, false, 'attached', {
+        height: 1000,
+        serve: () => ({ sessions: listed, has_more: false, next_cursor: null }),
+      });
+      try {
+        const drawn = await tab.evaluate(() =>
+          [...document.querySelectorAll<SVGSVGElement>('.br-chat-row .br-chat-kind-icon')].map(
+            (svg) => {
+              const style = getComputedStyle(svg);
+              const box = svg.getBoundingClientRect();
+              return [
+                svg.getAttribute('data-testid')!.replace('recent-chat-glyph-', ''),
+                svg.getAttribute('data-chat-kind'),
+                svg.getAttribute('data-privacy'),
+                style.visibility,
+                style.opacity,
+                box.width,
+                box.height,
+              ].join(' ');
+            }
+          )
+        );
+        expect(drawn.sort()).toEqual(
+          listed
+            .map(
+              ({ id, privacy_tier }, at) =>
+                `${id} ${kinds[Math.floor(at / 2)][0]} ${privacy_tier} visible 1 16 16`
+            )
+            .sort()
+        );
+        if (SHOTS) {
+          await tab.screenshot({
+            path: resolve(SHOTS, `sidebar-chat-kinds-${mode}.png`),
+            clip: { x: 0, y: 0, width: 360, height: 1000 },
+          });
+        }
+      } finally {
+        await tab.close();
+      }
+    }, 60_000);
+  }
 
   it('saves screenshots when asked', async (ctx) => {
     if (!browser || !SHOTS) return ctx.skip();

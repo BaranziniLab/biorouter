@@ -3,7 +3,13 @@ import { forwardRef, useId, useState } from 'react';
 import type { SessionClassification } from '../../api';
 import { usePrivacyTiersEnabled } from '../ConfigContext';
 import { ChatKindIcon } from '../chats/ChatKindIcon';
-import { chatIconFor, chatKindOf, chatPrivacyMark, type ChatKindSource } from '../chats/chatKind';
+import {
+  chatIconFor,
+  chatKindHint,
+  chatKindOf,
+  chatPrivacyMark,
+  type ChatKindSource,
+} from '../chats/chatKind';
 import { DICTATION_LABELS } from '../dictation/copy';
 import { Maximize2 } from '../icons/app-icons';
 import type { CompactPaneDensity, PaneShortfall } from '../Layout/yieldLadder';
@@ -67,10 +73,10 @@ export const CompactPaneView = forwardRef<HTMLDivElement, CompactPaneViewProps>(
     // "Mounting is not opening": the fade plays only when asked, once.
     const [entering, setEntering] = useState(animateIn);
     const tiersEnabled = usePrivacyTiersEnabled();
-    const kindLabel = chatIconFor(
-      chatKindOf(kindSource),
-      chatPrivacyMark(tier, tiersEnabled)
-    ).label;
+    const kind = chatKindOf(kindSource);
+    const mark = chatPrivacyMark(tier, tiersEnabled);
+    const kindLabel = chatIconFor(kind, mark).label;
+    const kindHint = chatKindHint(kind, mark);
 
     const stateText =
       state === 'listening'
@@ -87,6 +93,7 @@ export const CompactPaneView = forwardRef<HTMLDivElement, CompactPaneViewProps>(
     const tooltip = (
       <TooltipContent side="bottom">
         <span className="block">{title}</span>
+        {kindHint ? <span className="block">{kindHint}</span> : null}
         {density !== 'card' ? <span className="block">{stateText}</span> : null}
         <span className="block">{help}</span>
       </TooltipContent>

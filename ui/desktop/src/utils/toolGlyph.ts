@@ -1,8 +1,9 @@
 /**
  * One answer to "which glyph does this tool call draw", for every surface that
  * draws one: the transcript row (`ToolCallWithResponse`), a Code Execution
- * script's inner calls (`ExecutedCallRow`), the parked approval card
- * (`PendingToolCallCard`), and an extension's own card in Extensions.
+ * script's inner calls (`ExecutedCallRow`) and the row of a call whose
+ * arguments are still arriving (`PendingToolCallCard`). An extension's own row
+ * in Extensions draws its icon directly (`icons/PackageIcon.tsx`).
  *
  * WHY IT REPLACED `toolIconMapping.tsx` (deleted once every caller had moved
  * here). That module switched on the BARE tool name (everything after the last
@@ -22,15 +23,18 @@
  *   4. a per-tool table for the families that are a toolbox, not a concept
  *      (`developer`, `webdocuments`, `files`, `platform`), then its default
  *   5. a coding-agent child's own tool (`Bash`, `Read`, `apply_patch`, `exec`, …)
- *   6. any other `extension__tool`     -> the extension glyph (Puzzle)
+ *   6. any other `extension__tool`     -> the extension's own icon, or the Puzzle
  *   7. nothing matched                 -> the wrench
  *
  * ⚠ **Rungs 1 to 4 apply only to Biorouter's own extensions**
  * ({@link BUILT_IN_EXTENSION_KEYS}). Every installed or external extension
  * (SPOKEAgent, CDWAgent, PlaywrightAgent, any MCP server from BAAM or the
- * config) draws the one Puzzle, whatever its tools are called, so an external
+ * config) draws one mark, whatever its tools are called, so an external
  * `acme__read_file` is not drawn as a file read (owner message 11: specific
- * glyphs only for the built-in extensions and tools).
+ * glyphs only for the built-in extensions and tools). That mark is the icon its
+ * maker shipped (`icons/PackageIcon.tsx`) at 16px in the row's ink, the Puzzle
+ * when it ships none, and an empty place of that size until the daemon has
+ * answered (contract section 4). Approval cards never draw it.
  *
  * The family glyphs ARE the entity glyphs (`ENTITY_ICONS`), so a knowledge
  * tool row, the Knowledge nav row and the composer's knowledge count can never
@@ -61,6 +65,7 @@ import {
   Wrench,
 } from '../components/icons/app-icons';
 import { ENTITY_ICONS } from '../components/icons/entity-icons';
+import { extensionRowMark } from '../components/icons/PackageIcon';
 
 export type ToolIcon = ComponentType<{ className?: string }>;
 
@@ -180,8 +185,8 @@ function nameToKey(name: string): string {
 }
 
 /**
- * Display names that do not reduce to their key, so an Extensions card that
- * only knows its title still finds its glyph. The labels come from
+ * Display names that do not reduce to their key, so a caller that only knows
+ * an extension's title still knows it as Biorouter's own. The labels come from
  * `BUILTIN_EXTENSION_METADATA` and `bundled_extension_display_name`, and
  * `toolGlyph.test.ts` reads both to keep this table complete.
  */
@@ -390,7 +395,7 @@ export function toolGlyphKind(name: string, args?: Record<string, unknown> | nul
   const extension = prefix === 'autovisualiser' || prefix === 'autovisualizer' ? 'a2ui' : prefix;
 
   if (extension) {
-    // 6. An external extension is the Puzzle, whatever its tools are called.
+    // 6. An external extension is one mark, whatever its tools are called.
     if (!BUILT_IN_EXTENSION_KEYS.has(extension)) return 'extension';
 
     const exact = EXACT[`${extension}__${tool}`];
@@ -409,19 +414,11 @@ export function toolGlyphKind(name: string, args?: Record<string, unknown> | nul
 
 export function toolGlyphFor(name: string, args?: Record<string, unknown> | null): ToolGlyph {
   const kind = toolGlyphKind(name, args);
-  return { kind, Icon: TOOL_GLYPHS[kind] };
+  return glyphOf(kind, parseToolName(name).extension);
 }
 
-/**
- * The glyph an extension's own card draws in Extensions, from the same tables
- * its tool rows use, so the card and the rows agree. Takes the key or the
- * display name. A built-in toolbox draws its default action; every external
- * extension draws the Puzzle.
- */
-export function extensionGlyphFor(nameOrKey: string): ToolGlyph {
-  const key = extensionKey(nameOrKey);
-  const kind = BUILT_IN_EXTENSION_KEYS.has(key)
-    ? (FAMILY[key] ?? TOOLBOX[key]?.fallback ?? 'extension')
-    : 'extension';
-  return { kind, Icon: TOOL_GLYPHS[kind] };
+/** The icon for a kind. Only an external extension, by its key, has one of its own. */
+function glyphOf(kind: ToolGlyphKind, extension: string): ToolGlyph {
+  const external = kind === 'extension' && !BUILT_IN_EXTENSION_KEYS.has(extension);
+  return { kind, Icon: external ? extensionRowMark(extension) : TOOL_GLYPHS[kind] };
 }

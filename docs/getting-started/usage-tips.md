@@ -40,7 +40,7 @@ LLMs have context windows, which limit how much chat history they can retain. On
 
 ### Use Quick Launcher for faster chat starts
 
-Press `Cmd+Option+Shift+G` (macOS) or `Ctrl+Alt+Shift+G` (Windows/Linux) and send a prompt to start a new chat instantly.
+Press `Option+Shift+Cmd+G` on macOS, or choose **Quick Launcher** in the File or tray menu on any system, then type a prompt to start a chat. [Keyboard shortcuts](../desktop-ui/keyboard-shortcuts.md) lists the other keys.
 
 ### Teach biorouter your preferences
 

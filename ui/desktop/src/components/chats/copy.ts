@@ -5,7 +5,6 @@
 export const chatRowCopy = {
   menu: {
     rename: 'Rename',
-    renameShortcut: 'F2',
     openInNewTab: 'Open in new tab',
     openInNewWindow: 'Open in new window',
     diverge: 'Diverge',

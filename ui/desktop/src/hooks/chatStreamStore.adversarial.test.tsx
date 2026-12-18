@@ -275,4 +275,100 @@ describe('rejoining a MULTI-ROUND turn after a reload', () => {
       'Round two.',
     ]);
   });
+
+  /**
+   * The same overlap for rows that carry structure (live check F8): a question reloaded while it
+   * waits. The store holds the rejected first call, its error and the question, which it keeps the
+   * moment it is asked; the replay sends all of them again, then the retried call. Each structured
+   * frame used to be appended a second time, because `pushMessage` merges into the last row only:
+   * a second Failed row and a second card, one of them dead ("Ready when the reply ends").
+   */
+  it('does not draw a stored call, its result or a stored question a second time', async () => {
+    const registry = new ChatStreamRegistry();
+    const call = (id: string, tool: string): Message => ({
+      id: `a-${id}`,
+      role: 'assistant',
+      created: 1,
+      content: [
+        { type: 'thinking', thinking: '', signature: `sig-${id}` },
+        {
+          type: 'toolRequest',
+          id,
+          toolCall: { status: 'success', value: { name: tool, arguments: {} } },
+        },
+      ],
+      metadata: { userVisible: true, agentVisible: true },
+    });
+    const result: Message = {
+      id: 'r-t1',
+      role: 'user',
+      created: 1,
+      content: [
+        {
+          type: 'toolResponse',
+          id: 't1',
+          toolResult: { status: 'error', error: 'Expected an A2UI Express literal' },
+        },
+      ],
+      metadata: { userVisible: true, agentVisible: true },
+    };
+    const question: Message = {
+      id: 'q1',
+      role: 'assistant',
+      created: 1,
+      content: [
+        {
+          type: 'actionRequired',
+          data: {
+            actionType: 'elicitation',
+            id: 'ask-1',
+            message: 'Which sites?',
+            requested_schema: { type: 'object', properties: {} },
+            server: 'a2ui',
+          },
+        },
+      ],
+      metadata: { userVisible: true, agentVisible: true },
+    } as Message;
+    const frame = (message: Message) =>
+      ({ type: 'Message', message, token_state: tokenState }) as MessageEvent;
+    vi.mocked(resumeAgent).mockResolvedValue({
+      data: {
+        session: session(SID, [
+          userMessage('u1', 'Ask me which sites'),
+          call('t1', 'a2ui__present_surface'),
+          result,
+          question,
+        ]),
+        active_turn: { turn_id: TURN },
+      },
+    } as never);
+    vi.mocked(reply).mockResolvedValue({
+      stream: (async function* () {
+        yield replayed(0, frame(call('t1', 'a2ui__present_surface'))) as MessageEvent;
+        yield replayed(1, frame(result)) as MessageEvent;
+        yield replayed(2, frame(call('t2', 'a2ui__present_surface'))) as MessageEvent;
+        yield replayed(3, frame(question)) as MessageEvent;
+        yield live(4, messageFrame('a-end', 'Waiting for your answer.')) as MessageEvent;
+      })(),
+    } as never);
+
+    const controller = registry.getController(SID);
+    await controller.loadSession();
+    await vi.waitFor(() => {
+      const { messages } = controller.getSnapshot();
+      expect(messages[messages.length - 1]?.id).toBe('a-end');
+    });
+    const rows = controller
+      .getSnapshot()
+      .messages.map((m) => `${m.id}:${m.content.map((c) => c.type).join('+')}`);
+    expect(rows, `transcript was: ${JSON.stringify(rows)}`).toEqual([
+      'u1:text',
+      'a-t1:thinking+toolRequest',
+      'r-t1:toolResponse',
+      'q1:actionRequired',
+      'a-t2:thinking+toolRequest',
+      'a-end:text',
+    ]);
+  });
 });

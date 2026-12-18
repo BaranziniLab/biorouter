@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useId, useMemo, useState, useRef } from 'react';
+import { Fragment, useCallback, useEffect, useId, useMemo, useState, useRef } from 'react';
 import { MainPanelLayout } from '../Layout/MainPanelLayout';
-import { LibraryPage, useLibraryRegistry, type LibraryItem } from '../library';
+import { LibraryPage, useLibraryRegistry, type LibraryItem, type LibrarySection } from '../library';
 import { CapabilityDefault } from '../settings/capabilities/CapabilitiesSection';
 import { contextConfigKey } from '../settings/contexts/contexts';
 import { useConfig } from '../ConfigContext';
 import { installRegistrySkill, type InstallResult } from '../baam/installSkill';
-import { marketplaceDetails, MarketplaceMembers } from './MarketplaceSkillDetails';
+import { marketplaceDetails } from './MarketplaceSkillDetails';
 import { installedToast } from '../baam/installCopy';
+import { iconNoteOf, withIconNote } from '../baam/installReport';
 import type { RegistrySkill } from '../baam/registry';
 import { Button } from '../ui/button';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
@@ -23,10 +24,15 @@ import type {
   CatalogBundle,
   ImportResult,
   CatalogSkill,
+  Removal,
   SkillUpdateStatus,
   SkillUpdatesOverview,
 } from '../../api';
 import {
+  bundleAbout,
+  bundleChoice,
+  bundleCountText,
+  bundleSwitchState,
   keptOffNotice,
   movedChoicesNotice,
   skillCatalogToggleKey,
@@ -34,11 +40,12 @@ import {
   type SkillCatalogEntry,
 } from './useSkillCatalog';
 import { withoutStagingNonce } from './skillUtils';
+import { homeFolder, tildePath } from '../../utils/folderPath';
 import { extensionDisplayName } from '../settings/extensions/extensionDisplayName';
 import { SKILLS_COPY, SKILL_UPDATES_COPY, ADD_SKILL_COPY } from './copy';
 import SkillUpdateHistoryDialog from './SkillUpdateHistoryDialog';
 import {
-  UpdateVersion,
+  releaseLines,
   rowWaits,
   updateMenuItems,
   waitingLine,
@@ -61,18 +68,16 @@ import {
 } from './skillUpdates';
 import ArtifactViewer from '../artifacts/ArtifactViewer';
 import { useArtifactPanel } from '../artifacts/useArtifactPanel';
+import { useReplayPanelKey } from '../artifacts/panel/usePanel';
 import { useIsMobile } from '../../hooks/use-mobile';
-import { CreditTip } from '../baam/CreditTip';
 import {
   registryCredit,
-  creditHelp,
   bundleCredit,
   skillCredit,
   useMarketplaceCredits,
   type CreditsView,
   type ItemCredit,
 } from '../baam/credits';
-import { CREDITS_COPY } from '../baam/copy';
 
 /**
  * The Skills page.
@@ -142,8 +147,13 @@ export default function SkillsView() {
   }, [reviewOnly, waitingIds]);
   // The side panel "Show provenance" opens an item's PROVENANCE.md in, the same panel and hook
   // History mounts. Never resizes the window: this is a settings page, not a workspace.
-  const artifactPanel = useArtifactPanel({ isMobile: useIsMobile(), allowWindowResize: false });
-  const { splitPaneRef, artifact: presentedArtifact, openArtifact } = artifactPanel;
+  const panelKey = useReplayPanelKey('view:skills');
+  const artifactPanel = useArtifactPanel({
+    panelKey,
+    isMobile: useIsMobile(),
+    allowWindowResize: false,
+  });
+  const { splitPaneRef, presented, openArtifact } = artifactPanel;
   const showProvenance = useCallback(
     (path: string) => void openArtifact({ kind: 'file', title: 'PROVENANCE.md', path }),
     [openArtifact]
@@ -172,7 +182,9 @@ export default function SkillsView() {
     setIsDeleting(true);
     const entry = pendingDelete;
     const rows = Array.from(
-      splitPaneRef.current?.querySelectorAll<HTMLElement>('[data-skill-row]') ?? []
+      splitPaneRef.current?.querySelectorAll<HTMLElement>(
+        '[data-skill-row]:not([data-skill-row="member"])'
+      ) ?? []
     );
     const index = rows.findIndex((row) => row.dataset.libraryId === ownedId(entry));
     try {
@@ -189,7 +201,12 @@ export default function SkillsView() {
         );
       toastSuccess({
         title: displayNameOf(entry),
-        msg: entry.kind === 'bundle' ? SKILLS_COPY.packageRemoved : SKILLS_COPY.skillDeleted,
+        msg:
+          removalOf(entry) === 'link'
+            ? SKILLS_COPY.linkRemoved
+            : entry.kind === 'bundle'
+              ? SKILLS_COPY.packageRemoved
+              : SKILLS_COPY.skillDeleted,
       });
       await reload(true);
       const scroll = splitPaneRef.current?.querySelector<HTMLElement>('[data-library-scroll]');
@@ -254,8 +271,9 @@ export default function SkillsView() {
       prior && (!summary || !prior.registryId || summary.registryId === prior.registryId)
         ? prior
         : null;
-    const builtin = entry.kind === 'single' ? entry.skill.builtin : entry.bundle.builtin;
-    if (builtin) return null;
+    const { builtin, removal } = entry.kind === 'single' ? entry.skill : entry.bundle;
+    // A link, or a folder of links, is not a folder BAAM installed, so nothing updates it.
+    if (builtin || (removal && removal !== 'folder')) return null;
     const replaceable =
       !summary &&
       (market.some((skill) => skill.id === installId) ||
@@ -319,13 +337,16 @@ export default function SkillsView() {
             return;
           }
           toastSuccess(
-            installedToast(
-              data.installed.map((unit) => ({
-                name: unit.displayName,
-                skills: unit.skills.length,
-                isPackage: unit.kind === 'bundle',
-                replaced: unit.replaced,
-              }))
+            withIconNote(
+              installedToast(
+                data.installed.map((unit) => ({
+                  name: unit.displayName,
+                  skills: unit.skills.length,
+                  isPackage: unit.kind === 'bundle',
+                  replaced: unit.replaced,
+                }))
+              ),
+              iconNoteOf(data.installed)
             )
           );
         }),
@@ -358,6 +379,7 @@ export default function SkillsView() {
   // A row's routine copies go with it; the saved copies of the person's edits stay, listed
   // under the copies of removed skills, and the confirmation says so.
   const pendingDeleteId = pendingDelete ? biorouterInstallIdOf(pendingDelete) : null;
+  const pendingLink = pendingDelete && removalOf(pendingDelete) === 'link';
   const pendingDeleteCopies = pendingDeleteId
     ? editedCopies(updates.byId.get(pendingDeleteId)?.backups).length
     : 0;
@@ -424,6 +446,7 @@ export default function SkillsView() {
                   kind: unit.kind,
                   skills: unit.skills,
                   replaced: unit.replaced === true,
+                  ...(unit.iconNote ? { iconNote: unit.iconNote } : {}),
                 })),
               };
       } else {
@@ -438,13 +461,16 @@ export default function SkillsView() {
         throw new Error(result.error || ADD_SKILL_COPY.installFailed);
       setChoice(undefined);
       toastSuccess(
-        installedToast(
-          result.installed.map((unit) => ({
-            name: unit.name,
-            skills: unit.skills.length,
-            isPackage: unit.kind === 'bundle',
-            replaced: unit.replaced,
-          }))
+        withIconNote(
+          installedToast(
+            result.installed.map((unit) => ({
+              name: unit.name,
+              skills: unit.skills.length,
+              isPackage: unit.kind === 'bundle',
+              replaced: unit.replaced,
+            }))
+          ),
+          iconNoteOf(result.installed)
         )
       );
       await refreshCatalog();
@@ -481,13 +507,15 @@ export default function SkillsView() {
       }
     });
 
-  const ownedItem = (entry: SkillCatalogEntry): LibraryItem => {
+  /** One row: a skill, a bundle, or with `home` a member inside its bundle. */
+  const ownedItem = (entry: SkillCatalogEntry, home?: CatalogBundle): LibraryItem => {
     const record = entry.kind === 'single' ? entry.skill : entry.bundle;
     const name = displayNameOf(entry);
     const source = record.source;
     const fromExtension = source.kind === 'extension';
-    const origin = fromExtension
-      ? SKILLS_COPY.groups.extension(extensionDisplayName(source.extension ?? source.label))
+    const extension = fromExtension && extensionDisplayName(source.extension ?? source.label);
+    const origin = extension
+      ? SKILLS_COPY.groups.extension(extension)
       : source.kind === 'project'
         ? SKILLS_COPY.groups.project
         : source.kind === 'biorouter'
@@ -497,24 +525,33 @@ export default function SkillsView() {
       entry.kind === 'single'
         ? skillCredit(credits, entry.skill)
         : creditOfBundle(credits, entry.bundle);
-    const row = rowUpdatesOf(entry);
+    // A bundle is updated and removed whole, so its members offer neither.
+    const row = home ? null : rowUpdatesOf(entry);
+    const removal = home ? 'none' : removalOf(entry);
     const status = row?.status;
     const registryId = row?.summary?.registryId;
     const listing = registryId ? market.find((skill) => skill.id === registryId) : undefined;
     const menu: RowActionItem[] = [
-      { label: SKILLS_COPY.openFolder, onSelect: () => openFolder(record.directory) },
+      {
+        label: SKILLS_COPY.openFolder,
+        action: 'open',
+        onSelect: () => openFolder(record.directory),
+      },
     ];
     if (entry.kind === 'single')
-      menu.push({ label: SKILLS_COPY.copySkillMd, onSelect: () => void copySkill(entry.skill) });
+      menu.push({
+        label: SKILLS_COPY.copySkillMd,
+        action: 'copy',
+        onSelect: () => void copySkill(entry.skill),
+      });
     const provenance = record.creditsFile;
-    if (provenance)
-      menu.push({ label: CREDITS_COPY.showProvenance, onSelect: () => showProvenance(provenance) });
     menu.push(...updateMenuItems(row, updateHandlers));
-    if (!fromExtension && !record.builtin) {
+    if (removal !== 'none') {
       menu.push(
         { kind: 'separator' },
         {
-          label: SKILLS_COPY.delete,
+          label: removal === 'link' ? SKILLS_COPY.removeLink : SKILLS_COPY.delete,
+          action: 'delete',
           onSelect: () => setPendingDelete(entry),
           destructive: true,
           testId: 'skill-row-delete',
@@ -534,12 +571,15 @@ export default function SkillsView() {
       (status.state === 'updateListed' || status.state === 'failed');
 
     const description =
-      entry.kind === 'single'
-        ? entry.skill.description
-        : SKILLS_COPY.bundleSummary(
-            entry.bundle.skills.length,
-            row?.summary?.version ?? entry.bundle.package?.version
-          );
+      entry.kind === 'single' ? entry.skill.description : bundleAbout(entry.bundle);
+    const members = entry.kind === 'bundle' && entry.members?.length ? entry.members : undefined;
+    const version = entry.kind === 'bundle' ? entry.bundle.package?.version : undefined;
+    const entryPoint = entry.kind === 'bundle' ? entry.bundle.package?.entryPoint : undefined;
+    const line = waiting ? waitingLine(row) : description;
+    // Where it came from, when that is not the ordinary place and nothing here says it yet.
+    const from = extension
+      ? !saysExtension(extension, name, line) && extension
+      : entry.kind === 'single' && !home && source.kind !== 'biorouter' && origin;
     return {
       id: ownedId(entry),
       registryId,
@@ -549,52 +589,60 @@ export default function SkillsView() {
         : registryId || fromExtension || status?.managed || reviewOnly
           ? 'installed'
           : 'personal',
-      group: fromExtension
-        ? origin
-        : reviewOnly && !registryId && !status?.managed
-          ? 'Personal'
-          : undefined,
+      group: home
+        ? (groupOf(home, name) ?? undefined)
+        : fromExtension
+          ? SKILLS_COPY.groups.extensions
+          : reviewOnly && !registryId && !status?.managed
+            ? 'Personal'
+            : undefined,
       category: listing?.category,
       version: row?.summary?.version ?? undefined,
+      // A member answers to its bundle's name too, so both words of "hyperframes media" find it.
       keywords: [
-        ...(entry.kind === 'bundle' ? entry.bundle.skills : []),
+        ...(home ? [home.displayName, home.name] : []),
         ...(listing?.keywords ?? []),
         origin,
       ],
       tags: listing?.tags,
-      description: waiting ? waitingLine(row) : description,
-      prefix: edited
-        ? 'Edited copy'
-        : source.kind !== 'biorouter' && !fromExtension
-          ? origin
-          : undefined,
+      description,
+      waiting: waiting ? line : undefined,
+      prefix:
+        [entry.kind === 'bundle' && bundleCountText(entry), edited ? 'Edited copy' : from]
+          .filter(Boolean)
+          .join(' · ') || undefined,
       enabled: entry.enabled,
       toggleLabel: name,
       onToggle: (enabled) => toggle(entry, enabled),
-      rowAttributes: { 'data-skill-row': entry.kind },
+      members: members?.map((member) => ownedItem(member, record as CatalogBundle)),
+      switchState: members && entry.kind === 'bundle' ? bundleSwitchState(entry.bundle) : undefined,
+      fold: entry.kind === 'bundle' ? 'bundle:' + bundleChoice(entry.bundle) : undefined,
+      rowAttributes: { 'data-skill-row': home ? 'member' : entry.kind },
       menu,
-      badges:
-        row || credit ? (
-          <>
-            <UpdateVersion name={name} updates={row} />
-            <CreditTip credit={credit} name={name} className="shrink-0" />
-          </>
-        ) : undefined,
       hint: edited
         ? 'Updating saves a backup of your edits. Keeping your version stops automatic updates until you resume them.'
         : undefined,
       busy: row && pending.includes(row.installId) ? 'Updating…' : undefined,
       updateVersion: ordinary ? status.availableVersion || SKILL_UPDATES_COPY.update : undefined,
       primary: retry
-        ? { label: SKILL_UPDATES_COPY.checkNow, onSelect: updateHandlers.onCheck }
+        ? {
+            label: SKILL_UPDATES_COPY.checkNow,
+            action: 'check-updates',
+            onSelect: updateHandlers.onCheck,
+          }
         : ordinary
-          ? { label: SKILL_UPDATES_COPY.update, onSelect: () => targetedUpdate([status.installId]) }
+          ? {
+              label: SKILL_UPDATES_COPY.update,
+              action: 'update',
+              onSelect: () => targetedUpdate([status.installId]),
+            }
           : row && edited && active
             ? {
                 label:
                   status?.action === 'switch'
                     ? SKILL_UPDATES_COPY.switch
                     : SKILL_UPDATES_COPY.update,
+                action: 'update',
                 onSelect: () => updateHandlers.onApply(row.installId),
               }
             : undefined,
@@ -602,28 +650,33 @@ export default function SkillsView() {
         row && edited && active
           ? {
               label: SKILL_UPDATES_COPY.keepMine,
+              action: null,
               onSelect: () => updateHandlers.onKeep(row.installId),
             }
           : undefined,
-      summary:
-        entry.kind === 'bundle' ? (
-          <BundleMembers bundle={entry.bundle} skills={catalog.skills} />
-        ) : waiting ? (
-          description
-        ) : undefined,
+      credit,
+      sourceUrl: listing && marketplaceDetails(listing)?.sourceUrl,
+      release: releaseLines(row, version),
+      license: listing?.license,
       facts: [
+        ...(entryPoint ? [[SKILLS_COPY.entryPoint, entryPoint] as [string, string]] : []),
+        ...(entry.kind === 'single' && entry.skill.slash
+          ? [[SKILLS_COPY.command, entry.skill.slash] as [string, string]]
+          : []),
         ['Origin', origin],
         ['Folder', record.directory],
       ],
-      credit: credit && creditHelp(credit),
       download: listing && downloadOf(listing),
+      onProvenance: provenance ? () => showProvenance(provenance) : undefined,
+      sections:
+        entry.kind === 'bundle' && !members ? membersOf(entry.bundle, catalog.skills) : undefined,
     };
   };
 
   const visibleEntries = entries.filter(
     (entry) => !reviewOnly || waitingIds.has(biorouterInstallIdOf(entry) ?? '')
   );
-  const owned = visibleEntries.map(ownedItem);
+  const owned = visibleEntries.map((entry) => ownedItem(entry));
   const ordinaryIds = visibleEntries.filter((_, i) => owned[i].updateVersion).map(installedIdOf);
   const contexts: LibraryItem[] = reviewOnly
     ? []
@@ -638,6 +691,8 @@ export default function SkillsView() {
             : undefined;
         return {
           ...item,
+          // One switch for all of it, so its skills stay a list in its card.
+          prefix: undefined,
           id: 'context:' + context.id,
           source: 'builtin',
           name: context.label,
@@ -657,7 +712,6 @@ export default function SkillsView() {
   const marketItems: LibraryItem[] = reviewOnly
     ? []
     : market.map((skill) => {
-        const credit = registryCredit(credits, 'skills', skill.id);
         const reference = marketplaceDetails(skill);
         const tracked = installedRegistryIds.has(skill.id.toLowerCase());
         const matches = tracked
@@ -701,14 +755,15 @@ export default function SkillsView() {
             </div>
           ) : undefined,
           sourceUrl: reference?.sourceUrl,
-          summary: reference?.members.length ? (
-            <MarketplaceMembers members={reference.members} version={reference.version} />
-          ) : undefined,
+          sections: reference?.members.length
+            ? [{ title: SKILLS_COPY.marketMembers, items: reference.members }]
+            : undefined,
           busy: pending.includes(marketId(skill)) ? 'Installing…' : undefined,
           primary: installed
             ? undefined
             : {
                 label: plan ? ADD_SKILL_COPY.installBundle : 'Install',
+                action: null,
                 disabled,
                 onSelect: () =>
                   runOnce([marketId(skill)], () => install(skill, plan ? 'bundle' : undefined)),
@@ -717,6 +772,7 @@ export default function SkillsView() {
             !installed && plan
               ? {
                   label: ADD_SKILL_COPY.installSeparately,
+                  action: null,
                   disabled,
                   onSelect: () => runOnce([marketId(skill)], () => install(skill, 'individual')),
                 }
@@ -732,11 +788,11 @@ export default function SkillsView() {
               'Type',
               reference?.members.length ? skill.type.replace(/^\d+ skills? · /, '') : skill.type,
             ],
-            ...(reference ? [['Bundled version', reference.version] as [string, string]] : []),
-            ...(skill.license ? [['License', skill.license] as [string, string]] : []),
           ],
+          release: reference && [SKILLS_COPY.marketVersion(reference.version)],
+          license: skill.license,
           download: downloadOf(skill),
-          credit: credit && creditHelp(credit),
+          credit: registryCredit(credits, 'skills', skill.id),
           error: !installed && failure?.id === skill.id ? failure.reason : undefined,
         };
       });
@@ -757,7 +813,8 @@ export default function SkillsView() {
             items={[...owned, ...contexts, ...marketItems]}
             registry={load}
             marketLoading={loading}
-            loading={catalog.loading && !entries.length}
+            // The first read of updates too: it can move a row to Local and to the front.
+            loading={(catalog.loading && !entries.length) || !updates.ready}
             loadingContent={
               <div className="flex flex-col gap-2" role="status" aria-label="Loading skills">
                 <Skeleton className="h-[60px] w-full" />
@@ -771,10 +828,19 @@ export default function SkillsView() {
             filterLabel={SKILLS_COPY.filterLabel}
             moreLabel={SKILL_UPDATES_COPY.pageMenu}
             addActions={[
-              { label: SKILLS_COPY.fromSource, onSelect: () => setIsAddModalOpen(true) },
-              { label: SKILLS_COPY.write, onSelect: () => setIsCustomModalOpen(true) },
+              {
+                label: SKILLS_COPY.fromSource,
+                action: 'install-source',
+                onSelect: () => setIsAddModalOpen(true),
+              },
+              {
+                label: SKILLS_COPY.write,
+                action: 'new',
+                onSelect: () => setIsCustomModalOpen(true),
+              },
               {
                 label: SKILLS_COPY.bulk,
+                action: 'install-many',
                 onSelect: () => setIsBrowseModalOpen(true),
                 disabled: Boolean(catalog.error) || catalog.generation === 0 || pending.length > 0,
               },
@@ -782,11 +848,13 @@ export default function SkillsView() {
             pageActions={[
               {
                 label: SKILL_UPDATES_COPY.checkAll,
+                action: 'check-updates',
                 onSelect: updateHandlers.onCheck,
                 disabled: pending.includes('updates:check'),
               },
               {
                 label: SKILL_UPDATES_COPY.history,
+                action: 'history',
                 onSelect: () => setIsHistoryOpen(true),
                 testId: 'skill-update-history-open',
               },
@@ -796,6 +864,7 @@ export default function SkillsView() {
                 ? {
                     label:
                       ordinaryIds.length === 1 ? 'Update 1' : 'Update all ' + ordinaryIds.length,
+                    action: null,
                     disabled: ordinaryIds.some((id) => pending.includes(id)),
                     onSelect: () => targetedUpdate(ordinaryIds),
                   }
@@ -863,7 +932,7 @@ export default function SkillsView() {
             }
           />
         </div>
-        {presentedArtifact && <ArtifactViewer {...artifactPanel.viewerProps} />}
+        {presented && <ArtifactViewer {...artifactPanel.viewerProps} surface="replay" />}
       </div>
 
       {(isAddModalOpen || replacementPlan) && (
@@ -907,14 +976,22 @@ export default function SkillsView() {
       <ConfirmationModal
         isOpen={pendingDelete !== null}
         title={
-          pendingDelete?.kind === 'bundle'
-            ? SKILLS_COPY.confirmDeletePackageTitle(pendingDelete.bundle.displayName)
-            : SKILLS_COPY.confirmDeleteSkillTitle(pendingDelete ? displayNameOf(pendingDelete) : '')
+          pendingLink
+            ? SKILLS_COPY.confirmRemoveLinkTitle(displayNameOf(pendingDelete))
+            : pendingDelete?.kind === 'bundle'
+              ? SKILLS_COPY.confirmDeletePackageTitle(pendingDelete.bundle.displayName)
+              : SKILLS_COPY.confirmDeleteSkillTitle(
+                  pendingDelete ? displayNameOf(pendingDelete) : ''
+                )
         }
         message={[
-          pendingDelete?.kind === 'bundle'
-            ? SKILLS_COPY.confirmDeletePackageMessage(pendingDelete.bundle.skills.length)
-            : SKILLS_COPY.confirmDeleteSkillMessage,
+          pendingLink
+            ? SKILLS_COPY.confirmRemoveLinkMessage(
+                tildePath(sourceRootOf(pendingDelete), homeFolder())
+              )
+            : pendingDelete?.kind === 'bundle'
+              ? SKILLS_COPY.confirmDeletePackageMessage(pendingDelete.bundle.skills.length)
+              : SKILLS_COPY.confirmDeleteSkillMessage,
           pendingDeleteCopies > 0
             ? SKILLS_COPY.confirmDeleteKeepsEditedCopies(pendingDeleteCopies)
             : '',
@@ -922,9 +999,11 @@ export default function SkillsView() {
           .filter(Boolean)
           .join(' ')}
         confirmLabel={
-          pendingDelete?.kind === 'bundle'
-            ? SKILLS_COPY.confirmDeletePackage
-            : SKILLS_COPY.confirmDelete
+          pendingLink
+            ? SKILLS_COPY.confirmRemoveLink
+            : pendingDelete?.kind === 'bundle'
+              ? SKILLS_COPY.confirmDeletePackage
+              : SKILLS_COPY.confirmDelete
         }
         cancelLabel={SKILLS_COPY.cancel}
         confirmVariant="destructive"
@@ -1050,8 +1129,22 @@ function sourceOf(entry: SkillCatalogEntry) {
   return entry.kind === 'single' ? entry.skill.source : entry.bundle.source;
 }
 
+/** Whether a row names a skill's extension already: in the skill's name, or early in its line. */
+function saysExtension(extension: string, name: string, line: string) {
+  const plain = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ');
+  return [name, line.slice(0, extension.length + 24)].some((text) =>
+    plain(text).includes(plain(extension))
+  );
+}
+
 function sourceRootOf(entry: SkillCatalogEntry): string {
   return entry.kind === 'single' ? entry.skill.sourceRoot : entry.bundle.sourceRoot;
+}
+
+/** What may be removed, as the daemon says: the folder, only the link to it, or nothing. */
+function removalOf(entry: SkillCatalogEntry): Removal {
+  const { removal, builtin, source } = entry.kind === 'single' ? entry.skill : entry.bundle;
+  return removal ?? (builtin || source.kind === 'extension' ? 'none' : 'folder');
 }
 
 function displayNameOf(entry: SkillCatalogEntry): string {
@@ -1106,8 +1199,8 @@ function ownedId(entry: SkillCatalogEntry) {
   return JSON.stringify([entry.kind, sourceRootOf(entry), entry.key]);
 }
 
-function BundleMembers({ bundle, skills }: { bundle: CatalogBundle; skills: CatalogSkill[] }) {
-  const [expanded, setExpanded] = useState(false);
+/** What a built-in Context that is a bundle holds. Its one switch is the Context's, so they are a list. */
+function membersOf(bundle: CatalogBundle, skills: CatalogSkill[]): LibrarySection[] {
   const declared = new Set(bundle.skills);
   const members = skills.filter(
     (skill) =>
@@ -1115,34 +1208,22 @@ function BundleMembers({ bundle, skills }: { bundle: CatalogBundle; skills: Cata
       skill.bundle === bundle.name &&
       declared.has(skill.name)
   );
-  const entryPoint = bundle.package?.entryPoint;
-  return (
-    <div className="flex flex-col gap-2">
-      {entryPoint && <p>{SKILLS_COPY.entryPoint(entryPoint)}</p>}
-      <ul className="flex flex-col gap-1">
-        {(expanded ? members : members.slice(0, 8)).map((member) => {
-          const group = groupOf(bundle, member.name);
-          return (
-            <li key={member.name} className="break-words text-text-muted">
-              <span className="text-text-default">{member.name}</span>
-              {group && <span> · {group}</span>}
-              {member.description && <span> · {member.description}</span>}
-            </li>
-          );
-        })}
-      </ul>
-      {members.length > 8 && (
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((value) => !value)}
-        >
-          {expanded ? 'Show fewer' : 'Show all ' + members.length}
-        </Button>
-      )}
-    </div>
-  );
+  return [
+    {
+      title: SKILLS_COPY.title,
+      items: members.map((member) => (
+        <Fragment key={member.name}>
+          {member.name}
+          <span className="br-library-aside">
+            {[groupOf(bundle, member.name), member.description]
+              .filter(Boolean)
+              .map((text) => ' · ' + text)
+              .join('')}
+          </span>
+        </Fragment>
+      )),
+    },
+  ];
 }
 
 function groupOf(bundle: CatalogBundle, name: string): string | null {

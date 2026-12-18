@@ -18,6 +18,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import * as path from 'path';
+import { shortcut } from '../shortcuts/registry';
 
 const MAIN = readFileSync(path.join(__dirname, '..', 'main.ts'), 'utf8');
 
@@ -34,13 +35,11 @@ const withoutComments = (src: string) =>
     .filter((line) => !line.trim().startsWith('//'))
     .join('\n');
 
-/** The `New Window` application-menu item, from its accelerator to its close. */
-function newWindowMenuItem(): string {
-  const at = MAIN.indexOf("accelerator: isMac ? 'Cmd+N' : 'Ctrl+N'");
-  expect(at, 'the New Window accelerator is gone').toBeGreaterThan(-1);
-  const end = MAIN.indexOf('\n        },', at);
-  expect(end).toBeGreaterThan(at);
-  return MAIN.slice(at, end);
+/** What the New Window item of `applicationMenu.ts` runs here. */
+function newWindowAction(): string {
+  const at = MAIN.indexOf('\n      newWindow: ');
+  expect(at, 'main passes no newWindow to the application menu').toBeGreaterThan(-1);
+  return MAIN.slice(at, MAIN.indexOf('\n', at + 1));
 }
 
 /** The body of the `create-chat-window` IPC listener. */
@@ -52,15 +51,19 @@ function createChatWindowListener(): string {
 
 describe('File > New Window', () => {
   it('calls createNewWindow rather than emitting an IPC message with no event', () => {
-    const item = withoutComments(newWindowMenuItem());
+    const item = newWindowAction();
     expect(item).toContain('createNewWindow(app)');
     // ⚠ The specific regression. A menu click has no renderer sender to anchor
     // on, so the IPC handler is the wrong door for it whatever the handler does.
     expect(item).not.toContain('ipcMain.emit');
   });
 
-  it('keeps the accelerator, since the accelerator is what the user presses', () => {
-    expect(newWindowMenuItem()).toContain("isMac ? 'Cmd+N' : 'Ctrl+N'");
+  it('is in the menu with its key, since the key is what the person presses', () => {
+    expect(MAIN).toContain('applicationMenuTemplate({');
+    expect(shortcut('window.new')).toMatchObject({
+      owner: 'menu',
+      keys: { mac: 'Cmd+N', windows: 'Ctrl+N', linux: 'Ctrl+N' },
+    });
   });
 
   /**

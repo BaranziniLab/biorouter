@@ -95,22 +95,30 @@ function HistoryRow({
   const tierItem: RowActionItem = isPrivate
     ? {
         label: LABELS.makePublic,
+        action: 'publicity',
         onSelect: () => actions.onMakePublic(entry),
         disabled: !tierChangeAllowed,
         testId: 'history-make-public',
       }
     : {
         label: LABELS.makePrivate,
+        action: 'publicity',
         onSelect: () => actions.onMakePrivate(entry),
         disabled: !tierChangeAllowed,
         testId: 'history-make-private',
       };
   const menu: RowActionItem[] = [
-    { label: LABELS.copyText, onSelect: () => actions.onCopy(entry), testId: 'history-copy-text' },
+    {
+      label: LABELS.copyText,
+      action: 'copy',
+      onSelect: () => actions.onCopy(entry),
+      testId: 'history-copy-text',
+    },
     ...(actions.onAddToDictionary
       ? [
           {
             label: LABELS.addToDictionary,
+            action: 'add-to-dictionary' as const,
             onSelect: () => actions.onAddToDictionary!(entry, selectionRef.current),
             testId: 'history-add-to-dictionary',
           },
@@ -120,6 +128,7 @@ function HistoryRow({
       ? [
           {
             label: LABELS.openChat,
+            action: 'open' as const,
             onSelect: () => actions.onOpenChat(entry),
             testId: 'history-open-chat',
           },
@@ -130,6 +139,7 @@ function HistoryRow({
     ...(reason ? [{ kind: 'label' as const, label: reason }] : []),
     {
       label: LABELS.delete,
+      action: 'delete',
       onSelect: () => actions.onDelete(entry),
       disabled: !writeAllowed,
       destructive: true,

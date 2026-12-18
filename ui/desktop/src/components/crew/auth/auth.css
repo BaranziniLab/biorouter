@@ -20,6 +20,7 @@
 .crew-signin-terminal {
   height: 256px;
   padding: 8px;
+  position: relative;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-element);

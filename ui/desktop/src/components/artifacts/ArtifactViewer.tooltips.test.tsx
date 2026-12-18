@@ -2,20 +2,19 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
-import ArtifactViewer from './ArtifactViewer';
 import type { ArtifactSource } from './artifactTypes';
 import { PREVIEW_COPY } from './copy';
 import { TOOLTIP_DELAY_MS } from '../ui/Tooltip';
+import { ArtifactViewer } from './panel/panelTestKit';
 
 /**
- * The header's tooltips follow the panel's open state (V2-R8-4). The behaviour itself, against
+ * The panel's tooltips follow the panel's open state (V2-R8-4). The behaviour itself, against
  * real pointer input, is `previewTooltip.browser.test.tsx`; this file pins the wiring that
  * test cannot see: that `ArtifactViewer` hands its own `isOpen` to every control it draws, the
  * shared `PreviewIconButton`s and the More actions menu trigger alike.
  */
 
-// A file, because only a file keeps the More actions menu (a figure stands its one action in
-// the header as an icon): the menu trigger has a tooltip of its own, not a PreviewIconButton's.
+// The menu's trigger has a tooltip of its own, not a PreviewIconButton's.
 const ARTIFACT: ArtifactSource = { kind: 'file', title: 'notes.txt', path: '/tmp/notes.txt' };
 
 function installElectronMock() {
@@ -40,21 +39,12 @@ function installElectronMock() {
 
 const viewer = (isOpen: boolean) => (
   <ThemeProvider>
-    <ArtifactViewer
-      artifact={ARTIFACT}
-      isOpen={isOpen}
-      onClose={vi.fn()}
-      onOpenArtifact={vi.fn()}
-      sessionId="chat-1"
-    />
+    <ArtifactViewer artifact={ARTIFACT} isOpen={isOpen} onClose={vi.fn()} sessionId="chat-1" />
   </ThemeProvider>
 );
 
-const HEADER_CONTROLS = [
-  PREVIEW_COPY.openExternally,
-  PREVIEW_COPY.moreActions,
-  PREVIEW_COPY.closePanel,
-];
+/** One of the strip's and two of the bar's: they are drawn by different parts of the panel. */
+const HEADER_CONTROLS = [PREVIEW_COPY.reload, PREVIEW_COPY.moreActions, PREVIEW_COPY.closePanel];
 
 const pastTheDelay = () => new Promise((done) => setTimeout(done, TOOLTIP_DELAY_MS + 150));
 

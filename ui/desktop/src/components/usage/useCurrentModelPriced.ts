@@ -5,7 +5,7 @@ import { useOptionalModelAndProvider } from '../ModelAndProviderContext';
 /**
  * Whether the current model has a price, which decides the unit a new limit starts in: dollars
  * when it does (people think of a limit as money), tokens when it does not, since a dollar limit
- * cannot stop a model that has no price. Settings > Advanced > Usage's limit rows read it. `true` until
+ * cannot stop a model that has no price. Settings > Usage and cost's limit rows read it. `true` until
  * the price is known and outside a model provider, so dollars stay the default.
  */
 export function useCurrentModelPriced(): boolean {

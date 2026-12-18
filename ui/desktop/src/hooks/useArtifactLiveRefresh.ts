@@ -7,6 +7,12 @@ import {
   refreshEventMatches,
 } from '../utils/artifactRefresh';
 
+/**
+ * Counts up when the chat's own tool calls say that what the panel shows was made again: an
+ * application that was rebuilt, and, where nothing can be watched (`biorouter serve`), a file that
+ * was written. On the desktop the panel watches its files itself (`usePanelContent`), so there a
+ * file never counts here.
+ */
 export function useArtifactLiveRefresh(
   sessionId: string,
   messages: readonly Message[],
@@ -14,7 +20,8 @@ export function useArtifactLiveRefresh(
   workingDir: string | undefined,
   ready: boolean
 ): number {
-  const target = artifactRefreshTarget(artifact);
+  const watched = artifact?.kind === 'file' && Boolean(window.electron?.panelFiles);
+  const target = watched ? null : artifactRefreshTarget(artifact);
   const scope = JSON.stringify([sessionId, target, ready]);
   const events = useMemo(
     () => (ready && target ? artifactRefreshEvents(messages, sessionId, workingDir) : []),

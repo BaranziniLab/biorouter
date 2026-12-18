@@ -29,6 +29,15 @@ tests can cite them. Identifiers of the form **PP-NN** belong to the
 [preview panel expansion plan](preview-panel/expansion-plan.md); the ones this design revises are
 listed in "Decisions this revises".
 
+> **Note.** Since renamed. `WebPagePreview.tsx` and its tests were removed on 2026-12-15, when the
+> side panel was rebuilt with one bar. The dated sections below ("What is wrong today", the
+> implementation map, the phase tables and the fix round) keep the old name. Its parts now live
+> under `ui/desktop/src/components/artifacts/`: the page itself in `web/WebPageView.tsx`, the
+> address field in `panel/LocationField.tsx` inside the panel's bar (`panel/PanelBar.tsx`), the
+> `⋯` menu items in `web/useWebPage.tsx`, and the rows above the page in `web/PageNotices.tsx`.
+> Each has its tests beside it. What the bar does now, and when the agent may read a website, is
+> in [The side panel's bar](preview-panel/panel-bar.md#websites-and-the-agent).
+
 ## What is wrong today
 
 A live run of the dev app on 2026-11-19 (worktree `br1946/browser`, Electron 39.8.10, Chromium
@@ -105,9 +114,11 @@ existing `embedded-browser:*` IPC. Only agent operations cross the WebSocket.
 The browser is a main process object, not a React component. `ui/desktop/src/browser/tabs.ts` owns
 every browser tab: its `WebContentsView`, the chat it belongs to, who opened it (`user` or `agent`),
 whether the agent may see it, its CDP session and its reference store. The panel's live page tab is
-a viewport onto one of these tabs: `WebPagePreview` attaches to a tab id instead of creating and
-destroying the view itself. This is what lets an agent open a tab before any component has mounted,
-and it ends the coupling between a page's life and a component's.
+a viewport onto one of these tabs: `WebPageView` (`components/artifacts/web/WebPageView.tsx`)
+attaches to the page main holds, or asks main to load it, and leaving the tab only hides the page
+(`web/pageHost.ts`), instead of creating and destroying the view itself. This is what lets an agent
+open a tab before any component has mounted, and it ends the coupling between a page's life and a
+component's.
 
 All tabs share one persistent profile, the existing partition `persist:biorouter-embedded-browser`.
 The name is kept so that sites people already signed in to stay signed in. One profile for the whole
@@ -270,9 +281,12 @@ from Chrome). Suggestions come from Biorouter's own bookmarks and history (BB-22
 to the person.
 
 Keys pressed while the page has focus reach the native view, not the app, so the tab's
-`before-input-event` handler maps the browser keys: Cmd or Ctrl L focuses the address field, Cmd or
-Ctrl R reloads, Cmd or Ctrl `[` and `]` go back and forward, Cmd or Ctrl F finds in page with
-`webContents.findInPage`, Escape stops a load. Every other key goes to the page.
+`before-input-event` handler (`utils/embeddedBrowser.ts`) maps the browser keys: the address field,
+reload, back and forward, find with `webContents.findInPage`, zoom, close tab, and Escape to stop a
+load. The keys the app's own page answers, such as the tab numbers, Ctrl+Tab, F6 and Cmd or Ctrl `/`,
+are passed to Biorouter (`appCommandOf`), and the application menu keeps its own. F2 and Cmd or Ctrl U
+stay with the web page. [Keyboard shortcuts](keyboard-shortcuts.md#in-a-web-page-in-the-side-panel)
+lists them.
 
 ### Geometry in the artifact panel
 
@@ -1196,7 +1210,7 @@ Phase 1 is on branch `br1946/browser`. It is all desktop code; nothing in the da
 | Local addresses (BB-06) | `browser/localNetwork.ts`, `utils/embeddedBrowserProxy.ts` | Grants per host and port, recorded by the request filter and required by the proxy; reserved ports for the daemon, the dev renderer and the proxies. |
 | User agent (BB-07) | `browser/userAgent.ts` | Reduced Chrome string and `Accept-Language` on the partition. |
 | Prompts (BB-08) | `installContentsGuards`, the permission handlers | Certificate errors fail closed with **Open in default browser**; no client certificate is ever picked; HTTP authentication is cancelled with a note; `clipboard-sanitized-write` is the one grant. |
-| Bar and keys | `WebPagePreview.tsx` | Address field selects on focus, searches Google for text that is not an address, suggests from the person's own history and bookmarks; the ⋯ menu holds Open in default browser, Copy link, Find in page, zoom, bookmarks and Clear site data; Cmd or Ctrl L, R, `[`, `]`, F, W, plus, minus, 0 and Escape work while the page has focus. |
+| Bar and keys | `WebPagePreview.tsx` | Address field selects on focus, searches Google for text that is not an address, suggests from the person's own history and bookmarks; the ⋯ menu holds Open in default browser, Copy link, Find in page, zoom, bookmarks and Clear site data; the [browser keys](#toolbar-and-keyboard) work while the page has focus. |
 | History and bookmarks | `browser/store.ts` | `history.json` and `bookmarks.json` in the user data folder, mode 0600, 90 days and 5,000 pages, nothing with a one time credential in its query. |
 
 What the first build measured on Electron 39.8.10, answering the questions below:
@@ -1552,6 +1566,7 @@ holder and frames must all be refused). With `BIOROUTER_BROWSER_LIVE_DRAG=1` the
 
 - [Preview panel expansion plan](preview-panel/expansion-plan.md): the decision records this design builds on and revises
 - [What shipped, and what was measured](preview-panel/implementation-record.md): the live browser as it ships before this work
+- [The side panel's bar](preview-panel/panel-bar.md): the panel around the browser as it is now, with its current component names
 - [Which session the app's hooks are installed on](renderer-session-hooks.md): why every handler must sit on the browser's own partition
 - [Where a generated artifact is displayed](artifact-display-surfaces.md): the one panel rule the browser lives inside
 - [Biorouter Copilot on agent-desktop](../design/copilot-agent-desktop.md): the consent model the browser's grants follow, and Copilot's side of the routing (AD-16)

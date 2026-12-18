@@ -170,7 +170,7 @@ describe('a reader who scrolled up during the load keeps their rows when it sett
       jsx: 'automatic',
       platform: 'browser',
       define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
-      loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl' },
+      loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl', '.woff2': 'empty' },
       logLevel: 'silent',
     });
     script = bundle.outputFiles[0].text;

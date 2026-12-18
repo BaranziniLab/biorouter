@@ -1,7 +1,8 @@
 //! Terminal presentation of the profile daemon's personal conversation services.
 use crate::commands::session_watch::cards;
 use crate::daemon_client::{CrewClient, DaemonEventStream, DaemonRefusal};
-use crate::session::APPROVAL_EXPIRED;
+use crate::session::elicitation::{self, Asking, Reply};
+use crate::session::{a2ui, APPROVAL_EXPIRED};
 use anyhow::{bail, ensure, Context, Result};
 use biorouter::conversation::message::{
     ActionRequiredData, Message, MessageContent, ProviderCardLine, SecretDestination,
@@ -61,6 +62,14 @@ struct Conversation {
     /// words for the same end print nothing more ([`ClosedHere`]).
     closed_here: ClosedHere,
     renderer: TextRenderer,
+    /// What the last turn showed, so a short reply is read against the question it ended with.
+    shown: biorouter::conversation::Conversation,
+    /// The words of an answer whose question ended before they arrived, sent as the person's next
+    /// message.
+    late_answer: Option<String>,
+    /// The words of the answer just given here. The daemon sends them back as a row of the chat,
+    /// and this terminal has shown them already.
+    said_here: Option<String>,
     continuation_owner_id: String,
     continuation_lease: Option<Zeroizing<String>>,
     /// What the chat's binding said when it was shown, so a turn's `PrivacyProviderPinned`
@@ -214,6 +223,9 @@ pub async fn run(options: SharedConversationOptions) -> Result<()> {
         answered: HashSet::new(),
         closed_here: ClosedHere::default(),
         renderer: TextRenderer::default(),
+        shown: Default::default(),
+        late_answer: None,
+        said_here: None,
         continuation_owner_id: uuid::Uuid::new_v4().to_string(),
         continuation_lease: None,
         binding: ShownBinding::default(),
@@ -482,6 +494,8 @@ impl Conversation {
         if options.history {
             let session = self.history_session(&state).await?;
             self.show_history(&session)?;
+            self.shown =
+                serde_json::from_value(session["conversation"].clone()).unwrap_or_default();
         }
         if options.create_only {
             return self.finish("created").await;
@@ -497,7 +511,9 @@ impl Conversation {
             }
         }
         loop {
-            let message = match next.take() {
+            let late = self.late_answer.take();
+            let late = late.map(|words| Message::user().with_text(words));
+            let message = match next.take().or(late) {
                 Some(message) => message,
                 None if self.interactive => {
                     let Some(text) = terminal_input(
@@ -518,7 +534,7 @@ impl Conversation {
                     if text.trim().is_empty() {
                         continue;
                     }
-                    Message::user().with_text(text.as_str())
+                    self.typed(&text)?
                 }
                 None => break,
             };
@@ -530,7 +546,20 @@ impl Conversation {
         self.finish("idle").await
     }
 
+    /// What the person typed as their message. `2` is read as the second answer when the last turn
+    /// ended with a question.
+    fn typed(&self, text: &str) -> Result<Message> {
+        let picked = a2ui::short_reply(self.shown.messages(), text);
+        let words = picked.as_deref();
+        if let Some(taken) = words.and_then(|words| elicitation::took(text.trim(), words)) {
+            self.notice(&taken)?;
+        }
+        Ok(Message::user().with_text(words.unwrap_or(text)))
+    }
+
     async fn submit(&mut self, message: Message) -> Result<TurnEnd> {
+        self.shown = Default::default();
+        self.said_here = None;
         let state = self.resume(false).await?;
         ensure!(
             state["active_turn"].is_null(),
@@ -668,6 +697,13 @@ impl Conversation {
         }
     }
 
+    /// Whether a row is the answer this terminal has just taken. Each answer comes back once.
+    fn is_own_answer(&mut self, message: &Message) -> bool {
+        let own = message.role == rmcp::model::Role::User;
+        let words = message.as_concat_text();
+        own && self.said_here.take_if(|said| *said == words).is_some()
+    }
+
     async fn handle_message(
         &mut self,
         value: &Value,
@@ -680,9 +716,11 @@ impl Conversation {
             serde_json::from_value(value.clone()).context("Unsupported daemon message shape")?;
         // An expiry notice for an approval whose prompt already said it expired is that same
         // end a second time.
-        if self.format == Format::Text && !self.closed_here.said(&message) {
+        let said = self.is_own_answer(&message) || self.closed_here.said(&message);
+        if self.format == Format::Text && !said {
             self.renderer.message(&message, self.quiet)?;
         }
+        self.shown.push(message.clone());
         for content in message.content {
             match content {
                 MessageContent::ActionRequired(action) => {
@@ -813,11 +851,10 @@ impl Conversation {
                 self.confirm_tool(&action, &id, watch).await?
             }
             ActionRequiredData::SecretRequest { .. } => self.collect_secrets(action, &id).await?,
-            ActionRequiredData::Elicitation {
-                message,
-                requested_schema,
-                ..
-            } => self.elicitation(&id, &message, &requested_schema).await?,
+            ActionRequiredData::Elicitation { .. } => match elicitation::Request::of(&action) {
+                Some(request) => self.elicitation(&request).await?,
+                None => Interaction::Continue,
+            },
             // D1: the person's own Sign in window, vault prompt or host-key help, in this
             // terminal. Nothing typed comes back through the conversation.
             ActionRequiredData::CrewStep { step, .. } => {
@@ -980,49 +1017,92 @@ impl Conversation {
         run_secret_card(self, action, id).await
     }
 
-    async fn elicitation(&self, id: &str, prompt: &str, schema: &Value) -> Result<Interaction> {
-        ensure!(!sensitive_schema(schema), "Elicitation {} requests credential-like input; use a trusted secret request instead. No answer was collected", safe_text(id));
-        self.notice(&format!("{prompt}\nRequested JSON schema: {}\nOnly ordinary non-secret data belongs in this response.", serde_json::to_string_pretty(schema)?))?;
-        let answer = terminal_input(
-            "JSON object (Esc cancels this request): ",
-            false,
-            16_384,
-            None,
-            None,
-            None,
-        )
-        .await?;
-        let body = match answer {
-            Some(answer) => {
-                let data: Value = serde_json::from_str(&answer)
-                    .context("Elicitation answer must be a JSON object; no answer was submitted")?;
-                ensure!(
-                    data.is_object(),
-                    "Elicitation answer must be a JSON object; no answer was submitted"
-                );
-                json!({"session_id":self.session_id,"id":id,"data":data})
-            }
-            None => json!({"session_id":self.session_id,"id":id,"cancelled":true}),
+    async fn elicitation(&mut self, request: &elicitation::Request) -> Result<Interaction> {
+        let id = &request.id;
+        ensure!(!sensitive_schema(&request.schema), "Elicitation {} requests credential-like input; use a trusted secret request instead. No answer was collected", safe_text(id));
+        let mut asking = Asking::new(request);
+        let answer = self.ask(&mut asking).await?;
+        self.send_answer(id, answer, &asking.words()).await
+    }
+
+    /// Send an answer, or `None` for a question skipped. A question that ended first sends its
+    /// `words` as the person's next message.
+    async fn send_answer(
+        &mut self,
+        id: &str,
+        answer: Option<Value>,
+        words: &str,
+    ) -> Result<Interaction> {
+        let body = match &answer {
+            Some(data) => json!({"session_id":self.session_id,"id":id,"data":data}),
+            None => json!({"session_id":self.session_id,"id":id,"declined":true}),
         };
         let response = self
             .client
             .request("POST", "/action-required/elicitation", Some(body))
             .await;
-        let response = match response {
-            Err(error)
-                if error
-                    .downcast_ref::<DaemonRefusal>()
-                    .is_some_and(|refusal| {
-                        refusal.status == 409 && refusal.kind.as_deref() == Some("unknown")
-                    }) =>
-            {
-                self.notice("This information request is no longer waiting; no answer was delivered or resubmitted.")?;
-                return Ok(Interaction::Continue);
+        let ended = response.as_ref().is_err_and(|error| {
+            let refusal = error.downcast_ref::<DaemonRefusal>();
+            refusal.is_some_and(|refusal| {
+                refusal.status == 409
+                    && matches!(
+                        refusal.kind.as_deref(),
+                        Some("unknown" | "recorded_not_delivered")
+                    )
+            })
+        });
+        if ended {
+            if answer.is_some() {
+                self.late_answer = Some(words.to_owned()).filter(|words| !words.is_empty());
+                self.notice(match self.late_answer {
+                    Some(_) => elicitation::ENDED,
+                    None => elicitation::UNSENT,
+                })?;
             }
-            result => result?,
-        };
-        ensure!(response["status"] == "delivered", "The elicitation answer was not delivered; inspect request {} in this session before retrying", safe_text(id));
+            return Ok(Interaction::Continue);
+        }
+        self.said_here = answer.is_some().then(|| words.to_owned());
+        ensure!(response?["status"] == "delivered", "The elicitation answer was not delivered; inspect request {} in this session before retrying", safe_text(id));
         Ok(Interaction::Continue)
+    }
+
+    /// Ask each part of a question. `None` when the person skips it, by `s`, Esc or Ctrl+C.
+    async fn ask(&self, asking: &mut Asking) -> Result<Option<Value>> {
+        let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
+        if !asking.intro.is_empty() {
+            self.notice_lines(&lines(&asking.intro))?;
+        }
+        let mut said = "";
+        while let Some(part) = asking.part() {
+            self.notice_lines(&lines(&format!("\n{part}")))?;
+            let keys = asking.keys();
+            if keys != std::mem::replace(&mut said, keys) {
+                self.notice(keys)?;
+            }
+            loop {
+                let line = terminal_input("> ", false, 16_384, None, None, None).await?;
+                let Some(line) = line else {
+                    return Ok(None);
+                };
+                match asking.reply(&line) {
+                    Reply::Skipped => return Ok(None),
+                    Reply::Again(instead) => self.notice(&instead)?,
+                    Reply::Took(taken) => {
+                        if let Some(taken) = taken {
+                            self.notice(&taken)?;
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+        match asking.answer() {
+            Ok(data) => Ok(Some(data)),
+            Err(problem) => {
+                self.notice(&problem)?;
+                Ok(None)
+            }
+        }
     }
 
     async fn cancel(&self, turn_id: &str) -> Result<TurnEnd> {
@@ -1252,12 +1332,11 @@ impl TextRenderer {
                         }
                         MessageContent::ToolResponse(resp) => {
                             let summaries = self.views.summaries(role, resp);
-                            if summaries.is_empty() {
+                            if summaries.is_empty() && !a2ui::for_the_model_only(resp) {
                                 writeln!(out, "{}", safe_text(&format!("{other}")))?;
-                            } else {
-                                for summary in summaries {
-                                    writeln!(out, "{}", safe_content(&summary))?;
-                                }
+                            }
+                            for summary in summaries {
+                                writeln!(out, "{}", safe_content(&summary))?;
                             }
                         }
                         _ => writeln!(out, "{}", safe_text(&format!("{other}")))?,
@@ -2218,7 +2297,23 @@ impl DictateLine {
     /// Runs it and hands back the terminal's event reader (a new one when it left raw
     /// mode). The chord adds its transcript after what is typed; a command, whose line the
     /// caller emptied, writes the prompt again and puts its transcript there.
+    ///
+    /// The work is boxed. A capture, an install or a dictionary scan is a future of about
+    /// 25 KiB, and every prompt holds this one. Inline, a turn's approval prompt carried it
+    /// several times over on the stack of the thread polling the turn, which overflowed a
+    /// 2 MiB test thread (`a_turn_with_an_approval_prompt_fits_a_small_stack`).
     async fn run(
+        self,
+        events: EventStream,
+        prompt: &str,
+        limit: usize,
+        value: &mut Zeroizing<String>,
+        dictation: &TerminalDictation<'_>,
+    ) -> Result<EventStream> {
+        Box::pin(self.work(events, prompt, limit, value, dictation)).await
+    }
+
+    async fn work(
         self,
         events: EventStream,
         prompt: &str,
@@ -2939,6 +3034,14 @@ mod tests {
                 && human.contains("Express result")
                 && !human.contains("root = Text")
         );
+        // What a tool tells the model alone is not worth a line of "1 content item(s)".
+        let told = rmcp::model::Content::text("The person answered")
+            .with_audience(vec![rmcp::model::Role::Assistant]);
+        let told = rmcp::model::CallToolResult::success(vec![told]);
+        let told = Message::user().with_tool_response("call", Ok(told));
+        let mut out = Vec::new();
+        renderer.write_message(&told, false, &mut out).unwrap();
+        assert!(out.is_empty());
         let mut out = Vec::new();
         renderer
             .write_message(&Message::user().with_text(&source), false, &mut out)
@@ -2988,8 +3091,10 @@ mod tests {
 
     #[cfg(unix)]
     mod continuation_tests {
-        use super::super::{Conversation, Format, TextRenderer, TurnEnd};
+        use super::super::{Conversation, Format, Interaction, TextRenderer, TurnEnd};
         use crate::daemon_client::CrewClient;
+        use crate::session::elicitation;
+        use biorouter::conversation::message::Message;
         use biorouter::daemon_runtime::{self, Descriptor, Endpoint};
         use bytes::Bytes;
         use http_body_util::{BodyExt, Full, StreamBody};
@@ -3018,6 +3123,9 @@ mod tests {
                 answered: Default::default(),
                 closed_here: Default::default(),
                 renderer: TextRenderer::default(),
+                shown: Default::default(),
+                late_answer: None,
+                said_here: None,
                 continuation_owner_id: "owner-a".into(),
                 continuation_lease: None,
                 binding: Default::default(),
@@ -3313,6 +3421,88 @@ mod tests {
                     task.abort();
                 }
             }
+        }
+
+        /// The question ended while its answer was on the way, so the words are the person's next
+        /// message. Nothing of them is lost, and nothing is sent for a question they skipped.
+        #[tokio::test]
+        #[serial]
+        async fn an_answer_to_a_question_that_ended_is_the_next_message() {
+            if !crate::test_sandbox::in_a_process_of_its_own() {
+                return;
+            }
+            let body = json!({"status":"recorded_not_delivered","error":"The request ended"});
+            let daemon = FakeDaemon::start(StatusCode::CONFLICT, body).await;
+            let mut conversation = conversation(daemon.client(), true);
+            let late = conversation.send_answer("ask", Some(json!({"arm":"B"})), "Stage III");
+            assert!(matches!(late.await.unwrap(), Interaction::Continue));
+            assert_eq!(
+                conversation.late_answer.take().as_deref(),
+                Some("Stage III")
+            );
+            let said = conversation.noticed.lock().unwrap().clone();
+            assert_eq!(said, [elicitation::ENDED]);
+
+            conversation.send_answer("ask", None, "").await.unwrap();
+            assert_eq!(conversation.late_answer, None);
+            let posted = daemon.requests();
+            let posted = posted
+                .iter()
+                .filter(|sent| sent.1.ends_with("/elicitation"));
+            let posted: Vec<_> = posted.map(|(_, _, body)| body.clone()).collect();
+            let chat = "synthetic-session";
+            assert_eq!(
+                posted,
+                [
+                    json!({"session_id":chat,"id":"ask","data":{"arm":"B"}}),
+                    json!({"session_id":chat,"id":"ask","declined":true}),
+                ]
+            );
+        }
+
+        /// The chat's own row of an answer says what this terminal has shown already.
+        #[tokio::test]
+        #[serial]
+        async fn an_answer_is_shown_once() {
+            if !crate::test_sandbox::in_a_process_of_its_own() {
+                return;
+            }
+            let daemon = FakeDaemon::start(StatusCode::OK, json!({"status":"delivered"})).await;
+            let mut conversation = conversation(daemon.client(), true);
+            let answer = Some(json!({"arm":"Stage III"}));
+            let sent = conversation.send_answer("ask", answer, "Stage III");
+            sent.await.unwrap();
+            assert_eq!(conversation.late_answer, None);
+            let row = Message::user().with_text("Stage III");
+            assert!(!conversation.is_own_answer(&Message::assistant().with_text("Stage III")));
+            assert!(conversation.is_own_answer(&row));
+            assert!(!conversation.is_own_answer(&row));
+        }
+
+        /// `2` answers the question the last turn ended with, and is a plain message after
+        /// anything else.
+        #[tokio::test]
+        #[serial]
+        async fn a_number_answers_the_question_the_turn_ended_with() {
+            if !crate::test_sandbox::in_a_process_of_its_own() {
+                return;
+            }
+            let daemon = FakeDaemon::start(StatusCode::OK, json!({})).await;
+            let mut conversation = conversation(daemon.client(), true);
+            let stages = elicitation::tests::STAGES;
+            let asks = Message::assistant().with_text(format!("<a2ui>\n{stages}\n</a2ui>"));
+            conversation.shown.push(asks);
+            let typed = |conversation: &Conversation, text: &str| {
+                conversation.typed(text).unwrap().as_concat_text()
+            };
+            assert_eq!(typed(&conversation, "2"), "Stage III");
+            assert_eq!(typed(&conversation, "why?"), "why?");
+            let said = conversation.noticed.lock().unwrap().clone();
+            assert_eq!(said, ["2 \u{2192} Stage III"]);
+            conversation
+                .shown
+                .push(Message::assistant().with_text("Done."));
+            assert_eq!(typed(&conversation, "2"), "2");
         }
 
         /// D1: a Crew step card in a chat with nobody at the terminal is the same refusal every
@@ -3708,13 +3898,49 @@ mod tests {
         #[tokio::test]
         #[serial]
         async fn an_approval_prompt_stops_at_its_cards_end_frame() {
+            if !crate::test_sandbox::in_a_process_of_its_own() {
+                return;
+            }
+            approval_prompt_stops_at_its_cards_end_frame().await;
+        }
+
+        /// The stack the turn above gets in [`a_turn_with_an_approval_prompt_fits_a_small_stack`]:
+        /// half of the 2 MiB libtest gives a test thread. Measured on macOS arm64 in a debug
+        /// build (2026-12-17), the turn needs between 1.9 and 2 MiB with dictation's work
+        /// inline in the prompt, and about 340 KiB with it boxed.
+        const SMALL_STACK: usize = 1024 * 1024;
+
+        /// The same turn, polled on a thread with a small stack. A turn reads its stream, its
+        /// card and the person's answer one future inside the next, and in a debug build each
+        /// level's frame holds its child future whole. When the terminal prompt carried
+        /// dictation's work inline, this turn overflowed libtest's 2 MiB on Linux. A stack
+        /// overflow aborts the process, so this runs in a process of its own and fails there.
+        #[test]
+        #[serial]
+        fn a_turn_with_an_approval_prompt_fits_a_small_stack() {
+            if !crate::test_sandbox::in_a_process_of_its_own() {
+                return;
+            }
+            let turn = std::thread::Builder::new()
+                .name("a turn on a small stack".into())
+                .stack_size(SMALL_STACK)
+                .spawn(|| {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("a runtime on the small thread")
+                        .block_on(approval_prompt_stops_at_its_cards_end_frame());
+                })
+                .expect("start the small thread");
+            turn.join()
+                .expect("the turn ran to its end on the small stack");
+        }
+
+        async fn approval_prompt_stops_at_its_cards_end_frame() {
             use biorouter::conversation::message::{Message, MessageContent};
             use std::sync::atomic::{AtomicBool, Ordering};
             use std::time::Duration;
 
-            if !crate::test_sandbox::in_a_process_of_its_own() {
-                return;
-            }
             let daemon = FakeDaemon::start(StatusCode::OK, json!({})).await;
             let mut conversation = conversation(daemon.client(), true);
             let dropped = Arc::new(AtomicBool::new(false));

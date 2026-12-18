@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useRef, type MouseEvent } from 'react';
 import MarkdownContent from '../MarkdownContent';
 import type { ArtifactSource } from './artifactTypes';
 import { dirnameFromPath, frontMatterFields, splitFrontMatter } from './artifactUtils';
+import { opensInDefaultBrowser as opensElsewhere } from './browserLinks';
 
 /**
  * A markdown file (`.md`, R Markdown, Quarto) as a document on the panel's
@@ -19,15 +20,30 @@ export default function MarkdownDocument({
 }: {
   text: string;
   path: string;
-  onOpenArtifact?: (artifact: ArtifactSource) => void;
+  /** `newTab`: the link was ⌘-clicked, Ctrl-clicked or clicked with the middle button. */
+  onOpenArtifact?: (artifact: ArtifactSource, newTab: boolean) => void;
 }) {
+  // `MarkdownContent` says which link was followed, and the click that followed it says how.
+  const newTab = useRef(false);
+  const noteClick = (event: MouseEvent) => {
+    newTab.current = opensElsewhere(event);
+  };
+  const open = useCallback(
+    (artifact: ArtifactSource) => onOpenArtifact?.(artifact, newTab.current),
+    [onOpenArtifact]
+  );
   const { frontMatter, body } = useMemo(() => splitFrontMatter(text), [text]);
   const header = useMemo(
     () => (frontMatter === null ? null : frontMatterFields(frontMatter)),
     [frontMatter]
   );
   return (
-    <article className="br-preview-measure br-paper-doc" data-preview-intrinsic="">
+    <article
+      className="br-preview-measure br-paper-doc"
+      data-preview-intrinsic=""
+      onClickCapture={noteClick}
+      onAuxClickCapture={noteClick}
+    >
       {header && (header.title || header.subtitle || header.byline.length > 0 || header.rest) && (
         <header className="br-paper-frontmatter">
           {header.title && <h1 className="br-paper-title">{header.title}</h1>}
@@ -61,7 +77,7 @@ export default function MarkdownDocument({
         content={body}
         className="br-paper-prose"
         workingDir={dirnameFromPath(path)}
-        onOpenArtifact={onOpenArtifact}
+        onOpenArtifact={onOpenArtifact && open}
         variant="document"
         // The front matter already shows the title, so the body's first `# H1`
         // takes the h2 step instead of being a second title (spec 2.1).

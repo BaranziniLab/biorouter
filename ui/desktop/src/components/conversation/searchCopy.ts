@@ -1,4 +1,4 @@
-import { isMacPlatform } from '../ui/copy';
+import { uiCopy } from '../ui/copy';
 
 /**
  * The words find-in-chat says (spec 3.16), in one place so the bar and its
@@ -9,8 +9,8 @@ export const findInChatCopy = {
   inputLabel: 'Find in chat',
   /** The InfoTip beside the field: what ⌘F does to a long chat. */
   helpLabel: 'find in chat',
-  help: (mac: boolean = isMacPlatform()) =>
-    `${mac ? '⌘F' : 'Ctrl+F'} also loads every message of a long chat, so nothing is missed.`,
+  help: (mac?: boolean) =>
+    `${uiCopy.findShortcut(mac)} also loads every message of a long chat, so nothing is missed.`,
   matchCase: 'Match case',
   previous: 'Previous match',
   next: 'Next match',

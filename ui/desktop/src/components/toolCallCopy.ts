@@ -6,7 +6,7 @@
  */
 
 /** A tool row's state, carried by its verb. */
-export type ToolRowState = 'running' | 'done' | 'failed' | 'stopped';
+export type ToolRowState = 'running' | 'done' | 'failed' | 'stopped' | 'site';
 
 /**
  * The summaries `summarizeToolCall` writes start with a gerund ("Reading
@@ -322,6 +322,7 @@ export function stepActionPhrase(step: string): string {
  * - done: past tense ("Read package.json").
  * - failed: "Failed to read package.json".
  * - stopped: "Stopped reading package.json".
+ * - site: what the call waits for, whatever it asked of the page.
  *
  * A summary that does not open with a known gerund (a tool's display name, a
  * plan step's own words such as "Attempt the command", see
@@ -331,6 +332,7 @@ export function stepActionPhrase(step: string): string {
  * "Stopped: X".
  */
 export function toolRowLabel(summary: string, state: ToolRowState): string {
+  if (state === 'site') return TOOL_ROW_COPY.waitingForSite;
   const match = /^([A-Z][a-z]+)\b(.*)$/s.exec(summary);
   const forms = match ? VERB_FORMS[match[1]] : undefined;
   if (match && forms) {
@@ -372,6 +374,9 @@ export const TOOL_ROW_COPY = {
   liveLogs: 'Live logs',
   progress: 'Progress',
   error: 'Tool call failed',
+  // A page the person has not allowed this chat's model to read yet.
+  waitingForSite: 'Waiting for you to allow this site',
+  allowSite: 'Press Allow above the page in the side panel.',
   executedCalls: (count: number) => `Executed calls (${count})`,
   recordedCalls: (recorded: number, total: number) =>
     `Recorded calls (${recorded} of ${total} executed)`,
@@ -429,6 +434,7 @@ export const FIGURE_NAMES: Readonly<Record<string, string>> = {
   choropleth: 'choropleth map',
   chord: 'chord diagram',
   class_diagram: 'class diagram',
+  custom: 'custom view',
   dashboard: 'report',
   dendrogram: 'dendrogram',
   donut: 'donut chart',
@@ -445,6 +451,7 @@ export const FIGURE_NAMES: Readonly<Record<string, string>> = {
   mermaid: 'diagram',
   mindmap: 'mind map',
   network: 'network',
+  plot: 'plot',
   radar: 'radar chart',
   report: 'report',
   sankey: 'Sankey diagram',
@@ -655,18 +662,6 @@ export const PREVIEW_COPY = {
   },
 } as const;
 
-export const ELICITATION_COPY = {
-  fallbackQuestion: 'Biorouter needs some information from you.',
-  /** The rest of a long request, past its first sentence. */
-  more: 'Details',
-  moreName: 'this request',
-  submit: 'Submit',
-  cancel: 'Cancel',
-  submitting: 'Submitting…',
-  sent: 'Information sent',
-  canceled: 'Information request canceled',
-} as const;
-
 export const SECRET_COPY = {
   fallbackPrompt: 'Biorouter needs some credentials.',
   reassurance: 'Saved on this machine. The model never sees it.',
@@ -717,6 +712,6 @@ export const ARTIFACT_CARD_COPY = {
   },
   fallbackTitle: 'Artifact',
   openLabel: (title: string, external: boolean) =>
-    `Open ${title} ${external ? 'in the default browser' : 'in the artifact viewer'}`,
+    `Open ${title} ${external ? 'in the default browser' : 'in the side panel'}`,
   noPreview: (title: string) => `No browser-safe preview is available for ${title}.`,
 } as const;

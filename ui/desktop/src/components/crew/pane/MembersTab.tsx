@@ -179,6 +179,7 @@ function MemberActions({
       <DropdownMenuContent align="end" className="w-56">
         {username !== '' && (
           <DropdownMenuItem
+            action="copy"
             data-crew-copy-state={stateOf('username')}
             onSelect={(event) => {
               // Stay open: the item itself shows whether the copy landed.
@@ -195,6 +196,7 @@ function MemberActions({
             {username !== '' && <DropdownMenuSeparator />}
             {canTransfer && (
               <DropdownMenuItem
+                action="transfer"
                 onSelect={() =>
                   crew.openDialog({
                     kind: 'transfer-ownership',
@@ -208,6 +210,7 @@ function MemberActions({
             )}
             {canRemove && (
               <DropdownMenuItem
+                action="delete"
                 variant="destructive"
                 onSelect={() =>
                   crew.openDialog({
@@ -227,9 +230,12 @@ function MemberActions({
         )}
         <DropdownMenuSeparator />
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger>{membersCopy.copyForSupport}</DropdownMenuSubTrigger>
+          <DropdownMenuSubTrigger action="support">
+            {membersCopy.copyForSupport}
+          </DropdownMenuSubTrigger>
           <DropdownMenuSubContent>
             <DropdownMenuItem
+              action="copy-id"
               data-crew-copy-state={stateOf('id')}
               onSelect={(event) => {
                 event.preventDefault();

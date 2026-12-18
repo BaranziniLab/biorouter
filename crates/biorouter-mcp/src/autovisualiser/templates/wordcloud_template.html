@@ -3,110 +3,65 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Word Cloud</title>
+    <title>Word cloud</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>.tooltip{position:absolute;opacity:0;pointer-events:none;}#chart{display:block;}#layoutNote{overflow-wrap:anywhere;}</style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Word Cloud</h1></div>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Scientific figure"><svg id="chart" role="img" aria-label="Scientific figure; exact values follow in the data table"></svg></div>
-            <p class="figure-description" id="layoutNote"></p>
-        </div>
-    </div>
-    <div class="tooltip" id="tooltip"></div>
-    <details class="figure-data"><summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
+    <main class="fig"></main>
     <script>
-        // Self-contained spiral word-cloud layout (no external d3-cloud dependency).
-        const wordcloudData = {{WORDCLOUD_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            if (wordcloudData.title) document.getElementById('title').textContent = wordcloudData.title;
-
-            const W = 900, H = 520;
-            const svg = d3.select('#chart').attr('width', W).attr('height', H);
-            const g = svg.append('g').attr('transform', 'translate(' + W / 2 + ',' + H / 2 + ')');
-            const tooltip = d3.select('#tooltip');
-
-            const words = wordcloudData.words.slice().sort(function (a, b) { return b.weight - a.weight; });
-            if (words.some(function (word) { return !word.text.trim() || !Number.isFinite(word.weight) || word.weight < 0; })) throw new Error('Word cloud terms must be non-blank and weights finite and non-negative.');
-            if (!words.length) throw new Error('No valid words.');
-            const wmin = d3.min(words, function (w) { return w.weight; });
-            const wmax = d3.max(words, function (w) { return w.weight; });
-            const fs = d3.scaleSqrt().domain([wmin, wmax]).range([14, 64]);
-
-            const ctx = document.createElement('canvas').getContext('2d');
-            const fontFamily = getComputedStyle(document.getElementById('chart')).fontFamily;
-            const placed = [];
-            const buckets = new Map();
-            const bucketSize = 64;
-            function keys(box) {
-                const result = [];
-                for (let row = Math.floor((box.y - box.h / 2) / bucketSize); row <= Math.floor((box.y + box.h / 2) / bucketSize); row++) {
-                    for (let column = Math.floor((box.x - box.w / 2) / bucketSize); column <= Math.floor((box.x + box.w / 2) / bucketSize); column++) result.push(row + ':' + column);
-                }
-                return result;
-            }
-            function collides(box) {
-                for (const key of keys(box)) {
-                    for (const p of buckets.get(key) || []) {
-                        if (Math.abs(box.x - p.x) * 2 < (box.w + p.w) && Math.abs(box.y - p.y) * 2 < (box.h + p.h)) return true;
+        const DATA = {{WORDCLOUD_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, S = V.style, host = document.querySelector('main'), look = V.useLook('wordcloud', DATA);
+            // A value as a person reads it: whole numbers whole, the rest to three figures.
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            // A drawing that needs more height than it was given sets it here; the frame grows with it.
+            const grow = (svg, width, tall) => { svg.setAttribute('height', tall); svg.setAttribute('viewBox', `0 0 ${width} ${tall}`); };
+            // A height a look asks for, which the drawing keeps while it can still be read; 0 when its content sets the height.
+            const held = (height) => (look.look?.height != null ? height : 0);
+            const words = DATA.words.map((w, i) => ({ i, text: w.text.trim(), v: w.weight })).sort((p, q) => q.v - p.v), big = words[0].v || 1, first = look.on ? V.colors(['top'], ['series:0'])[0] : S.series[0];
+            // The largest first, each at the nearest free place along a flat spiral from the middle. The smallest is the figure's own
+            // text size; all are drawn smaller together while they do not fit the page.
+            let kept = null;
+            const cloud = (width, size, given = 0) => {
+                if (kept?.width === width && kept.size === size && kept.given === given) return kept;
+                for (const squeeze of [1, 0.85, 0.72, 0.6]) {
+                    const top = Math.min(size * 3, width * 0.13) * squeeze, least = Math.max(12, size * Math.min(1, squeeze + 0.1)), limit = given ? Math.max(120, given - size * 1.8) : Math.max(420, width * 0.75), put = [], missed = [];
+                    for (const w of words.slice(0, 400)) {
+                        const st = look.style('word', w.i, { size: least + Math.max(0, top - least) * Math.sqrt(w.v / big), color: w.i }), wide = V.measure(w.text, st.size) + size * 0.4, px = wide > width ? Math.max(12, (st.size * width) / wide) : st.size, half = V.measure(w.text, px) / 2 + size * 0.2, tall = px * 0.56;
+                        if (st.hidden) continue;
+                        let at = null;
+                        for (let t = 0; t < 900 && !at && half * 2 <= width + size; t += t < 60 ? 0.35 : 0.2) {
+                            const r = t * 1.7, x = r * Math.cos(t), y = r * Math.sin(t) * 0.55;
+                            if (Math.abs(x) + half > Math.max(width / 2, half)) { if (r > width) break; continue; }
+                            if (Math.abs(y) + tall > limit / 2) { if (r * 0.55 > limit) break; continue; }
+                            if (!put.some((o) => Math.abs(o.x - x) < o.half + half && Math.abs(o.y - y) < o.tall + tall)) at = { x, y };
+                        }
+                        if (at) put.push({ ...w, ...at, px, half, tall, st }); else missed.push(w);
                     }
+                    kept = { width, size, given, put, missed: missed.length + Math.max(0, words.length - 400) };
+                    if (!kept.missed) break;
                 }
-                return false;
-            }
-            words.forEach(function (w, i) {
-                const size = w.weight === 0 ? 14 : fs(w.weight);
-                ctx.font = '600 ' + size + 'px ' + fontFamily;
-                const metrics = ctx.measureText(w.text);
-                const ascent = metrics.fontBoundingBoxAscent ?? size;
-                const descent = metrics.fontBoundingBoxDescent ?? size * 0.25;
-                const tw = metrics.width + 6;
-                const th = ascent + descent + 4;
-                w.placed = false;
-                if (tw > W || th > H) return;
-                // Archimedean spiral search for a non-overlapping spot.
-                let angle = 0, x = 0, y = 0, found = false;
-                for (let step = 0; step < 4000; step++) {
-                    const r = 2 + 4 * angle;
-                    if (r > Math.hypot(W - tw, H - th) / 2) break;
-                    x = r * Math.cos(angle);
-                    y = r * Math.sin(angle);
-                    angle += 0.18;
-                    const box = { x: x, y: y, w: tw, h: th };
-                    if (Math.abs(x) + tw / 2 > W / 2 || Math.abs(y) + th / 2 > H / 2) continue;
-                    if (!collides(box)) {
-                        placed.push(box);
-                        keys(box).forEach(function (key) { if (!buckets.has(key)) buckets.set(key, []); buckets.get(key).push(box); });
-                        found = true; break;
-                    }
-                }
-                if (!found) return;
-                w.placed = true;
-                g.append('text')
-                    .attr('x', x).attr('y', y).attr('text-anchor', 'middle').attr('dy', (ascent - descent) / 2)
-                    .style('font-size', size + 'px').style('font-weight', 600).style('font-family', fontFamily)
-                    .style('fill', BioRouterViz.palette[i % BioRouterViz.palette.length])
-                    .style('cursor', 'default')
-                    .text(w.text)
-                    .on('mouseover', function (event) {
-                        tooltip.style('opacity', 1).text(w.text + '\nWeight: ' + w.weight)
-                            .style('left', (event.pageX + 12) + 'px').style('top', (event.pageY - 10) + 'px');
-                    })
-                    .on('mouseout', function () { tooltip.style('opacity', 0); });
+                const [y0, y1] = kept.put.reduce(([a, b], w) => [Math.min(a, w.y - w.tall), Math.max(b, w.y + w.tall)], [0, 0]);
+                kept.y0 = y0; kept.tall = Math.ceil(Math.max(44, y1 - y0 + 4) + (kept.missed ? size * 1.8 : 0));
+                return kept;
+            };
+            V.figure(host, {
+                height: (width, size) => cloud(width, size).tall,
+                data: { columns: ['Word', 'Count'], rows: words.map((w) => [w.text, w.v]) },
+                draw(svg, { width, height, size }) {
+                    const { put, missed, y0, tall } = cloud(width, size, held(height)), marks = [];
+                    grow(svg, width, tall);
+                    put.forEach((w, k) => {
+                        // The top quarter stands out; the rest are quiet.
+                        const own = k < Math.ceil(put.length / 4), st = look.style('word', w.i, { size: w.px, color: own ? S.lineOf(first) : S.muted }), [x, y] = [width / 2 + w.x, w.y - y0 + 2];
+                        V.write(svg, w.text, { x, y: y + w.px * 0.34, 'text-anchor': 'middle', 'font-size': w.px, fill: st.color, opacity: st.opacity });
+                        marks.push({ x, y, box: [x - w.half, y - w.tall, x + w.half, y + w.tall], value: say(w.v), name: w.text });
+                    });
+                    if (missed) V.write(svg, `${V.format(missed, 1)} more ${missed === 1 ? 'word is' : 'words are'} in the data.`, { x: 0, y: tall - size * 0.4, 'font-size': size, fill: S.muted });
+                    return marks;
+                },
             });
-            const omitted = words.length - placed.length;
-            document.getElementById('layoutNote').textContent = placed.length + ' of ' + words.length + ' terms placed; ' + omitted + ' omitted from the cloud because they did not fit. Exact terms and weights remain in the bounded data table.';
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Term', 'Weight', 'Placed in cloud'],
-                words.map(function (word) { return [word.text, word.weight, word.placed ? 'Yes' : 'No']; }),
-                'Terms are ordered by weight. Font size is a square-root scale with a 14px minimum; zero weights remain legitimate observations.');
-            if (!placed.length) document.getElementById('chart').style.display = 'none';
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

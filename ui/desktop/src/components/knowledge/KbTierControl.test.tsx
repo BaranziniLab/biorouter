@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { KbTierControl } from './KbTierControl';
 import { knowledgeCopy } from './copy';
+import { menuKeys } from '../../test/menuKeys';
 
 /**
  * Spec 3.12 moved the TRIGGER, and only the trigger: the tier is a badge-button
@@ -27,6 +28,18 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe('KbTierControl', () => {
+  it.each(['private', 'public'] as const)(
+    'gives the one action of a %s base the letter P',
+    async (tier) => {
+      const user = userEvent.setup();
+      render(
+        <KbTierControl kb={{ id: 'omop', name: 'OMOP Cohort', tier }} onSetTier={onSetTier} />
+      );
+      await user.click(screen.getByTestId('kb-tier-chip'));
+      expect(menuKeys(await screen.findByRole('menu')).map(([, key]) => key)).toEqual(['P']);
+    }
+  );
+
   /**
    * The lowering direction, and why the confirmation counts instead of asking.
    * Declassifying a session exposes one transcript the user is looking at;

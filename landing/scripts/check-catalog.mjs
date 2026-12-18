@@ -36,7 +36,10 @@
 //                  know included
 //   PV16           opt-in, with --remote-repos only: each active extension
 //                  repository's README.md, NOTICE and manifest.json on its
-//                  default branch against its row (ruleExtensionRepos below)
+//                  default branch against its row (ruleExtensionRepos below),
+//                  and its icon.svg at the released tag: present, passing the
+//                  icon check (lib/icon-check.mjs) and byte-equal to the mirror
+//                  in landing/catalog/icons/extension/ (ruleExtensionIcons)
 //
 // and the declarations channel (lib/declarations.mjs, docs/extensions/
 // baam-catalog.md#declarations):
@@ -92,9 +95,10 @@
 // source_commit, and landing/scripts/lib/catalog-rules.mjs with that commit's
 // scripts/lib/catalog-rules.mjs (the rules file is shared verbatim); --remote
 // compares both with the copies on GitHub at that commit. --remote-repos runs
-// PV16, which fetches three files from each active extension repository; the
-// landing deploy's --remote run leaves it out until every repository carries
-// its generated section. --released-private checks the published Biorouter
+// PV16, which fetches three files from each active extension repository's
+// default branch and its icon.svg at the release tag; the landing deploy's
+// --remote run leaves it out until every repository carries its generated
+// section and its icon. --released-private checks the published Biorouter
 // version that covers the active private rows (by compiled key, or, once the
 // pin records the tier at install, by the release alone). It reads the release
 // and its tag through GitHub's API, as the released floor check reads the
@@ -160,6 +164,7 @@ import {
   serializeDeclarations,
   skillReleaseAddress,
 } from './lib/declarations.mjs';
+import { ownReferences, readIcon } from './lib/icon-check.mjs';
 
 const LANDING = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const REPO_ROOT = join(LANDING, '..');
@@ -1112,17 +1117,27 @@ const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /**
  * The address of `file` in the extension's repository, on its default branch
- * (raw.githubusercontent.com reads HEAD as the default branch). An extension
- * built from a folder of its repository (EXTENSION_NOTICE_PATHS in
+ * (raw.githubusercontent.com reads HEAD as the default branch), or at `ref`. An
+ * extension built from a folder of its repository (EXTENSION_NOTICE_PATHS in
  * lib/credits.mjs: gptr Agent's mcp-bridge/) is read in that folder. Null for a
  * row whose repository is not "owner/name".
  */
-export function extensionRepoFileUrl(row, file) {
+export function extensionRepoFileUrl(row, file, ref = 'HEAD') {
   const repo = typeof row?.repository === 'string' ? row.repository.trim() : '';
   if (!REPO_NAME.test(repo)) return null;
+  if (typeof ref !== 'string' || !ref.trim()) return null;
   const notice = Object.hasOwn(EXTENSION_NOTICE_PATHS, row.id) ? EXTENSION_NOTICE_PATHS[row.id] : 'NOTICE';
   const folder = notice.includes('/') ? notice.slice(0, notice.lastIndexOf('/') + 1) : '';
-  return `https://raw.githubusercontent.com/${repo}/HEAD/${folder}${file}`;
+  return `https://raw.githubusercontent.com/${repo}/${ref === 'HEAD' ? 'HEAD' : encodeURIComponent(ref.trim())}/${folder}${file}`;
+}
+
+/** The file an extension's icon is, at the top of its .brxt and of the folder it is built from. */
+export const EXTENSION_ICON = 'icon.svg';
+/** The address of an extension's icon.svg at its released tag, or null without a repository or a tag. */
+export function extensionIconUrl(row) {
+  const tag = typeof row?.release?.tag === 'string' ? row.release.tag.trim() : '';
+  // Never the default branch: the icon PV16 holds to the mirror is the released one.
+  return tag && tag !== 'HEAD' ? extensionRepoFileUrl(row, EXTENSION_ICON, tag) : null;
 }
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
@@ -1159,6 +1174,7 @@ export function isGithubApiUrl(url) {
 
 /**
  * One file over https, read as text and never run: { status: 'ok', text },
+ * or { status: 'ok', bytes } (a Uint8Array, undecoded) with `as: 'bytes'`,
  * { status: 'missing' } for a 404, or { status: 'error', message }. At most
  * `maxBytes` are read (a larger body is refused, not cut), and the requests and
  * the body together get `timeoutMs`. Redirects are followed by hand, at most
@@ -1181,7 +1197,7 @@ export async function fetchBounded(url, { githubToken = null, ...options } = {})
 }
 
 /** fetchBounded's work; `authorization` is the header value for the first request, or null. Its messages are not scrubbed. */
-async function fetchBoundedUnscrubbed(url, { fetchImpl = globalThis.fetch, maxBytes = PV16_MAX_BYTES, timeoutMs = PV16_TIMEOUT_MS, maxRedirects = PV16_MAX_REDIRECTS } = {}, authorization = null) {
+async function fetchBoundedUnscrubbed(url, { fetchImpl = globalThis.fetch, maxBytes = PV16_MAX_BYTES, timeoutMs = PV16_TIMEOUT_MS, maxRedirects = PV16_MAX_REDIRECTS, as = 'text' } = {}, authorization = null) {
   if (!isHttps(url)) return { status: 'error', message: `${url} is not an https address` };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1251,6 +1267,7 @@ async function fetchBoundedUnscrubbed(url, { fetchImpl = globalThis.fetch, maxBy
       bytes.set(c, at);
       at += c.byteLength;
     }
+    if (as === 'bytes') return { status: 'ok', bytes };
     return { status: 'ok', text: new TextDecoder('utf-8').decode(bytes) };
   } catch (e) {
     if (controller.signal.aborted) return late();
@@ -1621,6 +1638,95 @@ export function ruleExtensionRepos(rows, files) {
   return { failures, warnings };
 }
 
+// ---------------------------------------------------------------- PV16: icons
+
+/** The mirror of each listed extension's icon.svg (write-icons.mjs reads it, sync-icons.mjs writes it). */
+export const EXTENSION_ICON_MIRROR = 'icons/extension';
+/** The most of one icon.svg PV16 reads: a larger file is refused by the icon check anyway. */
+export const PV16_ICON_MAX_BYTES = 4097;
+
+/**
+ * Each active extension's icon.svg at its released tag: { <id>: result }, each
+ * result as fetchBounded gives it with `as: 'bytes'`. At most PV16_CONCURRENCY
+ * requests run at once.
+ */
+export async function fetchExtensionIcons(rows, { fetchImpl = globalThis.fetch, timeoutMs, concurrency = PV16_CONCURRENCY } = {}) {
+  const jobs = (Array.isArray(rows) ? rows : []).filter((r) => r?.status === 'active').map((row) => ({ id: row.id, url: extensionIconUrl(row) }));
+  const out = {};
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const job = jobs[next++];
+      out[job.id] = job.url
+        ? await fetchBounded(job.url, { fetchImpl, maxBytes: PV16_ICON_MAX_BYTES, timeoutMs, as: 'bytes' })
+        : { status: 'error', message: 'the row names no "owner/name" repository or no release tag' };
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, jobs.length)) }, worker));
+  return out;
+}
+
+/** The mirrored icon.svg of each active extension: { <id>: bytes | null }, null where there is none. */
+export function readExtensionIconMirror(catalogDir, rows) {
+  const out = {};
+  for (const row of (Array.isArray(rows) ? rows : []).filter((r) => r?.status === 'active')) {
+    const path = join(catalogDir, EXTENSION_ICON_MIRROR, `${row.id}.svg`);
+    out[row.id] = existsSync(path) ? readFileSync(path) : null;
+  }
+  return out;
+}
+
+const sameBytes = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
+/**
+ * PV16's icon half (opt-in, with --remote-repos): every active extension carries
+ * its own icon.svg (docs/extensions/package-icons.md) at the top of its .brxt,
+ * which is the folder it is built from at its released tag. `icons` is
+ * fetchExtensionIcons' result, `mirror` readExtensionIconMirror's, and `own`
+ * Biorouter's own icons, a copy of which is refused. Subjects:
+ *
+ *   icon:<id>          icon.svg is missing at the tag, could not be read, or
+ *                      does not pass the icon check (lib/icon-check.mjs)
+ *   icon-mirror:<id>   landing/catalog/icons/extension/<id>.svg is missing, or
+ *                      is not byte-equal to the icon.svg at the tag
+ *
+ * Returns { failures, warnings }.
+ */
+export function ruleExtensionIcons(rows, icons, { mirror = {}, own = ownReferences() } = {}) {
+  const failures = [];
+  const warnings = [];
+  for (const row of (Array.isArray(rows) ? rows : []).filter((r) => r?.status === 'active')) {
+    const id = row.id;
+    const f = (subject, message) => failures.push(failure('PV16', subject, `extension ${id}: ${message}`, [`extension:${id}`]));
+    const tag = row.release?.tag ?? '(no release tag)';
+    const where = extensionIconUrl(row) ?? `${row.repository} ${EXTENSION_ICON} at ${tag}`;
+    const sync = `run node landing/scripts/sync-icons.mjs --only extension:${id}, then node landing/scripts/write-icons.mjs`;
+    const got = icons?.[id];
+    if (!got) {
+      f(`icon:${id}`, `${where} was not fetched`);
+      continue;
+    }
+    if (got.status === 'missing') {
+      f(`icon:${id}`, `${where} does not exist: every listed extension carries its own icon (docs/extensions/package-icons.md)`);
+      continue;
+    }
+    if (got.status !== 'ok') {
+      f(`icon:${id}`, got.message ?? `${where} could not be read`);
+      continue;
+    }
+    const bytes = got.bytes instanceof Uint8Array ? got.bytes : new TextEncoder().encode(String(got.text ?? ''));
+    const result = readIcon(Buffer.from(bytes), { own });
+    if (!result.ok) {
+      f(`icon:${id}`, `${where} does not pass the icon check: ${result.problems.join(' ')}`);
+      continue;
+    }
+    const mirrored = mirror?.[id];
+    if (!mirrored) f(`icon-mirror:${id}`, `landing/catalog/${EXTENSION_ICON_MIRROR}/${id}.svg is missing; ${sync}`);
+    else if (!sameBytes(Uint8Array.from(mirrored), bytes)) f(`icon-mirror:${id}`, `landing/catalog/${EXTENSION_ICON_MIRROR}/${id}.svg differs from ${where}; ${sync}`);
+  }
+  return { failures, warnings };
+}
+
 // ---------------------------------------------------------------- CLI
 
 async function main(argv) {
@@ -1726,6 +1832,11 @@ async function main(argv) {
     const repos = ruleExtensionRepos(catalogs.extensions.items, repoFiles);
     res.errors.push(...repos.failures);
     res.warnings.push(...repos.warnings);
+    const iconFiles = await fetchExtensionIcons(catalogs.extensions.items, { fetchImpl: globalThis.fetch });
+    const mirror = readExtensionIconMirror(dir, catalogs.extensions.items);
+    const iconRule = ruleExtensionIcons(catalogs.extensions.items, iconFiles, { mirror });
+    res.errors.push(...iconRule.failures);
+    res.warnings.push(...iconRule.warnings);
   }
   if (argv.includes('--json')) {
     console.log(JSON.stringify({ ok: res.errors.length === 0, ...res }, null, 2));

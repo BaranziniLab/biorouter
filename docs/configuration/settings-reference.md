@@ -21,12 +21,12 @@ A chat reads and changes these settings with the [Settings capability](../extens
 - [App SDK](#app-sdk) (5): application guardrails
 - [Dictation](#dictation) (14): speech input
 - [Dictionary](#dictionary) (2): agent's terms, learning words
-- [Usage](#usage) (2): spending limits
+- [Usage and cost](#usage-and-cost) (2): spending limits
 - [Privacy](#privacy) (4): privacy tiers, mixing
 - [This chat](#this-chat) (3): effort, compaction, limit
 - [Terminal](#terminal) (13): classic CLI
 - [Advanced](#advanced) (82): agent loop tunables
-- [Elsewhere](#elsewhere) (34): owned by other tools
+- [Elsewhere](#elsewhere) (35): owned by other tools
 
 ## Appearance
 
@@ -228,14 +228,14 @@ Area `dictionary`: agent's terms, learning words.
 | `dictionary.agent_terms` | **Agent's terms**. What happens to a word an agent adds to your dictionary. Models > Speech models > Dictionary. | `suggest`, `on_request`, `add` | `on_request` | the dictionary record | P | toward `add` needs approval |
 | `dictionary.learn_from_chats` | **Suggest words from my messages**. Suggest dictionary words from what you write in public chats. Models > Speech models > Dictionary. | `true`, `false` | on | the dictionary record | X | on needs approval |
 
-## Usage
+## Usage and cost
 
 Area `usage`: spending limits.
 
 | Id | Setting | Values | Default | Stored in | Class | Approval |
 |----|---------|--------|---------|-----------|-------|----------|
-| `usage.monthly_limit` | **Monthly limit**. Stop every chat once this month's spending reaches it. Settings > Advanced > Usage. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
-| `usage.chat_default_limit` | **Default limit per chat**. Stop a chat without its own limit once it has spent this much. Settings > Advanced > Usage. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
+| `usage.monthly_limit` | **Monthly limit**. Stop every chat once this month's spending reaches it. Settings > Usage and cost. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
+| `usage.chat_default_limit` | **Default limit per chat**. Stop a chat without its own limit once it has spent this much. Settings > Usage and cost. | `{"dollars": 200}` or `{"tokens": 500000}`, or none | none | the usage record | $ | needs approval |
 
 ## Privacy
 
@@ -396,11 +396,12 @@ Area `elsewhere`: owned by other tools.
 | `elsewhere.monitors` | **Monitors**. A chat's decision monitors. |  |  |  | $ | only the person |
 | `elsewhere.working_folder` | **Working folder**. The folder a chat works in; fixed once it has a message. |  |  |  | V | only the person |
 | `elsewhere.updates` | **Updates**. Check for updates, restart to update, or download Biorouter. Settings > Advanced > About. |  |  |  | D | only the person |
+| `elsewhere.usage_report` | **Usage and cost report**. See what was spent by model, provider, chat or day, for any period, and export it. Settings > Usage and cost. |  |  |  | D | only the person |
 | `elsewhere.copilot_setup` | **Copilot setup**. Grant Biorouter Copilot the computer's permissions. Settings > Advanced > New chats start with. |  |  |  | X | only the person |
 | `elsewhere.notifications` | **Notifications**. The computer's notification settings for Biorouter. Settings > Advanced > Notifications. |  |  |  | V | only the person |
 | `elsewhere.privacy_notice` | **First-run privacy notice**. The privacy notice shown at first run. Settings > Privacy. |  |  |  | X | only the person |
 | `elsewhere.window_zoom` | **Window zoom**. Not a setting: View > Actual Size, Zoom In or Zoom Out. |  |  |  | V | only the person |
-| `elsewhere.keyboard_shortcuts` | **Keyboard shortcuts**. Not settings: Biorouter's shortcuts are fixed. |  |  |  | V | only the person |
+| `elsewhere.keyboard_shortcuts` | **Keyboard shortcuts**. Press ⌘/ or Ctrl+/ for the list. Only the fn key and the one for Dictate to clipboard can be changed. |  |  |  | V | only the person |
 | `elsewhere.reset_data` | **Reset data**. Delete applications, knowledge, skills, schedules, workflows or history. Settings > Reset. |  |  |  | D | only the person |
 | `elsewhere.reset_provider` | **Reset provider and model**. Forget the configured provider and model. Settings > Reset. |  |  |  | D | only the person |
 | `elsewhere.chrome_import` | **Import from Chrome**. Bring Chrome's cookies and sign-ins into the Biorouter Browser. Settings > Advanced > Browser. |  |  |  | X | only the person |

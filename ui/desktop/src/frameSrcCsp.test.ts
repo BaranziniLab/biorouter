@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative, sep } from 'node:path';
 
 /**
  * `frame-src` in the two policies that govern the renderer document, and the
@@ -149,9 +149,11 @@ describe('frame-src', () => {
    */
   it('is not contradicted by any frame the renderer creates', () => {
     const offenders: string[] = [];
-    let framesSeen = 0;
+    const frames: string[] = [];
+    const root = resolveFromPackage('src');
 
     for (const file of rendererSources()) {
+      const name = relative(root, file).split(sep).join('/');
       // Comments first, or the scan reports prose. `embeddedBrowser.ts`'s doc
       // block explains why the live browser is a `WebContentsView` and not an
       // `<iframe>`, and an unstripped scan reads that sentence as a frame.
@@ -159,7 +161,7 @@ describe('frame-src', () => {
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/^[ \t]*\/\/.*$/gm, '');
       for (const match of source.matchAll(/<iframe\b[\s\S]*?>/g)) {
-        framesSeen += 1;
+        frames.push(name);
         const attributes = match[0];
         const hasSrcDoc = /\bsrcDoc\b|\bsrcdoc\s*=/.test(attributes);
         const hasSrc = /\bsrc\s*=/.test(attributes);
@@ -167,12 +169,71 @@ describe('frame-src', () => {
           offenders.push(`${file}: ${attributes.replace(/\s+/g, ' ').slice(0, 120)}`);
         }
       }
+      // A frame a script makes: the file sets its document and never its address.
+      if (source.includes("createElement('iframe')")) {
+        frames.push(name);
+        if (!/\.srcdoc\s*=/.test(source) || /\.src\s*=|setAttribute\('src'/.test(source)) {
+          offenders.push(`${file}: createElement('iframe')`);
+        }
+      }
     }
 
-    // Non-vacuous: a scan that found nothing would pass while saying nothing.
-    // Four in components plus the one `artifactSecurity` writes as HTML.
-    expect(framesSeen).toBeGreaterThanOrEqual(5);
+    // By name, not by number: a scan that found nothing would pass while saying nothing, and a new
+    // frame is one to look at. A sheet and a notebook's output are drawn by `ArtifactFrame`.
+    expect(frames.sort()).toEqual([
+      'components/artifacts/ArtifactFrame.tsx',
+      // Drawn once more, unseen, to save a figure.
+      'components/artifacts/figureFile.ts',
+      // The page that Open in browser writes.
+      'utils/artifactSecurity.ts',
+    ]);
     expect(offenders).toEqual([]);
+  });
+
+  /**
+   * One component writes the artifact iframe, so its sandbox, its policy and
+   * what it may say are decided once (`ArtifactFrame.tsx`). The name is what
+   * `main.ts` guards navigation by, so any other file that spells it is either
+   * on this list, as a reader, or a second frame nobody reviewed.
+   */
+  it('writes the artifact frame in one component, sandboxed to scripts and downloads', () => {
+    const NAME = 'biorouter-artifact-preview';
+    const root = resolveFromPackage('src');
+    const writers: string[] = [];
+    const readers: string[] = [];
+    let attributes = '';
+    for (const file of rendererSources()) {
+      const source = readFileSync(file, 'utf-8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/^[ \t]*\/\/.*$/gm, '');
+      if (!source.includes(NAME)) continue;
+      const name = relative(root, file).split(sep).join('/');
+      const frame = [...source.matchAll(/<iframe\b[\s\S]*?\/?>/g)].find((match) =>
+        match[0].includes(`name="${NAME}"`)
+      );
+      if (frame && name.endsWith('.tsx')) {
+        writers.push(name);
+        attributes = source.slice(frame.index, source.indexOf('/>', frame.index));
+      } else {
+        readers.push(name);
+      }
+    }
+    expect(writers).toEqual(['components/artifacts/ArtifactFrame.tsx']);
+    expect(attributes).toContain('sandbox="allow-scripts allow-downloads"');
+    expect(attributes).toMatch(/\bsrcDoc=/);
+    expect(attributes).not.toMatch(/\b(src|allow|allowFullScreen|referrerPolicy)\s*=/);
+    // The frame that draws a figure once more, unseen, to save it: the same sandbox, set by script.
+    const saving = readFileSync(join(root, 'components/artifacts/figureFile.ts'), 'utf-8');
+    expect(saving).toContain("setAttribute('sandbox', 'allow-scripts allow-downloads')");
+    expect(readers.sort()).toEqual([
+      'components/artifacts/figureFile.ts',
+      'components/artifacts/panel/contentHeight.ts',
+      'components/artifacts/renderedHtmlReview.ts',
+      'main.ts',
+      // The page Open in browser writes: its own frame, with the same sandbox.
+      'utils/artifactSecurity.ts',
+      'utils/previewTextSelection.ts',
+    ]);
   });
 });
 

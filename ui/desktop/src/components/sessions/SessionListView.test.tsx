@@ -13,6 +13,7 @@ import {
 } from '../../utils/sessionListCache';
 import type { Session } from '../../api';
 import { chatRowCopy } from '../chats/copy';
+import { itemLabel } from '../../test/menuKeys';
 import {
   CHAT_DELETED,
   HISTORY_EMPTY,
@@ -280,7 +281,7 @@ describe('SessionListView row actions', () => {
       await screen.findByRole('button', { name: 'More actions for A launchable session' })
     );
 
-    const items = (await screen.findAllByRole('menuitem')).map((el) => el.textContent);
+    const items = (await screen.findAllByRole('menuitem')).map(itemLabel);
     expect(items.indexOf('Open in new tab')).toBeGreaterThanOrEqual(0);
     expect(items.indexOf('Open in new tab')).toBeLessThan(items.indexOf('Open in new window'));
 
@@ -420,7 +421,7 @@ describe('SessionListView row actions', () => {
         .closest('.biorouter-list-row')
         ?.querySelector('[data-chat-kind]');
       expect(glyph?.getAttribute('data-chat-kind')).toBe('subagent');
-      expect(glyph?.getAttribute('aria-label')).toMatch(/sub-agent/i);
+      expect(glyph?.getAttribute('aria-label')).toMatch(/^Subagent\b/);
       expect(screen.queryByTestId('subagent-badge')).toBeNull();
     });
   });

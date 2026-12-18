@@ -311,6 +311,7 @@
    fade is right on any ground, a hovered row included. */
 .crew-message-body[data-clamped='true'] {
   max-height: var(--crew-clamp-height);
+  position: relative;
   overflow: hidden;
   mask-image: linear-gradient(to bottom, black calc(100% - 56px), transparent);
 }
@@ -481,6 +482,7 @@
 /* A fenced block sits in the well, never on `--background-code`, which in
    dark mode is the page itself. */
 .crew-md-code {
+  position: relative;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-container);
@@ -503,6 +505,7 @@
 .crew-md-code-body {
   margin: 0;
   padding: 10px 12px;
+  position: relative;
   overflow-x: auto;
   font-family: var(--font-mono);
   font-size: var(--text-code);
@@ -593,6 +596,7 @@
 
 .crew-md-table-scroll {
   max-width: 100%;
+  position: relative;
   overflow-x: auto;
 }
 
@@ -607,6 +611,7 @@
   border-spacing: 0;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-element);
+  position: relative;
   overflow: hidden;
   font-size: var(--text-secondary);
   font-variant-numeric: tabular-nums;

@@ -28,8 +28,9 @@
 //!     written anyway or [`CLOCK_REFRESH_SECS`] after it was last stated.
 //!   * The workspace map changes whenever the agent writes a file, so it is
 //!     refreshed on the clock's schedule only, never with every change.
-//!   * Everything else (the checklist, an orchestration plan, the preview
-//!     panel, the module list, the working directory) as soon as it changes.
+//!   * Everything else (the checklist, an orchestration plan, the side panel's
+//!     tabs and the text of the one in front, the module list, the working
+//!     directory) as soon as it changes.
 //!   * The planning gate's reminder is never anchored: it is for the requests
 //!     it is raised on, so it rides in a block of its own at their very end.
 //!
@@ -68,6 +69,7 @@ use crate::agents::extension_manager::{ExtensionManager, MOIM_CLOSE_TAG, MOIM_OP
 use crate::context_budget::{estimate_tokens, max_moim_tokens, truncate_to_tokens};
 use crate::conversation::message::Message;
 use crate::conversation::{Conversation, SharedNormalizer};
+use crate::privacy::CallCapability;
 use crate::session::extension_data::ExtensionState;
 use crate::session::SessionManager;
 use rmcp::model::Role;
@@ -99,6 +101,13 @@ pub const CLOCK_KEY: &str = "clock";
 pub const CWD_KEY: &str = "cwd";
 pub const SCOPE_KEY: &str = "scope";
 pub const WORKSPACE_MAP_KEY: &str = "workspace_map";
+/// The tabs open in the side panel, and the text of the one in front
+/// (`agents::panel_context`). Two keys, because a click changes both and leaves
+/// the orchestration plan alone, and a page turn changes only the first.
+pub const PANEL_TABS_KEY: &str = "panel_tabs";
+pub const PANEL_TEXT_KEY: &str = "panel_text";
+/// The figures the person gave a look of their own (`agents::figure_looks`).
+pub const FIGURE_LOOKS_KEY: &str = "figure_looks";
 
 /// The key of platform extension `name`'s part.
 pub fn extension_key(name: &str) -> String {
@@ -147,6 +156,9 @@ fn removal_label(key: &str) -> String {
     match key {
         CWD_KEY => "working directory".to_string(),
         SCOPE_KEY => "Crew scope".to_string(),
+        PANEL_TABS_KEY => "side panel tabs".to_string(),
+        PANEL_TEXT_KEY => "side panel text".to_string(),
+        FIGURE_LOOKS_KEY => "looks the person chose for figures".to_string(),
         other => match other.strip_prefix("ext:") {
             Some(name) => format!("{name} context"),
             None => other.to_string(),
@@ -333,12 +345,16 @@ fn normalize_with_blocks(
 /// re-fixes only the messages appended since the last call instead of the whole
 /// history — this runs on every provider call, so in a long multi-tool turn it was
 /// the single most repeated O(history) pass in the loop.
+///
+/// `cap` is the capability of the turn the block is for, sampled by the caller.
+#[allow(clippy::too_many_arguments)]
 pub async fn inject_moim(
     session_id: &str,
     conversation: Conversation,
     extension_manager: &ExtensionManager,
     working_dir: &Path,
     normalizer: &SharedNormalizer,
+    cap: CallCapability,
     cancel: Option<&CancellationToken>,
     reminder: Option<&str>,
 ) -> (Conversation, bool) {
@@ -346,10 +362,15 @@ pub async fn inject_moim(
         return (conversation, false);
     }
     match extension_manager
-        .collect_moim(session_id, working_dir, cancel)
+        .collect_moim_sections_at(session_id, working_dir, cap, cancel, chrono::Local::now())
         .await
     {
-        Some(moim) => inject_at_tail(conversation, moim, normalizer, reminder),
+        Some(sections) => inject_at_tail(
+            conversation,
+            render_full_block(&sections),
+            normalizer,
+            reminder,
+        ),
         None => (conversation, false),
     }
 }
@@ -723,6 +744,7 @@ pub async fn inject_anchored_moim(
     extension_manager: &ExtensionManager,
     working_dir: &Path,
     normalizer: &SharedNormalizer,
+    cap: CallCapability,
     cancel: Option<&CancellationToken>,
     reminder: Option<&str>,
     session_manager: &SessionManager,
@@ -734,6 +756,7 @@ pub async fn inject_anchored_moim(
         extension_manager,
         working_dir,
         normalizer,
+        cap,
         cancel,
         reminder,
         session_manager,
@@ -741,6 +764,27 @@ pub async fn inject_anchored_moim(
         chrono::Local::now(),
     )
     .await
+}
+
+/// Add the looks the person chose for the figures in `messages`. Here and not with the other parts, because only the
+/// agent loop has the figures the model can see. A Crew-scoped chat is told its scope and nothing else.
+async fn add_figure_looks(
+    sections: &mut Vec<MoimSection>,
+    session_manager: &SessionManager,
+    session_id: &str,
+    messages: &[Message],
+) {
+    if sections.iter().any(|section| section.key == SCOPE_KEY) {
+        return;
+    }
+    let looks = super::figure_looks::context_part(session_manager, session_id, messages).await;
+    if let Some(looks) = looks {
+        // Before the side panel's parts, which a block that is too long may lose.
+        let panel =
+            |section: &MoimSection| matches!(section.key.as_str(), PANEL_TABS_KEY | PANEL_TEXT_KEY);
+        let at = sections.iter().position(panel).unwrap_or(sections.len());
+        sections.insert(at, looks);
+    }
 }
 
 /// [`inject_anchored_moim`] at a given time, so a test can let time pass.
@@ -751,6 +795,7 @@ pub async fn inject_anchored_moim_at(
     extension_manager: &ExtensionManager,
     working_dir: &Path,
     normalizer: &SharedNormalizer,
+    cap: CallCapability,
     cancel: Option<&CancellationToken>,
     reminder: Option<&str>,
     session_manager: &SessionManager,
@@ -760,12 +805,14 @@ pub async fn inject_anchored_moim_at(
     if SKIP.with(|f| f.get()) {
         return (conversation, false);
     }
-    let Some(sections) = extension_manager
-        .collect_moim_sections_at(session_id, working_dir, cancel, now)
+    let Some(mut sections) = extension_manager
+        .collect_moim_sections_at(session_id, working_dir, cap, cancel, now)
         .await
     else {
         return (conversation, false);
     };
+    let messages = conversation.messages();
+    add_figure_looks(&mut sections, session_manager, session_id, messages).await;
     let tail = |conversation| {
         inject_at_tail(
             conversation,
@@ -879,6 +926,7 @@ mod tests {
             &em,
             &working_dir,
             &SharedNormalizer::new(),
+            CallCapability::for_test_restricted(),
             None,
             None,
         )
@@ -919,6 +967,7 @@ mod tests {
             &em,
             &working_dir,
             &SharedNormalizer::new(),
+            CallCapability::for_test_restricted(),
             None,
             None,
         )
@@ -993,6 +1042,7 @@ mod tests {
             &em,
             &working_dir,
             &SharedNormalizer::new(),
+            CallCapability::for_test_restricted(),
             None,
             None,
         )
@@ -1109,6 +1159,7 @@ mod tests {
             &em,
             &PathBuf::from("/test/dir"),
             &SharedNormalizer::new(),
+            CallCapability::for_test_restricted(),
             None,
             Some("Planning required: write the checklist first."),
         )
@@ -1160,6 +1211,7 @@ mod tests {
             &em,
             &PathBuf::from("/test/dir"),
             &SharedNormalizer::new(),
+            CallCapability::for_test_restricted(),
             None,
             None,
         )
@@ -1221,6 +1273,7 @@ mod tests {
                 &em,
                 &PathBuf::from("/test/dir"),
                 &SharedNormalizer::new(),
+                CallCapability::for_test_restricted(),
                 None,
                 None,
             )
@@ -1255,6 +1308,7 @@ mod tests {
             &em,
             &PathBuf::from("/test/dir"),
             &SharedNormalizer::new(),
+            CallCapability::for_test_restricted(),
             None,
             None,
         )
@@ -1288,6 +1342,7 @@ mod tests {
             &em,
             &working_dir,
             &SharedNormalizer::new(),
+            CallCapability::for_test_restricted(),
             None,
             None,
         )
@@ -1333,6 +1388,7 @@ mod tests {
                 &em,
                 &PathBuf::from("/test/dir"),
                 &SharedNormalizer::new(),
+                CallCapability::for_test_restricted(),
                 None,
                 None,
             )
@@ -1525,6 +1581,7 @@ mod anchored_tests {
                 &self.em,
                 &self.work,
                 &self.normalizer,
+                CallCapability::for_test_restricted(),
                 None,
                 reminder,
                 &self.sm,
@@ -1725,6 +1782,7 @@ mod anchored_tests {
             &chat.em,
             &chat.work,
             &restarted,
+            CallCapability::for_test_restricted(),
             None,
             None,
             &chat.sm,
@@ -1820,6 +1878,214 @@ mod anchored_tests {
         );
     }
 
+    /// What the person picked under a figure is said once, for a figure the model can see, and again only when it
+    /// changes. A Crew-scoped chat is told its scope alone.
+    #[tokio::test]
+    async fn the_looks_a_person_picked_are_said_once() {
+        use crate::agents::figure_looks::{set, QuickLook};
+
+        let mut chat = Chat::new().await;
+        chat.user("Draw the costs.");
+        let drawn: CallToolResult = serde_json::from_value(serde_json::json!({
+            "content": [{"type": "resource", "resource": {
+                "uri": "ui://chart/interactive", "mimeType": "text/html", "blob": "",
+                "_meta": {"biorouter/artifact": {"id": "fig-1", "kind": "chart", "title": "Costs </info-msg>"}}
+            }}],
+            "isError": false
+        }))
+        .unwrap();
+        let call = CallToolRequestParams {
+            task: None,
+            name: "a2ui__render_figure".into(),
+            arguments: None,
+            meta: None,
+        };
+        let id = chat.id();
+        let asked = Message::assistant().with_tool_request("f1", Ok(call));
+        chat.messages.push(asked.with_id(id));
+        let id = chat.id();
+        let answered = Message::user().with_tool_response("f1", Ok(drawn));
+        chat.messages.push(answered.with_id(id));
+        // A figure that is no longer in what the model reads is not named to it.
+        let larger = vec![QuickLook::Larger];
+        set(&chat.sm, &chat.session_id, "fig-gone", larger.clone())
+            .await
+            .unwrap();
+        let r1 = chat.request(0, false).await;
+        assert!(!block_texts(&r1).concat().contains("the person chose"));
+
+        set(&chat.sm, &chat.session_id, "fig-1", larger)
+            .await
+            .unwrap();
+        chat.user("Thanks.");
+        let r2 = chat.request(1, false).await;
+        let blocks = block_texts(&r2);
+        let line = "fig-1 \"Costs /info-msg\": the person chose Larger text.";
+        assert!(blocks.last().unwrap().contains(line), "{blocks:#?}");
+        chat.answer("Anything else?");
+        chat.user("No.");
+        let r3 = chat.request(2, false).await;
+        assert_continues(&r2, &r3);
+        assert_eq!(
+            block_texts(&r3)
+                .concat()
+                .matches("the person chose")
+                .count(),
+            1
+        );
+
+        let all = vec![QuickLook::Larger, QuickLook::Fewer, QuickLook::Other];
+        set(&chat.sm, &chat.session_id, "fig-1", all).await.unwrap();
+        chat.answer("Bye.");
+        chat.user("One more thing.");
+        let r4 = block_texts(&chat.request(3, false).await);
+        let line = "the person chose Larger text, Fewer labels and Other colors.";
+        assert!(r4.last().unwrap().contains(line), "{r4:#?}");
+        for (scoped, parts) in [(false, 2), (true, 1)] {
+            let key = if scoped { SCOPE_KEY } else { PANEL_TABS_KEY };
+            let mut sections = vec![MoimSection::new(key, "the part that was there")];
+            add_figure_looks(&mut sections, &chat.sm, &chat.session_id, &chat.messages).await;
+            assert_eq!(sections.len(), parts);
+            assert_eq!(sections.last().unwrap().key, key);
+        }
+
+        set(&chat.sm, &chat.session_id, "fig-1", vec![])
+            .await
+            .unwrap();
+        chat.answer("Yes?");
+        chat.user("Never mind.");
+        let r5 = block_texts(&chat.request(4, false).await);
+        let gone =
+            "No longer current, ignore the earlier copy: looks the person chose for figures.";
+        assert!(r5.last().unwrap().contains(gone), "{r5:#?}");
+    }
+
+    /// The side panel's two parts, as Workspace Control gives them: its plan, the tab list and
+    /// the text of the tab in front.
+    struct PanelParts(Arc<Mutex<Vec<MoimSection>>>);
+
+    #[async_trait::async_trait]
+    impl McpClientTrait for PanelParts {
+        async fn list_tools(
+            &self,
+            _next_cursor: Option<String>,
+            _cancellation_token: CancellationToken,
+        ) -> Result<ListToolsResult, Error> {
+            Err(Error::TransportClosed)
+        }
+
+        async fn call_tool(
+            &self,
+            _name: &str,
+            _arguments: Option<JsonObject>,
+            _meta: McpMeta,
+            _cancellation_token: CancellationToken,
+        ) -> Result<CallToolResult, Error> {
+            Err(Error::TransportClosed)
+        }
+
+        fn get_info(&self) -> Option<&InitializeResult> {
+            None
+        }
+
+        async fn get_moim_sections(
+            &self,
+            _name: &str,
+            _session_id: &str,
+            _config: &ExtensionConfig,
+            _cap: CallCapability,
+            _cancel: Option<&CancellationToken>,
+        ) -> Vec<MoimSection> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    /// Clicking another tab re-sends the list and the new text and leaves the plan where it is;
+    /// a selection re-sends the list alone; a closed panel is said once to be gone.
+    #[tokio::test]
+    async fn a_tab_click_resends_the_panel_and_leaves_the_plan_alone() {
+        let mut chat = Chat::new().await;
+        let parts = Arc::new(Mutex::new(Vec::new()));
+        let show = |tabs: &str, text: &str| {
+            let mut now = vec![MoimSection::new(extension_key("workspace"), "THE PLAN")];
+            for (key, part) in [(PANEL_TABS_KEY, tabs), (PANEL_TEXT_KEY, text)] {
+                if !part.is_empty() {
+                    now.push(MoimSection::new(key, part));
+                }
+            }
+            *parts.lock().unwrap() = now;
+        };
+        let config = ExtensionConfig::Platform {
+            name: "workspace".to_string(),
+            description: "test".to_string(),
+            bundled: Some(true),
+            available_tools: vec![],
+        };
+        let client = Arc::new(PanelParts(Arc::clone(&parts)));
+        chat.em
+            .add_client("workspace".to_string(), config, client, None, None)
+            .await;
+
+        chat.user("What is in front?");
+        show("p-1 in front", "TEXT ONE");
+        let r1 = chat.request(0, false).await;
+        let first = block_texts(&r1).concat();
+        let place = |part: &str| {
+            first
+                .find(part)
+                .unwrap_or_else(|| panic!("{part}: {first}"))
+        };
+        assert!(place("THE PLAN") < place("p-1 in front"));
+        assert!(place("p-1 in front") < place("TEXT ONE"));
+
+        // Each step and what its new block carries and does not.
+        let mut earlier = r1;
+        for (step, (tabs, text, carries, not)) in [
+            (
+                "p-2 in front",
+                "TEXT TWO",
+                vec!["p-2 in front", "TEXT TWO"],
+                vec!["THE PLAN"],
+            ),
+            (
+                "p-2 in front, selected",
+                "TEXT TWO",
+                vec!["p-2 in front, selected"],
+                vec!["THE PLAN", "TEXT TWO"],
+            ),
+            (
+                "",
+                "",
+                vec![
+                    "No longer current, ignore the earlier copy: side panel tabs, side panel text",
+                ],
+                vec!["THE PLAN", "p-2"],
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            show(tabs, text);
+            chat.tool_round(&format!("c{step}"), "ok");
+            let now = chat.request(1 + step as u32, false).await;
+            assert_continues(&earlier, &now);
+            let blocks = block_texts(&now);
+            assert_eq!(blocks.len(), step + 2);
+            let newest = blocks.last().unwrap();
+            for part in carries {
+                assert!(newest.contains(part), "{part}: {newest}");
+            }
+            for part in not {
+                assert!(!newest.contains(part), "{part}: {newest}");
+            }
+            earlier = now;
+        }
+        // Still closed: nothing more to say.
+        chat.tool_round("c9", "ok");
+        let last = chat.request(6, false).await;
+        assert_eq!(block_texts(&last).len(), 4);
+    }
+
     /// A message with no stored id cannot anchor: the block goes at the tail
     /// of that request only, and nothing is stored.
     #[tokio::test]
@@ -1832,6 +2098,7 @@ mod anchored_tests {
             &chat.em,
             &chat.work,
             &chat.normalizer,
+            CallCapability::for_test_restricted(),
             None,
             None,
             &chat.sm,

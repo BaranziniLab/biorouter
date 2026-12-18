@@ -32,7 +32,7 @@ import { CronPicker } from '../schedule/CronPicker';
 import { focusDialogOnOpen } from '../schedule/dialogFocus';
 import { getInitialWorkingDir } from '../../utils/workingDir';
 import { startChatFailureNotice } from '../../utils/startChatFailure';
-import { BUILTIN_RECREATED_TITLE, isBuiltinWorkflow } from '../../utils/builtins';
+import { isBuiltinWorkflow } from '../../utils/builtins';
 import { ConfirmationModal } from '../ui/ConfirmationModal';
 import { EmptyState } from '../ui/empty-state';
 import { useConfig } from '../ConfigContext';
@@ -41,30 +41,8 @@ import { rowTimeTitle } from './shared/rowTime';
 import { cronSentence, shortCron } from './shortCron';
 import { workflowFormCopy, workflowsCopy as copy } from './copy';
 
-function WorkflowDetails({ workflow, installed }: { workflow: Workflow; installed: boolean }) {
-  const [expanded, setExpanded] = useState(false);
-  const starters = workflow.activities?.filter((text) => !/^message:/i.test(text)) ?? [];
-  return (
-    <>
-      {installed && <p>{workflowListing.details}</p>}
-      {starters.length > 0 && (
-        <section>
-          <h3>{workflowFormCopy.activities.buttons}</h3>
-          <ul>
-            {starters.slice(0, expanded ? starters.length : 8).map((text, i) => (
-              <li key={i}>{text}</li>
-            ))}
-          </ul>
-          {starters.length > 8 && (
-            <Button variant="link" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-              {expanded ? copy.fewer : copy.showAll(starters.length)}
-            </Button>
-          )}
-        </section>
-      )}
-    </>
-  );
-}
+/** The activity that is the workflow's own opening message, not a starter button. */
+const MESSAGE = /^message:/i;
 
 export default function WorkflowsView() {
   const setView = useNavigation();
@@ -458,17 +436,20 @@ export default function WorkflowsView() {
     const { id, workflow, slash_command: command, schedule_cron: cron } = manifest;
     const builtIn = isBuiltinWorkflow(manifest.file_path);
     const installed = !builtIn && matchesWorkflowListing(workflow);
+    const message = workflow.activities
+      ?.find((text) => MESSAGE.test(text))
+      ?.replace(MESSAGE, '')
+      .trim();
     const facts: LibraryItem['facts'] = [];
     if (cron) facts.push([copy.scheduleBadgeLabel, cronSentence(cron)]);
     if (command) facts.push([copy.slash.title, '/' + command]);
-    if (workflow.version) facts.push([copy.version, workflow.version]);
     if (workflow.parameters?.length)
       facts.push([copy.parameters, workflow.parameters.map((p) => p.key).join(', ')]);
     const modified = builtIn ? null : rowTimeTitle(new Date(manifest.last_modified));
     if (modified)
       facts.push([
         copy.modifiedLabel,
-        <time key="modified" dateTime={manifest.last_modified} className="tabular-nums">
+        <time key="modified" dateTime={manifest.last_modified}>
           {modified}
         </time>,
       ]);
@@ -487,36 +468,61 @@ export default function WorkflowsView() {
         ...(command ? [command, '/' + command] : []),
         ...(installed ? (workflowListing.keywords ?? []) : []),
       ],
-      notice: builtIn ? BUILTIN_RECREATED_TITLE : undefined,
-      summary: installed
-        ? copy.reviewData
-        : workflow.activities
-            ?.find((text) => /^message:/i.test(text))
-            ?.replace(/^message:/i, '')
-            .trim(),
+      about: installed ? [copy.reviewData] : message ? [message] : undefined,
+      release: workflow.version ? [workflow.version] : undefined,
       download: installed ? workflowListing.download : undefined,
       credit: installed ? workflowListing.credit : undefined,
       facts,
-      details: <WorkflowDetails workflow={workflow} installed={installed} />,
+      sections: [
+        {
+          title: workflowFormCopy.activities.buttons,
+          items: workflow.activities?.filter((text) => !MESSAGE.test(text)),
+        },
+        ...(installed ? (workflowListing.sections ?? []) : []),
+      ],
       primary: {
         label: copy.run,
+        action: 'run',
         onSelect: () => handleStartWorkflowChat(workflow),
         closeCard: true,
       },
       menu: [
         ...(!isBrowserSurface()
-          ? [{ label: copy.runInNewWindow, onSelect: () => handleStartWorkflowChatInNewWindow(id) }]
+          ? [
+              {
+                label: copy.runInNewWindow,
+                action: 'open-window' as const,
+                onSelect: () => handleStartWorkflowChatInNewWindow(id),
+              },
+            ]
           : []),
-        { label: copy.edit, onSelect: () => handleEditWorkflow(manifest) },
-        { label: copy.slashCommandItem, onSelect: () => handleOpenSlashCommandDialog(manifest) },
-        { label: copy.scheduleItem, onSelect: () => handleOpenScheduleDialog(manifest) },
+        { label: copy.edit, action: 'edit', onSelect: () => handleEditWorkflow(manifest) },
+        {
+          label: copy.slashCommandItem,
+          action: 'slash-command',
+          onSelect: () => handleOpenSlashCommandDialog(manifest),
+        },
+        {
+          label: copy.scheduleItem,
+          action: 'schedule',
+          onSelect: () => handleOpenScheduleDialog(manifest),
+        },
         { kind: 'separator' },
-        { label: copy.copyLink, onSelect: () => void handleCopyDeeplink(manifest) },
-        { label: copy.copyYaml, onSelect: () => void handleCopyYaml(manifest) },
-        { label: copy.exportToFile, onSelect: () => void handleExportFile(manifest) },
+        {
+          label: copy.copyLink,
+          action: 'copy-link',
+          onSelect: () => void handleCopyDeeplink(manifest),
+        },
+        { label: copy.copyYaml, action: 'copy', onSelect: () => void handleCopyYaml(manifest) },
+        {
+          label: copy.exportToFile,
+          action: 'export',
+          onSelect: () => void handleExportFile(manifest),
+        },
         { kind: 'separator' },
         {
           label: installed ? copy.remove : copy.delete,
+          action: 'delete',
           onSelect: () => setWorkflowToDelete(manifest),
           destructive: true,
         },
@@ -531,6 +537,7 @@ export default function WorkflowsView() {
       ? undefined
       : {
           label: copy.addToMine,
+          action: 'run',
           onSelect: addFromMarketplace,
           disabled: adding || loading || !!error || addError?.needsRefresh,
         },
@@ -548,14 +555,21 @@ export default function WorkflowsView() {
           filterLabel={copy.filterLabel}
           loading={loading && !adding && !savedWorkflows.length}
           addActions={[
-            { label: copy.newWorkflow + '…', onSelect: () => setShowCreateDialog(true) },
-            { label: copy.importWorkflow + '…', onSelect: () => setShowImportDialog(true) },
+            {
+              label: copy.newWorkflow + '…',
+              action: 'new',
+              onSelect: () => setShowCreateDialog(true),
+            },
+            {
+              label: copy.importWorkflow + '…',
+              action: 'import',
+              onSelect: () => setShowImportDialog(true),
+            },
           ]}
           onCreate={() => setShowCreateDialog(true)}
           onRefresh={() => {
             if (!adding) void loadSavedWorkflows();
           }}
-          marketNote={copy.marketNote}
           notices={
             error && (
               <EmptyState
@@ -749,7 +763,7 @@ export default function WorkflowsView() {
         title={copy.deleteTitle(workflowToDelete ? displayName(workflowToDelete) : '')}
         message={
           workflowToDelete && isBuiltinWorkflow(workflowToDelete.file_path)
-            ? copy.deleteMessage + ' ' + BUILTIN_RECREATED_TITLE
+            ? copy.deleteBuiltInMessage
             : copy.deleteMessage
         }
         confirmLabel={copy.deleteConfirm}

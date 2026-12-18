@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { ENTITY_ICONS } from '../icons/entity-icons';
-import { chatIconFor, chatKindOf, chatPrivacyMark, isCrewTask, type ChatKind } from './chatKind';
+import { GitBranch, Terminal } from '../icons/app-icons';
+import {
+  chatIconFor,
+  chatKindHint,
+  chatKindOf,
+  chatPrivacyMark,
+  isCrewTask,
+  type ChatKind,
+  type ChatPrivacyMark,
+} from './chatKind';
 
 const ALL_KINDS: ChatKind[] = [
   'chat',
@@ -118,7 +127,7 @@ describe('chatIconFor', () => {
 
   it('says nothing about privacy when the master switch is off', () => {
     expect(chatIconFor('chat', 'off')).toEqual(chatIconFor('chat', 'public'));
-    expect(chatIconFor('subagent', 'off').label).toBe('Sub-agent');
+    expect(chatIconFor('subagent', 'off').label).toBe('Subagent');
   });
 
   it('gives every kind a distinct glyph, public and private', () => {
@@ -142,19 +151,66 @@ describe('chatIconFor', () => {
     }
   });
 
-  it('names the two new kinds', () => {
-    expect(chatIconFor('crew', 'public').label).toBe('Crew task');
-    expect(chatIconFor('crew', 'private').label).toBe('Crew task, private');
-    expect(chatIconFor('workflow', 'unknown').label).toBe('Workflow run, privacy not yet known');
+  /** Every word a person reads or hears about a kind, so a change to one is a decision. */
+  it('names every kind in plain words, with its privacy after it', () => {
+    const names: Record<ChatKind, [string, string]> = {
+      chat: ['Chat', 'Private chat'],
+      acp: ['Chat from another app', 'Chat from another app, private'],
+      crew: ['Crew task', 'Crew task, private'],
+      branch: ['Branched chat', 'Branched chat, private'],
+      subagent: ['Subagent', 'Subagent, private'],
+      app: ['Application chat', 'Application chat, private'],
+      scheduled: ['Scheduled run', 'Scheduled run, private'],
+      workflow: ['Workflow run', 'Workflow run, private'],
+      terminal: ['Terminal chat', 'Terminal chat, private'],
+    };
+    for (const kind of ALL_KINDS) {
+      const [known, priv] = names[kind];
+      expect(chatIconFor(kind, 'public').label).toBe(known);
+      expect(chatIconFor(kind, 'private').label).toBe(priv);
+      expect(chatIconFor(kind, 'unknown').label).toBe(`${known}, privacy not yet known`);
+    }
   });
 
-  /** One glyph, one meaning: a kind that is an entity draws the entity glyph. */
+  /**
+   * One glyph, one meaning: a kind that is an entity draws the entity glyph, so
+   * a scheduled run wears the Scheduler's clock. The other four are chats of a
+   * sort no page lists, and each has a drawing of its own.
+   */
   it('draws the entity glyph for a kind that is an entity', () => {
     expect(chatIconFor('chat', 'public').Icon).toBe(ENTITY_ICONS.chat);
     expect(chatIconFor('subagent', 'public').Icon).toBe(ENTITY_ICONS.agent);
     expect(chatIconFor('app', 'public').Icon).toBe(ENTITY_ICONS.application);
     expect(chatIconFor('scheduled', 'public').Icon).toBe(ENTITY_ICONS.schedule);
     expect(chatIconFor('workflow', 'public').Icon).toBe(ENTITY_ICONS.workflow);
+  });
+
+  /**
+   * A Crew task is one person's agent at work in a channel, and the crew entity
+   * is the group; a branched chat is not a repository's branch; a terminal chat
+   * is not a shell command. Each must stay off the glyph it could be taken for.
+   */
+  it('keeps the other kinds off the glyphs that mean something else', () => {
+    const entities = new Set<unknown>(Object.values(ENTITY_ICONS));
+    for (const kind of ['acp', 'crew', 'branch', 'terminal'] as const) {
+      expect(entities.has(chatIconFor(kind, 'public').Icon), kind).toBe(false);
+    }
+    expect(chatIconFor('branch', 'public').Icon).not.toBe(GitBranch);
+    expect(chatIconFor('terminal', 'public').Icon).not.toBe(Terminal);
+  });
+});
+
+describe('chatKindHint', () => {
+  it('says nothing for an ordinary chat, and the whole name for everything else', () => {
+    const marks: ChatPrivacyMark[] = ['public', 'private', 'unknown', 'off'];
+    for (const kind of ALL_KINDS) {
+      for (const mark of marks) {
+        const plain = kind === 'chat' && (mark === 'public' || mark === 'off');
+        expect(chatKindHint(kind, mark), `${kind} ${mark}`).toBe(
+          plain ? null : chatIconFor(kind, mark).label
+        );
+      }
+    }
   });
 });
 
@@ -209,10 +265,7 @@ describe('Crew task chats', () => {
   });
 });
 
-/**
- * The workflow kind ships dormant: `SessionSummary` carries no `origin` until
- * the daemon field lands (owner decision 6.10), so no real row reaches it yet.
- */
+/** `origin` is on every listed row: 'workflow' when the chat carries a saved workflow. */
 describe('workflow runs', () => {
   it('reads the daemon origin', () => {
     expect(chatKindOf({ name: 'Weekly cohort refresh', origin: 'workflow' })).toBe('workflow');
@@ -226,6 +279,21 @@ describe('workflow runs', () => {
     expect(chatKindOf({ name: 'Nightly', origin: 'workflow', session_type: 'scheduled' })).toBe(
       'scheduled'
     );
+  });
+
+  /** A chat keeps its workflow when it is branched or handed on, so `origin` comes last. */
+  it('yields to every other recorded fact, and beats a title that only looks like a branch', () => {
+    const run = { name: 'Weekly cohort refresh', origin: 'workflow' };
+    expect(chatKindOf({ ...run, diverged_from: 's1' })).toBe('branch');
+    expect(chatKindOf({ ...run, parent_session_id: 's1' })).toBe('subagent');
+    expect(chatKindOf({ ...run, session_type: 'terminal' })).toBe('terminal');
+    expect(chatKindOf({ ...run, acp: { client: 'Explorer' } })).toBe('acp');
+    expect(chatKindOf({ ...run, working_dir: '/x/crew/tasks' })).toBe('crew');
+    expect(chatKindOf({ ...run, name: 'Refresh (branch 1)' })).toBe('workflow');
+  });
+
+  it('reads an absent origin, as a daemon from before the field sends it', () => {
+    expect(chatKindOf({ name: 'Weekly cohort refresh', origin: null })).toBe('chat');
   });
 });
 

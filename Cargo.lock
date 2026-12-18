@@ -1358,6 +1358,7 @@ dependencies = [
  "temp-env",
  "tempfile",
  "thiserror 1.0.69",
+ "tiktoken-rs",
  "tokio",
  "tokio-stream",
  "tokio-util",

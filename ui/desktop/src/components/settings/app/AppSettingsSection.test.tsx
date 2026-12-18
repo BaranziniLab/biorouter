@@ -35,6 +35,8 @@ vi.mock('../../ConfigContext', () => {
 
 import AppSettingsSection from './AppSettingsSection';
 import { WINDOW_SETTING_CHANGED_EVENT } from '../../../settings/windowSettingChanged';
+import { registerCommandSlot } from '../../../shortcuts/commandSlots';
+import { shortcutsCopy } from '../../shortcuts/copy';
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -96,6 +98,17 @@ describe('General switches', () => {
     await waitFor(() => expect(tabs).toHaveTextContent('Not for subagents'));
     const costs = screen.getByRole('switch', { name: generalCopy.showCosts });
     expect(tabs.compareDocumentPosition(costs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('ends Chats with the list of keyboard shortcuts', async () => {
+    const opened = vi.fn();
+    const stop = registerCommandSlot('shortcuts', opened);
+    const { container } = render(<AppSettingsSection />);
+    const rows = container.querySelectorAll('#settings-chats .biorouter-settings-row');
+    expect(rows[rows.length - 1]).toHaveTextContent(`${shortcutsCopy.title}${shortcutsCopy.show}`);
+    fireEvent.click(await screen.findByRole('button', { name: shortcutsCopy.showNamed }));
+    stop();
+    expect(opened).toHaveBeenCalledOnce();
   });
 
   it('explains an icon restored to keep Biorouter reachable', async () => {
@@ -340,6 +353,11 @@ describe('Single-page Settings', () => {
     );
     expect(document.getElementById('settings-advanced-body')).toHaveAttribute('inert');
     expect(screen.queryByRole('button', { name: generalCopy.openNotificationsMac })).toBeNull();
+    // Usage and cost sits after Chats, outside the closed disclosure.
+    const usage = screen.getByTestId('usage-section');
+    expect(document.getElementById('settings-advanced-body')).not.toContainElement(usage);
+    const chats = document.getElementById('settings-chats')!;
+    expect(chats.compareDocumentPosition(usage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('keeps the Advanced disclosure in this session across visits', async () => {

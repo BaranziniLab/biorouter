@@ -32,6 +32,14 @@ macro_rules! err_render {
     }};
 }
 
+/// Every page draws with the figure runtime, which brings the styles, the data
+/// view and the labels of the drawing.
+fn assert_figure_shell(html: &str) {
+    assert!(html.contains("const figureCore ="));
+    assert!(html.contains("window.__BR_VIZ_STYLE__="));
+    assert!(!html.contains("{{FIGURE}}"));
+}
+
 include!("tests_hierarchies.rs");
 include!("tests_mermaid_dashboard.rs");
 
@@ -60,11 +68,7 @@ async fn specialized_figures_keep_academic_shells_and_complete_escaped_labels() 
     ];
     for result in &results {
         let html = decode_html(result);
-        assert!(html.contains("BioRouterViz.applyPageTheme()"));
-        assert!(html.contains("BioRouterViz.palette"));
-        assert!(html.contains("id=\"figureData\""));
-        assert!(html.contains("cell.textContent = String(value"));
-        assert!(html.contains("overflow-wrap: anywhere"));
+        assert_figure_shell(&html);
         assert!(html.contains("Δοκιμή 東京🧬 \\u003cimg"));
         assert!(!html.contains(label));
         assert!(!html.contains("d3.scaleOrdinal(d3.schemeCategory10)"));
@@ -101,10 +105,7 @@ async fn scientific_figures_keep_readable_data_and_escaped_labels() {
     ];
     for result in &results {
         let html = decode_html(result);
-        assert!(html.contains("BioRouterViz.applyScientificStyles()"));
-        assert!(html.contains("BioRouterViz.renderFigureData"));
-        assert!(html.contains("id=\"figureData\""));
-        assert!(html.contains("tabindex=\"0\" role=\"region\""));
+        assert_figure_shell(&html);
         assert!(html.contains("Δοκιμή 東京🧬 \\u003cimg"));
         assert!(!html.contains(label));
         assert!(!html.contains("font-size: 2.5em"));
@@ -272,8 +273,9 @@ async fn test_class_ok_and_empty() {
     });
     let html = decode_html(&r);
     assert!(html.contains("classDiagram"));
-    // The inheritance arrow `<|--` is present but `<` is escaped to < in the blob.
-    assert!(html.contains("\\u003c|--"));
+    // The arrow points from the subclass to the class it extends.
+    let arrow = format!("{} --|> {}", mermaid_id("Dog"), mermaid_id("Animal"));
+    assert!(html.contains(&arrow), "{arrow}");
     err_render!(render_class_diagram, RenderClassParams, {"data": {"classes": []}});
 }
 
@@ -427,6 +429,579 @@ async fn test_choropleth_errors() {
 }
 
 // ===========================================================================
+// A view of the model's own
+// ===========================================================================
+
+/// Draw a custom view from its smallest form with `extra` laid over it.
+async fn custom_view(extra: Value) -> Result<String, String> {
+    let mut data = json!({ "title": "Doses", "html": "<div id=\"plot\"></div>" });
+    for (key, value) in extra.as_object().unwrap() {
+        data[key] = value.clone();
+    }
+    let params: RenderCustomParams =
+        serde_json::from_value(json!({ "data": data })).map_err(|error| error.to_string())?;
+    let result = AutoVisualiserRouter::new()
+        .render_custom(Parameters(params))
+        .await
+        .map_err(|error| error.message.to_string())?;
+    assert_resource_result(&result, "ui://custom/view");
+    Ok(decode_html(&result))
+}
+
+/// Whether a page carries a library, by a line only that library has.
+fn carries(html: &str, asset: Asset) -> bool {
+    html.contains(&common::asset_html(&[asset]))
+}
+
+#[tokio::test]
+async fn a_custom_view_carries_its_parts_and_only_the_libraries_it_names() {
+    let html = custom_view(json!({
+        "css": "#plot { height: 40px }",
+        "js": "plot.textContent = '</script><b>';",
+    }))
+    .await
+    .unwrap();
+    assert!(html.contains("#plot { height: 40px }"));
+    assert!(!html.contains("'</script><b>'"), "script text must not close its element");
+    for asset in [Asset::D3, Asset::ChartJs, Asset::Leaflet, Asset::Mermaid] {
+        assert!(!carries(&html, asset));
+    }
+
+    for (name, asset) in [
+        ("d3", Asset::D3),
+        ("D3.js", Asset::D3Sankey),
+        ("chart.js", Asset::ChartJs),
+        ("leaflet", Asset::Leaflet),
+        ("mermaid", Asset::Mermaid),
+    ] {
+        let html = custom_view(json!({ "libraries": [name] })).await.unwrap();
+        assert!(carries(&html, asset), "{name}");
+    }
+    let unknown = custom_view(json!({ "libraries": ["plotly"] })).await.unwrap_err();
+    assert!(unknown.contains("d3, chartjs, leaflet and mermaid"), "{unknown}");
+}
+
+#[tokio::test]
+async fn a_pasted_library_tag_becomes_the_bundled_library() {
+    for (tag, asset) in [
+        ("<script src=\"https://cdn.jsdelivr.net/npm/d3@7\"></script>", Asset::D3),
+        (
+            "<script src='https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.js'></script>",
+            Asset::ChartJs,
+        ),
+        (
+            "<link rel=stylesheet href=https://unpkg.com/leaflet@1.9.4/dist/leaflet.css>",
+            Asset::Leaflet,
+        ),
+    ] {
+        let html = custom_view(json!({ "html": format!("{tag}<div id=\"plot\"></div>") }))
+            .await
+            .unwrap();
+        assert!(carries(&html, asset), "{tag}");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_that_asks_for_the_network_is_refused_by_field() {
+    for (field, text) in [
+        ("html", "<img src=\"https://example.com/a.png\">"),
+        ("html", "<img alt=x src=a.png>"),
+        ("html", "<script src=\"https://example.com/plotly.js\"></script>"),
+        ("html", "<iframe src=\"//example.com\"></iframe>"),
+        ("html", "<p>1</p><script>fetch('/data.json')</script>"),
+        ("css", "@import 'a.css';"),
+        ("css", "p { background: url( 'https://example.com/a.png' ) }"),
+        ("script", "const rows = await fetch(address);"),
+        ("script", "new WebSocket(address)"),
+        ("script", "const load = () => import('./d3.js');"),
+        ("script", "import * as d3 from \"d3\";"),
+    ] {
+        let refused = custom_view(json!({ field: text })).await.expect_err(text);
+        assert!(refused.starts_with(&format!("`{field}`")), "{text}: {refused}");
+        assert!(refused.contains("run offline"), "{refused}");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_may_name_what_it_may_not_call() {
+    for (field, text) in [
+        ("html", "<p>Use fetch(url) or a new WebSocket to load it.</p>"),
+        ("html", "<a href=\"#plot\">Plot</a><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\">"),
+        ("html", "<script>plot.innerHTML = '<img src=' + picture + '>';</script>"),
+        ("css", "p { fill: url(#dots) }"),
+        ("script", "const label = 'WebSocket'; // import of grain, by year"),
+    ] {
+        assert!(custom_view(json!({ field: text })).await.is_ok(), "{text}");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_has_limits_and_says_which_one_was_passed() {
+    for (field, limit, unit) in [
+        ("title", 160, "limit is 160"),
+        ("subtitle", 600, "limit is 600"),
+        ("caption", 600, "limit is 600"),
+        ("html", 64 * 1024, "limit is 64 KiB"),
+        ("css", 32 * 1024, "limit is 32 KiB"),
+        ("script", 256 * 1024, "limit is 256 KiB"),
+    ] {
+        let text = |length: usize| json!({ field: "x".repeat(length) });
+        assert!(custom_view(text(limit)).await.is_ok(), "{field} at its limit");
+        let refused = custom_view(text(limit + 1)).await.unwrap_err();
+        assert!(refused.contains(&format!("`{field}`")), "{refused}");
+        assert!(refused.contains(unit), "{refused}");
+    }
+    for field in ["title", "html"] {
+        let refused = custom_view(json!({ field: "  " })).await.unwrap_err();
+        assert!(refused.starts_with(&format!("`{field}` is empty")), "{refused}");
+    }
+}
+
+// What a custom view does that the figure style does not, said in its result (round 2's C1).
+
+/// The view round 1's ridgeline request got from Versa GPT-5.5: a whole document of its own, a white page in the
+/// system font, its own title, colors written out, and a viewBox that shrinks its text. The density table is cut
+/// to three rows.
+const RIDGELINE_HTML: &str = r##"<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  body{margin:0;background:#fff;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#1f2937;}
+  .wrap{padding:18px 20px 12px 20px;}
+  .title{font-weight:700;font-size:18px;margin-bottom:2px;}
+  .subtitle{font-size:12px;color:#6b7280;margin-bottom:10px;}
+  svg{width:100%;height:430px;display:block;}
+  .axis text,.label{font-size:12px;fill:#374151;}
+  .tick text{font-size:11px;fill:#6b7280;}
+  .tick line,.axis-line{stroke:#d1d5db;stroke-width:1;}
+  .ridge{stroke:#ffffff;stroke-width:1.5;fill-opacity:.82;}
+  .baseline{stroke:#9ca3af;stroke-width:.8;}
+  .xlabel{font-size:12px;font-weight:600;fill:#374151;}
+</style></head><body><div class="wrap">
+<div class="title">Gene expression density across six cell types</div>
+<div class="subtitle">Illustrative log-normalized expression distributions; ridges are stacked with overlap</div>
+<svg viewBox="0 0 760 430" role="img" aria-label="Ridgeline plot of gene expression density for six cell types">
+  <g id="plot"></g>
+</svg>
+</div><script>
+const cellTypes = [{"name":"T cells","color":"#4C78A8","mean":2.2,"sd":0.78},{"name":"B cells","color":"#72B7B2","mean":3,"sd":0.62},{"name":"NK cells","color":"#F58518","mean":2.6,"sd":0.72},{"name":"Monocytes","color":"#54A24B","mean":4,"sd":0.82},{"name":"Dendritic cells","color":"#B279A2","mean":4.8,"sd":0.7},{"name":"Plasma cells","color":"#E45756","mean":5.7,"sd":0.55}];
+const table = [{"cell_type":"Tcells","expression":0,"density":0.0184},{"cell_type":"Tcells","expression":0.1,"density":0.0261},{"cell_type":"Tcells","expression":0.2,"density":0.0366}];
+const W=760,H=430,ml=112,mr=24,mt=18,mb=52;
+const xMin=0,xMax=8;
+const plotW=W-ml-mr;
+const baseTop=mt+28;
+const gap=50;
+const amp=72;
+const g=document.getElementById('plot');
+function xScale(x){return ml+(x-xMin)/(xMax-xMin)*plotW;}
+function yBase(i){return baseTop+i*gap;}
+function make(tag, attrs){const el=document.createElementNS('http://www.w3.org/2000/svg',tag); for(const k in attrs) el.setAttribute(k,attrs[k]); return el;}
+for(let t=0;t<=8;t++){
+  const x=xScale(t);
+  g.appendChild(make('line',{x1:x,y1:yBase(cellTypes.length-1)+10,x2:x,y2:yBase(cellTypes.length-1)+18, class:'tick line'}));
+  const txt=make('text',{x:x,y:yBase(cellTypes.length-1)+36,'text-anchor':'middle',class:'tick text'}); txt.textContent=t; g.appendChild(txt);
+}
+cellTypes.forEach((ct,i)=>{
+  const base=yBase(i);
+  g.appendChild(make('path',{d:'M '+xScale(xMin)+' '+base+' L '+xScale(xMax)+' '+base+' Z',fill:ct.color,class:'ridge'}));
+  const lab=make('text',{x:ml-12,y:base-7,'text-anchor':'end',class:'label'}); lab.textContent=ct.name; g.appendChild(lab);
+});
+</script></body></html>"##;
+
+/// Round 1's gene track, abridged from its call (`runs/gene-track/stream.jsonl`, line 3): a rounded white card in
+/// the system font, its own title in the top band, and words down to 10 in a viewBox 920 wide. The repeated ticks,
+/// exons and variants are cut.
+const GENE_TRACK_HTML: &str = r##"<div style="font-family: system-ui, -apple-system, Segoe UI, sans-serif; color:#17202a; background:#ffffff; padding:14px; border-radius:12px;">
+  <svg viewBox="0 0 920 360" width="100%" height="360" role="img" aria-label="Read coverage, variants, and gene model across a synthetic genomic interval">
+    <defs>
+      <linearGradient id="covFill" x1="0" x2="0" y1="0" y2="1">
+        <stop offset="0%" stop-color="#4c78a8" stop-opacity="0.72"/>
+        <stop offset="100%" stop-color="#4c78a8" stop-opacity="0.16"/>
+      </linearGradient>
+      <marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="strokeWidth">
+        <path d="M0,0 L8,4 L0,8 Z" fill="#5a6570" />
+      </marker>
+      <filter id="softShadow" x="-10%" y="-10%" width="120%" height="130%">
+        <feDropShadow dx="0" dy="1" stdDeviation="1.2" flood-color="#000" flood-opacity="0.18"/>
+      </filter>
+    </defs>
+    <!-- title/subtitle -->
+    <text x="52" y="32" font-size="20" font-weight="700" fill="#17202a">Read coverage, variants, and 5-exon gene model</text>
+    <text x="52" y="54" font-size="12" fill="#566573">Synthetic interval chr1:1,000–2,000; plus-strand transcript; coverage shown as reads per base</text>
+    <rect x="70" y="78" width="790" height="238" fill="#f8fafc" rx="10"/>
+    <g font-size="11" fill="#59636e" stroke="#d8dee6" stroke-width="1">
+      <line x1="92" y1="242" x2="842" y2="242"/><text x="84" y="246" text-anchor="end" stroke="none">0</text>
+      <line x1="92" y1="203" x2="842" y2="203"/><text x="84" y="207" text-anchor="end" stroke="none">25</text>
+    </g>
+    <g filter="url(#softShadow)">
+      <line x1="253.25" y1="238" x2="253.25" y2="99" stroke="#d36c2f" stroke-width="2"/>
+      <circle cx="253.25" cy="92" r="8" fill="#d36c2f" stroke="#fff" stroke-width="2"/>
+    </g>
+    <g>
+      <text x="92" y="321" font-size="12" font-weight="700" fill="#17202a">GENE1-201 (+)</text>
+      <line x1="122" y1="304" x2="812" y2="304" stroke="#5a6570" stroke-width="2"/>
+      <rect x="122" y="291" width="52.5" height="26" rx="3" fill="#1f8a70"/>
+      <g font-size="10" fill="#ffffff" font-weight="700" text-anchor="middle">
+        <text x="148.25" y="308">E1</text>
+      </g>
+    </g>
+  </svg>
+</div>"##;
+
+/// What a view's result says after "Custom view created.", or nothing.
+async fn custom_said(data: Value) -> String {
+    let params: RenderCustomParams = serde_json::from_value(json!({ "data": data })).unwrap();
+    let result = AutoVisualiserRouter::new().render_custom(Parameters(params)).await.unwrap();
+    let said = result_text(&result);
+    let rest = said.strip_prefix("Custom view created.").unwrap_or_else(|| panic!("{said}"));
+    rest.trim_start().to_owned()
+}
+
+#[tokio::test]
+async fn a_custom_view_of_its_own_style_is_told_what_the_page_fitted() {
+    let said = custom_said(json!({
+        "title": "Gene expression density across six cell types",
+        "html": RIDGELINE_HTML,
+    }))
+    .await;
+    assert!(said.chars().count() <= 400, "{} characters: {said}", said.chars().count());
+    // How the drawing meets the frame comes first, with the frame's width; then what the page fitted: the heading,
+    // its colors, and the white page and the font, which are the frame's. The text is said once, in the first sentence.
+    assert_eq!(
+        said,
+        "At 340 px, a phone's frame (740 at most), this 760-wide viewBox shrinks to 45% and its 11px text to 5 px: \
+         draw at the width of #figure and redraw on resize, as V.figure does. Fitted to the house style: the heading \
+         that repeats the title hidden; 6 colors mapped to the house series and 6 grays to its inks; the background \
+         and font on body replaced by the page's."
+    );
+
+    let said = custom_said(json!({
+        "title": "Read coverage with variants and a 5-exon gene model",
+        "html": GENE_TRACK_HTML,
+    }))
+    .await;
+    assert!(said.chars().count() <= 400, "{} characters: {said}", said.chars().count());
+    // The page gives the wrapper the house font too, and "Read coverage, variants, and 5-exon gene model" says the
+    // title less its filler words.
+    assert_eq!(
+        said,
+        "At 340 px, a phone's frame (740 at most), this 920-wide viewBox shrinks to 37% and its 10px text to 4 px: \
+         draw at the width of #figure and redraw on resize, as V.figure does. Fitted to the house style: the heading \
+         that repeats the title hidden; 3 colors mapped to the house series and 8 grays to its inks; the font \
+         system-ui replaced; the background and rounded corners on the outer div removed."
+    );
+}
+
+#[tokio::test]
+async fn a_custom_view_in_the_figure_style_is_told_nothing() {
+    // Only the figure's own colors and sizes, in every place a view writes them.
+    let own = json!({
+        "title": "Doses by arm",
+        "html": "<div id=\"plot\"><svg viewBox=\"0 0 400 120\" width=\"100%\"><rect fill=\"var(--fig-series-1)\" \
+                 stroke=\"var(--fig-hairline)\" width=\"80\" height=\"40\"/><text style=\"font-size: var(--fig-text)\" \
+                 x=\"4\" y=\"60\">Arm A</text></svg></div><p class=\"note\">Doses by arm, in mg</p>",
+        "css": "#plot rect { fill: var(--fig-series-2, #888) } .note { color: var(--fig-muted); font: inherit } \
+                #plot { border-top: 1px solid var(--fig-hairline) }",
+        "script": "const V = BioRouterViz; const color = V.colors(['Arm A'])[0]; \
+                   document.querySelector('#plot rect').setAttribute('fill', color); \
+                   document.querySelector('#bad')?.remove();",
+    });
+    assert_eq!(custom_said(own).await, "");
+    // Letters that fold to a longer spelling read in place, past a closing tag.
+    let folded = json!({
+        "title": "Doses by arm",
+        "html": "<div class=\"title\">İİİİİİİİ</div>xéééé<div id=\"plot\"></div>",
+    });
+    assert_eq!(custom_said(folded).await, "");
+
+    // The guide's own examples.
+    for line in include_str!("figure/custom-guide.md").lines() {
+        if let Some(data) = line.strip_prefix("Example `data`: ").or(line.strip_prefix("Example of bars: ")) {
+            assert_eq!(custom_said(serde_json::from_str(data).unwrap()).await, "", "{line}");
+        }
+    }
+
+    // Every ready-made kind's own drawing, which a model starts from.
+    for kind in FigureKind::ALL {
+        let drawing = drawing(*kind);
+        if drawing["source"].is_null() {
+            continue;
+        }
+        let mut data = drawing["source"]["data"].clone();
+        data["input"] = example(*kind);
+        assert_eq!(custom_said(data).await, "", "{}", kind.slug());
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_is_told_of_the_card_it_draws_around_itself() {
+    // A card's shadow starts with a zero, and a frame set to nothing is no finding.
+    let said = custom_said(json!({
+        "title": "Doses by arm",
+        "html": "<section class=\"card\" id=\"view\"><div id=\"plot\"></div></section>",
+        "css": "section.card { box-shadow: 0 2px 8px var(--fig-hairline); border: 0; outline: none } \
+                #view { border-radius: 0 0 6px 6px } :root { background: transparent }",
+    }))
+    .await;
+    assert_eq!(said, "Fitted to the house style: the shadow and rounded corners on section.card and #view removed.");
+}
+
+#[tokio::test]
+async fn a_custom_view_is_told_plainly_what_will_not_run() {
+    // A script that does not parse, by where it stops, in `script` and in the markup's own lines.
+    let said = custom_said(json!({
+        "title": "Doses by arm",
+        "html": "<div id=\"plot\"></div>\n<script>\nconst a = 1;\nconst b = ;\n</script>",
+        "script": "const rows = [1, 2];\nrows.forEach((r) => {\n  draw(r);\n",
+    }))
+    .await;
+    assert!(
+        said.starts_with(
+            "A script in `html` does not parse near line 4, column 9, so it does not run; fix it and call again. \
+             `script` does not parse near line 2, column 1, so it does not run; fix it and call again."
+        ),
+        "{said}"
+    );
+    // A library the script calls but does not name: the page has none it was not told of.
+    let said = custom_said(json!({
+        "title": "Doses by arm",
+        "html": "<div id=\"plot\"></div>",
+        "script": "const svg = d3.select('#plot').append('svg'); new Chart(c, {});",
+    }))
+    .await;
+    assert_eq!(
+        said,
+        "The script calls d3 and chartjs, which `libraries` does not name, so it stops there; add \"d3\" and \
+         \"chartjs\" to `libraries`."
+    );
+    // Named, checked for, or its own: nothing to say.
+    for script in [
+        "const svg = d3.select('#plot');",
+        "if (typeof d3 !== 'undefined') d3.select('#plot');",
+        "const d3 = { select: () => null }; d3.select('#plot');",
+    ] {
+        let libraries = if script.starts_with("const svg") { json!(["d3"]) } else { json!([]) };
+        let said = custom_said(json!({ "title": "Doses", "html": "<div id=\"plot\"></div>", "script": script, "libraries": libraries })).await;
+        assert_eq!(said, "", "{script}");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_carries_the_names_its_scripts_declare() {
+    // The page runs each script in a function of its own and lends these names to the window: a handler and a later
+    // script still find them, and `top` is never the window's.
+    let html = custom_view(json!({
+        "html": "<button onclick=\"press()\">Go</button><script>const top = 1, { a, b: [c, ...d] } = {};\n\
+                 function press() {}\nclass Lane {}\nif (true) { var later = 2; }\n\
+                 function inner() { var hidden = 1; }</script><script type=\"application/json\">{\"x\": 1}</script>",
+        "script": "let parent = 2, status;\nfor (var i = 0; i < 1; i++) {}",
+    }))
+    .await
+    .unwrap();
+    assert!(html.contains("/*br-names:top,a,c,d,press,Lane,inner,later*/const top = 1"), "the html script's names");
+    assert!(html.contains("/*br-names:parent,status,i*/let parent = 2"), "the script's names");
+    assert!(!html.contains(",hidden"), "a name inside a function is the function's");
+    assert!(html.contains(r#"{\"x\": 1}"#) && !html.contains("/*br-names:*/"), "data is left as it is");
+}
+
+#[tokio::test]
+async fn a_custom_figure_tells_the_model_what_does_not_fit() {
+    // Through `render_figure`, which keeps what follows the kind's own first sentence.
+    let result = figure(json!({
+        "kind": "custom",
+        "data": { "title": "Gene expression density across six cell types", "html": RIDGELINE_HTML },
+    }))
+    .await;
+    let said = result_text(&result);
+    assert!(
+        said.contains("Do not draw it again to show or confirm it. At 340 px, a phone's frame (740 at most), this"),
+        "{said}"
+    );
+    assert!(said.contains("Fitted to the house style: the heading that repeats the title hidden; 6 colors mapped"), "{said}");
+}
+
+#[test]
+fn a_heading_restates_the_title_with_two_of_its_main_words_and_one_new_at_most() {
+    let main = |title: &str| custom_main_words(title);
+    // Round 3's inner headings, each the title in other words.
+    for (title, heading) in [
+        ("Clustered heatmap of 15 genes by 12 samples", "Clustered expression heatmap"),
+        ("Oncoprint: 8 genes across 20 tumor samples", "Oncoprint: alterations across tumor samples"),
+        ("Read coverage and 5-exon gene model with two variants", "Read coverage and gene model across a 5-exon gene"),
+        ("Normal distribution with adjustable standard deviation", "Normal distribution, mean \u{3bc} = 0"),
+    ] {
+        assert!(custom_restates(&main(title), heading), "{heading} says {title}");
+    }
+    // Something new: another subject, a second new word, or one word of the title alone.
+    for (title, heading) in [
+        ("Tumor growth by treatment", "Survival after surgery by stage"),
+        ("Tumor growth by treatment", "Tumor growth in mice by dose and week"),
+        ("Noisy signal over 1,000 time points for three sensors", "Sensor 1"),
+        ("Tumor growth by treatment", "Growth"),
+    ] {
+        assert!(!custom_restates(&main(title), heading), "{heading} says something new");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_heading_that_says_the_title_in_other_words_is_hidden_and_a_new_one_kept() {
+    let hidden = "the heading that repeats the title hidden";
+    // The first bold line of a drawing, an `h3` and a `title`, each the title in other words.
+    for (title, html) in [
+        (
+            "Clustered heatmap of 15 genes by 12 samples",
+            "<svg viewBox=\"0 0 400 300\" width=\"100%\"><text x=\"0\" y=\"22\" font-size=\"18\" font-weight=\"650\" \
+             fill=\"var(--fig-ink)\">Clustered expression heatmap</text><rect x=\"0\" y=\"40\" width=\"40\" height=\"40\" \
+             fill=\"var(--fig-series-1)\"/></svg>",
+        ),
+        (
+            "Normal distribution with adjustable standard deviation",
+            "<div><h3>Normal distribution, mean \u{3bc} = 0</h3><svg viewBox=\"0 0 400 300\" width=\"100%\"></svg></div>",
+        ),
+        (
+            "Oncoprint: 8 genes across 20 tumor samples",
+            "<svg viewBox=\"0 0 400 300\" width=\"100%\"><text x=\"0\" y=\"20\" class=\"title\">Oncoprint: alterations \
+             across tumor samples</text></svg>",
+        ),
+    ] {
+        let said = custom_said(json!({ "title": title, "html": html })).await;
+        assert!(said.contains(hidden), "{title}: {said}");
+    }
+    // A heading that says something new, and a panel's name that is not the drawing's first bold line.
+    for (title, html) in [
+        ("Tumor growth by treatment", "<h3>Tumor growth in mice by dose and week</h3><div id=\"plot\"></div>"),
+        (
+            "Tumor growth by treatment",
+            "<svg viewBox=\"0 0 400 300\" width=\"100%\"><text x=\"0\" y=\"20\" font-weight=\"700\">Panel A</text>\
+             <text x=\"0\" y=\"200\" font-weight=\"700\">Tumor growth</text></svg>",
+        ),
+    ] {
+        let said = custom_said(json!({ "title": title, "html": html })).await;
+        assert!(!said.contains(hidden), "{title}: {said}");
+    }
+}
+
+#[tokio::test]
+async fn a_custom_view_hears_how_it_meets_the_width_of_the_frame() {
+    // A grid whose least width is wider than a phone's frame; a narrow window's rule is the one that holds there.
+    let grid = custom_said(json!({
+        "title": "Plate map",
+        "html": "<div id=\"plate\" class=\"grid\"></div>",
+        "css": ".grid{display:grid;grid-template-columns:34px repeat(12,minmax(44px,1fr));gap:5px}\
+                @media(max-width:720px){.grid{grid-template-columns:28px repeat(12,minmax(34px,1fr));gap:3px}}",
+    }))
+    .await;
+    assert_eq!(
+        grid,
+        "Parts are fixed at 472 px, wider than a phone's frame (about 340 px; 740 at most), so they are cut: draw at \
+         the width of #figure and redraw on resize, as V.figure does."
+    );
+    // A width of its own wider than the frame, set in the markup or by the script.
+    for (html, script) in [
+        ("<div style=\"width:1080px\"><svg viewBox=\"0 0 1020 360\"></svg></div>", None),
+        ("<div id=\"plot\"></div>", Some("document.getElementById('plot').style.width = '1080px';")),
+    ] {
+        let said = custom_said(json!({ "title": "Signal", "html": html, "script": script })).await;
+        assert!(
+            said.starts_with("Parts are fixed at 1080 px, wider than the frame (740 px at most, 340 on a phone)"),
+            "{said}"
+        );
+    }
+    // A drawing scaled down to the frame: its viewBox and what its words read on a phone.
+    let scaled = custom_said(json!({
+        "title": "Signal",
+        "html": "<svg viewBox=\"0 0 1020 360\" style=\"width:100%\"><text x=\"9\" y=\"20\" font-size=\"12\" \
+                 fill=\"var(--fig-ink)\">Sensor 1</text></svg>",
+    }))
+    .await;
+    assert_eq!(
+        scaled,
+        "At 340 px, a phone's frame (740 at most), this 1020-wide viewBox shrinks to 33% and its 12px text to 4 px: \
+         draw at the width of #figure and redraw on resize, as V.figure does."
+    );
+    // A width that shrinks with the frame, and a small drawing whose words a phone still reads, hear nothing.
+    for (html, css) in [
+        ("<div class=\"card\"></div>", ".card { width: 900px; max-width: 100% }"),
+        ("<svg viewBox=\"0 0 400 200\" width=\"100%\"><text font-size=\"14\" fill=\"var(--fig-ink)\">A</text></svg>", ""),
+    ] {
+        assert_eq!(custom_said(json!({ "title": "Signal", "html": html, "css": css })).await, "", "{html}");
+    }
+}
+
+#[tokio::test]
+async fn what_the_page_fitted_is_cut_short_rather_than_left_out() {
+    // A view with much the page fits and a frame sentence: the list keeps its first items within the limit.
+    let said = custom_said(json!({
+        "title": "Signal",
+        "html": "<div style=\"width:1080px;background:#fff;border-radius:12px;box-shadow:0 1px 4px #0002\">\
+                 <svg viewBox=\"0 0 1020 360\" font-family=\"Inter\"><text font-size=\"9\" fill=\"#333\">a</text>\
+                 <rect fill=\"#e41a1c\"/><rect fill=\"#377eb8\"/><rect fill=\"#4daf4a\"/><rect fill=\"#984ea3\"/>\
+                 <text font-family=\"Georgia\" fill=\"#666\" font-size=\"20\" font-weight=\"700\">Signal over time</text></svg></div>",
+        "css": "body { background: #fafafa; font-family: Roboto } .x { color: #123456 }",
+    }))
+    .await;
+    assert!(said.chars().count() <= 400, "{} characters: {said}", said.chars().count());
+    assert!(said.starts_with("Parts are fixed at 1080 px"), "{said}");
+    assert!(said.contains(" Fitted to the house style: "), "{said}");
+}
+
+#[tokio::test]
+async fn a_custom_view_draws_in_the_frame_of_the_page() {
+    let html = custom_view(json!({})).await.unwrap();
+    // The page's frame comes after every style of the view's own, and the page and Rust hide the same repeated title.
+    assert!(html.contains(&format!("<style>{CUSTOM_FRAME}</style>")));
+    assert!(!html.contains("{{CUSTOM_FRAME}}"));
+    assert!(CUSTOM_FRAME.contains("font-family: var(--fig-font) !important"));
+    let template = include_str!("templates/custom_template.html");
+    assert!(template.contains(&format!("new Set('{TITLE_FILLER}'.split(' '))")));
+    // A view that spells the slot keeps its words, and the frame is still the page's.
+    let spelled = custom_view(json!({ "html": "<p>{{CUSTOM_FRAME}}</p>" })).await.unwrap();
+    assert_eq!(spelled.matches("{{CUSTOM_FRAME}}").count(), 1);
+    assert!(spelled.contains(&format!("<style>{CUSTOM_FRAME}</style>")));
+}
+
+/// Every model that asks for the custom kind reads this guide: what it gained here stays small.
+#[test]
+fn the_custom_guide_grows_by_40_tokens_at_most() {
+    // Its size before the line on `plot` (o200k).
+    const BEFORE: usize = 1343;
+    let tokens = tiktoken_rs::o200k_base().unwrap();
+    let guide = tokens.encode_ordinary(include_str!("figure/custom-guide.md")).len();
+    assert!(guide <= BEFORE + 40, "the custom guide is {guide} tokens, {BEFORE} before");
+    let first = include_str!("figure/custom-guide.md").lines().next().unwrap();
+    assert!(first.contains("check whether `plot` draws it"), "{first}");
+    assert!(first.contains("custom is for what no plot can draw"), "{first}");
+}
+
+/// Draw saved custom views again through this tree, to look at them before and after a change.
+/// Each `.json` file in `$CUSTOM_REPLAY_IN` is one `data` object; each page goes to
+/// `$CUSTOM_REPLAY_OUT/<name>.html` and what the model reads to `<name>.txt`.
+///   CUSTOM_REPLAY_IN=in CUSTOM_REPLAY_OUT=out cargo test -p biorouter-mcp --lib \
+///     autovisualiser::tests::replay_custom_views -- --ignored
+#[tokio::test]
+#[ignore = "replays saved custom views; reads $CUSTOM_REPLAY_IN, writes $CUSTOM_REPLAY_OUT"]
+async fn replay_custom_views() {
+    let input = std::env::var("CUSTOM_REPLAY_IN").expect("set CUSTOM_REPLAY_IN");
+    let output = std::path::PathBuf::from(std::env::var("CUSTOM_REPLAY_OUT").expect("set CUSTOM_REPLAY_OUT"));
+    std::fs::create_dir_all(&output).unwrap();
+    for entry in std::fs::read_dir(input).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let data: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        // Through `render_figure`, as a model's call goes, so the page prints the title as it does in a chat.
+        let params: RenderFigureParams = serde_json::from_value(json!({ "kind": "custom", "data": data })).unwrap();
+        match AutoVisualiserRouter::new().render_figure(Parameters(params)).await {
+            Ok(result) => {
+                std::fs::write(output.join(format!("{name}.html")), decode_html(&result)).unwrap();
+                std::fs::write(output.join(format!("{name}.txt")), result_text(&result)).unwrap();
+            }
+            Err(error) => std::fs::write(output.join(format!("{name}.txt")), error.message.as_ref()).unwrap(),
+        }
+    }
+}
+
+// ===========================================================================
 // Cross-cutting hardening
 // ===========================================================================
 
@@ -439,14 +1014,8 @@ async fn test_chart_blob_escapes_malicious_title() {
     .unwrap();
     let result = router.show_chart(Parameters(params)).await.unwrap();
     let html = decode_html(&result);
-    let start = html.find("const chartData =").unwrap();
-    let snippet: String = html
-        .get(start..)
-        .unwrap_or_default()
-        .chars()
-        .take(300)
-        .collect();
-    assert!(!snippet.contains("</script>"));
+    assert!(!html.contains("<script>alert(1)"));
+    assert!(html.contains("\\u003c/script>\\u003cscript>alert(1)"));
 }
 
 #[tokio::test]
@@ -501,7 +1070,7 @@ async fn generate_gallery() {
     gen!("histogram", render_histogram, RenderHistogramParams, {"data":{"title":"Ages","values":[21,23,25,28,31,33,34,34,35,37,40,41,42,45,52,55,61],"bins":7}});
     gen!("bubble", render_bubble, RenderBubbleParams, {"data":{"title":"Markets","datasets":[{"label":"2024","data":[{"x":10,"y":20,"r":15,"label":"A"},{"x":30,"y":12,"r":8,"label":"B"},{"x":22,"y":28,"r":22,"label":"C"}]}]}});
     gen!("area", render_area, RenderAreaParams, {"data":{"title":"Traffic","labels":["Jan","Feb","Mar","Apr"],"stacked":true,"datasets":[{"label":"Web","data":[10,15,12,18]},{"label":"Mobile","data":[5,9,14,11]}]}});
-    gen!("gauge", render_gauge, RenderGaugeParams, {"data":{"title":"CPU","value":72,"min":0,"max":100,"label":"%","thresholds":[{"value":50,"color":"#2ecc71"},{"value":80,"color":"#f6c945"},{"value":100,"color":"#e74c3c"}]}});
+    gen!("gauge", render_gauge, RenderGaugeParams, {"data":{"title":"CPU","value":72,"min":0,"max":100,"label":"%","thresholds":[{"value":50},{"value":80},{"value":100}]}});
     gen!("volcano", render_volcano, RenderVolcanoParams, {"data":{"title":"DE","points":[{"label":"TP53","log2fc":2.4,"negLog10P":6.1},{"label":"MYC","log2fc":-2.1,"negLog10P":5.2},{"label":"GAPDH","log2fc":0.1,"negLog10P":0.3},{"label":"EGFR","log2fc":1.5,"negLog10P":3.0}]}});
     gen!("manhattan", render_manhattan, RenderManhattanParams, {"data":{"title":"GWAS","points":[{"chrom":"1","pos":100,"negLog10P":3.0},{"chrom":"1","pos":5000,"negLog10P":5.5},{"chrom":"2","pos":200,"negLog10P":8.2,"label":"rs1"},{"chrom":"X","pos":300,"negLog10P":2.0}]}});
 

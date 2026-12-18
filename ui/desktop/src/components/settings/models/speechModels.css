@@ -6,6 +6,12 @@
  * generate under BIOROUTER_NO_HMR.
  */
 
+/* Where speech is transcribed: a plain line on the rows' text, as a catalog tab's tier note is. */
+.br-speech-privacy {
+  margin: 0 0 8px;
+  padding-inline: 12px;
+}
+
 /* An install's bar, beside its Cancel button in the row's trailing cluster. Thin (4px), so the
    row keeps the 56px of a name over one facts line. */
 .br-speech-model-progress {

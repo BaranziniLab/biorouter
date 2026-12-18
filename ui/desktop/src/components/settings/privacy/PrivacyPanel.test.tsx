@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PrivacyPanel, { DISABLE_PHRASE, PRIVACY_TIERS_KEY } from './PrivacyPanel';
 import { PRIVACY_TIERS_RECORD_KEY } from './privacyTiers';
-import { privacyOffStripCopy } from './copy';
+import { currentModelRowCopy, privacyOffStripCopy, privacyRowCopy } from './copy';
 import { __resetDisclosureStoreForTests } from '../../privacy/disclosureCopy';
 
 const mocks = vi.hoisted(() => ({
@@ -33,6 +33,26 @@ vi.mock('../../../utils/userAction', () => ({
 
 const SERVED_LONG =
   'SERVED-COPY-MARKER — this model can read files on this computer.\n\nBiorouter does stop three things.';
+
+/** The model row's help mark, which carries the statement about non-private models. */
+const modelHelp = () =>
+  screen.queryByRole('button', { name: `About ${currentModelRowCopy.label}` });
+/**
+ * The statement as it is announced: the node the help mark names with `aria-describedby`. It is in
+ * the page whether or not the card is open, so reading it here proves a screen reader gets it.
+ */
+const statement = () =>
+  document.getElementById(modelHelp()?.getAttribute('aria-describedby') ?? 'no-help-mark');
+const findStatement = async () => {
+  await waitFor(() => expect(statement()).not.toBeNull());
+  return statement()!;
+};
+/** The card the help mark opens. */
+const card = () => document.querySelector<HTMLElement>('[data-slot="info-tip-content"]');
+const switchRow = () =>
+  document.querySelector<HTMLElement>(
+    '[data-slot="setting-row"][data-setting-id="privacy.tiers"]'
+  )!;
 
 describe('Settings > Privacy', () => {
   beforeEach(() => {
@@ -211,8 +231,8 @@ describe('Settings > Privacy', () => {
       return {
         section,
         heading: screen.queryByRole('heading', { level: 2, name: 'Privacy' }),
-        statement: screen.queryByTestId('non-private-model-statement'),
-        row: section.querySelector('[data-slot="setting-row"]'),
+        statement: statement(),
+        row: switchRow(),
         order: Array.from(section.querySelectorAll('h2, [data-testid], [data-slot="setting-row"]'))
           .map((node) => node.getAttribute('data-testid') ?? node.getAttribute('data-slot') ?? 'h2')
           .join(' > '),
@@ -223,14 +243,14 @@ describe('Settings > Privacy', () => {
       const release = holdReads();
       render(<PrivacyPanel />);
       // The served statement arrives on its own request, not on the switch's.
-      await screen.findByTestId('non-private-model-statement');
+      await findStatement();
 
       const before = landmarks();
       expect(before.heading).not.toBeNull();
       expect(before.row).not.toBeNull();
       expect(before.row).toHaveTextContent('Privacy tiers');
       expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
-      expect(before.order).toBe('h2 > non-private-model-statement > setting-row');
+      expect(before.order).toBe('h2 > privacy-current-model > setting-row');
 
       release();
       await waitFor(() =>
@@ -249,7 +269,7 @@ describe('Settings > Privacy', () => {
     it('holds the switch at its place unpainted, and never shows it as on', async () => {
       const release = holdReads();
       render(<PrivacyPanel />);
-      await screen.findByTestId('non-private-model-statement');
+      await findStatement();
 
       const held = document.querySelector('[data-slot="switch"]') as HTMLElement;
       expect(held).not.toBeNull();
@@ -271,20 +291,16 @@ describe('Settings > Privacy', () => {
       mocks.value = 'off';
       const release = holdReads();
       render(<PrivacyPanel />);
-      await screen.findByTestId('non-private-model-statement');
+      await findStatement();
 
       // `enabled` is unknown, which is not off: no strip, and the statement's "not being stopped
       // right now" line is not printed over a machine that may be protected.
       expect(screen.queryByTestId('privacy-enforcement-off-strip')).toBeNull();
-      expect(screen.getByTestId('non-private-model-statement')).not.toHaveTextContent(
-        /not being stopped/i
-      );
+      expect(statement()).not.toHaveTextContent(/not being stopped/i);
 
       release();
       expect(await screen.findByTestId('privacy-enforcement-off-strip')).toBeInTheDocument();
-      expect(screen.getByTestId('non-private-model-statement')).toHaveTextContent(
-        /not being stopped/i
-      );
+      expect(statement()).toHaveTextContent(/not being stopped/i);
     });
   });
 
@@ -381,15 +397,68 @@ describe('Settings > Privacy', () => {
   describe('the non-private-model disclosure', () => {
     it('states what a public model can reach, above the switch, with enforcement ON', async () => {
       render(<PrivacyPanel />);
-      const statement = await screen.findByTestId('non-private-model-statement');
-      expect(statement).toHaveTextContent(/can read files on this computer/i);
+      const words = await findStatement();
+      expect(words).toHaveTextContent(/can read files on this computer/i);
 
       // Above the switch, not below it: a user who reads the first thing on the
-      // screen must meet the limit before the control.
-      const row = screen.getByRole('switch', { name: /Privacy tiers/ }).closest('div');
-      expect(
-        statement.compareDocumentPosition(row!) & Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy();
+      // screen must meet the limit before the control. Both the words and the mark that opens them.
+      for (const node of [words, modelHelp()!]) {
+        expect(
+          node.compareDocumentPosition(switchRow()) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+      }
+    });
+
+    // Owner, 2026-12-14: good to have, too heavy at rest. The statement folds behind the help mark
+    // every other row explains itself with, and it still has to open whole, stay when it is asked
+    // to, and reach a person who uses no pointer.
+    it('shows no paragraph at rest: two rows, each with its help mark', async () => {
+      render(<PrivacyPanel />);
+      await findStatement();
+      const panel = screen.getByRole('region', { name: 'Privacy' });
+      expect(card()).toBeNull();
+      expect(within(panel).getAllByRole('button')).toHaveLength(2);
+      expect(panel.querySelectorAll('[data-slot="setting-row"]')).toHaveLength(2);
+      for (const prose of panel.querySelectorAll('p')) {
+        expect(prose.closest('.sr-only'), prose.textContent ?? '').not.toBeNull();
+      }
+      // The switch's own sentence folds too, and the switch still hears it.
+      const sentence = within(panel).getByText(privacyRowCopy.help);
+      expect(sentence).toHaveClass('sr-only');
+      expect(screen.getByRole('switch', { name: /Privacy tiers/ })).toHaveAccessibleDescription(
+        privacyRowCopy.help
+      );
+    });
+
+    it('opens every word of it on a click, keeps it open, and closes on Escape', async () => {
+      const user = userEvent.setup();
+      render(<PrivacyPanel />);
+      const words = await findStatement();
+      await user.click(modelHelp()!);
+      expect(modelHelp()).toHaveAttribute('data-pinned', 'true');
+      // The card is the same nodes drawn again: the title, then each served paragraph.
+      expect(card()!.innerHTML).toBe(words.innerHTML);
+      expect([...card()!.querySelectorAll('p')].map((p) => p.textContent)).toEqual([
+        'A non-private model is not hosted by your institution.',
+        ...SERVED_LONG.split('\n\n'),
+      ]);
+      await user.unhover(modelHelp()!);
+      expect(card()).not.toBeNull();
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(card()).toBeNull());
+    });
+
+    it('opens from the keyboard alone', async () => {
+      const user = userEvent.setup();
+      render(<PrivacyPanel />);
+      await findStatement();
+      await user.tab();
+      expect(modelHelp()).toHaveFocus();
+      expect(card(), 'Tab previews it').not.toBeNull();
+      await user.keyboard('{Enter}');
+      expect(modelHelp()).toHaveAttribute('data-pinned', 'true');
+      await user.tab();
+      await waitFor(() => expect(card()).not.toHaveTextContent('SERVED-COPY-MARKER'));
     });
 
     it('the panel states the limit even when enforcement is off', async () => {
@@ -407,9 +476,7 @@ describe('Settings > Privacy', () => {
       expect(strip).toHaveTextContent(
         /Turning them back on restores them for what is already marked private/i
       );
-      expect(await screen.findByTestId('non-private-model-statement')).toHaveTextContent(
-        /can read files on this computer/i
-      );
+      expect(await findStatement()).toHaveTextContent(/can read files on this computer/i);
     });
 
     it('with the feature off, it does not repeat the guarantee as though it still held', async () => {
@@ -419,15 +486,22 @@ describe('Settings > Privacy', () => {
       // screen the user just used to turn it off.
       mocks.value = 'off';
       render(<PrivacyPanel />);
-      const statement = await screen.findByTestId('non-private-model-statement');
-      expect(statement).toHaveTextContent(/not being stopped/i);
+      expect(await findStatement()).toHaveTextContent(/not being stopped/i);
+      // What is on the page without opening anything: the strip that says they are off.
+      expect(screen.getByTestId('privacy-enforcement-off-strip')).toHaveTextContent(
+        /Privacy tiers are off/i
+      );
     });
 
     it('renders nothing rather than inventing prose when the copy cannot be fetched', async () => {
       mocks.getPrivacyDisclosure.mockRejectedValue(new Error('offline'));
       render(<PrivacyPanel />);
       await waitFor(() => screen.getByRole('switch', { name: /Privacy tiers/ }));
-      expect(screen.queryByTestId('non-private-model-statement')).toBeNull();
+      await waitFor(() => expect(mocks.getPrivacyDisclosure).toHaveBeenCalled());
+      // The row stays, with no mark that would open an empty card.
+      expect(screen.getByTestId('privacy-current-model')).toBeInTheDocument();
+      expect(modelHelp()).toBeNull();
+      expect(screen.getByRole('region', { name: 'Privacy' }).querySelector('p')).toBeNull();
     });
   });
 

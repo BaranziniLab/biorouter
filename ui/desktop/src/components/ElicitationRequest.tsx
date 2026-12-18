@@ -1,160 +1,123 @@
-import { useLayoutEffect, useState } from 'react';
-import { RuntimePrompt, useRuntimeButton } from '../a2ui/RuntimePrompt';
-import { ActionRequired } from '../api';
-import JsonSchemaForm from './ui/JsonSchemaForm';
-import type { JsonSchema } from './ui/JsonSchemaForm';
-import { Check, X } from './icons/app-icons';
+import { useContext, useMemo, useState } from 'react';
+import { answerData, askFromJsonSchema } from '../a2ui/ask/fromJsonSchema';
+import { hasFreeWords, wordsByField } from '../a2ui/ask/answerWords';
+import { answerFailureText } from '../a2ui/ask/answerFailure';
+import { AskBlock } from '../a2ui/ask/AskBlock';
+import type { Answer, Ask } from '../a2ui/ask/types';
+import { AskStateContext, useAskPane } from '../a2ui/askPane';
+import { foldMessages, parseMessages, resolveComponents } from '../a2ui/engine';
+import type { Prompt } from '../a2ui/protocol';
+import { surfaceAsk } from '../a2ui/surfaceAsk';
+import { SurfaceView, type Asking } from '../a2ui/SurfaceView';
+import type { ActionRequiredData } from '../api';
 import { describeRequestFailure } from '../utils/conversionUtils';
 import { isBrowserSurface } from '../utils/surface';
-import { TranscriptRow } from './TranscriptRow';
-import { APPROVAL_COPY, ELICITATION_COPY } from './toolCallCopy';
-import { Disclosure } from './ui/disclosure';
-import { InfoTip } from './ui/info-tip';
-import { foldForHelp } from '../utils/proseFold';
+import type { ArtifactSource } from './artifacts/artifactTypes';
+import { extensionDisplayName } from './settings/extensions/extensionDisplayName';
 
 interface ElicitationRequestProps {
-  isCancelledMessage: boolean;
-  isClicked: boolean;
-  actionRequiredContent: ActionRequired & { type: 'actionRequired' };
-  /** `null` answers Cancel: the extension is told the person declined. */
-  onSubmit: (elicitationId: string, userData: Record<string, unknown> | null) => Promise<void>;
+  request: Extract<ActionRequiredData, { actionType: 'elicitation' }>;
+  /** The agent went on without an answer, because the person passed it (`wasSkipped`). */
+  skipped?: boolean;
+  onPrompt?: Prompt;
+  onOpenArtifact?: (artifact: ArtifactSource) => void;
 }
 
-export default function ElicitationRequest({
-  isCancelledMessage,
-  isClicked,
-  actionRequiredContent,
-  onSubmit,
-}: ElicitationRequestProps) {
-  const externalOutcome = isClicked ? 'sent' : isCancelledMessage ? 'canceled' : null;
-  const [outcome, setOutcome] = useState<'sent' | 'canceled' | null>(externalOutcome);
-  const settledOutcome = outcome ?? externalOutcome;
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const browserUnavailable = isBrowserSurface();
-
-  // Latch Stop at commit, before an in-flight delivery can finish; a delivered
-  // answer may precede its transcript event and must keep its earlier outcome.
-  useLayoutEffect(() => {
-    if (externalOutcome !== null) {
-      setOutcome((current) => current ?? externalOutcome);
-    }
-  }, [externalOutcome]);
-
-  if (actionRequiredContent.data.actionType !== 'elicitation') {
-    return null;
+/** The view Biorouter's own question came with. Without one that asks, it is read from its schema. */
+function viewsFrom(source: string | undefined) {
+  if (!source) return undefined;
+  try {
+    const views = foldMessages(parseMessages(source));
+    return views.some((view) => surfaceAsk(resolveComponents(view))) ? views : undefined;
+  } catch {
+    return undefined;
   }
+}
 
-  const { id: elicitationId, message, requested_schema } = actionRequiredContent.data;
+/**
+ * A question a tool asked while the agent works. One of Biorouter's own is the same block as a
+ * question in an answer, and once the agent has gone on it can still be answered as a message. One
+ * from another server says which extension asks, and only that call can take the answer.
+ */
+export default function ElicitationRequest({
+  request,
+  skipped,
+  onPrompt,
+  onOpenArtifact,
+}: ElicitationRequestProps) {
+  const { id, message, requested_schema: schema, server, surface } = request;
+  const pane = useAskPane();
+  const standing = useContext(AskStateContext);
+  const [error, setError] = useState('');
+  const source = surface ? JSON.stringify(surface) : undefined;
+  const views = useMemo(() => viewsFrom(source), [source]);
+  const form = useMemo(
+    () => ({
+      ...askFromJsonSchema(message, schema, server ? extensionDisplayName(server) : undefined),
+      key: id,
+    }),
+    [id, message, schema, server]
+  );
 
-  const handleSubmit = async (formData: Record<string, unknown> | null) => {
-    if (browserUnavailable || submitting || settledOutcome !== null) return;
-    setSubmitting(true);
-    setError(null);
+  // The page `biorouter serve` opens cannot end a wait, so there the question waits for the reply.
+  const now = standing === 'waiting' && isBrowserSurface() ? 'soon' : standing;
+  const state = pane && (views || now === 'waiting') ? now : 'closed';
+
+  /** Says what went wrong. The question keeps what was filled in and can be sent again. */
+  const attempt = async <T,>(run: () => Promise<T>): Promise<T> => {
+    setError('');
     try {
-      await onSubmit(elicitationId, formData);
-      setOutcome((current) => current ?? (formData === null ? 'canceled' : 'sent'));
+      return await run();
     } catch (failure) {
-      setError(describeRequestFailure(failure));
-    } finally {
-      setSubmitting(false);
+      // One sentence for the person; the whole failure, with its fields, for whoever debugs it.
+      setError(answerFailureText(failure));
+      console.warn('An answer to a question did not arrive:', describeRequestFailure(failure));
+      throw failure;
     }
   };
-
-  // Resolved states are transcript rows: the card has done its job.
-  if (settledOutcome === 'canceled') {
-    return (
-      <div className="biorouter-message-content text-body">
-        <TranscriptRow icon={X} label={ELICITATION_COPY.canceled} />
-      </div>
-    );
-  }
-
-  if (settledOutcome === 'sent') {
-    return (
-      <div className="biorouter-message-content text-body">
-        <TranscriptRow icon={Check} label={ELICITATION_COPY.sent} />
-      </div>
-    );
-  }
-
-  // Asking: the one card recipe. The question is the card's title; the form
-  // and its action follow. One box, not a bubble glued to a form.
-  //
-  // A server often writes a paragraph of instructions here. The title is its
-  // first sentence; the rest is the info icon beside it, or a Details
-  // disclosure under it when longer, so the form stays in reach (owner,
-  // 2026-11-13: no solid chunk of text, every word one hover or click away).
-  const { lead, tip, details } = foldForHelp(message || ELICITATION_COPY.fallbackQuestion);
+  const asking: Asking = {
+    state,
+    host: pane?.host,
+    skipped,
+    draft: (words) => pane?.edit(words),
+    skip: () => attempt(async () => pane?.skip(id)),
+    send(words: string, answer: Answer, ask: Ask) {
+      if (!pane) return false;
+      if (state === 'open') return pane.send(words, ask.key);
+      return attempt(() =>
+        hasFreeWords(ask, answer)
+          ? pane.say(id, words)
+          : pane.answer(id, views ? wordsByField(ask, answer) : answerData(ask, answer), words)
+      );
+    },
+  };
   return (
-    <RuntimePrompt key={elicitationId} title="Information request">
-      <div className="biorouter-message-content br-action-card br-fill-surface br-enter text-body">
-        <div className="text-label text-text-default">
-          {lead}
-          {tip ? (
-            <>
-              {' '}
-              <InfoTip label={ELICITATION_COPY.moreName} help={tip} />
-            </>
-          ) : null}
+    <div className="biorouter-message-content text-body">
+      {views ? (
+        views.map((view) => (
+          <SurfaceView
+            key={view.surfaceId}
+            surface={view}
+            asking={asking}
+            onPrompt={onPrompt}
+            viewKey={id}
+            onOpenArtifact={onOpenArtifact}
+          />
+        ))
+      ) : (
+        <div className="br-a2ui not-prose">
+          <AskBlock
+            ask={form}
+            {...asking}
+            send={(words, answer) => asking.send(words, answer, form)}
+          />
         </div>
-        {details ? (
-          <Disclosure label={ELICITATION_COPY.more}>
-            <p className="whitespace-pre-wrap text-body text-text-default">{details}</p>
-          </Disclosure>
-        ) : null}
-        {browserUnavailable ? (
-          <p role="status" className="text-body text-text-muted">
-            {APPROVAL_COPY.browserCannotApprove}{' '}
-            <InfoTip
-              label={APPROVAL_COPY.browserCannotApproveName}
-              help={APPROVAL_COPY.browserCannotApproveWhy}
-            />
-          </p>
-        ) : (
-          <>
-            {error && (
-              <p role="alert" className="text-supporting text-text-danger">
-                {error}
-              </p>
-            )}
-            <RuntimeForm
-              schema={requested_schema as JsonSchema}
-              submitting={submitting}
-              onAnswer={handleSubmit}
-            />
-          </>
-        )}
-      </div>
-    </RuntimePrompt>
-  );
-}
-
-// The native form handles validation and keyboard submission. Only its committed answer
-// reaches onAnswer, directly, without copying any entered data into the renderer event.
-function RuntimeForm({
-  schema,
-  submitting,
-  onAnswer,
-}: {
-  schema: JsonSchema;
-  submitting: boolean;
-  onAnswer: (answer: Record<string, unknown> | null) => Promise<void>;
-}) {
-  const submit = useRuntimeButton(
-    'submit',
-    submitting ? ELICITATION_COPY.submitting : ELICITATION_COPY.submit
-  );
-  const cancel = useRuntimeButton('cancel', ELICITATION_COPY.cancel);
-  return (
-    <fieldset disabled={submitting} className="min-w-0">
-      <JsonSchemaForm
-        schema={schema}
-        onSubmit={(answer) => submit.press(() => void onAnswer(answer))}
-        onCancel={() => cancel.press(() => void onAnswer(null))}
-        cancelLabel={cancel.label}
-        submitLabel={submit.label}
-      />
-    </fieldset>
+      )}
+      {error && state !== 'closed' && (
+        <p role="alert" className="text-supporting text-text-danger">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

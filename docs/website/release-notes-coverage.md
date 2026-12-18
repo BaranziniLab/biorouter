@@ -4,7 +4,8 @@
 > v1.94.8, where the website documents it, and what the documentation sweep of 2026-12-04
 > changed, with rows added since for the features later releases ship and the site documents.
 > **Status:** Current. Made on 2026-12-04 from the release notes v1.75.2 to v1.94.8; the v1.95.0
-> rows were added on 2026-12-10. The tables now include v1.96.0.
+> rows were added on 2026-12-10. The tables now include v1.96.0, and the v1.96.1 rows were added
+> on 2026-12-16.
 > **Audience:** maintainers and agents who edit the website documentation.
 
 Each row is one feature, grouped under the website page that documents it. **Where documented**
@@ -40,6 +41,9 @@ Source: [`pages/app.html`](pages/app.html).
 | Desktop navigation and preferences | v1.96.0 | `#app-window`, `#app-sidebar`, `#app-settings`, `#app-subagents`, `#app-tabs` | Updated the chat list, summary, tab controls, Models page and paths through Settings. |
 | Skills, extensions and workflows | v1.96.0 | `#app-library`, `#extensions-add`, `#skills`, `#workflows-save-run-share` | Explained local search, marketplace listings and how to add or import items. |
 | Questions from a selection | v1.96.0 | `#app-chat`, `#app-panel` | Covered quoting messages and local files, reviewing chart values and keeping the sort order with a selection. |
+| Figures in the answer and one side panel | v1.96.1 | `#app-window`, `#app-panel` | Rewrote both for v1.96.1, replacing the panel text of the older row above. Figures and reports are drawn in the answer, with **Ask about it**, **Copy**, **Open in the side panel** and **More**, and a long report shows its first three figures and a button for the rest. The panel opens by itself only for an application the chat has just built or launched, or for something the agent shows there. Added the start page and dropping a file, folder or link, the one bar and what folds into **⋯** in a narrow panel, document zoom, **Show files**, and **Select an area**, which replaced **Send a region to the chat**. Added that the agent is told which tabs are open and reads the one in front, **Hide from the agent**, the site question for a public model, and what a `biorouter serve` browser cannot do. |
+| Keys, menu letters and tabs | v1.96.1 | `#app-shortcuts`, `#app-sidebar`, `#app-menus` | Unchanged in this update. The shortcut table is made from the app's list of keys (`npm run shortcuts` in `ui/desktop`), and the pages already say how to press a menu letter, that the File menu holds Settings and Exit on Windows and Linux, and where Quick Launcher is. |
+| Usage and cost report | v1.96.1 | `#app-settings`; Command line `#cli-other` | Corrected the table's groups to **Model**, **Provider**, **Chat** and **Day**, as the report's switch reads them, and added that by day the rows read newest first. The Command line page already gave `biorouter usage --by` and `--csv`. |
 
 ## Command line
 
@@ -123,6 +127,7 @@ Source: [`pages/extensions.html`](pages/extensions.html).
 | Memory: forgetting one memory, and the standalone server | v1.89.0 | `#extensions-built-in` (Memory); Command line `#cli-other` (`mcp`) | Added. Forgetting removes only the memory whose whole text the agent names, and the agent is told when none matches. The `memory` server started with `biorouter mcp` refuses global memory, because nothing in front of it can ask you to approve, and memory for one project works as usual. |
 | Auto Visualiser | v1.85.4, v1.89.4, v1.91.0 | `#extensions-built-in` | A2UI now includes these figures. |
 | A2UI | v1.96.0 | `#extensions-built-in`, `#app-chat`, `#cli-other` | Explained interactive answers, text summaries, compatibility with saved figures and how a disabled preference carries over. |
+| Plot figures | v1.96.1 | `#extensions-built-in` (A2UI) | Corrected 32 figure types to 34 figure kinds, and added kind `plot`: a figure drawn from your table with a short script of layers, which Biorouter runs once before the answer shows it, with a link to the Plot figures guide. |
 | BAAM extension installs | v1.85.0, v1.89.5, v1.94.5, v1.94.7, v1.94.8 | `#extensions-add` | Added renamed ids (`cdw`, `ucsfomop`, `spoke`, `gptr`) that keep their old names working, that a `.brxt` needs `uv` and installs the versions in its `uv.lock`, that a failed install puts the old version back, that an agent install works in that chat at once, and where each extension's credit shows. The configure example now uses `cdw`. Added removal in a terminal: `biorouter extension remove` with the name `biorouter extension list` shows, or the **Removal id** it prints for one installed under its older id, and `--purge` for the installed files. Added that an extension you install yourself is not added to a chat already open; turn it on in the **+** popover. |
 | Skills catalog and packages | v1.76.1, v1.86.0, v1.88.6, v1.89.0, v1.89.5, v1.89.8, v1.90.2, v1.94.5, v1.94.7 | `#skills`; `#extensions-add` (From BAAM, the search paragraph) | Added that search in **Browse marketplace** reads a skill query word by word, as it does for extensions (see the BAAM rows below). The single Knowledge context and skill credits are not named. |
 | Multi monitor screen capture | v1.86.0 | Not on the site: it is a detail of one Copilot tool, and the site does not list Copilot's tools one by one. | Left out. |
@@ -138,6 +143,7 @@ Source: [`pages/workflows.html`](pages/workflows.html).
 | Schedules | v1.85.0, v1.89.0, v1.90.3, v1.90.4, v1.90.5, v1.93.1, v1.94.5 | `#workflows-scheduling` (The Scheduler page; From the command line; What a scheduled run needs), `#workflows-approval` | Added that deleting a schedule keeps its workflow, that a failed last run shows **Failed** and the error under **Last error**, and that a run whose retry checks run out counts as failed. Added that deleting a workflow, in **Workflows** or through the agent, deletes the schedules that run that file, such as one set with **Schedule…**, while one made with **New schedule** or `biorouter schedule add` runs its own copy and stays. Added the other runs that count as failed (a run you stop, whose error says so, and a run in which a tool asked for approval), that **Last run** keeps the time of the last run that succeeded, and removed the Next release marker from the usage limit paragraph. Corrected the terminal path: a service reached with the secret key refuses a change only when this terminal is set up with a public model and the schedule runs on a private model or came from a private chat. The approval cards, the terminal confirmations and the 60 second pickup already matched the code. |
 | Daily Meditation workflow | v1.88.1, v1.93.0 | `#workflows-scheduling` (The Scheduler page; What a scheduled run needs) | Added that Biorouter updates an unedited Meditation workflow from an earlier release, recreates a deleted schedule, and that **Reset data** restores both. Added that a run failing during setup leaves no empty chat, for every schedule. |
 | Goals, loops and monitors | v1.85.0, v1.85.2, v1.88.0 | The agent loop `#agentloop-goal`, `#agentloop-decisions`; `#workflows-scheduling` (From a chat: /schedule and /loop); Extensions `#extensions-built-in` (Todo) | Unchanged. The Todo tool names and checkpoints are not named. The limits of 100 runs and 20 evaluations were not checked in code this time. |
+| A workflow's own icon | v1.96.1 | `#workflows-fields` (`icon`) | Unchanged in this update. The fields table already gives `icon`, the text of an `icon.svg` written as a block under the `icon` key, and the plain mark a workflow with no icon shows. |
 
 ## Knowledge bases
 
@@ -246,8 +252,8 @@ Source: [`landing/baam.html`](../../landing/baam.html), published as `https://bi
 ## Still left out
 
 Every feature the sweep's second round looked at is now documented at least in part. These parts
-of them are not. The v1.95.0 rows at the end are features that release shipped and the site does
-not describe yet.
+of them are not. The v1.95.0 and v1.96.1 rows at the end are features those releases shipped and
+the site does not describe yet.
 
 | Feature | Release | What is left out | Why |
 |---|---|---|---|
@@ -275,6 +281,11 @@ not describe yet.
 | Subagent approvals reach a person | v1.89.0 | That a chat higher in the chain never answers for a rule that always asks. | Not checked in code this round. |
 | Settings from a chat | v1.95.0 | The **Settings** capability: a chat that reads and changes Biorouter's settings when you ask, the approval card for a change that loosens a protection, and the **Undo** and **Open in Settings** row for each change. | Not on the site yet. The built-in table on Extensions, which gives the defaults of v1.95.0, lists no Settings or Models capability. |
 | Local decision models on Llama Server | v1.95.0 | The Clef decision models on a second Llama Server, the memory fit the Models page and install cards state, and installing one from a chat. | Not on the site yet. The Decision models page still says Biorouter installs decision models only into an Ollama on this computer. |
+| Questions the agent asks you | v1.96.1 | The row of short answers above the message box, questions that pause the turn with **Skip**, what happens after four minutes with no answer, **Continue**, controls that move a chart with **Use these values**, and the questions in an interactive terminal. | Not on the site yet. The Chat section still says form answers start as drafts, which v1.96.1 changed for short answers. |
+| Figure looks, error bars and numbers at risk | v1.96.1 | One style for every figure, asking for a look, the quick looks after **Ask about it**, error bars, numbers at risk under a Kaplan-Meier curve, and names that wrap before any is left out. | Not on the site yet. |
+| Package icons for skills and extensions | v1.96.1 | The icon a skill, bundle or extension ships, the plain mark when it has none, and `biorouter icon check`. | Not on the site yet. Only a workflow's `icon` field is on the Workflows page. |
+| Skill bundles as one row | v1.96.1 | A bundle as one row with one switch, Claude Code and Codex plugin folders as bundles, and several links into one folder as one bundle. | Not on the site yet. |
+| Empty replies, right-click on a word, table rows | v1.96.1 | That an empty reply says so and why, that a right-click with nothing selected selects the word under the pointer, and that a table shows 12 rows in the answer and 50 in the side panel, with a filter from 13 rows. | Not on the site yet. The Models and providers page says an empty reply is asked for once more and a second one ends the turn with a note. |
 
 ## Related documentation
 

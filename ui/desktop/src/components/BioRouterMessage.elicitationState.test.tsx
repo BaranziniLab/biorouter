@@ -1,11 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import BioRouterMessage from './BioRouterMessage';
 import type { Message } from '../api';
 import { createElicitationResponseMessage } from '../types/message';
+import { testAskPane } from '../test/askPane';
 import { TURN_STOPPED_NOTICE } from './conversation/turnStoppedNotice';
 
 vi.mock('./MarkdownContent', () => ({ default: () => null }));
+
+let chat = testAskPane();
 
 function request(id = 'elicitation-1'): Message {
   return {
@@ -51,92 +54,108 @@ function newTurn(): Message {
   };
 }
 
-function card(message: Message, messages: Message[], submit = vi.fn(async () => undefined)) {
-  return (
+/** The asking message as the chat draws it. While the turn runs, its call waits for the answer. */
+const draw = (message: Message, messages: Message[], running = true) =>
+  chat.inChat(
     <BioRouterMessage
       sessionId="elicitation-state-fixture"
       message={message}
       messages={messages}
       toolCallNotifications={new Map()}
-      submitElicitationResponse={submit}
+      liveChat
+      turnActive={running}
+      onA2UIPrompt={running ? undefined : vi.fn()}
       onRunInTerminal={null}
       onOpenArtifact={vi.fn()}
     />
   );
-}
+const controls = () => [
+  ...screen.queryAllByRole('button', { name: /^(Send|Skip)$/ }),
+  ...screen.queryAllByRole('textbox'),
+];
 
-describe('ordinary elicitation state from the stored transcript', () => {
-  it('keeps an answered card settled after history reload without exposing its answer', () => {
+beforeEach(() => {
+  chat = testAskPane();
+});
+
+describe('a waiting question, read from the stored transcript', () => {
+  it('stays closed after an answer, through a reload, without repeating what was answered', () => {
     const message = request();
     const answer = createElicitationResponseMessage('elicitation-1', {
       cohort: 'synthetic stored answer',
     });
-    render(card(message, [message, answer]));
-
-    expect(screen.getByText('Information sent')).toHaveClass('br-transcript-row-label');
-    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
-    expect(screen.queryByRole('textbox', { name: /^Cohort/ })).toBeNull();
+    render(draw(message, [message, answer]));
+    expect(screen.getByText('Which synthetic cohort?')).toBeVisible();
+    expect(controls()).toEqual([]);
     expect(screen.queryByText('synthetic stored answer')).toBeNull();
   });
 
-  it('settles an already mounted card when its durable answer arrives', () => {
+  it('closes in front of the person when its answer is stored, from here or another window', () => {
     const message = request();
-    const view = render(card(message, [message]));
-    expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
-
+    const view = render(draw(message, [message]));
+    expect(controls()).toHaveLength(3);
     const answer = createElicitationResponseMessage('elicitation-1', { cohort: 'synthetic' });
-    view.rerender(card(message, [message, answer]));
-
-    expect(screen.getByText('Information sent')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
+    view.rerender(draw(message, [message, answer]));
+    expect(controls()).toEqual([]);
   });
 
-  it('removes the pending form after Stop before a late answer can be submitted', () => {
+  it('closes at Stop, before a late answer can be sent', () => {
     const message = request();
-    const submit = vi.fn(async () => undefined);
-    const view = render(card(message, [message], submit));
-    fireEvent.change(screen.getByRole('textbox', { name: /^Cohort/ }), {
+    const view = render(draw(message, [message]));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Cohort' }), {
       target: { value: 'synthetic late answer' },
     });
-
-    view.rerender(card(message, [message, stopped()], submit));
-
-    expect(screen.getByText('Information request canceled')).toHaveClass('br-transcript-row-label');
-    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
-    expect(screen.queryByRole('textbox', { name: /^Cohort/ })).toBeNull();
-    expect(submit).not.toHaveBeenCalled();
+    view.rerender(draw(message, [message, stopped()]));
+    expect(controls()).toEqual([]);
+    expect(chat.parts.answerWaiting).not.toHaveBeenCalled();
   });
 
-  it('preserves an answer acknowledged before the same turn was stopped', () => {
+  it('says Skipped once the agent went on without an answer', () => {
     const message = request();
-    const answer = createElicitationResponseMessage('elicitation-1', { cohort: 'synthetic' });
-    render(card(message, [message, answer, stopped()]));
-
-    expect(screen.getByText('Information sent')).toBeInTheDocument();
-    expect(screen.queryByText('Information request canceled')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull();
+    const passed = {
+      ...createElicitationResponseMessage('elicitation-1', {}),
+      content: [
+        {
+          type: 'actionRequired',
+          data: { actionType: 'elicitationResponse', id: 'elicitation-1', user_data: null },
+        },
+      ],
+    } as Message;
+    const on = { ...stopped(), id: 'on', content: [{ type: 'text', text: 'I took both.' }] };
+    render(draw(message, [message, passed, on as Message]));
+    expect(screen.getByText('Skipped')).toBeVisible();
+    expect(controls()).toEqual([]);
   });
 
-  it('does not apply a different request answer or an earlier turn Stop to a fresh form', () => {
+  it('is not closed by the answer to another question, nor by an earlier turn’s Stop', () => {
     const old = request('old-elicitation');
     const message = request('fresh-elicitation');
     const oldAnswer = createElicitationResponseMessage('old-elicitation', { cohort: 'synthetic' });
-    render(card(message, [old, oldAnswer, stopped(), newTurn(), message]));
-
-    expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
-    expect(screen.queryByText('Information sent')).toBeNull();
-    expect(screen.queryByText('Information request canceled')).toBeNull();
+    render(draw(message, [old, oldAnswer, stopped(), newTurn(), message]));
+    expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled();
+    expect(screen.queryByText('Skipped')).toBeNull();
   });
 
-  it('does not use an answer before the card or a later user turn Stop as its settlement', () => {
+  it('closes when the turn ended or the person wrote on: no call is left to answer', () => {
     const message = request();
-    const earlierAnswer = createElicitationResponseMessage('elicitation-1', {
-      cohort: 'synthetic',
-    });
-    render(card(message, [earlierAnswer, message, newTurn(), stopped()]));
+    const view = render(draw(message, [message], false));
+    expect(controls()).toEqual([]);
+    view.rerender(draw(message, [message, newTurn()]));
+    expect(controls()).toEqual([]);
+  });
 
-    expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
-    expect(screen.queryByText('Information sent')).toBeNull();
-    expect(screen.queryByText('Information request canceled')).toBeNull();
+  it('is only read where its chat has no pane', () => {
+    const message = request();
+    render(
+      <BioRouterMessage
+        sessionId="elicitation-state-fixture"
+        message={message}
+        messages={[message]}
+        toolCallNotifications={new Map()}
+        onRunInTerminal={null}
+        onOpenArtifact={vi.fn()}
+      />
+    );
+    expect(controls()).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-// Leaflet-based geo tool: choropleth (value-shaded regions from GeoJSON).
+// Geo tool: choropleth (value-shaded regions from GeoJSON).
 
 #[derive(Debug, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct ChoroplethData {
@@ -77,9 +77,9 @@ Provide GeoJSON you have already obtained (e.g. read from a file or fetched). Ex
         render(
             "ui://choropleth/map",
             "choropleth",
-            "Choropleth map created for the artifact panel.",
+            "Choropleth map created.",
             include_str!("templates/choropleth_template.html"),
-            &[Asset::Leaflet],
+            &[Asset::Land],
             &[("{{CHOROPLETH_DATA}}", &data_json)],
         )
     }

@@ -2,6 +2,7 @@
  * The Biorouter Browser's state as the renderer sees it. Types only, so the preload bridge, the
  * main process and the renderer share one definition without the preload importing main code.
  */
+import type { CommandId } from '../shortcuts/registry';
 
 /**
  * A one line note under the browser bar, with at most one action. Notes say what the browser did
@@ -61,6 +62,19 @@ export type EmbeddedBrowserState = {
   zoomFactor?: number;
   bookmarked?: boolean;
   find?: EmbeddedBrowserFind | null;
+  /**
+   * What the agent's rule (context.md 4.1) knows of this page, as main decides it; the panel only
+   * draws it. `site`: the host without `www.`, or `app:<id>` for a Biorouter application; null
+   * when it has none.
+   */
+  site: string | null;
+  /** The person's answer for `site` in this chat, under the chat's current provider (4.2). */
+  answer: 'yes' | 'no' | null;
+  /**
+   * A public model can never read it: the page is on this computer or its network, or it is an
+   * application whose own agent may run on a private model (4.6).
+   */
+  local: boolean;
 };
 
 /** A browser tab a page opened (`target=_blank`, a middle click); the panel shows it as a tab. */
@@ -69,13 +83,17 @@ export type EmbeddedBrowserOpened = {
   viewId: string;
   url: string;
   foreground: boolean;
+  /** The page that opened it is hidden from the agent, so it starts hidden too (context.md 4.1). */
+  hidden: boolean;
+  /** The agent's when its own running operation opened it, else the person's. */
+  openedBy: 'person' | 'agent';
 };
 
-/** A browser key pressed while the page had focus, for the panel to act on. */
-export type EmbeddedBrowserShortcut = {
-  viewId: string;
-  action: 'focus-address' | 'find' | 'close-tab';
-};
+/** A key pressed while a page had the keyboard, for the panel to act on. `command` is one of the app's own. */
+export type EmbeddedBrowserShortcut = { viewId: string } & (
+  | { action: 'focus-address' | 'find' | 'close-tab' }
+  | { action: 'command'; command: CommandId }
+);
 
 export type EmbeddedBrowserSuggestion = { url: string; title: string; bookmarked: boolean };
 /** `folder` names an imported bookmark's folder ("Imported from Chrome (Work) / Bookmarks bar"). */

@@ -18,6 +18,8 @@ import { flushSync } from 'react-dom';
 
 import type { SessionSummary } from '../../api';
 import { useDiverge } from '../../hooks/useDiverge';
+import { useCommandSlot } from '../../shortcuts/commandSlots';
+import { matches } from '../../shortcuts/match';
 import { toastError, toastSuccess } from '../../toasts';
 import { deleteConversation } from '../../utils/deleteConversation';
 import { exportConversation } from '../../utils/exportConversation';
@@ -30,6 +32,7 @@ import {
   useAcpExpansion,
 } from '../chats/acpGroups';
 import { ChatKindIcon } from '../chats/ChatKindIcon';
+import { useChatKindHint } from '../chats/useChatKindHint';
 import { chatKindOf } from '../chats/chatKind';
 import {
   ChatRowContextMenuContent,
@@ -117,10 +120,6 @@ function hoverCardOffset() {
  * (`diverged_from`, `parent_session_id`, `session_type`) and the Crew task
  * folder over the title.
  */
-
-function isMacPlatform(): boolean {
-  return typeof window !== 'undefined' && window.electron?.platform === 'darwin';
-}
 
 export function formatTimeSinceLastWorked(updatedAt: string, now = Date.now()): string {
   const timestamp = Date.parse(updatedAt);
@@ -452,6 +451,7 @@ const RecentChatRow = memo(function RecentChatRow({
 }: RecentChatRowProps) {
   const title = shownTitle(session);
   const publicNote = chatPublicNote(session);
+  const kindHint = useChatKindHint(session, session.privacy_tier);
   const accessibleLabel = isRunning
     ? sidebarCopy.chats.openRunningChat(title)
     : sidebarCopy.chats.openChat(title);
@@ -533,7 +533,7 @@ const RecentChatRow = memo(function RecentChatRow({
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'F2' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if (matches(event, 'row.rename')) {
       event.preventDefault();
       onStartRename(session.id);
       return;
@@ -589,6 +589,8 @@ const RecentChatRow = memo(function RecentChatRow({
               onOpen(session.id, session.name.trim() || undefined, session.user_set_name)
             }
             aria-label={accessibleLabel}
+            // The label hides the glyph's own name from a screen reader.
+            aria-description={kindHint ?? undefined}
             aria-current={isActive ? 'page' : undefined}
           >
             {/* One glyph, two facts: the shape says what the chat IS, and a
@@ -627,6 +629,7 @@ const RecentChatRow = memo(function RecentChatRow({
             <div data-testid={`recent-chat-summary-${session.id}`}>
               {titleIsCut ? <p className="line-clamp-2">{title}</p> : null}
               <p>{chatHoverDetail(session, homeDir)}</p>
+              {kindHint ? <p data-testid={`recent-chat-kind-${session.id}`}>{kindHint}</p> : null}
               {publicNote ? (
                 <p data-testid={`recent-chat-public-note-${session.id}`}>{publicNote}</p>
               ) : null}
@@ -772,7 +775,7 @@ function FolderHeader({
               className="w-56"
               onCloseAutoFocus={keepFocusOffAfterPointerClose}
             >
-              <DropdownMenuItem onSelect={() => void copyPath()}>
+              <DropdownMenuItem action="copy-path" onSelect={() => void copyPath()}>
                 {sidebarCopy.folder.copyPath}
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -1343,9 +1346,9 @@ export default function RecentChats({
     (sessionId: string) => {
       const session = sessions.find((candidate) => candidate.id === sessionId);
       if (!session) return;
-      // Whatever started the edit (F2, ⌘⌥R, the menu), the rows hold still
+      // Whatever started the edit (F2, ⌥⌘R, the menu), the rows hold still
       // while the person types, as they do under the pointer (`holding`).
-      // The editor mounts in the chat's row. ⌘⌥R names the chat you are in, and
+      // The editor mounts in the chat's row. ⌥⌘R names the chat you are in, and
       // in a long list that row may lie past the lines drawn so far (R-28): draw
       // up to it, or the list would hold still around an editor nobody can see.
       const needed = linesToDrawRow(shown, sessionId, headerLines);
@@ -1443,21 +1446,18 @@ export default function RecentChats({
     scrollRowIntoView(container, row);
   }, [reveal, windowed, shown, renderBudget, setRenderBudget]);
 
-  // ⌘⌥R (Ctrl+Alt+R) renames the chat you are in, when its row is listed.
-  useEffect(() => {
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      const mod = isMacPlatform() ? event.metaKey : event.ctrlKey;
-      if (!mod || !event.altKey || event.shiftKey || event.code !== 'KeyR') return;
-      if (!activeSessionId || !sessions.some((session) => session.id === activeSessionId)) return;
-      event.preventDefault();
-      // A closed sidebar is inert and off screen: an editor mounted in it could
-      // not take focus and would sit there unseen. Open it first.
-      if (!sidebarOpen) setSidebarOpen(true);
-      startRename(activeSessionId);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeSessionId, sessions, startRename, sidebarOpen, setSidebarOpen]);
+  // Rename this chat (`chat.rename`): in its row when the row is loaded, and otherwise in the
+  // chat's own header (`ChatTabStrip`).
+  useCommandSlot('rename-row', () => {
+    if (!activeSessionId || !sessions.some((session) => session.id === activeSessionId)) {
+      return false;
+    }
+    // A closed sidebar is inert and off screen: an editor mounted in it could
+    // not take focus and would sit there unseen. Open it first.
+    if (!sidebarOpen) setSidebarOpen(true);
+    startRename(activeSessionId);
+    return true;
+  });
 
   // Delete, behind one confirmation for the list.
   const [pendingDelete, setPendingDelete] = useState<SessionSummary | null>(null);

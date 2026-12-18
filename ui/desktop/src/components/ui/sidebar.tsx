@@ -14,6 +14,8 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Skeleton } from './skeleton';
 import { AppTooltipProvider, Tooltip, TooltipContent, TooltipTrigger } from './Tooltip';
 import { useIsMobile } from '../../hooks/use-mobile';
+import { useCommandSlot } from '../../shortcuts/commandSlots';
+import { focusRegion } from '../../utils/focusRegion';
 import { isBrowserSurface } from '../../utils/surface';
 import { MOTION, RESIZING_CLASSES } from '../../styles/motion';
 import {
@@ -32,7 +34,6 @@ const SIDEBAR_COOKIE_NAME = 'sidebar_state';
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const SIDEBAR_WIDTH_MOBILE = '270px';
 const SIDEBAR_WIDTH_ICON = '38px';
-const SIDEBAR_KEYBOARD_SHORTCUT = 'b';
 /** Marks the drag on `<body>` so the width transitions stop lagging the pointer. */
 const SIDEBAR_RESIZING_CLASS = 'biorouter-sidebar-resizing';
 /** The window-resize half of `RESIZING_CLASSES` (`styles/motion.ts`), which `AppLayout` also sets. */
@@ -97,46 +98,13 @@ function firstFocusableIn(panel: HTMLElement): HTMLElement | null {
  * Put focus on the page's content region: the route's `<main>` inside the inset, or the inset
  * itself when a layout supplies no landmark. For a choice made in the overlay (live QA round 4,
  * Q4-54): the panel is going inert with focus on the row that was chosen, and the toggle is the
- * wrong place to hand it — the person asked for the page. The destination's own focus (a
+ * wrong place to hand it, because the person asked for the page. The destination's own focus (a
  * composer, a field) lands in a later effect and wins; a destination that focuses nothing
  * leaves focus here, so the next Tab walks into the page rather than back along the titlebar.
- *
- * `<main>` is not focusable by itself, so it gets `tabindex="-1"` for exactly as long as it
- * holds this focus, and loses it when focus moves on — a lasting `tabindex` would make every
- * click on the page's blank space focus the whole region. Its outline is held back meanwhile:
- * like a tab panel (D-15 in `main.css`), a region the next Tab leaves for a control inside
- * gets no ring of its own, and the UA's `outline: auto` would draw one around the whole page.
- * The `prefers-contrast` / `forced-colors` ring is `!important` and still draws, as it does on
- * every `[tabindex]`.
- *
- * Returns false when there is no region, or it would not take focus.
  */
 function focusContentRegion(): boolean {
   const inset = document.querySelector<HTMLElement>('[data-slot="sidebar-inset"]');
-  const region = inset?.querySelector<HTMLElement>('main') ?? inset;
-  if (!region || region.closest('[inert]')) return false;
-
-  const lent = !region.hasAttribute('tabindex');
-  const outlineBefore = region.style.getPropertyValue('outline');
-  const release = () => {
-    // The window losing focus blurs the region too, but focus comes back to it.
-    if (document.activeElement === region) return;
-    region.removeEventListener('blur', release);
-    region.removeAttribute('tabindex');
-    if (outlineBefore) region.style.setProperty('outline', outlineBefore);
-    else region.style.removeProperty('outline');
-  };
-  if (lent) {
-    region.setAttribute('tabindex', '-1');
-    region.style.setProperty('outline', 'none');
-  }
-  region.focus({ preventScroll: true });
-  if (document.activeElement === region) {
-    if (lent) region.addEventListener('blur', release);
-    return true;
-  }
-  if (lent) release();
-  return false;
+  return focusRegion(inset?.querySelector<HTMLElement>('main') ?? inset);
 }
 
 type SidebarContextProps = {
@@ -258,26 +226,18 @@ function SidebarProvider({
 
   const shortcutToggleRef = React.useRef<SidebarShortcutToggle | null>(null);
 
-  // Adds a keyboard shortcut to toggle the sidebar.
-  React.useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        // The panel acts on this in the layout effect of the render the toggle causes, which
-        // React flushes before any timer; a toggle that changed nothing (the mobile sheet, a
-        // controlled parent that refused) must not leave it for a later, unrelated one.
-        const toggle: SidebarShortcutToggle = { focusedBefore: document.activeElement };
-        shortcutToggleRef.current = toggle;
-        window.setTimeout(() => {
-          if (shortcutToggleRef.current === toggle) shortcutToggleRef.current = null;
-        }, 0);
-        toggleSidebar();
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [toggleSidebar]);
+  // Show or Hide Conversations, from its key or the View menu (`conversations.toggle`).
+  useCommandSlot('conversations', () => {
+    // The panel acts on this in the layout effect of the render the toggle causes, which
+    // React flushes before any timer; a toggle that changed nothing (the mobile sheet, a
+    // controlled parent that refused) must not leave it for a later, unrelated one.
+    const toggle: SidebarShortcutToggle = { focusedBefore: document.activeElement };
+    shortcutToggleRef.current = toggle;
+    window.setTimeout(() => {
+      if (shortcutToggleRef.current === toggle) shortcutToggleRef.current = null;
+    }, 0);
+    toggleSidebar();
+  });
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.

@@ -12,6 +12,7 @@ import { persistDetectedProviderSetup } from '../../onboarding/CommercialSetupCa
 import type { DetectedProviderSetup } from '../../onboarding/CommercialSetupCard';
 import { KEY_STORAGE_NOTICE } from './modal/subcomponents/SecureStorageNotice';
 import { providerPageCopy } from './copy';
+import { useProvidersInUse } from './useProvidersInUse';
 import './providers.css';
 
 interface ProviderSettingsProps {
@@ -33,16 +34,14 @@ export default function ProviderSettings({
   chatPrivacyTier,
   heldChatTabId,
 }: ProviderSettingsProps) {
-  const { getProviders, providersList, read, upsert } = useConfig();
+  const { getProviders, providersList, upsert } = useConfig();
   const navigate = useNavigate();
   // HashRouter, so the hint lives in the fragment's own query string:
   // `#/configure-providers?tab=public`.
   const { search } = useLocation();
   const [loading, setLoading] = useState(providersList.length === 0);
-  // `undefined` until read: the catalog holds its opening tab until it knows (`holdUntilSettled`).
-  const [configuredProvider, setConfiguredProvider] = useState<string | null | undefined>(
-    undefined
-  );
+  // Read once: the catalog holds its opening tab and its rows' order until it knows.
+  const { configuredProvider, alsoInUse } = useProvidersInUse();
   const initialLoadDone = useRef(!loading);
   const initialLoadStarted = useRef(false);
   // The band's tab slot, which the catalog draws its tabs into (`ProviderCatalog.tabsHost`). State
@@ -65,26 +64,6 @@ export default function ProviderSettings({
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  /**
-   * Which provider is bound right now — read once, purely to pick the opening
-   * tab. A failure is not worth a toast: the cost is landing on the Local tab
-   * instead of the user's own, which the tabs themselves fix in one click.
-   */
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const value = ((await read('BIOROUTER_PROVIDER', false)) as string) || '';
-        if (!cancelled) setConfiguredProvider(value.trim() || null);
-      } catch {
-        if (!cancelled) setConfiguredProvider(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [read]);
 
   // This function will be passed to the catalog for manual refreshes after config changes
   const refreshProviders = useCallback(async () => {
@@ -160,6 +139,7 @@ export default function ProviderSettings({
             onLocalComplete={() => onProviderLaunched?.()}
             onCommercialSuccess={handleCommercialSuccess}
             configuredProvider={configuredProvider}
+            alsoInUse={alsoInUse}
             initialTab={tabHint}
             chatSessionId={chatSessionId}
             chatPrivacyTier={chatPrivacyTier}

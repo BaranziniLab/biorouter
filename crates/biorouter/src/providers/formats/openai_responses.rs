@@ -458,7 +458,7 @@ fn role_item(message: &Message) -> Option<Value> {
     let mut content_items = Vec::new();
     for content in &message.content {
         match content {
-            MessageContent::Text(text) if !text.text.is_empty() => {
+            MessageContent::Text(text) if !super::is_blank_text(&text.text) => {
                 let content_type = if message.role == Role::Assistant {
                     "output_text"
                 } else {

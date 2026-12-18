@@ -16,6 +16,80 @@
   white-space: nowrap;
 }
 
+/* A row's description: two lines at most, then an ellipsis and a tooltip. The 6px and 4px of room
+   are for the focus surface of one that is cut off; the negative margins keep the layout (written
+   with the Text size, which the renderer's build gives a padding but not a negative length). */
+.br-provider-description {
+  margin: calc(-4px * var(--app-font-scale, 1)) calc(-6px * var(--app-font-scale, 1));
+  padding: 4px 6px;
+  cursor: default;
+}
+
+.br-provider-description__text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+/* A row that is not set up: its one action, at rest. It has Check's padding (8px, which grows with
+   the Text size), and reaches that far into the row's, so the word ends on the edge every row ends
+   on and only its hover tint goes past it. */
+.br-provider-set-up {
+  padding-inline: 8px;
+  margin-inline-end: calc(-8px * var(--app-font-scale, 1));
+}
+
+/* WHAT A HOVER REVEALS TAKES NO ROOM AT REST. Configure and the `⋯` menu are laid over the end of
+   the row's text, on the row's own paint with a short fade, so the text has all the width it can
+   see and nothing moves when they come. "Configured" still holds the cell where a row has it; a
+   cell with no status is empty, and gives its gap back too. The buttons alone take the pointer, so
+   a press beside them still reaches the row (or its toggle) under them. Without a hover pointer the
+   actions are always shown, so there they sit in the row like anything else. */
+@media (hover: hover) {
+  .br-provider-actions-slot {
+    position: relative;
+    align-self: stretch;
+  }
+
+  .br-provider-actions-slot:not([data-has-meta]) {
+    margin-inline-start: calc(-12px * var(--app-font-scale, 1));
+  }
+
+  .br-provider-actions-slot > .br-row-actions {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    padding-inline-start: 4px;
+    background-color: var(--br-row-ground, var(--background-canvas));
+    pointer-events: none;
+  }
+
+  .br-provider-actions-slot > .br-row-actions > * {
+    pointer-events: auto;
+  }
+
+  .br-provider-actions-slot > .br-row-actions::before {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 100%;
+    inline-size: 24px;
+    background: linear-gradient(
+      to left,
+      var(--br-row-ground, var(--background-canvas)),
+      transparent
+    );
+  }
+}
+
+/* The `⋯` stays while its menu is open: the pointer is in the menu then, not on the row. */
+.br-provider-actions-slot > .br-row-actions:has([aria-expanded='true']) {
+  opacity: 1;
+}
+
 /* The accordion rows (coding agents, and the local providers during first run): the whole
    identity is one button so the row opens by keyboard and announces its state. */
 .br-provider-row-toggle {
@@ -38,6 +112,7 @@
 .biorouter-settings-row.br-setting-row:has(> .br-provider-row-toggle:focus-visible),
 .br-provider-catalog.br-rows-flat
   .biorouter-settings-row.br-setting-row:has(> .br-provider-row-toggle:focus-visible) {
+  --br-row-ground: var(--background-focus);
   background-color: var(--background-focus);
   box-shadow: inset 0 0 0 2px var(--border-focus);
 }
@@ -62,6 +137,37 @@
 /* What an open row reveals, on the row's own inset. */
 .br-provider-panel {
   padding: 4px 12px 16px;
+}
+
+/* Under a section's rows: Show all (`ui/show-all`), and the API section's Add custom provider, which
+   stays in reach while the list is folded. Their 12px padding puts the words on the rows' column. */
+.br-provider-list-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 8px;
+  column-gap: 8px;
+}
+
+.br-provider-list-end .br-show-all {
+  margin-top: 0;
+}
+
+.br-provider-add {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.br-provider-add:hover,
+.br-provider-add:focus-visible {
+  color: var(--text-default);
+}
+
+/* The tab strip drawn in the page (the Models page and first run): its rule starts and ends where
+   the rows' text does, as the headings above it do. Only a row's hover wash is wider. */
+.br-provider-tabs {
+  margin-inline: 12px;
+  margin-block-end: 16px;
 }
 
 /* A line of the catalog's tab panel: the tier note under the tabs, and the institutions line. */
@@ -228,6 +334,7 @@ body:has(.br-provider-page) .titlebar-drag-region {
 .br-provider-catalog.br-rows-flat
   .biorouter-settings-row:not(.tint-selected, :focus-visible):is(:hover, :has(:focus-visible)) {
   background-color: var(--br-row-fill);
+  --br-row-ground: var(--br-row-fill);
   --br-control-hover: var(--br-row-control-hover);
 }
 

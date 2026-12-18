@@ -329,7 +329,7 @@ export interface UsageLimitsRowsProps {
 }
 
 /**
- * Settings > Advanced > Usage's Limits group: the monthly limit and the default limit per chat, each
+ * Settings > Usage and cost's Limits group: the monthly limit and the default limit per chat, each
  * "No limit" until set, in dollars (first, for a priced model) or tokens, whether or not Show
  * costs is on. Under the monthly limit, what the month has used against it and whether it is near
  * or reached, as the reply loop reads it. Saved through `PUT /usage/limits` with the person's

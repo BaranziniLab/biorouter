@@ -13,12 +13,7 @@ import {
 import { crewBrokerDirectory, saveCrewBroker } from './crewBrokerExport';
 import { closeNativeSecretPrompt, promptNativeSecret } from './nativeSecretPrompt';
 import { writeConversationId, writeSelectedText } from './utils/conversationClipboard';
-import type {
-  MenuItemConstructorOptions,
-  OpenDialogOptions,
-  OpenDialogReturnValue,
-  Rectangle,
-} from 'electron';
+import type { BaseWindow, OpenDialogOptions, OpenDialogReturnValue, Rectangle } from 'electron';
 import {
   app,
   App,
@@ -162,6 +157,7 @@ import { prepareArtifactHtml } from './utils/offlineArtifact';
 import { REMOTE_IMAGE_CHANNEL } from './utils/remoteImage';
 import { fetchRemoteImage } from './utils/remoteImageFetch';
 import {
+  canonicalizeForContainmentAsync,
   createPreviewAllowlist,
   isFilePathAllowedForPreview,
   previewFileRoots,
@@ -197,6 +193,7 @@ import {
   setupAutoUpdater,
   updateTrayMenu,
   setDictationAnywhereTrayActions,
+  setTrayQuickLauncher,
 } from './utils/autoUpdater';
 import { UPDATES_ENABLED } from './updates';
 import { startMainThreadWatchdog } from './utils/mainThreadWatchdog';
@@ -247,7 +244,14 @@ import {
 } from './utils/artifactSecurity';
 import { readGitArtifactTree } from './utils/artifactGit';
 import {
-  captureEmbeddedBrowser,
+  captureValidatedRegion,
+  copyImageFileToClipboard,
+  copyRegionToClipboard,
+} from './utils/regionCapture';
+import { PanelReadGrants, agentPanelRequestFields } from './utils/panelReadGrants';
+import { admitPanelWatch, createPanelWatcher, type PanelWatchTarget } from './utils/panelWatcher';
+import { listPanelFolder, resolveTypedPanelPath } from './utils/panelFolder';
+import {
   claimEmbeddedBrowser,
   clearEmbeddedBrowserData,
   controlEmbeddedBrowser,
@@ -260,9 +264,9 @@ import {
   embeddedBrowserSearchEngine,
   embeddedBrowserSuggestions,
   findInEmbeddedBrowser,
+  forgetChatSiteAnswers,
   navigateEmbeddedBrowser,
   openExternalBrowserNavigation,
-  readEmbeddedBrowserText,
   registerEmbeddedBrowserOwnerTeardown,
   releaseEmbeddedBrowser,
   setEmbeddedBrowserBookmark,
@@ -273,6 +277,7 @@ import {
   zoomEmbeddedBrowser,
   type EmbeddedBrowserBounds,
 } from './utils/embeddedBrowser';
+import { registerPanelPages } from './utils/panelPages';
 import { configureBrowserTestHosts, reserveLocalPort } from './browser/localNetwork';
 import { cancelAgentBrowserOperation, runAgentBrowserOperation } from './browser/agent/driver';
 import {
@@ -404,6 +409,13 @@ import { readBoundedResponse } from './utils/boundedDownload';
 import { stagedAssetPath } from './utils/registryDownload';
 import { readArtifactDirectoryTree } from './utils/artifactDirectory';
 import { isSignInAccount, signInLaunch } from './utils/accountSignIn';
+import { editMenuItems, opensSystemMenu } from './utils/nativeContextMenu';
+import { ALWAYS_ON_TOP_ITEM, applicationMenuTemplate } from './applicationMenu';
+import { nativeLabel, shortcutAccelerator } from './shortcuts/format';
+import { MENU_KEYS } from './shortcuts/menuKeys';
+import { systemFromPlatform } from './shortcuts/platform';
+import { shortcut, type CommandId } from './shortcuts/registry';
+import { clipboardKeyText } from './shortcuts/systemKeys';
 import {
   diagnosticsArchiveBytes,
   diagnosticsArchiveFilename,
@@ -421,6 +433,9 @@ import {
 // Before anything reads the version: a launch handed `.vite/build/main.js` directly reports
 // Electron's own version, and electron-updater reads it when first used.
 adoptBiorouterVersion(app);
+
+/** The keyboard this computer has, for every key and menu label written here. */
+const SYSTEM = systemFromPlatform(process.platform);
 
 // Updater functions (moved here to keep updates.ts minimal for release replacement)
 function shouldSetupUpdater(): boolean {
@@ -576,6 +591,52 @@ const localBackendWindows = new Set<number>();
 export function workingDirForSender(event: { sender: Electron.WebContents }): string | undefined {
   const win = BrowserWindow.fromWebContents(event.sender);
   return win ? windowWorkingDirs.get(win.id) : undefined;
+}
+
+/**
+ * Files and folders the person picked in the side panel's dialog or dropped on it, per window
+ * (context.md 6.1). Kept across a reload of the page, gone when the window closes, never saved.
+ * ⚠ Never a root of `allowedFileRoots`: `write-file` shares that list, and a grant never writes.
+ */
+const panelReadGrants = new PanelReadGrants();
+
+/** The side panel's watched files and folders (context.md 5), one set per window. */
+const panelWatcher = createPanelWatcher((windowId, paths) => {
+  const window = BrowserWindow.fromId(windowId);
+  if (!window || window.isDestroyed() || window.webContents.isDestroyed()) return;
+  window.webContents.send('panel-files:changed', { paths });
+});
+/** The newest `panel-files:watch` of each window, so a slow admission never replaces a newer set. */
+const panelWatchGenerations = new Map<number, number>();
+
+/**
+ * The side panel's one read rule (context.md 6.1): the preview allowlist, or a path the person
+ * picked or dropped in THIS window's panel. Used by every panel read: `read-artifact-file`,
+ * `check-file-paths`, `open-directory-in-explorer`, `copy-image-file` and `panel-files:*`.
+ * `read-file` is not the panel's and keeps the allowlist alone.
+ *
+ * `allowlisted` is the allowlist's answer, asked at each call site, so every handler still states
+ * the containment it takes (`main.openPath.test.ts` reads that text). A grant counts only for the
+ * window's own page (`appFrameOwner`), never for a page or a popup.
+ */
+async function isPanelReadable(
+  event: Electron.IpcMainInvokeEvent,
+  resolvedPath: string,
+  allowlisted: boolean
+): Promise<boolean> {
+  if (allowlisted) return true;
+  const owner = appFrameOwner(event);
+  if (!owner) return false;
+  return panelReadGrants.covers(owner.id, resolvedPath);
+}
+
+/** {@link isPanelReadable} for a batch: the allowlist answered off the main thread. */
+function panelReadableForBatch(
+  event: Electron.IpcMainInvokeEvent
+): (resolvedPath: string) => Promise<boolean> {
+  const allowlisted = previewAllowlistForBatch(workingDirForSender(event));
+  return async (resolvedPath) =>
+    isPanelReadable(event, resolvedPath, await allowlisted(resolvedPath));
 }
 
 /**
@@ -2359,6 +2420,7 @@ const createChat = async (
 
   mainWindow.webContents.session.setSpellCheckerLanguages(['en-US', 'en-GB']);
   mainWindow.webContents.on('context-menu', (_event, params) => {
+    if (!opensSystemMenu(params)) return;
     const menu = new Menu();
 
     // The spelling part (DD-68, `components/dictionary/contextMenu.ts`): the
@@ -2374,7 +2436,7 @@ const createChat = async (
         case 'replace':
           menu.append(
             new MenuItem({
-              label: entry.label,
+              label: nativeLabel(entry.label, null, SYSTEM),
               click: () => mainWindow.webContents.replaceMisspelling(entry.label),
             })
           );
@@ -2382,7 +2444,7 @@ const createChat = async (
         case 'spelling':
           menu.append(
             new MenuItem({
-              label: entry.label,
+              label: nativeLabel(entry.label, 'S', SYSTEM),
               click: () =>
                 mainWindow.webContents.session.addWordToSpellCheckerDictionary(entry.word),
             })
@@ -2391,7 +2453,7 @@ const createChat = async (
         case 'biorouter':
           menu.append(
             new MenuItem({
-              label: entry.label,
+              label: nativeLabel(entry.label, MENU_KEYS['add-to-dictionary'], SYSTEM),
               click: () => {
                 if (!mainWindow.isDestroyed()) {
                   mainWindow.webContents.send(DICTIONARY_ADD_TERM_CHANNEL, entry.payload);
@@ -2405,33 +2467,7 @@ const createChat = async (
           break;
       }
     }
-    if (params.selectionText) {
-      menu.append(
-        new MenuItem({
-          label: 'Cut',
-          accelerator: 'CmdOrCtrl+X',
-          role: 'cut',
-        })
-      );
-      menu.append(
-        new MenuItem({
-          label: 'Copy',
-          accelerator: 'CmdOrCtrl+C',
-          role: 'copy',
-        })
-      );
-    }
-
-    // Only show paste in editable fields (text inputs)
-    if (params.isEditable) {
-      menu.append(
-        new MenuItem({
-          label: 'Paste',
-          accelerator: 'CmdOrCtrl+V',
-          role: 'paste',
-        })
-      );
-    }
+    for (const item of editMenuItems(params)) menu.append(new MenuItem(item));
 
     if (menu.items.length > 0) {
       menu.popup();
@@ -2561,20 +2597,6 @@ const createChat = async (
     pendingInitialMessages.set(mainWindow.id, initialMessage);
   }
 
-  // Set up local keyboard shortcuts that only work when the window is focused
-  mainWindow.webContents.on('before-input-event', (event, input) => {
-    // ⌘R reloads; ⌘⌥R is "Rename chat" in the renderer (spec 3.4), so it must pass through.
-    if (input.key === 'r' && input.meta && !input.alt) {
-      mainWindow.reload();
-      event.preventDefault();
-    }
-
-    if (input.key === 'i' && input.alt && input.meta) {
-      mainWindow.webContents.openDevTools();
-      event.preventDefault();
-    }
-  });
-
   mainWindow.on('app-command', (e, cmd) => {
     if (cmd === 'browser-backward') {
       mainWindow.webContents.send('mouse-back-button-clicked');
@@ -2629,6 +2651,7 @@ const createChat = async (
   // window and kills the drag. See registerTabDragOwnerTeardown.
   registerTabDragOwnerTeardown(mainWindow, windowId);
   registerEmbeddedBrowserOwnerTeardown(mainWindow);
+  registerPanelFilesOwner(mainWindow, windowId);
 
   // Handle window closure
   mainWindow.on('closed', () => {
@@ -3155,16 +3178,6 @@ const showWindow = async () => {
   }
 
   windows.forEach((win) => revealFromMenuBar(win, process.platform));
-};
-
-const buildRecentFilesMenu = () => {
-  const recentDirs = loadRecentDirs();
-  return recentDirs.map((dir) => ({
-    label: dir,
-    click: () => {
-      createChat(app, undefined, dir);
-    },
-  }));
 };
 
 const openDirectoryDialog = async (): Promise<OpenDialogReturnValue> => {
@@ -4157,7 +4170,7 @@ function notifyAnywhere(body: string) {
 
 /** The paste shortcut the dictation notifications name. */
 function anywherePasteKey(): string {
-  return process.platform === 'darwin' ? '⌘V' : 'Ctrl+V';
+  return clipboardKeyText('V', SYSTEM);
 }
 
 /**
@@ -6186,6 +6199,18 @@ ipcMain.on('dictation:busy', (event, busy: unknown) => {
 ipcMain.on(DICTIONARY_OFFERED_CHANNEL, (event, offered: unknown) => {
   if (!isDictationSender(event)) return;
   setDictionaryOffered(event.sender, offered === true);
+  // The policy is this computer's, so one window speaks for the Go menu, which has the same page.
+  if (dictionaryInMenu === (offered === true)) return;
+  dictionaryInMenu = offered === true;
+  buildApplicationMenu();
+});
+
+// Ctrl belongs to the shell. While a terminal has the keyboard on Windows and Linux, the window's
+// menu answers no key, and the page answers the few commands that still work there
+// (`inTerminal` in `shortcuts/registry.ts`). On macOS the menu's keys are on Command and stay on.
+ipcMain.on('terminal-focused', (event, focused: unknown) => {
+  if (SYSTEM === 'mac' || !isDictationSender(event)) return;
+  event.sender.setIgnoreMenuShortcuts(focused === true);
 });
 
 // Handle opening system notifications preferences
@@ -6698,52 +6723,10 @@ ipcMain.handle(
   ) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (!window) return null;
-    const numbers = [payload?.x, payload?.y, payload?.width, payload?.height];
-    if (!numbers.every((value) => Number.isFinite(value))) return null;
-    const width = Math.round(payload.width);
-    const height = Math.round(payload.height);
-    if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || width * height > 32_000_000) {
-      return null;
-    }
-    const x = Math.round(payload.x);
-    const y = Math.round(payload.y);
-    const contentBounds = window.getContentBounds();
-    if (x < 0 || y < 0 || x + width > contentBounds.width || y + height > contentBounds.height) {
-      return null;
-    }
-    if (payload.containment) {
-      const containmentNumbers = [
-        payload.containment.x,
-        payload.containment.y,
-        payload.containment.width,
-        payload.containment.height,
-      ];
-      if (!containmentNumbers.every((value) => Number.isFinite(value))) return null;
-      const left = Math.round(payload.containment.x);
-      const top = Math.round(payload.containment.y);
-      const right = Math.round(payload.containment.x + payload.containment.width);
-      const bottom = Math.round(payload.containment.y + payload.containment.height);
-      if (
-        payload.containment.width <= 0 ||
-        payload.containment.height <= 0 ||
-        x < left ||
-        y < top ||
-        x + width > right ||
-        y + height > bottom
-      ) {
-        return null;
-      }
-    }
-
-    const image = await window.webContents.capturePage({
-      x,
-      y,
-      width,
-      height,
-    });
-    // A hidden-then-navigated view yields a zero-byte image and does NOT
-    // reject, so the empty case has to be checked rather than assumed.
-    if (image.isEmpty()) return null;
+    // The checks (finite, at most 8192 a side and 32 million pixels, inside the window and the
+    // containment rectangle) and the grab are `copy-region`'s too: `utils/regionCapture.ts`.
+    const image = await captureValidatedRegion(window, payload);
+    if (!image) return null;
 
     // A capture of the panel for the agent goes where the daemon reads it; anything else (an
     // annotation the person sends with a message) is a pasted image like any other.
@@ -6759,6 +6742,198 @@ ipcMain.handle(
     return { path: filePath, width: size.width, height: size.height };
   }
 );
+
+/**
+ * Copy image (context.md 7): a rectangle of this window, or an image file the panel may read, to
+ * the clipboard as a picture. No file is written. Only the window's own page may ask.
+ */
+ipcMain.handle('copy-region', async (event, payload: unknown) => {
+  const window = appFrameOwner(event);
+  if (!window) return false;
+  return copyRegionToClipboard(window, payload, (image) => clipboard.writeImage(image));
+});
+
+/** An image file's bytes for the clipboard: a plain file, not a link, at most `maxBytes`. */
+async function readImageFileBounded(filePath: string, maxBytes: number): Promise<Buffer | null> {
+  const handle = await fs.open(
+    filePath,
+    fsSync.constants.O_RDONLY | (fsSync.constants.O_NOFOLLOW ?? 0)
+  );
+  try {
+    const stats = await handle.stat();
+    if (!stats.isFile() || stats.size > maxBytes) return null;
+    return await readFileHandleBounded(handle, maxBytes);
+  } finally {
+    await handle.close();
+  }
+}
+
+ipcMain.handle('copy-image-file', async (event, payload: unknown) => {
+  const window = appFrameOwner(event);
+  if (!window) return false;
+  const requested = (payload as { path?: unknown } | null)?.path;
+  if (typeof requested !== 'string' || requested.trim() === '') return false;
+  const resolvedPath = path.resolve(expandBiorouterPath(requested));
+  if (
+    !(await isPanelReadable(
+      event,
+      resolvedPath,
+      isAllowedFilePath(resolvedPath, workingDirForSender(event))
+    ))
+  ) {
+    return false;
+  }
+  return copyImageFileToClipboard(resolvedPath, ARTIFACT_PREVIEW_MAX_BYTES, {
+    readBounded: readImageFileBounded,
+    createImage: (bytes) => nativeImage.createFromBuffer(bytes),
+    writeImage: (image) => clipboard.writeImage(image),
+  });
+});
+
+// ── Files for the side panel (context.md 5 to 7, panel.md 20) ─────────────────
+//
+// `window.electron.panelFiles`. Every handler answers only the window's own page
+// (`appFrameOwner`): not a page in the browser, not a popup, not another window. Refused and
+// missing answer alike, so a listing never tells whether a path exists outside what the panel
+// may read.
+
+/** Paths one `panel-files:watch` may name; past the limits of `panelWatcher` they are polled. */
+const MAX_PANEL_WATCH_REQUESTS = 128;
+const PANEL_WATCH_ADMIT_CONCURRENCY = 16;
+
+ipcMain.handle('panel-files:list', async (event, requested: unknown) => {
+  if (!appFrameOwner(event)) return { found: false };
+  if (typeof requested !== 'string' || requested.trim() === '') return { found: false };
+  const resolvedPath = path.resolve(expandBiorouterPath(requested));
+  if (
+    !(await isPanelReadable(
+      event,
+      resolvedPath,
+      isAllowedFilePath(resolvedPath, workingDirForSender(event))
+    ))
+  ) {
+    return { found: false };
+  }
+  return listPanelFolder(resolvedPath);
+});
+
+// Text only: it never reads the disk, so it never says whether the path exists. `~` is read as
+// the home folder (`expandBiorouterPath` would also ask the disk whether `~/x` exists, to try
+// `/x`; a person typing `~` means home). The readers still apply `expandBiorouterPath`.
+ipcMain.handle('panel-files:resolve', (event, payload: unknown) => {
+  if (!appFrameOwner(event)) return '';
+  const { typed, base } = (payload ?? {}) as { typed?: unknown; base?: unknown };
+  if (typeof typed !== 'string') return '';
+  return resolveTypedPanelPath(typed.slice(0, 4096), typeof base === 'string' ? base : null, {
+    home: os.homedir(),
+    platform: process.platform,
+  });
+});
+
+// The native dialog, on this window; main records the choice as a grant itself, so the page can
+// never name a path to grant.
+ipcMain.handle('panel-files:choose', async (event, payload: unknown) => {
+  const window = appFrameOwner(event);
+  if (!window) return null;
+  const { kind, near } = (payload ?? {}) as { kind?: unknown; near?: unknown };
+  if (kind !== 'file' && kind !== 'folder') return null;
+  let defaultPath: string | undefined;
+  if (typeof near === 'string' && near.trim() !== '') {
+    const candidate = path.resolve(expandBiorouterPath(near));
+    if (path.isAbsolute(candidate)) defaultPath = candidate;
+  }
+  const result = await dialog.showOpenDialog(window, {
+    properties: kind === 'folder' ? ['openDirectory'] : ['openFile'],
+    defaultPath,
+  });
+  if (result.canceled || result.filePaths.length === 0 || window.isDestroyed()) return null;
+  return panelReadGrants.grant(window.id, result.filePaths[0]);
+});
+
+// The path preload read from a dropped `File` (`webUtils.getPathForFile`, empty for a `File` a
+// page made). This channel is not on `window.electron`: only `grantDropped(file)` is.
+ipcMain.handle('panel-files:grant-dropped', async (event, dropped: unknown) => {
+  const window = appFrameOwner(event);
+  if (!window || typeof dropped !== 'string' || dropped.length > 4096) return null;
+  return panelReadGrants.grant(window.id, dropped);
+});
+
+ipcMain.handle('panel-files:open-default', async (event, requested: unknown) => {
+  if (!appFrameOwner(event)) return;
+  if (typeof requested !== 'string' || requested.trim() === '') return;
+  const resolvedPath = path.resolve(expandBiorouterPath(requested));
+  if (
+    !(await isPanelReadable(
+      event,
+      resolvedPath,
+      isAllowedFilePath(resolvedPath, workingDirForSender(event))
+    ))
+  ) {
+    return;
+  }
+  // As `open-directory-in-explorer`: a plain folder opens the file manager; anything else is
+  // handed to whatever the system runs for it, so the person is asked first.
+  if (!(await isPlainDirectory(resolvedPath))) {
+    if (!(await confirmSystemHandlerOpen(event, resolvedPath))) return;
+  }
+  const error = await shell.openPath(resolvedPath);
+  if (error) console.error('Error opening a panel file in its default app:', error);
+});
+
+ipcMain.handle('panel-files:watch', async (event, payload: unknown) => {
+  const window = appFrameOwner(event);
+  if (!window) return;
+  const windowId = window.id;
+  const requested = (payload as { paths?: unknown } | null)?.paths;
+  const requests = Array.isArray(requested) ? requested.slice(0, MAX_PANEL_WATCH_REQUESTS) : [];
+  const generation = (panelWatchGenerations.get(windowId) ?? 0) + 1;
+  panelWatchGenerations.set(windowId, generation);
+  const readable = panelReadableForBatch(event);
+  const admitted = await mapWithConcurrency(requests, PANEL_WATCH_ADMIT_CONCURRENCY, (request) =>
+    admitPanelWatch(request, {
+      resolve: (requested) => path.resolve(expandBiorouterPath(requested)),
+      readable,
+      lstat: (candidate) => fs.lstat(candidate),
+      canonicalize: (candidate) => canonicalizeForContainmentAsync(candidate),
+    })
+  );
+  if (panelWatchGenerations.get(windowId) !== generation || window.isDestroyed()) return;
+  if (!window.isVisible() || window.isMinimized()) panelWatcher.pause(windowId);
+  else panelWatcher.resume(windowId);
+  panelWatcher.setWanted(
+    windowId,
+    admitted.filter((target): target is PanelWatchTarget => target !== null)
+  );
+});
+
+/**
+ * A window's side panel files follow its life: a hidden or minimised window watches nothing and
+ * looks once when it shows or gains focus; a navigation or crash of its page drops the watched
+ * set (the page sends a new one); closing the window drops the set and the grants. A reload
+ * keeps the grants, as the panel keeps its tabs.
+ */
+function registerPanelFilesOwner(window: BrowserWindow, windowId: number): void {
+  window.on('hide', () => panelWatcher.pause(windowId));
+  window.on('minimize', () => panelWatcher.pause(windowId));
+  window.on('show', () => panelWatcher.resume(windowId));
+  window.on('restore', () => panelWatcher.resume(windowId));
+  window.on('focus', () => panelWatcher.refresh(windowId));
+  const contents = window.webContents;
+  contents.on('did-start-navigation', (details) => {
+    if (!details.isMainFrame || details.isSameDocument) return;
+    panelWatchGenerations.delete(windowId);
+    panelWatcher.forget(windowId);
+  });
+  contents.on('render-process-gone', () => {
+    panelWatchGenerations.delete(windowId);
+    panelWatcher.forget(windowId);
+  });
+  window.on('closed', () => {
+    panelWatchGenerations.delete(windowId);
+    panelWatcher.forget(windowId);
+    panelReadGrants.forget(windowId);
+  });
+}
 
 // ── Embedded browser (the artifact panel's live web view) ────────────────────
 //
@@ -6818,6 +6993,10 @@ function agentBrowserRequest(payload: unknown): BrowserAgentRequest | null {
     if (typeof p.downloadDir !== 'string' || !path.isAbsolute(p.downloadDir)) return null;
     downloadDir = path.normalize(p.downloadDir);
   }
+  // The chat's panel as the renderer saw it (context.md 4.1): copied here or lost on the way to
+  // the driver. A request without them is refused, never read as "no panel".
+  const panel = agentPanelRequestFields(p);
+  if (!panel) return null;
   return {
     requestId: p.requestId as string,
     sessionId: p.sessionId as string,
@@ -6827,6 +7006,7 @@ function agentBrowserRequest(payload: unknown): BrowserAgentRequest | null {
     tier: p.tier,
     deadlineMs: deadline,
     downloadDir,
+    ...panel,
   };
 }
 
@@ -6948,45 +7128,6 @@ ipcMain.handle(
   }
 );
 
-/**
- * Text and pixels from the embedded browser.
- *
- * ⚠ These exist *separately* from `capture-region` because a `WebContentsView`
- * is its own `WebContents`, a sibling native layer rather than part of the host
- * page. `capturePage` on the window composites the window's own document —
- * including sandboxed iframes, which is verified — but **not** a child view. A
- * live page therefore has to be captured through its own contents.
- */
-ipcMain.handle(
-  'embedded-browser:read-text',
-  async (event, payload: { viewId: string; maxChars?: number }) => {
-    const window = browserOwnerWindow(event);
-    if (!window || !isViewId(payload?.viewId)) return null;
-    const requested = payload.maxChars ?? 20_000;
-    const limit = Number.isFinite(requested)
-      ? Math.min(40_000, Math.max(0, Math.floor(requested)))
-      : 20_000;
-    return readEmbeddedBrowserText(window, payload.viewId, limit);
-  }
-);
-
-ipcMain.handle('embedded-browser:capture', async (event, payload: { viewId: string }) => {
-  const window = browserOwnerWindow(event);
-  if (!window || !isViewId(payload?.viewId)) return null;
-  const shot = await captureEmbeddedBrowser(window, payload.viewId);
-  if (!shot) return null;
-  // Only `workspace_read_panel` asks for this, so it goes where the daemon reads it.
-  const dir = await ensureAgentCaptureDir();
-  const filePath = path.join(dir, `capture-page-${crypto.randomBytes(6).toString('hex')}.png`);
-  await fs.writeFile(filePath, shot.png, { mode: 0o600 });
-  return {
-    path: filePath,
-    width: shot.width,
-    height: shot.height,
-    sourceRevision: shot.sourceRevision,
-  };
-});
-
 ipcMain.handle('embedded-browser:clear-data', async (event, payload: { viewId: string }) => {
   const window = browserOwnerWindow(event);
   return window && isViewId(payload?.viewId)
@@ -7076,6 +7217,21 @@ ipcMain.handle('embedded-browser:suggest', (event, payload: { query: string }) =
 ipcMain.handle('embedded-browser:search-engine', (event) =>
   browserOwnerWindow(event) ? embeddedBrowserSearchEngine() : null
 );
+
+// What a chat's agent may see and do in the side panel's pages, and the person's answers about
+// them (context.md 4): `utils/panelPages.ts`, answering only the window's own renderer.
+registerPanelPages({ browserOwnerWindow });
+
+// A chat was deleted. Only the renderer hears of it, so it says so here, and the person's site
+// answers for that chat go: session ids are reissued, and a new chat must not inherit a "yes"
+// (context.md 4.1). With no answer a site is asked about again, so forgetting never opens a page to
+// the agent, and the repeat each other window sends is harmless.
+ipcMain.handle('embedded-browser:forget-chat', (event, payload: { sessionId?: unknown }) => {
+  if (!browserOwnerWindow(event)) return;
+  const sessionId = payload?.sessionId;
+  if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 200) return;
+  forgetChatSiteAnswers(sessionId);
+});
 
 // ── Importing from Chrome (BB-21 to BB-25) ──────────────────────────────────
 //
@@ -7214,7 +7370,13 @@ ipcMain.handle('read-artifact-file', async (event, filePath: string) => {
   const resolvedPath = path.resolve(expandedPath);
   const title = path.basename(resolvedPath) || resolvedPath;
   try {
-    if (!isAllowedFilePath(resolvedPath, workingDirForSender(event))) {
+    if (
+      !(await isPanelReadable(
+        event,
+        resolvedPath,
+        isAllowedFilePath(resolvedPath, workingDirForSender(event))
+      ))
+    ) {
       throw new Error(`Access denied: path '${resolvedPath}' is outside allowed directories`);
     }
 
@@ -7496,7 +7658,8 @@ ipcMain.handle('check-file-paths', async (event, requests: unknown) => {
   // The allowlist for this batch, without blocking the main thread: the same
   // decision `isAllowedFilePath` makes, with every realpath in the fs thread
   // pool and the roots canonicalized once for the batch, not once a path.
-  const isAllowed = previewAllowlistForBatch(workingDirForSender(event));
+  // `isPanelReadable` adds this window's panel grants (context.md 6.1).
+  const isAllowed = panelReadableForBatch(event);
   return mapWithConcurrency(
     requests.slice(0, MAX_FILE_PATH_CHECKS),
     FILE_PATH_CHECK_CONCURRENCY,
@@ -9038,9 +9201,9 @@ const createNewWindow = async (app: App, dir?: string | null) => {
 };
 
 /**
- * **Focus Biorouter Window** (⌘⌥G) and hiding the Dock icon: the chat windows come forward, the
- * newest gets the input focus, and with none open a new one opens. Never a dictation window, which
- * is hidden on purpose and would otherwise be shown, or counted as the open window.
+ * The `window.front` key and hiding the Dock icon: the chat windows come forward, the newest gets
+ * the input focus, and with none open a new one opens. Never a dictation window, which is hidden
+ * on purpose and would otherwise be shown, or counted as the open window.
  */
 const focusWindow = () => {
   const windows = menuBarWindows(BrowserWindow.getAllWindows(), isChatWindow);
@@ -9052,445 +9215,93 @@ const focusWindow = () => {
   }
 };
 
-/**
- * "New Chat" — Cmd+T, the browser's new-tab key.
- *
- * It must be a menu item, not a renderer keydown listener, and this is not a
- * style preference: an Electron menu accelerator is consumed by the menu before
- * the web contents ever sees the key, so a listener in the renderer could never
- * have won. Cmd+T was already claimed here (it sent `set-view ''`, which merely
- * navigated Home), which is exactly the trap `role: 'close'` set for Cmd+W —
- * a key silently owned by the menu, with the renderer helpless.
- *
- * The renderer decides what "new tab" means (chatGroups' newTabRegistry); if it
- * has no tab surface mounted it navigates to /pair and opens one there, so
- * Cmd+T works from Settings exactly as it does in a browser from any page.
- *
- * Prefer the window Electron hands the click over getFocusedWindow(), for the
- * reason the Close Tab item documents: the accelerator fires FOR a window, and
- * getFocusedWindow() returns null often enough (e.g. under an automation
- * driver) that relying on it alone makes the key silently do nothing.
- */
-function newChatTabItem(label: string, accelerator?: string): MenuItemConstructorOptions {
-  return {
-    label,
-    ...(accelerator ? { accelerator } : {}),
-    click(_item, browserWindow) {
-      const target =
-        browserWindow instanceof BrowserWindow ? browserWindow : BrowserWindow.getFocusedWindow();
-      target?.webContents.send('new-chat-tab');
-    },
+/** Whether the Go menu has Dictionary. Policy can turn it off. */
+let dictionaryInMenu = true;
+
+/** A click comes with the window it was made in, and a key with the window it was pressed in. Ask
+ * for the window with focus second: there is often none, under an automation driver for one. */
+const clickedWindow = (window: BaseWindow | undefined) =>
+  window instanceof BrowserWindow ? window : BrowserWindow.getFocusedWindow();
+
+const setAppearanceEverywhere = (appearance: 'light' | 'dark' | 'system') => {
+  // With `useSystemTheme` the page reads the system's preference and ignores `theme`.
+  const change = {
+    theme: appearance === 'dark' ? 'dark' : 'light',
+    useSystemTheme: appearance === 'system',
   };
+  BrowserWindow.getAllWindows().forEach((win) => win.webContents.send('theme-changed', change));
+};
+
+/** What is in the menu, and every key it owns, is in `applicationMenu.ts`. */
+function buildApplicationMenu() {
+  const template = applicationMenuTemplate({
+    platform: process.platform,
+    actions: {
+      send: (window, channel, ...args) => clickedWindow(window)?.webContents.send(channel, ...args),
+      // ⚠ Call the function, do NOT `ipcMain.emit('create-chat-window')`. `ipcMain` is a plain
+      // EventEmitter, so a bare `emit` invokes the listener with `event === undefined`, and that
+      // listener anchors the new window on `event.sender` (#78): no window, and nothing on screen
+      // to say why. A menu click has no renderer sender to anchor on.
+      newWindow: () => void createNewWindow(app),
+      openFolder: () => void openDirectoryDialog(),
+      openRecentFolder: (folder) => void createChat(app, undefined, folder),
+      openQuickLauncher: () => void createLauncher(),
+      setAppearance: setAppearanceEverywhere,
+      openWebsite: (url) => void shell.openExternal(url),
+      checkForUpdates: openUpdateSettings,
+      checkDependencies: (window) => {
+        const target = clickedWindow(window);
+        if (target) void triggerDependencyCheck(target);
+      },
+      checkExtensionAndSkillUpdates: () => void runExtensionAndSkillUpdateCheck(),
+      toggleAlwaysOnTop: (item) => {
+        const win = BrowserWindow.getFocusedWindow();
+        // From this window's real level, not from the item's `checked`: the item is one for every
+        // window, so a check left by another window would pin or release the wrong one.
+        const next = win !== null && !win.isAlwaysOnTop();
+        if (process.platform === 'darwin') win?.setAlwaysOnTop(next, 'floating');
+        else win?.setAlwaysOnTop(next);
+        item.checked = next;
+      },
+    },
+    state: {
+      recentFolders: loadRecentDirs(),
+      alwaysOnTop: BrowserWindow.getFocusedWindow()?.isAlwaysOnTop() ?? false,
+      dictionary: dictionaryInMenu,
+      version: version || biorouterVersion(app),
+    },
+  });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-function buildApplicationMenu() {
-  const isMac = process.platform === 'darwin';
+// The check follows the window in front, so the item always says what it will change.
+app.on('browser-window-focus', (_event, win) => {
+  const item = Menu.getApplicationMenu()?.getMenuItemById(ALWAYS_ON_TOP_ITEM);
+  if (item) item.checked = win.isAlwaysOnTop();
+});
 
-  // Find submenu — inserted into Edit after Select All (roles don't allow inline custom items)
-  const findSubmenu: MenuItemConstructorOptions[] = [
-    {
-      label: 'Find…',
-      accelerator: isMac ? 'Command+F' : 'Control+F',
-      click() {
-        BrowserWindow.getFocusedWindow()?.webContents.send('find-command');
-      },
-    },
-    {
-      label: 'Find Next',
-      accelerator: isMac ? 'Command+G' : 'Control+G',
-      click() {
-        BrowserWindow.getFocusedWindow()?.webContents.send('find-next');
-      },
-    },
-    {
-      label: 'Find Previous',
-      accelerator: isMac ? 'Shift+Command+G' : 'Shift+Control+G',
-      click() {
-        BrowserWindow.getFocusedWindow()?.webContents.send('find-previous');
-      },
-    },
-    ...(isMac
-      ? [
-          {
-            label: 'Use Selection for Find',
-            accelerator: 'Command+E',
-            click() {
-              BrowserWindow.getFocusedWindow()?.webContents.send('use-selection-find');
-            },
-          } as MenuItemConstructorOptions,
-        ]
-      : []),
-  ];
+/** The keys the whole computer gave to Biorouter, for the list of shortcuts: one that another app
+ * has is left out of it. */
+const heldGlobalKeys: Partial<Record<CommandId, string>> = {};
 
-  const template: MenuItemConstructorOptions[] = [
-    // ── Biorouter app menu (macOS only) ──────────────────────────────────
-    ...(isMac
-      ? [
-          {
-            label: 'Biorouter',
-            submenu: [
-              { role: 'about' as const },
-              { type: 'separator' as const },
-              {
-                label: 'Settings',
-                accelerator: 'CmdOrCtrl+,',
-                click() {
-                  BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'settings');
-                },
-              },
-              { type: 'separator' as const },
-              {
-                label: 'Check for Updates…',
-                click: openUpdateSettings,
-              },
-              {
-                label: 'Check for Dependencies…',
-                click(_item, browserWindow) {
-                  const target =
-                    browserWindow instanceof BrowserWindow
-                      ? browserWindow
-                      : BrowserWindow.getFocusedWindow();
-                  if (target) void triggerDependencyCheck(target);
-                },
-              },
-              {
-                label: 'Check for Extension and Skill Updates',
-                click() {
-                  runExtensionAndSkillUpdateCheck();
-                },
-              },
-              { type: 'separator' as const },
-              { role: 'quit' as const, label: 'Quit Biorouter' },
-            ],
-          } as MenuItemConstructorOptions,
-        ]
-      : []),
+ipcMain.handle('shortcuts:global-keys', () => ({
+  ...heldGlobalKeys,
+  ...(anywhereShortcut ? { 'dictate.clipboard': anywhereShortcut } : {}),
+}));
 
-    // ── Go ────────────────────────────────────────────────────────────────
-    {
-      label: 'Go',
-      submenu: [
-        {
-          label: 'Home',
-          accelerator: 'CmdOrCtrl+1',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', '');
-          },
-        },
-        newChatTabItem('New Chat', 'CmdOrCtrl+T'),
-        {
-          label: 'History',
-          accelerator: 'CmdOrCtrl+2',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'sessions');
-          },
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Workflows',
-          accelerator: 'CmdOrCtrl+3',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'workflows');
-          },
-        },
-        {
-          label: 'Scheduler',
-          accelerator: 'CmdOrCtrl+4',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'schedules');
-          },
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Extensions',
-          accelerator: 'CmdOrCtrl+5',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'extensions');
-          },
-        },
-        {
-          label: 'Skills',
-          accelerator: 'CmdOrCtrl+6',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'skills');
-          },
-        },
-      ],
-    },
-
-    // ── File ─────────────────────────────────────────────────────────────
-    {
-      label: 'File',
-      submenu: [
-        // Same item, no accelerator — Go owns the key, File carries the
-        // discoverable duplicate. Both must do the same thing or the menu lies.
-        newChatTabItem('New Chat'),
-        {
-          label: 'New Window',
-          accelerator: isMac ? 'Cmd+N' : 'Ctrl+N',
-          click() {
-            // ⚠ Call the function, do NOT `ipcMain.emit('create-chat-window')`.
-            //
-            // `ipcMain` is a plain EventEmitter, so a bare `emit` invokes the
-            // listener with `event === undefined`. Since #78 that listener
-            // anchors the new window on `event.sender`, so the bare emit threw
-            // a TypeError inside an async listener: an unhandled rejection, no
-            // window, and nothing on screen to say why. Cmd+N did nothing at
-            // all, and the dock menu and titlebar control kept working, which
-            // is presumably why it went unnoticed.
-            //
-            // A menu click has no renderer sender to anchor on by nature, so
-            // the IPC handler is the wrong door for it. This is the same call
-            // the dock menu makes.
-            void createNewWindow(app);
-          },
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Open Directory…',
-          accelerator: 'CmdOrCtrl+O',
-          click: () => openDirectoryDialog(),
-        },
-        ...(() => {
-          const recentFiles = buildRecentFilesMenu();
-          return recentFiles.length > 0
-            ? [{ label: 'Recent Directories', submenu: recentFiles } as MenuItemConstructorOptions]
-            : [];
-        })(),
-        { type: 'separator' as const },
-        // Cmd+W closes the TAB, Shift+Cmd+W closes the window — Safari/Chrome's
-        // split, and now ours, because /pair is a tabbed surface.
-        //
-        // This item must exist. `role: 'close'` silently claims CmdOrCtrl+W as
-        // its default accelerator, and a menu accelerator is consumed before the
-        // renderer sees the keydown — so no amount of renderer-side key handling
-        // could have closed a tab instead. It would have closed the window and
-        // every tab in it. The renderer decides what to do (chatGroups'
-        // closeActiveTabRegistry); if it has no tab to close it calls
-        // 'close-window' itself, so a tabless route still closes on Cmd+W.
-        {
-          label: 'Close Tab',
-          accelerator: 'CmdOrCtrl+W',
-          // Prefer the window Electron hands the click over getFocusedWindow():
-          // the accelerator fires FOR a window, and that window is the honest
-          // target. getFocusedWindow() is only the fallback (and it returns null
-          // often enough — e.g. under an automation driver — that relying on it
-          // alone makes Cmd+W silently do nothing).
-          click(_item, browserWindow) {
-            const target =
-              browserWindow instanceof BrowserWindow
-                ? browserWindow
-                : BrowserWindow.getFocusedWindow();
-            target?.webContents.send('close-active-tab');
-          },
-        },
-        { role: 'close' as const, label: 'Close Window', accelerator: 'Shift+CmdOrCtrl+W' },
-        {
-          label: 'Focus Biorouter Window',
-          accelerator: 'CmdOrCtrl+Alt+G',
-          click() {
-            focusWindow();
-          },
-        },
-      ],
-    },
-
-    // ── Edit (standard roles + Find inserted after build) ─────────────
-    { role: 'editMenu' as const },
-
-    // ── Extensions ───────────────────────────────────────────────────────
-    {
-      label: 'Extensions',
-      submenu: [
-        {
-          label: 'Install Extension (.brxt)',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'extensions');
-          },
-        },
-        {
-          label: 'Browse Extensions',
-          click() {
-            shell.openExternal('http://biorouter.ucsf.edu/baam');
-          },
-        },
-        {
-          label: 'Add Custom Extension…',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'extensions');
-          },
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Check for Extension and Skill Updates',
-          click() {
-            runExtensionAndSkillUpdateCheck();
-          },
-        },
-      ],
-    },
-
-    // ── Providers ────────────────────────────────────────────────────────
-    {
-      label: 'Providers',
-      submenu: [
-        {
-          label: 'Configure Providers…',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'configure-providers');
-          },
-        },
-        {
-          label: 'Switch Model…',
-          click() {
-            // The Models page (models page design PR 2), where the default model is changed.
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'models');
-          },
-        },
-        {
-          label: 'Reset Provider',
-          click() {
-            BrowserWindow.getFocusedWindow()?.webContents.send('set-view', 'configure-providers');
-          },
-        },
-      ],
-    },
-
-    // ── View (theme toggles + standard Electron view roles) ──────────────
-    {
-      label: 'View',
-      submenu: [
-        {
-          label: 'Light Mode',
-          click() {
-            BrowserWindow.getAllWindows().forEach((w) =>
-              w.webContents.send('theme-changed', { theme: 'light', useSystemTheme: false })
-            );
-          },
-        },
-        {
-          label: 'Dark Mode',
-          click() {
-            BrowserWindow.getAllWindows().forEach((w) =>
-              w.webContents.send('theme-changed', { theme: 'dark', useSystemTheme: false })
-            );
-          },
-        },
-        {
-          label: 'System Mode',
-          click() {
-            // useSystemTheme: true — ThemeContext reads OS preference and ignores the theme field
-            BrowserWindow.getAllWindows().forEach((w) =>
-              w.webContents.send('theme-changed', { theme: 'light', useSystemTheme: true })
-            );
-          },
-        },
-        { type: 'separator' as const },
-        { role: 'reload' as const },
-        { role: 'forceReload' as const },
-        { role: 'toggleDevTools' as const },
-        { type: 'separator' as const },
-        { role: 'resetZoom' as const },
-        { role: 'zoomIn' as const },
-        { role: 'zoomOut' as const },
-        { type: 'separator' as const },
-        { role: 'togglefullscreen' as const },
-      ],
-    },
-
-    // ── Help ─────────────────────────────────────────────────────────────
-    {
-      label: 'Help',
-      submenu: [
-        {
-          label: 'Biorouter Documentation',
-          click() {
-            shell.openExternal('http://biorouter.ucsf.edu/docs');
-          },
-        },
-        { type: 'separator' as const },
-        {
-          label: 'Report a Bug…',
-          click() {
-            shell.openExternal(
-              'https://github.com/BaranziniLab/biorouter/issues/new?template=bug_report.md'
-            );
-          },
-        },
-        {
-          label: 'Request a Feature…',
-          click() {
-            shell.openExternal(
-              'https://github.com/BaranziniLab/biorouter/issues/new?template=feature_request.md'
-            );
-          },
-        },
-        { type: 'separator' as const },
-        { label: `v${version || biorouterVersion(app)}`, enabled: false },
-      ],
-    },
-
-    // ── Window (standard roles; Always on Top added after build) ─────────
-    { role: 'windowMenu' as const },
-  ];
-
-  const menu = Menu.buildFromTemplate(template);
-
-  // Insert Find submenu into Edit after Select All
-  // (role: 'editMenu' expands to system defaults; custom items can't be inlined)
-  const editMenu = menu.items.find((item) => item.label === 'Edit');
-  if (editMenu?.submenu) {
-    const selectAllIndex = editMenu.submenu.items.findIndex((item) => item.label === 'Select All');
-    if (selectAllIndex >= 0) {
-      editMenu.submenu.insert(
-        selectAllIndex + 1,
-        new MenuItem({ label: 'Find', submenu: Menu.buildFromTemplate(findSubmenu) })
-      );
+/** A key the whole computer gives to Biorouter. A command has one only where the registry says. */
+function registerGlobalKey(id: CommandId, run: () => void) {
+  const accelerator = shortcutAccelerator(shortcut(id), SYSTEM);
+  if (!accelerator) return;
+  try {
+    if (globalShortcut.register(accelerator, run)) {
+      heldGlobalKeys[id] = accelerator;
+      return;
     }
+    log.warn(`[Main] Another app has the key for ${id}: ${accelerator}`);
+  } catch (error) {
+    log.warn(`[Main] Could not register the key for ${id}:`, error);
   }
-
-  // Add Always on Top to Window menu.
-  const windowMenu = menu.items.find((item) => item.label === 'Window');
-  if (windowMenu?.submenu) {
-    const alwaysOnTopItem = new MenuItem({
-      label: 'Always on Top',
-      type: 'checkbox',
-      // NO accelerator. This used to be Cmd+Shift+T — which is the universal
-      // browser "reopen the last closed tab" chord, one keystroke away from this
-      // app's own Cmd+T ("New Chat"). Users hit it by reflex and silently pinned
-      // whatever window was focused (at launch, the first one) above every other
-      // window — their own apps AND their other BioRouter windows — with no way
-      // to tell why clicking elsewhere no longer brought a window forward. The
-      // feature stays reachable from this menu; it no longer has a footgun chord.
-      click(menuItem) {
-        const win = BrowserWindow.getFocusedWindow();
-        if (!win) {
-          // Nothing focused: keep the checkmark honest rather than leaving it
-          // reflecting a window that is no longer there.
-          menuItem.checked = false;
-          return;
-        }
-        // Decide from THIS window's real level, not from the shared menu item's
-        // `checked`. The item is one global object across every window, so a
-        // stale `checked` (set while a DIFFERENT window was focused) would
-        // otherwise pin/un-pin the wrong window — the exact reason a pinned
-        // window could not be released from any other window.
-        const next = !win.isAlwaysOnTop();
-        if (isMac) win.setAlwaysOnTop(next, 'floating');
-        else win.setAlwaysOnTop(next);
-        menuItem.checked = next;
-      },
-    });
-    windowMenu.submenu.append(alwaysOnTopItem);
-
-    // Keep the checkmark tracking whichever window is now focused, so the toggle
-    // always acts on — and always reflects — the window the user is looking at.
-    app.on('browser-window-focus', (_event, win) => {
-      alwaysOnTopItem.checked = win.isAlwaysOnTop();
-    });
-  }
-
-  Menu.setApplicationMenu(menu);
 }
 
 /**
@@ -9653,10 +9464,10 @@ function installSessionHooks(ses: Electron.Session, appEntryUrl: URL): void {
         "img-src 'self' data: blob:;" +
         `connect-src ${buildConnectSrc()};` +
         "object-src 'none';" +
-        // Every frame this document creates is `srcdoc`: the artifact preview
-        // (`components/artifacts/ArtifactViewer.tsx`), a workbook sheet
-        // (`DocumentPreview.tsx`) and a notebook's HTML output
-        // (`NotebookPreview.tsx`). `permissionPolicy.ts`'s
+        // Every frame this document creates is `srcdoc`: every preview, a workbook
+        // sheet and a notebook's HTML output included, is drawn by
+        // `components/artifacts/ArtifactFrame.tsx`, and a figure saved as a file
+        // out of sight by `figureFile.ts`. `permissionPolicy.ts`'s
         // `isAllowedArtifactFrameNavigation` then admits nothing but
         // `about:srcdoc` and `about:blank` on `will-frame-navigate`.
         //
@@ -9791,21 +9602,9 @@ async function appMain() {
     }
   });
 
-  try {
-    globalShortcut.register('CommandOrControl+Alt+Shift+G', () => {
-      createLauncher();
-    });
-  } catch (e) {
-    console.error('Error registering launcher hotkey:', e);
-  }
-
-  try {
-    globalShortcut.register('CommandOrControl+Alt+G', () => {
-      focusWindow();
-    });
-  } catch (e) {
-    console.error('Error registering focus window hotkey:', e);
-  }
+  registerGlobalKey('launcher.open', () => void createLauncher());
+  registerGlobalKey('window.front', focusWindow);
+  setTrayQuickLauncher(() => void createLauncher());
 
   // `lastDictation` and `copyLast` are **Copy last dictation** (F10, DD-102): offered while main
   // holds a text, and only its click writes that text to the clipboard.
@@ -10420,7 +10219,13 @@ async function appMain() {
       // preview reader beside it: the panel refused to *show* a file it would
       // happily hand to the OS — same panel, same file, two answers. The path
       // is named by the agent, so it is not trusted input.
-      if (!isAllowedFilePath(expanded, workingDirForSender(event))) {
+      if (
+        !(await isPanelReadable(
+          event,
+          expanded,
+          isAllowedFilePath(expanded, workingDirForSender(event))
+        ))
+      ) {
         console.error(
           `open-directory-in-explorer blocked: '${expanded}' is outside allowed directories`
         );

@@ -5,19 +5,35 @@
 
 mod common;
 mod legacy_dashboard;
+pub(crate) mod look;
+pub mod plot_runner;
+mod spread;
+mod survival;
 
-pub use common::{html_from_result, inline_pinned_cdn_assets};
+pub use common::{html_from_result, inline_pinned_cdn_assets, plain_script};
+
+/// The plot kit and what it reads, for the dry-run worker (generic-plot.md 9.3). The worker evaluates the two
+/// modules in their [`plain_script`] forms (`figureCore`, `plotKit`), as a page does, and measures words with the
+/// font width table rather than a page.
+pub const PLOT_KIT: &str = include_str!("figure/plot.mjs");
+/// The drawing core the kit lays out with.
+pub const FIGURE_CORE: &str = include_str!("figure/figure-core.mjs");
+/// The one style file every figure reads.
+pub const FIGURE_STYLE: &str = include_str!("figure/figure-style.json");
+/// The look's words, which the kit reads for its option names.
+pub const LOOK_WORDS: &str = look::WORDS_JSON;
+/// The advance width of every character of the bundled Schibsted Grotesk, in font units.
+pub const FONT_WIDTHS: &str = include_str!("figure/font-widths.json");
 
 /// Source compatibility for callers that still import the old router name.
 pub use crate::a2ui::tools::A2uiRouter as AutoVisualiserRouter;
-use crate::a2ui::tools::{attach_figure, A2uiRouter};
+use crate::a2ui::tools::{attach_figure, is_plain_text, A2uiRouter};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use common::{
     check_limit, html_escape, invalid, js_data, js_value, render, Asset, MAX_LABELS, MAX_LINKS,
     MAX_MARKERS, MAX_MATRIX_DIM, MAX_MERMAID_LEN, MAX_NODES, MAX_TREE_DEPTH, MAX_VALUES,
 };
-use indoc::formatdoc;
 use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ErrorData, ResourceContents},
@@ -25,6 +41,7 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 // ===========================================================================
 // Shared enums (lenient parsing: accept any case / surrounding whitespace).
@@ -265,19 +282,15 @@ pub struct MapMarker {
     /// Description text
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// Custom popup text
+    /// Text of the readout
     #[serde(skip_serializing_if = "Option::is_none")]
     pub popup: Option<String>,
-    /// Custom marker color
+    /// Only when the person asks for this color.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
     /// Custom marker label
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// Use default Leaflet icon
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(rename = "useDefaultIcon")]
-    pub use_default_icon: Option<bool>,
 }
 
 /// Map center point
@@ -306,13 +319,6 @@ pub struct MapData {
     /// Optional initial zoom level
     #[serde(skip_serializing_if = "Option::is_none")]
     pub zoom: Option<f64>,
-    /// Optional boolean to enable/disable clustering
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub clustering: Option<bool>,
-    /// Optional cluster radius
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(rename = "clusterRadius")]
-    pub cluster_radius: Option<f64>,
     /// Optional boolean to auto-fit map to markers
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "autoFit")]
@@ -343,24 +349,32 @@ pub struct ChartDataset {
     pub label: String,
     /// Data points - can be numbers or x/y points
     pub data: ChartDataValues,
-    /// Optional background color for the dataset
+    /// Only when the person asks for this color.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "backgroundColor")]
     pub background_color: Option<String>,
-    /// Optional border color for the dataset
+    /// Only when the person asks for this color.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "borderColor")]
     pub border_color: Option<String>,
-    /// Optional border width for the dataset
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[serde(rename = "borderWidth")]
-    pub border_width: Option<f64>,
-    /// Optional tension for line curves (0 = straight lines, higher = more curved)
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tension: Option<f64>,
     /// Optional fill setting for area under the line
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fill: Option<bool>,
+    /// Error bars, one number for each value: the length of one side, such as its SD.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<f64>")]
+    pub error: Option<Vec<Option<f64>>>,
+    /// Or where each error bar ends on the value axis: `low` and `high`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<f64>")]
+    pub low: Option<Vec<Option<f64>>>,
+    /// See `low`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Vec<f64>")]
+    pub high: Option<Vec<Option<f64>>>,
+    /// The raw values behind each value, one list for each label, drawn as small points. `data` and `error` may then be left out: the mean and the spread `error_is` names are worked out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<Vec<Vec<f64>>>,
 }
 
 /// Chart data values - can be simple numbers or x/y points
@@ -386,13 +400,15 @@ fn adopt_alias(map: &mut serde_json::Map<String, Value>, aliases: &[&str], to: &
 /// Read a long-form row: `{"label": "a", "value": 1}` and its spellings.
 fn long_form_row(row: &Value) -> Option<(Value, Value)> {
     let row = row.as_object()?;
-    let label = ["label", "name", "category", "x"]
+    let label = ["label", "name", "category", "x", "group"]
         .iter()
         .find_map(|key| row.get(*key))?;
-    let value = ["value", "y", "count"]
+    let value = ["value", "y", "count", "mean"]
         .iter()
-        .find_map(|key| row.get(*key))?;
-    Some((label.clone(), value.clone()))
+        .find_map(|key| row.get(*key).cloned())
+        // Raw values stand for their mean.
+        .or_else(|| spread::has_raw(row).then_some(Value::Null))?;
+    Some((label.clone(), value))
 }
 
 /// Reshape one dataset, lifting anything that belongs to the chart out of it.
@@ -403,7 +419,11 @@ fn long_form_row(row: &Value) -> Option<(Value, Value)> {
 fn normalize_chart_dataset(entry: &mut Value, lifted_type: &mut Option<Value>) -> Option<Value> {
     let map = entry.as_object_mut()?;
     adopt_alias(map, &["name", "title", "series"], "label");
-    adopt_alias(map, &["values", "y", "points"], "data");
+    adopt_alias(map, &["values", "y", "mean", "means"], "data");
+    // One list for each label is the raw values behind the series, which `spread` reads.
+    if !map.get("points").is_some_and(spread::is_raw) {
+        adopt_alias(map, &["points"], "data");
+    }
     // A per-dataset `type` is Chart.js's per-series override, but a model that
     // wrote it INSTEAD of the chart's own `type` meant the chart's.
     if let Some(kind) = map.remove("type").or_else(|| map.remove("chart_type")) {
@@ -416,6 +436,7 @@ fn normalize_chart_dataset(entry: &mut Value, lifted_type: &mut Option<Value>) -
     if points.is_empty() || !points.iter().all(|p| long_form_row(p).is_some()) {
         return None;
     }
+    spread::carry(&points, map);
     // Numeric `x` really is a scatter; leave `ChartDataValues::Points` to it.
     if points
         .iter()
@@ -479,14 +500,15 @@ fn normalize_chart_data(value: Value) -> Value {
                     .and_then(Value::as_str)
                     .unwrap_or("Value")
                     .to_string();
+                let mut dataset = serde_json::Map::new();
+                spread::carry(rows, &mut dataset);
+                dataset.insert("label".to_string(), label.into());
+                dataset.insert("data".to_string(), Value::Array(values));
                 value.remove("data");
                 value
                     .entry("labels")
                     .or_insert_with(|| Value::Array(labels));
-                value.insert(
-                    "datasets".to_string(),
-                    json!([{ "label": label, "data": Value::Array(values) }]),
-                );
+                value.insert("datasets".to_string(), json!([dataset]));
             }
         }
     }
@@ -525,14 +547,22 @@ struct ChartDataRaw {
     x_axis_label: Option<String>,
     #[serde(default, rename = "yAxisLabel")]
     y_axis_label: Option<String>,
+    #[serde(default)]
+    error_is: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for ChartData {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         use serde::de::Error as DeError;
-        let raw: ChartDataRaw =
-            serde_json::from_value(normalize_chart_data(Value::deserialize(d)?))
-                .map_err(DeError::custom)?;
+        let mut chart = normalize_chart_data(Value::deserialize(d)?);
+        let (worked_out, bars) = match &mut chart {
+            Value::Object(chart) => (
+                spread::settle(chart).map_err(DeError::custom)?,
+                look::bars_said(chart).map_err(DeError::custom)?,
+            ),
+            _ => (None, None),
+        };
+        let raw: ChartDataRaw = serde_json::from_value(chart).map_err(DeError::custom)?;
         Ok(ChartData {
             chart_type: raw.chart_type,
             datasets: raw.datasets,
@@ -541,6 +571,9 @@ impl<'de> Deserialize<'de> for ChartData {
             subtitle: raw.subtitle,
             x_axis_label: raw.x_axis_label,
             y_axis_label: raw.y_axis_label,
+            error_is: raw.error_is,
+            bars: bars.map(str::to_owned),
+            worked_out,
         })
     }
 }
@@ -570,6 +603,17 @@ pub struct ChartData {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[serde(rename = "yAxisLabel")]
     pub y_axis_label: Option<String>,
+    /// What the error bars show: "SD", "SEM", "95% CI" or your own words. The figure then says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error_is: Option<String>,
+    /// Which way a bar chart's bars run: "upright" or "sideways" (also "vertical" or "horizontal"). With neither,
+    /// bars run sideways when their names do not fit under them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bars: Option<String>,
+    /// Numbers worked out here from raw values, for the model that has not seen them.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub worked_out: Option<String>,
 }
 
 /// Parameters for show_chart tool
@@ -660,110 +704,22 @@ impl<'de> Deserialize<'de> for RenderMermaidParams {
 #[tool_router(router = tool_router)]
 impl A2uiRouter {
     pub fn new() -> Self {
-        let instructions = formatdoc! {r#"
-            Prefer A2UI Express with the local biorouter:science:v1 catalog. Call
-            `describe_catalog` for components and `present_surface` with raw `express` source
-            for an interactive view of supplied data. Never include links, scripts, HTML, credentials or
-            permissions. Interactions can prepare a draft for a person to review.
-            Use the figure tools below for a standalone artifact or a combined report.
-
-            ## Figure design
-            Use a clean, minimal academic figure by default: neutral background, restrained
-            categorical colors, readable app-style typography, and only data-bearing decoration.
-            Do not request a gradient banner, decorative emoji, generic subtitle such as
-            "Interactive data visualization", or vivid rainbow colors unless the user asks.
-            Write an informative title, label axes with quantities and units, and name every
-            series. Use the subtitle only for meaningful context, source, sample size or uncertainty;
-            never invent these. Keep unrelated units in separate panels rather than one shared scale.
-            Prefer direct labels, distinct markers or line styles so color is not the only cue.
-            Use the largest legible text that fits without overlap. Wrap long labels, reduce tick
-            density, or choose a larger panel rather than shrinking text. Check narrow and wide
-            artifact widths, including long Unicode labels. Preserve meaningful ordering, start bar
-            charts at zero, and do not smooth measured line data unless scientifically justified.
-            The default chart colors and layout already follow this style; avoid overriding them
-            for decoration. Do not claim visual verification unless you actually inspected the figure.
-            Large diagrams retain their natural text size in a scrollable viewport; prefer a
-            full-width dashboard panel rather than compressing their labels. The diagram source
-            remains available for inspection, including when syntax fails to render. Preserve
-            explicit semantic colors and accurate node identities, relationships and ordering.
-
-            ## Combining figures: read this first
-            **If your answer needs more than one figure, call `render_dashboard` once instead of
-            calling several `render_*` tools.** Each `render_*` call produces a separate artifact
-            that the user must open on its own; a reader faced with six of them has to click six
-            times and reassemble the story themselves. `render_dashboard` renders the same figures
-            into a single scrollable report: title, summary, contents, section prose, and a
-            numbered caption under every figure.
-
-            - Two or more figures on one topic → one `render_dashboard` call.
-            - Exactly one figure, with nothing to compare it against → `render_figure`.
-            - Always write the `caption` for each panel and a `summary` for the report. The prose is
-              what makes the figures mean something; a report of unlabelled charts is worse than one
-              good chart. Say what the figure shows and what the reader should notice in it.
-            - A panel's `figure` is a `render_figure` call, so anything you can draw on its own
-              can be a panel: `{{"tool": "render_figure", "params": {{"kind": "volcano", "data": {{…}}}}}}`.
-
-            ## How to draw one figure
-            Call `render_figure` with a `kind` from the list below and that kind's payload as `data`.
-            The headings say what each kind is FOR; when you need a kind's exact argument shape, call
-            `describe_figure` with that kind — it returns the schema and a worked example.
-
-            ## Statistical & comparison charts
-            - **chart**: line, scatter, or bar charts
-            - **histogram**: distribution of a single numeric variable (auto-binned)
-            - **boxplot**: distribution/spread comparison across groups (quartiles + outliers)
-            - **bubble**: 3-variable scatter (x, y, and size)
-            - **area**: line/area chart, optionally stacked, for composition over time
-            - **radar**: multi-dimensional comparison (spider chart)
-            - **donut**: pie/donut charts for categorical proportions (single or grid)
-            - **gauge**: a single KPI value against a range
-
-            ## Scientific / biomedical
-            - **volcano**: differential-expression volcano plot (log2 fold-change vs -log10 p)
-            - **manhattan**: GWAS Manhattan plot across chromosomes
-            - **kaplan_meier**: survival curves (step functions, optional censoring)
-            - **forest**: forest plot of effect sizes with confidence intervals
-
-            ## Relationships, flows & hierarchies
-            - **network**: force-directed node-link graph (knowledge graphs, PPI, gene networks)
-            - **sankey**: flow diagrams between stages
-            - **chord**: pairwise flows between entities (square matrix)
-            - **heatmap**: matrix as a color grid (expression/correlation matrices)
-            - **treemap**: hierarchical proportional boxes
-            - **sunburst**: hierarchical radial chart
-            - **dendrogram**: hierarchical clustering / phylogenetic tree
-            - **wordcloud**: term-frequency word cloud
-            - **calendar_heatmap**: value-per-day calendar grid
-
-            ## Diagrams (Mermaid)
-            - **mermaid**: offline Mermaid source without configuration, links or callbacks
-            - **flowchart**: typed nodes/edges → flowchart
-            - **gantt**: project/experiment timelines
-            - **sequence**: sequence diagrams
-            - **mindmap**: mind maps
-            - **timeline**: chronological timelines
-            - **er_diagram**: entity-relationship diagrams
-            - **state_diagram**: state machines
-            - **class_diagram**: class/UML diagrams
-
-            ## Geographic
-            - **map**: offline coordinates, generalized coastlines, and location markers
-            - **choropleth**: value-shaded regions from GeoJSON
-
-            ## Composite
-            - **render_dashboard**: several of the above, combined into one documented report. This
-              is its own tool, not a `kind` — it composes figures rather than being one.
-        "#};
+        // The words every turn reads (generic-plot.md 4.1); `figure_text_budget.rs` counts them.
+        let instructions = include_str!("figure/text/instructions.md")
+            .trim_end()
+            .to_owned();
 
         Self {
-            // Keep all 32 schemas available to `describe_figure` without
+            // Keep all 34 schemas available to `describe_figure` without
             // spending a provider tool slot on each underlying renderer.
             tool_router: Self::surface_router() + Self::dashboard_router() + Self::entry_router(),
             figure_router: Self::tool_router()
                 + Self::diagrams_router()
                 + Self::charts_router()
                 + Self::d3_router()
-                + Self::geo_router(),
+                + Self::geo_router()
+                + Self::custom_router()
+                + Self::plot_router(),
             instructions,
         }
     }
@@ -821,7 +777,7 @@ Example:
         render(
             "ui://sankey/diagram",
             "sankey",
-            "Sankey diagram created for the artifact panel.",
+            "Sankey diagram created.",
             include_str!("templates/sankey_template.html"),
             &[Asset::D3, Asset::D3Sankey],
             &[("{{SANKEY_DATA}}", &data_json)],
@@ -872,9 +828,9 @@ Example:
         render(
             "ui://radar/chart",
             "radar",
-            "Radar chart created for the artifact panel.",
+            "Radar chart created.",
             include_str!("templates/radar_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{RADAR_DATA}}", &data_json)],
         )
     }
@@ -924,9 +880,9 @@ Example multiple charts:
         render(
             "ui://donut/chart",
             "donut",
-            "Donut/pie chart created for the artifact panel.",
+            "Donut/pie chart created.",
             include_str!("templates/donut_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{CHARTS_DATA}}", &data_json)],
         )
     }
@@ -970,9 +926,9 @@ Example:
         render(
             "ui://treemap/visualization",
             "treemap",
-            "Treemap created for the artifact panel.",
+            "Treemap created.",
             include_str!("templates/treemap_template.html"),
-            &[Asset::D3],
+            &[],
             &[("{{TREEMAP_DATA}}", &data_json)],
         )
     }
@@ -1026,7 +982,7 @@ Example:
         render(
             "ui://chord/diagram",
             "chord",
-            "Chord diagram created for the artifact panel.",
+            "Chord diagram created.",
             include_str!("templates/chord_template.html"),
             &[Asset::D3],
             &[("{{CHORD_DATA}}", &data_json)],
@@ -1036,17 +992,16 @@ Example:
     /// show an interactive map visualization with location markers
     #[tool(
         name = "render_map",
-        description = r#"Show locations on an offline Leaflet map with coordinates and generalized coastlines. Popups are plain text.
+        description = r#"Show places on an offline map with coordinates and generalized coastlines. A readout gives each marker's name, value and text, which is plain text.
 
 The data must contain:
 - markers: Array of objects with 'lat', 'lng', and optional properties
 - title/subtitle: Optional strings
 - center: Optional center point {lat, lng}
 - zoom: Optional initial zoom level (default 4)
-- clustering: Optional boolean (default true)
 - autoFit: Optional boolean (default true)
 
-Marker properties: lat (required), lng (required), name, value, description, popup, color, label, useDefaultIcon
+Marker properties: lat (required), lng (required), name, value, description, popup, color, label
 
 Example:
 {"title": "Store Locations", "markers": [
@@ -1081,9 +1036,9 @@ Example:
         render(
             "ui://map/visualization",
             "map",
-            "Map created for the artifact panel.",
+            "Map created.",
             include_str!("templates/map_template.html"),
-            &[Asset::Leaflet],
+            &[Asset::Land],
             &[("{{MAP_DATA}}", &data_json)],
         )
     }
@@ -1109,7 +1064,7 @@ graph TD;
         &self,
         params: Parameters<RenderMermaidParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.render_mermaid_source(&params.0.mermaid_code, "Mermaid Diagram")
+        self.render_mermaid_source(&params.0.mermaid_code, "Mermaid Diagram", None)
     }
 
     /// show interactive line, scatter, or bar charts
@@ -1119,7 +1074,8 @@ graph TD;
 
 Required: type ('line', 'scatter', or 'bar'), datasets array
 Optional: labels, title, subtitle, xAxisLabel, yAxisLabel
-Use an informative title, quantity-and-unit axis labels and meaningful series names.
+Error bars, in each dataset: error (one number for each value), or low and high (where they end). Say what they show in error_is: "SD", "SEM", "95% CI". points: the raw values, one list for each label.
+Use an informative title, meaningful series names, and axis titles in Title Case with the unit in parentheses: "Concentration (mg/L)".
 The default is a minimal academic figure with readable text and restrained colors.
 Keep different units in separate figures; omit a subtitle if it adds no evidence or context.
 
@@ -1129,7 +1085,8 @@ Example:
   "title": "Monthly Sales",
   "labels": ["Jan", "Feb", "Mar"],
   "datasets": [{"label": "Product A", "data": [65, 59, 80]}]
-}"#
+}
+With error bars: {"type": "bar", "labels": ["Control", "Treated"], "error_is": "SD", "datasets": [{"label": "IL-6", "data": [4.2, 6.8], "error": [0.6, 0.9]}]}"#
     )]
     pub async fn show_chart(
         &self,
@@ -1139,14 +1096,24 @@ Example:
         if data.datasets.is_empty() {
             return Err(invalid("Chart requires at least one dataset."));
         }
+        let raw = data.datasets.iter().flat_map(|d| d.points.iter().flatten());
+        check_limit(raw.map(Vec::len).sum(), MAX_VALUES, "raw points")?;
+        let mut label = "Chart created.".to_owned();
+        if let Some(worked_out) = &data.worked_out {
+            label = format!("{label} {worked_out}");
+        }
+        let unsaid = data.error_is.is_none() && data.datasets.iter().any(|d| d.low.is_some());
+        if unsaid {
+            label.push_str(" The figure does not say what its error bars show: add error_is.");
+        }
         let data_json = js_value(data)?;
         let uri = format!("ui://{}/chart", data.chart_type.uri_slug());
         render(
             &uri,
             "chart",
-            "Chart created for the artifact panel.",
+            &label,
             include_str!("templates/chart_template.html"),
-            &[Asset::ChartJs],
+            &[],
             &[("{{CHART_DATA}}", &data_json)],
         )
     }
@@ -1155,10 +1122,13 @@ Example:
 
     /// Render Mermaid source through the mermaid template (shared by every
     /// Mermaid-backed tool). `source` is injected as a safely-escaped JS string.
+    /// `payload` is what the source was written from, as JSON: the page finds the
+    /// marks a look names in it.
     fn render_mermaid_source(
         &self,
         source: &str,
         title: &str,
+        payload: Option<&str>,
     ) -> Result<CallToolResult, ErrorData> {
         let trimmed = source.trim();
         if trimmed.is_empty() {
@@ -1182,16 +1152,21 @@ Example:
             return Err(invalid("Use an offline Mermaid diagram without configuration, external assets, links or callbacks."));
         }
         let code_json = js_data(&Value::String(trimmed.to_string()))?;
+        let title = html_escape(title).replace('{', "&#123;");
+        // The payload has no slot in the page, so it goes first: the diagram's words may spell one.
+        let mut subs: Vec<(&str, &str)> = Vec::new();
+        subs.extend(payload.map(|json| ("{{DIAGRAM_DATA}}", json)));
+        subs.extend([
+            ("{{TITLE}}", title.as_str()),
+            ("{{MERMAID_CODE}}", &code_json),
+        ]);
         render(
             "ui://mermaid/diagram",
             "mermaid",
-            "Diagram created for the artifact panel.",
+            "Diagram created.",
             include_str!("templates/mermaid_template.html"),
             &[Asset::Mermaid],
-            &[
-                ("{{TITLE}}", &html_escape(title).replace('{', "&#123;")),
-                ("{{MERMAID_CODE}}", &code_json),
-            ],
+            &subs,
         )
     }
 }
@@ -1211,6 +1186,8 @@ fn treemap_stats(node: &TreemapNode, depth: usize) -> (usize, usize) {
 }
 
 include!("tools_extra.rs");
+include!("tools_custom.rs");
+include!("tools_plot.rs");
 include!("tools_dashboard.rs");
 
 #[cfg(test)]

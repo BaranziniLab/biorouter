@@ -188,11 +188,6 @@
       "count": 8
     },
     {
-      "file": "crates/biorouter-mcp/src/autovisualiser/mod.rs",
-      "name": "differentialexpression",
-      "count": 1
-    },
-    {
       "file": "crates/biorouter-mcp/src/autovisualiser/templates/assets/mermaid.min.js",
       "name": "alignment",
       "count": 2
@@ -636,11 +631,6 @@
       "file": "crates/biorouter/src/agents/skill_catalog.rs",
       "name": "atlasmapping",
       "count": 1
-    },
-    {
-      "file": "crates/biorouter/src/agents/skill_catalog.rs",
-      "name": "bioroffice",
-      "count": 4
     },
     {
       "file": "crates/biorouter/src/agents/skill_catalog.rs",

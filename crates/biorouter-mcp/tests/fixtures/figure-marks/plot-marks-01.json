@@ -1,0 +1,684 @@
+{
+ "case": "01-bars-sem",
+ "main": "bar",
+ "marks": {
+  "bar": [
+   {
+    "name": "WT",
+    "group": "Vehicle",
+    "rank": 5,
+    "v": {
+     "layer": "bars",
+     "genotype": "WT",
+     "treatment": "Vehicle",
+     "weight": 23.7,
+     "value": 23.7,
+     "x": "WT",
+     "y": 23.7
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Drug",
+    "rank": 4,
+    "v": {
+     "layer": "bars",
+     "genotype": "WT",
+     "treatment": "Drug",
+     "weight": 24.316666666666666,
+     "value": 24.316666666666666,
+     "x": "WT",
+     "y": 24.316666666666666
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Vehicle",
+    "rank": 3,
+    "v": {
+     "layer": "bars",
+     "genotype": "Het",
+     "treatment": "Vehicle",
+     "weight": 25.783333333333335,
+     "value": 25.783333333333335,
+     "x": "Het",
+     "y": 25.783333333333335
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Drug",
+    "rank": 6,
+    "v": {
+     "layer": "bars",
+     "genotype": "Het",
+     "treatment": "Drug",
+     "weight": 22.733333333333334,
+     "value": 22.733333333333334,
+     "x": "Het",
+     "y": 22.733333333333334
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Vehicle",
+    "rank": 1,
+    "v": {
+     "layer": "bars",
+     "genotype": "KO",
+     "treatment": "Vehicle",
+     "weight": 30.75,
+     "value": 30.75,
+     "x": "KO",
+     "y": 30.75
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Drug",
+    "rank": 2,
+    "v": {
+     "layer": "bars",
+     "genotype": "KO",
+     "treatment": "Drug",
+     "weight": 26.300000000000008,
+     "value": 26.300000000000008,
+     "x": "KO",
+     "y": 26.300000000000008
+    }
+   }
+  ],
+  "error": [
+   {
+    "name": "WT",
+    "group": "Vehicle",
+    "rank": 5,
+    "v": {
+     "layer": "errors",
+     "genotype": "WT",
+     "treatment": "Vehicle",
+     "weight": 23.7,
+     "value": 23.7,
+     "x": "WT",
+     "y": 23.7
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Drug",
+    "rank": 4,
+    "v": {
+     "layer": "errors",
+     "genotype": "WT",
+     "treatment": "Drug",
+     "weight": 24.316666666666666,
+     "value": 24.316666666666666,
+     "x": "WT",
+     "y": 24.316666666666666
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Vehicle",
+    "rank": 3,
+    "v": {
+     "layer": "errors",
+     "genotype": "Het",
+     "treatment": "Vehicle",
+     "weight": 25.783333333333335,
+     "value": 25.783333333333335,
+     "x": "Het",
+     "y": 25.783333333333335
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Drug",
+    "rank": 6,
+    "v": {
+     "layer": "errors",
+     "genotype": "Het",
+     "treatment": "Drug",
+     "weight": 22.733333333333334,
+     "value": 22.733333333333334,
+     "x": "Het",
+     "y": 22.733333333333334
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Vehicle",
+    "rank": 1,
+    "v": {
+     "layer": "errors",
+     "genotype": "KO",
+     "treatment": "Vehicle",
+     "weight": 30.75,
+     "value": 30.75,
+     "x": "KO",
+     "y": 30.75
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Drug",
+    "rank": 2,
+    "v": {
+     "layer": "errors",
+     "genotype": "KO",
+     "treatment": "Drug",
+     "weight": 26.300000000000008,
+     "value": 26.300000000000008,
+     "x": "KO",
+     "y": 26.300000000000008
+    }
+   }
+  ],
+  "raw": [
+   {
+    "name": "WT",
+    "group": "Vehicle",
+    "rank": 26,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Vehicle",
+     "weight": 23.7,
+     "value": 23.7,
+     "x": "WT",
+     "y": 23.7
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Vehicle",
+    "rank": 18,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Vehicle",
+     "weight": 24.7,
+     "value": 24.7,
+     "x": "WT",
+     "y": 24.7
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Vehicle",
+    "rank": 27,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Vehicle",
+     "weight": 23.7,
+     "value": 23.7,
+     "x": "WT",
+     "y": 23.7
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Vehicle",
+    "rank": 30,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Vehicle",
+     "weight": 23.6,
+     "value": 23.6,
+     "x": "WT",
+     "y": 23.6
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Vehicle",
+    "rank": 33,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Vehicle",
+     "weight": 22.8,
+     "value": 22.8,
+     "x": "WT",
+     "y": 22.8
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Vehicle",
+    "rank": 28,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Vehicle",
+     "weight": 23.7,
+     "value": 23.7,
+     "x": "WT",
+     "y": 23.7
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Drug",
+    "rank": 16,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Drug",
+     "weight": 25,
+     "value": 25,
+     "x": "WT",
+     "y": 25
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Drug",
+    "rank": 21,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Drug",
+     "weight": 24.2,
+     "value": 24.2,
+     "x": "WT",
+     "y": 24.2
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Drug",
+    "rank": 17,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Drug",
+     "weight": 24.9,
+     "value": 24.9,
+     "x": "WT",
+     "y": 24.9
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Drug",
+    "rank": 24,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Drug",
+     "weight": 23.9,
+     "value": 23.9,
+     "x": "WT",
+     "y": 23.9
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Drug",
+    "rank": 23,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Drug",
+     "weight": 24.1,
+     "value": 24.1,
+     "x": "WT",
+     "y": 24.1
+    }
+   },
+   {
+    "name": "WT",
+    "group": "Drug",
+    "rank": 25,
+    "v": {
+     "layer": "points",
+     "genotype": "WT",
+     "treatment": "Drug",
+     "weight": 23.8,
+     "value": 23.8,
+     "x": "WT",
+     "y": 23.8
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Vehicle",
+    "rank": 19,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Vehicle",
+     "weight": 24.3,
+     "value": 24.3,
+     "x": "Het",
+     "y": 24.3
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Vehicle",
+    "rank": 7,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Vehicle",
+     "weight": 27.6,
+     "value": 27.6,
+     "x": "Het",
+     "y": 27.6
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Vehicle",
+    "rank": 9,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Vehicle",
+     "weight": 27.2,
+     "value": 27.2,
+     "x": "Het",
+     "y": 27.2
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Vehicle",
+    "rank": 10,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Vehicle",
+     "weight": 27.1,
+     "value": 27.1,
+     "x": "Het",
+     "y": 27.1
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Vehicle",
+    "rank": 20,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Vehicle",
+     "weight": 24.3,
+     "value": 24.3,
+     "x": "Het",
+     "y": 24.3
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Vehicle",
+    "rank": 22,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Vehicle",
+     "weight": 24.2,
+     "value": 24.2,
+     "x": "Het",
+     "y": 24.2
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Drug",
+    "rank": 36,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Drug",
+     "weight": 21.8,
+     "value": 21.8,
+     "x": "Het",
+     "y": 21.8
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Drug",
+    "rank": 34,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Drug",
+     "weight": 22.4,
+     "value": 22.4,
+     "x": "Het",
+     "y": 22.4
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Drug",
+    "rank": 31,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Drug",
+     "weight": 23.4,
+     "value": 23.4,
+     "x": "Het",
+     "y": 23.4
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Drug",
+    "rank": 32,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Drug",
+     "weight": 22.9,
+     "value": 22.9,
+     "x": "Het",
+     "y": 22.9
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Drug",
+    "rank": 29,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Drug",
+     "weight": 23.7,
+     "value": 23.7,
+     "x": "Het",
+     "y": 23.7
+    }
+   },
+   {
+    "name": "Het",
+    "group": "Drug",
+    "rank": 35,
+    "v": {
+     "layer": "points",
+     "genotype": "Het",
+     "treatment": "Drug",
+     "weight": 22.2,
+     "value": 22.2,
+     "x": "Het",
+     "y": 22.2
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Vehicle",
+    "rank": 5,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Vehicle",
+     "weight": 30.4,
+     "value": 30.4,
+     "x": "KO",
+     "y": 30.4
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Vehicle",
+    "rank": 4,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Vehicle",
+     "weight": 30.5,
+     "value": 30.5,
+     "x": "KO",
+     "y": 30.5
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Vehicle",
+    "rank": 6,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Vehicle",
+     "weight": 29.1,
+     "value": 29.1,
+     "x": "KO",
+     "y": 29.1
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Vehicle",
+    "rank": 1,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Vehicle",
+     "weight": 32.2,
+     "value": 32.2,
+     "x": "KO",
+     "y": 32.2
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Vehicle",
+    "rank": 3,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Vehicle",
+     "weight": 30.7,
+     "value": 30.7,
+     "x": "KO",
+     "y": 30.7
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Vehicle",
+    "rank": 2,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Vehicle",
+     "weight": 31.6,
+     "value": 31.6,
+     "x": "KO",
+     "y": 31.6
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Drug",
+    "rank": 14,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Drug",
+     "weight": 25.7,
+     "value": 25.7,
+     "x": "KO",
+     "y": 25.7
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Drug",
+    "rank": 15,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Drug",
+     "weight": 25.5,
+     "value": 25.5,
+     "x": "KO",
+     "y": 25.5
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Drug",
+    "rank": 13,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Drug",
+     "weight": 26.1,
+     "value": 26.1,
+     "x": "KO",
+     "y": 26.1
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Drug",
+    "rank": 12,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Drug",
+     "weight": 26.4,
+     "value": 26.4,
+     "x": "KO",
+     "y": 26.4
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Drug",
+    "rank": 8,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Drug",
+     "weight": 27.3,
+     "value": 27.3,
+     "x": "KO",
+     "y": 27.3
+    }
+   },
+   {
+    "name": "KO",
+    "group": "Drug",
+    "rank": 11,
+    "v": {
+     "layer": "points",
+     "genotype": "KO",
+     "treatment": "Drug",
+     "weight": 26.8,
+     "value": 26.8,
+     "x": "KO",
+     "y": 26.8
+    }
+   }
+  ]
+ }
+}

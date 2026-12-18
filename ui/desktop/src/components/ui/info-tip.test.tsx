@@ -409,3 +409,88 @@ describe('InfoTip: hover peeks, click pins', () => {
     expect(onRowKey).toHaveBeenCalledTimes(4);
   });
 });
+
+/**
+ * The long form: paragraphs on the light popover surface, under the very same rules. The pointer,
+ * key and dismissal cases above run on the one component; these pin what `card` changes.
+ */
+describe('InfoTip: the card form', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const Card = () => (
+    <div>
+      <button type="button">Before</button>
+      <InfoTip
+        label="Spellcheck"
+        card={
+          <>
+            <p>First paragraph.</p>
+            <p>
+              It <strong>does not</strong> leave this computer.
+            </p>
+          </>
+        }
+      />
+      <button type="button">After</button>
+    </div>
+  );
+
+  it('keeps its paragraphs and bold runs, in the page while closed and on the card when open', async () => {
+    const user = userEvent.setup();
+    render(<Card />);
+    const words = document.getElementById(trigger().getAttribute('aria-describedby')!)!;
+    expect(words).toHaveClass('sr-only');
+    expect(words.querySelectorAll('p')).toHaveLength(2);
+    expect(trigger()).toHaveAccessibleDescription(
+      'First paragraph. It does not leave this computer.'
+    );
+    expect(surface()).toBeNull();
+
+    await user.click(trigger());
+    expect(surface()!.innerHTML).toBe(words.innerHTML);
+    // The floating copy is for the eye: a screen reader already heard the description.
+    expect(surface()).toHaveAttribute('aria-hidden', 'true');
+    // The popover surface, not the tip's inverse plate.
+    expect(surface()).toHaveClass('br-info-card', 'biorouter-popover-surface');
+    expect(surface()).not.toHaveClass('bg-background-inverse');
+  });
+
+  it('previews on hover and keeps on click, as a tip does', () => {
+    vi.useFakeTimers();
+    render(<Card />);
+    fireEvent.pointerEnter(trigger(), { pointerType: 'mouse' });
+    act(() => {
+      vi.advanceTimersByTime(INFO_TIP_OPEN_DELAY_MS + 10);
+    });
+    expect(surface()).toHaveAttribute('data-state', 'open');
+    expect(trigger()).not.toHaveAttribute('data-pinned');
+    fireEvent.click(trigger());
+    fireEvent.pointerLeave(trigger(), { pointerType: 'mouse' });
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(surface()).toHaveAttribute('data-state', 'open');
+    expect(trigger()).toHaveAttribute('data-pinned', 'true');
+  });
+
+  it('scrolls a card taller than the window from its trigger, and leaves the keys alone otherwise', async () => {
+    const user = userEvent.setup();
+    render(<Card />);
+    await user.click(trigger());
+    const box = surface() as HTMLElement;
+    const press = (key: string) => fireEvent.keyDown(trigger(), { key });
+    // jsdom lays nothing out, so the card "fits" until the two heights say otherwise.
+    expect(press('ArrowDown'), 'a card that fits takes no key').toBe(true);
+    Object.defineProperty(box, 'scrollHeight', { value: 500 });
+    Object.defineProperty(box, 'clientHeight', { value: 300 });
+    expect(press('ArrowDown')).toBe(false);
+    expect(box.scrollTop).toBe(40);
+    press('PageDown');
+    expect(box.scrollTop).toBe(300);
+    press('ArrowUp');
+    expect(box.scrollTop).toBe(260);
+    expect(press('a'), 'any other key is the page’s').toBe(true);
+  });
+});

@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { FigurePlaceContext } from '../figurePlace';
 import { useViewDetails } from '../viewInteraction';
 import { PlotZoom, revealPlotPoint } from './PlotZoom';
 
@@ -8,11 +9,13 @@ vi.mock('../viewInteraction', () => ({ useViewDetails: vi.fn() }));
 function mount() {
   const select = vi.fn();
   render(
-    <PlotZoom>
-      <button type="button" onClick={select}>
-        Point
-      </button>
-    </PlotZoom>
+    <FigurePlaceContext.Provider value="panel">
+      <PlotZoom>
+        <button type="button" onClick={select}>
+          Point
+        </button>
+      </PlotZoom>
+    </FigurePlaceContext.Provider>
   );
   const box = screen.getByRole('region', { name: 'Plot viewport' });
   const point = screen.getByRole('button', { name: 'Point' });
@@ -31,7 +34,12 @@ function mount() {
 }
 
 describe('plot zoom', () => {
-  it('zooms around the visible center and shares the visible position after native scroll and reset', () => {
+  it('adds nothing in the conversation, where a plot is read where it stands', () => {
+    const { container } = render(<PlotZoom>Plot</PlotZoom>);
+    expect(container.innerHTML).toBe('Plot');
+  });
+
+  it('zooms around the visible center and shares the position with a question after native scroll and reset', () => {
     const { box, stage } = mount();
     expect(screen.getByRole('button', { name: 'Zoom out' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
@@ -39,7 +47,7 @@ describe('plot zoom', () => {
     expect(Number(stage.style.zoom)).toBe(1.25);
     expect(box.scrollLeft).toBe(50);
     expect(box.scrollTop).toBe(30);
-    expect(screen.getByText(/50% across, 50% down/)).toBeVisible();
+    expect(useViewDetails).toHaveBeenLastCalledWith({ Zoom: '125%', Pan: '50% across, 50% down' });
     box.scrollLeft = 75;
     box.scrollTop = 0;
     fireEvent.scroll(box);
@@ -51,7 +59,6 @@ describe('plot zoom', () => {
     expect(box.scrollLeft).toBe(0);
     expect(box.scrollTop).toBe(0);
     expect(useViewDetails).toHaveBeenLastCalledWith({ Zoom: '100%' });
-    expect(screen.queryByText(/across/)).toBeNull();
   });
 
   it('bounds viewport keyboard controls and leaves chart and cell navigation alone', () => {
@@ -86,17 +93,16 @@ describe('plot zoom', () => {
     expect(select).toHaveBeenCalledOnce();
   });
 
-  it('reveals a selected point in the scaled plot without moving the whole transcript', () => {
+  it('brings a point read from the keyboard into the closer look, and moves nothing else', () => {
     const { box, point } = mount();
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-    Object.defineProperties(point, { offsetWidth: { value: 400 }, offsetHeight: { value: 240 } });
     vi.spyOn(box, 'getBoundingClientRect').mockReturnValue(new DOMRect(80, 90, 400, 240));
     vi.spyOn(point, 'getBoundingClientRect').mockReturnValue(new DOMRect(30, 60, 500, 300));
-    revealPlotPoint(point, 200, 120);
-    expect(box.scrollLeft).toBe(50);
-    expect(box.scrollTop).toBe(30);
-    revealPlotPoint(point, 360, 200);
-    expect(box.scrollLeft).toBe(82);
-    expect(box.scrollTop).toBe(42);
+    revealPlotPoint(point, 200, 120, 400);
+    expect([box.scrollLeft, box.scrollTop]).toEqual([50, 30]);
+    revealPlotPoint(point, 360, 200, 400);
+    expect([box.scrollLeft, box.scrollTop]).toEqual([82, 42]);
+    expect(document.documentElement.scrollTop).toBe(0);
+    expect(() => revealPlotPoint(null, 0, 0, 1)).not.toThrow();
   });
 });

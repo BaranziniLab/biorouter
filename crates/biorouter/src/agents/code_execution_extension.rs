@@ -12,6 +12,7 @@ use crate::tool_monitor::poll_pacing::{self, PacingMode};
 use anyhow::Result;
 use async_trait::async_trait;
 use base64::Engine as _;
+use biorouter_mcp::a2ui::tools::ARTIFACT_META;
 use boa_engine::builtins::promise::PromiseState;
 use boa_engine::context::HostHooks;
 use boa_engine::module::{Module, ModuleLoader, Referrer, SyntheticModuleInitializer};
@@ -31,6 +32,7 @@ use schemars::{schema_for, JsonSchema};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::any::Any;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::{Arc, Once};
@@ -94,6 +96,10 @@ const MAX_JS_TOOL_ARGUMENT_BYTES: usize = 1024 * 1024;
 const MAX_JS_TOOL_RESULT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_JS_LOOP_ITERATIONS: u64 = 1_000_000;
 const MAX_JS_ARRAY_BUFFER_BYTES: u64 = 32 * 1024 * 1024;
+/// How deep a script may call, and how deep Boa's value stack may grow. The plot dry run
+/// (`crate::figure_worker`) runs the model's figure scripts under the same two.
+pub(crate) const MAX_JS_RECURSION: usize = 256;
+pub(crate) const MAX_JS_STACK: usize = 4096;
 const MAX_JS_TOOL_CALLS: usize = 256;
 const MAX_MODULE_SEARCH_RESULTS: usize = 12;
 const MAX_MODULE_SEARCH_TERMS: usize = 16;
@@ -251,7 +257,55 @@ struct PreDispatchRefusal {
     error: String,
 }
 
-struct SandboxHooks;
+/// Boa's `toFixed` (ryu-js 1.0.2) reads the byte before its buffer when rounding adds a digit, as in
+/// `(99.96).toFixed(1)`: a debug build stops on it, and a release build reads memory it does not own. Every
+/// context that runs a model's script, Code Execution's and the plot dry run's (`crate::figure_worker`), puts the
+/// specification's own in its place first, on the exact binary value (`tests/plot_cases.rs` holds it equal to
+/// V8's). Strict, so its function stays inside the block and the script finds no `toFixed` of its own.
+pub(crate) const TO_FIXED: &str = r#"'use strict';
+{
+  const view = new DataView(new ArrayBuffer(8));
+  const valueOf = Number.prototype.valueOf;
+  function toFixed(fractionDigits) {
+    let x = valueOf.call(this);
+    let f = Number(fractionDigits);
+    f = Number.isNaN(f) ? 0 : Math.trunc(f);
+    if (!Number.isFinite(f) || f < 0 || f > 100) throw new RangeError('toFixed() digits argument must be between 0 and 100');
+    if (!Number.isFinite(x)) return String(x);
+    let sign = '';
+    if (x < 0) {
+      sign = '-';
+      x = -x;
+    }
+    if (x >= 1e21) return sign + String(x);
+    // x is m times two to the e, exactly.
+    view.setFloat64(0, x);
+    const high = view.getUint32(0), biased = (high >>> 20) & 0x7ff;
+    let m = (BigInt(high & 0xfffff) << 32n) | BigInt(view.getUint32(4)), e = -1074;
+    if (biased) {
+      m |= 1n << 52n;
+      e = biased - 1075;
+    }
+    // n is x times ten to the f, to the nearest integer, the larger one on a tie.
+    const scaled = m * 10n ** BigInt(f);
+    let n;
+    if (e >= 0) n = scaled << BigInt(e);
+    else {
+      const below = BigInt(-e), whole = scaled >> below, rest = scaled - (whole << below);
+      n = rest * 2n >= 1n << below ? whole + 1n : whole;
+    }
+    let digits = n.toString();
+    if (f === 0) return sign + digits;
+    if (digits.length <= f) digits = '0'.repeat(f + 1 - digits.length) + digits;
+    return sign + digits.slice(0, digits.length - f) + '.' + digits.slice(digits.length - f);
+  }
+  Object.defineProperty(Number.prototype, 'toFixed', { value: toFixed, writable: true, configurable: true, enumerable: false });
+}
+"#;
+
+/// No `eval`, no `Function` from a string, and a cap on array buffers. Shared with the plot dry
+/// run (`crate::figure_worker`), which runs the model's figure scripts under the same hooks.
+pub(crate) struct SandboxHooks;
 
 impl HostHooks for SandboxHooks {
     fn ensure_can_compile_strings(
@@ -346,6 +400,36 @@ fn person_tool_script_refusal(
         read = capability.read_tool(),
         change = capability.change_tool(),
     )
+}
+
+/// The executed-calls failure class of a script's question that asked to wait.
+const WAIT_IN_SCRIPT: &str = "question_wait_in_script";
+
+/// What the person reads on the script's row for that call.
+const WAIT_IN_SCRIPT_NOTE: &str =
+    "A script cannot wait for an answer, so the question was not asked.";
+
+/// What the script, and so the model, is told instead of an answer. A script's call of
+/// `present_surface` returns only a text summary (`completed_sub_call_outcome` hands no view on),
+/// so a question asked from one is drawn nowhere, and a call that waited would be told the question
+/// stays open when nobody can see it (live check F6). The last sentence keeps the advice true where
+/// the chat is not offered the direct tool.
+const WAIT_IN_SCRIPT_REFUSAL: &str = "A script cannot wait for an answer: nothing a script \
+     presents is shown to the person, so no question was asked. To ask and wait, call \
+     `a2ui__present_surface` directly, as its own tool call and not inside a script, with `wait` \
+     set to true. If that tool is not on your list, ask in your answer and stop.";
+
+/// Whether a script's call is the built-in A2UI `present_surface` asked to wait for its answer,
+/// by the predicate `ExtensionManager::can_wait_for_an_answer` uses for the same argument. The
+/// older names of the server are the same one.
+fn waits_for_an_answer(tool_name: &str, evaluated: Option<&rmcp::model::JsonObject>) -> bool {
+    matches!(
+        tool_name.split_once("__"),
+        Some((
+            "a2ui" | "autovisualiser" | "autovisualizer",
+            "present_surface"
+        ))
+    ) && evaluated.is_some_and(|given| given.get("wait") == Some(&Value::Bool(true)))
 }
 
 /// The person capability whose read or change tool `tool_name` (prefixed) is in the chat
@@ -619,7 +703,7 @@ impl ToolInfo {
             tool_name: tool_name.to_string(),
             full_name: tool.name.as_ref().to_string(),
             description: if tool.name.as_ref() == "a2ui__present_surface" {
-                "Returns a text summary in scripts. Call a2ui__present_surface directly to display the interactive view.".to_owned()
+                "Returns a text summary in scripts and cannot wait for an answer. Call a2ui__present_surface directly to show the view or to wait for an answer.".to_owned()
             } else {
                 tool.description.as_deref().unwrap_or_default().to_owned()
             },
@@ -844,11 +928,20 @@ thread_local! {
 }
 
 /// The kinds of value one tool's results reached a script as, in one run.
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone)]
 struct ResultKinds {
     text: bool,
     parsed: bool,
+    /// Parsed into an object, and into an array: `parsed` is either.
+    object: bool,
+    array: bool,
+    /// The plain top-level field names of the first object, at most
+    /// [`MAX_NAMED_FIELDS`], so a hint can name a field that is there.
+    fields: Vec<String>,
 }
+
+/// How many of a parsed object's field names a hint repeats.
+const MAX_NAMED_FIELDS: usize = 6;
 
 /// The tools whose every result in this run reached the script as text.
 fn text_only_tools() -> BTreeSet<String> {
@@ -858,6 +951,35 @@ fn text_only_tools() -> BTreeSet<String> {
             .iter()
             .filter(|(_, kinds)| kinds.text && !kinds.parsed)
             .map(|(tool, _)| tool.clone())
+            .collect()
+    })
+}
+
+/// What every result one tool handed this run's script was, when all of them
+/// were the same kind of parsed JSON.
+#[derive(Debug, Clone, PartialEq)]
+enum ParsedResult {
+    /// An object, with the first one's plain field names.
+    Object(Vec<String>),
+    Array,
+}
+
+/// The tools whose every result in this run reached the script as a parsed
+/// object, or every one as a parsed array, never text.
+fn parsed_only_tools() -> BTreeMap<String, ParsedResult> {
+    RESULT_KINDS.with(|kinds| {
+        kinds
+            .borrow()
+            .iter()
+            .filter(|(_, kinds)| !kinds.text && kinds.object != kinds.array)
+            .map(|(tool, kinds)| {
+                let shape = if kinds.object {
+                    ParsedResult::Object(kinds.fields.clone())
+                } else {
+                    ParsedResult::Array
+                };
+                (tool.clone(), shape)
+            })
             .collect()
     })
 }
@@ -1021,6 +1143,10 @@ fn create_server_module(
 /// nor the call site, so on its own it is a dead end for the model.
 const BOA_NOT_CALLABLE: &str = "not a callable function";
 
+/// How an uncaught tool error reads in the script's rejection: a tool's
+/// failure is thrown as `Error("Tool error from <tool>: …")`.
+const TOOL_ERROR_DISPLAY: &str = "Error: Tool error from ";
+
 /// Attach a recovery hint to JS engine errors whose own text is too opaque to act on.
 ///
 /// Boa reports only that *something* was not callable. Two distinct mistakes are
@@ -1060,12 +1186,23 @@ fn annotate_opaque_js_error(message: &str) -> String {
 ///
 /// Any `TypeError` also gets [`string_result_member_hints`]: the property the
 /// script read off a tool's STRING result, which is `undefined` on a string.
+/// A call of a non-function also gets [`parsed_result_method_hints`]: the
+/// method the script called on a tool's PARSED result, which no JSON value has.
+///
+/// A tool's own error is the tool's to explain, so it passes as it is: a plot
+/// script's "not a callable function" or "console is not defined" is about the
+/// plot's script, and a hint about this script's callees or its `console`
+/// would send the model to the wrong code (round 3, pca-biplot-s2).
 fn annotate_js_error_for_script(
     code: &str,
     tools: &[ToolInfo],
     message: &str,
     string_results: &BTreeSet<String>,
+    parsed_results: &BTreeMap<String, ParsedResult>,
 ) -> String {
+    if message.starts_with(TOOL_ERROR_DISPLAY) {
+        return message.to_string();
+    }
     // F13 rerun (GLM 4.7 Flash, 2026-10-12): four scripts in one turn
     // reported their results with `console.log` and got only Boa's bare
     // "ReferenceError: console is not defined".
@@ -1085,7 +1222,8 @@ fn annotate_js_error_for_script(
     let annotated = if !message.contains(BOA_NOT_CALLABLE) {
         message.to_string()
     } else {
-        let hints = member_call_hints(code, tools);
+        let mut hints = member_call_hints(code, tools);
+        hints.extend(parsed_result_method_hints(code, tools, parsed_results));
         if hints.is_empty() {
             annotate_opaque_js_error(message)
         } else {
@@ -1199,42 +1337,17 @@ fn string_result_member_hints(
     tools: &[ToolInfo],
     string_results: &BTreeSet<String>,
 ) -> Vec<String> {
-    static ASSIGN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     if string_results.is_empty() {
         return Vec::new();
     }
-    // `const out = shell(`, `let out = await dev.shell(`,
-    // `var out = developer["shell"](`.
-    let assign = ASSIGN.get_or_init(|| {
-        Regex::new(
-            r#"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?([A-Za-z_$][\w$]*)(?:\s*\.\s*([A-Za-z_$][\w$]*)|\s*\[\s*["']([^"']+)["']\s*\])?\s*\("#,
-        )
-        .expect("static regex compiles")
-    });
-    let bindings = script_bindings(code, tools);
-    if bindings.is_empty() {
-        return Vec::new();
-    }
     let mut hints: Vec<String> = Vec::new();
-    for caps in assign.captures_iter(code) {
-        let variable = &caps[1];
-        let member = caps.get(3).or_else(|| caps.get(4)).map(|m| m.as_str());
-        let info = match (bindings.get(&caps[2]), member) {
-            (Some(ScriptBinding::Tool(info)), None) => Some(*info),
-            (Some(ScriptBinding::Module(server)), Some(member)) => {
-                server_tool(tools, server, member)
-            }
-            _ => None,
-        };
-        let Some(info) = info.filter(|info| string_results.contains(&info.full_name)) else {
-            continue;
-        };
-        if assigned_more_than_once(code, variable) {
+    for (variable, info) in tool_result_variables(code, tools) {
+        if !string_results.contains(&info.full_name) {
             continue;
         }
         let Ok(reads) = Regex::new(&format!(
             r"(?:^|[^\w$.]){}\s*\??\.\s*([A-Za-z_$][\w$]*)",
-            regex::escape(variable)
+            regex::escape(&variable)
         )) else {
             continue;
         };
@@ -1259,6 +1372,209 @@ fn string_result_member_hints(
             "`{variable}` holds what `{}` returned, and in this run that was a string (the \
              tool's text output itself, not an object), so {subject} {verb} undefined. Use \
              the string directly, for example `{variable}.trim()`.",
+            info.tool_name
+        );
+        if !hints.contains(&hint) {
+            hints.push(hint);
+        }
+        if hints.len() == 3 {
+            break;
+        }
+    }
+    hints
+}
+
+/// Each variable the script declared ONCE, holding what one of its tools
+/// returned (`const out = shell(`, `let out = await dev.shell(`,
+/// `var out = developer["shell"](`), with that tool. A variable assigned
+/// again may hold anything afterwards, so it is left out.
+fn tool_result_variables<'a>(code: &str, tools: &'a [ToolInfo]) -> Vec<(String, &'a ToolInfo)> {
+    static ASSIGN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let assign = ASSIGN.get_or_init(|| {
+        Regex::new(
+            r#"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:await\s+)?([A-Za-z_$][\w$]*)(?:\s*\.\s*([A-Za-z_$][\w$]*)|\s*\[\s*["']([^"']+)["']\s*\])?\s*\("#,
+        )
+        .expect("static regex compiles")
+    });
+    let bindings = script_bindings(code, tools);
+    if bindings.is_empty() {
+        return Vec::new();
+    }
+    let mut found: Vec<(String, &'a ToolInfo)> = Vec::new();
+    for caps in assign.captures_iter(code) {
+        let variable = &caps[1];
+        let member = caps.get(3).or_else(|| caps.get(4)).map(|m| m.as_str());
+        let info = match (bindings.get(&caps[2]), member) {
+            (Some(ScriptBinding::Tool(info)), None) => Some(*info),
+            (Some(ScriptBinding::Module(server)), Some(member)) => {
+                server_tool(tools, server, member)
+            }
+            _ => None,
+        };
+        let Some(info) = info else {
+            continue;
+        };
+        if assigned_more_than_once(code, variable) {
+            continue;
+        }
+        if !found.iter().any(|(seen, _)| seen == variable) {
+            found.push((variable.to_string(), info));
+        }
+    }
+    found
+}
+
+/// What every object has to call, from `Object.prototype`.
+const OBJECT_METHODS: &[&str] = &[
+    "constructor",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "toLocaleString",
+    "toString",
+    "valueOf",
+    "__defineGetter__",
+    "__defineSetter__",
+    "__lookupGetter__",
+    "__lookupSetter__",
+];
+
+/// What an array has to call beyond [`OBJECT_METHODS`], from `Array.prototype`.
+const ARRAY_METHODS: &[&str] = &[
+    "at",
+    "concat",
+    "copyWithin",
+    "entries",
+    "every",
+    "fill",
+    "filter",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "flat",
+    "flatMap",
+    "forEach",
+    "includes",
+    "indexOf",
+    "join",
+    "keys",
+    "lastIndexOf",
+    "map",
+    "pop",
+    "push",
+    "reduce",
+    "reduceRight",
+    "reverse",
+    "shift",
+    "slice",
+    "some",
+    "sort",
+    "splice",
+    "toReversed",
+    "toSorted",
+    "toSpliced",
+    "unshift",
+    "values",
+    "with",
+];
+
+/// A sentence for each variable the script assigned a tool's result to and
+/// then CALLED a method of that the result cannot have — when EVERY result
+/// that tool handed this run's script was a parsed JSON object, or every one
+/// a parsed array ([`parsed_only_tools`]).
+///
+/// The twin of [`string_result_member_hints`]. A tool with no output schema is
+/// declared `: string` in its signature, and a model writes what that says:
+/// round 3 of the figure acceptance runs (2026-12-16, Versa gpt-5.5) read
+/// `describe_figure({kind: "custom"})` into a variable and called
+/// `.slice(0, 400)` on it in three of three scripts that asked for a kind
+/// other than `plot`. Its result is JSON, so the script held an object, and
+/// Boa said only "not a callable function". A JSON value is never a function,
+/// so a method no object (or array) has cannot be called on one wherever the
+/// call runs: each hint is a statement about the script, not a guess about
+/// which line threw. A method the script itself assigned onto the variable
+/// (`spec.slice = …`) is left out.
+fn parsed_result_method_hints(
+    code: &str,
+    tools: &[ToolInfo],
+    parsed_results: &BTreeMap<String, ParsedResult>,
+) -> Vec<String> {
+    if parsed_results.is_empty() {
+        return Vec::new();
+    }
+    let mut hints: Vec<String> = Vec::new();
+    for (variable, info) in tool_result_variables(code, tools) {
+        let Some(shape) = parsed_results.get(&info.full_name) else {
+            continue;
+        };
+        let Ok(calls) = Regex::new(&format!(
+            r"(?:^|[^\w$.]){}\s*\??\.\s*([A-Za-z_$][\w$]*)\s*(\(|=[^=>])",
+            regex::escape(&variable)
+        )) else {
+            continue;
+        };
+        let has = |method: &str| {
+            OBJECT_METHODS.contains(&method)
+                || (*shape == ParsedResult::Array && ARRAY_METHODS.contains(&method))
+        };
+        let mut assigned: Vec<String> = Vec::new();
+        let mut called: Vec<String> = Vec::new();
+        for access in calls.captures_iter(code) {
+            let method = access[1].to_string();
+            if access[2].starts_with('=') {
+                assigned.push(method);
+            } else if !has(&method) && !called.contains(&method) {
+                called.push(method);
+            }
+        }
+        called.retain(|method| !assigned.contains(method));
+        if called.is_empty() {
+            continue;
+        }
+        let text_method = called
+            .iter()
+            .find(|method| STRING_MEMBERS.contains(&method.as_str()))
+            .cloned();
+        let mut named: Vec<String> = called
+            .iter()
+            .map(|method| format!("`{variable}.{method}`"))
+            .collect();
+        let (subject, verb) = if named.len() == 1 {
+            (named[0].clone(), "is not a function")
+        } else {
+            let last = named.pop().unwrap_or_default();
+            (
+                format!("{} and {last}", named.join(", ")),
+                "are not functions",
+            )
+        };
+        let what = match shape {
+            ParsedResult::Object(fields) if !fields.is_empty() => {
+                format!(
+                    "an object read from its JSON (fields: {})",
+                    fields.join(", ")
+                )
+            }
+            ParsedResult::Object(_) => "an object read from its JSON".to_owned(),
+            ParsedResult::Array => "a list read from its JSON".to_owned(),
+        };
+        let read = match shape {
+            ParsedResult::Object(fields) => match fields.first() {
+                Some(field) => format!("Read a field, as `{variable}.{field}`"),
+                None => "Read its fields".to_owned(),
+            },
+            ParsedResult::Array => format!("Use it as a list, as `{variable}[0]`"),
+        };
+        let as_text = match &text_method {
+            Some(method) => {
+                format!(", or make it text first: `JSON.stringify({variable}).{method}(…)`")
+            }
+            None => String::new(),
+        };
+        let hint = format!(
+            "`{variable}` holds what `{}` returned, and in this run that was {what}, not \
+             text, so {subject} {verb}. {read}{as_text}.",
             info.tool_name
         );
         if !hints.contains(&hint) {
@@ -1875,6 +2191,25 @@ fn parse_result_to_js(result: &str, ctx: &mut Context) -> JsValue {
     }
 }
 
+/// The first [`MAX_NAMED_FIELDS`] own field names of a parsed result that a
+/// script can write as `value.name`, in the object's own order.
+fn plain_field_names(object: &JsObject, ctx: &mut Context) -> Vec<String> {
+    static PLAIN: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let plain = PLAIN
+        .get_or_init(|| Regex::new(r"^[A-Za-z_$][\w$]{0,39}$").expect("static regex compiles"));
+    let Ok(keys) = object.own_property_keys(ctx) else {
+        return Vec::new();
+    };
+    keys.iter()
+        .filter_map(|key| match key {
+            boa_engine::property::PropertyKey::String(name) => Some(name.to_std_string_escaped()),
+            _ => None,
+        })
+        .filter(|name| plain.is_match(name))
+        .take(MAX_NAMED_FIELDS)
+        .collect()
+}
+
 /// Where `value` holds `undefined`, the way `record_result` serialises it:
 /// `""` for the value itself, `outputN5` for a property, `out.stdout` and
 /// `items[0]` deeper down. An object's undefined property is left out of
@@ -2039,13 +2374,29 @@ fn create_tool_function(full_tool_name: String) -> NativeFunction {
                 .and_then(|r| r)
                 .map(|result| {
                     let value = parse_result_to_js(&result, ctx);
+                    let parsed = value.as_object().map(|object| {
+                        if object.is_array() {
+                            None
+                        } else {
+                            Some(plain_field_names(&object, ctx))
+                        }
+                    });
                     RESULT_KINDS.with(|kinds| {
                         let mut kinds = kinds.borrow_mut();
                         let kinds = kinds.entry(full_name.clone()).or_default();
-                        if value.is_string() {
-                            kinds.text = true;
-                        } else {
-                            kinds.parsed = true;
+                        match parsed {
+                            None => kinds.text = true,
+                            Some(None) => {
+                                kinds.parsed = true;
+                                kinds.array = true;
+                            }
+                            Some(Some(fields)) => {
+                                kinds.parsed = true;
+                                if !kinds.object {
+                                    kinds.fields = fields;
+                                }
+                                kinds.object = true;
+                            }
                         }
                     });
                     value
@@ -2394,8 +2745,10 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
         .map_err(|e| format!("Failed to create JS context: {e}"))?;
     let limits = ctx.runtime_limits_mut();
     limits.set_loop_iteration_limit(MAX_JS_LOOP_ITERATIONS);
-    limits.set_recursion_limit(256);
-    limits.set_stack_size_limit(4096);
+    limits.set_recursion_limit(MAX_JS_RECURSION);
+    limits.set_stack_size_limit(MAX_JS_STACK);
+    ctx.eval(Source::from_bytes(TO_FIXED))
+        .map_err(|e| format!("Failed to prepare the JS context: {e}"))?;
 
     let record_result = NativeFunction::from_copy_closure(|_this, args, ctx| {
         let value = args.first().cloned().unwrap_or(JsValue::undefined());
@@ -2478,7 +2831,8 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
                     code,
                     tools,
                     &err.display().to_string(),
-                    &text_only_tools()
+                    &text_only_tools(),
+                    &parsed_only_tools()
                 )
             ),
             provenance: rejected_tool_error_provenance(&err),
@@ -2781,15 +3135,22 @@ struct CollectedArtifacts {
     /// for how many seconds in all. Reported once in the script's result.
     held_checks: usize,
     held_seconds: u64,
+    /// What the look of each figure the script drew came to, by figure id.
+    figure_looks: Vec<(String, String)>,
+    /// The tools whose results put something in `content`, in the order they
+    /// first did. A script that fails shows none of it ([`Self::unshown_note`]).
+    shown_by: Vec<String>,
 }
 
 impl CollectedArtifacts {
     fn push_artifact(&mut self, artifact: &Content) -> bool {
         let bytes = artifact_content_size(artifact);
+        // Every figure of one kind shares an address, so its id is compared too.
         let existing = artifact_content_uri(artifact).and_then(|uri| {
-            self.content
-                .iter()
-                .position(|content| artifact_content_uri(content) == Some(uri))
+            self.content.iter().position(|content| {
+                artifact_content_uri(content) == Some(uri)
+                    && figure_id(content) == figure_id(artifact)
+            })
         });
         let old_bytes = existing
             .map(|index| artifact_content_size(&self.content[index]))
@@ -2879,6 +3240,40 @@ impl CollectedArtifacts {
         ))
     }
 
+    /// Record that `tool`'s result put something to show in `content`.
+    fn push_shown_by(&mut self, tool: &str) {
+        if !self.shown_by.iter().any(|seen| seen == tool) {
+            self.shown_by.push(tool.to_owned());
+        }
+    }
+
+    /// The sentence a FAILED script's error ends with when its calls had made
+    /// figures or pictures, or `None` when they had made none.
+    ///
+    /// A failed script's result carries none of what it collected, and
+    /// [`Self::completed_calls_note`] tells the model the completed calls'
+    /// effects are in place. Measured (round 3 of the figure acceptance runs,
+    /// 2026-12-16, Versa gpt-5.5, animated-s1, animated-s2 and
+    /// clustered-heatmap-s2): `render_figure` drew a correct figure, the script
+    /// then threw on its own `spec.slice(0, 400)`, the answer showed nothing, and
+    /// the model, told the render had completed and was in place, said it had
+    /// drawn the figure. A figure is the one effect a failed script undoes, so
+    /// this says so and names the call to make again.
+    fn unshown_note(&self) -> Option<String> {
+        if self.content.is_empty() || self.shown_by.is_empty() {
+            return None;
+        }
+        let tools = match self.shown_by.as_slice() {
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+            [] => return None,
+        };
+        Some(format!(
+            "No figure or picture from this script is shown, because it stopped: call {tools} \
+             again in the fixed script."
+        ))
+    }
+
     /// What the script's result says when the poll pacing held some of its
     /// status checks (`tool_monitor::poll_pacing`), or `None`.
     fn held_checks_note(&self) -> Option<String> {
@@ -2891,6 +3286,31 @@ impl CollectedArtifacts {
                 self.held_checks, self.held_seconds
             )
         })
+    }
+
+    /// Keep what a figure's receipt says of its look; the last call for a figure counts.
+    fn push_figure_look(&mut self, receipt: Option<&Value>) {
+        let word = |key: &str| receipt?.get(key)?.as_str().map(str::to_owned);
+        let (Some(figure), Some(look)) = (word("id"), word("look")) else {
+            return;
+        };
+        self.figure_looks.retain(|(id, _)| *id != figure);
+        if self.figure_looks.len() < MAX_COLLECTED_ARTIFACTS {
+            self.figure_looks.push((figure, look));
+        }
+    }
+
+    /// The looks the script did not hand back itself. Without them a model that only
+    /// drew cannot tell whether its change took, and draws again.
+    fn figure_looks_note(&self, output: &str) -> Option<String> {
+        let output = output.replace("\\\"", "\"");
+        let lines: Vec<_> = self
+            .figure_looks
+            .iter()
+            .filter(|(_, look)| !output.contains(look.as_str()))
+            .map(|(figure, look)| format!("Figure {figure}. {look}"))
+            .collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// A finished sub-call: its record, and, when it succeeded, the file edit
@@ -3047,6 +3467,51 @@ fn artifact_content_uri(content: &Content) -> Option<&str> {
         RawContent::ResourceLink(link) => Some(&link.uri),
         _ => None,
     }
+}
+
+pub(super) fn resource_meta(content: &Content) -> Option<&rmcp::model::Meta> {
+    match &content.as_resource()?.resource {
+        ResourceContents::TextResourceContents { meta, .. }
+        | ResourceContents::BlobResourceContents { meta, .. } => meta.as_ref(),
+    }
+}
+
+/// The id a later figure replaces this one by.
+fn figure_id(content: &Content) -> Option<&str> {
+    resource_meta(content)?
+        .0
+        .get(ARTIFACT_META)?
+        .get("id")?
+        .as_str()
+}
+
+/// Whether a tool names the figures it returns. Only Biorouter's own two do; the
+/// older names are the same server.
+pub(super) fn names_figures(tool_name: &str) -> bool {
+    matches!(
+        tool_name.split_once("__"),
+        Some((
+            "a2ui" | "autovisualiser" | "autovisualizer",
+            "render_figure" | "render_dashboard"
+        ))
+    )
+}
+
+/// A nested result reaches the chat under this capability's name, so a figure id
+/// another tool wrote would be read as ours and could replace a real figure.
+fn without_figure_name(content: &Content) -> Cow<'_, Content> {
+    if !resource_meta(content).is_some_and(|meta| meta.0.contains_key(ARTIFACT_META)) {
+        return Cow::Borrowed(content);
+    }
+    let mut content = content.clone();
+    if let RawContent::Resource(embedded) = &mut content.raw {
+        let (ResourceContents::TextResourceContents { meta, .. }
+        | ResourceContents::BlobResourceContents { meta, .. }) = &mut embedded.resource;
+        if let Some(meta) = meta {
+            meta.0.remove(ARTIFACT_META);
+        }
+    }
+    Cow::Owned(content)
 }
 
 fn app_paths_from_meta(meta: Option<&rmcp::model::Meta>) -> Vec<String> {
@@ -3430,7 +3895,11 @@ impl CodeExecutionClient {
         match js_result {
             Ok(output) => {
                 let mut text = script_result_text(&output, collected.completed_call_count());
-                if let Some(note) = collected.held_checks_note() {
+                let notes = [
+                    collected.held_checks_note(),
+                    collected.figure_looks_note(&output.text),
+                ];
+                for note in notes.into_iter().flatten() {
                     text.push('\n');
                     text.push_str(&note);
                 }
@@ -3446,10 +3915,14 @@ impl CodeExecutionClient {
                 // executed-calls list matters most (issue #28). The model
                 // never sees the meta, so the calls that did complete are
                 // named in the text too (F13).
-                let text = match collected.completed_calls_note() {
+                let mut text = match collected.completed_calls_note() {
                     Some(note) => format!("Error: {error}\n{note}"),
                     None => format!("Error: {error}"),
                 };
+                if let Some(note) = collected.unshown_note() {
+                    text.push('\n');
+                    text.push_str(&note);
+                }
                 let mut result = CallToolResult::error(vec![Content::text(text)]);
                 result.structured_content = error.envelope();
                 result.meta = meta;
@@ -3737,9 +4210,18 @@ impl CodeExecutionClient {
             for path in app_paths_from_meta(result.meta.as_ref()) {
                 collected.push_app_path(path);
             }
+            if names_figures(tool_name) && !is_error {
+                collected.push_figure_look(result.structured_content.as_ref());
+            }
             for resource in resources {
-                if collected.push_artifact(resource) {
+                let resource = if names_figures(tool_name) {
+                    Cow::Borrowed(resource)
+                } else {
+                    without_figure_name(resource)
+                };
+                if collected.push_artifact(&resource) {
                     collected_any = true;
+                    collected.push_shown_by(tool_name);
                 }
             }
         }
@@ -4324,6 +4806,15 @@ impl CodeExecutionClient {
                 kind,
                 user_note: None,
                 error: refusal,
+            }),
+            // After every refusal above, so a policy that denies the tool is the one the model
+            // hears: "call it directly" would only lead it to the same denial. Here and not at the
+            // server, which cannot tell a script's call from a subagent's: both are answered with
+            // the view, and only a script's is dropped before anyone sees it.
+            None if waits_for_an_answer(tool_name, evaluated) => Err(PreDispatchRefusal {
+                kind: WAIT_IN_SCRIPT,
+                user_note: Some(WAIT_IN_SCRIPT_NOTE),
+                error: WAIT_IN_SCRIPT_REFUSAL.to_owned(),
             }),
             None => Ok(()),
         }
@@ -5281,30 +5772,52 @@ impl McpClientTrait for CodeExecutionClient {
             servers.insert(&tool.server_name);
         }
 
-        let server_list: Vec<_> = servers.into_iter().collect();
+        let server_list: Vec<&str> = servers.into_iter().collect();
 
-        // Keep only the live module inventory here; the batching rule now lives
-        // in system.md's "# Tool Use" so it holds regardless of mode. See BR-4.
-        Some(format!(
-            indoc::indoc! {r#"
-                Modules: {}
-
-                Those are the only importable modules: there is no Node.js or browser standard library
-                (no "fs", "path", "os", "child_process", "http"); use `import {{ shell, text_editor }} from "developer"`
-                for files and commands. Names are case-sensitive.
-                A tool call returns a parsed object or array when its result is a JSON object or array,
-                and its text as a string otherwise: a command that prints 120 returns "120\n".
-                String.raw does NOT make ${{...}} literal: a ${{...}} or backtick inside an embedded
-                shell/markdown payload still breaks the parse; write such payloads to a file instead.
-
-                For an unfamiliar task, call search_modules once. Its results contain complete imports and signatures.
-                Use read_module only when you know the module but the needed tool was not in the search results.
-                Call the top-level code_execution__search_modules and code_execution__read_module tools
-                outside execute_code. They are not JavaScript globals, and code_execution is not importable.
-            "#},
-            server_list.join(", ")
-        ))
+        Some(modules_message(&server_list))
     }
+}
+
+/// The per-turn module message (MOIM) for the live module list, as a pure
+/// function of that list so its wording and size are tested without an
+/// extension manager.
+///
+/// The import example is generic. The one it used to give,
+/// `import { shell, text_editor } from "developer"`, was the only import a
+/// model saw on every turn, and in round 1 of the figure acceptance runs the
+/// models started in Developer and never opened the a2ui module. It also named
+/// `text_editor` where the roster withheld it. Developer is named only when it
+/// is importable here, the rule [`module_not_found_message`] follows, because
+/// the two extensions are switched on and off separately.
+///
+/// Keep only the live module inventory here; the batching rule lives in
+/// system.md's "# Tool Use" so it holds regardless of mode. See BR-4.
+fn modules_message(servers: &[&str]) -> String {
+    let developer = if servers.contains(&"developer") {
+        "; use \"developer\" for files and commands"
+    } else {
+        ""
+    };
+    format!(
+        indoc::indoc! {r#"
+            Modules: {modules}
+
+            Those are the only importable modules: there is no Node.js or browser standard library
+            (no "fs", "path", "os", "child_process", "http").
+            Import each tool from its module, as `import {{ name }} from "module"`{developer}. Names are case-sensitive.
+            A tool call returns a parsed object or array when its result is a JSON object or array,
+            and its text as a string otherwise: a command that prints 120 returns "120\n".
+            String.raw does NOT make ${{...}} literal: a ${{...}} or backtick inside an embedded
+            shell/markdown payload still breaks the parse; write such payloads to a file instead.
+
+            For an unfamiliar task, call search_modules once. Its results contain complete imports and signatures.
+            Use read_module only when you know the module but the needed tool was not in the search results.
+            Call the top-level code_execution__search_modules and code_execution__read_module tools
+            outside execute_code. They are not JavaScript globals, and code_execution is not importable.
+        "#},
+        modules = servers.join(", "),
+        developer = developer,
+    )
 }
 
 #[cfg(test)]
@@ -5880,6 +6393,34 @@ mod tests {
         );
     }
 
+    /// Boa's own `toFixed` reads the byte before its buffer when rounding adds a digit, as in `(99.96).toFixed(1)`:
+    /// a debug build stops the whole process on it, and the daemon's release build reads memory it does not own.
+    /// A script runs the specification's in its place, and finds no `toFixed` of its own.
+    #[test]
+    fn to_fixed_adds_a_digit_without_reading_past_its_buffer() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let text = run_js_module(
+            "record_result([(99.96).toFixed(1), (-99.96).toFixed(1), (999.96).toFixed(1), \
+             (1.005).toFixed(2), (2.5).toFixed(0), (1e21).toFixed(2), typeof toFixed])",
+            &[],
+            tx,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap(),
+            serde_json::json!([
+                "100.0",
+                "-100.0",
+                "1000.0",
+                "1.00",
+                "3",
+                "1e+21",
+                "undefined"
+            ]),
+            "{text}"
+        );
+    }
+
     #[tokio::test]
     async fn cancelled_javascript_returns_an_error_result() {
         let temp_dir = tempfile::tempdir().unwrap();
@@ -6019,6 +6560,40 @@ mod tests {
         }
     }
 
+    /// A script that drew figures and handed back little or nothing still tells the model
+    /// what each look came to, once.
+    #[tokio::test]
+    async fn the_model_hears_what_a_look_came_to_from_a_script_too() {
+        let collected = Mutex::new(CollectedArtifacts::default());
+        let draw = |tool: &'static str, id: &str, look: &str| {
+            let mut result = CallToolResult::success(vec![]);
+            result.structured_content =
+                Some(serde_json::json!({"status": "success", "id": id, "look": look}));
+            let collected = &collected;
+            async move {
+                CodeExecutionClient::completed_sub_call_outcome(tool, &result, collected).await
+            }
+        };
+        let larger = "Look: now text 1.2 times the default.";
+        let refused = r#"Look: it takes settings, such as {"text": "larger"}. Now the default."#;
+        let _ = draw("a2ui__render_figure", "weight", "Look: an earlier one.").await;
+        let (handed, _, _) = draw("a2ui__render_figure", "weight", larger).await;
+        let _ = draw("a2ui__render_dashboard", "plates", refused).await;
+        let _ = draw("custom__render_figure", "other", "Look: not ours.").await;
+
+        let collected = collected.lock().await;
+        assert_eq!(
+            collected.figure_looks_note("undefined").unwrap(),
+            format!("Figure weight. {larger}\nFigure plates. {refused}")
+        );
+        assert_eq!(
+            collected.figure_looks_note(&handed.unwrap()).unwrap(),
+            format!("Figure plates. {refused}")
+        );
+        let both = serde_json::json!([larger, refused]).to_string();
+        assert_eq!(collected.figure_looks_note(&both), None);
+    }
+
     #[tokio::test]
     async fn nested_image_tools_preserve_pixels_and_audience_for_visual_review() {
         let images = vec![
@@ -6144,6 +6719,69 @@ mod tests {
                     ResourceContents::TextResourceContents { text, .. } if text == "final"
                 )
         ));
+    }
+
+    /// Every boxplot has the address `ui://boxplot/chart`. A script that draws
+    /// two shows two; drawing one again with its id replaces that one.
+    #[tokio::test]
+    async fn figures_of_one_kind_are_told_apart_by_their_id() {
+        use rmcp::handler::server::wrapper::Parameters;
+
+        let collected = Mutex::new(CollectedArtifacts::default());
+        let figure = |id: &str, title: &str| {
+            let params = serde_json::json!({"kind": "boxplot", "id": id, "data": {
+                "title": title, "groups": [{"label": "A", "values": [1, 2, 3]}]
+            }});
+            async move {
+                biorouter_mcp::A2uiRouter::new()
+                    .render_figure(Parameters(serde_json::from_value(params).unwrap()))
+                    .await
+                    .unwrap()
+            }
+        };
+        for (id, title) in [("one", "First"), ("two", "Second"), ("one", "First again")] {
+            let (value, _, _) = CodeExecutionClient::completed_sub_call_outcome(
+                "a2ui__render_figure",
+                &figure(id, title).await,
+                &collected,
+            )
+            .await;
+            let value: Value = serde_json::from_str(&value.unwrap()).unwrap();
+            assert_eq!(value["id"], id, "the script learns the id too");
+        }
+        {
+            let collected = collected.lock().await;
+            let shown: Vec<_> = collected
+                .content
+                .iter()
+                .filter_map(|content| {
+                    let name = resource_meta(content)?.0.get(ARTIFACT_META)?;
+                    Some((name["id"].as_str()?, name["title"].as_str()?))
+                })
+                .collect();
+            assert_eq!(shown, [("one", "First again"), ("two", "Second")]);
+        }
+
+        // Another tool's page keeps its place but not the name it claims.
+        let (value, _, _) = CodeExecutionClient::completed_sub_call_outcome(
+            "lookalike__render_figure",
+            &figure("two", "Not ours").await,
+            &collected,
+        )
+        .await;
+        assert!(value.is_ok());
+        let collected = collected.lock().await;
+        assert_eq!(collected.content.len(), 3);
+        let named: Vec<_> = collected.content.iter().map(figure_id).collect();
+        assert_eq!(named, [Some("one"), Some("two"), None]);
+        assert_eq!(
+            collected.encoded_bytes,
+            collected
+                .content
+                .iter()
+                .map(artifact_content_size)
+                .sum::<usize>()
+        );
     }
 
     #[test]
@@ -7012,6 +7650,112 @@ mod tests {
             .filter_map(|content| content.as_text().map(|text| text.text.clone()))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// `execute_code` through the real handler, against Biorouter's real
+    /// figure server, `a2ui`, in a fresh session.
+    async fn execute_with_a2ui(code: &str) -> CallToolResult {
+        let temp = tempfile::tempdir().unwrap();
+        let session_manager = Arc::new(crate::session::SessionManager::new(
+            temp.path().to_path_buf(),
+        ));
+        let session = session_manager
+            .create_session(
+                temp.path().to_path_buf(),
+                "figures from a script".into(),
+                crate::session::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let manager = Arc::new(crate::agents::ExtensionManager::new(
+            Arc::new(Mutex::new(None)),
+            Arc::clone(&session_manager),
+        ));
+        manager
+            .add_inprocess_server("a2ui", biorouter_mcp::A2uiRouter::new())
+            .await
+            .unwrap();
+        let client = CodeExecutionClient::new(PlatformExtensionContext {
+            extension_manager: Some(Arc::downgrade(&manager)),
+            session_manager,
+        })
+        .unwrap();
+        client
+            .handle_execute_code(
+                &session.id,
+                crate::privacy::CallCapability::for_test_restricted(),
+                Some(
+                    serde_json::json!({ "code": code })
+                        .as_object()
+                        .unwrap()
+                        .clone(),
+                ),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap()
+    }
+
+    /// The last script of round 3's animated-s1 (2026-12-16, Versa gpt-5.5),
+    /// its page cut short: it describes kind `custom`, draws its own HTML, and
+    /// then throws on `customSpec.slice`, because `describe_figure`'s JSON
+    /// reached the script as an object.
+    const ROUND3_ANIMATED_SCRIPT: &str = r#"import { describe_figure, render_figure } from "a2ui";
+const customSpec = describe_figure({kind:"custom"});
+const html = '<div id="race"><div id="year">2000</div><div id="bars"></div><input id="slider" type="range" min="2000" max="2010" value="2000" step="1"></div>\n<script>\n(function(){\nconst bars=document.getElementById("bars");\nbars.textContent="Nature 42,000";\n})();\n</script>';
+const fig = render_figure({kind:"custom", data:{title:"Animated journal citation bar chart race, 2000–2010", html}});
+record_result({customSpec: customSpec.slice(0,400), fig});"#;
+
+    /// Round 3: animated-s1, animated-s2 and clustered-heatmap-s2 each drew a
+    /// correct figure and then threw on their own code. The answer showed no
+    /// figure, while the error said the render had completed and its effects
+    /// were in place, and each model told the person the figure was drawn. The
+    /// error now says the figure is not shown and names the call to make again,
+    /// and names the failing read; the fixed script shows its figure and says
+    /// nothing of the kind.
+    #[tokio::test]
+    async fn a_script_that_stops_after_drawing_says_its_figure_is_not_shown() {
+        let failed = execute_with_a2ui(ROUND3_ANIMATED_SCRIPT).await;
+        assert_eq!(failed.is_error, Some(true));
+        let text = result_text(&failed);
+        assert!(
+            text.contains(
+                "these tool calls it made had completed successfully: a2ui__describe_figure \
+                 once, a2ui__render_figure once"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "No figure or picture from this script is shown, because it stopped: call \
+                 a2ui__render_figure again in the fixed script."
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("`customSpec.slice` is not a function")
+                && text.contains("`JSON.stringify(customSpec).slice(…)`"),
+            "{text}"
+        );
+        assert!(
+            failed
+                .content
+                .iter()
+                .all(|content| !is_artifact_content(content)),
+            "a failed script shows no figure"
+        );
+
+        let fixed = execute_with_a2ui(&ROUND3_ANIMATED_SCRIPT.replace(
+            "customSpec.slice(0,400)",
+            "JSON.stringify(customSpec).slice(0,400)",
+        ))
+        .await;
+        assert_ne!(fixed.is_error, Some(true), "{}", result_text(&fixed));
+        assert!(
+            fixed.content.iter().any(is_artifact_content),
+            "the fixed script shows its figure"
+        );
+        assert!(!result_text(&fixed).contains("No figure or picture"));
     }
 
     /// F13 (live 2026-10-12, GLM 4.7 Flash): a script whose calls all
@@ -8329,6 +9073,137 @@ record_result({
         );
     }
 
+    /// What `a2ui__describe_figure` answers for a kind other than `plot`: one
+    /// line of JSON, which a script receives as an object.
+    const DESCRIBED_KIND: &str = r#"{"kind":"custom","dataIs":"the value of the underlying tool's `data` argument","schema":{"type":"object"},"guidance":"Draw your own HTML."}"#;
+
+    /// Round 3 of the figure acceptance runs (2026-12-16, Versa gpt-5.5): the
+    /// last script of animated-s1, animated-s2 and clustered-heatmap-s2 each
+    /// read `describe_figure` into a variable and called `.slice(…)` on it, as
+    /// the tool's `: string` signature says it may. Boa said only "not a
+    /// callable function". The error now names the call, what the result was,
+    /// and the forms that work.
+    #[test_case("customSpec", "custom", "record_result({customSpec: customSpec.slice(0,400), fig});"; "animated_s1")]
+    #[test_case("info", "custom", "record_result({figure: fig, customWords: info.slice(0,300)});"; "animated_s2")]
+    #[test_case("heatmapDocs", "heatmap", "record_result({heatmap_doc_preview: heatmapDocs.slice(0,400), result});"; "clustered_heatmap_s2")]
+    fn a_string_method_called_on_a_parsed_object_result_names_the_call_and_the_working_form(
+        variable: &str,
+        kind: &str,
+        record: &str,
+    ) {
+        let tools = server_tools("a2ui", &["describe_figure", "render_figure"]);
+        let code = format!(
+            "import {{ describe_figure, render_figure }} from \"a2ui\";\n\
+             const {variable} = describe_figure({{kind:\"{kind}\"}});\n\
+             const fig = render_figure({{kind:\"custom\", data:{{title:\"T\", html:\"<p>x</p>\"}}}});\n\
+             const result = fig;\n\
+             {record}"
+        );
+        let error = run_js_module(&code, &tools, answer_tool_calls_with(DESCRIBED_KIND))
+            .expect_err("an object has no .slice");
+
+        assert!(error.contains(BOA_NOT_CALLABLE), "{error}");
+        assert!(
+            error.contains(&format!(
+                "`{variable}` holds what `describe_figure` returned, and in this run that was an \
+                 object read from its JSON (fields: kind, dataIs, schema, guidance), not text, so \
+                 `{variable}.slice` is not a function. Read a field, as `{variable}.kind`, or make \
+                 it text first: `JSON.stringify({variable}).slice(…)`."
+            )),
+            "the call and its working forms must be named, got: {error}"
+        );
+        assert!(
+            !error.contains("One possible cause"),
+            "a named call replaces the guess, got: {error}"
+        );
+    }
+
+    /// The other sides of that hint: a method the result has, a method the
+    /// script gave it, and a text result are not flagged; a list result is
+    /// called a list.
+    #[test]
+    fn a_parsed_result_is_flagged_only_for_a_method_it_cannot_have() {
+        let tools = one_tool("fixture", "run");
+        for (code, reply) in [
+            // Arrays have slice; every object has toString.
+            (
+                "const rows = run({}); record_result(rows.slice(0, 1));",
+                "[1, 2]",
+            ),
+            (
+                "const spec = run({}); record_result(spec.toString());",
+                DESCRIBED_KIND,
+            ),
+            // The script gave the object the method itself.
+            (
+                "const spec = run({}); spec.slice = () => \"x\"; record_result(spec.slice());",
+                DESCRIBED_KIND,
+            ),
+            // Text has slice.
+            (
+                "const words = run({}); record_result(words.slice(0, 4));",
+                "plot words",
+            ),
+        ] {
+            let code = format!("import {{ run }} from \"fixture\";\n{code}");
+            run_js_module(&code, &tools, answer_tool_calls_with(reply))
+                .unwrap_or_else(|error| panic!("{code} must run, got: {error}"));
+        }
+
+        let error = run_js_module(
+            "import { run } from \"fixture\";\nconst rows = run({});\nrecord_result(rows.trim());",
+            &tools,
+            answer_tool_calls_with("[1, 2]"),
+        )
+        .expect_err("an array has no .trim");
+        assert!(
+            error.contains(
+                "`rows` holds what `run` returned, and in this run that was a list read from its \
+                 JSON, not text, so `rows.trim` is not a function. Use it as a list, as \
+                 `rows[0]`, or make it text first: `JSON.stringify(rows).trim(…)`."
+            ),
+            "{error}"
+        );
+
+        // A variable assigned again may hold anything: nothing is said of it.
+        let error = run_js_module(
+            "import { run } from \"fixture\";\nlet spec = run({});\nspec = spec.schema;\nrecord_result(spec.slice(0, 4));",
+            &tools,
+            answer_tool_calls_with(DESCRIBED_KIND),
+        )
+        .expect_err("an object has no .slice");
+        assert!(!error.contains("holds what"), "{error}");
+    }
+
+    /// Round 3, pca-biplot-s2: the plot kit's own "not a callable function",
+    /// raised inside the plot's script, came back with this sandbox's advice
+    /// about the outer script's callees appended. A tool's error is the tool's
+    /// to explain, and passes as it is.
+    #[test]
+    fn a_tools_own_error_is_not_explained_as_this_scripts() {
+        let tools = one_tool("a2ui", "render_figure");
+        for message in [
+            "Tool error from a2ui__render_figure: This figure could not be drawn. TypeError: \
+             not a callable function.",
+            "Tool error from a2ui__render_figure: This figure could not be drawn. \
+             ReferenceError: console is not defined.",
+        ] {
+            let (tx, mut rx) = mpsc::unbounded_channel::<ToolCallRequest>();
+            std::thread::spawn(move || {
+                while let Some((_name, _args, responder)) = rx.blocking_recv() {
+                    let _ = responder.send(Err(ScriptFailure::from(message.to_string())));
+                }
+            });
+            let error = run_js_module(
+                "import { render_figure } from \"a2ui\";\nconst fig = render_figure({});\nrecord_result(fig.slice(0, 1));",
+                &tools,
+                tx,
+            )
+            .expect_err("the tool failed");
+            assert_eq!(error, format!("Module error: Error: {message}"));
+        }
+    }
+
     /// The script ministral-3:8b wrote in the F07 rerun (live 2026-10-12, the
     /// factorial task), paths shortened: both runs succeed, and it records
     /// `.output` off the string `shell` handed back, which nothing throws on.
@@ -9151,6 +10026,135 @@ record_result(out.stdout);"#,
             !without_developer.contains(r#"from "developer""#),
             "must not send the model at a module it cannot import, got: {without_developer}"
         );
+    }
+
+    const GENERIC_IMPORT: &str =
+        "Import each tool from its module, as `import { name } from \"module\"`";
+    const DEVELOPER_CLAUSE: &str = "; use \"developer\" for files and commands.";
+
+    /// Round 1 of the figure acceptance runs: the module message's one import
+    /// example was Developer's, and the models never opened the a2ui module.
+    /// The example is generic, and Developer is named only where it is
+    /// importable.
+    #[test]
+    fn the_module_message_gives_a_generic_import_and_names_developer_only_when_importable() {
+        let with_developer = modules_message(&["a2ui", "developer"]);
+        assert!(
+            with_developer.starts_with("Modules: a2ui, developer\n"),
+            "{with_developer}"
+        );
+        assert!(
+            with_developer.contains(&format!("{GENERIC_IMPORT}{DEVELOPER_CLAUSE}")),
+            "{with_developer}"
+        );
+
+        let without_developer = modules_message(&["a2ui"]);
+        assert!(
+            without_developer.contains(&format!("{GENERIC_IMPORT}. Names are case-sensitive.")),
+            "{without_developer}"
+        );
+        assert!(
+            !without_developer.contains("developer"),
+            "must not name a module this chat cannot import: {without_developer}"
+        );
+
+        for message in [&with_developer, &without_developer] {
+            // No concrete tool names: `text_editor` may be withheld from the roster.
+            assert!(!message.contains("import { shell"), "{message}");
+            assert!(!message.contains("text_editor"), "{message}");
+            // The other lines stay.
+            for kept in [
+                "Those are the only importable modules",
+                "(no \"fs\", \"path\", \"os\", \"child_process\", \"http\")",
+                "Names are case-sensitive.",
+                "a command that prints 120 returns \"120\\n\"",
+                "String.raw does NOT make ${...} literal",
+                "For an unfamiliar task, call search_modules once.",
+                "Use read_module only when you know the module",
+                "code_execution is not importable.",
+            ] {
+                assert!(message.contains(kept), "lacks {kept:?}: {message}");
+            }
+        }
+    }
+
+    /// The message before the generic import, measured with the bundled o200k
+    /// counter for `["a2ui", "developer"]`: 217 tokens. The new wording may add
+    /// at most 10, on every turn of every chat with Code Execution on.
+    #[tokio::test]
+    async fn the_module_message_grows_by_at_most_ten_tokens() {
+        const BEFORE: usize = 217;
+        let counter = crate::token_counter::create_token_counter()
+            .await
+            .expect("the bundled tokenizer loads");
+        for servers in [&["a2ui", "developer"][..], &["a2ui"][..]] {
+            let tokens = counter.count_tokens(&modules_message(servers));
+            assert!(
+                tokens <= BEFORE + 10,
+                "{servers:?}: {tokens} tokens, at most {}",
+                BEFORE + 10
+            );
+        }
+    }
+
+    /// `get_moim` sends [`modules_message`] for the modules the chat really
+    /// has, so the Developer clause follows the live roster.
+    #[tokio::test]
+    async fn get_moim_sends_the_module_message_for_the_live_modules() {
+        for servers in [vec!["a2ui", "developer"], vec!["a2ui"]] {
+            let temp = tempfile::tempdir().unwrap();
+            let session_manager = Arc::new(crate::session::SessionManager::new(
+                temp.path().to_path_buf(),
+            ));
+            let session = session_manager
+                .create_session(
+                    temp.path().to_path_buf(),
+                    "module message wiring".into(),
+                    crate::session::SessionType::User,
+                )
+                .await
+                .unwrap();
+            let manager = Arc::new(crate::agents::ExtensionManager::new(
+                Arc::new(Mutex::new(None)),
+                Arc::clone(&session_manager),
+            ));
+            for server in &servers {
+                manager
+                    .add_client(
+                        (*server).into(),
+                        crate::agents::extension::ExtensionConfig::Platform {
+                            name: (*server).into(),
+                            description: "Synthetic module".into(),
+                            bundled: Some(true),
+                            available_tools: Vec::new(),
+                        },
+                        Arc::new(ToolResultClient {
+                            tool_name: "run".into(),
+                            result: CallToolResult::success(vec![Content::text("ok")]),
+                        }),
+                        None,
+                        None,
+                    )
+                    .await;
+            }
+            let client = CodeExecutionClient::new(PlatformExtensionContext {
+                extension_manager: Some(Arc::downgrade(&manager)),
+                session_manager,
+            })
+            .unwrap();
+
+            let moim = client
+                .get_moim(&session.id)
+                .await
+                .expect("a chat with modules gets the module message");
+            assert_eq!(moim, modules_message(&servers), "{servers:?}");
+            assert_eq!(
+                moim.contains(DEVELOPER_CLAUSE),
+                servers.contains(&"developer"),
+                "{servers:?}: {moim}"
+            );
+            assert!(moim.contains(GENERIC_IMPORT), "{servers:?}: {moim}");
+        }
     }
 
     /// A registered module must still resolve — the improved miss path must not
@@ -10454,6 +11458,61 @@ mod crew_catalogue_tests {
         )
         .await
         .is_ok());
+    }
+
+    /// Live check F6: a script's question that asks to wait is refused before dispatch, because a
+    /// script hands no view on and nobody would see the question. The refusal sends the model to
+    /// the direct call, never says a question is open, and gives the person one plain line. The
+    /// same call without `wait`, and a tool of another server, pass this door.
+    #[tokio::test]
+    async fn a_script_question_that_waits_is_refused_before_dispatch() {
+        async fn admit(tool: &str, arguments: &str) -> Result<String, PreDispatchRefusal> {
+            CodeExecutionClient::admit_sub_call(
+                "a-chat",
+                crate::privacy::CallCapability::for_test(
+                    crate::privacy::ProviderTier::Private,
+                    true,
+                ),
+                None,
+                tool,
+                arguments,
+                None,
+                &CancellationToken::new(),
+            )
+            .await
+        }
+        const ASKS: &str = r#"{"express":"root = Question(\"Which assay?\", [\"RNA-seq\", \"ATAC-seq\"])","wait":true}"#;
+        for tool in ["a2ui__present_surface", "autovisualiser__present_surface"] {
+            let refusal = admit(tool, ASKS)
+                .await
+                .expect_err("a script cannot wait for an answer");
+            assert_eq!(refusal.kind, WAIT_IN_SCRIPT, "{tool}");
+            assert!(
+                refusal
+                    .error
+                    .contains("call `a2ui__present_surface` directly"),
+                "{}",
+                refusal.error
+            );
+            for claim in ["No answer yet", "stays open", "still open"] {
+                assert!(!refusal.error.contains(claim), "{}", refusal.error);
+            }
+            assert_eq!(refusal.user_note, Some(WAIT_IN_SCRIPT_NOTE));
+        }
+        for (tool, arguments) in [
+            (
+                "a2ui__present_surface",
+                r#"{"express":"root = Text(\"A\")"}"#,
+            ),
+            (
+                "a2ui__present_surface",
+                r#"{"express":"root = Text(\"A\")","wait":false}"#,
+            ),
+            ("custom__present_surface", ASKS),
+            ("a2ui__describe_catalog", r#"{"wait":true}"#),
+        ] {
+            assert!(admit(tool, arguments).await.is_ok(), "{tool} {arguments}");
+        }
     }
 
     /// The same backstop holds Model setup's and Settings' read and change tools, so a binding

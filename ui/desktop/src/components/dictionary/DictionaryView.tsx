@@ -290,14 +290,21 @@ export default function DictionaryView() {
   };
 
   const addItems: RowActionItem[] = [
-    { label: DICTIONARY_LABELS.addTerm, onSelect: openAdd, testId: 'dictionary-add-term' },
+    {
+      label: DICTIONARY_LABELS.addTerm,
+      action: 'new',
+      onSelect: openAdd,
+      testId: 'dictionary-add-term',
+    },
     {
       label: DICTIONARY_LABELS.pasteList,
+      action: 'paste',
       onSelect: () => setAddTerms({ content: '', fileName: null }),
       testId: 'dictionary-paste-list',
     },
     {
       label: DICTIONARY_LABELS.importFile,
+      action: 'import',
       onSelect: () => fileRef.current?.click(),
       testId: 'dictionary-import-file',
     },
@@ -383,6 +390,7 @@ export default function DictionaryView() {
         items={[
           {
             label: DICTIONARY_LABELS.deleteAll,
+            action: 'delete',
             onSelect: () => setDeleteAllOpen(true),
             destructive: true,
             disabled: !canDelete || total === 0,
@@ -416,6 +424,7 @@ export default function DictionaryView() {
         items={[
           {
             label: DICTIONARY_LABELS.history.clear,
+            action: 'delete',
             onSelect: () => setClearOpen(true),
             destructive: true,
             disabled: !historyWriteAllowed || everything === 0,

@@ -3,7 +3,9 @@
 > **What this is.** How the OpenAI-compatible stream decoder classifies an error that arrives inside
 > a stream, what the agent does with an empty reply, and how OpenRouter's streamed
 > `reasoning_details` are stored and replayed.
-> **Status:** Current, written 2026-11-19 for issues #542 and #548 (Biorouter 1.94.6).
+> **Status:** Current, written 2026-11-19 for issues #542 and #548 (Biorouter 1.94.6); the notice
+> for an empty reply a provider explains added 2026-12-16, and the notices for a thought alone and
+> for a reply cut off partway the same day.
 > **Audience:** maintainers of the OpenAI-compatible providers and the agent loop.
 
 A review of BioRouterBench 1.1.0 found two upstream faults that ended a Biorouter turn where Codex
@@ -52,6 +54,24 @@ reset, so a tool call between two empty replies does not buy a second attempt. A
 reply ends the turn with a stored notice and a `provider_failure` abort, which the CLI exits with as
 a provider failure (exit code 70) rather than 0. A refusal, a filtered reply and a length cut are
 not empty replies: a retry would only repeat them.
+
+A reply the provider stopped before any text, for one of those reasons, is not asked again, and
+the turn ends with one stored notice for the person that says why (live check, December 2026).
+Before, it ended as a normal finish and the chat showed only the person's message: Claude Opus on
+Versa Bedrock stopped with `content_filtered` after 0 output tokens. The notice names a content
+filter (Bedrock's `content_filtered` or `guardrail_intervened`), a refusal (the Messages API's
+`refusal`) or a chat that has filled the model's context window (`model_context_window_exceeded`),
+and reads "The model returned an empty reply" for any other such stop. It is stored, so a reload
+shows it, and no model is ever sent it. A length cut keeps its own path: it is continued, and the
+turn ends with a notice only when the continuations run out. OpenAI-format providers report a
+content filter as an error instead ([content-filter refusals](content-filter-refusals.md)).
+
+Two other replies end with a stored notice of the same kind, and neither is asked again
+(`reply_end_notice` in `crates/biorouter/src/agents/agent.rs`). A reply that holds a thought and
+nothing else, on a natural stop, says "The model thought about your message but wrote no answer":
+the desktop draws no thinking block, so the chat showed nothing. A reply whose words a content
+filter or a refusal cut off keeps those words and says the reply is incomplete. Before, both ended
+as a normal finish with nothing said.
 
 A reply made of OpenRouter's structured reasoning and nothing else is not empty. The decoder turns
 its readable text into one unsigned thinking block, which the OpenAI-format request builder drops

@@ -9,12 +9,14 @@
  * - Provides a ChatInput for users to start new conversations
  * - Creates a new session and navigates to Pair with the session ID
  * - Shows a spinner in Send while the session is being created
+ * - Holds a side panel (panel.md 2.2): what is opened in it before the first message goes to the
+ *   chat that message starts
  *
  * Navigation Flow:
  * Hub (input submission) → Create Session → Pair (with session ID and initial message)
  */
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { SessionInsights } from './sessions/SessionsInsights';
 import ChatInput from './ChatInput';
 import { ChatState } from '../types/chatState';
@@ -47,6 +49,27 @@ import {
   useDraftDecisionSettings,
 } from './decisions/draftDecisionSettings';
 import { usePublicDecisionConfirm } from './decisions/usePublicDecisionConfirm';
+import { useIsMobile } from '../hooks/use-mobile';
+import { cn } from '../utils';
+import ArtifactViewer from './artifacts/ArtifactViewer';
+import {
+  ArtifactChatProvider,
+  createArtifactIndexStore,
+  type ArtifactChatContextValue,
+} from './artifacts/ArtifactChatContext';
+import { useArtifactPanel } from './artifacts/useArtifactPanel';
+import { PanelHeaderButton } from './artifacts/panel/PanelHeaderButton';
+import { panelStore } from './artifacts/panel/panelStore';
+import { usePanelCommands } from './artifacts/panel/panelToggleRegistry';
+import type { PanelKey } from './artifacts/panel/panelTypes';
+import { usePanel } from './artifacts/panel/usePanel';
+import { usePanelSelection } from './artifacts/panel/usePanelSelection';
+
+/** Home's own panel, until the chat its first message starts takes it. */
+const HOME_PANEL: PanelKey = 'tab:home';
+
+/** Home has no chat, so nothing made in one. */
+const NO_CHAT: ArtifactChatContextValue = { index: createArtifactIndexStore() };
 
 export default function Hub({
   setView,
@@ -63,6 +86,20 @@ export default function Hub({
   const [monitorsOpen, setMonitorsOpen] = useState(false);
   const [draftDecisions, setDraftDecisions] = useDraftDecisionSettings(HOME_COMPOSER_DRAFT_KEY);
   const publicDecisionConfirm = usePublicDecisionConfirm('send');
+
+  const isMobile = useIsMobile();
+  const panelOpen = usePanel(HOME_PANEL).open;
+  const panelId = useId();
+  const panel = useArtifactPanel({ panelKey: HOME_PANEL, isMobile, allowWindowResize: true });
+  usePanelCommands({ key: HOME_PANEL, enabled: true, toggle: panel.togglePanel });
+  // Not while a fresh sheet still measures: it takes no room yet, so nothing moves for it.
+  const panelAbove =
+    panel.splitPaneProps['data-preview-layout'] === 'stack' &&
+    panel.splitPaneProps['data-preview-measuring'] === undefined;
+  // What is selected in the panel here goes with the first message, which the chat sends.
+  usePanelSelection(HOME_PANEL, panel.splitPaneRef);
+  // Text quoted from the panel goes to this composer and no other.
+  const quoteScope = `home:${useId()}`;
 
   /**
    * Resolves FALSE when no chat was started, which is ChatInput's signal to put
@@ -104,6 +141,8 @@ export default function Hub({
         setDraftDecisions(null);
         adoptDraftReasoningEffort(effortScope, session.id, submittedEffort);
         customEvent.detail?.onAcceptedSession?.(session.id);
+        // Before the chat is shown, so its first frame has the tabs opened here.
+        panelStore.adopt(HOME_PANEL, session.id);
         setView('pair', {
           resumeSessionId: session.id,
           initialMessage: combinedTextFromInput,
@@ -126,15 +165,45 @@ export default function Hub({
   };
 
   return (
-    <div className="biorouter-home flex h-full min-h-0 flex-col bg-background-canvas">
+    // The split box as well (main.css, "THE ARTIFACT PREVIEW"): with the panel on screen it is the
+    // grid a chat has, and without it the plain column this always was.
+    <div
+      ref={panel.splitPaneRef}
+      {...panel.splitPaneProps}
+      className="biorouter-home relative flex h-full min-h-0 flex-col bg-background-canvas"
+    >
+      {/* Home has no header row. The button floats at the column's right end, over the space the
+          greeting leaves, except above a stacked panel: there it needs a row, or it and the
+          window's own controls would lie on the panel's tabs. */}
+      <div
+        data-preview-area="header"
+        className={cn(
+          'z-[var(--z-sticky)] flex h-chrome items-center justify-end pr-4',
+          panelAbove ? 'relative' : 'absolute right-0 top-0'
+        )}
+      >
+        <PanelHeaderButton
+          expanded={panelOpen}
+          controls={panel.presented ? panelId : undefined}
+          onToggle={panel.togglePanel}
+        />
+      </div>
+
       {/* overflow-y-auto is the last-resort guarantee: if a squeeze (tiny
           window + tall composer) leaves less than the heatmap's minimum box,
           the content scrolls instead of clipping or overlapping. */}
-      <div className="biorouter-home-content min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+      <div
+        data-preview-area="transcript"
+        data-preview-transcript=""
+        className="biorouter-home-content min-h-0 flex-1 overflow-y-auto overflow-x-hidden"
+      >
         <SessionInsights />
       </div>
 
-      <div className="biorouter-home-composer shrink-0 px-4 pb-6 sm:px-6">
+      <div
+        data-preview-area="composer"
+        className="biorouter-home-composer shrink-0 px-4 pb-6 sm:px-6"
+      >
         <div className="mx-auto w-full max-w-measure-chat">
           {/* H3 — the same standing off-state note every chat's composer
               carries, on the same `mx-3` rails. Home is the route the app
@@ -145,6 +214,7 @@ export default function Hub({
           <PrivacyTiersOffNote className="mx-3 mb-1" />
           <ChatInput
             sessionId={null}
+            quoteScope={quoteScope}
             // Home's composer is left and come back to like a tab's: what it
             // holds — and a message whose start was still in flight when the
             // person clicked away, handed back if that start fails — is kept
@@ -173,6 +243,17 @@ export default function Hub({
           />
         </div>
       </div>
+      {panel.presented && (
+        <ArtifactChatProvider value={NO_CHAT}>
+          <ArtifactViewer
+            {...panel.viewerProps}
+            surface="chat"
+            id={panelId}
+            quoteScope={quoteScope}
+            workingDir={workingDir}
+          />
+        </ArtifactChatProvider>
+      )}
       <DraftMonitorsDialog
         open={monitorsOpen}
         onOpenChange={setMonitorsOpen}

@@ -106,19 +106,6 @@ function KnowledgeViewInner() {
     return () => registerGraphRefresh(null);
   }, [refreshGraph, registerGraphRefresh]);
 
-  // ⌘K is "switch base", and always has been — so it opens the PICKER, not the
-  // manager.
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      if (e.key === 'k' && (e.metaKey || e.ctrlKey)) {
-        e.preventDefault();
-        setPickerOpen((v) => !v);
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, []);
-
   function openManager(inCreate: boolean) {
     selectorFocus.opened();
     setManagerStartsInCreate(inCreate);
@@ -169,22 +156,26 @@ function KnowledgeViewInner() {
   const menuItems: RowActionItem[] = [
     {
       label: knowledgeCopy.actions.export,
+      action: 'export',
       icon: Download,
       onSelect: () => primaryKb && void exportArchive(primaryKb.id, primaryKb.name),
     },
     {
       label: knowledgeCopy.actions.changeLog,
+      action: 'history',
       icon: History,
       onSelect: () => setChangeLogOpen(true),
     },
     {
       label: knowledgeCopy.actions.openFolder,
+      action: 'open',
       icon: FolderOpen,
       onSelect: () => void openKbFolder(),
     },
     { kind: 'separator' },
     {
       label: knowledgeCopy.actions.delete,
+      action: 'delete',
       icon: Trash2,
       destructive: true,
       onSelect: () => setConfirmingDelete(true),

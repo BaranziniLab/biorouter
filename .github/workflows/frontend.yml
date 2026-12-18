@@ -147,6 +147,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: npm run check:settings-registry
 
+      # The keyboard shortcut tables in docs/desktop-ui/keyboard-shortcuts.md and
+      # docs/website/pages/app.html match src/shortcuts.
+      - name: Shortcut tables are current
+        if: ${{ !cancelled() }}
+        run: npm run check:shortcuts
+
       # ── The BAAM registry generator and the documentation checks ─────────
       # landing/scripts/build-registry.mjs writes three copies of one catalog,
       # and one of them is a compiled-in Rust security baseline
@@ -250,6 +256,23 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node landing/scripts/check-catalog.mjs --released-private
+
+      # Every listing's own icon (docs/extensions/package-icons.md): the mirror
+      # in landing/catalog/icons/ passes the icon check, and landing/icons.json,
+      # which the app and the BAAM page read, and the tiles in baam.html are what
+      # write-icons.mjs writes from it.
+      - name: The marketplace icons match their mirror
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node landing/scripts/write-icons.mjs --check
+
+      # The icon check, write-icons and the page's drawing code: a card's
+      # picture is its listing's own icon or its kind's plain mark, never one
+      # chosen by its id, name or category.
+      - name: The marketplace icon tests
+        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() }}
+        run: node --test landing/scripts/icon-check.test.mjs
 
       # docs.html's agents table is the one privacy surface with no generator.
       # Its checker runs in the Pages deploy — which is AFTER merge, i.e. too
@@ -393,6 +416,12 @@ jobs:
       - name: BAAM credit lines and panel
         working-directory: .
         run: node --test landing/scripts/baam-credits.browser.test.mjs
+
+      # Every card's picture, in light and dark: its icons.json entry or its
+      # kind's plain mark, never a picture chosen by its id, name or category.
+      - name: BAAM card icons
+        working-directory: .
+        run: node --test landing/scripts/baam-icons.browser.test.mjs
 
   # ── Unit tests ────────────────────────────────────────────────────────────
   # On a pull request, three shards at once (`--shard=i/3`, vitest's own file

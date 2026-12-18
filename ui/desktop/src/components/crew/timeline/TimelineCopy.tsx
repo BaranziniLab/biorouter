@@ -203,7 +203,9 @@ export function CopyForSupport({
     <>
       <DropdownMenuSeparator />
       <DropdownMenuSub>
-        <DropdownMenuSubTrigger data-crew-copy-for-support="">{label}</DropdownMenuSubTrigger>
+        <DropdownMenuSubTrigger action="support" data-crew-copy-for-support="">
+          {label}
+        </DropdownMenuSubTrigger>
         <DropdownMenuSubContent>{children}</DropdownMenuSubContent>
       </DropdownMenuSub>
     </>

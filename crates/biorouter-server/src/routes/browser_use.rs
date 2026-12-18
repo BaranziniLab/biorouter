@@ -1,7 +1,8 @@
 //! The Biorouter Browser's consent routes (BB-17), beside `/agent/computer_use/*`.
 //!
 //! * `GET /agent/browser/status` is the approval card's poll.
-//! * `POST /agent/browser/consent` answers the card. It requires the user-action proof
+//! * `POST /agent/browser/consent` answers the card, which asks only about acting: reading asks
+//!   nothing. It requires the user-action proof
 //!   (`X-User-Action`), so neither a model nor the plain API secret can grant.
 //! * `POST /agent/browser/revoke` is Stop and the card's Cancel. Stop is ONE control for both
 //!   agent capabilities (BB-18): it revokes the browser's grants and Biorouter Copilot's, as
@@ -14,7 +15,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use biorouter::security::browser_use::{ActLifetime, BrowserGrant, BrowserUseStatus};
+use biorouter::security::browser_use::{ActLifetime, BrowserUseStatus};
 use biorouter_server::auth::{user_action_proof, UserActionProof};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
@@ -30,9 +31,7 @@ pub struct BrowserUseSessionRequest {
 pub struct BrowserUseConsentRequest {
     pub session_id: String,
     pub challenge_id: String,
-    /// The grant the card asked for.
-    pub grant: BrowserGrant,
-    /// For an act grant: this request (default) or the whole chat.
+    /// How long the agent may act: this request (default) or the whole chat.
     #[serde(default)]
     pub lifetime: Option<ActLifetime>,
 }
@@ -116,7 +115,6 @@ pub async fn consent(
         .approve_browser_use(
             &request.session_id,
             &request.challenge_id,
-            request.grant,
             request.lifetime.unwrap_or(ActLifetime::Request),
         )
         .await
@@ -179,19 +177,21 @@ mod tests {
         assert_eq!(transient.status, StatusCode::SERVICE_UNAVAILABLE);
     }
 
+    /// Acting is the one thing asked about, so the request names no grant. An older window still
+    /// sends one; it is ignored.
     #[test]
-    fn a_consent_request_names_its_grant() {
-        let request: BrowserUseConsentRequest = serde_json::from_value(serde_json::json!({
-            "session_id": "s", "challenge_id": "c", "grant": "act", "lifetime": "chat"
+    fn a_consent_request_names_its_lifetime() {
+        let read = |body| serde_json::from_value::<BrowserUseConsentRequest>(body);
+        let request = read(serde_json::json!({
+            "session_id": "s", "challenge_id": "c", "lifetime": "chat"
         }))
         .unwrap();
-        assert_eq!(request.grant, BrowserGrant::Act);
         assert_eq!(request.lifetime, Some(ActLifetime::Chat));
-        assert!(
-            serde_json::from_value::<BrowserUseConsentRequest>(serde_json::json!({
-                "session_id": "s", "challenge_id": "c", "grant": "everything"
-            }))
-            .is_err()
-        );
+        let older = read(serde_json::json!({
+            "session_id": "s", "challenge_id": "c", "grant": "act"
+        }))
+        .unwrap();
+        assert_eq!(older.lifetime, None);
+        assert!(read(serde_json::json!({ "session_id": "s" })).is_err());
     }
 }

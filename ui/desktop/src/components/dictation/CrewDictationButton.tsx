@@ -73,6 +73,7 @@ export function CrewDictationButton({ control, target, onSettings }: CrewDictati
         {privateAllowed && !control.holdsComposer && (
           <ContextMenuContent>
             <ContextMenuItem
+              action="private-terms"
               onSelect={() => {
                 confirmedMenuChoice.current = true;
                 setConfirmPrivate(true);

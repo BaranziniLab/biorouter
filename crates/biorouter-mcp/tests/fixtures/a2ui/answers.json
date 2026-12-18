@@ -1,0 +1,303 @@
+[
+  {
+    "name": "one question",
+    "kind": "question",
+    "fields": [
+      {
+        "name": "Which stage?",
+        "label": "Which stage?",
+        "type": "choice",
+        "options": ["Stage II", "Stage III"]
+      }
+    ],
+    "values": { "Which stage?": "Stage III" },
+    "words": "Stage III",
+    "byField": { "Which stage?": "Stage III" }
+  },
+  {
+    "name": "several answers, in the order they are drawn",
+    "kind": "question",
+    "fields": [
+      {
+        "name": "Export as what?",
+        "label": "Export as what?",
+        "type": "choice",
+        "options": ["CSV table", "PDF figure", "R script"],
+        "many": true
+      }
+    ],
+    "values": { "Export as what?": ["PDF figure", "CSV table"] },
+    "words": "CSV table, PDF figure",
+    "byField": { "Export as what?": "CSV table, PDF figure" }
+  },
+  {
+    "name": "several answers, one per line when one holds a comma",
+    "kind": "question",
+    "fields": [
+      {
+        "name": "Which?",
+        "label": "Which?",
+        "type": "choice",
+        "options": ["Puno, Peru", "Lima"],
+        "many": true
+      }
+    ],
+    "values": { "Which?": ["Puno, Peru", "Lima"] },
+    "words": "Puno, Peru\nLima",
+    "byField": { "Which?": "Puno, Peru\nLima" }
+  },
+  {
+    "name": "own words, after what was chosen",
+    "kind": "question",
+    "fields": [
+      {
+        "name": "Export as what?",
+        "label": "Export as what?",
+        "type": "choice",
+        "options": ["CSV table", "PDF figure", "R script"],
+        "many": true
+      }
+    ],
+    "values": { "Export as what?": ["R script", { "other": "  a Stata file " }] },
+    "words": "R script, a Stata file",
+    "byField": { "Export as what?": "R script, a Stata file" }
+  },
+  {
+    "name": "two questions, one line each",
+    "kind": "question",
+    "fields": [
+      {
+        "name": "Which control group?",
+        "label": "Which control group?",
+        "type": "choice",
+        "options": ["Sea level residents", "GTEx"]
+      },
+      {
+        "name": "Which site?",
+        "label": "Which site?",
+        "type": "choice",
+        "options": ["Puno", "Lima"],
+        "many": true
+      }
+    ],
+    "values": { "Which control group?": "Sea level residents", "Which site?": ["Puno", "Lima"] },
+    "words": "Which control group? Sea level residents\nWhich site? Puno, Lima",
+    "byField": { "Which control group?": "Sea level residents", "Which site?": "Puno, Lima" }
+  },
+  {
+    "name": "a form, one line each in order, as suggested",
+    "kind": "form",
+    "fields": [
+      {
+        "name": "Look",
+        "label": "Look",
+        "type": "choice",
+        "options": ["Boxes", "Points"],
+        "value": "Boxes",
+        "closed": true
+      },
+      {
+        "name": "w",
+        "label": "Width",
+        "type": "number",
+        "min": 3,
+        "max": 12,
+        "value": 7,
+        "unit": "in"
+      },
+      {
+        "name": "a",
+        "label": "Age",
+        "type": "number",
+        "min": 0,
+        "max": 90,
+        "value": [18, 65],
+        "unit": "years"
+      },
+      { "name": "k", "label": "Keep pairs", "type": "boolean", "value": true },
+      { "name": "d", "label": "From", "type": "date", "value": "2026-11-02" }
+    ],
+    "words": "Look: Boxes\nWidth: 7 in\nAge: 18 to 65 years\nKeep pairs: Yes\nFrom: 2026-11-02",
+    "byField": {
+      "Look": "Boxes",
+      "w": "7 in",
+      "a": "18 to 65 years",
+      "k": "Yes",
+      "d": "2026-11-02"
+    }
+  },
+  {
+    "name": "an unticked box says No, since it was on the screen",
+    "kind": "form",
+    "fields": [{ "name": "k", "label": "Keep pairs", "type": "boolean", "value": true }],
+    "values": { "k": false },
+    "words": "Keep pairs: No",
+    "byField": { "k": "No" }
+  },
+  {
+    "name": "an empty field is left out",
+    "kind": "form",
+    "fields": [
+      { "name": "r", "label": "Run name", "type": "text" },
+      { "name": "w", "label": "Width", "type": "number", "value": 7 }
+    ],
+    "values": { "r": "   " },
+    "words": "Width: 7",
+    "byField": { "w": "7" }
+  },
+  {
+    "name": "a field behind More options is left out until it was opened",
+    "kind": "form",
+    "fields": [
+      { "name": "w", "label": "Width", "type": "number", "value": 7 },
+      { "name": "t", "label": "Title", "type": "text", "value": "Counts", "more": true }
+    ],
+    "words": "Width: 7",
+    "byField": { "w": "7" }
+  },
+  {
+    "name": "and sent once it was, with the value it showed",
+    "kind": "form",
+    "fields": [
+      { "name": "w", "label": "Width", "type": "number", "value": 7 },
+      { "name": "t", "label": "Title", "type": "text", "value": "Counts", "more": true }
+    ],
+    "moreOpened": true,
+    "words": "Width: 7\nTitle: Counts",
+    "byField": { "w": "7", "t": "Counts" }
+  },
+  {
+    "name": "a field its answer hides is left out",
+    "kind": "form",
+    "fields": [
+      {
+        "name": "Look",
+        "label": "Look",
+        "type": "choice",
+        "options": ["Boxes", "Points"],
+        "value": "Boxes",
+        "closed": true
+      },
+      {
+        "name": "s",
+        "label": "Point size",
+        "type": "number",
+        "value": 3,
+        "when": { "name": "Look", "is": "Points" }
+      }
+    ],
+    "words": "Look: Boxes",
+    "byField": { "Look": "Boxes" }
+  },
+  {
+    "name": "rows picked, by their first column",
+    "kind": "form",
+    "fields": [
+      {
+        "name": "dates",
+        "label": "Samples",
+        "type": "table",
+        "columns": ["Sample", "Collected", "Site"],
+        "rows": [
+          ["S07", "2026-03-14", "Puno"],
+          ["S11", "2026-03-17", "Puno"]
+        ],
+        "value": ["S07", "S11"]
+      }
+    ],
+    "words": "Samples: S07, S11",
+    "byField": { "dates": "S07, S11" }
+  },
+  {
+    "name": "names with a comma in one line ask for a stronger mark",
+    "kind": "form",
+    "fields": [
+      {
+        "name": "Sites",
+        "label": "Sites",
+        "type": "choice",
+        "options": ["Puno, Peru", "Lima"],
+        "many": true
+      }
+    ],
+    "values": { "Sites": ["Puno, Peru", "Lima"] },
+    "words": "Sites: Puno, Peru; Lima",
+    "byField": { "Sites": "Puno, Peru; Lima" }
+  },
+  {
+    "name": "cells fixed, only what changed",
+    "kind": "form",
+    "fields": [
+      {
+        "name": "dates",
+        "label": "Dates",
+        "type": "table",
+        "columns": ["Sample", "Collected", "Site"],
+        "rows": [
+          ["S07", "2026-03-14", "Puno"],
+          ["S11", "2026-03-17", "Puno"]
+        ],
+        "edit": ["Collected"]
+      }
+    ],
+    "values": {
+      "dates": { "S11": { "Collected": " 2026-03-14 " }, "S07": { "Collected": "2026-03-14" } }
+    },
+    "words": "S11, Collected: 2026-03-14",
+    "byField": { "dates": "S11, Collected: 2026-03-14" }
+  },
+  {
+    "name": "a cell that was emptied says so",
+    "kind": "form",
+    "fields": [
+      {
+        "name": "dates",
+        "label": "Dates",
+        "type": "table",
+        "columns": ["Sample", "Collected", "Site"],
+        "rows": [
+          ["S07", "2026-03-14", "Puno"],
+          ["S11", "2026-03-17", "Puno"]
+        ],
+        "edit": ["Collected"]
+      }
+    ],
+    "values": { "dates": { "S11": { "Collected": "" } } },
+    "words": "S11, Collected: empty",
+    "byField": { "dates": "S11, Collected: empty" }
+  },
+  {
+    "name": "no cell changed",
+    "kind": "form",
+    "fields": [
+      {
+        "name": "dates",
+        "label": "Dates",
+        "type": "table",
+        "columns": ["Sample", "Collected", "Site"],
+        "rows": [
+          ["S07", "2026-03-14", "Puno"],
+          ["S11", "2026-03-17", "Puno"]
+        ],
+        "edit": ["Collected"]
+      }
+    ],
+    "words": "Dates: no changes",
+    "byField": { "dates": "no changes" }
+  },
+  {
+    "name": "a folder, as the field shows it",
+    "kind": "form",
+    "fields": [
+      {
+        "name": "f",
+        "label": "Save to",
+        "type": "file",
+        "folder": true,
+        "value": "~/Downloads/placenta"
+      }
+    ],
+    "words": "Save to: ~/Downloads/placenta",
+    "byField": { "f": "~/Downloads/placenta" }
+  }
+]

@@ -7,6 +7,7 @@
 
 mod app;
 mod decisions;
+mod question;
 mod subagents;
 
 use std::borrow::Cow;
@@ -49,7 +50,7 @@ use biorouter::session::SessionManager;
 
 use self::app::{
     fixed_options, App, ModalOption, PermissionModal, StatusInfo, ACCENT, DICTIONARY_REVIEW_TITLE,
-    ELICITATION_TITLE, TOOL_APPROVAL_TITLE,
+    TOOL_APPROVAL_TITLE,
 };
 use super::CliSession;
 
@@ -861,6 +862,8 @@ enum StreamAction {
     Cancel,
     /// User submitted a line — queue it to run after the current turn.
     Queue(String),
+    /// A line for the question that waits, which may be empty, or `None` to skip it (Esc).
+    Answer(Option<String>),
 }
 
 /// Handle a key while the agent is replying: full input editing stays live, so
@@ -934,6 +937,12 @@ fn on_key_streaming(app: &mut App, key: KeyEvent) -> StreamAction {
         {
             app.insert_newline()
         }
+        KeyCode::Enter if app.questions.asking().is_some() => {
+            let line = std::mem::take(&mut app.input);
+            app.clear_input();
+            return StreamAction::Answer(Some(line));
+        }
+        KeyCode::Esc if app.questions.asking().is_some() => return StreamAction::Answer(None),
         KeyCode::Enter => {
             let text = app.input.trim().to_string();
             if !text.is_empty() {
@@ -1165,8 +1174,13 @@ async fn submit(
         return Ok(());
     }
 
-    app.push_user(&text);
-    let user_message = Message::user().with_text(&text);
+    // `2` is read as the second answer when the chat ends with a question.
+    let picked = super::a2ui::short_reply(session.messages.messages(), &text);
+    let shown = picked
+        .as_deref()
+        .and_then(|words| super::elicitation::took(text.trim(), words));
+    app.push_user(shown.as_deref().unwrap_or(&text));
+    let user_message = Message::user().with_text(picked.unwrap_or_else(|| text.clone()));
     session.messages.push(user_message.clone());
     let result = drive_response(session, app, tui, rx, user_message).await;
     #[cfg(feature = "dictation")]
@@ -1291,6 +1305,7 @@ async fn drive_response(
                     refresh_subagents(&session_manager, &parent_id, app).await;
                 }
                 sync_child(&session_manager, app).await;
+                question::sweep(app);
             }
             dictation = dictation_event => {
                 #[cfg(feature = "dictation")]
@@ -1315,6 +1330,18 @@ async fn drive_response(
                             // would wipe the line. The count shows in the input
                             // title instead (see draw_input).
                             StreamAction::Queue(text) => app.queued.push_back(text),
+                            StreamAction::Answer(answer) => {
+                                commit_stream_to_session(app, &mut session.messages);
+                                let chat = question::Chat {
+                                    store: &session_manager,
+                                    session_id: &parent_id,
+                                    messages: &mut session.messages,
+                                };
+                                match answer {
+                                    Some(line) => question::reply(app, chat, &line).await,
+                                    None => question::skip(app, chat).await,
+                                }
+                            }
                             StreamAction::None => {}
                         }
                     }
@@ -1387,33 +1414,11 @@ async fn drive_response(
                                 app.push_note(note);
                             }
                             app.thinking = Some(super::thinking::get_random_thinking_message().to_string());
-                        } else if let Some((elicitation_id, elicitation_message, schema)) = super::find_elicitation_request(&message) {
-                            // An extension's request for input answers only that request: the
-                            // turn goes on whichever way it is answered (it used to be
-                            // cancelled for any request).
+                        } else if let Some(request) = super::elicitation::Request::find(&message) {
+                            // It answers only that request: the turn goes on whichever way it
+                            // is answered.
                             commit_stream_to_session(app, &mut session.messages);
-                            app.thinking = None;
-                            let answer = match super::elicitation::elicitation_cards(&elicitation_message, &schema) {
-                                Some(cards) => ask_elicitation_cards(app, tui, rx, &cards, &schema).await?,
-                                None => {
-                                    app.push_note(ELICITATION_NEEDS_A_FORM);
-                                    None
-                                }
-                            };
-                            match answer {
-                                Some(data) => {
-                                    answer_elicitation(&session_manager, &parent_id, &mut session.messages, app, elicitation_id, data).await;
-                                }
-                                None => {
-                                    if let Err(e) = biorouter::action_required_manager::ActionRequiredManager::global()
-                                        .submit_cancellation(&parent_id, elicitation_id)
-                                        .await
-                                    {
-                                        app.push_error(&format!("The request could not be declined: {e}"));
-                                    }
-                                }
-                            }
-                            app.thinking = Some(super::thinking::get_random_thinking_message().to_string());
+                            question::open(app, &request);
                         } else if is_stream_text(&message) {
                             // A streaming assistant-text delta: stop the spinner
                             // and grow the live preview token-by-token.
@@ -1474,6 +1479,7 @@ async fn drive_response(
     // After the partial reply, not when Stop was pressed: a note pushed under
     // the live preview is wiped when the preview re-renders.
     finish_turn(session, app, &stop, &cancel).await;
+    question::close(app);
     app.thinking = None;
     app.set_catalog(build_catalog(session).await);
     refresh_context(session, app).await;
@@ -1690,111 +1696,6 @@ fn permission_options(
             ("Deny", "deny"),
             ("Cancel", "cancel response"),
         ]
-    }
-}
-
-/// What the TUI says when an extension's request has a field it cannot show as a card.
-const ELICITATION_NEEDS_A_FORM: &str = "An extension asked for typed text or a number, which \
-     the TUI cannot show yet, so that request was declined and the turn goes on. Use \
-     `BIOROUTER_CLI_CLASSIC=1` to answer such requests.";
-
-/// Ask an extension's request card by card: the answer, or `None` when the person declines
-/// it (Decline, Esc or Ctrl+C on any card). Declining answers only this request.
-async fn ask_elicitation_cards(
-    app: &mut App,
-    tui: &mut Tui,
-    rx: &mut Events,
-    cards: &[super::elicitation::ElicitationCard],
-    schema: &serde_json::Value,
-) -> Result<Option<serde_json::Value>> {
-    let mut chosen = Vec::with_capacity(cards.len());
-    for card in cards {
-        let modal = elicitation_modal(card);
-        match run_choice_modal(app, tui, rx, modal).await? {
-            Some(option) if !card.declines(option) => chosen.push(option),
-            _ => {
-                app.push_note("You declined the extension's request; the turn goes on.");
-                return Ok(None);
-            }
-        }
-    }
-    match super::elicitation::answer_from_cards(cards, &chosen, schema) {
-        Ok(answer) => Ok(Some(answer)),
-        Err(problem) => {
-            app.push_note(&format!(
-                "The answer did not fit the request ({problem}), so it was declined and the turn goes on."
-            ));
-            Ok(None)
-        }
-    }
-}
-
-/// Deliver an answer to the extension's request `id`, the way the desktop's answer is
-/// delivered: claimed against the request's form, recorded in the chat, then handed to the
-/// waiting call. Not through `Agent::reply`, whose task guards would end the running turn's
-/// Biorouter Copilot and browser grants for what is only an answer inside that turn.
-async fn answer_elicitation(
-    session_manager: &std::sync::Arc<SessionManager>,
-    session_id: &str,
-    messages: &mut Conversation,
-    app: &mut App,
-    id: String,
-    data: serde_json::Value,
-) {
-    use biorouter::action_required_manager::{ActionRequiredManager, ElicitationClaimRefusal};
-    let claim = match ActionRequiredManager::global().claim_ordinary_elicitation(
-        session_id,
-        &id,
-        Some(&data),
-    ) {
-        Ok(claim) => claim,
-        Err(ElicitationClaimRefusal::Invalid(problem)) => {
-            app.push_error(&format!("The answer was not sent: {problem}"));
-            let _ = ActionRequiredManager::global()
-                .submit_cancellation(session_id, id)
-                .await;
-            return;
-        }
-        Err(ElicitationClaimRefusal::Unknown) => {
-            app.push_note("The extension stopped waiting before your answer arrived.");
-            return;
-        }
-    };
-    let mut response = Message::user()
-        .with_content(MessageContent::action_required_elicitation_response(
-            id,
-            data.clone(),
-        ))
-        .with_visibility(false, true);
-    if let Err(e) = session_manager
-        .add_message_adopting_uid(session_id, &mut response)
-        .await
-    {
-        // Dropping the claim ends the waiting call without the answer, as the desktop does:
-        // an answer the chat does not record is not delivered.
-        app.push_error(&format!(
-            "The answer could not be recorded, so it was not sent: {e}"
-        ));
-        return;
-    }
-    messages.push(response);
-    if claim.deliver(Some(data)) != biorouter::pending_user_action::ResolveOutcome::Delivered {
-        app.push_note("The extension stopped waiting before your answer arrived.");
-    }
-}
-
-/// One card of an extension's request in the TUI's modal.
-fn elicitation_modal(card: &super::elicitation::ElicitationCard) -> PermissionModal {
-    PermissionModal {
-        title: ELICITATION_TITLE,
-        prompt: Some(card.prompt.clone()),
-        options: card
-            .options
-            .iter()
-            .map(|(label, hint)| (Cow::Owned(label.clone()), Cow::Owned(hint.clone())))
-            .collect(),
-        selected: card.selected,
-        scroll: 0,
     }
 }
 
@@ -2825,6 +2726,17 @@ fn hint_text(app: &App, width: usize) -> String {
             "↑↓ select · ↵ open · esc back · ^B hide".into(),
             "↑↓ · ↵ open · esc back".into(),
         ]
+    } else if let Some(asking) = app.questions.asking() {
+        use crate::session::elicitation::Empty;
+        let keeps = match asking.empty() {
+            Empty::Keeps => "↵ keeps the value shown",
+            Empty::LeavesOut => "↵ leaves it out",
+            Empty::AsksAgain => "↵ answer",
+        };
+        vec![
+            format!("{keeps}{dictate} · s skips · ^C stop"),
+            format!("{keeps} · s skips"),
+        ]
     } else if let Some(summary) = app.subagents.summary().filter(|_| !app.subagents.visible()) {
         vec![
             format!("{summary} · ^B show · ↵ send · / commands · ^C stop"),
@@ -2978,10 +2890,15 @@ fn draw_input(f: &mut Frame, app: &mut App, area: Rect) {
     };
     let mut lines: Vec<Line> = Vec::new();
     if app.input.is_empty() {
+        let placeholder = if app.questions.asking().is_some() {
+            "Type an answer…"
+        } else {
+            "Send a message…"
+        };
         lines.push(Line::from(vec![
             Span::styled("❯ ", Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)),
             // DIM on top of the placeholder grey loses the prompt on dark terminals.
-            Span::styled("Send a message…", Style::new().fg(Color::Indexed(244))),
+            Span::styled(placeholder, Style::new().fg(Color::Indexed(244))),
         ]));
     } else {
         for (idx, row) in input_visual_rows(&app.input, text_w)

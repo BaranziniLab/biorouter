@@ -29,6 +29,8 @@ on:
       - 'landing/marketplace-search.js'
       - 'landing/declarations.json'
       - 'landing/scripts/lib/declarations-cases.json'
+      - 'landing/icons.json'
+      - 'landing/scripts/lib/icon-check.mjs'
       - 'docs/website/**/*.md'
       - 'docs/website/*.md'
   workflow_dispatch:

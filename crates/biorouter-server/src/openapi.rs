@@ -12,7 +12,8 @@ use biorouter::privacy::{ProviderTier, SessionClassification};
 use biorouter::providers::base::{ConfigKey, ModelInfo, ProviderMetadata, ProviderType};
 use biorouter::session::{
     ActivityWindow, DailyActivity, ModelUsageRow, Session, SessionInsights, SessionType,
-    SystemInfo, UsageGroup, UsageReportRow, UsageSummary, UsageTotals,
+    SystemInfo, UsageChatKind, UsageGroup, UsageReportChat, UsageReportRow, UsageSummary,
+    UsageTotals,
 };
 use rmcp::model::{
     Annotations, Content, EmbeddedResource, Icon, ImageContent, JsonObject, RawAudioContent,
@@ -500,6 +501,7 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::session_meta::session_changes,
         super::routes::catalog::catalog_revision,
         super::routes::marketplace::marketplace_credits,
+        super::routes::icons::package_icons,
         super::routes::reply::reply,
         super::routes::reply::interrupt,
         super::routes::reply::cancel_turn,
@@ -546,6 +548,7 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::compaction::put_session_compaction,
         super::routes::usage_limit::get_session_usage_limit,
         super::routes::usage_limit::put_session_usage_limit,
+        super::routes::figures::set_figure_look,
         super::routes::settings::undo_setting_change,
         super::routes::settings::put_client_state,
         super::routes::reset::preview_reset,
@@ -883,6 +886,9 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::marketplace::MarketplaceCreditsSource,
         biorouter::marketplace_credits::MarketplaceCreditLine,
         biorouter::marketplace_credits::CreditOrigin,
+        biorouter::icons::sources::PackageIcons,
+        biorouter::icons::sources::PackageIcon,
+        biorouter::icons::sources::PackageIconMark,
         super::routes::reply::ChatRequest,
         super::routes::reply::InterruptRequest,
         super::routes::reply::InterruptAccepted,
@@ -1114,6 +1120,8 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::session::SessionModelUsageResponse,
         UsageGroup,
         UsageReportRow,
+        UsageReportChat,
+        UsageChatKind,
         UsageSummary,
         UsageTotals,
         super::routes::usage::UsageReportResponse,
@@ -1123,6 +1131,9 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::compaction::SessionCompactionResponse,
         super::routes::compaction::SetSessionCompactionRequest,
         super::routes::usage_limit::SessionUsageLimitResponse,
+        super::routes::figures::FigureLookRequest,
+        super::routes::figures::FigureLookResponse,
+        biorouter::agents::figure_looks::QuickLook,
         super::routes::settings::SettingsUndoResponse,
         biorouter::settings::window::ClientState,
         biorouter::settings::window::ClientSurface,
@@ -1212,6 +1223,8 @@ impl utoipa::Modify for ApiKeySecurity {
         biorouter::agents::skill_catalog::CatalogView,
         biorouter::agents::skill_catalog::CatalogSkill,
         biorouter::agents::skill_catalog::CatalogBundle,
+        biorouter::agents::skill_catalog::Removal,
+        biorouter::agents::skill_catalog::SwitchState,
         // BAAM skill updates (docs/extensions/skill-updates.md).
         biorouter::agents::skill_package::update::BaamSummary,
         biorouter::agents::skill_package::update::UpdateState,

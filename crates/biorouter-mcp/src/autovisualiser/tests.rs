@@ -133,7 +133,7 @@ fn test_html_escape() {
 
 #[test]
 fn test_asset_html_inline_default() {
-    let html = common::asset_html(&[Asset::ChartJs]);
+    let html = common::asset_html(&[Asset::D3]);
     assert!(html.contains("<script>"));
     assert!(!html.contains("cdn.jsdelivr.net"));
 }
@@ -385,14 +385,11 @@ async fn test_render_map() {
                 popup: None,
                 color: None,
                 label: None,
-                use_default_icon: None,
             }],
             title: None,
             subtitle: None,
             center: None,
             zoom: None,
-            clustering: None,
-            cluster_radius: None,
             auto_fit: None,
         },
     });
@@ -414,14 +411,11 @@ async fn test_render_map_rejects_bad_coords() {
                 popup: None,
                 color: None,
                 label: None,
-                use_default_icon: None,
             }],
             title: None,
             subtitle: None,
             center: None,
             zoom: None,
-            clustering: None,
-            cluster_radius: None,
             auto_fit: None,
         },
     });
@@ -442,15 +436,20 @@ async fn test_show_chart() {
                 ]),
                 background_color: None,
                 border_color: None,
-                border_width: None,
-                tension: None,
                 fill: None,
+                error: None,
+                low: None,
+                high: None,
+                points: None,
             }],
             labels: None,
             title: None,
             subtitle: None,
             x_axis_label: None,
             y_axis_label: None,
+            error_is: None,
+            bars: None,
+            worked_out: None,
         },
     });
     let result = router.show_chart(params).await.unwrap();
@@ -476,17 +475,12 @@ async fn academic_chart_defaults_preserve_labels_styles_and_script_escaping() {
     .await
     .expect("academic chart renders");
 
-    assert!(!html.contains("linear-gradient"));
     assert!(!html.contains("Interactive data visualization"));
-    assert!(html.contains("BioRouterViz.applyChartDefaults()"));
-    assert!(html.contains("BioRouterViz.wrapLabel"));
-    assert!(html.contains("role=\"img\""));
-    assert!(html.contains("<table"));
+    assert_figure_shell(&html);
     assert!(html.contains("Δοκιμή 東京 — study outcome"));
     assert!(html.contains("Outcome (mg/L)"));
     assert!(html.contains("#123456"));
     assert!(html.contains("#654321"));
-    assert!(html.contains("\"tension\":0.2"));
     assert!(html.contains("\"fill\":true"));
     assert!(!html.contains("</script><script>bad()"));
     assert!(html.contains("\\u003c/script>\\u003cscript>bad()"));
@@ -496,12 +490,13 @@ async fn academic_chart_defaults_preserve_labels_styles_and_script_escaping() {
 fn academic_figure_guidance_is_part_of_the_capability_prompt() {
     let router = AutoVisualiserRouter::new();
     for guidance in [
-        "clean, minimal academic figure",
-        "label axes with quantities and units",
-        "largest legible text that fits without overlap",
-        "long Unicode labels",
-        "do not smooth measured line data",
-        "Do not claim visual verification",
+        "The defaults are right for scientific work",
+        "A number axis carries a title with its unit",
+        "never the data again",
+        "Start bars at zero",
+        "never red with green",
+        "never invent them",
+        "do not claim you looked at it unless you did",
     ] {
         assert!(router.instructions.contains(guidance), "{guidance}");
     }
@@ -559,20 +554,16 @@ async fn test_mermaid_blob_has_escaped_code() {
 #[tokio::test]
 async fn standalone_figure_returns_self_contained_html() {
     let html = render_standalone_figure(
-        "show_chart",
-        json!({"data": {
-            "type": "bar",
-            "labels": ["A", "B"],
-            "datasets": [{"label": "S", "data": [1.0, 2.0]}]
-        }}),
+        "render_network",
+        json!({"data": {"nodes": [{"id": "A"}, {"id": "B"}], "links": [{"source": "A", "target": "B"}]}}),
     )
     .await
-    .expect("show_chart should render");
+    .expect("render_network should render");
 
     // A complete standalone document...
     assert!(html.contains("<!DOCTYPE") || html.contains("<html"));
-    // ...with the chart library inlined (not a CDN reference).
-    assert!(html.contains("Chart.js v"), "Chart.js should be inlined");
+    // ...with the library inlined (not a CDN reference).
+    assert!(html.contains("https://d3js.org v7"), "D3 should be inlined");
     assert!(html.contains("<script>"));
     assert!(!html.contains("cdn.jsdelivr.net"));
 }
@@ -713,9 +704,10 @@ fn dashboard_links_and_marker_popups_are_plain_text() {
     assert!(!report.contains("target=\"_blank\""));
     assert!(report.contains("inlineMd(escapeHtml(panel.caption))"));
     assert!(report.contains("frame.setAttribute('sandbox', 'allow-scripts')"));
-    let map = include_str!("templates/map_template.html");
-    assert!(map.contains("popup.textContent = point.popup"));
-    for template in [map, include_str!("templates/choropleth_template.html")] {
+    for template in [
+        include_str!("templates/map_template.html"),
+        include_str!("templates/choropleth_template.html"),
+    ] {
         assert!(template.contains("offlineMap()"));
         assert!(!template.contains("tileLayer("));
     }
@@ -724,16 +716,12 @@ fn dashboard_links_and_marker_popups_are_plain_text() {
 #[tokio::test]
 async fn standalone_figure_has_only_local_assets() {
     let html = render_standalone_figure(
-        "show_chart",
-        json!({"data": {
-            "type": "line",
-            "labels": ["A"],
-            "datasets": [{"label": "S", "data": [1.0]}]
-        }}),
+        "render_network",
+        json!({"data": {"nodes": [{"id": "A"}, {"id": "B"}], "links": [{"source": "A", "target": "B"}]}}),
     )
     .await
     .unwrap();
-    assert!(html.contains("Chart.js v"));
+    assert!(html.contains("https://d3js.org v7"));
     assert!(!html.contains("cdn.jsdelivr.net"));
     assert!(!html.contains("<script src="));
 }
@@ -1125,12 +1113,8 @@ fn the_attribution_notice_lands_in_the_head_and_never_twice() {
 #[tokio::test]
 async fn a_generated_figure_carries_the_attribution_beside_the_libraries() {
     let html = render_standalone_figure(
-        "show_chart",
-        json!({"data": {
-            "type": "line",
-            "labels": ["A"],
-            "datasets": [{"label": "S", "data": [1.0]}]
-        }}),
+        "render_network",
+        json!({"data": {"nodes": [{"id": "A"}, {"id": "B"}], "links": [{"source": "A", "target": "B"}]}}),
     )
     .await
     .unwrap();
@@ -1144,27 +1128,27 @@ async fn a_generated_figure_carries_the_attribution_beside_the_libraries() {
     assert!(head < at && at < body, "the notice belongs in the head");
 
     // The figure really does inline the library the notice covers.
-    assert!(html.contains("Chart.js v4.5.0"));
+    assert!(html.contains("https://d3js.org v7.9.0"));
 }
 
-/// Missing offline assets cannot be repaired by regenerating the figure.
+/// Missing offline assets cannot be repaired by regenerating the figure. The
+/// figure runtime says so.
 #[test]
-fn the_common_script_names_a_missing_library_plainly() {
+fn the_figure_runtime_names_a_missing_library_plainly() {
     const SENTENCE: &str =
         "A local chart library is unavailable. Reopen the figure in an updated Biorouter app.";
     const GLOBAL: &str = "__biorouterUnavailableLibraries";
-    let common = common::COMMON_JS;
-
+    let script = common::FIGURE_JS.as_str();
     assert!(
-        common.contains(&format!("'{SENTENCE}'")),
+        script.contains(&format!("'{SENTENCE}'")),
         "the plain sentence"
     );
     assert!(
-        common.contains("'library-unavailable'"),
+        script.contains("'library-unavailable'"),
         "the reason the panel skips"
     );
     assert!(
-        common.contains(&format!("window.{GLOBAL}")),
+        script.contains(&format!("window.{GLOBAL}")),
         "reads the desktop's record"
     );
 
@@ -1181,7 +1165,607 @@ fn the_common_script_names_a_missing_library_plainly() {
     for red in [
         "#9b2c2c", "#f3c2c2", "#fff5f5", "#5b2a2a", "#2a1f22", "#f3b0b0",
     ] {
-        assert!(!common.contains(red), "the error card still paints {red}");
+        assert!(!script.contains(red), "the error card still paints {red}");
+    }
+}
+
+/// Every template takes every colour, size and font from the figure style, so a
+/// theme or a fix there reaches all of them.
+#[test]
+fn templates_take_their_look_from_the_figure_style() {
+    // Mermaid is styled by its own `themeCSS`, which needs the family by name.
+    const MERMAID_FONT: &str = "font-family: ${L.font}";
+    let hex = regex::Regex::new(r"#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\b").unwrap();
+    let check = |name: &str, source: &str| {
+        let source = source.replace(MERMAID_FONT, "");
+        if let Some(colour) = hex.find(&source) {
+            panic!("{name} writes the colour {}", colour.as_str());
+        }
+        for own in [
+            "font-family",
+            "fontFamily: '",
+            "-apple-system",
+            "box-shadow",
+            "gradient",
+        ] {
+            assert!(!source.contains(own), "{name} writes its own {own}");
+        }
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/autovisualiser/templates");
+    let mut checked = Vec::new();
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !name.ends_with("_template.html") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            source.contains("{{FIGURE}}"),
+            "{name} has a runtime of its own"
+        );
+        check(&name, &source);
+        checked.push(name);
+    }
+    assert_eq!(checked.len(), 28, "{checked:?}");
+    for name in ["custom_template.html", "timeline_template.html"] {
+        assert!(checked.iter().any(|checked| checked == name), "{name}");
+    }
+    let map = include_str!("templates/_map.js");
+    if !map.contains("BioRouterViz.dark") {
+        check("_map.js", map);
+    }
+}
+
+// ── Kind `plot` (generic-plot.md): what Rust refuses before anything runs, and how a dry run's answer is used ──
+
+/// A dry run that answers from the mark fixtures of `01` and `02`, as the worker would, and with one point for
+/// any other plot. This crate links no JavaScript engine; `crates/biorouter/tests/plot_cases.rs` runs the real one.
+fn fixture_runner() -> std::sync::Arc<plot_runner::Runner> {
+    let fixed: Vec<(String, Value)> = [
+        include_str!("../../tests/fixtures/figure-marks/plot-marks-01.json"),
+        include_str!("../../tests/fixtures/figure-marks/plot-marks-02.json"),
+    ]
+    .iter()
+    .map(|text| {
+        let marks: Value = serde_json::from_str(text).unwrap();
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("figure/plot-cases.json")).unwrap();
+        let case = cases.iter().find(|case| case["name"] == marks["case"]).unwrap();
+        let answer = json!({
+            "drawn": true, "receipt": case["receipt"], "main": marks["main"], "marks": marks["marks"],
+        });
+        (case["data"]["title"].as_str().unwrap().to_owned(), answer)
+    })
+    .collect();
+    std::sync::Arc::new(move |data: &str| {
+        let data: Value = serde_json::from_str(data).unwrap();
+        let answer = fixed
+            .iter()
+            .find(|(title, _)| data["title"] == title.as_str())
+            .map(|(_, answer)| answer.clone())
+            .unwrap_or_else(|| json!({"drawn": true, "receipt": "Drawn: 1 point.", "main": "point", "marks": {"point": []}}));
+        Some(Ok(answer.to_string()))
+    })
+}
+
+fn plot_call(data: Value) -> RenderFigureParams {
+    serde_json::from_value(json!({"kind": "plot", "data": data})).unwrap()
+}
+
+async fn plot_refusal(data: Value) -> String {
+    let refused = AutoVisualiserRouter::new()
+        .render_figure(Parameters(plot_call(data)))
+        .await
+        .expect_err("refused");
+    assert_eq!(refused.code, ErrorCode::INVALID_PARAMS);
+    refused.message.to_string()
+}
+
+fn a_plot() -> Value {
+    json!({"title": "Viability falls with dose", "table": "dose,viability\n1,0.9\n10,0.4",
+           "script": "plot({x: 'dose', y: 'viability'}).points()"})
+}
+
+fn a_plot_with(field: &str, value: Value) -> Value {
+    let mut data = a_plot();
+    match value {
+        Value::Null => {
+            data.as_object_mut().unwrap().remove(field);
+        }
+        value => data[field] = value,
+    }
+    data
+}
+
+/// Section 8, sentence by sentence.
+#[tokio::test]
+async fn a_plot_is_refused_in_plain_words_before_anything_runs() {
+    let script = |kib: usize| format!("plot().points()\n{}", "/".repeat(kib * 1024 - 16));
+    let controls = |n: usize| -> Value {
+        (0..n)
+            .map(|i| json!({"name": format!("c{i}"), "type": "toggle"}))
+            .collect()
+    };
+    for (data, said) in [
+        (a_plot_with("title", json!("  ")), "`title` is empty. Say what the figure shows."),
+        (a_plot_with("title", json!("t".repeat(161))), "`title` has 161 characters; the limit is 160. Shorten it."),
+        (a_plot_with("caption", json!("c".repeat(601))), "`caption` has 601 characters; the limit is 600. Shorten it."),
+        (
+            a_plot_with("script", json!(script(40))),
+            "`script` is 40 KiB; the limit is 32 KiB. Shorten it or move data into `table`.",
+        ),
+        (
+            a_plot_with("table", json!("a".repeat(300 * 1024))),
+            "`table` is 301 KiB; the limit is 256 KiB. Summarize the data or leave out the columns the figure does not use.",
+        ),
+        (a_plot_with("layers", json!([{"mark": "points"}])), "Give script or layers, not both."),
+        (a_plot_with("script", Value::Null), "Give a script, as plot({x, y}).points(), or layers."),
+        (a_plot_with("controls", controls(5)), "controls: at most 4 fit under a figure, not 5."),
+        (
+            a_plot_with("controls", json!("dose")),
+            "`controls` is a list of controls, or an object of them keyed by name.",
+        ),
+        (
+            a_plot_with("script", json!("const rows = fetch('https://x.test/a.csv');\nplot().points()")),
+            "A figure runs offline: remove fetch( and put the data in table.",
+        ),
+        (
+            a_plot_with("script", json!("import { a } from \"https://x.test/kit.js\";\nplot().points()")),
+            "A figure runs offline: remove import and put the data in table.",
+        ),
+        (a_plot_with("table", json!({"from": "fig-x"})), "No figure fig-x in this chat; send its data as `table`."),
+        (
+            a_plot_with("table", json!({"mice": {"from": "fig-x"}, "doses": [{"dose": 1}]})),
+            "No figure fig-x in this chat; send its data as `table`.",
+        ),
+    ] {
+        assert_eq!(plot_refusal(data).await, said);
+    }
+    let layers: Vec<Value> = (0..65).map(|_| json!({"mark": "points"})).collect();
+    let mut data = a_plot_with("script", Value::Null);
+    data["layers"] = json!(layers);
+    assert_eq!(
+        plot_refusal(data).await,
+        "`layers` has 65; the limit is 64. Draw it with a script."
+    );
+    // At the limits, each is drawn: a 4 control plot, and a script of exactly 32 KiB.
+    for data in [
+        a_plot_with("controls", controls(4)),
+        a_plot_with("script", json!(script(32))),
+    ] {
+        let drawn = AutoVisualiserRouter::new()
+            .render_figure(Parameters(plot_call(data)))
+            .await;
+        assert!(drawn.is_ok(), "{drawn:?}");
+    }
+}
+
+/// The largest plot a call may send is kept whole, so a look can change it by its id (section 8).
+#[tokio::test]
+async fn the_largest_plot_is_kept_with_its_look() {
+    // A CSV table of exactly 256 KiB as JSON: quotes, and each newline written as two characters.
+    let mut table = String::from("dose,viability\n");
+    // Its length as JSON: two quotes, and one more character for each newline.
+    let mut as_json = 2 + table.len() + 1;
+    for i in 0.. {
+        let row = format!("{},{}\n", i % 97, i % 89);
+        if as_json + row.len() + 1 > 256 * 1024 - 8 {
+            break;
+        }
+        as_json += row.len() + 1;
+        table.push_str(&row);
+    }
+    table.push_str(&"9".repeat(256 * 1024 - as_json));
+    assert_eq!(json!(table).to_string().len(), 256 * 1024);
+    let mut script = String::from("plot({x: 'dose', y: 'viability'}).points()\n// ");
+    script.push_str(&"x".repeat(32 * 1024 - script.len()));
+    // A look as large as a look may be (8 KiB), with every rule it may have.
+    let rule = |i: usize, names: usize| json!({"marks": {"names": (0..names).map(|n| format!("sample {i}-{n}")).collect::<Vec<_>>()}, "color": "navy"});
+    let mut names = 1;
+    let look = loop {
+        let look = json!({"text": "larger", "rules": (0..24).map(|i| rule(i, names + 1)).collect::<Vec<_>>()});
+        if look.to_string().len() > 8 * 1024 - 64 {
+            break json!({"text": "larger", "rules": (0..24).map(|i| rule(i, names)).collect::<Vec<_>>()});
+        }
+        names += 1;
+    };
+    assert!(
+        look.to_string().len() > 7 * 1024,
+        "{}",
+        look.to_string().len()
+    );
+    let data = json!({"title": "Viability falls with dose", "table": table, "script": script});
+    let params =
+        serde_json::from_value(json!({"kind": "plot", "data": data, "look": look})).unwrap();
+    let drawn = AutoVisualiserRouter::new()
+        .render_figure(Parameters(params))
+        .await
+        .unwrap();
+    let said = receipt(&drawn);
+    assert!(
+        !said.contains("look was over") && !said.contains("look is over"),
+        "{said}"
+    );
+    let kept = kept(&drawn);
+    assert_eq!(
+        kept["data"]["table"].as_str().map(str::len),
+        Some(table.len())
+    );
+    assert_eq!(
+        kept["data"]["script"].as_str().map(str::len),
+        Some(32 * 1024)
+    );
+    assert_eq!(kept["look"]["rules"].as_array().map(Vec::len), Some(24));
+}
+
+/// What a dry run answers decides the result: refused with its sentence, drawn with its receipt, or drawn
+/// unchecked when there is no worker.
+#[tokio::test]
+async fn a_plot_says_what_its_dry_run_drew() {
+    let answer = |text: &'static str| -> std::sync::Arc<plot_runner::Runner> {
+        std::sync::Arc::new(move |_: &str| Some(Ok(text.to_owned())))
+    };
+    let draw = |runner: Option<std::sync::Arc<plot_runner::Runner>>| async move {
+        plot_runner::scoped(
+            runner,
+            AutoVisualiserRouter::new().render_figure(Parameters(plot_call(a_plot()))),
+        )
+        .await
+    };
+    let drawn = draw(Some(answer(
+        r#"{"drawn": true, "receipt": "Drawn: 2 points.", "main": "point", "marks": {"point": []}}"#,
+    )))
+    .await
+    .unwrap();
+    assert!(
+        receipt(&drawn).contains("Drawn: 2 points."),
+        "{}",
+        receipt(&drawn)
+    );
+    let html = decode_html(&drawn);
+    assert!(
+        html.contains("\"seen\":{\"main\":\"point\""),
+        "the page gets what was drawn"
+    );
+    assert!(html.contains("plotPage(document.getElementById('figure'), DATA)"));
+
+    let refused = draw(Some(answer(
+        r#"{"drawn": false, "receipt": "This figure could not be drawn. points: no column \"dos\" for x."}"#,
+    )))
+    .await
+    .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "This figure could not be drawn. points: no column \"dos\" for x. \
+         `describe_figure` with kind `plot` gives its words."
+    );
+    let nothing = draw(Some(answer(
+        r#"{"drawn": false, "receipt": "Nothing was drawn. A plot has no layer."}"#,
+    )))
+    .await
+    .unwrap_err();
+    assert_eq!(
+        nothing.message,
+        "Nothing was drawn. A plot has no layer. `describe_figure` with kind `plot` gives its words."
+    );
+    // A receipt that already says where the words are says it once.
+    let once = draw(Some(answer(
+        r#"{"drawn": false, "receipt": "Nothing was drawn. `describe_figure` with kind `plot` gives its words."}"#,
+    )))
+    .await
+    .unwrap_err();
+    assert_eq!(
+        once.message
+            .matches("`describe_figure` with kind `plot`")
+            .count(),
+        1,
+        "{}",
+        once.message
+    );
+    let stopped: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(|_: &str| {
+        Some(Err(
+            "The script ran for 15 s and did not finish; nothing was drawn.".to_owned(),
+        ))
+    });
+    let refused = draw(Some(stopped)).await.unwrap_err();
+    assert_eq!(
+        refused.message,
+        "The script ran for 15 s and did not finish; nothing was drawn."
+    );
+    // An answer that is not the worker's is said to have stopped, never shown as it came.
+    let refused = draw(Some(answer("</script><script>bad()</script>")))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.message, plot_runner::STOPPED);
+
+    // No runner, or one that could not start: drawn, and the page says what it drew.
+    let gone: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(|_: &str| None);
+    for runner in [None, Some(gone)] {
+        let drawn = draw(runner).await.unwrap();
+        assert!(
+            receipt(&drawn).contains("The page says what was drawn."),
+            "{}",
+            receipt(&drawn)
+        );
+        assert!(!decode_html(&drawn).contains("\"seen\":"));
+    }
+}
+
+/// What a look is judged against comes from the dry run alone. A call that sends its own `seen` has it left out:
+/// with no worker the look is the page's to apply, and the worker is not handed it either.
+#[tokio::test]
+async fn a_plot_keeps_no_seen_of_its_own() {
+    let made_up = json!({"main": "bar", "marks": {"bar": [
+        {"name": "Invented", "group": null, "rank": 1, "v": {"value": 9}}
+    ]}});
+    let call = || -> RenderFigureParams {
+        serde_json::from_value(
+            json!({"kind": "plot", "data": a_plot_with("seen", made_up.clone()),
+            "look": {"only": {"top": 1}}}),
+        )
+        .unwrap()
+    };
+    let gone: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(|_: &str| None);
+    for runner in [None, Some(gone)] {
+        let drawn = plot_runner::scoped(
+            runner,
+            AutoVisualiserRouter::new().render_figure(Parameters(call())),
+        )
+        .await
+        .unwrap();
+        let html = decode_html(&drawn);
+        assert!(
+            !html.contains("Invented") && !html.contains("\"seen\":"),
+            "{html}"
+        );
+        let text = all_text(&drawn);
+        assert!(!text.contains("Invented"), "{text}");
+    }
+    // A worker that answers is handed the call without it, and the page gets the worker's own.
+    let handed = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let kept = handed.clone();
+    let answers: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(move |data: &str| {
+        *kept.lock().unwrap() = data.to_owned();
+        Some(Ok(
+            r#"{"drawn": true, "receipt": "Drawn: 2 points.", "main": "point", "marks": {"point": []}}"#.to_owned(),
+        ))
+    });
+    let drawn = plot_runner::scoped(
+        Some(answers),
+        AutoVisualiserRouter::new().render_figure(Parameters(call())),
+    )
+    .await
+    .unwrap();
+    assert!(!handed.lock().unwrap().contains("Invented"));
+    let html = decode_html(&drawn);
+    assert!(!html.contains("Invented") && html.contains("\"seen\":{\"main\":\"point\""));
+}
+
+/// The page carries the kit once, in its plain form, and only the call's data.
+#[tokio::test]
+async fn a_plot_page_runs_the_kit_on_its_own_data() {
+    let data = a_plot_with(
+        "caption",
+        json!("</script><script>bad()</script>{{PLOT_DATA}}"),
+    );
+    let drawn = AutoVisualiserRouter::new()
+        .render_figure(Parameters(plot_call(data)))
+        .await
+        .unwrap();
+    let html = decode_html(&drawn);
+    assert!(!html.contains("<script>bad()"));
+    assert!(!html.contains("export const"), "a page runs no modules");
+    assert_eq!(html.matches("const plotKit").count(), 1);
+    assert_eq!(html.matches("const plotPage").count(), 1);
+    assert!(html.find("const plotKit").unwrap() < html.find("plotPage(document").unwrap());
+    let summary = all_text(&drawn);
+    assert!(
+        summary.contains("Table: 2 rows (dose, viability)."),
+        "{summary}"
+    );
+}
+
+/// A plot whose data came as JSON in a string is drawn, and its text says what its table holds as it does for
+/// the same data as an object.
+#[tokio::test]
+async fn a_plot_sent_as_text_names_its_table() {
+    let drawn = AutoVisualiserRouter::new()
+        .render_figure(Parameters(plot_call(json!(a_plot().to_string()))))
+        .await
+        .unwrap();
+    let summary = all_text(&drawn);
+    assert!(
+        summary.contains("Table: 2 rows (dose, viability)."),
+        "{summary}"
+    );
+}
+
+/// What a model is told when it sends `data` as JSON in a string that does not parse: one sentence, saying where.
+/// Models stringify nested arguments, and some drop the last brace when they do.
+#[tokio::test]
+async fn data_sent_as_broken_text_is_told_where_it_breaks() {
+    // The text with its last `n` characters dropped.
+    let cut = |text: String, n: usize| -> String {
+        let mut text = text;
+        for _ in 0..n {
+            text.pop();
+        }
+        text
+    };
+    let text = cut(a_plot().to_string(), 1);
+    let chart = json!({"type": "bar", "labels": ["a"], "datasets": [{"label": "v", "data": [1]}]})
+        .to_string();
+    for (kind, data, said) in [
+        ("plot", json!(text), "it ends before its last }"),
+        (
+            "chart",
+            json!(cut(chart.clone(), 1)),
+            "it ends before its last }",
+        ),
+        (
+            "chart",
+            json!(cut(chart.clone(), 4)),
+            "it ends before its last ]}]}",
+        ),
+        (
+            "chart",
+            json!(r#"{"type": "bar", "labels": ["a"#),
+            "it ends inside a quoted string",
+        ),
+        (
+            "chart",
+            json!(r#"{"type": "bar" "labels": ["a"]}"#),
+            "line 1, column 16",
+        ),
+        (
+            "chart",
+            json!("{\"type\": \"bar\",\n\"labels\": [a]}"),
+            "line 2, column 12",
+        ),
+    ] {
+        let params: RenderFigureParams =
+            serde_json::from_value(json!({"kind": kind, "data": data})).unwrap();
+        let refused = AutoVisualiserRouter::new()
+            .render_figure(Parameters(params))
+            .await
+            .expect_err("refused");
+        assert_eq!(refused.code, ErrorCode::INVALID_PARAMS);
+        assert_eq!(
+            refused.message,
+            format!("`data` is a JSON string that does not parse ({said}); send the object itself, not a string."),
+            "{kind}: {data}"
+        );
+    }
+    // In a report the panel says the same, and the other panels are drawn.
+    let report = json!({"title": "R", "panels": [
+        {"title": "Broken", "figure": {"tool": "render_figure", "params": {"kind": "plot", "data": text}}},
+        {"title": "Whole", "figure": {"tool": "render_figure", "params": {"kind": "chart", "data": chart}}},
+    ]});
+    let drawn = AutoVisualiserRouter::new()
+        .render_dashboard(Parameters(serde_json::from_value(report).unwrap()))
+        .await
+        .unwrap();
+    let said = all_text(&drawn);
+    assert!(
+        said.contains(
+            "Figure 1 (Broken): `data` is a JSON string that does not parse (it ends before its last }); send the \
+             object itself, not a string."
+        ),
+        "{said}"
+    );
+    // A report's own parts sent as broken text are named too.
+    for (report, said) in [
+        (json!({"title": "R", "panels": "[{\"figure\": {}}"}), "`panels` is a JSON string that does not parse (it ends before its last ]); send the list itself, not a string."),
+        (json!({"data": "{\"title\": \"R\""}), "`data` is a JSON string that does not parse (it ends before its last }); send the object itself, not a string."),
+    ] {
+        let refused = serde_json::from_value::<RenderDashboardParams>(report.clone()).err();
+        assert!(
+            refused.as_ref().is_some_and(|e| e.to_string() == said),
+            "{report}: {refused:?}"
+        );
+    }
+}
+
+/// Data sent as JSON in a string that does parse is the object at every step: its text names its table, as it does
+/// for the object, and the chat keeps the object, so a later look can draw it again.
+#[tokio::test]
+async fn data_sent_as_text_is_read_as_the_object() {
+    let data = json!({
+        "title": "Weight by genotype",
+        "table": [{"genotype": "WT", "weight": 1}, {"genotype": "KO", "weight": 2},
+                  {"genotype": "WT", "weight": 3}, {"genotype": "KO", "weight": 4}],
+        "script": "plot({x: 'genotype', y: 'weight'}).points()",
+    });
+    let four: std::sync::Arc<plot_runner::Runner> = std::sync::Arc::new(|_| {
+        Some(Ok(json!({"drawn": true, "receipt": "Drawn: 4 points.", "main": "point", "marks": {"point": []}}).to_string()))
+    });
+    // What the figure is said to hold, after the line naming its id.
+    let holds = |result: &CallToolResult| {
+        let text = all_text(result);
+        text.split_once("confirm it.")
+            .map_or(text.clone(), |(_, rest)| rest.to_owned())
+    };
+    let mut said = Vec::new();
+    for sent in [data.clone(), json!(data.to_string())] {
+        let drawn = plot_runner::scoped(
+            Some(four.clone()),
+            AutoVisualiserRouter::new().render_figure(Parameters(plot_call(sent))),
+        )
+        .await
+        .unwrap();
+        assert_eq!(kept(&drawn)["data"], data);
+        said.push(holds(&drawn));
+    }
+    assert!(
+        said[1].contains("Plot: 4 points. Table: 4 rows (genotype, weight)."),
+        "{}",
+        said[1]
+    );
+    assert_eq!(said[0], said[1]);
+    // Every kind: a chart sent as text says what the same chart as an object says.
+    let chart = json!({"type": "bar", "title": "Counts", "labels": ["a", "b"], "datasets": [{"label": "n", "data": [1, 2]}]});
+    let mut said = Vec::new();
+    for sent in [chart.clone(), json!(chart.to_string())] {
+        let params: RenderFigureParams =
+            serde_json::from_value(json!({"kind": "chart", "data": sent})).unwrap();
+        let drawn = AutoVisualiserRouter::new()
+            .render_figure(Parameters(params))
+            .await
+            .unwrap();
+        assert_eq!(kept(&drawn)["data"], chart);
+        said.push(holds(&drawn));
+    }
+    assert_eq!(said[0], said[1]);
+}
+
+/// The parts beside the table and the script have size limits too, so a layer, a control or a field beside them
+/// cannot carry what belongs in the table (section 8).
+#[tokio::test]
+async fn a_plot_is_refused_when_its_other_parts_are_too_large() {
+    let layers = |kib: usize| {
+        let mut data = a_plot_with("script", Value::Null);
+        data["layers"] = json!([{"mark": "points", "note": "n".repeat(kib * 1024)}]);
+        data
+    };
+    let controls = |kib: usize| {
+        a_plot_with(
+            "controls",
+            json!([{"name": "dose", "type": "select", "options": ["o".repeat(kib * 1024)]}]),
+        )
+    };
+    let other = |fields: &[(&str, usize)]| {
+        let mut data = a_plot();
+        for (name, kib) in fields {
+            data[*name] = json!("v".repeat(kib * 1024));
+        }
+        data
+    };
+    for (data, said) in [
+        (layers(40), "`layers` is 41 KiB as JSON; the limit is 32 KiB. Move data into `table`."),
+        (controls(20), "`controls` is 21 KiB as JSON; the limit is 16 KiB. Give fewer options or values."),
+        (other(&[("x", 20)]), "`x` is 21 KiB as JSON; the limit is 16 KiB. Move data into `table`."),
+        (
+            other(&[("x", 6), ("colors", 12)]),
+            "`colors` and `x` are 19 KiB as JSON together; the limit is 16 KiB. Move data into `table`.",
+        ),
+        (
+            other(&[("a", 4), ("b", 4), ("c", 4), ("d", 4), ("e", 4)]),
+            "`a` and 4 other fields are 21 KiB as JSON together; the limit is 16 KiB. Move data into `table`.",
+        ),
+        (
+            other(&[("<b>bold</b>", 20)]),
+            "A field beside the table is 21 KiB as JSON; the limit is 16 KiB. Move data into `table`.",
+        ),
+    ] {
+        assert_eq!(plot_refusal(data).await, said);
+    }
+    // Just under each limit, each is drawn.
+    for data in [layers(31), controls(15), other(&[("x", 15)])] {
+        let drawn = AutoVisualiserRouter::new()
+            .render_figure(Parameters(plot_call(data)))
+            .await;
+        assert!(drawn.is_ok(), "{drawn:?}");
     }
 }
 
@@ -1189,3 +1773,4 @@ include!("tests_extra.rs");
 include!("tests_dashboard.rs");
 include!("tests_distributions.rs");
 include!("tests_cartesian.rs");
+include!("tests_look.rs");

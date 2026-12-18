@@ -9,8 +9,7 @@ import { selectionSort, sourceWithSort } from './tableSortSelection';
 import { onQuotedText, quoteReference } from '../utils/quotedText';
 import { PREVIEW_SELECTION_MESSAGE_TYPE } from '../utils/previewTextSelection';
 import DelimitedTable from './artifacts/DelimitedTable';
-import ArtifactViewer from './artifacts/ArtifactViewer';
-import { PREVIEW_COPY } from './artifacts/copy';
+import { ArtifactViewer } from './artifacts/panel/panelTestKit';
 
 afterEach(() => {
   document.getSelection()?.removeAllRanges();
@@ -105,7 +104,7 @@ describe('sorting a table without changing its source', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('copies the original CSV including its quoting and line endings from the preview bar', async () => {
+  it('copies the original CSV including its quoting and line endings from the side panel’s bar', async () => {
     const text = 'Item,Score\r\n"Z, Y",10\r\nA,-2\r\n';
     const artifact = { kind: 'file', path: '/work/results.csv', title: 'results.csv' } as const;
     vi.stubGlobal('electron', {
@@ -128,18 +127,15 @@ describe('sorting a table without changing its source', () => {
     try {
       render(
         <ThemeProvider>
-          <ArtifactViewer
-            artifact={artifact}
-            sessionId="sorted-preview"
-            onClose={vi.fn()}
-            onOpenArtifact={vi.fn()}
-          />
+          <ArtifactViewer artifact={artifact} sessionId="sorted-preview" onClose={vi.fn()} />
         </ThemeProvider>
       );
       fireEvent.click(await screen.findByRole('button', { name: 'Sort by Score ascending' }));
       expect(displayed(1)).toEqual(['A', 'Z, Y']);
       selectContents(screen.getByRole('cell', { name: 'Z, Y' }));
-      fireEvent.click(await screen.findByTestId('artifact-quote'));
+      const cell = screen.getByRole('cell', { name: 'Z, Y' });
+      fireEvent.contextMenu(cell);
+      fireEvent.click(await screen.findByRole('menuitem', { name: 'Ask about it' }));
       expect(receive).toHaveBeenCalledExactlyOnceWith({
         text: 'Z, Y',
         source: expect.objectContaining({
@@ -149,7 +145,7 @@ describe('sorting a table without changing its source', () => {
           sessionId: 'sorted-preview',
         }),
       });
-      fireEvent.click(screen.getByRole('button', { name: PREVIEW_COPY.copy }));
+      fireEvent.click(screen.getByRole('button', { name: 'Copy text' }));
       await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(text));
     } finally {
       off();

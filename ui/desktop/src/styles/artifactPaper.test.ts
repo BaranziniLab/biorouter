@@ -31,16 +31,6 @@ function ruleBody(selector: string): string | null {
 }
 
 describe('artifact panel paper', () => {
-  it('keeps exported charts on their mode-specific paper independently of the host family', () => {
-    const common = readFileSync(
-      '../../crates/biorouter-mcp/src/autovisualiser/templates/_common.js',
-      'utf-8'
-    );
-    const match = /bg\s*:\s*dark\s*\?\s*'(#[0-9a-f]{6})'\s*:\s*'(#[0-9a-f]{6})'/i.exec(common);
-    expect(match, 'chart ground declaration in _common.js').not.toBeNull();
-    expect(match!.slice(1)).toEqual(['#1b1b19', '#ffffff']);
-  });
-
   it.each(THEME_FAMILY_IDS)('uses the %s paper and exact fill in sandboxed previews', (family) => {
     for (const mode of ['light', 'dark'] as const) {
       const scope = scopes[`${family}:${mode}`];
@@ -93,7 +83,8 @@ describe('artifact panel paper', () => {
   it('hangs the code gutter by exactly the width CodeBlock gives it', () => {
     const em = parseFloat(PAPER_GUTTER_EM);
     expect(PAPER_GUTTER_EM).toBe(`${em}em`);
-    expect(flat).toContain(`--paper-code-gutter: calc(${em} * 13px);`);
+    // At the panel's code size, so the gutter follows Text size with the code.
+    expect(flat).toContain(`--paper-code-gutter: calc(${em} * var(--panel-code));`);
   });
 
   // The paper block is authored CSS that must sit right after the Prism/Tailwind
@@ -272,34 +263,124 @@ describe('selection', () => {
 
 /**
  * The panel's own stylesheet (`components/artifacts/preview-panel.css`, spec 3.8):
- * two grounds for every kind, the 32px bar that yields its meta before its
- * controls, and the fades that keep any part of the panel from popping.
+ * two grounds for every kind, the one 36px bar whose buttons never shrink, and
+ * the fades that keep any part of the panel from popping.
  */
 describe('the preview panel stylesheet', () => {
   const panelCss = readFileSync('src/components/artifacts/preview-panel.css', 'utf-8');
   const panelFlat = panelCss.replace(/\s+/g, ' ');
   function panelRule(selector: string): string | null {
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // Anchored after a rule or a comment, so `.br-preview-bar` cannot match the
-    // tail of `.br-preview-panel > .br-preview-bar`.
+    // Anchored after a rule or a comment, so `.br-panel-bar` cannot match the
+    // tail of `.br-preview-panel > .br-panel-bar`.
     const match = new RegExp(`(?:^|[}/])\\s*${escaped} \\{([^}]*)\\}`).exec(panelFlat);
     return match ? match[1] : null;
   }
+
+  // panel.md 15: code 13/21, tables 14/22, prose 15/24, the same in every theme
+  // and scaled by Text size like the app's own type.
+  it.each([
+    ['--panel-code', 13, 21],
+    ['--panel-table', 14, 22],
+    ['--panel-prose', 15, 24],
+  ])('reads %s at its size in every theme and Text size', (token, size, line) => {
+    const declared = (name: string) => {
+      const match = new RegExp(
+        `${name}: calc\\((\\d+)px \\* var\\(--app-font-scale, 1\\)\\);`
+      ).exec(panelFlat);
+      return match ? Number(match[1]) : null;
+    };
+    expect(declared(token)).toBe(size);
+    expect(declared(`${token}--line-height`)).toBe(line);
+    // Declared once, on the root: no theme, mode or surface sets its own.
+    const everywhere = `${panelFlat} ${flat}`;
+    expect(everywhere.split(`${token}:`).length - 1).toBe(1);
+    expect(everywhere.split(`${token}--line-height:`).length - 1).toBe(1);
+  });
+
+  it('sets the panel text at those sizes, and leaves the shared table alone', () => {
+    expect(ruleBody('.br-paper .biorouter-markdown.prose')).toMatch(
+      /font-size: var\(--panel-prose\); line-height: var\(--panel-prose--line-height\);/
+    );
+    expect(ruleBody('.br-paper .br-md-table')).toMatch(
+      /font-size: var\(--panel-table\); line-height: var\(--panel-table--line-height\);/
+    );
+    for (const selector of ['.br-paper-nb-stream', '.br-paper-nb-error']) {
+      expect(ruleBody(selector), selector).toMatch(
+        /font-size: var\(--panel-code\); line-height: var\(--panel-code--line-height\);/
+      );
+    }
+    // The highlighter carries its size inline, so the two code views say it there.
+    for (const file of [
+      'src/components/artifacts/viewers/CodeBlock.tsx',
+      'src/components/artifacts/NotebookPreview.tsx',
+    ]) {
+      const source = readFileSync(file, 'utf-8');
+      expect(source, file).toContain("fontSize: 'var(--panel-code)'");
+      expect(source, file).toContain("lineHeight: 'var(--panel-code--line-height)'");
+    }
+    // A fence in a document is the chat's renderer, which writes its 12/20
+    // inline, so the panel's size has to outrank an inline style.
+    expect(flat).toContain(
+      '.br-paper .br-md-code-body, .br-paper .br-md-code-body > div, .br-paper .br-md-code-body code { font-size: var(--panel-code) !important; line-height: var(--panel-code--line-height) !important; }'
+    );
+    expect(ruleBody('.br-paper .biorouter-markdown .biorouter-inline-code')).toContain(
+      'font-size: var(--panel-code);'
+    );
+    // The shared recipe keeps its own size (Crew's parity copy reads it too).
+    expect(flat).toMatch(
+      / \.br-md-table \{ border-collapse: separate;[^}]*font-size: var\(--text-secondary\);/
+    );
+  });
+
+  // Schibsted's tabular figures widen its points and commas too, which set a
+  // decimal as "5 . 5". Only numeric cells take the digits-only face, and only in
+  // the families that use Schibsted; Alma Mater's Helvetica lines up by itself.
+  it('lines up digits in the tables of the panel and of an answer without spreading their points', () => {
+    expect(ruleBody('.br-paper .br-md-table')).toContain('font-variant-numeric: lining-nums;');
+    expect(flat).toContain(
+      "html:not([data-theme='alma-mater']) :is(.br-paper, .biorouter-markdown[data-variant='chat']) .br-md-table td:is([data-numeric], [align='right']) { font-family: 'Schibsted Grotesk Digits', var(--font-body); }"
+    );
+    expect(flat).toContain(
+      "html[data-theme='alma-mater'] :is(.br-paper, .biorouter-markdown[data-variant='chat']) .br-md-table td:is([data-numeric], [align='right']) { font-variant-numeric: tabular-nums; }"
+    );
+    const notebook = readFileSync('src/components/artifacts/NotebookPreview.tsx', 'utf-8');
+    expect(notebook).toContain('font-variant-numeric:lining-nums');
+    expect(notebook).toContain('"Schibsted Grotesk Digits"');
+  });
+
+  // A drag across a Word page or a slide must land in a quote like any paper
+  // text. The app's body is `user-select: none`, so losing this rule is silent.
+  it('lets a person select the text of a Word document and of a deck', () => {
+    expect(panelRule('.artifact-docx-preview, .artifact-pptx-preview')).toContain(
+      'user-select: text;'
+    );
+  });
+
+  // pptx-renderer writes its "Slide 1" line in #666, whatever the theme.
+  it('writes a deck’s slide numbers in the theme’s muted ink', () => {
+    expect(panelRule('.artifact-pptx-preview > div > div + div')).toContain(
+      'color: var(--text-muted) !important;'
+    );
+  });
 
   it('puts every kind on paper, under a band-ground strip', () => {
     expect(panelRule('.br-preview-panel')).toContain('background: var(--background-default);');
     expect(panelRule('.br-preview-body')).toContain('background: var(--background-default);');
   });
 
-  it('draws the bar at the tab height with one hairline', () => {
-    const bar = panelRule('.br-preview-bar');
-    expect(bar).toContain('height: var(--tab-height);');
+  // One height for every kind, so nothing under the bar moves between them.
+  it('draws one 36px bar with one hairline', () => {
+    const bar = panelRule('.br-panel-bar');
+    expect(css).toMatch(/--dock-height: 36px;/);
+    expect(bar).toContain('height: var(--dock-height);');
     expect(bar).toContain('border-bottom: 1px solid var(--border-subtle);');
   });
 
-  it('lets the meta give way first and never shrinks the controls', () => {
-    expect(panelRule('.br-preview-bar__meta')).toContain('flex: 0 100000 auto;');
-    expect(panelRule('.br-preview-bar__actions')).toContain('flex: none;');
+  it('lets the folders give way before the name, and never shrinks the controls', () => {
+    expect(panelRule('.br-panel-location__rest')).toContain('flex: 0 100000 auto;');
+    expect(panelRule('.br-panel-location__name')).toContain('flex: 0 1 auto;');
+    expect(panelRule('.br-panel-bar__group')).toContain('flex: none;');
   });
 
   // An animation on the hook's marker, not a transition: the panel is inserted
@@ -307,14 +388,14 @@ describe('the preview panel stylesheet', () => {
   // strip appeared in one frame (measured in the harness's panel mode).
   it('fades the strip and the bar with the body, never moving them', () => {
     const fade = panelRule(
-      ".br-preview-panel[data-preview-motion='open'] > .br-tabstrip, .br-preview-panel[data-preview-motion='open'] > .br-preview-bar"
+      ".br-preview-panel[data-preview-motion='open'] > .br-tabstrip, .br-preview-panel[data-preview-motion='open'] > .br-panel-bar"
     );
     expect(fade).toContain('animation: br-preview-fade-in var(--dur-med) var(--ease-out) both;');
     const motion = readFileSync('src/components/artifacts/usePreviewMotion.ts', 'utf-8');
     expect(motion).toContain('panel.dataset.previewMotion = change;');
     expect(
       panelRule(
-        ".br-preview-panel[data-panel-open='false'] > .br-tabstrip, .br-preview-panel[data-panel-open='false'] > .br-preview-bar"
+        ".br-preview-panel[data-panel-open='false'] > .br-tabstrip, .br-preview-panel[data-panel-open='false'] > .br-panel-bar"
       )
     ).toContain('opacity: 0;');
   });
@@ -394,11 +475,14 @@ describe('fills before lines in the preview panel', () => {
       [
         // The pane's divider from the conversation.
         '.br-preview-panel',
-        // The 32px bar's bottom edge: the band the file's name sits in.
-        '.br-preview-bar',
-        // A directory's rail divider, and its header band's edge (aligned with the bar's).
-        '.br-preview-rail',
-        '.br-preview-rail__filter',
+        // The bar's bottom edge: the band the file's place sits in, and the one line a refused
+        // address adds under it.
+        '.br-panel-bar',
+        '.br-panel-refusal',
+        // Where a drop would land, and the row a press of Enter would open.
+        '.br-panel-drop[data-over]',
+        '.br-panel-location__input:focus',
+        ".br-start__row[aria-selected='true']",
         // A rendered page's own edge on the white paper (PDF, Word, a slide): the
         // document's boundary, drawn outside the page, not a box around UI.
         '.br-preview-page',
@@ -451,14 +535,25 @@ describe('fills before lines in the preview panel', () => {
     );
   });
 
-  it('draws the directory filter and the address field as the app’s filled field', () => {
-    const viewer = readFileSync('src/components/artifacts/ArtifactViewer.tsx', 'utf-8');
-    expect(viewer).toContain('className="br-field br-preview-rail__input border"');
-    const page = readFileSync('src/components/artifacts/WebPagePreview.tsx', 'utf-8');
-    expect(page).toMatch(/className="br-field h-6 w-full min-w-0 truncate rounded-element border /);
-    // The old bare-input recipe, a ground written by hand, is gone from both.
-    expect(page).not.toContain('bg-background-muted px-2');
-    expect(viewer).not.toContain('bg-transparent text-secondary text-text-default outline-none');
+  it('rests the address as text on paper, and makes it the app’s filled field in use', () => {
+    const rule = (selector: string) =>
+      panelCss.match(
+        new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`)
+      )?.[1] ?? '';
+    const rest = rule('.br-panel-location');
+    const field = rule('.br-panel-location__input');
+    expect(rest).toContain('background: none;');
+    expect(field).toContain('background: var(--background-fill);');
+    expect(rule('.br-panel-location__input:focus')).toContain('border-color: var(--border-focus);');
+    // Nothing moves when it is clicked: one height, one inset, one transparent border.
+    for (const part of [
+      'height: 28px;',
+      'padding-inline: 8px;',
+      'border: 1px solid transparent;',
+    ]) {
+      expect(rest).toContain(part);
+      expect(field).toContain(part);
+    }
   });
 });
 

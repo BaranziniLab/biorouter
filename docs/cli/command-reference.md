@@ -645,14 +645,25 @@ biorouter dictionary export terms.json
 
 ### usage [options]
 
-Report token and cost usage, per day or per model, month-to-date.
+Report token and cost usage for a range, grouped by day, month, model, provider or chat, with
+the month to date below. The same report as the desktop app's Usage and cost report.
 
 **Options:**
 
 - **`--from <YYYY-MM-DD>`**: Start of the range, local time. Defaults to 30 days ago
 - **`--to <YYYY-MM-DD>`**: End of the range, local time and inclusive. Defaults to today
-- **`--by-model`**: Group by model instead of by day
+- **`--by <day|month|model|provider|chat>`**: How to break the range down. Defaults to `day`
+- **`--by-model`**: The same as `--by model`
 - **`--json`**: Print machine-readable JSON
+- **`--csv`**: Print the rows as comma-separated values, with the columns `group`, `name`, `date`,
+  `model`, `provider`, `chat_id`, the token columns, `turns`, `decision_requests`, `cost_usd`
+  and `cost_note` (`unpriced` or `lower bound`). The desktop report's Export writes the same
+  columns
+
+**By chat.** Each chat's row counts its subagents (the table says how many). Scheduled runs are
+rows of their own. Chats you deleted share one row, `Deleted chats`, because their usage is kept
+without the chat. `--json` names each row's chat under `chat`, with its id for a chat that
+still exists.
 
 **Decision models.** Calls to decision models about a chat (monitors, the `decide` tool, phase
 gates, decision chats, `biorouter decide --session`) count in TOTAL, COST and the monthly limit,
@@ -681,6 +692,8 @@ usage on stderr instead. See
 ```bash
 biorouter usage
 biorouter usage --by-model --from 2026-09-01
+biorouter usage --by chat --from 2026-12-01
+biorouter usage --by provider --from 2026-01-01 --csv > usage.csv
 ```
 
 ### setup-path
@@ -1546,7 +1559,9 @@ Execute commands from an instruction file or stdin.
 - **`--provider`**: Specify the provider to use for this session (overrides environment variable)
 - **`--model`**: Specify the model to use for this session (overrides environment variable)
 
-**What `--explain` prints.** The Supervision section names each decision model by its alias and
+#### What `--explain` prints
+
+The Supervision section names each decision model by its alias and
 where it runs (`joey-1 · Baseten`, `tev1:0.8b · this computer`), or "the chat's default decision
 model" when the workflow names none. It has the default decision model, one line per monitor
 saying when it is checked, which model it asks and its question, when it fires, what it does and
@@ -2295,6 +2310,17 @@ are **classic CLI only**; start it with `BIOROUTER_CLI_CLASSIC=1 biorouter sessi
 - `/t [light|dark|ansi]` — cycle or set the terminal theme.
 - `/r` — toggle full, untruncated tool output.
 
+### Questions in terminal chats
+
+When the agent waits for your answer, `biorouter session` asks the question at the terminal, one
+part at a time, with each choice numbered. Answer with a number, several numbers such as `1,3`, a
+choice's label, or your own words. Enter on an empty line keeps the value shown, `s` skips, and
+Ctrl+C stops the question and the turn with it. In the terminal interface Esc skips too. When an
+answer ends with one question that picks, a reply of `2`, `1,3` or a choice's label is sent as that
+answer's words. A run without a terminal cancels another extension's question and says so on
+stderr. The prompt and its keys are in
+[asking with questions, forms and controls](../a2ui/asking.md#in-the-terminal).
+
 ### Dictation in terminal chats
 
 At your own interactive terminal, press Ctrl+T or type `/dictate` to record into the TUI, classic CLI, or shared daemon chat prompt. Press Enter or Ctrl+T to stop. Escape or Ctrl+C cancels only the recording. The transcript appears in the input at the cursor; press Enter again to send it. A recording made while the TUI streams a reply does not stop that reply. Nothing is sent automatically. The text is kept in your [dictation history](../dictation/history.md) for that chat, as `biorouter dictate` keeps it.
@@ -2343,24 +2369,37 @@ biorouter session --name use-custom-theme
 
 ### Keyboard shortcuts
 
-**Session Control:**
+These are the keys of a chat in the terminal. The desktop app's are in [Keyboard shortcuts](../desktop-ui/keyboard-shortcuts.md).
 
-- **`Ctrl+C`** - Cancel the current turn. The chat keeps your message and stores one note that you cancelled the turn, which you see on screen and the model reads with your next message. Cancel at a tool approval ends the turn the same way. A turn that had already finished keeps no note.
-- **`Ctrl+J`** - Add a newline
-- **`Ctrl+T`** - Start or stop dictation into the prompt. Change the letter with `BIOROUTER_CLI_DICTATION_KEY`; an empty value turns the chord off, and `/dictate` still works. See [Dictation in terminal chats](#dictation-in-terminal-chats).
+**In the full screen chat** (`biorouter session`):
 
-**Navigation:**
+| Key | What it does |
+| --- | --- |
+| `Enter` | Send. During a turn the message waits and is sent when the turn ends. |
+| `Ctrl+J` | New line. `Shift+Enter` and `Alt+Enter` also work where the terminal reports them. |
+| `Ctrl+C` | Stop the running turn. With nothing running, clear the text; on an empty line, leave. |
+| `Ctrl+D` | Leave. |
+| `Up`, `Down` | Recall earlier messages while the text is one line and no turn runs. Otherwise move the cursor. |
+| `Page Up`, `Page Down` | Scroll the conversation. |
+| `/` | List commands, skills, extensions and knowledge bases. `Tab` or `Enter` picks one. |
+| `Ctrl+A`, `Ctrl+X`, `Ctrl+V` | Select all, cut and paste in the message. |
+| `Ctrl+T` | Start or stop [dictation](#dictation-in-terminal-chats). |
+| `Ctrl+B` | Show or hide the subagent pane. |
+| `Ctrl+O` | Move into the subagent pane and back. |
 
-- **`Cmd+Up/Down arrows`** - Navigate through command history
-- **`Ctrl+R`** - Interactive command history search (reverse search). [More info](#command-history-search).
+**In the classic prompt** (`BIOROUTER_CLI_CLASSIC=1 biorouter session`): `Enter`, `Ctrl+J`, `Ctrl+C` and `Ctrl+T` do the same, `Up` and `Down` go through earlier messages, and `Ctrl+R` searches them.
+
+`BIOROUTER_CLI_NEWLINE_KEY` changes the letter of `Ctrl+J`, and `BIOROUTER_CLI_DICTATION_KEY` the letter of `Ctrl+T`.
+
+When you stop a turn, the chat keeps your message and stores one note that you cancelled the turn, which you see on screen and the model reads with your next message. Cancel at a tool approval ends the turn the same way. A turn that had already finished keeps no note.
 
 ### Command history search
 
-The `Ctrl+R` shortcut provides interactive search through your stored CLI command history. This feature makes it easy to find and reuse recent commands without retyping them. When you type a search term, biorouter searches backwards through your history for matches.
+In the classic prompt, `Ctrl+R` searches the messages you sent earlier, so you can run one again without typing it. The full screen chat has no such search.
 
 **How it works:**
 
-1. Press `Ctrl+R` in your biorouter CLI session
+1. Press `Ctrl+R` at the classic prompt
 2. Type a search term
 3. Navigate through the results using:
    - `Ctrl+R` to cycle backwards through earlier matches

@@ -132,6 +132,7 @@ export function ChannelRow({ row, rowKey, tabIndex, onRowFocus }: ChannelRowProp
         <ContextMenuContent>
           {canMarkRead && lastMessage && (
             <ContextMenuItem
+              action="mark-read"
               onSelect={() =>
                 void crew.act('global', MARK_READ_KEY, () =>
                   crew.markRead(row.id, lastMessage.sequence)
@@ -141,10 +142,10 @@ export function ChannelRow({ row, rowKey, tabIndex, onRowFocus }: ChannelRowProp
               {sidebarCopy.channelMenu.markRead}
             </ContextMenuItem>
           )}
-          <ContextMenuItem onSelect={() => void copyText(`#${row.name}`)}>
+          <ContextMenuItem action="copy" onSelect={() => void copyText(`#${row.name}`)}>
             {sidebarCopy.channelMenu.copyName}
           </ContextMenuItem>
-          <ContextMenuItem onSelect={() => void copyText(row.id)}>
+          <ContextMenuItem action="copy-id" onSelect={() => void copyText(row.id)}>
             {sidebarCopy.channelMenu.copyId}
           </ContextMenuItem>
         </ContextMenuContent>

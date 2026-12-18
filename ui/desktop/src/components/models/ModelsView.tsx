@@ -8,6 +8,7 @@ import { ReadableContent } from '../Layout/ReadableContent';
 import { ScrollArea } from '../ui/scroll-area';
 import { Button } from '../ui/button';
 import { Note } from '../ui/note';
+import type { RowActionItem } from '../ui/row-actions';
 import { useNavigation } from '../../hooks/useNavigation';
 import { prefersReducedMotion } from '../../styles/motion';
 import { openInBrowser } from '../../utils/openInBrowser';
@@ -19,9 +20,15 @@ import InUseSection from './InUseSection';
 import ChatModelsSection from './ChatModelsSection';
 import DecisionModelsSection from './DecisionModelsSection';
 import { CheckAllPopover } from './CheckAllPopover';
-import { CheckConfirm, ModelRowSlot, RowLine, needsConfirm } from './ModelRowControls';
+import {
+  CheckConfirm,
+  ModelRowSlot,
+  PendingRowSlot,
+  RowLine,
+  needsConfirm,
+} from './ModelRowControls';
 import { modelsPageCopy } from './copy';
-import { useModelChecks } from './useModelChecks';
+import { shownState, useModelChecks } from './useModelChecks';
 import './models.css';
 
 /** How long a deep-linked section's highlight lasts (`.br-highlight`, as in Settings). */
@@ -61,7 +68,7 @@ export function savedProviderTarget(providerName: string, rows: readonly ModelRo
 export default function ModelsView() {
   const setView = useNavigation();
   const checks = useModelChecks();
-  const { rows, start, progressFor } = checks;
+  const { rows, loadError, start, progressFor } = checks;
   const [confirming, setConfirming] = useState<string | null>(null);
   const [customRequest, setCustomRequest] = useState(0);
   const [searchParams] = useSearchParams();
@@ -116,24 +123,32 @@ export default function ModelsView() {
       const row = allRows.find(
         (candidate) => isChatRow(candidate) && candidate.target.provider === provider.name
       );
-      if (!row) return null;
+      if (!row) {
+        // Not answered yet: a set-up row says so in the chips' column, and nothing else does.
+        if (rows === null && !loadError)
+          return provider.is_configured ? { slot: <PendingRowSlot /> } : {};
+        return null;
+      }
+      const progress = progressFor(row);
       return {
         line: <RowLine row={row} />,
-        slot: (
-          <ModelRowSlot
-            row={row}
-            progress={progressFor(row)}
-            onCheck={onCheck}
-            confirming={confirming === row.id}
-          />
-        ),
+        // A row that is not set up has nothing to check: the catalog draws its **Set up** there.
+        slot:
+          shownState(row, progress) === 'not_set_up' ? null : (
+            <ModelRowSlot
+              row={row}
+              progress={progress}
+              onCheck={onCheck}
+              confirming={confirming === row.id}
+            />
+          ),
         below:
           confirming === row.id ? (
             <CheckConfirm row={row} onConfirm={() => onConfirm(row)} onCancel={onCancelConfirm} />
           ) : null,
       };
     },
-    [allRows, progressFor, onCheck, confirming, onConfirm, onCancelConfirm]
+    [rows, loadError, allRows, progressFor, onCheck, confirming, onConfirm, onCancelConfirm]
   );
 
   // An installed speech model's chip and Check, as every other row has: Check all lists the
@@ -205,14 +220,16 @@ export default function ModelsView() {
     return () => window.cancelAnimationFrame(frame);
   }, [pendingSection]);
 
-  const menu = [
+  const menu: RowActionItem[] = [
     {
       label: modelsPageCopy.addCustomProvider,
+      action: 'add-provider',
       onSelect: () => setCustomRequest((count) => count + 1),
       testId: 'models-add-custom-provider',
     },
     {
       label: modelsPageCopy.openDocs,
+      action: 'open',
       onSelect: () => void openInBrowser(modelsPageCopy.docsUrl),
       testId: 'models-open-docs',
     },

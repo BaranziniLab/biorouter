@@ -5,17 +5,22 @@ import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { inlineArtifactCdnAssets } from '../../utils/artifactCdnAssets';
-import ArtifactViewer, { LIBRARY_UNAVAILABLE_REASON } from './ArtifactViewer';
+import { LIBRARY_UNAVAILABLE_REASON } from './frameMessages';
+import { ArtifactViewer } from './panel/panelTestKit';
 
 /**
  * A missing bundled library should produce a readable, local error without
  * asking the agent to spend another turn repairing a valid figure.
  */
 const here = dirname(fileURLToPath(import.meta.url));
-const COMMON_JS = readFileSync(
-  resolve(here, '../../../../../crates/biorouter-mcp/src/autovisualiser/templates/_common.js'),
-  'utf-8'
-);
+const FIGURE = '../../../../../crates/biorouter-mcp/src/autovisualiser/figure';
+const read = (name: string) => readFileSync(resolve(here, FIGURE, name), 'utf-8');
+/** The runtime every figure carries, less its look layer: the style, the core and the page side. */
+const RUNTIME = [
+  `window.__BR_VIZ_HOST_THEME__='light';window.__BR_VIZ_STYLE__=${read('figure-style.json')};`,
+  read('figure-core.mjs').replace('export const figureCore', 'const figureCore'),
+  read('figure.js'),
+].join('\n');
 const D3 = 'https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js';
 const PLAIN_LINE =
   'A local chart library is unavailable. Reopen the figure in an updated Biorouter app.';
@@ -34,7 +39,7 @@ type RenderErrorMessage = {
  */
 async function runFigure(draw: string, loadFails: boolean) {
   const figure =
-    `<head><script src="${D3}"></script><script>${COMMON_JS}</script></head>` +
+    `<head><script src="${D3}"></script><script>${RUNTIME}</script></head>` +
     `<body><script>${draw}</script></body>`;
   const html = await inlineArtifactCdnAssets(figure, async () => {
     if (loadFails) throw new TypeError('missing bundle');
@@ -70,20 +75,6 @@ async function runFigure(draw: string, loadFails: boolean) {
   return { doc, renderErrors };
 }
 
-/**
- * One of the figure's own theme colours (`BioRouterViz.colors`), as jsdom
- * reports an inline colour, so a card painted in it compares equal.
- */
-function themeInk(doc: Document, name: 'text' | 'border'): string {
-  const figureWindow = doc.defaultView as unknown as {
-    BioRouterViz: { colors: Record<string, string> };
-  };
-  const probe = doc.createElement('div');
-  probe.style.color = figureWindow.BioRouterViz.colors[name];
-  expect(probe.style.color).not.toBe('');
-  return probe.style.color;
-}
-
 function installElectron() {
   Object.defineProperty(window, 'electron', {
     configurable: true,
@@ -110,7 +101,6 @@ async function mountFigurePanel(onRenderError: () => void) {
           html: '<!doctype html><html><body><div class="viz-root"></div></body></html>',
         }}
         onClose={vi.fn()}
-        onOpenArtifact={vi.fn()}
         onRenderError={onRenderError}
       />
     </ThemeProvider>
@@ -155,9 +145,9 @@ describe('a figure whose library could not be loaded', () => {
     // One plain line, and nothing of the ReferenceError behind it.
     expect(card.textContent).toBe(PLAIN_LINE);
     expect(card.textContent).not.toContain('not defined');
-    // Neutral ink from the figure's own theme, not a red card.
-    expect(card.style.color).toBe(themeInk(doc, 'text'));
-    expect(card.style.borderColor).toBe(themeInk(doc, 'border'));
+    // The figure's own quiet note, which its stylesheet paints in the theme's ink, not a red card.
+    expect(card.className).toBe('fig-note');
+    expect(card.getAttribute('style')).toBeNull();
 
     expect(renderErrors).toHaveLength(1);
     expect(renderErrors[0].payload.message).toBe(PLAIN_LINE);
@@ -172,12 +162,11 @@ describe('a figure whose library could not be loaded', () => {
     );
 
     const card = doc.querySelector('[role="alert"]') as HTMLElement;
-    expect(card.textContent).toContain('This visualization could not be rendered.');
+    expect(card.textContent).toContain('This figure could not be drawn.');
     expect(card.textContent).toContain('bad data point');
-    expect(card.style.color).toBe(themeInk(doc, 'text'));
     expect(renderErrors).toHaveLength(1);
     expect(renderErrors[0].payload.reason).toBeUndefined();
-    expect(renderErrors[0].payload.detail).toBe('bad data point');
+    expect(renderErrors[0].payload.detail).toContain('bad data point');
   });
 
   it('a_library_unavailable_error_does_not_start_a_repair_turn', async () => {

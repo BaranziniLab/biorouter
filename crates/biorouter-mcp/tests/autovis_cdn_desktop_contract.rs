@@ -6,8 +6,8 @@ mod path_sandbox;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use biorouter_mcp::autovisualiser::{
-    inline_pinned_cdn_assets, AutoVisualiserRouter, RenderMapParams, RenderMermaidParams,
-    RenderNetworkParams, RenderSankeyParams, ShowChartParams,
+    inline_pinned_cdn_assets, AutoVisualiserRouter, RenderCustomParams, RenderMapParams,
+    RenderMermaidParams, RenderNetworkParams, RenderSankeyParams,
 };
 use regex::Regex;
 use rmcp::handler::server::wrapper::Parameters;
@@ -154,9 +154,11 @@ async fn even_legacy_cdn_settings_generate_fully_local_figures() {
     );
     let chart = html_of(
         &router
-            .show_chart(Parameters(
-                serde_json::from_value::<ShowChartParams>(json!({"data": {
-                    "type": "bar", "labels": ["A"], "datasets": [{"label": "S", "data": [1.0]}]
+            .render_custom(Parameters(
+                serde_json::from_value::<RenderCustomParams>(json!({"data": {
+                    "title": "Counts", "html": "<canvas id=\"c\"></canvas>",
+                    "script": "new Chart(document.getElementById('c'), {})",
+                    "libraries": ["chartjs"]
                 }}))
                 .unwrap(),
             ))

@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import type { Message } from '../api';
+import { getSession, type Message } from '../api';
 import BioRouterMessage from '../components/BioRouterMessage';
 import ProgressiveMessageList from '../components/ProgressiveMessageList';
 import ToolCallWithResponse from '../components/ToolCallWithResponse';
@@ -12,6 +12,11 @@ import { getToolResponsePairs } from '../types/message';
 import { assistantAnswer } from './assistantMessage';
 import { CATALOG_ID, MIME, type Component, type Prompt } from './protocol';
 import { selectToolSurface } from './toolResource';
+
+vi.mock('../api', async (original) => ({
+  ...(await original<typeof import('../api')>()),
+  getSession: vi.fn(async () => ({ data: { extension_data: {} } })),
+}));
 
 const id = '8c00e805-3589-4e4e-9060-a4294fc2ea55';
 const compare = [
@@ -83,7 +88,7 @@ describe('assistant views in the transcript', () => {
     expect(prompt).toHaveBeenCalledOnce();
     rerender(view(false, false));
     expect(screen.queryByRole('button', draft)).toBeNull();
-    expect(screen.getByText('Read-only response')).toBeInTheDocument();
+    expect(screen.getByText('Compare groups')).toBeInTheDocument();
   });
 
   it('does not enable an unfinished line while awaiting more assistant text', () => {
@@ -213,7 +218,7 @@ describe('tool provenance across transcript renderers', () => {
         fireEvent.click(screen.getByRole('button', draft));
         expect(prompt).toHaveBeenCalledOnce();
       } else {
-        expect(screen.getByText('Read-only response')).toBeInTheDocument();
+        expect(screen.getByText('Compare groups')).toBeInTheDocument();
         expect(screen.queryByRole('button', draft)).toBeNull();
       }
       prompt.mockClear();
@@ -351,7 +356,7 @@ describe('built-in tool views', () => {
     expect(prompt).toHaveBeenCalledOnce();
     rerender(response({ live: false }));
     expect(screen.queryByRole('button', draft)).toBeNull();
-    expect(screen.getByText('Read-only response')).toBeInTheDocument();
+    expect(screen.getByText('Compare groups')).toBeInTheDocument();
     const content = resource(compare);
     expect(artifactSourceFromResource(content)).toBeNull();
     for (const options of [
@@ -401,91 +406,114 @@ describe('built-in tool views', () => {
     expect(getToolResponsesMap(rows, 1, [second]).size).toBe(1);
   });
 
-  it('previews validated chart inputs on demand while preserving the original artifact card', () => {
-    const item = resource([
+  const words = (title: string) =>
+    resource([
       {
         component: 'Figure',
         id: 'root',
-        title: 'Scores',
+        title,
         kind: 'histogram',
+        caption: 'Week one.',
         summary: 'Six values.',
       },
     ]);
-    const prompt = vi.fn<Prompt>();
+  const name = 'a2ui__render_figure';
+  const frames = (container: HTMLElement) => container.querySelectorAll('iframe');
+
+  it('draws a figure where it was made, once, with what can be done with it', async () => {
+    const prompt = vi.fn<Prompt>(() => true);
     const open = vi.fn();
-    const options = {
-      name: 'a2ui__render_figure',
-      args: { kind: 'histogram', data: { values: [0, 1, 1, 2, 3, 4], bins: 4 } },
-      prompt,
-      open,
-      content: [chart, item],
-    };
+    const options = { name, prompt, open, content: [chart, words('Scores')] };
     const { container, rerender } = render(response(options));
-    const toggle = screen.getByRole('button', { name: 'Show chart in chat' });
-    expect(screen.queryByRole('slider')).toBeNull();
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(container.querySelector('iframe')).toBeNull();
-    expect(container.querySelectorAll('.br-a2ui-frame')).toHaveLength(1);
-    const slider = screen.getByRole('slider', { name: 'Histogram bin' });
-    fireEvent.keyDown(slider, { key: 'End' });
+    const figure = screen.getByRole('figure', { name: 'Scores' });
+    await waitFor(() => expect(frames(container)).toHaveLength(1));
+    expect(figure).toContainElement(frames(container)[0]);
+    expect(figure).toHaveAccessibleDescription('Week one.');
+    expect(frames(container)[0]).toHaveAttribute('aria-description', 'Six values.');
+    expect(frames(container)[0]).toHaveAttribute('sandbox', 'allow-scripts allow-downloads');
+    // No card, and no word of the page itself.
+    expect(container.querySelector('.br-artifact-card')).toBeNull();
+    expect(container).not.toHaveTextContent('Six values.');
     expect(open).not.toHaveBeenCalled();
     expect(prompt).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Ask about bin' }));
-    expect(prompt).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        action: expect.objectContaining({
-          surfaceId: id,
-          context: expect.objectContaining({
-            view: 'Histogram',
-            selection: { range: '[3, 4]', count: 2 },
-          }),
-        }),
-      })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open in the side panel' }));
+    expect(open).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: 'html', key: 'call:call', html: '<h1>Offline chart</h1>' })
     );
-    fireEvent.click(toggle);
-    expect(screen.queryByRole('slider')).toBeNull();
-    fireEvent.click(container.querySelector('[data-artifact-kind="figure"]')!);
-    expect(open).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'html', html: '<h1>Offline chart</h1>' })
+    fireEvent.click(screen.getByRole('button', { name: 'Ask about it' }));
+    expect(prompt).toHaveBeenCalledExactlyOnceWith(
+      'About “Scores”: ',
+      expect.objectContaining({ action: expect.objectContaining({ name: 'askFigure' }) }),
+      'draft'
     );
+
     rerender(response({ ...options, live: false }));
-    expect(screen.queryByRole('button', { name: 'Show chart in chat' })).toBeNull();
-    expect(container.querySelectorAll('[data-artifact-kind="figure"]')).toHaveLength(1);
+    expect(frames(container)).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Ask about it' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open in the side panel' })).toBeEnabled();
   });
 
-  it('keeps one original click-to-open figure card, including in legacy records', () => {
-    const item = resource([
-      {
-        component: 'Figure',
-        id: 'root',
-        title: 'Distribution',
-        kind: 'histogram',
-        summary: 'Three samples.',
-      },
-    ]);
+  it('takes the key and the title the figure tool gave its page, from Biorouter’s own tools only', () => {
     const open = vi.fn();
-    const name = 'a2ui__render_figure';
-    const { container, rerender } = render(response({ name, open, content: [chart, item] }));
-    expect(container.querySelectorAll('[data-artifact-kind="figure"]')).toHaveLength(1);
-    const card = container.querySelector('.br-a2ui [data-artifact-kind="figure"]');
-    expect(card).toBeInTheDocument();
-    expect(container.querySelector('iframe')).toBeNull();
-    expect(open).not.toHaveBeenCalled();
-    fireEvent.click(card!);
-    expect(open).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'html', html: '<h1>Offline chart</h1>' })
+    const named = {
+      ...chart,
+      resource: {
+        ...chart.resource,
+        _meta: { 'biorouter/artifact': { id: 'fig-7k2m9q', title: 'Dose by arm', kind: 'chart' } },
+      },
+    };
+    const opened = (tool: string) => {
+      const { unmount } = render(response({ name: tool, open, content: [named] }));
+      expect(screen.getByRole('figure', { name: 'Dose by arm' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Open in the side panel' }));
+      unmount();
+      return open.mock.lastCall?.[0].key;
+    };
+    expect(opened('code_execution__execute_code')).toBe('fig:fig-7k2m9q');
+    expect(opened(name)).toBe('fig:fig-7k2m9q');
+    // Another extension cannot take the place of a figure by writing its name.
+    expect(opened('lab__plot')).toBe('call:call');
+  });
+
+  it('draws a figure with the looks its chat keeps for it, once they are known', async () => {
+    vi.mocked(getSession).mockResolvedValueOnce({
+      data: { extension_data: { 'figure_looks.v1': { 'fig-kept': ['larger', 'other'] } } },
+    } as never);
+    const page = {
+      ...chart,
+      resource: { ...chart.resource, _meta: { 'biorouter/artifact': { id: 'fig-kept' } } },
+    };
+    const { container } = render(response({ name, content: [page] }));
+    await waitFor(() => expect(frames(container)).toHaveLength(1));
+    expect(frames(container)[0].getAttribute('srcdoc')).toContain(
+      'window.__BR_VIZ_HOST_LOOK__=["larger","other"];'
     );
-    rerender(response({ name: 'autovisualiser__render_figure', content: [chart] }));
-    expect(container.querySelectorAll('[data-artifact-kind="figure"]')).toHaveLength(1);
-    expect(container.querySelector('.br-a2ui')).toBeNull();
+  });
+
+  it('draws a figure of an old chat, and of an extension with a line that says whose it is', async () => {
+    const { container, rerender } = render(
+      response({ name: 'autovisualiser__render_figure', content: [chart] })
+    );
+    await waitFor(() => expect(frames(container)).toHaveLength(1));
+    expect(container.querySelector('figcaption')).toBeNull();
+    // Its page prints the title, so the block's own is for a screen reader alone.
+    expect(container.querySelector('[data-figure-block] h3')).toHaveClass('sr-only');
+    rerender(response({ name: 'lab__plot', content: [chart] }));
+    expect(container.querySelector('figcaption')).toHaveTextContent('From lab');
+  });
+
+  it('keeps the card of an application, and gives no page to words that are not a figure’s', () => {
+    const app = { ...chart, resource: { ...chart.resource, uri: 'ui://agent-drafter/desk' } };
+    const open = vi.fn();
+    const { container } = render(
+      response({ name: 'agent_drafter__create_app', open, content: [app] })
+    );
+    expect(frames(container)).toHaveLength(0);
+    fireEvent.click(container.querySelector('[data-artifact-kind="app"]')!);
+    expect(open).toHaveBeenCalledOnce();
+    const item = words('Scores');
     expect(selectToolSurface('a2ui__present_surface', [item, chart])?.figure).toBeUndefined();
-    expect(
-      selectToolSurface(name, [
-        item,
-        { resource: { ...chart.resource, uri: 'ui://agent-drafter/app' } },
-      ])?.figure
-    ).toBeUndefined();
+    expect(selectToolSurface(name, [item, app])?.figure).toBeUndefined();
   });
 });

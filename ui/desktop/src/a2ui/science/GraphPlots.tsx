@@ -1,129 +1,54 @@
-import {
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-  type MouseEvent,
-  type ReactNode,
-} from 'react';
-import { ChevronLeft, ChevronRight, Maximize2 } from '../../components/icons/app-icons';
-import { Button } from '../../components/ui/button';
+import { useCallback, useMemo, type ReactNode } from 'react';
+import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from 'd3-force';
+import type {
+  Box,
+  FigureCore,
+  Segment,
+} from '../../../../../crates/biorouter-mcp/src/autovisualiser/figure/figure-core.mjs';
 import type { Component, ScientificProps } from '../protocol';
-import { inspectOnPress, useItemMenu, useViewDetails } from '../viewInteraction';
+import { FigurePlot, useSame, type Sheet } from './Charts';
+import { extent, number, type Pen, type PlotMark } from './chartGeometry';
+import type { Figure } from './figureStyle';
 import { PlotZoom } from './PlotZoom';
-import './GraphPlots.css';
+import { useLook, type BoundLook, type MarkStyle } from './useLook';
+
+/** The part of d3-force a network is settled with; `types/d3-force.d.ts` has only what the knowledge graph uses. */
+interface Settled {
+  x: number;
+  y: number;
+}
+declare module 'd3-force' {
+  interface Simulation {
+    force(name: string, force: unknown): Simulation;
+    stop(): Simulation;
+    tick(turns: number): Simulation;
+  }
+  export function forceSimulation(nodes: Settled[]): Simulation;
+  export function forceCollide(radius: number): unknown;
+  export function forceManyBody(): { strength(n: number): unknown };
+  export function forceLink(links: { source: number; target: number }[]): {
+    distance(n: number): unknown;
+  };
+}
+
+const title = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
+const f = (n: number) => Math.round(n * 100) / 100;
+
+/** A name printed on a drawing, as a look has it: hidden, reworded, recolored or resized. */
+function printed(look: BoundLook, i: number, text: string, base: { size: number; color: string }) {
+  const st = look.style('name', i, base);
+  return st.hidden || st.label === false || look.labels === 'none'
+    ? null
+    : { ...st, text: typeof st.label === 'string' ? st.label : text };
+}
+
+/* Heatmap */
 
 type Matrix = { rows: string[]; columns: string[]; values: (number | null)[][] };
-type Vertex = { id: string; label: string; group?: string };
-type Link = { source: string; target: string; label?: string; weight?: number };
-type Graph = { nodes: Vertex[]; edges: Link[] };
-type Point = { x: number; y: number };
-
-const DRAFT_LIMIT = 1800;
-const PREVIEW_LENGTH = 100;
-
-// Some labels repeat across hundreds of cells or connection options. Keep
-// those previews bounded and distinguish common prefixes by visible position.
-// Only the original strings belong in copy and draft context.
-function preview(text: string, index: number) {
-  if (text.length <= PREVIEW_LENGTH) return text;
-  const end = text.charCodeAt(PREVIEW_LENGTH - 2);
-  const cut = PREVIEW_LENGTH - (end >= 0xd800 && end <= 0xdbff ? 2 : 1);
-  return '#' + (index + 1) + ' · ' + text.slice(0, cut) + '…';
-}
-
-function Inspection({
-  ask,
-  readOnly,
-  context,
-  question,
-  children,
-}: Pick<ScientificProps, 'ask' | 'readOnly'> & {
-  context?: Record<string, unknown>;
-  question: string;
-  children: ReactNode;
-}) {
-  const itemMenu = useItemMenu();
-  const tooLong = context && new TextEncoder().encode(JSON.stringify(context)).length > DRAFT_LIMIT;
-  return (
-    <div className="br-a2ui-graph-inspection">
-      <div
-        aria-live="polite"
-        aria-atomic="true"
-        {...inspectOnPress(
-          context
-            ? (event) => itemMenu(event, event.currentTarget.textContent ?? '', context)
-            : undefined
-        )}
-      >
-        {children}
-      </div>
-      {context &&
-        !readOnly &&
-        (tooLong ? (
-          <span>Selection too long to include in a draft.</span>
-        ) : (
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            onClick={() => ask(question, context)}
-          >
-            Ask about selection
-          </Button>
-        ))}
-    </div>
-  );
-}
-
-function Pager({
-  name,
-  length,
-  start,
-  size,
-  go,
-}: {
-  name: string;
-  length: number;
-  start: number;
-  size: number;
-  go: (start: number) => void;
-}) {
-  if (length <= size) return null;
-  return (
-    <div className="br-a2ui-graph-controls">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        aria-label={'Previous ' + name}
-        disabled={start === 0}
-        onClick={() => go(start - size)}
-      >
-        <ChevronLeft aria-hidden />
-      </Button>
-      <span>
-        {name} {start + 1}–{Math.min(start + size, length)} of {length}
-      </span>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        aria-label={'Next ' + name}
-        disabled={start + size >= length}
-        onClick={() => go(start + size)}
-      >
-        <ChevronRight aria-hidden />
-      </Button>
-    </div>
-  );
-}
-
-const ROWS = 32;
-const COLS = 24;
+/** Past this many cells the rest of the rows are read in the table; past `SINGLE` one path paints a color. */
+const CELLS = 40_000;
+const ROWS = 600;
+const SINGLE = 2_500;
 
 function matrixData(component: Component) {
   const { rows, columns, values } = component as Component & Matrix;
@@ -140,326 +65,381 @@ function matrixData(component: Component) {
     values.length !== rows.length
   )
     return null;
-  let min = Infinity,
-    max = -Infinity,
-    missing = 0;
+  const all: number[] = [];
   for (const row of values) {
     if (!Array.isArray(row) || row.length !== columns.length) return null;
     for (const value of row) {
-      if (value === null) {
-        missing++;
-        continue;
-      }
+      if (value === null) continue;
       if (!Number.isFinite(value)) return null;
-      min = Math.min(min, value);
-      max = Math.max(max, value);
+      all.push(value);
     }
   }
-  return { rows, columns, values, min, max, missing };
+  return { rows, columns, values, all };
 }
 
-function compactNumber(value: number | null) {
-  if (value === null) return '—';
-  if (String(value).length <= 7) return String(value);
-  return Math.abs(value) >= 1e5 || Math.abs(value) < 0.001
-    ? value.toExponential(2)
-    : String(Number(value.toPrecision(4)));
-}
-
-function tint(value: number, min: number, max: number) {
+/** How the values of a matrix are colored and printed. */
+function scaleOf(all: number[], core: FigureCore, look: BoundLook, style: Figure['look']) {
+  const { min, max } = all.length ? extent(all) : { min: 0, max: 1 };
   const signed = min < 0 && max > 0;
-  const intensity = signed
-    ? Math.abs(value) / Math.max(-min, max)
-    : min === max
-      ? 0.55
-      : max <= 0
-        ? (max - value) / (max - min)
-        : (value - min) / (max - min);
-  const ink = value < 0 ? 'var(--text-warning)' : 'var(--text-info)';
-  return (
-    'color-mix(in oklab, ' + ink + ' ' + (6 + 44 * intensity) + '%, var(--background-default))'
-  );
-}
-
-export function Heatmap(props: ScientificProps) {
-  const data = useMemo(() => matrixData(props.component), [props.component]);
-  if (!data) return <p className="br-a2ui-graph-empty">No rectangular matrix to display.</p>;
-  return (
-    <MatrixView
-      {...props}
-      key={JSON.stringify([props.component.id, data.rows, data.columns])}
-      data={data}
-    />
-  );
-}
-
-// The stage uses CSS zoom. Measure the painted cell and sticky corner in
-// screen coordinates, then move only the plot in its own scroll units.
-function revealMatrixCell(cell: HTMLButtonElement) {
-  const viewport = cell.closest<HTMLElement>('.br-plot-viewport');
-  const corner = cell.closest('table')?.tHead?.rows[0]?.cells[0]?.getBoundingClientRect();
-  if (!viewport || !corner || !viewport.clientWidth || !viewport.clientHeight) return;
-  const frame = viewport.getBoundingClientRect();
-  if (!frame.width || !frame.height) return;
-  const rect = cell.getBoundingClientRect();
-  const scaleX = frame.width / viewport.offsetWidth;
-  const scaleY = frame.height / viewport.offsetHeight;
-  const right = frame.left + (viewport.clientLeft + viewport.clientWidth) * scaleX;
-  const bottom = frame.top + (viewport.clientTop + viewport.clientHeight) * scaleY;
-
-  function shift(start: number, end: number, near: number, far: number, scale: number) {
-    if (far <= near) return 0;
-    const space = far - near - (end - start);
-    // At high zoom the value can fit even when the whole button cannot.
-    if (space < 0) return (start + end - near - far) / (2 * scale);
-    const gap = Math.min(space / 2, 3 * scale);
-    if (start < near + gap) return (start - near - gap) / scale;
-    if (end > far - gap) return (end - far + gap) / scale;
-    return 0;
-  }
-
-  viewport.scrollLeft += shift(rect.left, rect.right, corner.right, right, scaleX);
-  viewport.scrollTop += shift(rect.top, rect.bottom, corner.bottom, bottom, scaleY);
-}
-
-function MatrixView({
-  data,
-  ask,
-  readOnly,
-}: ScientificProps & { data: NonNullable<ReturnType<typeof matrixData>> }) {
-  const { rows, columns, values, min, max, missing } = data;
-  const [cursor, setCursor] = useState({ x: 0, y: 0 });
-  const [selection, select] = useState<Point>();
-  const table = useRef<HTMLTableElement>(null);
-  const moveFocus = useRef(false);
-  const startRow = Math.floor(cursor.y / ROWS) * ROWS;
-  const startCol = Math.floor(cursor.x / COLS) * COLS;
-  const itemMenu = useItemMenu();
-  useViewDetails({
-    Rows:
-      rows.length > ROWS
-        ? startRow + 1 + '–' + Math.min(startRow + ROWS, rows.length) + ' of ' + rows.length
-        : rows.length,
-    Columns:
-      columns.length > COLS
-        ? startCol + 1 + '–' + Math.min(startCol + COLS, columns.length) + ' of ' + columns.length
-        : columns.length,
-    ...(missing ? { Missing: missing } : {}),
-  });
-  useLayoutEffect(() => {
-    if (!moveFocus.current) return;
-    const cell = table.current?.querySelector<HTMLButtonElement>('button[tabindex="0"]');
-    if (cell) {
-      cell.focus({ preventScroll: true });
-      revealMatrixCell(cell);
-    }
-    moveFocus.current = false;
-  }, [cursor]);
-
-  function navigate(event: KeyboardEvent<HTMLButtonElement>, x: number, y: number) {
-    switch (event.key) {
-      case 'ArrowRight':
-        x++;
-        break;
-      case 'ArrowLeft':
-        x--;
-        break;
-      case 'ArrowUp':
-        y--;
-        break;
-      case 'ArrowDown':
-        y++;
-        break;
-      case 'Home':
-        x = 0;
-        if (event.ctrlKey) y = 0;
-        break;
-      case 'End':
-        x = columns.length - 1;
-        if (event.ctrlKey) y = rows.length - 1;
-        break;
-      case 'PageDown':
-        y += ROWS;
-        break;
-      case 'PageUp':
-        y -= ROWS;
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-    moveFocus.current = true;
-    setCursor({
-      x: Math.max(0, Math.min(x, columns.length - 1)),
-      y: Math.max(0, Math.min(y, rows.length - 1)),
-    });
-  }
-  const selected = selection && {
-    row: rows[selection.y],
-    column: columns[selection.x],
-    value: values[selection.y][selection.x],
+  const far = Math.max(-min, max);
+  // Values on both sides of zero take two colors around it; otherwise one ramp, from zero when zero is near.
+  const low = signed ? -far : min > 0 && min < max * 0.4 ? 0 : min;
+  const high = signed ? far : max > min ? max : min + (Math.abs(min) || 1);
+  // Halves first, so the range itself cannot overflow.
+  const span = high / 2 - low / 2 || 1;
+  const most = Math.max(Math.abs(low), Math.abs(high));
+  const plain = most < 1e7 && most >= 1e-2;
+  const step = all.every(Number.isInteger) ? 1 : 2 * span >= 200 ? 1 : 2 * span < 1 ? 0.01 : 0.1;
+  const say = (v: number) => {
+    if (!plain) return number(core, v);
+    const r = Math.round(v / step) * step; // a value that rounds to zero has no sign
+    return (signed && r > 0 ? '+' : '') + core.format(r, step);
   };
-  const low = min < 0 && max > 0 ? -Math.max(-min, max) : min;
-  const high = min < 0 && max > 0 ? -low : max;
-  const visibleColumns = columns.slice(startCol, startCol + COLS);
-  return (
-    <div className="br-a2ui-graph">
-      <div className="br-a2ui-graph-bar">
-        <span>
-          {rows.length} × {columns.length}
-        </span>
-        {Number.isFinite(min) && (
-          <div
-            role="group"
-            className="br-a2ui-graph-scale"
-            aria-label={'Color scale from ' + low + ' to ' + high}
-          >
-            <span title={String(low)}>{compactNumber(low)}</span>
-            <span
-              className="br-a2ui-graph-gradient"
-              style={{
-                background:
-                  'linear-gradient(to right, ' +
-                  [
-                    tint(low, min, max),
-                    ...(low < 0 && high > 0 ? [tint(0, min, max)] : []),
-                    tint(high, min, max),
-                  ].join(', ') +
-                  ')',
-              }}
+  const ramp = look.ramp((t) => style.ramp(t));
+  const diverge = look.diverge((t) => style.diverge(t));
+  const paint = (v: number | null) =>
+    v === null ? style.fill : signed ? diverge(v / far) : ramp((v / 2 - low / 2) / span);
+  return { low, high, say, paint, any: all.length > 0 };
+}
+
+export function Heatmap({ component: given, ask, readOnly }: ScientificProps) {
+  const component = useSame(given);
+  const { figure, look } = useLook(component);
+  const { core } = figure;
+  const data = useMemo(() => {
+    const matrix = matrixData(component);
+    if (!matrix) return null;
+    const shown = Math.min(matrix.rows.length, ROWS, Math.ceil(CELLS / matrix.columns.length));
+    return {
+      ...matrix,
+      some: matrix.rows.slice(0, shown),
+      scale: scaleOf(matrix.all, core, look, figure.look),
+    };
+  }, [component, core, look, figure]);
+  const xTitle = title(component.xTitle);
+  const yTitle = title(component.yTitle);
+
+  // Row names take about a third of the width at most and wrap inside it, and the rows grow to hold
+  // them. Column names stand in a row when they fit, else over two or three rows, else turned; only
+  // where even upright names would touch is every nth printed, and the figure says so.
+  const shape = useCallback(
+    (width: number, size: number) => {
+      if (!data) return null;
+      const { some, columns, scale } = data;
+      const line = size * 1.25;
+      const crowd = some.length > 40;
+      const widest = (names: string[]) => Math.max(...names.map((t) => core.widthOf(t, size)));
+      const word = widest(some.flatMap((r) => r.split(' ')));
+      const side = yTitle ? line + 4 : 0;
+      const room = Math.min(widest(some), Math.max(width * 0.36, Math.min(word, width * 0.5)));
+      const names = some.map((r) => {
+        const lines = crowd ? [r] : core.wrap(r, room, size, 9).lines;
+        return lines.map((t) => cut(core, t, room, size));
+      });
+      const left = side + room + 12;
+      const cell = Math.max(0.5, (width - left) / columns.length);
+      const fits = core.namesFit(columns, cell + 2, size);
+      const deep = Math.max(...names.map((l) => l.length)) * line;
+      const many = some.length > 14;
+      const rh = crowd
+        ? Math.max(2, 860 / some.length)
+        : Math.max(Math.min(46, Math.max(many ? line : 34, cell * 0.62)), deep + (many ? 0 : 6));
+      // Each column name takes the first of three rows where it is clear of the one before it; the
+      // first and last end at the edge. When three rows are not enough the names are turned, each
+      // ending under its column.
+      let heads: { text: string; x: number; level: number }[] = [];
+      let turn = 0;
+      let nth = 1;
+      if (!fits) {
+        const most = Math.min(width, Math.max(180, 3 * cell - 14));
+        const said = columns.map((c) => {
+          const text = cut(core, c, most, size);
+          return { text, half: core.widthOf(text, size) / 2 };
+        });
+        const ends = [0, 0, 0];
+        for (let j = 0; j < columns.length; j++) {
+          const { text, half } = said[j];
+          const x = Math.max(half, Math.min(width - half - 1, left + (j + 0.5) * cell));
+          const level = ends.findIndex((end) => x - half >= end);
+          if (level < 0) break;
+          ends[level] = x + half + 12;
+          heads.push({ text, x, level });
+        }
+        if (heads.length < columns.length) {
+          const angle = core.turnOf(cell, size);
+          turn = angle ?? 90;
+          nth = angle == null ? Math.ceil((figure.style.axis.turnClear * size) / cell) : 1;
+          heads = said
+            .map(({ text }, j) => ({ text, x: left + (j + 0.5) * cell, level: 0 }))
+            .filter((_, j) => j % nth === 0);
+        }
+      }
+      const r = (turn * Math.PI) / 180;
+      const under = fits
+        ? Math.max(...columns.map((c) => core.wrap(c, cell - 2, size).lines.length)) * line
+        : turn
+          ? Math.ceil(
+              Math.max(...heads.map((h) => core.widthOf(h.text, size))) * Math.sin(r) +
+                size * (0.8 * Math.cos(r) + 0.3)
+            ) + 6
+          : (1 + Math.max(...heads.map((h) => h.level))) * line + 6;
+      const keyed = scale.any && look.legend !== 'none';
+      const top = keyed ? size * 2.45 : 4;
+      const foot = top + some.length * rh;
+      const tall = Math.ceil(foot + under + size * 0.6 + (xTitle ? line : 0));
+      return {
+        line,
+        names,
+        left,
+        cell,
+        fits,
+        rh,
+        every: Math.ceil(line / rh),
+        heads,
+        turn,
+        nth,
+        top,
+        foot,
+        tall,
+        keyed,
+      };
+    },
+    [data, core, figure, look, xTitle, yTitle]
+  );
+  const height = useCallback(
+    (width: number, size: number) => shape(width, size)?.tall ?? 0,
+    [shape]
+  );
+  const draw = useCallback(
+    (pen: Pen) => {
+      const { width, size, colors } = pen;
+      const at = shape(width, size);
+      if (!data || !at) return [];
+      pen.height = at.tall;
+      const { some, columns, values, scale } = data;
+      const { line, names, left, cell, fits, rh, every, heads, turn, nth, top, foot, keyed } = at;
+      if (every > 1) pen.say(core.printedEvery(every, 'row name'));
+      if (nth > 1) pen.say(core.printedEvery(nth, 'column name'));
+      const { say, paint, low, high } = scale;
+      if (keyed) {
+        // The low end, the ramp and the high end, from the left like any key.
+        const ramp = Math.min(160, width * 0.28);
+        const x = core.widthOf(say(low), size) + 8;
+        const steps = 40;
+        pen.write(say(low), { x: 0, y: size * 0.95 });
+        pen.group(
+          Array.from({ length: steps }, (_, k) => (
+            <rect
+              key={k}
+              x={f(x + (ramp * k) / steps)}
+              y={f(size * 0.3)}
+              width={f(ramp / steps + (k < steps - 1 ? 0.5 : 0))}
+              height={f(size * 0.7)}
+              fill={paint(low * (1 - k / (steps - 1)) + high * (k / (steps - 1)))}
             />
-            {low !== high && <span title={String(high)}>{compactNumber(high)}</span>}
-          </div>
-        )}
-        {missing > 0 && (
-          <span className="br-a2ui-graph-scale">
-            <i className="br-a2ui-graph-missing" />
-            {missing} missing
-          </span>
-        )}
-      </div>
-      <div className="br-a2ui-graph-bar">
-        <Pager
-          name="rows"
-          length={rows.length}
-          size={ROWS}
-          start={startRow}
-          go={(y) => setCursor({ ...cursor, y })}
-        />
-        <Pager
-          name="columns"
-          length={columns.length}
-          size={COLS}
-          start={startCol}
-          go={(x) => setCursor({ ...cursor, x })}
-        />
-      </div>
-      <PlotZoom>
-        <table
-          ref={table}
-          aria-label="Heatmap"
-          className="br-a2ui-graph-matrix"
-          onFocus={({ target }) => {
-            if (
-              !moveFocus.current &&
-              target instanceof HTMLButtonElement &&
-              target.matches(':focus-visible')
-            ) {
-              revealMatrixCell(target);
-            }
-          }}
-        >
-          <thead>
-            <tr>
-              <th aria-label="Row labels" />
-              {visibleColumns.map((c, i) => (
-                <th
-                  key={i}
-                  scope="col"
-                  aria-label={c}
-                  {...inspectOnPress((event) => itemMenu(event, c, { column: c }))}
-                >
-                  <span title={c}>{preview(c, startCol + i)}</span>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.slice(startRow, startRow + ROWS).map((row, i) => {
-              const y = i + startRow;
-              return (
-                <tr key={y}>
-                  <th
-                    scope="row"
-                    aria-label={row}
-                    {...inspectOnPress((event) => itemMenu(event, row, { row }))}
-                  >
-                    <span title={row}>{preview(row, y)}</span>
-                  </th>
-                  {visibleColumns.map((col, j) => {
-                    const x = j + startCol,
-                      value = values[y][x];
-                    const active = selection?.x === x && selection.y === y;
-                    const label = [
-                      row.length > DRAFT_LIMIT ? preview(row, y) : row,
-                      col.length > DRAFT_LIMIT ? preview(col, x) : col,
-                      value ?? 'No value',
-                    ].join(' · ');
-                    return (
-                      <td key={x}>
-                        <button
-                          type="button"
-                          aria-label={label}
-                          title={label}
-                          aria-pressed={active}
-                          tabIndex={cursor.x === x && cursor.y === y ? 0 : -1}
-                          className={value === null ? 'br-a2ui-graph-missing' : undefined}
-                          style={
-                            value === null ? undefined : { backgroundColor: tint(value, min, max) }
-                          }
-                          {...inspectOnPress((event) =>
-                            itemMenu(event, [row, col, value ?? 'No value'].join(' · '), {
-                              row,
-                              column: col,
-                              value,
-                            })
-                          )}
-                          onKeyDown={(event) => navigate(event, x, y)}
-                          onClick={() => {
-                            setCursor({ x, y });
-                            select(active ? undefined : { x, y });
-                          }}
-                        >
-                          {compactNumber(value)}
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </PlotZoom>
-      <Inspection
+          ))
+        );
+        pen.write(say(high), { x: x + ramp + 8, y: size * 0.95 });
+      }
+      const gap = Math.min(cell, rh) < 8 ? 0 : 1;
+      const valued =
+        rh >= size * 1.3 &&
+        values.every((row) => row.every((v) => core.widthOf(say(v ?? 0), size) < cell - 10));
+      const single = some.length * columns.length <= SINGLE;
+      const marks: PlotMark[] = [];
+      const rings: PlotMark[] = [];
+      // One path for every color of a large grid: a path per cell would be tens of thousands.
+      const painted = new Map<string, string[]>();
+      some.forEach((row, i) => {
+        const y = top + i * rh;
+        if (i % every === 0)
+          names[i].forEach((text, k) =>
+            pen.write(text, {
+              x: left - 12,
+              y: y + rh / 2 + size * 0.35 + (k - (names[i].length - 1) / 2) * line,
+              textAnchor: 'end',
+              'data-head': '',
+            })
+          );
+        columns.forEach((column, j) => {
+          const v = values[i][j];
+          const index = i * columns.length + j;
+          const x = left + j * cell;
+          const st: MarkStyle & { color: string } = look.style('cell', index, {
+            color: single ? paint(v) : paint(v === null ? v : quantized(v, low, high)),
+          });
+          if (st.hidden) return;
+          const box: Box = [x, y, x + Math.max(0.5, cell - gap), y + Math.max(0.5, rh - gap)];
+          const mark: PlotMark = {
+            i: index,
+            x: x + cell / 2,
+            y,
+            box,
+            look: st,
+            value: v === null ? 'No value' : say(v),
+            name: `${row}, ${column}`,
+          };
+          marks.push(mark);
+          if (st.ring) rings.push(mark);
+          if (!single) {
+            const key = `${st.color} ${st.opacity ?? 1}`;
+            if (!painted.has(key)) painted.set(key, []);
+            painted
+              .get(key)!
+              .push(`M${f(x)} ${f(y)}h${f(box[2] - x)}v${f(box[3] - y)}h${f(x - box[2])}Z`);
+            return;
+          }
+          mark.id = pen.nextId();
+          pen.add('rect', {
+            x: f(x),
+            y: f(y),
+            width: f(box[2] - x),
+            height: f(box[3] - y),
+            fill: st.color,
+            opacity: st.opacity,
+            shapeRendering: gap ? undefined : 'crispEdges',
+            'data-m': mark.id,
+          });
+          const n = printed(look, index, v === null ? '' : say(v), {
+            size,
+            color: colors.inkOn(st.color),
+          });
+          const own = typeof st.label === 'string' ? st.label : undefined;
+          if (n?.text && (valued || own) && st.label !== false)
+            pen.write(own ?? n.text, {
+              x: f((box[0] + box[2]) / 2),
+              y: f((box[1] + box[3]) / 2 + size * 0.35),
+              textAnchor: 'middle',
+              fontSize: n.size,
+              fill: n.color,
+            });
+        });
+      });
+      for (const [key, d] of painted) {
+        const [fill, opacity] = key.split(' ');
+        pen.add('path', {
+          d: d.join(''),
+          fill,
+          opacity: Number(opacity),
+          shapeRendering: 'crispEdges',
+        });
+      }
+      for (const { box, look: st } of rings)
+        pen.add('rect', {
+          x: f(box![0] + 1.5),
+          y: f(box![1] + 1.5),
+          width: f(Math.max(1, cell - 4)),
+          height: f(Math.max(1, rh - 4)),
+          fill: 'none',
+          stroke: st!.ring,
+          strokeWidth: 2.5,
+        });
+      if (fits)
+        columns.forEach((column, j) =>
+          core.wrap(column, cell - 2, size).lines.forEach((text, k) =>
+            pen.write(text, {
+              x: f(left + (j + 0.5) * cell),
+              y: f(foot + size * 1.05 + k * line),
+              textAnchor: 'middle',
+              'data-head': '',
+            })
+          )
+        );
+      // A turned name ends under its column: its middle line, not its baseline, meets the column's middle.
+      const r = (turn * Math.PI) / 180;
+      for (const { text, x, level } of heads)
+        if (turn) {
+          const tx = f(x + size * 0.35 * Math.sin(r));
+          const ty = f(foot + size * (0.5 + 0.35 * Math.cos(r)));
+          pen.write(text, {
+            x: tx,
+            y: ty,
+            textAnchor: 'end',
+            transform: `rotate(${-turn} ${tx} ${ty})`,
+            'data-head': '',
+          });
+        } else
+          pen.write(text, {
+            x: f(x),
+            y: f(foot + size * 1.05 + level * line),
+            textAnchor: 'middle',
+            'data-head': '',
+          });
+      if (xTitle)
+        pen.write(xTitle, {
+          x: f((left + width) / 2),
+          y: pen.height - size * 0.28,
+          textAnchor: 'middle',
+        });
+      if (yTitle)
+        pen.write(yTitle, {
+          transform: `translate(${f(size * 0.82)} ${f((top + foot) / 2)}) rotate(-90)`,
+          textAnchor: 'middle',
+        });
+      return marks;
+    },
+    [data, shape, core, look, xTitle, yTitle]
+  );
+  const sheet = useCallback((): Sheet => {
+    const { rows, columns, values } = data!;
+    return {
+      columns: [yTitle, ...columns],
+      rows: rows.map((r, i) => ({
+        i: i < data!.some.length ? i * columns.length : undefined,
+        cells: [r, ...values[i]],
+      })),
+    };
+  }, [data, yTitle]);
+  const about = useCallback(
+    (m: PlotMark) => {
+      const { rows, columns, values } = data!;
+      const [y, x] = [Math.floor(m.i / columns.length), m.i % columns.length];
+      return { row: rows[y], column: columns[x], value: values[y][x] };
+    },
+    [data]
+  );
+  if (!data) return <p>No rectangular matrix to display.</p>;
+  const { rows, some } = data;
+  return (
+    <>
+      <FigurePlot
+        component={component}
+        label={title(component.title) || 'Heatmap'}
+        figure={figure}
+        look={look}
+        draw={draw}
+        height={height}
+        sheet={sheet}
+        about={about}
+        columns={data.columns.length}
         ask={ask}
         readOnly={readOnly}
-        question="What does this heatmap cell tell us?"
-        context={selected}
-      >
-        {selected ? (
-          <>
-            <strong>{selected.row}</strong> · {selected.column} ·{' '}
-            <strong>{selected.value ?? 'No value'}</strong>
-          </>
-        ) : (
-          'Select a cell for its exact value. Use arrow keys to move.'
-        )}
-      </Inspection>
-    </div>
+      />
+      {some.length < rows.length && (
+        <p className="br-figure__note">
+          First {some.length} of {core.format(rows.length, 1)} rows.
+        </p>
+      )}
+    </>
   );
 }
+/** One of 64 steps between the ends, so a large grid is painted in a few paths. */
+const quantized = (v: number, low: number, high: number) => {
+  const t = Math.round(((v / 2 - low / 2) / (high / 2 - low / 2 || 1)) * 64) / 64;
+  return low * (1 - t) + high * t;
+};
+function cut(core: FigureCore, text: string, room: number, size: number) {
+  if (core.widthOf(text, size) <= room + 0.5) return text;
+  let t = text.slice(0, 400);
+  while (t && core.widthOf(t + '…', size) > room) t = t.slice(0, -1);
+  return t.trimEnd() + '…';
+}
+
+/* Networks and pipelines */
+
+type Vertex = { id: string; label: string; group?: string };
+type Link = { source: string; target: string; label?: string; weight?: number };
+type Graph = { nodes: Vertex[]; edges: Link[] };
 
 function graphData(component: Component) {
   const { nodes, edges } = component as Component & Graph;
@@ -495,599 +475,918 @@ function graphData(component: Component) {
   )
     return null;
   const pairs = edges.map((e) => [index.get(e.source)!, index.get(e.target)!] as const);
-  return { nodes, edges, pairs };
-}
-
-type Model = NonNullable<ReturnType<typeof graphData>>;
-const BOX = 132;
-const TALL = 48;
-const SIDE_GUTTER = 34;
-const PIPELINE_GAP = 60;
-const MAX_PIPELINE_BOX = 160;
-
-// Collapse strongly connected components before assigning columns. Back edges
-// stay visible in their column, without implying a false order inside a cycle.
-function pipeline({ nodes, pairs }: Model, space: number) {
-  const out = nodes.map(() => [] as number[]),
-    incoming = nodes.map(() => [] as number[]);
+  const degree = nodes.map(() => 0);
   for (const [a, b] of pairs) {
-    out[a].push(b);
-    incoming[b].push(a);
+    degree[a]++;
+    if (a !== b) degree[b]++;
   }
-  const order: number[] = [],
-    seen = new Set<number>();
-  function visit(i: number) {
-    if (seen.has(i)) return;
-    seen.add(i);
-    out[i].forEach(visit);
-    order.push(i);
-  }
-  nodes.forEach((_, i) => visit(i));
-  const groups = nodes.map(() => -1);
-  function assign(i: number, id: number) {
-    if (groups[i] >= 0) return;
-    groups[i] = id;
-    incoming[i].forEach((j) => assign(j, id));
-  }
-  order.reverse().forEach((i, id) => assign(i, id));
-  const depth = nodes.map(() => 0);
-  for (const i of order.sort((a, b) => groups[a] - groups[b]))
-    for (const j of out[i]) {
-      if (groups[j] !== groups[i])
-        depth[groups[j]] = Math.max(depth[groups[j]], depth[groups[i]] + 1);
-    }
-  const columns = Array.from({ length: Math.max(...depth) + 1 }, () => [] as number[]);
-  nodes.forEach((_, i) => columns[depth[groups[i]]].push(i));
-  // Share spare space among columns. The compact layout keeps its old fit,
-  // and the gap always has room for a link label and its arrowhead.
-  const available = space - 2 * SIDE_GUTTER - (columns.length - 1) * PIPELINE_GAP;
-  const nodeWidth = Math.max(
-    BOX,
-    Math.min(MAX_PIPELINE_BOX, Math.floor(available / columns.length))
-  );
-  const points: Point[] = [];
-  const height = Math.max(...columns.map((c) => c.length));
-  columns.forEach((col, x) =>
-    col.forEach((i, y) => {
-      points[i] = { x: x * (nodeWidth + PIPELINE_GAP), y: (y + (height - col.length) / 2) * 86 };
-    })
-  );
-  return { points, nodeWidth };
+  return { nodes, edges, pairs, degree };
+}
+type Model = NonNullable<ReturnType<typeof graphData>>;
+
+const called = (n: Vertex) => n.label || n.id;
+const isGene = (n: Vertex) => /^genes?$/i.test(n.group ?? '');
+const linked = (n: number) => `${n} ${n === 1 ? 'link' : 'links'}`;
+
+/** One color a group. Groups past the palette share one gray and one entry in the key. */
+function groupsOf({ nodes }: Model, look: BoundLook, { look: style }: Figure) {
+  const grouped = nodes.some((n) => n.group);
+  const of = (n: Vertex) => n.group || (grouped ? 'Other' : 'Nodes');
+  const names = [...new Set(nodes.map(of))];
+  const color = look.colors(names);
+  const past = (i: number) => i >= style.series.length && color[i] === style.other;
+  const rest = names.findIndex((_, i) => past(i));
+  const series = names.map((_, i) => (past(i) ? rest : i));
+  const keys = names
+    .map((name, i) => ({
+      name: series.filter((s) => s === i).length > 1 ? 'Other' : name,
+      group: name,
+      color: color[i],
+    }))
+    .filter((_, i) => series[i] === i);
+  return { side: nodes.map((n) => names.indexOf(of(n))), color, series, keys };
 }
 
-// Degree selects the hub. Ring capacity follows the minimum distance needed
-// for two labels, and neighboring vertices share the same angular ordering.
-function network({ nodes, pairs }: Model): Point[] {
-  const neighbors = nodes.map(() => new Set<number>());
-  for (const [a, b] of pairs)
-    if (a !== b) {
-      neighbors[a].add(b);
-      neighbors[b].add(a);
-    }
-  const byDegree = (a: number, b: number) => neighbors[b].size - neighbors[a].size || a - b;
-  const order: number[] = [],
-    seen = new Set<number>();
-  function append(i: number) {
-    if (!seen.has(i)) {
-      seen.add(i);
-      order.push(i);
-    }
-  }
-  for (const seed of nodes.map((_, i) => i).sort(byDegree)) {
-    if (seen.has(seed)) continue;
-    const start = order.length;
-    append(seed);
-    for (let i = start; i < order.length; i++)
-      [...neighbors[order[i]]].sort(byDegree).forEach(append);
-  }
-  const points: Point[] = [];
-  points[order[0]] = { x: 0, y: 0 };
-  let at = 1;
-  for (let ring = 1; at < order.length; ring++) {
-    const size = Math.min(ring * 6, order.length - at);
-    for (let i = 0; i < size; i++) {
-      const angle = (i * 2 * Math.PI) / size + (size === 2 || size % 2 ? 0 : Math.PI / size);
-      points[order[at++]] = { x: Math.cos(angle) * ring * 164, y: Math.sin(angle) * ring * 104 };
-    }
-  }
-  return points;
-}
-
-function layout(model: Model, directed: boolean, space: number) {
-  const { points, nodeWidth } = directed
-    ? pipeline(model, space)
-    : { points: network(model), nodeWidth: BOX };
-  const left = Math.min(...points.map((p) => p.x)),
-    top = Math.min(...points.map((p) => p.y));
-  for (const p of points) {
-    p.x += nodeWidth / 2 + SIDE_GUTTER - left;
-    p.y += 62 - top;
-  }
-  const width = Math.ceil(Math.max(...points.map((p) => p.x)) + nodeWidth / 2 + SIDE_GUTTER);
-  const height = Math.ceil(Math.max(...points.map((p) => p.y)) + 66);
-  return { points, width, height, nodeWidth };
-}
-
-function paths({ pairs }: Model, points: Point[], directed: boolean, nodeWidth: number) {
-  const same = new Map<string, number[]>();
-  pairs.forEach(([a, b], i) => {
-    const key = Math.min(a, b) + '-' + Math.max(a, b);
-    if (!same.has(key)) same.set(key, []);
-    same.get(key)!.push(i);
-  });
-  const result: string[] = [];
-  for (const links of same.values()) {
-    links.forEach((index, i) => {
-      const [a, b] = pairs[index];
-      const { x, y } = points[a],
-        end = points[b];
-      const offset = (i - (links.length - 1) / 2) * Math.min(14, 42 / links.length);
-      if (a === b) {
-        const top = y - (directed ? TALL / 2 : 10),
-          h = top - 32 - offset / 2;
-        result[index] = `M${x - 9} ${top} C${x - 57} ${h} ${x + 57} ${h} ${x + 9} ${top}`;
-      } else if (directed && x === end.x) {
-        const side = y < end.y ? 1 : -1;
-        const edge = x + (side * nodeWidth) / 2;
-        const control = edge + side * (32 + offset / 2);
-        result[index] = `M${edge} ${y} C${control} ${y} ${control} ${end.y} ${edge} ${end.y}`;
-      } else if (directed) {
-        const from = x + nodeWidth / 2,
-          to = end.x - nodeWidth / 2;
-        // Route a dependency skipping columns above them, outside the node boxes.
-        result[index] =
-          to - from > 100
-            ? `M${from} ${y} h18 V${24 + offset} H${to - 18} V${end.y} H${to}`
-            : `M${from} ${y + offset} C${from + 28} ${y + offset} ${to - 28} ${end.y + offset} ${to} ${end.y + offset}`;
-      } else {
-        const dx = end.x - x,
-          dy = end.y - y;
-        const bend = ((a < b ? 1 : -1) * offset * 1.7) / Math.hypot(dx, dy);
-        const midX = (x + end.x) / 2 - dy * bend;
-        const midY = (y + end.y) / 2 + dx * bend;
-        result[index] = `M${x} ${y} Q${midX} ${midY} ${end.x} ${end.y}`;
-      }
-    });
-  }
-  return result;
-}
-
-// Long and intersecting labels remain in the connection inspector. Only
-// place a label in the diagram when its link has an unambiguous midpoint.
-function linkLabels(
-  { pairs, edges }: Model,
-  points: Point[],
-  directed: boolean,
-  nodeWidth: number
-) {
-  const placed: (Point & { text: string; index: number })[] = [];
-  if (edges.length > 24) return placed;
-  pairs.forEach(([a, b], index) => {
-    const { label, weight } = edges[index];
-    const text = label || (weight !== undefined ? compactNumber(weight) : '');
-    if (!text || a === b || text.length > (directed ? 6 : 10)) return;
-    const from = points[a],
-      to = points[b];
-    if (directed && to.x - from.x !== nodeWidth + PIPELINE_GAP) return;
-    if (pairs.some(([c, d], i) => index !== i && ((a === c && b === d) || (a === d && b === c))))
-      return;
-    const x = (from.x + to.x) / 2,
-      y = (from.y + to.y) / 2;
-    if (placed.some((p) => Math.abs(p.x - x) < 90 && Math.abs(p.y - y) < 28)) return;
-    if (!directed && points.some((p) => Math.abs(p.x - x) < 60 && Math.abs(p.y - y) < 48)) return;
-    placed.push({ x, y, text, index });
-  });
-  return placed;
-}
-
-const colors = [
-  'var(--text-info)',
-  'var(--text-warning)',
-  'var(--text-success)',
-  'var(--text-accent)',
-  'var(--text-muted)',
-];
-function GraphView({
-  model,
-  ask,
-  readOnly,
-  directed,
-}: ScientificProps & { model: Model; directed: boolean }) {
-  const { nodes, edges, pairs } = model;
-  const viewport = useRef<HTMLDivElement>(null);
-  const [space, setSpace] = useState(540);
-  const pipelineSpace = directed ? space : 0;
-  const { points, width, height, nodeWidth } = useMemo(
-    () => layout(model, directed, pipelineSpace),
-    [model, directed, pipelineSpace]
-  );
-  const curves = useMemo(
-    () => paths(model, points, directed, nodeWidth),
-    [model, points, directed, nodeWidth]
-  );
-  const labels = useMemo(
-    () => linkLabels(model, points, directed, nodeWidth),
-    [model, points, directed, nodeWidth]
-  );
-  const [zoom, setZoom] = useState<number>();
-  const [focus, setFocus] = useState(0);
-  const [node, setNode] = useState<number>();
-  const [edge, setEdge] = useState<number>();
-  const [hover, setHover] = useState<number>();
-  const pan = useRef<Point | undefined>(undefined);
-  const marker = useId().replace(/[^a-zA-Z0-9_-]/g, '') + '-direction';
-  const fit = Math.min(space / width, 390 / height, 1);
-  const scale = zoom ?? Math.max(0.82, fit);
-  const stageWidth = Math.max(space, width * scale);
-  const stageHeight = Math.max(172, Math.min(390, height * scale));
-  const offsetX = (stageWidth - width * scale) / 2;
-  const offsetY = Math.max(0, (stageHeight - height * scale) / 2);
-  const selected = node === undefined ? undefined : nodes[node];
-  const connection = edge === undefined ? undefined : edges[edge];
-  const groups = Array.from(new Set(nodes.map((n) => n.group)));
-  const groupMap = new Map(groups.map((g, i) => [g, i]));
-  const hasGroup = groups.some((g) => g !== undefined);
-  const groupInk = (group?: string) => colors[groupMap.get(group)! % colors.length];
-  const arrow = directed ? ' → ' : ' — ';
-  const linked = pairs.flatMap(([a, b], i) => (a === node || b === node ? [i] : []));
-  const active = hover ?? node;
-  const itemMenu = useItemMenu();
-  const zoomLabel = Number((scale * 100).toPrecision(3)) + '%';
-  useViewDetails({
-    Zoom: zoomLabel,
-    Nodes: nodes.length,
-    [directed ? 'Directed links' : 'Links']: edges.length,
-  });
-
-  useLayoutEffect(() => {
-    const box = viewport.current;
-    if (!box || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(([entry]) => {
-      if (entry.contentRect.width) setSpace(entry.contentRect.width);
-    });
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, []);
-  const center = points[node ?? focus];
-  const lastView = useRef<{ scale: number; space: number } | undefined>(undefined);
-  useLayoutEffect(() => {
-    const box = viewport.current;
-    if (!box || (lastView.current?.scale === scale && lastView.current.space === space)) return;
-    lastView.current = { scale, space };
-    box.scrollLeft = offsetX + center.x * scale - space / 2;
-    box.scrollTop = offsetY + center.y * scale - stageHeight / 2;
-  }, [scale, space, center.x, center.y, offsetX, offsetY, stageHeight]);
-
-  function choose(i: number) {
-    setNode(i === node ? undefined : i);
-    setFocus(i);
-    setEdge(undefined);
-  }
-
-  function navigate(event: KeyboardEvent<HTMLButtonElement>, i: number) {
-    const deltas: Record<string, number> = {
-      ArrowRight: 1,
-      ArrowDown: 1,
-      ArrowUp: -1,
-      ArrowLeft: -1,
-      Home: -nodes.length,
-      End: nodes.length,
-    };
-    if (!Object.prototype.hasOwnProperty.call(deltas, event.key)) return;
-    event.preventDefault();
-    const next = Math.max(0, Math.min(nodes.length - 1, i + deltas[event.key]));
-    setFocus(next);
-    viewport.current?.querySelectorAll<HTMLButtonElement>('.br-a2ui-graph-node')[next]?.focus();
-  }
-  const pair = edge === undefined ? undefined : pairs[edge];
-  function nodeDetails(i: number) {
-    const { label, group } = nodes[i];
-    const connections =
-      i === node ? linked.length : pairs.filter(([a, b]) => a === i || b === i).length;
-    return {
-      label,
-      ...(group ? { group } : {}),
-      connections,
-    };
-  }
-  function linkDetails(i: number) {
-    const [a, b] = pairs[i];
-    const { label, weight } = edges[i];
-    return {
-      source: nodes[a].label,
-      target: nodes[b].label,
-      ...(label ? { label } : {}),
-      ...(weight !== undefined ? { weight } : {}),
-    };
-  }
-  function linkMenu(event: MouseEvent, i: number) {
-    const detail = linkDetails(i);
-    const text = [
-      detail.source + arrow + detail.target,
-      detail.label,
-      detail.weight !== undefined ? 'Weight ' + detail.weight : undefined,
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    itemMenu(event, text, detail);
-  }
-  const context =
-    edge !== undefined ? linkDetails(edge) : node !== undefined ? nodeDetails(node) : undefined;
-  return (
-    <div className="br-a2ui-graph">
-      <div className="br-a2ui-graph-bar">
-        <span>
-          {nodes.length} {nodes.length === 1 ? 'node' : 'nodes'} · {edges.length}{' '}
-          {directed ? 'directed ' : ''}
-          {edges.length === 1 ? 'link' : 'links'}
-        </span>
-        <div className="br-a2ui-graph-controls">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="Zoom out"
-            disabled={scale <= fit * 0.65}
-            onClick={() => setZoom(Math.max(fit * 0.65, scale / 1.35))}
-          >
-            −
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            aria-label="Reset zoom"
-            onClick={() => setZoom(undefined)}
-          >
-            {zoomLabel}
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="Zoom in"
-            disabled={scale >= 2.5}
-            onClick={() => setZoom(Math.min(2.5, scale * 1.35))}
-          >
-            +
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="Fit graph"
-            onClick={() => setZoom(fit)}
-          >
-            <Maximize2 aria-hidden />
-          </Button>
-        </div>
-      </div>
-      <div
-        ref={viewport}
-        className="br-a2ui-graph-scroll br-a2ui-graph-map"
-        role="group"
-        aria-label={directed ? 'Directed pipeline' : 'Network'}
-        style={{ height: stageHeight }}
-        onPointerDown={(event) => {
-          if (
-            event.pointerType !== 'mouse' ||
-            event.ctrlKey ||
-            event.button !== 0 ||
-            (event.target as Element).closest('button')
-          )
-            return;
-          const box = event.currentTarget;
-          box.setPointerCapture(event.pointerId);
-          pan.current = { x: box.scrollLeft + event.clientX, y: box.scrollTop + event.clientY };
-        }}
-        onPointerMove={(event) => {
-          if (!pan.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
-          event.currentTarget.scrollLeft = pan.current.x - event.clientX;
-          event.currentTarget.scrollTop = pan.current.y - event.clientY;
-        }}
-        onLostPointerCapture={() => {
-          pan.current = undefined;
-        }}
-      >
-        <div
-          style={{
-            position: 'relative',
-            width: stageWidth,
-            height: Math.max(height * scale, stageHeight),
-            overflow: 'hidden',
-          }}
-        >
-          <div
-            className="br-a2ui-graph-world"
-            style={{
-              width,
-              height,
-              transform: 'translate(' + offsetX + 'px, ' + offsetY + 'px) scale(' + scale + ')',
-            }}
-          >
-            <svg aria-hidden="true" width={width} height={height} className="br-a2ui-graph-links">
-              {directed && (
-                <defs>
-                  <marker
-                    id={marker}
-                    viewBox="0 0 10 10"
-                    refX="10"
-                    refY="5"
-                    markerWidth="8"
-                    markerHeight="8"
-                    markerUnits="userSpaceOnUse"
-                    orient="auto"
-                  >
-                    <path d="M0 0 L10 5 L0 10 Z" fill="var(--text-muted)" />
-                  </marker>
-                </defs>
-              )}
-              {curves.map((d, i) => {
-                const [a, b] = pairs[i];
-                const highlight = edge !== undefined ? edge === i : active === a || active === b;
-                return (
-                  <path
-                    key={i}
-                    d={d}
-                    fill="none"
-                    markerEnd={directed ? 'url(#' + marker + ')' : undefined}
-                    className="br-a2ui-graph-link"
-                    {...inspectOnPress((event) => linkMenu(event, i))}
-                    data-state={highlight ? 'active' : active !== undefined ? 'muted' : 'rest'}
-                  />
-                );
-              })}
-            </svg>
-            {labels.map(({ x, y, text, index }) => (
-              <span
-                key={index}
-                aria-hidden="true"
-                className="br-a2ui-graph-link-label"
-                {...inspectOnPress((event) => linkMenu(event, index))}
-                style={{ left: x, top: y, maxWidth: directed ? 44 : 72 }}
-              >
-                {text}
-              </span>
-            ))}
-            {nodes.map((n, i) => {
-              const group = groupMap.get(n.group)!;
-              return (
-                <button
-                  key={n.id}
-                  type="button"
-                  className="br-a2ui-graph-node"
-                  data-pipeline={directed}
-                  aria-label={n.label + (n.group ? ' · ' + n.group : '')}
-                  aria-pressed={node === i}
-                  title={n.label}
-                  tabIndex={i === focus ? 0 : -1}
-                  style={
-                    {
-                      left: points[i].x,
-                      top: points[i].y,
-                      width: nodeWidth,
-                      height: TALL,
-                      '--node-ink': groupInk(n.group),
-                    } as CSSProperties
-                  }
-                  {...inspectOnPress((event) => {
-                    const detail = nodeDetails(i);
-                    const text = [
-                      detail.label,
-                      detail.group,
-                      detail.connections + (detail.connections === 1 ? ' link' : ' links'),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ');
-                    itemMenu(event, text, detail);
-                  })}
-                  onMouseEnter={() => setHover(i)}
-                  onMouseLeave={() => setHover(undefined)}
-                  onFocus={() => setFocus(i)}
-                  onKeyDown={(event) => navigate(event, i)}
-                  onClick={() => choose(i)}
-                >
-                  <span aria-hidden="true" className="br-a2ui-graph-glyph">
-                    {hasGroup ? group + 1 : ''}
-                  </span>
-                  <span className="br-a2ui-graph-name">{preview(n.label, i)}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
-      {hasGroup && (
-        <div role="group" className="br-a2ui-graph-groups" aria-label="Node groups">
-          {groups.map((g, i) => (
-            <span key={i}>
-              <b style={{ '--node-ink': groupInk(g) } as CSSProperties}>{i + 1}</b>
-              {g ?? 'Ungrouped'}
-            </span>
-          ))}
-        </div>
-      )}
-      {node !== undefined && linked.length > 0 && (
-        <label className="br-a2ui-graph-picker">
-          <span>Inspect</span>
-          <select
-            {...inspectOnPress(edge !== undefined ? (event) => linkMenu(event, edge) : undefined)}
-            value={edge ?? ''}
-            onChange={(event) =>
-              setEdge(event.target.value === '' ? undefined : Number(event.target.value))
-            }
-          >
-            <option value="">
-              {preview(nodes[node].label, node)} · {linked.length}{' '}
-              {linked.length === 1 ? 'link' : 'links'}
-            </option>
-            {linked.map((i) => {
-              const [a, b] = pairs[i];
-              const e = edges[i];
-              const long =
-                nodes[a].label.length + nodes[b].label.length + (e.label?.length ?? 0) >
-                PREVIEW_LENGTH;
-              return (
-                <option key={i} value={i}>
-                  {long ? 'Link ' + (i + 1) + ' · ' : ''}
-                  {preview(nodes[a].label, a)}
-                  {arrow}
-                  {preview(nodes[b].label, b)}
-                  {e.label ? ' · ' + preview(e.label, i) : ''}
-                  {e.weight !== undefined ? ' · Weight ' + e.weight : ''}
-                </option>
-              );
-            })}
-          </select>
-        </label>
-      )}
-      <Inspection
-        context={context}
-        question={
-          connection ? 'How should I interpret this connection?' : 'What is the role of this node?'
+const linkSheet = ({ nodes, edges, pairs, degree }: Model): Sheet => {
+  const named = edges.some((e) => e.label);
+  const weighed = edges.some((e) => e.weight !== undefined);
+  return {
+    columns: ['From', 'To', ...(named ? ['Link'] : []), ...(weighed ? ['Weight'] : [])],
+    rows: [
+      ...edges.map((e, k) => ({
+        i: pairs[k][0],
+        cells: [
+          called(nodes[pairs[k][0]]),
+          called(nodes[pairs[k][1]]),
+          ...(named ? [e.label ?? ''] : []),
+          ...(weighed ? [e.weight ?? null] : []),
+        ],
+      })),
+      ...nodes.flatMap((n, i) =>
+        degree[i]
+          ? []
+          : [{ i, cells: [called(n), '', ...(named ? [''] : []), ...(weighed ? [null] : [])] }]
+      ),
+    ],
+  };
+};
+const nodeDetails =
+  ({ nodes, pairs, degree }: Model, directed: boolean) =>
+  (m: PlotMark) => {
+    const near = new Set(pairs.flatMap(([a, b]) => (a === m.i ? [b] : b === m.i ? [a] : [])));
+    const name = (i: number) => called(nodes[i]);
+    const ways = directed
+      ? {
+          from: pairs.filter(([, b]) => b === m.i).map(([a]) => name(a)),
+          to: pairs.filter(([a]) => a === m.i).map(([, b]) => name(b)),
         }
-        ask={ask}
-        readOnly={readOnly}
-      >
-        {connection && pair ? (
-          <>
-            <strong>
-              {nodes[pair[0]].label}
-              {arrow}
-              {nodes[pair[1]].label}
-            </strong>
-            {connection.label ? ' · ' + connection.label : ''}
-            {connection.weight !== undefined ? ' · Weight ' + connection.weight : ''}
-          </>
-        ) : selected ? (
-          <>
-            <strong>{selected.label}</strong>
-            {selected.group ? ' · ' + selected.group : ''} · {linked.length}{' '}
-            {linked.length === 1 ? 'link' : 'links'}
-          </>
-        ) : (
-          'Select a node to inspect its links. Use arrow keys to move.'
-        )}
-      </Inspection>
-    </div>
-  );
-}
+      : { 'linked to': [...near].slice(0, 40).map(name) };
+    const { label, group } = nodes[m.i];
+    return { label, ...(group ? { group } : {}), connections: degree[m.i], ...ways };
+  };
 
-function GraphPlot(props: ScientificProps & { directed: boolean }) {
-  const model = useMemo(() => graphData(props.component), [props.component]);
-  if (!model) return <p className="br-a2ui-graph-empty">No valid graph to display.</p>;
+/** A graph settled from a given start: each node's place in a box from 0 to 1. The same graph every time. */
+function settle({ nodes, pairs }: Model, narrow: boolean, start: number) {
+  const at: Settled[] = nodes.map((_, i) => {
+    const k = (i + start) % nodes.length;
+    const r = 10 * Math.sqrt(0.5 + k);
+    const t = k * Math.PI * (3 - Math.sqrt(5));
+    return { x: r * Math.cos(t), y: r * Math.sin(t) };
+  });
+  const links = pairs.filter(([a, b]) => a !== b).map(([source, target]) => ({ source, target }));
+  forceSimulation(at)
+    .force('link', forceLink(links).distance(70))
+    .force('charge', forceManyBody().strength(-320))
+    .force('collide', forceCollide(22))
+    .force('x', forceX().strength(narrow ? 0.1 : 0.06))
+    .force('y', forceY().strength(narrow ? 0.1 : 0.16))
+    .stop()
+    .tick(Math.max(40, Math.min(300, Math.round(240_000 / nodes.length))));
+  const unit = (k: 'x' | 'y') => {
+    const { min, max } = extent(at.map((d) => d[k]));
+    return (d: Settled) => (max > min ? (d[k] - min) / (max - min) : 0.5);
+  };
+  const [x, y] = [unit('x'), unit('y')];
+  return at.map((d): [number, number] => [x(d), y(d)]);
+}
+type Spot = { i: number; st: MarkStyle & { size: number }; r: number; x: number; y: number };
+type NodeName = { bad: number; across: number; b: Box; end: 0 | 1 | 2; lines: string[]; m: Spot };
+const best = <T,>(items: T[], score: (item: T) => number) => {
+  let [top, high] = [items[0], -Infinity];
+  for (const item of items) {
+    const s = score(item);
+    if (s > high) [top, high] = [item, s];
+  }
+  return top;
+};
+
+export function NetworkGraph({ component: given, ask, readOnly }: ScientificProps) {
+  const component = useSame(given);
+  const { figure, look } = useLook(component);
+  const { core } = figure;
+  const model = useMemo(() => {
+    const graph = graphData(component);
+    if (!graph) return null;
+    const { nodes, degree, edges } = graph;
+    // A node grows with its links; a link is as wide as its weight, the widest three times the thinnest.
+    const small = Math.max(0.35, Math.min(1, Math.sqrt(60 / nodes.length)));
+    const weights = edges.map((e) => Math.abs(e.weight ?? 0));
+    const { max: top } = extent([0, ...weights]);
+    const even = weights.every((w) => w === top);
+    const { link } = figure.style.marks;
+    return {
+      ...graph,
+      ...groupsOf(graph, look, figure),
+      small,
+      radius: degree.map((d) => small * (7 + 1.8 * Math.sqrt(d))),
+      wide: weights.map(
+        (w) => link * (even ? 1 : Math.max(0.8, 3 * (w / top))) * Math.max(0.5, small)
+      ),
+      /** The settled places, one for each shape of plot, so every width shows the same graph. */
+      kept: {} as Record<string, [number, number][]>,
+    };
+  }, [component, look, figure]);
+  const height = useCallback(
+    (width: number) => {
+      const n = model?.nodes.length ?? 0;
+      const tall = Math.max(240, Math.min(width < 480 ? 440 : 430, 180 + n * 22));
+      return Math.min(580, tall + Math.max(0, n - 24) * 4);
+    },
+    [model]
+  );
+  const draw = useCallback(
+    (pen: Pen) => {
+      if (!model) return [];
+      const { nodes, edges, pairs, degree, small, radius, wide, side, color, series, kept } = model;
+      const { width, height, colors } = pen;
+      const told = nodes.map((_, i) =>
+        look.style('name', i, { size: pen.size, color: colors.ink })
+      );
+      const size = Math.max(pen.size, ...told.map((st) => st.size));
+      const own = nodes.map((_, i) =>
+        look.style('node', i, { color: color[side[i]], size: radius[i] * 2 })
+      );
+      const edge = extent(own.map((o) => o.size)).max / 2 + 3;
+      const narrow = width < 480;
+      const straight = pairs.filter(([a, b]) => a !== b);
+      const count =
+        ({ none: 0, fewer: 12, more: 80, all: nodes.length } as Record<string, number>)[
+          look.labels
+        ] ?? (typeof look.labels === 'number' ? look.labels : small < 1 ? 8 : 40);
+
+      // Each name takes the place round its node that touches no node, no other name and no link. A hub
+      // with links on every side may lie across one link, on a sliver of ground. The rest are read on hover.
+      const naming = (at: Spot[], lines: Segment[]) => {
+        const asked = (m: Spot) => m.st.label === true || typeof m.st.label === 'string';
+        const first = at
+          .filter((m) => !m.st.hidden && m.st.label !== false && !told[m.i].hidden)
+          .sort(
+            (p, q) =>
+              Number(asked(q)) - Number(asked(p)) ||
+              Number(!!told[q.i].lift) - Number(!!told[p.i].lift) ||
+              degree[q.i] - degree[p.i]
+          );
+        const names: NodeName[] = [];
+        for (const m of first.slice(0, Math.max(count, at.filter(asked).length))) {
+          let found: NodeName | undefined;
+          const { size } = told[m.i];
+          for (const room of narrow ? [110, 80] : [200, 120]) {
+            const text = typeof m.st.label === 'string' ? m.st.label : called(nodes[m.i]);
+            const rows = core
+              .wrap(text, room, size)
+              .lines.map((t) => cut(core, t, narrow ? 160 : 240, size));
+            if (rows.length > 3) rows.splice(3, rows.length, '…');
+            const w = Math.max(...rows.map((t) => core.widthOf(t, size)));
+            const tall = rows.length * size * 1.2;
+            // Sixteen directions at two distances; below and to the right first.
+            for (let d = 0; d < 32; d++) {
+              const k = d % 16;
+              const away = d >= 16;
+              const t = (k / 16) * 2 * Math.PI + Math.PI / 2;
+              const [dx, dy] = [Math.cos(t), Math.sin(t)];
+              const gap = m.r + (away ? 12 : 5);
+              const left = m.x + dx * gap - (dx < -0.35 ? w : dx > 0.35 ? 0 : w / 2);
+              const x0 = Math.abs(dx) > 0.35 ? left : Math.max(0, Math.min(width - w, left));
+              const y0 = m.y + dy * gap - (dy < -0.35 ? tall : dy > 0.35 ? 0 : tall / 2);
+              const b: Box = [x0, y0, x0 + w, y0 + tall];
+              const blocked =
+                x0 < 0 ||
+                b[2] > width ||
+                y0 < 0 ||
+                b[3] > height ||
+                names.some(
+                  ({ b: o }) =>
+                    b[0] < o[2] + 4 && b[2] > o[0] - 4 && b[1] < o[3] + 2 && b[3] > o[1] - 2
+                ) ||
+                at.some(
+                  (o) =>
+                    o !== m &&
+                    b[0] < o.x + o.r + 3 &&
+                    b[2] > o.x - o.r - 3 &&
+                    b[1] < o.y + o.r + 3 &&
+                    b[3] > o.y - o.r - 3
+                );
+              const base =
+                (blocked ? 100 : 0) +
+                (away ? 0.25 : 0) +
+                Math.min(k, 16 - k) * 0.02 +
+                (rows.length - 1) * 0.15;
+              if (found && base >= found.bad) continue;
+              const across = lines.filter((g) => core.crosses(b, g, 2)).length;
+              if (!found || base + across < found.bad)
+                found = {
+                  bad: base + across,
+                  across,
+                  b,
+                  end: dx < -0.35 ? 2 : dx > 0.35 ? 0 : 1,
+                  lines: rows,
+                  m,
+                };
+            }
+          }
+          const clear =
+            found!.bad < 100 && (small < 1 || found!.across <= (degree[m.i] >= 4 ? 1 : 0));
+          if (asked(m) || clear) names.push(found!);
+        }
+        return names;
+      };
+      const lay = (unit: [number, number][], step: number) => {
+        const from = edge + step * width;
+        const at = unit.map(
+          ([x, y], i): Spot => ({
+            i,
+            st: own[i],
+            r: own[i].size / 2,
+            x: from + x * (width - 2 * from),
+            y: edge + y * (height - 2 * edge - size),
+          })
+        );
+        const lines = straight.map(([a, b]): Segment => [at[a], at[b]]);
+        return { at, lines, names: naming(at, lines) };
+      };
+      // The start that names the most nodes and crosses the fewest links is kept; a small graph also
+      // steps in from the sides when that lets more of its names in.
+      const few = nodes.length <= 40 && straight.length <= 80;
+      type End = Segment[0];
+      const turn = (p: End, q: End, r: End) =>
+        (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+      const cross = ([a, b]: Segment, [c, d]: Segment) =>
+        a !== c &&
+        a !== d &&
+        b !== c &&
+        b !== d &&
+        turn(a, b, c) * turn(a, b, d) < 0 &&
+        turn(c, d, a) * turn(c, d, b) < 0;
+      const score = ({ names, lines }: ReturnType<typeof lay>) =>
+        names.length -
+        0.4 *
+          lines.reduce((n, s, i) => n + lines.slice(i + 1).filter((t) => cross(s, t)).length, 0);
+      const shape = narrow ? 'narrow' : 'wide';
+      kept[shape] ??= few
+        ? best(
+            Array.from({ length: Math.min(8, nodes.length) }, (_, k) =>
+              settle(model, narrow, Math.round((k * nodes.length) / 8))
+            ),
+            (unit) => score(lay(unit, 0.07))
+          )
+        : settle(model, narrow, 0);
+      const { at, names } = best(
+        (few ? [0, 0.07, 0.14] : [0]).map((step) => lay(kept[shape], step)),
+        (q) => q.names.length
+      );
+      edges.forEach((_, k) => {
+        const [a, b] = pairs[k];
+        const [p, q] = [at[a], at[b]];
+        const e = look.style('edge', k, { color: colors.link, width: wide[k] } as MarkStyle & {
+          color: string;
+          width: number;
+        });
+        if (e.hidden || p.st.hidden || q.st.hidden) return;
+        const line = {
+          stroke: e.color,
+          strokeWidth: e.width,
+          strokeDasharray: e.dash,
+          opacity: e.opacity,
+          strokeLinecap: 'round',
+        };
+        if (a === b)
+          pen.add('circle', {
+            cx: f(p.x),
+            cy: f(p.y - p.r * 1.2),
+            r: f(p.r * 0.8),
+            fill: 'none',
+            ...line,
+          });
+        else pen.add('line', { x1: f(p.x), y1: f(p.y), x2: f(q.x), y2: f(q.y), ...line });
+      });
+      const marks = pen.points(
+        nodes.map(
+          (n, i): PlotMark => ({
+            i,
+            x: at[i].x,
+            y: at[i].y,
+            r: radius[i],
+            s: series[side[i]],
+            color: color[side[i]],
+            italic: isGene(n),
+            value: called(n),
+            name: [n.group, linked(degree[i])].filter(Boolean).join(', '),
+          })
+        ),
+        undefined,
+        'node'
+      );
+      for (const { b, end, lines, m, across, bad } of names) {
+        const { size, color: fill } = told[m.i];
+        lines.forEach((t, j) =>
+          pen.write(t, {
+            'data-s': series[side[m.i]],
+            x: f([b[0], (b[0] + b[2]) / 2, b[2]][end]),
+            y: f(b[1] + size * 0.92 + j * size * 1.2),
+            fill,
+            textAnchor: ['start', 'middle', 'end'][end],
+            fontSize: size,
+            fontStyle: isGene(nodes[m.i]) ? 'italic' : undefined,
+            ...((across || bad >= 100) && halo(colors.ground)),
+          })
+        );
+      }
+      return marks;
+    },
+    [model, core, look]
+  );
+  const sheet = useCallback(() => linkSheet(model!), [model]);
+  const about = useMemo(() => (model ? nodeDetails(model, false) : () => ({})), [model]);
+  if (!model) return <p>No valid graph to display.</p>;
   return (
-    <GraphView
-      {...props}
-      key={JSON.stringify([props.component.id, model.nodes.map((n) => n.id), model.pairs])}
-      model={model}
+    <FigurePlot
+      component={component}
+      label={title(component.title) || 'Network'}
+      figure={figure}
+      look={look}
+      draw={draw}
+      height={height}
+      sheet={sheet}
+      about={about}
+      keys={model.keys.length > 1 ? model.keys : undefined}
+      soften={false}
+      wrap={zoomable}
+      ask={ask}
+      readOnly={readOnly}
     />
   );
 }
+const halo = (ground: string) => ({
+  paintOrder: 'stroke',
+  stroke: ground,
+  strokeWidth: 5,
+  strokeLinejoin: 'round' as const,
+});
+const zoomable = (plot: ReactNode) => <PlotZoom>{plot}</PlotZoom>;
 
-export function NetworkGraph(props: ScientificProps) {
-  return <GraphPlot {...props} directed={false} />;
+/**
+ * Which step of a pipeline each node is in: one past the last step it waits for. A link that closes a
+ * loop is drawn backwards and does not push anything on.
+ */
+function stepsOf({ nodes, pairs }: Model) {
+  const out = nodes.map((): number[] => []);
+  const into = nodes.map(() => 0);
+  pairs.forEach(([a, b], k) => {
+    if (a === b) return;
+    out[a].push(k);
+    into[b]++;
+  });
+  const back = new Set<number>();
+  const state = nodes.map(() => 0);
+  const order: number[] = [];
+  const starts = nodes.map((_, i) => i).sort((a, b) => Number(into[a] > 0) - Number(into[b] > 0));
+  for (const start of starts) {
+    if (state[start]) continue;
+    const path = [{ i: start, k: 0 }];
+    state[start] = 1;
+    while (path.length) {
+      const here = path[path.length - 1];
+      const link = out[here.i][here.k++];
+      if (link === undefined) {
+        state[here.i] = 2;
+        order.push(here.i);
+        path.pop();
+        continue;
+      }
+      const to = pairs[link][1];
+      if (state[to] === 1) back.add(link);
+      else if (!state[to]) {
+        state[to] = 1;
+        path.push({ i: to, k: 0 });
+      }
+    }
+  }
+  const step = nodes.map(() => 0);
+  for (const i of order.reverse())
+    for (const k of out[i])
+      if (!back.has(k)) step[pairs[k][1]] = Math.max(step[pairs[k][1]], step[i] + 1);
+  return { step, back };
 }
-export function PipelineGraph(props: ScientificProps) {
-  return <GraphPlot {...props} directed />;
+
+/** A box of a pipeline, or the lane a long link keeps free through a step it only passes. */
+type Lane = {
+  node: number;
+  w: number;
+  h: number;
+  lines: string[];
+  at: number;
+  near: number[];
+  step: number;
+};
+/** One drawn link: the links it stands for, the lanes it runs through and whether it closes a loop. */
+type Course = { k: number; lanes: number[]; back: boolean; text: string };
+
+/**
+ * The order of the boxes in every step with the fewest links that cross, found by putting each box at
+ * the mean place of the boxes it is linked to, forwards and backwards. A small graph is tried from
+ * several orders, always the same ones.
+ */
+function untangle(lanes: Lane[], columns: number[][]) {
+  const rank = lanes.map(() => 0);
+  const number = (column: number[]) => column.forEach((i, j) => (rank[i] = j / column.length));
+  const crossings = (order: number[][]) =>
+    order.reduce((all, column) => {
+      const ends = column.flatMap((i) =>
+        lanes[i].near
+          .filter((j) => lanes[j].step > lanes[i].step)
+          .map((j) => rank[j])
+          .sort((a, b) => a - b)
+      );
+      return all + ends.reduce((n, e, i) => n + ends.slice(i + 1).filter((o) => o < e).length, 0);
+    }, 0);
+  const small = lanes.length <= 200;
+  let kept = columns.map((c) => [...c]);
+  let fewest = Infinity;
+  let seed = 7;
+  const mixed = (column: number[]) =>
+    column
+      .map((i) => [(seed = (seed * 16807) % 2147483647), i])
+      .sort((a, b) => a[0] - b[0])
+      .map(([, i]) => i);
+  for (let start = 0; start < (small ? 12 : 1) && fewest; start++) {
+    const order = columns.map((c) => (start ? mixed(c) : [...c]));
+    order.forEach(number);
+    for (let turn = 0; turn < 12 && fewest; turn++) {
+      const side = turn % 2 ? 1 : -1;
+      for (const column of side < 0 ? order : [...order].reverse()) {
+        const mean = new Map(
+          column.map((i) => {
+            const near = lanes[i].near.filter((j) => side * (lanes[j].step - lanes[i].step) > 0);
+            return [i, near.length ? near.reduce((n, j) => n + rank[j], 0) / near.length : rank[i]];
+          })
+        );
+        column.sort((a, b) => mean.get(a)! - mean.get(b)!);
+        number(column);
+      }
+      const crossed = small ? crossings(order) : turn < 11 ? Infinity : 0;
+      if (crossed < fewest) [fewest, kept] = [crossed, order.map((c) => [...c])];
+    }
+  }
+  return kept;
+}
+
+/** A pipeline at one text size, its steps following one another across the page or down it. */
+function arrange(
+  model: Model & ReturnType<typeof stepsOf>,
+  core: FigureCore,
+  { size, room, across, width }: { size: number; room: number; across: boolean; width: number }
+) {
+  const { nodes, edges, pairs, step, back } = model;
+  const line = size * 1.3;
+  const pad = size * 0.75;
+  const lanes: Lane[] = nodes.map((n, i) => {
+    const most = Math.max(room, size * 14); // a long word keeps its letters
+    const lines = core.wrap(called(n), room, size).lines.map((t) => cut(core, t, most, size));
+    if (lines.length > 6) lines.splice(5, lines.length, '…');
+    const w = Math.max(size * 2, ...lines.map((t) => core.widthOf(t, size))) + pad * 2;
+    const h = lines.length * line + pad * 1.1;
+    return { node: i, w, h, lines, at: 0, near: [], step: step[i] };
+  });
+  // A link past one step or more keeps a lane of its own there, so it does not run under a box. Links
+  // between the same two boxes are one line with all their words.
+  const courses = new Map<string, Course>();
+  pairs.forEach(([a, b], k) => {
+    if (a === b) return;
+    const { label, weight } = edges[k];
+    const text = label || (weight === undefined ? '' : number(core, weight));
+    const drawn = courses.get(`${a} ${b}`);
+    if (drawn) {
+      if (text && !drawn.text.split(', ').includes(text))
+        drawn.text += (drawn.text ? ', ' : '') + text;
+      return;
+    }
+    const [from, to] = step[a] < step[b] ? [a, b] : [b, a];
+    const way = [from];
+    if (lanes.length < 4000)
+      for (let s = step[from] + 1; s < step[to]; s++) {
+        lanes.push({ node: -1, w: 14, h: 14, lines: [], at: 0, near: [], step: s });
+        way.push(lanes.length - 1);
+      }
+    way.push(to);
+    for (let j = 1; j < way.length; j++) {
+      lanes[way[j]].near.push(way[j - 1]);
+      lanes[way[j - 1]].near.push(way[j]);
+    }
+    courses.set(`${a} ${b}`, { k, lanes: way, back: back.has(k), text });
+  });
+  const rows: number[][] = [];
+  lanes.forEach((lane, i) => (rows[lane.step] ??= []).push(i));
+  const columns = untangle(lanes, rows);
+  const deep = (i: number) => (across ? lanes[i].w : lanes[i].h);
+  const tall = (i: number) => (across ? lanes[i].h : lanes[i].w);
+  const gap = size * 0.9;
+  const sum = (column: number[]) => column.reduce((n, i) => n + tall(i) + gap, -gap);
+  const limit = Math.max(...columns.map(sum), across ? 0 : width - 4);
+
+  // Every box goes as near to the place it wants as its neighbours let it. A link on its way past gives
+  // way to the boxes, so steps that follow one another stand in line.
+  const isBox = (i: number) => lanes[i].node >= 0;
+  const place = (column: number[], want: number[]) => {
+    const most = limit - sum(column);
+    const blocks: { sum: number; weight: number; from: number }[] = [];
+    let before = 0;
+    const packed = column.map((i) => {
+      const middle = before + tall(i) / 2;
+      before += tall(i) + gap;
+      return middle;
+    });
+    packed.forEach((middle, from) => {
+      const weight = isBox(column[from]) ? 1 : 0.01;
+      let block = { sum: (want[from] - middle) * weight, weight, from };
+      for (let last = blocks.pop(); last; last = blocks.pop()) {
+        if (last.sum / last.weight <= block.sum / block.weight) {
+          blocks.push(last);
+          break;
+        }
+        block = {
+          sum: last.sum + block.sum,
+          weight: last.weight + block.weight,
+          from: last.from,
+        };
+      }
+      blocks.push(block);
+    });
+    blocks.forEach((block, k) => {
+      const shift = Math.min(most, Math.max(0, block.sum / block.weight));
+      for (let j = block.from; j < (blocks[k + 1]?.from ?? column.length); j++)
+        lanes[column[j]].at = packed[j] + shift;
+    });
+  };
+  for (const column of columns) place(column, Array(column.length).fill(limit / 2));
+  for (let turn = 0; turn < 14; turn++) {
+    const side = turn < 6 ? (turn % 2 ? 1 : -1) : 0; // at last by the boxes on both sides
+    for (const column of turn % 2 ? [...columns].reverse() : columns)
+      place(
+        column,
+        column.map((i) => {
+          let [all, weight] = [0, 0];
+          for (const j of lanes[i].near) {
+            if (side && side * (lanes[j].step - lanes[i].step) < 0) continue;
+            const w = isBox(i) && !isBox(j) ? 0.1 : 1;
+            all += lanes[j].at * w;
+            weight += w;
+          }
+          return weight ? all / weight : lanes[i].at;
+        })
+      );
+  }
+  // A step that only follows one other stands straight after it.
+  const boxesBeside = (i: number, side: number) =>
+    lanes[i].near.filter((j) => isBox(j) && side * (lanes[j].step - lanes[i].step) > 0);
+  for (const column of columns)
+    place(
+      column,
+      column.map((i) => {
+        const [from, ...more] = isBox(i) ? boxesBeside(i, -1) : [];
+        const alone = from !== undefined && !more.length && boxesBeside(from, 1).length === 1;
+        return lanes[alone ? from : i].at;
+      })
+    );
+  // A link past other steps runs straight where the boxes on both sides leave it room.
+  const beside = lanes.map(() => [0, limit]);
+  for (let turn = 0; turn < 2; turn++)
+    for (const { lanes: way } of courses.values()) {
+      if (way.length < 3) continue;
+      const inner = way.slice(1, -1);
+      for (const i of inner) {
+        const column = columns[lanes[i].step];
+        const j = column.indexOf(i);
+        const [up, down] = [column[j - 1], column[j + 1]];
+        beside[i] = [
+          up === undefined ? 7 : lanes[up].at + tall(up) / 2 + gap + 7,
+          down === undefined ? limit - 7 : lanes[down].at - tall(down) / 2 - gap - 7,
+        ];
+      }
+      const low = Math.max(...inner.map((i) => beside[i][0]));
+      const high = Math.min(...inner.map((i) => beside[i][1]));
+      const end = lanes[way[way.length - 1]].at;
+      const want = (lanes[way[0]].at + end) / 2;
+      if (low <= high) for (const i of inner) lanes[i].at = Math.max(low, Math.min(high, want));
+    }
+  // There and back again: the words of the two lines stand outside them, past the boxes of a single row.
+  const outside = [...courses.values()].flatMap(({ k, lanes: way, back: second, text }) => {
+    const [a, b] = pairs[k];
+    if (!text || !courses.has(`${b} ${a}`)) return [];
+    const far = across ? size * 1.85 : size * 0.4 + Math.min(180, core.widthOf(text, size)) + 9;
+    return [(lanes[way[0]].at + lanes[way[way.length - 1]].at) / 2 + (second ? far : -far)];
+  });
+  const first = Math.min(...outside, ...lanes.map((l, i) => l.at - tall(i) / 2));
+  const breadth = Math.max(...outside, ...lanes.map((l, i) => l.at + tall(i) / 2)) - first;
+  for (const lane of lanes) lane.at -= first;
+
+  // The steps stand apart by what is written on the links between them.
+  const links = [...courses.values()];
+  let from = 0;
+  const steps = columns.map((column, s) => {
+    const here = { from, deep: Math.max(...column.map(deep)) };
+    const said = links
+      .filter((c) => c.text && lanes[c.lanes[0]].step === s)
+      .map((c) => (across ? Math.min(120, core.widthOf(c.text, size)) + size * 2.2 : size * 2.7));
+    from += here.deep + Math.max(size * 2.4, ...said);
+    return here;
+  });
+  const { from: end, deep: last } = steps[steps.length - 1];
+  const [wide, high] = across ? [end + last, breadth] : [breadth, end + last];
+  return { lanes, courses, links, steps, size, line, across, wide, tall: high };
+}
+
+export function PipelineGraph({ component: given, ask, readOnly }: ScientificProps) {
+  const component = useSame(given);
+  const { figure, look } = useLook(component);
+  const { core, scale } = figure;
+  const model = useMemo(() => {
+    const graph = graphData(component);
+    return graph && { ...graph, ...stepsOf(graph), ...groupsOf(graph, look, figure) };
+  }, [component, look, figure]);
+  // The height is asked for before the drawing is made: one arrangement serves both.
+  const at = useMemo(() => {
+    const fit = (width: number, size: number) => {
+      if (!model) return null;
+      // From the left when every step fits beside the next, else from the top. The words get smaller
+      // before anything scrolls, but never too small to read.
+      const least = Math.min(size, 13 * scale);
+      const tries = [...new Set([size, (size + least) / 2, least])];
+      const tall = Math.max(480, width);
+      for (const s of tries)
+        for (const [across, most] of [
+          [true, tall],
+          [false, Infinity],
+          // Many steps side by side: a long page before small words, and before a sideways scroll.
+          [true, s === least ? Infinity : tall * 1.5],
+        ] as const)
+          for (const room of [s * 11, s * 8, s * 6]) {
+            const made = arrange(model, core, { size: s, room, across, width });
+            if (made.wide <= width - 4 && made.tall <= most) return made;
+          }
+      return arrange(model, core, { size: least, room: least * 9, across: true, width });
+    };
+    let last = { width: 0, size: 0, made: null as ReturnType<typeof fit> };
+    return (width: number, size: number) => {
+      if (last.width !== width || last.size !== size)
+        last = { width, size, made: fit(width, size) };
+      return last.made;
+    };
+  }, [model, core, scale]);
+  const height = useCallback(
+    (width: number, size: number) => Math.ceil((at(width, size)?.tall ?? 0) + 4),
+    [at]
+  );
+  const draw = useCallback(
+    (pen: Pen) => {
+      const { width, colors } = pen;
+      const made = at(width, pen.size);
+      if (!model || !made) return [];
+      const { nodes, pairs, degree, side, color, series, keys } = model;
+      const { lanes, courses, links, steps, size, line, across, wide } = made;
+      pen.height = Math.max(pen.height, Math.ceil(made.tall + 4));
+      pen.wide = Math.max(width, Math.ceil(wide + 4));
+      const grouped = keys.length > 1;
+      const left = (pen.wide - wide) / 2;
+      const own = nodes.map((_, i) => look.style('node', i, { color: color[side[i]] }));
+      /** A point by how far along the pipeline it is and where across it. */
+      const spot = (along: number, aside: number): [number, number] =>
+        across ? [left + along, 2 + aside] : [left + aside, 2 + along];
+      const boxes = nodes.map((_, i): Box => {
+        const { step, at: middle, w, h } = lanes[i];
+        const [x, y] = spot(steps[step].from + steps[step].deep / 2, middle);
+        return [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
+      });
+      const said: Box[] = [];
+      const words: (() => void)[] = [];
+      const labels: { text: string; twin: number; curves: [number, number][][] }[] = [];
+      for (const { k, lanes: way, back, text } of links) {
+        const [a, b] = pairs[k];
+        const e = look.style('edge', k, { color: colors.ink, width: 1.25 } as MarkStyle & {
+          color: string;
+          width: number;
+        });
+        if (e.hidden || own[a].hidden || own[b].hidden) continue;
+        // There and back again are two lines side by side, each with its words on its own side.
+        const twin = courses.has(`${b} ${a}`) ? (back ? 1 : -1) : 0;
+        const head = 5 + e.width * 1.8;
+        const points = way.flatMap((i, j): [number, number][] => {
+          const { step, at: middle, w, h } = lanes[i];
+          const { from, deep } = steps[step];
+          const c = middle + twin * size * 0.4;
+          const mid = from + deep / 2;
+          const half = (across ? w : h) / 2;
+          if (!j) return [[mid + half + (back ? head : 0), c]];
+          if (j === way.length - 1) return [[mid - half - (back ? 0 : head), c]];
+          return deep > size * 4
+            ? [
+                [from, c],
+                [from + deep, c],
+              ]
+            : [[mid, c]];
+        });
+        // A smooth line that never swings past a lane it goes through.
+        const slope = points.map((_, j) => {
+          if (!j || j === points.length - 1) return 0;
+          const [p, q, r] = points.slice(j - 1, j + 2);
+          const [into, out] = [(q[1] - p[1]) / (q[0] - p[0]), (r[1] - q[1]) / (r[0] - q[0])];
+          return into * out > 0 ? Math.sign(into) * Math.min(Math.abs(into), Math.abs(out)) : 0;
+        });
+        const curves = points.slice(1).map((q, j) => {
+          const p = points[j];
+          const run = (q[0] - p[0]) * 0.45;
+          return [
+            p,
+            [p[0] + run, p[1] + slope[j] * run],
+            [q[0] - run, q[1] - slope[j + 1] * run],
+            q,
+          ].map(([s, c]) => spot(s, c));
+        });
+        const pt = ([x, y]: [number, number]) => `${f(x)} ${f(y)}`;
+        pen.add('path', {
+          d: `M${pt(curves[0][0])}${curves.map((c) => 'C' + c.slice(1).map(pt).join(' ')).join('')}`,
+          fill: 'none',
+          stroke: e.color,
+          strokeWidth: e.width,
+          strokeDasharray: e.dash,
+          opacity: e.opacity,
+        });
+        const [s, c] = back ? points[0] : points[points.length - 1];
+        const tip = back ? s - head : s + head;
+        pen.add('path', {
+          d: `M${pt(spot(tip, c))}L${pt(spot(s, c - head * 0.45))}L${pt(spot(s, c + head * 0.45))}Z`,
+          fill: e.color,
+          opacity: e.opacity,
+        });
+        const label = e.label === false ? '' : typeof e.label === 'string' ? e.label : text;
+        labels.push({ text: label && cut(core, label, across ? 120 : 180, size), twin, curves });
+      }
+      const onCurve = (c: [number, number][], t: number) =>
+        [0, 1].map(
+          (n) =>
+            (1 - t) ** 3 * c[0][n] +
+            3 * (1 - t) ** 2 * t * c[1][n] +
+            3 * (1 - t) * t * t * c[2][n] +
+            t ** 3 * c[3][n]
+        );
+      const trails = labels.some((l) => l.text)
+        ? labels.map(({ curves }) =>
+            curves.flatMap((c) => [0.1, 0.25, 0.4, 0.5, 0.6, 0.75, 0.9].map((t) => onCurve(c, t)))
+          )
+        : [];
+      labels.forEach(({ text, twin, curves }, own) => {
+        if (!text) return;
+        const w = core.widthOf(text, size);
+        const places = curves.flatMap((c) =>
+          [0.5, 0.35, 0.65, 0.25, 0.75].map((t): Box => {
+            const [x, y] = onCurve(c, t);
+            const cx = x + (across ? 0 : twin * (w / 2 + 6));
+            const cy = y + (across ? twin * size * 0.8 : 0);
+            return [cx - w / 2 - 3, cy - size * 0.6, cx + w / 2 + 3, cy + size * 0.6];
+          })
+        );
+        // On its line, where no other words, boxes or lines are; else at least off the words and boxes.
+        const free = places.filter(
+          (box) =>
+            box[0] >= 0 &&
+            box[2] <= pen.wide &&
+            ![...said, ...boxes].some(
+              (o) => box[0] < o[2] && box[2] > o[0] && box[1] < o[3] && box[3] > o[1]
+            )
+        );
+        const apart = free.find((box) =>
+          trails.every(
+            (trail, k) =>
+              k === own ||
+              !trail.some(([x, y]) => x > box[0] && x < box[2] && y > box[1] && y < box[3])
+          )
+        );
+        const box = apart ?? free[0] ?? places[0];
+        said.push(box);
+        words.push(() => {
+          if (!twin)
+            pen.add('rect', {
+              x: f(box[0]),
+              y: f(box[1]),
+              width: f(box[2] - box[0]),
+              height: f(box[3] - box[1]),
+              fill: colors.ground,
+            });
+          pen.write(text, {
+            x: f((box[0] + box[2]) / 2),
+            y: f((box[1] + box[3]) / 2 + size * 0.35),
+            textAnchor: 'middle',
+            fontSize: size,
+          });
+        });
+      });
+      // A step that waits for itself.
+      for (const i of new Set(pairs.flatMap(([a, b]) => (a === b && !own[a].hidden ? [a] : []))))
+        pen.add('circle', {
+          cx: f(boxes[i][2] - size * 1.2),
+          cy: f(boxes[i][1]),
+          r: f(size * 0.5),
+          fill: 'none',
+          stroke: colors.ink,
+          strokeWidth: 1.25,
+        });
+      words.forEach((write) => write());
+      return nodes.flatMap((n, i): PlotMark[] => {
+        const st = own[i];
+        if (st.hidden) return [];
+        const { w, h, lines } = lanes[i];
+        const box = boxes[i];
+        // Plain boxes are a quiet fill. With groups, the edge carries the group's color.
+        const tinted = grouped || st.color !== color[side[i]];
+        const mark: PlotMark = {
+          i,
+          x: (box[0] + box[2]) / 2,
+          y: (box[1] + box[3]) / 2,
+          box,
+          id: pen.nextId(),
+          s: grouped ? series[side[i]] : undefined,
+          look: st,
+          value: called(n),
+          name: [n.group, linked(degree[i])].filter(Boolean).join(', '),
+          printed:
+            st.label === undefined &&
+            lines.join('').replace(/\s/g, '') === called(n).replace(/\s/g, ''),
+        };
+        pen.add('rect', {
+          x: f(box[0] + 0.75),
+          y: f(box[1] + 0.75),
+          width: f(w - 1.5),
+          height: f(h - 1.5),
+          rx: 4,
+          fill: tinted ? colors.ground : colors.fill,
+          stroke: st.ring ?? st.edge ?? (tinted ? colors.lineOf(st.color) : colors.fill),
+          strokeWidth: st.ring ? 2.5 : 1.5,
+          strokeDasharray: st.dash,
+          opacity: st.opacity,
+          'data-s': mark.s,
+          'data-m': mark.id,
+        });
+        const text = typeof st.label === 'string' ? [st.label] : lines;
+        const top = (box[1] + box[3]) / 2 - ((text.length - 1) * line) / 2 + size * 0.35;
+        text.forEach((t, j) =>
+          pen.write(t, {
+            x: f(mark.x),
+            y: f(top + j * line),
+            textAnchor: 'middle',
+            fontSize: size,
+            'data-s': mark.s,
+            'data-m': mark.id,
+          })
+        );
+        return [mark];
+      });
+    },
+    [model, at, core, look]
+  );
+  const sheet = useCallback(() => linkSheet(model!), [model]);
+  const about = useMemo(() => (model ? nodeDetails(model, true) : () => ({})), [model]);
+  const keys = useMemo(
+    () =>
+      model && model.keys.length > 1
+        ? model.keys.map((k) => ({ ...k, mark: 'bar' as const, hollow: true }))
+        : undefined,
+    [model]
+  );
+  if (!model) return <p>No valid graph to display.</p>;
+  return (
+    <FigurePlot
+      component={component}
+      label={title(component.title) || 'Pipeline'}
+      figure={figure}
+      look={look}
+      draw={draw}
+      height={height}
+      sheet={sheet}
+      about={about}
+      keys={keys}
+      soften={false}
+      wrap={zoomable}
+      ask={ask}
+      readOnly={readOnly}
+    />
+  );
 }

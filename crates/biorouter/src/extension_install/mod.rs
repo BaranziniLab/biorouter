@@ -19,11 +19,14 @@
 //! - [`transaction`] is the state machine and its rollback.
 //! - [`claim`] is what a stopped install leaves on disk, and the only record
 //!   that outlives the process that made it.
+//! - [`icon`] is the one sentence the install answer carries about the
+//!   extension's `icon.svg`.
 
 pub mod archive;
 pub mod brxt;
 pub mod claim;
 pub mod credentials;
+pub mod icon;
 pub mod pinning;
 pub mod removal;
 pub mod transaction;

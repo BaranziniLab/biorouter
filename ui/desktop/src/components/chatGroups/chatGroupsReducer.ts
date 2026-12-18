@@ -93,7 +93,8 @@ export interface OpenTabPayload {
 export type ChatGroupsAction =
   | { type: 'openTab'; payload: OpenTabPayload }
   | { type: 'activateTab'; tabId: ChatTabId }
-  | { type: 'closeTab'; tabId: ChatTabId }
+  /** `moved`: the tab goes to another window, so Reopen closed tab leaves it out (`closedTabs.ts`). */
+  | { type: 'closeTab'; tabId: ChatTabId; moved?: true }
   /**
    * "Close other tabs" on a tab's menu: every other tab in THAT tab's group
    * goes at once and the tab itself is what is left, active. One action rather

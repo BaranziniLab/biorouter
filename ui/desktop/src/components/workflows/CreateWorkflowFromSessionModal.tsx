@@ -11,7 +11,8 @@ import { WorkflowParameter } from './shared/workflowFormSchema';
 import { toastError } from '../../toasts';
 import { saveWorkflow } from '../../workflow/workflow_management';
 import type { ExtensionConfig, Manifest } from '../../api';
-import { fetchSkillCatalog, pickerBundles, standaloneSkills } from '../skills/useSkillCatalog';
+import { fetchSkillCatalog } from '../skills/useSkillCatalog';
+import { skillResourceItems } from './shared/skillResourceItems';
 import type { WorkflowResourceItem } from './shared/WorkflowResourcePicker';
 import { ModalShell } from '../ModalShell';
 import { Spinner } from '../ui/spinner';
@@ -108,6 +109,9 @@ export default function CreateWorkflowFromSessionModal({
      */
     decisionSettings?: Workflow['decision_settings'];
     orchestrationPlan?: Workflow['orchestration_plan'];
+    // The icon the generator drew, already checked by the daemon. No field shows it; it is
+    // written back on save as it came.
+    icon?: string;
   }>({});
   // What the generated draft declares, for the read-only summary under the form.
   const [supervision, setSupervision] = useState<WorkflowSupervision | null>(null);
@@ -206,18 +210,7 @@ export default function CreateWorkflowFromSessionModal({
       fetchSkillCatalog()
         .then((view) => {
           if (cancelled) return;
-          const bundleItems: WorkflowResourceItem[] = pickerBundles(view).map((bundle) => ({
-            id: bundle.name,
-            label: bundle.displayName,
-            description: bundle.skills.join(', '),
-            badge: 'bundle',
-          }));
-          const singleItems: WorkflowResourceItem[] = standaloneSkills(view).map((skill) => ({
-            id: skill.name,
-            label: skill.name,
-            description: skill.description,
-          }));
-          setSkillItems([...bundleItems, ...singleItems]);
+          setSkillItems(skillResourceItems(view));
         })
         .catch((error) => {
           if (cancelled) return;
@@ -273,6 +266,9 @@ export default function CreateWorkflowFromSessionModal({
               workflow.decision_settings ?? undefined;
             generatedResourcesRef.current.orchestrationPlan =
               workflow.orchestration_plan ?? undefined;
+            // `in`, so this reads the same before and after the generated type gains `icon`.
+            generatedResourcesRef.current.icon =
+              'icon' in workflow && typeof workflow.icon === 'string' ? workflow.icon : undefined;
             setSupervision(
               workflow.decision_settings || workflow.orchestration_plan
                 ? {
@@ -505,6 +501,7 @@ export default function CreateWorkflowFromSessionModal({
         ...(generatedResources.orchestrationPlan
           ? { orchestration_plan: generatedResources.orchestrationPlan }
           : {}),
+        ...(generatedResources.icon ? { icon: generatedResources.icon } : {}),
       };
 
       let workflowId = await saveWorkflow(workflow, null);

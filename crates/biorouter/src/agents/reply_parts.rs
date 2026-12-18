@@ -701,7 +701,15 @@ pub(crate) fn survives_code_execution_filter(
         // in the transcript, only a script run. Directly callable, the model
         // sees the full schema and the batch summary card is drawn.
         || crate::agents::decisions_extension::is_decision_tool_name(tool_name)
+        // A2UI's view tool, for the same reason. A script's call returns a text summary and draws
+        // nothing, so a question asked from one could never be answered, and its `wait` is
+        // refused there with "call it directly" (live check F6). Directly callable, the view is
+        // drawn and a waiting question holds the turn for its answer.
+        || tool_name == A2UI_VIEW_TOOL
 }
+
+/// The one A2UI tool a chat in Code Execution mode keeps on its roster.
+const A2UI_VIEW_TOOL: &str = "a2ui__present_surface";
 
 /// The tools a Code Execution script may never call, which the model therefore calls
 /// directly. ONE predicate answers both lists:
@@ -862,7 +870,11 @@ pub(crate) fn can_request_background(tool_name: &str) -> bool {
         "code_execution" => action == "execute_code",
         "workspace" => !matches!(
             action,
-            "subagent" | "workspace_read_panel" | "workspace_watch" | "workspace_send_prompt"
+            "subagent"
+                | "workspace_read_panel"
+                | "workspace_show_in_panel"
+                | "workspace_watch"
+                | "workspace_send_prompt"
         ),
         _ => true,
     }
@@ -2851,6 +2863,16 @@ mod tests {
             &prefix,
             &no_frontend
         ));
+        // … and A2UI's view tool, whose view a script never draws, so a question can be asked
+        // and waited on (live check F6). The figure tools stay in scripts.
+        assert!(survives_code_execution_filter(
+            "a2ui__present_surface",
+            &prefix,
+            &no_frontend
+        ));
+        for name in ["a2ui__render_figure", "a2ui__describe_catalog"] {
+            assert!(!survives_code_execution_filter(name, &prefix, &no_frontend));
+        }
         // Dropped: everything the model is supposed to reach through code.
         assert!(!survives_code_execution_filter(
             "developer__shell",

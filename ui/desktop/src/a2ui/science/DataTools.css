@@ -1,5 +1,5 @@
 .br-data-tools {
-  container-type: inline-size;
+  container: br-data-tools / inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
@@ -14,176 +14,164 @@
   margin: 0;
 }
 
-.br-data-tools__bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.br-data-tools .br-data-tools__note {
   color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
 }
 
-.br-data-tools__bar input[type='search'] {
-  min-width: 0;
-  flex: 1 1 160px;
-}
-
-.br-data-tools__bar [data-slot='button'] {
-  max-width: 100%;
-  min-height: var(--control-sm);
-  height: auto;
-  white-space: normal;
-}
-
-.br-data-tools__bar label,
-.br-data-tools__scroll label {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-default);
-}
-
+/* A table reads as the words around it do: the answer's own type, hairlines between its rows and no
+   box. Numbers stand at the right of columns as wide as what is in them. The values are those of a
+   chart's "Show data" (Charts.css, `.br-figure__sheet`). */
 .br-data-tools__scroll {
+  position: relative;
+  /* A cell's focus edge has room beside the words, and the words keep the answer's own edge. */
+  margin-inline: -4px;
   overflow: auto;
-  max-height: min(400px, 55vh);
-  overscroll-behavior-inline: contain;
-  scrollbar-gutter: stable;
-  font-variant-numeric: tabular-nums;
+  /* A page of rows never scrolls up and down in the answer. Only cells full of text reach this. */
+  max-height: max(900px, 100vh);
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-default) 22%, transparent) transparent;
+}
+
+.br-data-tools[data-place='panel'] .br-data-tools__scroll {
+  max-height: max(360px, calc(100vh - 240px));
+}
+
+.br-data-tools__scroll:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--border-focus);
+}
+
+.br-data-tools__scroll[data-overflow='true']:not(:focus-visible) {
+  mask-image: linear-gradient(
+    to right,
+    black calc(100% - var(--br-overflow-fade, 40px)),
+    transparent
+  );
 }
 
 .br-data-tools__scroll table {
+  --br-data-gap: 12px;
   width: 100%;
   border-spacing: 0;
   border-collapse: separate;
-  text-align: start;
+  font-family: var(--br-data-font, inherit);
+  font-size: var(--text-prose);
+  line-height: 1.45;
 }
 
 .br-data-tools__scroll :is(td, th) {
-  min-width: 7em;
-  max-width: 28em;
-  padding: 6px 8px;
-  overflow-wrap: anywhere;
+  width: 1px;
+  padding: 7px var(--br-data-gap);
   border-bottom: 1px solid var(--border-subtle);
+  font-weight: 400;
   text-align: start;
-  vertical-align: middle;
-}
-
-.br-data-tools__scroll th {
-  color: var(--text-muted);
-  font-weight: var(--text-label--font-weight);
-}
-
-.br-data-tools__scroll th:first-child {
-  min-width: 0;
+  vertical-align: top;
   white-space: nowrap;
 }
 
-.br-data-tools__scroll thead th {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 1;
-  background: var(--background-default);
+.br-data-tools__scroll tbody tr:last-child > * {
+  border-bottom-color: transparent;
 }
 
-.br-data-tools__scroll th button {
-  display: block;
-  width: 100%;
-  padding-block: 4px;
-  text-align: inherit;
-  cursor: pointer;
-  border-radius: var(--radius-element);
-  color: inherit;
+.br-data-tools__scroll :is(td, th):first-child {
+  padding-inline-start: 4px;
 }
 
-.br-data-tools__scroll th[aria-sort] button,
-.br-data-tools__scroll th button:hover {
-  color: var(--text-default);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+/* A long text takes the room the other columns leave, and wraps in it. */
+.br-data-tools__scroll [data-wraps] {
+  width: auto;
+  min-width: 15em;
+  max-width: 34em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
-.br-data-tools__scroll [data-number='true'] {
+.br-data-tools__scroll [data-number] {
   text-align: end;
 }
 
-.br-data-tools__scroll tbody tr:hover {
-  background: var(--background-fill);
+/* Digits of one width, and only digits: with the whole face on one width "5.5" reads "5 . 5"
+   (figures.css). */
+.br-data-tools__scroll td[data-number] {
+  font-family: 'Schibsted Grotesk Digits', var(--br-data-font, var(--font-body));
 }
 
-.br-data-tools__scroll tr[data-selected='true'] {
-  background: var(--background-focus);
+html[data-theme='alma-mater'] .br-data-tools__scroll td[data-number] {
+  font-family: var(--br-data-font, inherit);
+  font-variant-numeric: tabular-nums;
 }
 
-.br-data-tools__field {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-  align-items: center;
-  gap: 6px 16px;
-}
-
-.br-data-tools__field label {
-  display: block;
-  font-weight: var(--text-label--font-weight);
-}
-
-.br-data-tools__field code,
-.br-data-tools__hint {
-  display: block;
+.br-data-tools__scroll [data-missing] {
   color: var(--text-muted);
-  font-size: var(--text-supporting);
-  line-height: var(--text-supporting--line-height);
 }
 
-.br-data-tools__field :is(select, textarea) {
-  width: 100%;
-  min-width: 0;
-  min-height: var(--control-md);
-  padding: 5px 8px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-element);
+/* The cell at the end of each row takes the room that is left. */
+.br-data-tools__scroll td[aria-hidden='true'] {
+  width: auto;
+  padding: 0 0 0 4px;
+}
+
+.br-data-tools__scroll thead :is(th, td) {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  padding-block: 0 2px;
+  background: var(--br-a2ui-ground, var(--br-data-page));
+  vertical-align: bottom;
+}
+
+/* The whole header sorts. Its arrow stands in the gap beside the name and shows when it is wanted. */
+.br-data-tools__scroll thead button {
+  position: relative;
+  min-height: 28px;
+  padding: 3px 0;
+  border-radius: 2px;
+  color: inherit;
   font: inherit;
-  color: var(--text-default);
-  vertical-align: middle;
-  resize: vertical;
+  font-weight: 600;
+  text-align: inherit;
+  white-space: inherit;
+  cursor: pointer;
 }
 
-.br-data-tools__field [role='alert'] {
-  display: block;
-  color: var(--text-danger);
-  margin-top: 4px;
+.br-data-tools__scroll thead button > svg {
+  position: absolute;
+  inset-block-end: 8px;
+  inset-inline-start: 100%;
+  color: var(--text-muted);
+  opacity: 0;
 }
 
-.br-data-tools__field option {
-  background: var(--background-default);
-  color: var(--text-default);
+.br-data-tools__scroll thead th[data-number]:not(:first-child) button > svg {
+  inset-inline: auto 100%;
 }
 
-.br-data-tools__preview {
-  resize: vertical;
-  width: 100%;
-  padding: 12px;
-  color: var(--text-default);
-  background: var(--background-code);
-  border-radius: var(--radius-element);
-  font-family: var(--font-code);
-  font-size: var(--text-code);
-  line-height: var(--text-code--line-height);
-  tab-size: 2;
+.br-data-tools__scroll thead button:is(:hover, :focus-visible) > svg {
+  opacity: 1;
 }
 
-@container (max-width: 380px) {
-  .br-data-tools__field {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.br-data-tools__scroll thead th[aria-sort] button > svg {
+  color: inherit;
+  opacity: 1;
 }
 
-@media (forced-colors: active) {
-  .br-data-tools :is(select, textarea),
-  .br-data-tools__scroll tr[data-selected='true'] {
-    outline: 1px solid CanvasText;
-    outline-offset: -1px;
-  }
+.br-data-tools__scroll thead button:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: -1px;
+}
+
+.br-data-tools__scroll tbody th label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-block: -4px;
+  margin-inline-start: -6px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.br-data-tools__scroll tr[data-selected] > * {
+  background: var(--overlay-hover);
 }
 
 .br-data-tools__scroll td {
@@ -194,4 +182,117 @@
 .br-data-tools__scroll td:focus-visible {
   outline: 2px solid var(--border-focus);
   outline-offset: -2px;
+}
+
+/* What a long table has beside its rows: a filter over them, and one quiet line under them. */
+.br-data-tools .br-data-tools__filter {
+  width: min(100%, 240px);
+  height: var(--control-sm);
+}
+
+.br-data-tools__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-block-start: -8px;
+  color: var(--text-muted);
+}
+
+.br-data-tools__foot > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-inline: auto -8px;
+}
+
+.br-data-tools__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text-muted);
+}
+
+.br-data-tools__bar [data-slot='button'] {
+  max-width: 100%;
+  min-height: var(--control-sm);
+  height: auto;
+  white-space: normal;
+}
+
+/* Code as the chat draws it: one fill, its language in the corner, long lines wrapped. */
+.br-data-tools__code {
+  background-color: var(--background-fill);
+}
+
+.br-a2ui-card .br-data-tools__code {
+  border-radius: 0;
+  background: none;
+}
+
+.br-data-tools__code .br-md-code-head {
+  justify-content: flex-start;
+  gap: 2px 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px 0;
+  border: 0;
+}
+
+.br-data-tools :is(.br-md-code-head, .br-data-tools__note) .br-md-code-lang {
+  color: var(--text-muted);
+  font-size: var(--text-supporting);
+  line-height: var(--text-supporting--line-height);
+}
+
+.br-data-tools__code .br-md-code-body {
+  position: relative;
+  max-height: 440px;
+  padding: 8px 12px 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.br-data-tools__code[data-place='panel'] .br-md-code-body {
+  max-height: none;
+}
+
+.br-a2ui-card .br-data-tools__code :is(.br-md-code-head, .br-md-code-body) {
+  padding: 0;
+}
+
+@container br-data-tools (max-width: 479px) {
+  .br-data-tools__scroll table {
+    --br-data-gap: 8px;
+  }
+
+  /* Long names wrap between words before the table has to scroll. */
+  .br-data-tools__scroll [data-breaks] {
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+  }
+
+  .br-data-tools__scroll td[data-breaks] {
+    min-width: 7em;
+  }
+
+  .br-data-tools__scroll [data-wraps] {
+    min-width: 12em;
+  }
+}
+
+@media (forced-colors: active) {
+  .br-data-tools__code,
+  .br-data-tools__scroll tr[data-selected] {
+    outline: 1px solid CanvasText;
+    outline-offset: -1px;
+  }
+
+  .br-data-tools__scroll[data-overflow='true'] {
+    mask-image: none;
+  }
 }

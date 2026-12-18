@@ -156,6 +156,7 @@
   align-items: center;
   gap: 8px;
   min-width: 3ch;
+  position: relative;
   overflow: hidden;
 }
 
@@ -379,6 +380,7 @@
   font-size: var(--text-supporting);
   line-height: var(--text-supporting--line-height);
   overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .crew-file-row .crew-file-row-error,
@@ -394,6 +396,7 @@
   font-size: var(--text-supporting);
   line-height: var(--text-supporting--line-height);
   overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .crew-files-empty {

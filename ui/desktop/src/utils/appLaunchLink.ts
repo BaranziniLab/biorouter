@@ -67,7 +67,50 @@ function daemonBase(baseUrl: string): string {
  * browser with an empty 403 ("Access to 127.0.0.1 was denied"). An older daemon
  * names no listener, and then this is `undefined`.
  */
-export type AppLaunch = { path: string; viaBase: string; onDaemon?: string };
+export type AppLaunch = {
+  path: string;
+  viaBase: string;
+  onDaemon?: string;
+  /**
+   * Whether the application's own agent works with a private model (context.md 4.6): `true` or
+   * `false` as the daemon answered, `null` when it did not say (an older daemon). Unknown counts
+   * as the stricter side wherever it is read.
+   */
+  privateModel: boolean | null;
+};
+
+/** At most this many launch answers are remembered for `launchPrivateModel`. */
+const REMEMBERED_LAUNCHES = 64;
+const launchPrivateModels = new Map<string, boolean | null>();
+
+/** The token of a launch link, or null. */
+function launchToken(link: string): string | null {
+  const match = /[?&]t=([0-9a-f]{64})(?:&|#|$)/.exec(link);
+  return match ? match[1] : null;
+}
+
+/**
+ * What the daemon said about the private model of the application whose launch link is `link`
+ * (any address carrying the link's token): `null` when it said nothing or the link is unknown.
+ * The main process reads it once the link it asked for is in hand, so it is never a guess about
+ * another launch of the same application.
+ */
+export function launchPrivateModel(link: string): boolean | null {
+  const token = launchToken(link);
+  return token ? (launchPrivateModels.get(token) ?? null) : null;
+}
+
+function rememberLaunch(linkPath: string, privateModel: boolean | null): void {
+  const token = launchToken(linkPath);
+  if (!token) return;
+  launchPrivateModels.delete(token);
+  launchPrivateModels.set(token, privateModel);
+  while (launchPrivateModels.size > REMEMBERED_LAUNCHES) {
+    const oldest = launchPrivateModels.keys().next().value;
+    if (oldest === undefined) break;
+    launchPrivateModels.delete(oldest);
+  }
+}
 
 /** The proxy's refusal codes (`daemonRuntime.ts`), whose `message` is written for a person. */
 const PROXY_REFUSALS = new Set(['daemon_restarted', 'daemon_unavailable']);
@@ -161,17 +204,23 @@ export async function requestAppLaunch(
   const body = (await response.json().catch(() => null)) as {
     path?: unknown;
     url?: unknown;
+    private_model?: unknown;
   } | null;
   const linkPath = body?.path;
   const expected = new RegExp(`^/apps/${appId}/\\?t=[0-9a-f]{64}$`);
   if (typeof linkPath !== 'string' || !expected.test(linkPath)) {
     throw new Error(UNEXPECTED);
   }
-  return {
+  // Only a real boolean counts; anything else is "not said", the stricter side.
+  const privateModel = typeof body?.private_model === 'boolean' ? body.private_model : null;
+  const launch: AppLaunch = {
     path: linkPath,
     viaBase: `${base}${linkPath}`,
     onDaemon: daemonLink(body?.url, linkPath, appId),
+    privateModel,
   };
+  rememberLaunch(linkPath, privateModel);
+  return launch;
 }
 
 /**
@@ -200,7 +249,7 @@ export async function mintAppLaunchLink(
  * the caller reached the daemon at.
  */
 export function browserLaunchLink(
-  launch: AppLaunch,
+  launch: Pick<AppLaunch, 'path' | 'viaBase' | 'onDaemon'>,
   { daemonListener, appOrigin }: { daemonListener: boolean; appOrigin?: string }
 ): string {
   if (!daemonListener) return launch.viaBase;

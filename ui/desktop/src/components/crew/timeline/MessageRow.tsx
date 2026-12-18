@@ -289,6 +289,7 @@ function RowActions({
         </Tooltip>
         <DropdownMenuContent align="end">
           <DropdownMenuItem
+            action="copy"
             data-crew-copy-state={menuCopy.state('text')}
             onSelect={menuCopy.select('text', message.body)}
           >
@@ -296,6 +297,7 @@ function RowActions({
           </DropdownMenuItem>
           <CopyForSupport>
             <DropdownMenuItem
+              action="copy-id"
               data-crew-copy-state={menuCopy.state('id')}
               onSelect={menuCopy.select('id', message.id)}
             >

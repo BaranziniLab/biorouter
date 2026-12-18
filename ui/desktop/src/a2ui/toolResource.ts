@@ -10,7 +10,7 @@ const tool =
 // These are the existing local artwork addresses emitted by the figure tools.
 const dashboardAddress = /^ui:\/\/dashboard\/[a-z0-9-]{1,60}$/;
 const figureAddress =
-  /^ui:\/\/(?:(?:line|scatter|bar|radar|donut|histogram|bubble|area|gauge|volcano|manhattan|heatmap|sunburst|dendrogram|boxplot|wordcloud|kaplanmeier|forest)\/chart|(?:chord|mermaid|sankey)\/diagram|(?:map|treemap)\/visualization|network\/graph|calendar\/heatmap|choropleth\/map)$/;
+  /^ui:\/\/(?:(?:line|scatter|bar|radar|donut|histogram|bubble|area|gauge|volcano|manhattan|heatmap|sunburst|dendrogram|boxplot|wordcloud|kaplanmeier|forest)\/chart|(?:chord|mermaid|sankey)\/diagram|(?:map|treemap)\/visualization|network\/graph|calendar\/heatmap|choropleth\/map|custom\/view)$/;
 
 // Neither a malformed surface nor an untrusted resource at a reserved address
 // may fall through to a generic artifact renderer (including its HTML path).
@@ -55,6 +55,8 @@ export function selectToolSurface(name: string, resources: EmbeddedResource[]) {
   return {
     uri: resource.uri,
     source: resource.text,
+    /** A view that shows what was made asks nothing. Only one made to be read may. */
+    asks: match[1] === 'present_surface',
     figure: cards.length === 1 ? cards[0] : undefined,
   };
 }

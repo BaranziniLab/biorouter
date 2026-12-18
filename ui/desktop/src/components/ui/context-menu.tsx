@@ -11,6 +11,13 @@ import {
   MENU_ROW_CLASS_NAME,
   MENU_SURFACE_CLASS_NAME,
 } from './dropdown-menu';
+import {
+  MenuKeyHint,
+  handleMenuKey,
+  menuKeyProps,
+  useCheckedMenu,
+  type MenuKeyAction,
+} from './menu-key';
 
 /**
  * The right-click menu, drawn from the SAME surface and row tokens as
@@ -44,20 +51,29 @@ function ContextMenu({ ...props }: React.ComponentProps<typeof ContextMenuPrimit
  * **This is also the keyboard trigger, and deliberately not a second gesture.**
  * The Menu key and Shift+F10 both dispatch a `contextmenu` event on the focused
  * element in Chromium, so a keyboard user reaches this menu with the same
- * binding every other application uses. Inventing an app-specific shortcut
- * would give the same actions two vocabularies.
+ * binding every other application uses. Once it is open, an item's letter runs
+ * it, and the letters are the ones of the dropdown menu (`menu-key.tsx`), so a
+ * right-click and a `⋯` read alike.
  */
 const ContextMenuTrigger = ContextMenuPrimitive.Trigger;
 
 function ContextMenuContent({
   className,
   collisionPadding = MENU_COLLISION_PADDING,
+  onKeyDown,
+  ref,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Content>) {
+  const checkedRef = useCheckedMenu(ref);
   return (
     <ContextMenuPrimitive.Portal>
       <ContextMenuPrimitive.Content
         data-slot="context-menu-content"
+        ref={checkedRef}
+        onKeyDown={(event) => {
+          handleMenuKey(event);
+          onKeyDown?.(event);
+        }}
         // 8px from the window's edge, the dropdown's gap (V4-R6-1): a menu opened at the cursor
         // near the bottom of the sidebar used to end on the window's last pixel.
         collisionPadding={collisionPadding}
@@ -86,12 +102,16 @@ function ContextMenuContent({
   );
 }
 
+/** A menu item. `action` gives it its letter, as on `DropdownMenuItem`. */
 function ContextMenuItem({
   className,
   variant = 'default',
+  action,
+  children,
   ...props
 }: React.ComponentProps<typeof ContextMenuPrimitive.Item> & {
   variant?: 'default' | 'destructive';
+  action?: MenuKeyAction;
 }) {
   return (
     <ContextMenuPrimitive.Item
@@ -104,8 +124,19 @@ function ContextMenuItem({
         "data-[variant=destructive]:text-text-danger data-[variant=destructive]:focus:bg-background-danger/10 dark:data-[variant=destructive]:focus:bg-background-danger/20 data-[variant=destructive]:focus:text-text-danger data-[variant=destructive]:*:[svg]:!text-text-danger [&_svg:not([class*='text-'])]:text-text-muted",
         className
       )}
+      {...menuKeyProps(action)}
       {...props}
-    />
+    >
+      {/* Without a letter the children go through untouched, so `asChild` still has one child. */}
+      {action ? (
+        <>
+          {children}
+          <MenuKeyHint action={action} />
+        </>
+      ) : (
+        children
+      )}
+    </ContextMenuPrimitive.Item>
   );
 }
 

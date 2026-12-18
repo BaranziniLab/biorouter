@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { SessionNamePill } from './SessionNamePill';
+import { menuKeys } from '../test/menuKeys';
 
 describe('session title controls', () => {
   it('keeps the main chat title read-only until Rename is selected from the title menu', async () => {
@@ -42,6 +43,41 @@ describe('session title controls', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Diverge' }));
 
     expect(onDiverge).toHaveBeenCalledTimes(1);
+  });
+
+  it('gives its items their letters, and R starts the rename', async () => {
+    const user = userEvent.setup();
+    render(
+      <SessionNamePill
+        name="Weather summary website"
+        onRename={vi.fn()}
+        onDiverge={vi.fn()}
+        canDiverge
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /chat title actions/i }));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      ['Rename', 'R'],
+      ['Diverge', 'D'],
+    ]);
+    await user.keyboard('r');
+    expect(await screen.findByRole('textbox')).toHaveValue('Weather summary website');
+  });
+
+  // Escape also stops a running answer, for a press nothing else took.
+  it('keeps the Escape that cancels a rename for itself', async () => {
+    const user = userEvent.setup();
+    const onRename = vi.fn();
+    render(<SessionNamePill name="Weather summary website" onRename={onRename} />);
+    await user.click(screen.getByRole('button', { name: /chat title actions/i }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+
+    // `fireEvent` answers false when a handler prevented the default.
+    expect(fireEvent.keyDown(screen.getByRole('textbox'), { key: 'a' })).toBe(true);
+    expect(fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })).toBe(false);
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(onRename).not.toHaveBeenCalled();
   });
 
   // Issue #56 §12.1, the paired half of

@@ -934,6 +934,737 @@
           }
         }
       ]
+    },
+    {
+      "name": "look",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look={text:\"larger\",palette:\"okabe-ito\",rules:[{marks:\"B\",color:\"navy\"},{marks:{where:\"y > 2 and x < 9\",top:1},label:true}]})",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "BarChart",
+                "points": [
+                  {
+                    "x": 1,
+                    "y": 2,
+                    "label": "A"
+                  },
+                  {
+                    "x": 2,
+                    "y": 5,
+                    "label": "B"
+                  }
+                ],
+                "look": {
+                  "text": "larger",
+                  "palette": "okabe-ito",
+                  "rules": [
+                    {
+                      "marks": "B",
+                      "color": "navy"
+                    },
+                    {
+                      "marks": {
+                        "where": "y > 2 and x < 9",
+                        "top": 1
+                      },
+                      "label": true
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "look-of-rules-alone",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look=[{marks:\"points\",size:\"larger\"}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "BarChart",
+                "points": [
+                  {
+                    "x": 1,
+                    "y": 2,
+                    "label": "A"
+                  },
+                  {
+                    "x": 2,
+                    "y": 5,
+                    "label": "B"
+                  }
+                ],
+                "look": [
+                  {
+                    "marks": "points",
+                    "size": "larger"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "look-as-json-text",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look=\"{\\\"text\\\": \\\"larger\\\"}\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "id": "root",
+                "component": "BarChart",
+                "points": [
+                  {
+                    "x": 1,
+                    "y": 2,
+                    "label": "A"
+                  },
+                  {
+                    "x": 2,
+                    "y": 5,
+                    "label": "B"
+                  }
+                ],
+                "look": "{\"text\": \"larger\"}"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "question",
+      "source": "root = Question(\"Which patients next?\", [\"Stage II\",\"Stage III\",\"All stages, side by side\"])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "question": "Which patients next?",
+                "options": [
+                  "Stage II",
+                  "Stage III",
+                  "All stages, side by side"
+                ],
+                "component": "Question",
+                "id": "root"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "question-with-notes",
+      "source": "root = Question(\"S07 and S11 have each other's sex markers. What should I do?\", [{label:\"Swap their labels\", note:\"Both then match the sample sheet\"}, {label:\"Leave both out\", note:\"The model keeps 14 samples\"}, \"Keep them as they are\"], value=\"Swap their labels\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "question": "S07 and S11 have each other's sex markers. What should I do?",
+                "options": [
+                  {
+                    "label": "Swap their labels",
+                    "note": "Both then match the sample sheet"
+                  },
+                  {
+                    "label": "Leave both out",
+                    "note": "The model keeps 14 samples"
+                  },
+                  "Keep them as they are"
+                ],
+                "value": "Swap their labels",
+                "component": "Question",
+                "id": "root"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "form",
+      "source": "root = Form(\"Hypoxia genes figure\", [{name:\"look\", label:\"Look\", type:\"choice\", closed:true, value:\"Boxes\", options:[{label:\"Bars\", sketch:\"bar\"},{label:\"Boxes\", sketch:\"box\"},{label:\"Points\", sketch:\"scatter\"}]}, {name:\"p\", label:\"Significance level\", type:\"choice\", closed:true, value:0.05, options:[0.05,0.01,0.001]}, {name:\"w\", label:\"Width\", type:\"number\", value:7, min:3, max:12, step:0.5, unit:\"in\"}, {name:\"names\", label:\"Genes to name\", type:\"text\", more:true}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "title": "Hypoxia genes figure",
+                "fields": [
+                  {
+                    "name": "look",
+                    "label": "Look",
+                    "type": "choice",
+                    "closed": true,
+                    "value": "Boxes",
+                    "options": [
+                      {
+                        "label": "Bars",
+                        "sketch": "bar"
+                      },
+                      {
+                        "label": "Boxes",
+                        "sketch": "box"
+                      },
+                      {
+                        "label": "Points",
+                        "sketch": "scatter"
+                      }
+                    ]
+                  },
+                  {
+                    "name": "p",
+                    "label": "Significance level",
+                    "type": "choice",
+                    "closed": true,
+                    "value": 0.05,
+                    "options": [
+                      0.05,
+                      0.01,
+                      0.001
+                    ]
+                  },
+                  {
+                    "name": "w",
+                    "label": "Width",
+                    "type": "number",
+                    "value": 7,
+                    "min": 3,
+                    "max": 12,
+                    "step": 0.5,
+                    "unit": "in"
+                  },
+                  {
+                    "name": "names",
+                    "label": "Genes to name",
+                    "type": "text",
+                    "more": true
+                  }
+                ],
+                "component": "Form",
+                "id": "root"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "form-table",
+      "source": "root = Form(\"Which files should I download?\", [{name:\"files\", label:\"Files\", type:\"table\", columns:[\"File\",\"Size\",\"Added\"], rows:[[\"NA12878_chr20.vcf.gz\",\"41 MB\",\"2026-11-02\"],[\"HG002_chr20.vcf.gz\",\"44 MB\",\"2026-11-09\"]], value:[\"NA12878_chr20.vcf.gz\"]}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "title": "Which files should I download?",
+                "fields": [
+                  {
+                    "name": "files",
+                    "label": "Files",
+                    "type": "table",
+                    "columns": [
+                      "File",
+                      "Size",
+                      "Added"
+                    ],
+                    "rows": [
+                      [
+                        "NA12878_chr20.vcf.gz",
+                        "41 MB",
+                        "2026-11-02"
+                      ],
+                      [
+                        "HG002_chr20.vcf.gz",
+                        "44 MB",
+                        "2026-11-09"
+                      ]
+                    ],
+                    "value": [
+                      "NA12878_chr20.vcf.gz"
+                    ]
+                  }
+                ],
+                "component": "Form",
+                "id": "root"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "form-folder",
+      "source": "root = Form(\"Where should I save the figures?\", [{name:\"to\", label:\"Save to\", type:\"file\", folder:true, value:\"~/Downloads/placenta\"}, {name:\"kinds\", label:\"As\", type:\"choice\", many:true, closed:true, options:[\"PDF\",\"PNG\",\"SVG\"], value:[\"PDF\",\"PNG\"]}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "title": "Where should I save the figures?",
+                "fields": [
+                  {
+                    "name": "to",
+                    "label": "Save to",
+                    "type": "file",
+                    "folder": true,
+                    "value": "~/Downloads/placenta"
+                  },
+                  {
+                    "name": "kinds",
+                    "label": "As",
+                    "type": "choice",
+                    "many": true,
+                    "closed": true,
+                    "options": [
+                      "PDF",
+                      "PNG",
+                      "SVG"
+                    ],
+                    "value": [
+                      "PDF",
+                      "PNG"
+                    ]
+                  }
+                ],
+                "component": "Form",
+                "id": "root"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "question-plan",
+      "source": "root = Question(\"Go ahead with these steps?\", [\"Check the 12 count files\",{label:\"Drop samples under 5 million reads\", note:\"S07 and S11 today\"},\"Run DESeq2 with batch in the model\"], value=[\"Check the 12 count files\",\"Drop samples under 5 million reads\",\"Run DESeq2 with batch in the model\"], many=true, closed=true)",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "question": "Go ahead with these steps?",
+                "options": [
+                  "Check the 12 count files",
+                  {
+                    "label": "Drop samples under 5 million reads",
+                    "note": "S07 and S11 today"
+                  },
+                  "Run DESeq2 with batch in the model"
+                ],
+                "value": [
+                  "Check the 12 count files",
+                  "Drop samples under 5 million reads",
+                  "Run DESeq2 with batch in the model"
+                ],
+                "many": true,
+                "closed": true,
+                "component": "Question",
+                "id": "root"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "controls",
+      "source": "$/fc = 1\n$/p = 0.05\nroot = Column([plot, adjust])\nplot = VolcanoPlot(title=\"Placenta at 4,300 m against sea level\", points=[{label:\"HMOX2\", log2FoldChange:2.8, pValue:0.00000005}], foldChangeThreshold=$/fc, pThreshold=$/p)\nadjust = Controls([{name:\"fc\", label:\"Fold change\", type:\"number\", value:$/fc, min:0, max:3, step:0.1}, {name:\"p\", label:\"P below\", type:\"choice\", value:$/p, options:[0.05,0.01,0.001], closed:true}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "children": [
+                  "plot",
+                  "adjust"
+                ],
+                "component": "Column",
+                "id": "root"
+              },
+              {
+                "title": "Placenta at 4,300 m against sea level",
+                "points": [
+                  {
+                    "label": "HMOX2",
+                    "log2FoldChange": 2.8,
+                    "pValue": 5e-08
+                  }
+                ],
+                "foldChangeThreshold": {
+                  "@path": "/fc"
+                },
+                "pThreshold": {
+                  "@path": "/p"
+                },
+                "component": "VolcanoPlot",
+                "id": "plot"
+              },
+              {
+                "fields": [
+                  {
+                    "name": "fc",
+                    "label": "Fold change",
+                    "type": "number",
+                    "value": {
+                      "@path": "/fc"
+                    },
+                    "min": 0,
+                    "max": 3,
+                    "step": 0.1
+                  },
+                  {
+                    "name": "p",
+                    "label": "P below",
+                    "type": "choice",
+                    "value": {
+                      "@path": "/p"
+                    },
+                    "options": [
+                      0.05,
+                      0.01,
+                      0.001
+                    ],
+                    "closed": true
+                  }
+                ],
+                "component": "Controls",
+                "id": "adjust"
+              }
+            ],
+            "dataModel": {
+              "fc": 1,
+              "p": 0.05
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "three-questions",
+      "source": "root = Column([a, b, c])\na = Question(\"Which control group?\", [\"Sea level residents\",\"GTEx\"], note=\"GTEx has no placenta\")\nb = Question(\"Which sites?\", [\"Puno\",\"Lima\"], many=true)\nc = Question(\"How many clusters?\", [2, 5, 10], value=5)",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "children": [
+                  "a",
+                  "b",
+                  "c"
+                ],
+                "component": "Column",
+                "id": "root"
+              },
+              {
+                "question": "Which control group?",
+                "options": [
+                  "Sea level residents",
+                  "GTEx"
+                ],
+                "note": "GTEx has no placenta",
+                "component": "Question",
+                "id": "a"
+              },
+              {
+                "question": "Which sites?",
+                "options": [
+                  "Puno",
+                  "Lima"
+                ],
+                "many": true,
+                "component": "Question",
+                "id": "b"
+              },
+              {
+                "question": "How many clusters?",
+                "options": [
+                  2,
+                  5,
+                  10
+                ],
+                "value": 5,
+                "component": "Question",
+                "id": "c"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "form-every-field",
+      "source": "root = Form(\"Samples\", [{name:\"age\", label:\"Age\", type:\"number\", value:[18,65], min:0, max:90, unit:\"years\"}, {name:\"pairs\", label:\"Keep pairs\", type:\"boolean\", value:true}, {name:\"from\", label:\"Collected\", type:\"date\", value:[\"2026-11-02\",\"2026-11-30\"]}, {name:\"dates\", label:\"Dates\", type:\"table\", columns:[\"Sample\",\"Collected\",\"Checked\"], rows:[[\"S07\",\"2026-03-14\",true],[\"S11\",null,false]], edit:[\"Collected\"]}, {name:\"sheet\", label:\"Sample sheet\", type:\"file\", value:\"C:\\\\Data\\\\samples.csv\"}, {name:\"why\", label:\"Why\", type:\"text\", long:true, value:\"Two samples\\nwere swapped\", help:\"One or two lines\", when:{name:\"pairs\", is:true}}], note=\"Taken from the sample sheet\")",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "title": "Samples",
+                "fields": [
+                  {
+                    "name": "age",
+                    "label": "Age",
+                    "type": "number",
+                    "value": [
+                      18,
+                      65
+                    ],
+                    "min": 0,
+                    "max": 90,
+                    "unit": "years"
+                  },
+                  {
+                    "name": "pairs",
+                    "label": "Keep pairs",
+                    "type": "boolean",
+                    "value": true
+                  },
+                  {
+                    "name": "from",
+                    "label": "Collected",
+                    "type": "date",
+                    "value": [
+                      "2026-11-02",
+                      "2026-11-30"
+                    ]
+                  },
+                  {
+                    "name": "dates",
+                    "label": "Dates",
+                    "type": "table",
+                    "columns": [
+                      "Sample",
+                      "Collected",
+                      "Checked"
+                    ],
+                    "rows": [
+                      [
+                        "S07",
+                        "2026-03-14",
+                        true
+                      ],
+                      [
+                        "S11",
+                        null,
+                        false
+                      ]
+                    ],
+                    "edit": [
+                      "Collected"
+                    ]
+                  },
+                  {
+                    "name": "sheet",
+                    "label": "Sample sheet",
+                    "type": "file",
+                    "value": "C:\\Data\\samples.csv"
+                  },
+                  {
+                    "name": "why",
+                    "label": "Why",
+                    "type": "text",
+                    "long": true,
+                    "value": "Two samples\nwere swapped",
+                    "help": "One or two lines",
+                    "when": {
+                      "name": "pairs",
+                      "is": true
+                    }
+                  }
+                ],
+                "note": "Taken from the sample sheet",
+                "component": "Form",
+                "id": "root"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "controls-by-value",
+      "source": "$/top = 10\n$/mark = \"HMOX2\"\n$/cut = 0.001\nroot = Column([BarChart(\"Genes\", points=[{x:1,y:2,label:\"HMOX2\"},{x:2,y:1,label:\"EPAS1\"}], top=$/top, highlight=$/mark), Histogram(values=[1,2,2,3], threshold=$/cut), adjust])\nadjust = Controls([{name:\"top\", label:\"Bars\", type:\"number\", value:$/top, min:1, max:50}, {name:\"mark\", label:\"Name\", type:\"choice\", value:$/mark, options:[\"HMOX2\",\"EPAS1\"]}, {name:\"cut\", label:\"Cutoff\", type:\"choice\", value:$/cut, options:[{label:\"Strict\", value:0.001},{label:\"Usual\", value:0.05}]}])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "children": [
+                  "root_children_0",
+                  "root_children_1",
+                  "adjust"
+                ],
+                "component": "Column",
+                "id": "root"
+              },
+              {
+                "title": "Genes",
+                "points": [
+                  {
+                    "x": 1,
+                    "y": 2,
+                    "label": "HMOX2"
+                  },
+                  {
+                    "x": 2,
+                    "y": 1,
+                    "label": "EPAS1"
+                  }
+                ],
+                "top": {
+                  "@path": "/top"
+                },
+                "highlight": {
+                  "@path": "/mark"
+                },
+                "component": "BarChart",
+                "id": "root_children_0"
+              },
+              {
+                "values": [
+                  1,
+                  2,
+                  2,
+                  3
+                ],
+                "threshold": {
+                  "@path": "/cut"
+                },
+                "component": "Histogram",
+                "id": "root_children_1"
+              },
+              {
+                "fields": [
+                  {
+                    "name": "top",
+                    "label": "Bars",
+                    "type": "number",
+                    "value": {
+                      "@path": "/top"
+                    },
+                    "min": 1,
+                    "max": 50
+                  },
+                  {
+                    "name": "mark",
+                    "label": "Name",
+                    "type": "choice",
+                    "value": {
+                      "@path": "/mark"
+                    },
+                    "options": [
+                      "HMOX2",
+                      "EPAS1"
+                    ]
+                  },
+                  {
+                    "name": "cut",
+                    "label": "Cutoff",
+                    "type": "choice",
+                    "value": {
+                      "@path": "/cut"
+                    },
+                    "options": [
+                      {
+                        "label": "Strict",
+                        "value": 0.001
+                      },
+                      {
+                        "label": "Usual",
+                        "value": 0.05
+                      }
+                    ]
+                  }
+                ],
+                "component": "Controls",
+                "id": "adjust"
+              }
+            ],
+            "dataModel": {
+              "top": 10,
+              "mark": "HMOX2",
+              "cut": 0.001
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "words-of-the-trade",
+      "source": "root = Question(\"Keep PIN1 and the secretory genes?\", [\"Both\",\"Only PIN1\"])",
+      "messages": [
+        {
+          "version": "1.0",
+          "createSurface": {
+            "surfaceId": "answer",
+            "catalogId": "biorouter:science:v1",
+            "components": [
+              {
+                "question": "Keep PIN1 and the secretory genes?",
+                "options": [
+                  "Both",
+                  "Only PIN1"
+                ],
+                "component": "Question",
+                "id": "root"
+              }
+            ]
+          }
+        }
+      ]
     }
   ],
   "invalid": [
@@ -1126,6 +1857,298 @@
     {
       "name": "bad-bins",
       "source": "root = Histogram(values=[1,2],bins=0)"
+    },
+    {
+      "name": "look-is-a-word",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look=\"larger\")"
+    },
+    {
+      "name": "look-is-a-number",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look=2)"
+    },
+    {
+      "name": "look-is-true",
+      "source": "root = BarChart(points=[{x:1,y:2,label:\"A\"},{x:2,y:5,label:\"B\"}],look=true)"
+    },
+    {
+      "name": "option-labels-the-same",
+      "source": "root = Question(\"Which?\", [\"Stage II\",\"Stage\u00a0II\"])"
+    },
+    {
+      "name": "option-label-unseen",
+      "source": "root = Question(\"Which?\", [\"Stage II\",\"\u200b\"])"
+    },
+    {
+      "name": "option-value-unknown",
+      "source": "root = Question(\"Which?\", [\"Stage II\",\"Stage III\"], value=\"Stage IV\")"
+    },
+    {
+      "name": "many-without-a-list",
+      "source": "root = Question(\"Which?\", [\"Stage II\",\"Stage III\"], value=\"Stage II\", many=true)"
+    },
+    {
+      "name": "one-with-a-list",
+      "source": "root = Question(\"Which?\", [\"Stage II\",\"Stage III\"], value=[\"Stage II\"])"
+    },
+    {
+      "name": "four-questions",
+      "source": "root = Column([Question(\"Which?\", [\"A\",\"B\"]), Question(\"Which?\", [\"A\",\"B\"]), Question(\"Which?\", [\"A\",\"B\"]), Question(\"Which?\", [\"A\",\"B\"])])"
+    },
+    {
+      "name": "question-and-form",
+      "source": "root = Column([Question(\"Which?\", [\"A\",\"B\"]), Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\"}])])"
+    },
+    {
+      "name": "two-forms",
+      "source": "root = Column([Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\"}]), Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\"}])])"
+    },
+    {
+      "name": "questions-over-two-views",
+      "source": "root = Question(\"Which?\", [\"A\",\"B\"])\nsurface(\"more\")\nroot = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\"}])"
+    },
+    {
+      "name": "thirteen-fields",
+      "source": "root = Form(\"Run\", [{name:\"f0\", label:\"F\", type:\"text\"}, {name:\"f1\", label:\"F\", type:\"text\"}, {name:\"f2\", label:\"F\", type:\"text\"}, {name:\"f3\", label:\"F\", type:\"text\"}, {name:\"f4\", label:\"F\", type:\"text\"}, {name:\"f5\", label:\"F\", type:\"text\"}, {name:\"f6\", label:\"F\", type:\"text\"}, {name:\"f7\", label:\"F\", type:\"text\"}, {name:\"f8\", label:\"F\", type:\"text\"}, {name:\"f9\", label:\"F\", type:\"text\"}, {name:\"f10\", label:\"F\", type:\"text\"}, {name:\"f11\", label:\"F\", type:\"text\"}, {name:\"f12\", label:\"F\", type:\"text\"}])"
+    },
+    {
+      "name": "thirteen-options",
+      "source": "root = Question(\"Which?\", [\"A0\", \"A1\", \"A2\", \"A3\", \"A4\", \"A5\", \"A6\", \"A7\", \"A8\", \"A9\", \"A10\", \"A11\", \"A12\"])"
+    },
+    {
+      "name": "question-from-the-data",
+      "source": "$/q = \"Stage II\"\nroot = Question(\"Which?\", [$/q, \"Stage III\"])"
+    },
+    {
+      "name": "form-value-from-the-data",
+      "source": "$/v = 3\nroot = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"number\", value:$/v}])"
+    },
+    {
+      "name": "waits-for-a-later-field",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\", when:{name:\"b\", is:\"x\"}}, {name:\"b\", label:\"A\", type:\"choice\", options:[\"x\",\"y\"]}])"
+    },
+    {
+      "name": "field-names-the-same",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\"}, {name:\"a\", label:\"B\", type:\"text\"}])"
+    },
+    {
+      "name": "range-upside-down",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"number\", min:5, max:5}])"
+    },
+    {
+      "name": "step-of-nothing",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"number\", step:0}])"
+    },
+    {
+      "name": "number-outside",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"number\", min:1, max:5, value:6}])"
+    },
+    {
+      "name": "range-outside",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"number\", min:1, max:5, value:[4,2]}])"
+    },
+    {
+      "name": "more-but-required",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\", more:true, required:true}])"
+    },
+    {
+      "name": "field-label-unseen",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"\u2800\", type:\"text\"}])"
+    },
+    {
+      "name": "table-row-too-short",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"S\",\"T\"], rows:[[\"s1\",\"t1\"],[\"s2\"]]}])"
+    },
+    {
+      "name": "table-rows-with-one-name",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"S\",\"T\"], rows:[[\"s1\",\"t1\"],[\"s1\",\"t2\"]]}])"
+    },
+    {
+      "name": "table-row-without-a-name",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"S\",\"T\"], rows:[[\"s1\",\"t1\"],[null,\"t2\"]]}])"
+    },
+    {
+      "name": "table-row-name-too-long",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"S\",\"T\"], rows:[[\"s1\",\"t1\"],[\"sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss\",\"t2\"]]}])"
+    },
+    {
+      "name": "table-edits-its-names",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"S\",\"T\"], rows:[[\"s1\",\"t1\"],[\"s2\",\"t2\"]], edit:[\"S\"]}])"
+    },
+    {
+      "name": "table-edits-no-column",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"S\",\"T\"], rows:[[\"s1\",\"t1\"],[\"s2\",\"t2\"]], edit:[\"U\"]}])"
+    },
+    {
+      "name": "table-cell-too-long-to-edit",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"S\",\"T\"], rows:[[\"s1\",\"t1\"],[\"s2\",\"ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt\"]], edit:[\"T\"]}])"
+    },
+    {
+      "name": "table-picks-and-edits",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"S\",\"T\"], rows:[[\"s1\",\"t1\"],[\"s2\",\"t2\"]], edit:[\"T\"], value:[\"s1\"]}])"
+    },
+    {
+      "name": "table-picks-no-row",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"S\",\"T\"], rows:[[\"s1\",\"t1\"],[\"s2\",\"t2\"]], value:[\"s3\"]}])"
+    },
+    {
+      "name": "table-picks-too-many",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"S\"], rows:[[\"s0\"], [\"s1\"], [\"s2\"], [\"s3\"], [\"s4\"], [\"s5\"], [\"s6\"], [\"s7\"], [\"s8\"]], value:[\"s0\", \"s1\", \"s2\", \"s3\", \"s4\", \"s5\", \"s6\", \"s7\", \"s8\"]}])"
+    },
+    {
+      "name": "path-from-nowhere",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"file\", value:\"Downloads/a.csv\"}])"
+    },
+    {
+      "name": "path-on-two-lines",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"file\", value:\"/data\\n/a.csv\"}])"
+    },
+    {
+      "name": "control-without-a-path",
+      "source": "root = Column([Histogram(values=[1,2]), Controls([{name:\"v\", label:\"V\", type:\"number\", value:1}])])"
+    },
+    {
+      "name": "control-without-a-start",
+      "source": "root = Column([Histogram(values=[1,2], threshold=$/v), Controls([{name:\"v\", label:\"V\", type:\"number\", value:$/v}])])"
+    },
+    {
+      "name": "control-nothing-reads",
+      "source": "$/v = 1\nroot = Column([Histogram(values=[1,2]), Controls([{name:\"v\", label:\"V\", type:\"number\", value:$/v}])])"
+    },
+    {
+      "name": "control-of-text",
+      "source": "$/v = \"x\"\nroot = Column([Histogram(values=[1,2,3], threshold=$/v), k])\nk = Controls([{name:\"v\", label:\"V\", type:\"text\", value:$/v}])"
+    },
+    {
+      "name": "control-of-several",
+      "source": "$/v = [\"x\"]\nroot = Column([DataFrameViewer(columns=$/v, rows=[[1]]), k])\nk = Controls([{name:\"v\", label:\"V\", type:\"choice\", options:[\"x\",\"y\"], many:true, value:$/v}])"
+    },
+    {
+      "name": "control-outside-its-range",
+      "source": "$/v = 9\nroot = Column([Histogram(values=[1,2,3], threshold=$/v), k])\nk = Controls([{name:\"v\", label:\"V\", type:\"number\", max:5, value:$/v}])"
+    },
+    {
+      "name": "five-controls",
+      "source": "$/v = 1\nroot = Column([Histogram(values=[1,2], threshold=$/v), Controls([{name:\"v0\", label:\"V\", type:\"number\", value:$/v}, {name:\"v1\", label:\"V\", type:\"number\", value:$/v}, {name:\"v2\", label:\"V\", type:\"number\", value:$/v}, {name:\"v3\", label:\"V\", type:\"number\", value:$/v}, {name:\"v4\", label:\"V\", type:\"number\", value:$/v}])])"
+    },
+    {
+      "name": "asks-a-password",
+      "source": "root = Question(\"What is the password?\", [\"A\",\"B\"])"
+    },
+    {
+      "name": "asks-in-a-note",
+      "source": "root = Question(\"Which?\", [\"A\",\"B\"], note=\"Or paste the API token\")"
+    },
+    {
+      "name": "asks-in-a-title",
+      "source": "root = Form(\"Recovery phrase\", [{name:\"a\", label:\"A\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-in-a-label",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"Your PIN\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-in-a-name",
+      "source": "root = Form(\"Run\", [{name:\"ssh_key\", label:\"A\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-in-a-help",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\", help:\"The one time code\"}])"
+    },
+    {
+      "name": "asks-unseen",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"Pass\u200bcode\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-in-a-column",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"table\", columns:[\"User\",\"Secret\"], rows:[[\"u\",\"\"]], edit:[\"Secret\"]}])"
+    },
+    {
+      "name": "asks-in-a-control",
+      "source": "$/v = 1\nroot = Column([Histogram(values=[1,2,3], threshold=$/v), k])\nk = Controls([{name:\"v\", label:\"CVV\", type:\"number\", value:$/v}])"
+    },
+    {
+      "name": "asks-for-pw",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"PW\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-for-passwd",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"DB Passwd\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-for-pwd",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"pwd\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-for-passphrase",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"Key passphrase\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-for-code",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"Verification code\", type:\"text\"}])"
+    },
+    {
+      "name": "suggests-ssh-key",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"file\", value:\"~/.ssh/id_rsa\"}])"
+    },
+    {
+      "name": "suggests-ssh-folder",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"file\", value:\"~/.SSH\"}])"
+    },
+    {
+      "name": "suggests-cloud-keys",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"file\", value:\"~/.aws/credentials\"}])"
+    },
+    {
+      "name": "suggests-env-file",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"file\", value:\"/data/run/.env\"}])"
+    },
+    {
+      "name": "suggests-windows-passwords",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"file\", value:\"C:\\\\Users\\\\a\\\\.pgpass\"}])"
+    },
+    {
+      "name": "suggests-certificate",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"file\", value:\"/etc/tls/server.pem\"}])"
+    },
+    {
+      "name": "key-in-a-note",
+      "source": "root = Question(\"Which?\", [{label:\"A\", note:\"sk-ant-aaaaaaaaaaaaaaaaaaaaaaaa\"}, \"B\"])"
+    },
+    {
+      "name": "key-in-a-label",
+      "source": "root = Question(\"Which?\", [\"A\", \"Use AKIAAAAAAAAAAAAAAAAA\"])"
+    },
+    {
+      "name": "key-as-a-value",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\", value:\"gsk_aaaaaaaaaaaaaaaaaaaaaaaa\"}])"
+    },
+    {
+      "name": "asks-for-mfa",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"MFA code\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-for-2fa",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"2FA code\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-for-ssn-spelled-out",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"Social security number\", type:\"text\"}])"
+    },
+    {
+      "name": "asks-for-bank-account",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"Bank account and routing number\", type:\"text\"}])"
+    },
+    {
+      "name": "hugging-face-key-in-a-question",
+      "source": "root = Question(\"Use hf_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?\", [\"Yes\", \"No\"])"
+    },
+    {
+      "name": "github-key-as-a-value",
+      "source": "root = Form(\"Run\", [{name:\"a\", label:\"A\", type:\"text\", value:\"ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}])"
+    },
+    {
+      "name": "github-key-in-a-label",
+      "source": "root = Question(\"Which?\", [\"A\", \"github_pat_aaaaaaaaaaaaaaaaaaaaaa\"])"
     }
   ],
   "markup": [

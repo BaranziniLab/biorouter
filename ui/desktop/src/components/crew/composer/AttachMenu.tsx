@@ -51,10 +51,12 @@ export function AttachMenu({
         <TooltipContent>{composerCopy.attach}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent align="end" side="right" sideOffset={4} className="crew-menu">
-        <DropdownMenuItem disabled={uploading} onSelect={onUpload}>
+        <DropdownMenuItem action="upload" disabled={uploading} onSelect={onUpload}>
           {composerCopy.upload}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onSharePath}>{composerCopy.sharePath}</DropdownMenuItem>
+        <DropdownMenuItem action="share-path" onSelect={onSharePath}>
+          {composerCopy.sharePath}
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

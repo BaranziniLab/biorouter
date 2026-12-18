@@ -6,8 +6,13 @@ import { isMacPlatform } from '../ui/copy';
 import SkillsView from './SkillsView';
 import { SKILLS_COPY } from './copy';
 import { CREDITS_COPY } from '../baam/copy';
+import { CARD_COPY } from '../library/copy';
+import { CURATOR, fact, madeBy } from '../library/cardTestHelpers';
 import { resetMarketplaceCreditsForTest } from '../baam/credits';
 import type { CatalogBundle, CatalogSkill, CatalogView } from '../../api';
+import { resetPanelStoreForTests } from '../artifacts/panel/panelStore';
+import { writingBundle } from './bundleTestHelpers';
+import { itemLabel, menuKeys } from '../../test/menuKeys';
 
 const mocks = vi.hoisted(() => ({
   skillCatalogHandler: vi.fn(),
@@ -70,11 +75,17 @@ vi.mock('../ui/scroll-area', () => ({
 }));
 vi.mock('../baam/BrowseSkillsModal', () => ({ default: () => null }));
 // The side panel itself has its own suites; here it only has to show which file it was handed.
-vi.mock('../artifacts/ArtifactViewer', () => ({
-  default: ({ artifact }: { artifact: { path?: string } | null }) => (
-    <div data-testid="artifact-viewer">{artifact?.path}</div>
-  ),
-}));
+// The panel stands in for the real viewer: it names the file the page's panel shows in front.
+vi.mock('../artifacts/ArtifactViewer', async () => {
+  const { usePanel } = await import('../artifacts/panel/usePanel');
+  const { activeTabOf, currentEntry } = await import('../artifacts/panel/panelHistory');
+  return {
+    default: function PanelStandIn({ panelKey }: { panelKey: `view:${string}` }) {
+      const place = currentEntry(activeTabOf(usePanel(panelKey)))?.place;
+      return <div data-testid="artifact-viewer">{place?.kind === 'file' ? place.path : null}</div>;
+    },
+  };
+});
 vi.mock('./AddSkillModal', () => ({ default: () => null }));
 vi.mock('./CustomSkillModal', () => ({ default: () => null }));
 
@@ -138,7 +149,7 @@ async function openRowMenu(name: string) {
   const row = await rowOf(name);
   await user.click(within(row).getByRole('button', { name: SKILLS_COPY.moreActionsNamed(name) }));
   await screen.findByRole('menu');
-  const items = screen.getAllByRole('menuitem').map((item) => item.textContent ?? '');
+  const items = screen.getAllByRole('menuitem').map(itemLabel);
   return { user, items };
 }
 
@@ -155,6 +166,7 @@ function filterField() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetPanelStoreForTests();
   mocks.overrides.clear();
   resetMarketplaceCreditsForTest();
   // @ts-expect-error test shim
@@ -168,7 +180,7 @@ describe('SkillsView', () => {
    * loaded by the model and had no row here, because this view scanned three
    * roots against the backend's seven.
    */
-  it('lists extension-bundled skills in their own group', async () => {
+  it('lists extension-bundled skills in a group of their own, open from the start', async () => {
     serve({
       skills: [
         skill('my-skill'),
@@ -179,9 +191,11 @@ describe('SkillsView', () => {
       ],
     });
     render(<SkillsView />);
-    await showLocal();
-    await screen.findByText('word');
-    expect(screen.getByText(/From BiorOffice/)).toBeInTheDocument();
+    // No click: what is installed is on the page as it opens.
+    const row = await rowOf('word');
+    expect(row).toHaveTextContent('BiorOffice · word does things');
+    // The one group there is names itself beside Local instead of under it.
+    expect(screen.getByText(SKILLS_COPY.groups.extensions)).toBeInTheDocument();
     expect(screen.getByText(/^Personal$/)).toBeInTheDocument();
   });
 
@@ -189,9 +203,9 @@ describe('SkillsView', () => {
    * Principle 10: names, not ids (V3-R3-5). The catalog reports the extension's config key
    * (`cdwagent`); the heading's caps style hid the difference on screen, but a screen reader
    * read the key, and `codegraphagent` would have read as one word instead of the name the
-   * marketplace gives it. The one name resolver decides, and the groups sit in the order they read.
+   * marketplace gives it. The one name resolver decides, on each row of the one group they share.
    */
-  it('names an extension group by its display name, not its config key', async () => {
+  it('names the extension a skill came with by its display name, not its config key', async () => {
     const supplied = (extension: string) => ({
       sourceRoot: `/extensions/${extension}/skills`,
       source: { kind: 'extension' as const, extension, label: extension },
@@ -204,13 +218,19 @@ describe('SkillsView', () => {
       ],
     });
     render(<SkillsView />);
-    await showLocal();
     await screen.findByText('cohorts');
-    for (const name of ['BiorOffice', 'CodeGraph for Biorouter', 'UCSF Clinical Data Warehouse']) {
-      expect(screen.getByText(new RegExp(SKILLS_COPY.groups.extension(name)))).toBeInTheDocument();
+    expect(screen.getAllByText(SKILLS_COPY.groups.extensions)).toHaveLength(1);
+    for (const [name, extension] of [
+      ['word', 'BiorOffice'],
+      ['callers', 'CodeGraph for Biorouter'],
+      ['cohorts', 'UCSF Clinical Data Warehouse'],
+    ]) {
+      // The row's description is what a reader hears after its name.
+      expect(
+        within(await rowOf(name)).getByRole('button', { name, description: /./ })
+      ).toHaveAccessibleDescription(extension + ' · ' + name + ' does things');
     }
-    // The heading's text is its accessible name, so none of the raw keys is what a reader hears.
-    expect(screen.queryByText(/From (cdwagent|codegraphagent|bioroffice)\b/)).toBeNull();
+    expect(screen.queryByText(/\b(cdwagent|codegraphagent|bioroffice)\b/)).toBeNull();
   });
 
   /**
@@ -248,6 +268,41 @@ describe('SkillsView', () => {
     // One stretched opener for the whole row.
     const row = await rowOf('my-skill');
     expect(row.querySelectorAll('[data-library-open]')).toHaveLength(1);
+  });
+
+  it('gives each item of a skill row a letter, and runs the one pressed', async () => {
+    render(<SkillsView />);
+    const { user } = await openRowMenu('my-skill');
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      ['Turn off', 'T'],
+      [SKILLS_COPY.openFolder, 'O'],
+      [SKILLS_COPY.copySkillMd, 'C'],
+      [SKILLS_COPY.delete, 'Backspace'],
+      ['Show details', 'V'],
+    ]);
+    await user.keyboard('o');
+    expect(window.electron.openDirectoryInExplorer).toHaveBeenCalledWith('/skills/my-skill');
+
+    await openRowMenu('my-skill');
+    await user.keyboard('{Backspace}');
+    expect(await screen.findByRole('dialog')).toHaveTextContent('my-skill');
+    expect(mocks.removeSkillPackage).not.toHaveBeenCalled();
+  });
+
+  it('has the same letters in the card, less the switch and the details it already is', async () => {
+    const user = userEvent.setup();
+    render(<SkillsView />);
+    const card = await openCard('my-skill');
+    await user.click(
+      within(card).getByRole('button', { name: SKILLS_COPY.moreActionsNamed('my-skill') })
+    );
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [SKILLS_COPY.openFolder, 'O'],
+      [SKILLS_COPY.copySkillMd, 'C'],
+      [SKILLS_COPY.delete, 'Backspace'],
+    ]);
+    await user.keyboard('o');
+    expect(window.electron.openDirectoryInExplorer).toHaveBeenCalledWith('/skills/my-skill');
   });
 
   it('names each ⋯ button by its row, so a screen reader can tell them apart', async () => {
@@ -330,13 +385,15 @@ describe('SkillsView', () => {
     expect(await screen.findByText('HyperFrames')).toBeInTheDocument();
     expect(screen.getByText(/^Personal$/)).toBeInTheDocument();
 
-    // Collapsed, the row is the name and one line: no entry point, no members.
-    expect(screen.getByText(SKILLS_COPY.bundleSummary(2, '0.8.12'))).toBeInTheDocument();
-    expect(screen.queryByText(SKILLS_COPY.entryPoint('hyperframes'))).not.toBeInTheDocument();
+    // The row is the name and one line: no version, no entry point, no members.
+    expect(screen.getByText(SKILLS_COPY.bundleSummary(2))).toBeInTheDocument();
+    expect(await rowOf('HyperFrames')).not.toHaveTextContent('0.8.12');
+    expect(screen.queryByText(SKILLS_COPY.entryPoint)).not.toBeInTheDocument();
     expect(screen.queryByText('media-use')).not.toBeInTheDocument();
 
-    await openCard('HyperFrames');
-    expect(screen.getByText(SKILLS_COPY.entryPoint('hyperframes'))).toBeInTheDocument();
+    const card = await openCard('HyperFrames');
+    expect(fact(card, SKILLS_COPY.entryPoint)).toBe(SKILLS_COPY.entryPoint + ' hyperframes');
+    expect(fact(card, CARD_COPY.version)).toBe(CARD_COPY.version + ' 0.8.12');
     const list = await within(screen.getByRole('dialog')).findByRole('list');
     const items = within(list).getAllByRole('listitem');
     expect(items).toHaveLength(2);
@@ -385,9 +442,7 @@ describe('SkillsView', () => {
     await openCard('HyperFrames');
     const members = within(screen.getByRole('dialog')).getByText('media-use');
     // The same name, in the same row, is body font here too.
-    expect(screen.getByText(SKILLS_COPY.entryPoint('hyperframes')).className).not.toMatch(
-      /font-mono/
-    );
+    expect(screen.getByText('hyperframes', { selector: 'dd' }).className).not.toMatch(/font-mono/);
 
     expect(members.className).not.toMatch(/font-mono/);
     for (let node = members.parentElement; node; node = node.parentElement) {
@@ -476,7 +531,7 @@ describe('SkillsView', () => {
     expect(await screen.findByText(/Could not read the skill catalog/)).toBeInTheDocument();
     // The failure is the only thing said. An empty state beside it would be the
     // "there are no skills" claim this test is named for, in a second voice.
-    expect(screen.queryByText(/Nothing here yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing here yet|of your own yet/)).not.toBeInTheDocument();
   });
 
   /** The page title is the shared header's `<h1>`, not a heading of this view's own. */
@@ -523,11 +578,11 @@ describe('SkillsView', () => {
     expect(screen.queryByRole('button', { name: /Browse skills|Add custom skill/ })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: SKILLS_COPY.add }));
-    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      SKILLS_COPY.browse,
-      SKILLS_COPY.fromSource,
-      SKILLS_COPY.write,
-      SKILLS_COPY.bulk,
+    expect(menuKeys(screen.getByRole('menu'))).toEqual([
+      [SKILLS_COPY.browse, 'B'],
+      [SKILLS_COPY.fromSource, 'F'],
+      [SKILLS_COPY.write, 'N'],
+      [SKILLS_COPY.bulk, 'S'],
     ]);
   });
 });
@@ -547,11 +602,16 @@ describe('SkillsView', () => {
 describe('SkillsView empty and loading states', () => {
   const skeletons = () => document.querySelectorAll('[data-slot="skeleton"]');
 
-  it('offers a way out of an empty catalog instead of a bare line of prose', async () => {
+  it('offers a way to a first skill of your own, in the menu that adds one', async () => {
     serve({});
     render(<SkillsView />);
 
-    expect(await screen.findByRole('button', { name: /Write a skill/i })).toBeInTheDocument();
+    // The skills built into Biorouter are there, so nothing on the page may read as empty.
+    expect(await screen.findByRole('heading', { name: /^Local/ })).toBeInTheDocument();
+    expect(screen.queryByText(/ yet\b/)).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Add skill/ }));
+    expect(await screen.findByRole('menuitem', { name: /Write a skill/i })).toBeInTheDocument();
   });
 
   it('says a search matched nothing without claiming the catalog is empty', async () => {
@@ -562,7 +622,7 @@ describe('SkillsView empty and loading states', () => {
     fireEvent.change(filterField(), { target: { value: 'zzz' } });
 
     expect(await screen.findByText(/Nothing matches “zzz”/)).toBeInTheDocument();
-    expect(screen.queryByText(/Nothing here yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing here yet|of your own yet/)).not.toBeInTheDocument();
   });
 
   it('shows rows in the shape of rows while the catalog first loads', async () => {
@@ -570,7 +630,7 @@ describe('SkillsView empty and loading states', () => {
     render(<SkillsView />);
 
     await waitFor(() => expect(skeletons().length).toBeGreaterThan(0));
-    expect(screen.queryByText(/Nothing here yet/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Nothing here yet|of your own yet/)).not.toBeInTheDocument();
   });
 
   it('keeps the rows on screen while a rescan is in flight', async () => {
@@ -643,7 +703,7 @@ describe('SkillsView built-in bundles', () => {
     });
     render(<SkillsView />);
 
-    await showLocal(true);
+    await showLocal();
     expect(await rowOf('shipped-bundle')).toBeVisible();
     const { items } = await openRowMenu('shipped-bundle');
     expect(items).not.toContain(SKILLS_COPY.delete);
@@ -659,7 +719,7 @@ describe('SkillsView built-in bundles', () => {
       skills: [skill('update-soul', { builtin: true, bundle: 'knowledge-bases' })],
     });
     render(<SkillsView />);
-    await showLocal(true);
+    await showLocal();
     const card = await openCard('Knowledge');
     fireEvent.click(within(card).getByRole('switch', { name: 'Knowledge' }));
     await waitFor(() =>
@@ -677,6 +737,7 @@ describe('SkillsView built-in bundles', () => {
 
     const { items } = await openRowMenu('hyperframes');
     expect(items).toContain(SKILLS_COPY.delete);
+    expect(new Map(menuKeys(screen.getByRole('menu'))).get(SKILLS_COPY.delete)).toBe('Backspace');
   });
 });
 
@@ -788,7 +849,7 @@ describe('SkillsView search', () => {
     await showLocal();
     await screen.findByText('word');
     expect(screen.getByText(/^Personal$/)).toBeInTheDocument();
-    expect(screen.getByText(/From BiorOffice/)).toBeInTheDocument();
+    expect(screen.getByText(SKILLS_COPY.groups.extensions)).toBeInTheDocument();
     expect(
       screen.queryByRole('heading', {
         level: 2,
@@ -930,7 +991,21 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
   const FROM = 'From bioSkills by GPTomics (MIT), packaged for Biorouter by the Baranzini Lab.';
   const CURATED = 'Curated and organized by Wanjun Gu, Baranzini Lab, UCSF.';
 
-  it("shows a package's credit on its row, and its menu offers its record", async () => {
+  /** The card, as it opens, where a skill says who made it. A row carries no mark for it. */
+  async function cardOf(name: string) {
+    const row = await rowOf(name);
+    expect(within(row).queryByRole('button', { name: /^About / })).toBeNull();
+    expect(row).not.toHaveTextContent(/Curated|Adapted|Made by|packaged for/);
+    const card = await openCard(name);
+    expect(within(card).queryByRole('button', { name: 'Details' })).toBeNull();
+    return card;
+  }
+  async function close(dialog: HTMLElement) {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  }
+
+  it("shows a package's credit in its card, with its record one link away", async () => {
     serve({
       skills: [
         skill('single-cell-clustering', { bundle: 'single-cell', slug: 'single-cell/clustering' }),
@@ -945,19 +1020,18 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
       ],
     });
     render(<SkillsView />);
-    expect(
-      await screen.findByRole('button', { name: `About ${CREDITS_COPY.tipLabel('single-cell')}` })
-    ).toHaveAccessibleDescription(`${FROM} ${CURATED}`);
-    // The glyph's accessible description is the only copy of the credit on the row.
-    const row = within(await rowOf('single-cell'));
-    expect(row.getByText(FROM, { exact: false })).toHaveClass('sr-only');
-    expect(row.getByRole('button', { name: 'single-cell' })).not.toHaveTextContent(FROM);
+    const card = await cardOf('single-cell');
+    expect(fact(card, CARD_COPY.madeBy)).toBe(madeBy(FROM));
+    expect(fact(card, CARD_COPY.curatedBy)).toBe(CURATOR);
 
-    const { user } = await openRowMenu('single-cell');
-    await user.click(screen.getByRole('menuitem', { name: CREDITS_COPY.showProvenance }));
+    fireEvent.click(within(card).getByRole('button', { name: CREDITS_COPY.showProvenance }));
     expect(await screen.findByTestId('artifact-viewer')).toHaveTextContent(
       '/skills/single-cell/PROVENANCE.md'
     );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // The record has one door, beside the credit it belongs to.
+    await openRowMenu('single-cell');
+    expect(screen.queryByRole('menuitem', { name: CREDITS_COPY.showProvenance })).toBeNull();
   });
 
   it("shows a skill's own front matter credit, and the catalog's line for one without", async () => {
@@ -974,20 +1048,18 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
       ],
     });
     render(<SkillsView />);
-    const tip = (name: string) =>
-      screen.findByRole('button', { name: `About ${CREDITS_COPY.tipLabel(name)}` });
-    expect(await tip('code-simplifier')).toHaveAccessibleDescription(
-      `Adapted from code-simplifier plugin by Anthropic (Apache-2.0). ${CURATED}`
-    );
-    expect(await tip('phi-deidentification')).toHaveAccessibleDescription(
-      `Adapted from medsci-skills by Aperivue (MIT). ${CURATED}`
-    );
-    expect(
-      screen.queryByRole('button', { name: `About ${CREDITS_COPY.tipLabel('my-own-skill')}` })
-    ).toBeNull();
+    for (const [name, credit] of [
+      ['code-simplifier', 'Adapted from code-simplifier plugin by Anthropic (Apache-2.0).'],
+      ['phi-deidentification', 'Adapted from medsci-skills by Aperivue (MIT).'],
+    ]) {
+      const card = await cardOf(name);
+      expect(fact(card, CARD_COPY.madeBy)).toBe(madeBy(credit));
+      expect(fact(card, CARD_COPY.curatedBy)).toBe(CURATOR);
+      expect(within(card).queryByRole('button', { name: CREDITS_COPY.showProvenance })).toBeNull();
+      await close(card);
+    }
+    expect(await cardOf('my-own-skill')).not.toHaveTextContent(/Curated|Adapted|Made by/);
   });
-
-  const tipName = (name: string) => `About ${CREDITS_COPY.tipLabel(name)}`;
 
   // Only Biorouter's own root holds BAAM installs. The same names in another root are somebody
   // else's skills, and the catalog's line (and the lab's curator) would misname them.
@@ -1018,13 +1090,14 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
       ],
     });
     render(<SkillsView />);
-    expect(
-      await screen.findByRole('button', { name: tipName('phi-deidentification') })
-    ).toBeTruthy();
     await showLocal();
+    const credited = await cardOf('phi-deidentification');
+    expect(fact(credited, CARD_COPY.curatedBy)).toBe(CURATOR);
+    await close(credited);
     for (const name of ['skill-creator', 'python-scripting', 'r-scripting', 'frontend-design']) {
-      expect(await screen.findByText(name)).toBeTruthy();
-      expect(screen.queryByRole('button', { name: tipName(name) }), name).toBeNull();
+      const details = await cardOf(name);
+      expect(details, name).not.toHaveTextContent(/Curated|Adapted|Made by|packaged for/);
+      await close(details);
     }
   });
 
@@ -1043,43 +1116,142 @@ describe('SkillsView, where each item came from (provenance plan, step 3)', () =
       ],
     });
     render(<SkillsView />);
-    expect(await screen.findByText('superpowers')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: tipName('superpowers') })).toBeNull();
+    expect(await cardOf('superpowers')).not.toHaveTextContent(
+      /Curated|Adapted|Made by|packaged for/
+    );
   });
 
-  // A package row shows its credit the way a skill row does: the glyph after the name, there
-  // without opening the row.
-  it("shows a collapsed package's credit after its name, as a skill row does", async () => {
+  it('names the extension a skill came with once, and puts Off first on every row', async () => {
+    const off = { ...state, machineEnabled: false, effective: false };
+    const source = { kind: 'extension', extension: 'bioroffice', label: 'BiorOffice' } as const;
     serve({
       skills: [
-        skill('single-cell-clustering', { bundle: 'single-cell', slug: 'single-cell/clustering' }),
-      ],
-      bundles: [
-        bundle('single-cell', ['single-cell-clustering'], {
-          credit: FROM,
-          curatedBy: CURATED,
-          origin: 'third-party',
+        skill('form-filler', {
+          source,
+          state: off,
+          description: 'BiorOffice forms. Fills in a form.',
         }),
+        skill('bioroffice-charts', { source, state: off, description: 'Draws a chart.' }),
+        skill('margin-notes', {
+          source,
+          state: off,
+          description: 'Reads the notes in a document.',
+        }),
+        skill('my-own-skill', { state: off, description: 'Mine.' }),
       ],
     });
     render(<SkillsView />);
-    const tip = await screen.findByRole('button', { name: tipName('single-cell') });
-    expect(tip).toHaveAccessibleDescription(`${FROM} ${CURATED}`);
-    // Outside the disclosure (an InfoTip never sits inside a button), on the name's line.
-    const disclosure = (await rowOf('single-cell')).querySelector<HTMLElement>(
-      '[data-library-open]'
-    )!;
-    expect(disclosure.contains(tip)).toBe(false);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    const nameLine = await rowOf('single-cell');
-    expect(nameLine.contains(tip)).toBe(true);
+    await showLocal();
+    for (const [name, line] of [
+      ['form-filler', 'Off · BiorOffice forms. Fills in a form.'],
+      ['bioroffice-charts', 'Off · Draws a chart.'],
+      ['margin-notes', 'Off · BiorOffice · Reads the notes in a document.'],
+      ['my-own-skill', 'Off · Mine.'],
+    ]) {
+      const opener = (await rowOf(name)).querySelector('[data-library-open]');
+      expect(opener).toHaveAccessibleDescription(line);
+    }
+  });
+});
 
-    // The glyph opens its tip and leaves the row as it was.
-    const user = userEvent.setup();
-    await user.click(tip);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    // The text under the name still opens it, as the whole text block did.
-    await user.click(disclosure);
-    expect(await screen.findByRole('dialog')).toHaveTextContent('single-cell');
+describe('a bundle of skills', () => {
+  const NAME = 'wanjun-writing-skills';
+  const EMAIL = 'wanjun-email-style';
+  beforeEach(() => sessionStorage.removeItem('biorouter:library-folds'));
+
+  async function openBundle() {
+    const row = await rowOf(NAME);
+    fireEvent.click(
+      within(row).getByRole('button', { name: `Show the 6 skills in ${NAME}`, expanded: false })
+    );
+  }
+
+  it('is one row that opens to its six skills, in the daemon’s order', async () => {
+    const view = writingBundle([EMAIL, 'wanjun-slide-style']);
+    serve({ ...view, skills: [...view.skills, skill('zotero')] });
+    render(<SkillsView />);
+    await rowOf(NAME);
+    expect(rowNames()).toEqual([NAME, 'zotero']);
+    expect(
+      within(await rowOf(NAME)).getByRole('button', { name: NAME })
+    ).toHaveAccessibleDescription(/^4 of 6 on · Wanjun Gu's shared writing voice/);
+
+    await openBundle();
+    expect(rowNames()).toEqual([NAME, ...view.bundles[0].skills, 'zotero']);
+    const line = (name: string, kind: string) =>
+      document
+        .querySelector(`[data-skill-row="${kind}"] [aria-label="${name}"][data-library-open]`)
+        ?.closest('[data-skill-row]');
+    expect(line(EMAIL, 'member')).toHaveTextContent(/Off · Write or rewrite emails/);
+    // A member is switched on its own, and offers no removal of what a link bundle holds.
+    expect(within(line(EMAIL, 'member') as HTMLElement).getByRole('switch')).not.toBeChecked();
+  });
+
+  it('saves the bundle’s own choice for all of it, and a skill’s for one', async () => {
+    serve(writingBundle([EMAIL]));
+    render(<SkillsView />);
+    const all = within(await rowOf(NAME)).getByRole('checkbox', { name: NAME });
+    expect(all).toHaveAttribute('aria-checked', 'mixed');
+    fireEvent.click(all);
+    await waitFor(() => expect(mocks.overrides.get(NAME + '/')).toBe(true));
+
+    await openBundle();
+    fireEvent.click(await screen.findByRole('switch', { name: 'wanjun-slide-style' }));
+    await waitFor(() => expect(mocks.overrides.get('wanjun-slide-style')).toBe(false));
+  });
+
+  it('opens one card for the bundle and one for a skill in it, with the command to type', async () => {
+    serve(writingBundle());
+    render(<SkillsView />);
+    const card = await openCard(NAME);
+    expect(within(card).getAllByRole('listitem')).toHaveLength(6);
+    expect(card).not.toHaveTextContent(SKILLS_COPY.command);
+    fireEvent.click(within(card).getByRole('button', { name: EMAIL }));
+    const member = await screen.findByRole('dialog', { name: EMAIL });
+    expect(fact(member, SKILLS_COPY.command)).toBe(SKILLS_COPY.command + ' /' + EMAIL);
+  });
+
+  it('offers no removal of a links bundle', async () => {
+    serve(writingBundle());
+    render(<SkillsView />);
+    const { items } = await openRowMenu(NAME);
+    expect(items).not.toContain(SKILLS_COPY.delete);
+    expect(items).not.toContain(SKILLS_COPY.removeLink);
+  });
+
+  it('removes only the link of a linked skill, and says so first', async () => {
+    const linked = skill('linked', {
+      removal: 'link',
+      sourceRoot: '/home/tester/.claude/skills',
+      directory: '/home/tester/.claude/skills/linked',
+    });
+    serve({ skills: [linked] });
+    mocks.removeSkillPackage.mockResolvedValue({ data: { id: 'linked' } });
+    render(<SkillsView />);
+    const { user, items } = await openRowMenu('linked');
+    expect(items).not.toContain(SKILLS_COPY.delete);
+    await user.click(screen.getByRole('menuitem', { name: SKILLS_COPY.removeLink }));
+    const ask = await screen.findByRole('dialog');
+    expect(ask).toHaveTextContent(
+      "This removes the link in /home/tester/.claude/skills. The skill's own folder stays where it is."
+    );
+    await user.click(within(ask).getByRole('button', { name: SKILLS_COPY.confirmRemoveLink }));
+    await waitFor(() =>
+      expect(mocks.toastSuccess).toHaveBeenCalledWith(
+        expect.objectContaining({ msg: SKILLS_COPY.linkRemoved })
+      )
+    );
+  });
+
+  it('shows the daemon’s own sentence when it refuses a removal', async () => {
+    const sentence = 'linked is a link to another folder. Remove the link instead.';
+    serve({ skills: [skill('linked')] });
+    mocks.removeSkillPackage.mockRejectedValue(sentence);
+    render(<SkillsView />);
+    await deleteFromRow('linked');
+    fireEvent.click(await screen.findByRole('button', { name: SKILLS_COPY.confirmDelete }));
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(expect.objectContaining({ msg: sentence }))
+    );
   });
 });

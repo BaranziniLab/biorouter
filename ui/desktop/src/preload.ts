@@ -26,6 +26,7 @@ import type {
   EmbeddedBrowserSuggestion,
 } from './browser/types';
 import type { SearchEngine } from './browser/addressBar';
+import type { CommandId } from './shortcuts/registry';
 import { REMOTE_IMAGE_CHANNEL, type RemoteImageResult } from './utils/remoteImage';
 import type {
   BrowserAgentActivity,
@@ -191,6 +192,136 @@ type ArtifactFilePreview =
       code?: string;
       found: false;
     };
+
+/**
+ * One row of a folder the side panel lists (`panelFiles.list`): one level, no dot files, no
+ * links, folders first. `status` comes from the folder's Git repository, when it is in one.
+ */
+export type FolderEntry = {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  size?: number;
+  modifiedAt?: number;
+  status?: ArtifactGitStatus;
+};
+
+/** What `panelFiles.list` answers. Refused and missing read the same: `{ found: false }`. */
+export type PanelFolderListing =
+  | { found: true; path: string; entries: FolderEntry[]; truncated: boolean; branch?: string }
+  | { found: false };
+
+/** A path the side panel watches for changes on disk (context.md 5). */
+export type PanelWatchRequest = { path: string; kind: 'file' | 'folder' };
+
+/**
+ * Files for the side panel (panel.md 20, context.md 5 to 7). Absent in `biorouter serve`, which
+ * has no main process. Every call is answered only to the window's own page.
+ */
+export type PanelFilesApi = {
+  list: (path: string) => Promise<PanelFolderListing>;
+  /** The native dialog; main grants the choice to this window, across a reload of its page. */
+  choose: (kind: 'file' | 'folder', near?: string) => Promise<string | null>;
+  /** A file or folder the person dropped. The path is read from the `File` here, never taken as text. */
+  grantDropped: (file: File) => Promise<string | null>;
+  /** `~`, relative to `base`, `file://`; says nothing about whether the path exists. */
+  resolve: (typed: string, base: string | null) => Promise<string>;
+  /** Replaces this window's whole set. A path main refuses is left out in silence. */
+  watch: (paths: PanelWatchRequest[]) => Promise<void>;
+  /** The watched paths that changed or went away; coalesced, at most every 250 ms. */
+  onChanged: (listener: (paths: string[]) => void) => () => void;
+  /** Through the same confirmation as opening a folder in the file manager. */
+  openInDefaultApp: (path: string) => Promise<void>;
+};
+
+/** A picture of a page for the panel to draw while something covers it (panel.md 13.5). Never a file. */
+export type EmbeddedBrowserStill = {
+  dataUrl: string;
+  width: number;
+  height: number;
+  url: string;
+  title: string;
+  sourceRevision: string;
+};
+
+/** Whose page it is: the chat, the panel tab whose current place it is, and its hidden mark. */
+export type EmbeddedBrowserBinding = {
+  sessionId: string | null;
+  tab: string | null;
+  hidden: boolean;
+  openedBy: 'person' | 'agent';
+};
+
+/** **Ask about it** on a page's own menu (context.md 8): it fills the composer and never sends. */
+export type PageAsk = { viewId: string; title: string; url: string } & (
+  | { kind: 'text'; text: string }
+  | { kind: 'image'; path: string; width: number; height: number }
+);
+
+/** One page of a chat's panel as the agent's side sees it (context.md 4.1). */
+export type PanelPageFacts = {
+  tab: string;
+  viewId: string;
+  title: string;
+  /**
+   * `null` for a Biorouter application (its address is never shown), a local page, and a hidden
+   * or ended one; only the host for a page closed to this model.
+   */
+  url: string | null;
+  appId?: string;
+  closed?: 'ask' | 'declined' | 'local';
+  /** The person hid it from the agent: nothing else of it is given. */
+  hidden?: true;
+  /** Not loaded (dropped, or not shown since a reload): it answers nothing. */
+  ended?: true;
+};
+
+export type PanelPageAnswer =
+  | {
+      ok: true;
+      title: string;
+      url: string | null;
+      sourceRevision: string;
+      text?: string;
+      totalChars?: number;
+      path?: string;
+    }
+  | {
+      ok: false;
+      why: 'hidden' | 'ask' | 'declined' | 'local' | 'gone' | 'loading' | 'no_capture';
+    };
+
+/** The document a figure, report, sheet or HTML file draws, for the agent's copy (context.md 4.7). */
+export type PanelCopyDoc = { revision: string; html: string; width: number; height: number };
+
+/** What the agent may see and do in the panel's pages; used only by panelCommands.ts and browserCommands.ts. */
+export type PanelAgentApi = {
+  pages: (
+    sessionId: string,
+    tier: 'private' | 'public',
+    provider: string
+  ) => Promise<PanelPageFacts[]>;
+  page: (p: {
+    sessionId: string;
+    tier: 'private' | 'public';
+    provider: string;
+    tab: string;
+    what: 'text' | 'capture';
+    maxChars?: number;
+  }) => Promise<PanelPageAnswer>;
+  copy: (p: { sessionId: string; tab: string; doc: PanelCopyDoc | null }) => Promise<boolean>;
+  /** A PDF page or an image, written where the daemon reads pictures. */
+  savePicture: (p: { sessionId: string; png: Uint8Array }) => Promise<string | null>;
+};
+
+/** A rectangle of this window in CSS pixels, as `captureRegion` takes it. */
+type WindowRegion = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  containment?: { x: number; y: number; width: number; height: number };
+};
 
 /**
  * One entry of a batched file-existence check.
@@ -509,6 +640,11 @@ type ElectronAPI = {
    * as the sidebar hides its row.
    */
   setDictionaryOffered?: (offered: boolean) => void;
+  /** Whether a terminal has the keyboard. On Windows and Linux the menu's keys are off while it
+   * does. */
+  setTerminalFocused?: (focused: boolean) => void;
+  /** The keys that work from any app and that the system gave to Biorouter, by command. */
+  globalKeys?: () => Promise<Partial<Record<CommandId, string>>>;
   onMouseBackButtonClicked: (callback: () => void) => () => void;
   offMouseBackButtonClicked: (callback: () => void) => void;
   /** Subscribe to a main-process IPC event. Returns a disposer; call it to
@@ -657,7 +793,39 @@ type ElectronAPI = {
     label?: string;
     containment?: { x: number; y: number; width: number; height: number };
   }) => Promise<{ path: string; width: number; height: number } | null>;
+  /**
+   * Copy a rectangle of this window, or an image file the panel may read, to the clipboard as a
+   * picture (context.md 7). No file is written. Optional: a `biorouter serve` browser has neither.
+   */
+  copyRegion?: (rect: WindowRegion) => Promise<boolean>;
+  copyImageFile?: (path: string) => Promise<boolean>;
+  /** The side panel's files (panel.md 20). Absent in `biorouter serve`. */
+  panelFiles?: PanelFilesApi;
+  /** What the agent may see and do in the panel's pages (context.md 4.1). Absent in `biorouter serve`. */
+  panelAgent?: PanelAgentApi;
   embeddedBrowser: {
+    /** A picture of the page in memory, for the panel to draw while something covers it. */
+    still: (viewId: string) => Promise<EmbeddedBrowserStill | null>;
+    /** Tell main whose page this is (pageHost only). */
+    bind: (viewId: string, to: EmbeddedBrowserBinding) => Promise<void>;
+    /**
+     * Allow, Hide and Show to the agent for the site the line names (context.md 4.2). Main records
+     * it only while the page is still on `site`, and for `provider` alone: the one the line named.
+     */
+    answerSite: (
+      viewId: string,
+      site: string,
+      answer: 'yes' | 'no',
+      provider?: string | null
+    ) => Promise<void>;
+    /** The person moved a chat to another provider: main drops its answers for any other one. */
+    chatMoved: (sessionId: string, provider: string) => Promise<void>;
+    /** A chat was deleted: main drops the person's site answers for it (context.md 4.1). */
+    forgetChat: (sessionId: string) => Promise<void>;
+    /** The page's selected text, read when the person sends a message. */
+    selection: (viewId: string) => Promise<string | null>;
+    /** **Ask about it** from a page's own menu; main sends it to this window only. */
+    onAsk: (listener: (ask: PageAsk) => void) => () => void;
     isManagedAppUrl: (url: string) => Promise<boolean>;
     create: (
       viewId: string,
@@ -675,22 +843,6 @@ type ElectronAPI = {
       action: 'back' | 'forward' | 'reload' | 'stop' | 'reload-if-idle'
     ) => Promise<boolean>;
     destroy: (viewId: string) => Promise<void>;
-    readText: (
-      viewId: string,
-      maxChars: number
-    ) => Promise<{
-      url: string;
-      title: string;
-      sourceRevision: string;
-      text: string;
-      truncated: boolean;
-    } | null>;
-    capture: (viewId: string) => Promise<{
-      path: string;
-      width: number;
-      height: number;
-      sourceRevision: string;
-    } | null>;
     clearData: (viewId: string) => Promise<boolean>;
     onState: (
       callback: (payload: { viewId: string; state: EmbeddedBrowserState }) => void
@@ -707,6 +859,7 @@ type ElectronAPI = {
     ) => Promise<boolean>;
     stopFind: (viewId: string) => Promise<void>;
     dismissNotice: (viewId: string) => Promise<void>;
+    /** The file this tab just saved, in its folder; the Downloads folder when there is none. */
     showDownload: (viewId: string) => Promise<boolean>;
     setBookmark: (viewId: string, bookmarked: boolean) => Promise<boolean>;
     bookmarks: () => Promise<EmbeddedBrowserBookmark[]>;
@@ -714,6 +867,8 @@ type ElectronAPI = {
     /** The address field's search engine once Chrome's was imported; `null` for Google. */
     searchEngine?: () => Promise<SearchEngine | null>;
     onOpened: (callback: (payload: EmbeddedBrowserOpened) => void) => () => void;
+    /** The person typed in a page the agent opened: the tab is theirs now (context.md 4.2). */
+    onTakenOver: (callback: (payload: { viewId: string }) => void) => () => void;
     onShortcut: (callback: (payload: EmbeddedBrowserShortcut) => void) => () => void;
   };
   /**
@@ -786,6 +941,8 @@ type ElectronAPI = {
          * resolved during install instead of pinned by its author.
          */
         dependenciesUnpinned?: boolean;
+        /** One fixed sentence when the extension shows the plain icon. */
+        iconNote?: string;
       }
     | { error: string }
   >;
@@ -1183,6 +1340,8 @@ const electronAPI: ElectronAPI = {
   },
   setDictionaryOffered: (offered: boolean) =>
     ipcRenderer.send(DICTIONARY_OFFERED_CHANNEL, offered === true),
+  setTerminalFocused: (focused: boolean) => ipcRenderer.send('terminal-focused', focused === true),
+  globalKeys: () => ipcRenderer.invoke('shortcuts:global-keys'),
   onMouseBackButtonClicked: (callback: () => void) => {
     const wrapper = (_event: Electron.IpcRendererEvent) => callback();
     ipcRenderer.on('mouse-back-button-clicked', wrapper);
@@ -1320,7 +1479,76 @@ const electronAPI: ElectronAPI = {
     label?: string;
     containment?: { x: number; y: number; width: number; height: number };
   }) => ipcRenderer.invoke('capture-region', payload),
+  copyRegion: (rect: WindowRegion) => ipcRenderer.invoke('copy-region', rect),
+  copyImageFile: (filePath: string) => ipcRenderer.invoke('copy-image-file', { path: filePath }),
+  panelFiles: {
+    list: (folderPath: string) => ipcRenderer.invoke('panel-files:list', folderPath),
+    choose: (kind: 'file' | 'folder', near?: string) =>
+      ipcRenderer.invoke('panel-files:choose', { kind, near }),
+    grantDropped: (file: File) => {
+      // The path comes from the File itself: `getPathForFile` is empty for a File a page made,
+      // so only a real drop (or a file the person picked) can be granted. The channel takes no
+      // other caller: the page has no way to name a path to grant.
+      let dropped = '';
+      try {
+        dropped = webUtils.getPathForFile(file);
+      } catch {
+        dropped = '';
+      }
+      return dropped
+        ? ipcRenderer.invoke('panel-files:grant-dropped', dropped)
+        : Promise.resolve(null);
+    },
+    resolve: (typed: string, base: string | null) =>
+      ipcRenderer.invoke('panel-files:resolve', { typed, base }),
+    watch: (paths: PanelWatchRequest[]) => ipcRenderer.invoke('panel-files:watch', { paths }),
+    onChanged: (listener: (paths: string[]) => void) => {
+      // Wire shape (context.md 5): `{ paths: string[] }`, no content and no reason.
+      const wrapped = (_event: unknown, payload: unknown) => {
+        const paths = (payload as { paths?: unknown } | null)?.paths;
+        if (Array.isArray(paths) && paths.every((entry) => typeof entry === 'string')) {
+          listener(paths);
+        }
+      };
+      ipcRenderer.on('panel-files:changed', wrapped);
+      return () => {
+        ipcRenderer.removeListener('panel-files:changed', wrapped);
+      };
+    },
+    openInDefaultApp: (filePath: string) =>
+      ipcRenderer.invoke('panel-files:open-default', filePath),
+  },
+  panelAgent: {
+    pages: (sessionId: string, tier: 'private' | 'public', provider: string) =>
+      ipcRenderer.invoke('panel-agent:pages', { sessionId, tier, provider }),
+    page: (p) => ipcRenderer.invoke('panel-agent:page', p),
+    copy: (p) => ipcRenderer.invoke('panel-agent:copy', p),
+    savePicture: (p) => ipcRenderer.invoke('panel-agent:save-picture', p),
+  },
   embeddedBrowser: {
+    still: (viewId: string) => ipcRenderer.invoke('embedded-browser:still', { viewId }),
+    bind: (viewId: string, to: EmbeddedBrowserBinding) =>
+      ipcRenderer.invoke('embedded-browser:bind', {
+        viewId,
+        sessionId: to.sessionId,
+        tab: to.tab,
+        hidden: to.hidden,
+        openedBy: to.openedBy,
+      }),
+    answerSite: (viewId: string, site: string, answer: 'yes' | 'no', provider?: string | null) =>
+      ipcRenderer.invoke('embedded-browser:answer-site', { viewId, site, answer, provider }),
+    chatMoved: (sessionId: string, provider: string) =>
+      ipcRenderer.invoke('embedded-browser:chat-moved', { sessionId, provider }),
+    forgetChat: (sessionId: string) =>
+      ipcRenderer.invoke('embedded-browser:forget-chat', { sessionId }),
+    selection: (viewId: string) => ipcRenderer.invoke('embedded-browser:selection', { viewId }),
+    onAsk: (listener: (ask: PageAsk) => void) => {
+      const wrapped = (_event: unknown, ask: PageAsk) => listener(ask);
+      ipcRenderer.on('embedded-browser:ask', wrapped);
+      return () => {
+        ipcRenderer.removeListener('embedded-browser:ask', wrapped);
+      };
+    },
     isManagedAppUrl: (url: string) =>
       ipcRenderer.invoke('embedded-browser:is-managed-app-url', { url }),
     create: (viewId: string, url: string, managedOnly?: boolean) =>
@@ -1334,9 +1562,6 @@ const electronAPI: ElectronAPI = {
     control: (viewId: string, action: 'back' | 'forward' | 'reload' | 'stop' | 'reload-if-idle') =>
       ipcRenderer.invoke('embedded-browser:control', { viewId, action }),
     destroy: (viewId: string) => ipcRenderer.invoke('embedded-browser:destroy', { viewId }),
-    readText: (viewId: string, maxChars: number) =>
-      ipcRenderer.invoke('embedded-browser:read-text', { viewId, maxChars }),
-    capture: (viewId: string) => ipcRenderer.invoke('embedded-browser:capture', { viewId }),
     clearData: (viewId: string) => ipcRenderer.invoke('embedded-browser:clear-data', { viewId }),
     onState: (callback: (payload: { viewId: string; state: EmbeddedBrowserState }) => void) => {
       const wrapped = (_event: unknown, payload: { viewId: string; state: EmbeddedBrowserState }) =>
@@ -1367,6 +1592,13 @@ const electronAPI: ElectronAPI = {
       ipcRenderer.on('embedded-browser:opened', wrapped);
       return () => {
         ipcRenderer.removeListener('embedded-browser:opened', wrapped);
+      };
+    },
+    onTakenOver: (callback: (payload: { viewId: string }) => void) => {
+      const wrapped = (_event: unknown, payload: { viewId: string }) => callback(payload);
+      ipcRenderer.on('embedded-browser:taken-over', wrapped);
+      return () => {
+        ipcRenderer.removeListener('embedded-browser:taken-over', wrapped);
       };
     },
     onShortcut: (callback: (payload: EmbeddedBrowserShortcut) => void) => {

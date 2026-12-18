@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import type { SessionSummary } from '../../api';
 import { folderName, homeFolder, normalizeFolder } from '../../utils/folderPath';
 
-export const ACP_CHATS = 'ACP chats';
+export const ACP_CHATS = 'From other apps';
 
 type AcpSource = Pick<SessionSummary, 'acp' | 'working_dir'>;
 

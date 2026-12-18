@@ -1,10 +1,13 @@
 import { showLocal, openCard, rowOf } from './skillsViewTestHelpers';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import SkillsView from './SkillsView';
 import { SKILLS_COPY, SKILL_UPDATES_COPY } from './copy';
 import { resetMarketplaceCreditsForTest } from '../baam/credits';
+import { menuKeys } from '../../test/menuKeys';
+import { CARD_COPY } from '../library/copy';
+import { fact } from '../library/cardTestHelpers';
 import type {
   BackupEntry,
   BaamSummary,
@@ -177,7 +180,7 @@ beforeEach(() => {
 });
 
 describe('SkillsView BAAM updates', () => {
-  it('shows a current BAAM skill as a quiet version, with no strip and no actions', async () => {
+  it('leaves a current BAAM skill with nothing to do on its row, and its version in its card', async () => {
     serve(
       [skill('r-scripting', { baam: summary('r-scripting') }), skill('my-own-skill')],
       [status('r-scripting')]
@@ -185,13 +188,46 @@ describe('SkillsView BAAM updates', () => {
     render(<SkillsView />);
     await showLocal();
     const row = await rowOf('r-scripting');
-    expect(within(row).getByTestId('skill-update-version')).toHaveTextContent('v1.1.0');
+    expect(row).not.toHaveTextContent('1.1.0');
+    expect(within(row).queryByTestId('skill-update-version')).toBeNull();
+    expect(within(row).queryByTestId('skill-update-info')).toBeNull();
     expect(within(row).queryByTestId('skill-update-actions')).toBeNull();
     expect(screen.queryByTestId('skill-updates-strip')).toBeNull();
+
+    const card = await openCard('r-scripting');
+    expect(fact(card, CARD_COPY.version)).toBe(
+      CARD_COPY.version + ' 1.1.0' + SKILL_UPDATES_COPY.state.upToDate
+    );
+    fireEvent.click(within(card).getByRole('button', { name: 'Close' }));
     // A person's own skill carries none of it.
-    const own = await rowOf('my-own-skill');
-    expect(within(own).queryByTestId('skill-update-version')).toBeNull();
-    expect(within(own).queryByTestId('skill-update-info')).toBeNull();
+    expect(fact(await openCard('my-own-skill'), CARD_COPY.version)).toBeNull();
+  });
+
+  it('waits for the first read of updates, so no row moves as it lands', async () => {
+    // Only the updates read says `managed` is Biorouter's: its catalog row carries no summary.
+    const items = [status('managed', { registryId: 'managed' })];
+    serve([skill('managed'), skill('my-own-skill')], items);
+    let answer!: (value: unknown) => void;
+    mocks.skillUpdatesStatus.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    render(<SkillsView />);
+    await waitFor(() => expect(mocks.skillUpdatesStatus).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('status', { name: 'Loading skills' })).toBeInTheDocument();
+    expect(document.querySelector('[data-skill-row]')).toBeNull();
+
+    answer({ data: overview(items) });
+    await showLocal();
+    const personal = screen.getByRole('heading', { name: /^Personal/ }).closest('section');
+    expect(personal).toContainElement(await rowOf('my-own-skill'));
+    expect(personal).not.toContainElement(await rowOf('managed'));
+    expect(screen.queryByRole('status', { name: 'Loading skills' })).toBeNull();
+  });
+
+  it('shows the list when the updates cannot be read', async () => {
+    serve([skill('my-own-skill')], []);
+    mocks.skillUpdatesStatus.mockRejectedValue(new Error('unreachable'));
+    render(<SkillsView />);
+    expect(await rowOf('my-own-skill')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading skills' })).toBeNull();
   });
 
   it('counts waiting skills in the strip, and Review narrows the list to them', async () => {
@@ -376,6 +412,14 @@ describe('SkillsView BAAM updates', () => {
     expect(restores).toHaveLength(2);
     expect(restores[0]).toHaveTextContent('4 KB');
     expect(restores[1]).toHaveTextContent('2 KB');
+    // A saved copy is a value, so it has no letter; everything else in the menu has one.
+    const keys = menuKeys(screen.getByRole('menu'));
+    expect(keys.filter(([, key]) => key === null).map(([label]) => label)).toEqual(
+      restores.map((restore) => restore.textContent)
+    );
+    expect(new Map(keys).get(SKILL_UPDATES_COPY.checkNow)).toBe('K');
+    expect(new Map(keys).get(SKILL_UPDATES_COPY.stop)).toBe('A');
+    expect(new Map(keys).get(SKILL_UPDATES_COPY.deleteSaved)).toBe('S');
     await user.click(restores[0]);
     await waitFor(() =>
       expect(mocks.restoreSkillBackup).toHaveBeenCalledWith({

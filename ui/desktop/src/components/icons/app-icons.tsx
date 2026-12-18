@@ -7,8 +7,6 @@ import React, { useId } from 'react';
 import {
   Activity as _Activity,
   AlertTriangle as _AlertTriangle,
-  AppWindow as _AppWindow,
-  AppWindowMac as _AppWindowMac,
   Compass as _Compass,
   Archive as _Archive,
   ArrowDown as _ArrowDown,
@@ -34,9 +32,11 @@ import {
   Clipboard as _Clipboard,
   ClipboardList as _ClipboardList,
   Clock as _Clock,
+  Clock9 as _Clock9,
   Code as _Code,
   Copy as _Copy,
   Database as _Database,
+  Delete as _Delete,
   Download as _Download,
   ExternalLink as _ExternalLink,
   Eye as _Eye,
@@ -101,7 +101,6 @@ import {
   PictureInPicture2 as _PictureInPicture2,
   Pill as _Pill,
   Play as _Play,
-  Plug as _Plug,
   Plus as _Plus,
   Puzzle as _Puzzle,
   QrCode as _QrCode,
@@ -119,6 +118,7 @@ import {
   Sliders as _Sliders,
   SlidersHorizontal as _SlidersHorizontal,
   Sparkles as _Sparkles,
+  SquareDashedMousePointer as _SquareDashedMousePointer,
   Square as _Square,
   SquareCheck as _SquareCheck,
   SquarePause as _SquarePause,
@@ -136,7 +136,6 @@ import {
   UserPlus as _UserPlus,
   Users as _Users,
   Video as _Video,
-  Workflow as _Workflow,
   Wrench as _Wrench,
   X as _X,
   type LucideIcon,
@@ -165,9 +164,6 @@ const light = (Icon: LucideIcon): React.FC<LucideProps> => {
 
 export const Activity = light(_Activity);
 export const AlertTriangle = light(_AlertTriangle);
-// The session-review mark the cohesion spec draws (three descending rules).
-export const AppWindow = light(_AppWindow);
-export const AppWindowMac = light(_AppWindowMac);
 export const Archive = light(_Archive);
 export const ArrowDown = light(_ArrowDown);
 export const ArrowLeft = light(_ArrowLeft);
@@ -214,6 +210,8 @@ export const Code = light(_Code);
 export const CodeAnalysis = light(_SearchCode);
 export const Copy = light(_Copy);
 export const Database = light(_Database);
+/** The Backspace key, drawn beside the item of a menu that deletes (`ui/menu-key.tsx`). */
+export const Backspace = light(_Delete);
 export const Download = light(_Download);
 export const ExternalLink = light(_ExternalLink);
 export const Eye = light(_Eye);
@@ -323,7 +321,6 @@ export const PauseCircle = light(_SquarePause);
 export const Pencil = light(_Pencil);
 export const Pill = light(_Pill);
 export const Play = light(_Play);
-export const Plug = light(_Plug);
 // `Plus` means *add*: a provider, an extension, a variable, a schedule, a
 // terminal. A new chat is `NewChat` (the compose mark) and a new window is
 // `NewWindow`, so neither borrows the add mark (DR-53: one glyph, one meaning).
@@ -338,6 +335,8 @@ export const Save = light(_Save);
 export const ScrollText = light(_ScrollText);
 export const Search = light(_Search);
 export const SearchIcon = Search;
+/** Drag a rectangle over the content to ask about it or copy it. */
+export const SelectArea = light(_SquareDashedMousePointer);
 export const Send = light(_Send);
 /** A server path or a remote machine (Crew's server-path rows and hosting). */
 export const Server = light(_Server);
@@ -390,8 +389,6 @@ export const Upload = light(_Upload);
 export const UserPlus = light(_UserPlus);
 export const Users = light(_Users);
 export const Video = light(_Video);
-// No direct 'Pipeline' in lucide; Workflow is the closest visual match.
-export const Pipeline = light(_Workflow);
 export const Wrench = light(_Wrench);
 export const X = light(_X);
 export const XIcon = X;
@@ -513,50 +510,149 @@ export const CircleDotDashed = glyph(
   </>
 );
 
-/** The speech bubble every plain chat draws. Rounder than Lucide's
- * MessageSquare (corner radius 3.5, not 2), with the tail folded into the left
- * edge, so the chat family reads as one silhouette. */
+// ---------------------------------------------------------------------------
+// Chat kinds (`chats/chatKind.ts`). A chat a person talks in is the speech
+// bubble, alone or with one mark: a Crew task, a chat from another app. What ran
+// or lives elsewhere is drawn as the thing itself: an agent, an application, a
+// clock, a workflow, a prompt.
+//
+// Straight edges sit on 0.75 + 1.5n of the 24 grid, so at 16px a stroke fills
+// whole pixels on a 1x screen. A `…UnderLock` drawing is the same figure with
+// its mark moved clear of the lock, and is only ever drawn under the badge.
+// ---------------------------------------------------------------------------
+
+/** Not exported, but a copy lives in `dragGhostWindow.ts`, which has no React. */
 const BUBBLE =
-  'M3 8a3.5 3.5 0 0 1 3.5-3.5h11A3.5 3.5 0 0 1 21 8v5.5a3.5 3.5 0 0 1-3.5 3.5H8.4a1.5 1.5 0 0 0-.98.37L4.25 20.1A.75.75 0 0 1 3 19.53Z';
+  'M2.25 7.5A3.75 3.75 0 0 1 6 3.75h10.5a3.75 3.75 0 0 1 3.75 3.75v6a3.75 3.75 0 0 1-3.75 3.75H7.65a1.5 1.5 0 0 0-.98.37L3.5 20.35a.75.75 0 0 1-1.25-.57Z';
 
 /** A chat (`ENTITY_ICONS.chat`, the plain chat kind). */
 export const ChatBubble = glyph('chat', <path d={BUBBLE} />);
 
-/**
- * A Crew task chat: the bubble carrying Crew's channel mark (`Hash`, Crew's one
- * glyph for a channel). The row's title already reads `Crew · #methods · …`;
- * the glyph lets the eye find those rows without reading them.
- */
+/** The bubble with its top right corner open, for the arrow that comes in. */
+const OPEN_BUBBLE =
+  'M10.5 3.75H6A3.75 3.75 0 0 0 2.25 7.5v12.28a.75.75 0 0 0 1.25.57l3.17-2.73a1.5 1.5 0 0 1 .98-.37h8.85a3.75 3.75 0 0 0 3.75-3.75v-.75';
+
+/** A chat started from another app over ACP: an arrow coming into the bubble. */
+export const IncomingChat = glyph(
+  'incoming-chat',
+  <>
+    <path d={OPEN_BUBBLE} />
+    <path d="M21.5 2.1 12.9 10.7M12.9 5.1v5.6h5.6" />
+  </>
+);
+const IncomingChatUnderLock = glyph(
+  'incoming-chat',
+  <>
+    <path d={OPEN_BUBBLE} />
+    <path d="M21.4 1.6 13.1 9.9M13.1 4.3v5.6h5.6" />
+  </>
+);
+
+/** A Crew task chat: a person in the bubble. The person is solid, because an
+ * outline of one closes up at 16px. */
 export const CrewChat = glyph(
   'crew-chat',
   <>
     <path d={BUBBLE} />
-    <path d="M10 7.5v6.5M14 7.5v6.5M7.75 9.5h8.5M7.75 12h8.5" />
+    <circle cx="11.25" cy="7.8" r="1.2" fill="currentColor" />
+    <path d="M7.9 13.8a3.35 2.9 0 0 1 6.7 0Z" fill="currentColor" />
   </>
 );
-
-/** The same figure with the channel mark moved left, so the lock badge (bottom
- * right) does not cut through it. Only ever drawn under the badge. */
-const CrewChatForBadge = glyph(
+const CrewChatUnderLock = glyph(
   'crew-chat',
   <>
     <path d={BUBBLE} />
-    <path d="M8.25 7.25v6.5M11.5 7.25v6.5M6.25 9.25h7.25M6.25 11.75h5.75" />
+    <circle cx="9" cy="7.8" r="1.2" fill="currentColor" />
+    <path d="M5.8 13.8a3.2 2.9 0 0 1 6.4 0Z" fill="currentColor" />
+  </>
+);
+
+/** A chat branched from another one. `GitBranch` is a repository's branch, and
+ * its second line runs under the lock, so the two are separate drawings. */
+export const BranchedChat = glyph(
+  'branched-chat',
+  <>
+    <path d="M5.25 2.4v12.45M18.75 8c0 5.4-3.9 9.35-10.7 9.75" />
+    <circle cx="18.75" cy="5.1" r="2.7" />
+    <circle cx="5.25" cy="17.7" r="2.85" />
+  </>
+);
+const BranchedChatUnderLock = glyph(
+  'branched-chat',
+  <>
+    <path d="M5.25 2.4v12.45M15.6 7.9c-.3 3.3-2.6 5.6-7.5 7.9" />
+    <circle cx="15.75" cy="5.1" r="2.7" />
+    <circle cx="5.25" cy="17.7" r="2.85" />
   </>
 );
 
 /**
- * An agent: a sub-agent chat and a delegation row (`ENTITY_ICONS.agent`). A
- * calmer head than Lucide's Bot (no ear stubs), so it holds up at 14px and
- * under the lock badge. `Bot` stays exported unchanged for Crew.
+ * An agent: a subagent's chat and a delegation row (`ENTITY_ICONS.agent`). A
+ * calmer head than Lucide's Bot (no ear stubs). `Bot` stays exported unchanged
+ * for Crew.
  */
 export const Agent = glyph(
   'agent',
   <>
-    <rect x="4.5" y="8.5" width="15" height="11" rx="3.5" />
-    <path d="M12 8.5V5.75" />
-    <circle cx="12" cy="4.25" r="1.25" />
-    <path d="M9.5 13v1.5M14.5 13v1.5" />
+    <rect x="3.75" y="8.25" width="16.5" height="12" rx="3.5" />
+    <path d="M12 8.25V4.5M8.7 12.9v2.25M15.3 12.9v2.25" />
+    <circle cx="12" cy="3.6" r="1.2" fill="currentColor" />
+  </>
+);
+const AgentUnderLock = glyph(
+  'agent',
+  <>
+    <rect x="3.75" y="8.25" width="16.5" height="12" rx="3.5" />
+    <path d="M12 8.25V4.5M7.5 12.9v2.25M11.7 12.9v2.25" />
+    <circle cx="12" cy="3.6" r="1.2" fill="currentColor" />
+  </>
+);
+
+const WINDOW_FRAME = <rect x="2.25" y="3.75" width="19.5" height="16.5" rx="2.25" />;
+
+/** An application and its chat (`ENTITY_ICONS.application`): a window with a
+ * title bar and a side column. Lucide's draws its bar as dots, which smear. */
+export const AppWindow = glyph(
+  'app-window',
+  <>
+    {WINDOW_FRAME}
+    <path d="M2.25 8.25h19.5M8.25 8.25v12" />
+  </>
+);
+
+/** A chat held in a terminal. `Terminal` is a shell command and has no frame. */
+export const TerminalChat = glyph(
+  'terminal-chat',
+  <>
+    {WINDOW_FRAME}
+    <path d="M6.75 8.25 10.5 12l-3.75 3.75M12.75 15.75h4.5" />
+  </>
+);
+const TerminalChatUnderLock = glyph(
+  'terminal-chat',
+  <>
+    {WINDOW_FRAME}
+    <path d="M6.75 8.25 10.5 12l-3.75 3.75" />
+  </>
+);
+
+/** A workflow and a run of one (`ENTITY_ICONS.workflow`): three linked steps.
+ * Under the lock the last step gives its place to the lock. */
+export const Pipeline = glyph(
+  'workflow',
+  <>
+    <rect x="2.25" y="2.25" width="7.5" height="7.5" rx="1.75" />
+    <rect x="14.25" y="2.25" width="7.5" height="7.5" rx="1.75" />
+    <rect x="14.25" y="14.25" width="7.5" height="7.5" rx="1.75" />
+    <path d="M9.75 6h4.5M18 9.75v4.5" />
+  </>
+);
+const PipelineUnderLock = glyph(
+  'workflow',
+  <>
+    <rect x="2.25" y="2.25" width="7.5" height="7.5" rx="1.75" />
+    <rect x="14.25" y="2.25" width="7.5" height="7.5" rx="1.75" />
+    <path d="M9.75 6h4.5" />
   </>
 );
 
@@ -608,26 +704,23 @@ export const Copilot = glyph(
 // ---------------------------------------------------------------------------
 
 /**
- * The padlock every private kind wears, bottom right, in the proportions of
- * `Lock` (the PrivacyBadge mark), so "private" is one figure on every surface.
+ * The padlock every private kind wears, bottom right, so "private" is one figure
+ * on every surface. It takes the glyph's own ink (`.br-icon-lock-badge` in
+ * main.css): privacy is the shape, never a tint.
  *
- * ⚠ Its ink is the family accent, authored in main.css as
- * `.br-icon-lock-badge { color: var(--text-accent) }`, while the body takes
- * whatever ink the row gives it (muted at rest). That keeps a spot of
- * Biorouter's colour on every private row without turning an all-private list
- * into a wall of coral glyphs. The group restates `stroke="currentColor"` so
- * the stroke resolves against the badge's own colour, not the body's.
+ * Its body is solid. An outlined lock this small is the same grey as the kind
+ * beside it, and a list of private chats then reads as a list of one icon.
  */
 const LOCK_BADGE = (
   <g className="br-icon-lock-badge" stroke="currentColor">
-    <path d="M16.5 15v-1.5a2 2 0 0 1 4 0V15" />
-    <rect x="14.75" y="15" width="7.5" height="5.75" rx="1.25" />
+    <path d="M15.75 17.25V15a2.25 2.25 0 0 1 4.5 0v2.25" />
+    <rect x="14.25" y="17.25" width="7.5" height="4.5" rx="1" fill="currentColor" />
   </g>
 );
 
 /**
- * Draws `Base` through a mask that clears the bottom-right corner (1.25 units
- * of air around the badge) and puts the padlock in the gap. Works for Lucide
+ * Draws `Base` through a mask that clears the lock's own outline (about 1.25
+ * units of air around it) and puts the padlock in the gap. Works for Lucide
  * wrappers and custom glyphs alike, because the base is nested as its own
  * 24 x 24 `<svg>`.
  *
@@ -657,7 +750,7 @@ export function withPrivateBadge(
         {...PINNED}
       >
         <defs>
-          {/* The cutout keeps its original 1.5 grid units of stroke as the outer icon scales. */}
+          {/* No stroke: the glyph's own would otherwise widen the cutout and grey its edges. */}
           <mask
             id={maskId}
             maskUnits="userSpaceOnUse"
@@ -665,10 +758,11 @@ export function withPrivateBadge(
             y="0"
             width="24"
             height="24"
-            strokeWidth={1.5}
+            stroke="none"
           >
             <rect width="24" height="24" fill="white" />
-            <rect x="12.75" y="9.5" width="11.25" height="13.25" rx="2.75" fill="black" />
+            <rect x="13.5" y="10.5" width="9" height="8" rx="4" fill="black" />
+            <rect x="12" y="15" width="12" height="9" rx="2.5" fill="black" />
           </mask>
         </defs>
         <g mask={`url(#${maskId})`}>
@@ -684,8 +778,15 @@ export function withPrivateBadge(
 }
 
 export const ChatBubblePrivate = withPrivateBadge(ChatBubble, 'chat');
-export const CrewChatPrivate = withPrivateBadge(CrewChatForBadge, 'crew-chat');
-export const AgentPrivate = withPrivateBadge(Agent, 'agent');
+export const IncomingChatPrivate = withPrivateBadge(IncomingChatUnderLock, 'incoming-chat');
+export const CrewChatPrivate = withPrivateBadge(CrewChatUnderLock, 'crew-chat');
+export const BranchedChatPrivate = withPrivateBadge(BranchedChatUnderLock, 'branched-chat');
+export const AgentPrivate = withPrivateBadge(AgentUnderLock, 'agent');
+export const AppWindowPrivate = withPrivateBadge(AppWindow, 'app-window');
+/** The hands at nine, not four, where the lock would cover the hour hand. */
+export const ClockPrivate = withPrivateBadge(light(_Clock9), 'clock');
+export const PipelinePrivate = withPrivateBadge(PipelineUnderLock, 'workflow');
+export const TerminalChatPrivate = withPrivateBadge(TerminalChatUnderLock, 'terminal-chat');
 
 // ---------------------------------------------------------------------------
 // LucideIcon type re-export — kept for consumers that import the type.

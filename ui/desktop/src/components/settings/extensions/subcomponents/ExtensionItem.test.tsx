@@ -1,10 +1,13 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { client } from '../../../../api/client.gen';
+import { resetPackageIconsForTests } from '../../../../utils/packageIcons';
 import type { FixedExtensionEntry } from '../../../ConfigContext';
 import ExtensionItem from './ExtensionItem';
 import { EXTENSION_ROW_COPY as COPY } from '../copy';
 import { loadRegistry } from '../../../baam/registry';
+import { menuKeys } from '../../../../test/menuKeys';
 
 const builtin = {
   type: 'builtin',
@@ -77,30 +80,61 @@ describe('ExtensionItem', () => {
     expect(container.querySelectorAll('.br-ext-secondary')).toHaveLength(1);
   });
 
-  it('draws the Puzzle for an external extension and its own glyph for a built-in', () => {
-    const { container, rerender } = render(
-      <ExtensionItem extension={external} onToggle={vi.fn()} />
-    );
-    expect(container.querySelector('svg.br-ext-glyph.lucide-puzzle')).not.toBeNull();
+  /**
+   * Icons belong to the makers: a row draws the icon its extension ships, Biorouter's own
+   * included, or the Puzzle. The app picks no picture by an extension's name, and until the
+   * daemon answers the row keeps an empty place of the mark's size.
+   */
+  describe('its mark', () => {
+    const path = 'M2 2L14 14';
+    // A window that has just opened: the rows above were drawn with no daemon to ask.
+    beforeEach(resetPackageIconsForTests);
+    afterEach(() => {
+      resetPackageIconsForTests();
+      client.setConfig({ headers: { 'X-Secret-Key': null } });
+      vi.unstubAllGlobals();
+    });
 
-    rerender(
-      <ExtensionItem
-        extension={
-          { ...builtin, name: 'knowledge', display_name: 'Knowledge' } as FixedExtensionEntry
-        }
-        onToggle={vi.fn()}
-      />
-    );
-    expect(container.querySelector('svg.br-ext-glyph.br-icon-knowledge')).not.toBeNull();
+    it('is its own icon, or the Puzzle, and nothing before the daemon answers', async () => {
+      let send: (response: Response) => void = () => {};
+      client.setConfig({ headers: { 'X-Secret-Key': 'test' } });
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(() => new Promise<Response>((resolve) => (send = resolve)))
+      );
+      const row = (extension: FixedExtensionEntry) =>
+        render(<ExtensionItem extension={extension} onToggle={vi.fn()} />).container;
+      const rows = [
+        row({ ...builtin, name: 'knowledge', display_name: 'Knowledge' } as FixedExtensionEntry),
+        row(external),
+        row({ ...builtin, name: 'developer', display_name: 'Developer' } as FixedExtensionEntry),
+      ];
+      for (const container of rows) {
+        const place = container.querySelector('.br-ext-glyph') as HTMLElement;
+        expect(place.tagName).toBe('SPAN');
+        expect(place).toBeEmptyDOMElement();
+        expect(place).toHaveStyle({ width: '16px', height: '16px', visibility: 'hidden' });
+      }
+      await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
 
-    // An external server a user happened to name like a built-in is still a Puzzle.
-    rerender(
-      <ExtensionItem
-        extension={{ ...external, name: 'knowledge' } as FixedExtensionEntry}
-        onToggle={vi.fn()}
-      />
-    );
-    expect(container.querySelector('svg.br-ext-glyph.lucide-puzzle')).not.toBeNull();
+      await act(async () =>
+        send(
+          Response.json({
+            revision: '1',
+            extensions: { knowledge: { color: '#82508e', marks: [{ d: path, stroke: 0 }] } },
+          })
+        )
+      );
+      const [own, ...none] = rows;
+      await waitFor(() =>
+        expect(own.querySelector('svg.br-ext-glyph path')).toHaveAttribute('d', path)
+      );
+      // Not the family glyph Biorouter once chose for a built-in by its name.
+      for (const container of none) {
+        expect(container.querySelector('svg.br-ext-glyph.lucide-puzzle')).not.toBeNull();
+        expect(container.querySelector('.br-icon-code, .br-icon-knowledge')).toBeNull();
+      }
+    });
   });
 
   it('puts the built-in provenance sentence in the privacy badge help, not on the row', () => {
@@ -151,7 +185,11 @@ describe('ExtensionItem', () => {
     expect(onConfigure).toHaveBeenCalledWith(external);
 
     await user.click(screen.getByRole('button', { name: more }));
-    await user.click(await screen.findByRole('menuitem', { name: COPY.remove }));
+    expect(menuKeys(await screen.findByRole('menu'))).toEqual([
+      [COPY.configure, 'F'],
+      [COPY.remove, 'Backspace'],
+    ]);
+    await user.keyboard('{Backspace}');
     expect(onRemove).toHaveBeenCalledWith(external);
   });
 

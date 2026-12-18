@@ -10,8 +10,9 @@ import {
   getDictationStatusSnapshot,
   subscribeDictationStatus,
 } from '../dictation/dictationStore';
-import type { DictionaryAddTermPayload } from './contextMenu';
+import { dictionaryAddTermPayload, type DictionaryAddTermPayload } from './contextMenu';
 import TermDialog, { type TermDialogMode } from './TermDialog';
+import { setTermDoor } from './termDoor';
 import { originAt, type OriginDeps, type TermOrigin } from './termOrigin';
 import { loadDictionarySettings } from './useDictionary';
 
@@ -77,7 +78,7 @@ const unknownOffer = (): DictionaryOffer => 'unknown';
  * ticked, and opens `TermDialog` prefilled with the word. Mounted once per
  * window by `App.tsx`; it renders nothing until the menu is used, and nothing
  * on a `serve` browser, which has no Electron menu (and whose dictation
- * controls wait for PR-21).
+ * controls wait for PR-21). A conversation's own menu comes in by `termDoor.ts`.
  *
  * Managed `dictionary: false` withholds the door as it hides the sidebar row:
  * once the window's status store has read the policy, the door tells main
@@ -110,11 +111,7 @@ export default function DictionaryTermDoor() {
     document.addEventListener('contextmenu', capture, true);
     return () => document.removeEventListener('contextmenu', capture, true);
   }, []);
-  const open = useCallback(async (payload: DictionaryAddTermPayload) => {
-    const selected = selection.current;
-    selection.current = null;
-    if (!selected || selected.x !== payload.x || selected.y !== payload.y) return;
-    const origin = selected.origin;
+  const open = useCallback(async (payload: DictionaryAddTermPayload, origin: TermOrigin) => {
     // Each read fails toward the dialog: no authority leaves the daemon to refuse what it
     // must, and no status leaves the policy to the daemon too.
     const [next, settings, status] = await Promise.all([
@@ -138,8 +135,23 @@ export default function DictionaryTermDoor() {
     if (isBrowserSurface()) return;
     const subscribe = window.electron?.onDictionaryAddTerm;
     if (typeof subscribe !== 'function') return;
-    return subscribe((payload) => void open(payload));
+    return subscribe((payload) => {
+      const selected = selection.current;
+      selection.current = null;
+      if (!selected || selected.x !== payload.x || selected.y !== payload.y) return;
+      void open(payload, selected.origin);
+    });
   }, [open]);
+
+  useEffect(() => {
+    if (isBrowserSurface() || offer === 'withheld') return;
+    setTermDoor((facts) => {
+      const payload = dictionaryAddTermPayload(facts);
+      const selected = selection.current;
+      return payload && selected && (() => void open(payload, selected.origin));
+    });
+    return () => setTermDoor(null);
+  }, [open, offer]);
 
   // Until the store has read the policy the window says nothing, so main keeps what it last
   // heard (offered, for a new window), as the sidebar shows its row until then.

@@ -1,0 +1,5415 @@
+{
+ "case": "02-scatter-marginals",
+ "main": "point",
+ "marks": {
+  "point": [
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 1,
+    "v": {
+     "layer": "points",
+     "CD4": 3.01,
+     "CD8": 0.5,
+     "population": "CD4 T",
+     "x": 3.01,
+     "y": 0.5
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 2,
+    "v": {
+     "layer": "points",
+     "CD4": 2.98,
+     "CD8": 1.41,
+     "population": "CD4 T",
+     "x": 2.98,
+     "y": 1.41
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 3,
+    "v": {
+     "layer": "points",
+     "CD4": 2.86,
+     "CD8": 1,
+     "population": "CD4 T",
+     "x": 2.86,
+     "y": 1
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 4,
+    "v": {
+     "layer": "points",
+     "CD4": 3.38,
+     "CD8": 0.27,
+     "population": "CD4 T",
+     "x": 3.38,
+     "y": 0.27
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 5,
+    "v": {
+     "layer": "points",
+     "CD4": 3.22,
+     "CD8": 1.45,
+     "population": "CD4 T",
+     "x": 3.22,
+     "y": 1.45
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 6,
+    "v": {
+     "layer": "points",
+     "CD4": 2.35,
+     "CD8": 0.76,
+     "population": "CD4 T",
+     "x": 2.35,
+     "y": 0.76
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 7,
+    "v": {
+     "layer": "points",
+     "CD4": 3.16,
+     "CD8": 0.56,
+     "population": "CD4 T",
+     "x": 3.16,
+     "y": 0.56
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 8,
+    "v": {
+     "layer": "points",
+     "CD4": 3.41,
+     "CD8": 0.87,
+     "population": "CD4 T",
+     "x": 3.41,
+     "y": 0.87
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 9,
+    "v": {
+     "layer": "points",
+     "CD4": 2.58,
+     "CD8": 1.25,
+     "population": "CD4 T",
+     "x": 2.58,
+     "y": 1.25
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 10,
+    "v": {
+     "layer": "points",
+     "CD4": 3.48,
+     "CD8": 1.3,
+     "population": "CD4 T",
+     "x": 3.48,
+     "y": 1.3
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 11,
+    "v": {
+     "layer": "points",
+     "CD4": 3.81,
+     "CD8": 1.05,
+     "population": "CD4 T",
+     "x": 3.81,
+     "y": 1.05
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 12,
+    "v": {
+     "layer": "points",
+     "CD4": 3.25,
+     "CD8": 0.35,
+     "population": "CD4 T",
+     "x": 3.25,
+     "y": 0.35
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 13,
+    "v": {
+     "layer": "points",
+     "CD4": 3.46,
+     "CD8": 0.64,
+     "population": "CD4 T",
+     "x": 3.46,
+     "y": 0.64
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 14,
+    "v": {
+     "layer": "points",
+     "CD4": 3.01,
+     "CD8": 0.37,
+     "population": "CD4 T",
+     "x": 3.01,
+     "y": 0.37
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 15,
+    "v": {
+     "layer": "points",
+     "CD4": 2.79,
+     "CD8": 0.68,
+     "population": "CD4 T",
+     "x": 2.79,
+     "y": 0.68
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 16,
+    "v": {
+     "layer": "points",
+     "CD4": 3.74,
+     "CD8": 0.05,
+     "population": "CD4 T",
+     "x": 3.74,
+     "y": 0.05
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 17,
+    "v": {
+     "layer": "points",
+     "CD4": 2.59,
+     "CD8": 1,
+     "population": "CD4 T",
+     "x": 2.59,
+     "y": 1
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 18,
+    "v": {
+     "layer": "points",
+     "CD4": 3.81,
+     "CD8": 1.14,
+     "population": "CD4 T",
+     "x": 3.81,
+     "y": 1.14
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 19,
+    "v": {
+     "layer": "points",
+     "CD4": 2.4,
+     "CD8": -0.16,
+     "population": "CD4 T",
+     "x": 2.4,
+     "y": -0.16
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 20,
+    "v": {
+     "layer": "points",
+     "CD4": 3.35,
+     "CD8": 0.59,
+     "population": "CD4 T",
+     "x": 3.35,
+     "y": 0.59
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 21,
+    "v": {
+     "layer": "points",
+     "CD4": 2.73,
+     "CD8": 1.31,
+     "population": "CD4 T",
+     "x": 2.73,
+     "y": 1.31
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 22,
+    "v": {
+     "layer": "points",
+     "CD4": 3.66,
+     "CD8": 0.97,
+     "population": "CD4 T",
+     "x": 3.66,
+     "y": 0.97
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 23,
+    "v": {
+     "layer": "points",
+     "CD4": 3.3,
+     "CD8": 1.08,
+     "population": "CD4 T",
+     "x": 3.3,
+     "y": 1.08
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 24,
+    "v": {
+     "layer": "points",
+     "CD4": 3.87,
+     "CD8": 1.16,
+     "population": "CD4 T",
+     "x": 3.87,
+     "y": 1.16
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 25,
+    "v": {
+     "layer": "points",
+     "CD4": 3.42,
+     "CD8": 1.13,
+     "population": "CD4 T",
+     "x": 3.42,
+     "y": 1.13
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 26,
+    "v": {
+     "layer": "points",
+     "CD4": 2.54,
+     "CD8": 1.44,
+     "population": "CD4 T",
+     "x": 2.54,
+     "y": 1.44
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 27,
+    "v": {
+     "layer": "points",
+     "CD4": 3.6,
+     "CD8": 1.12,
+     "population": "CD4 T",
+     "x": 3.6,
+     "y": 1.12
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 28,
+    "v": {
+     "layer": "points",
+     "CD4": 2.37,
+     "CD8": 0.63,
+     "population": "CD4 T",
+     "x": 2.37,
+     "y": 0.63
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 29,
+    "v": {
+     "layer": "points",
+     "CD4": 3.55,
+     "CD8": 0.14,
+     "population": "CD4 T",
+     "x": 3.55,
+     "y": 0.14
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 30,
+    "v": {
+     "layer": "points",
+     "CD4": 3.12,
+     "CD8": 1.33,
+     "population": "CD4 T",
+     "x": 3.12,
+     "y": 1.33
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 31,
+    "v": {
+     "layer": "points",
+     "CD4": 2.65,
+     "CD8": 1.58,
+     "population": "CD4 T",
+     "x": 2.65,
+     "y": 1.58
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 32,
+    "v": {
+     "layer": "points",
+     "CD4": 3.43,
+     "CD8": 0.84,
+     "population": "CD4 T",
+     "x": 3.43,
+     "y": 0.84
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 33,
+    "v": {
+     "layer": "points",
+     "CD4": 3.34,
+     "CD8": 1.17,
+     "population": "CD4 T",
+     "x": 3.34,
+     "y": 1.17
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 34,
+    "v": {
+     "layer": "points",
+     "CD4": 3.25,
+     "CD8": 1.38,
+     "population": "CD4 T",
+     "x": 3.25,
+     "y": 1.38
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 35,
+    "v": {
+     "layer": "points",
+     "CD4": 2.92,
+     "CD8": 0.73,
+     "population": "CD4 T",
+     "x": 2.92,
+     "y": 0.73
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 36,
+    "v": {
+     "layer": "points",
+     "CD4": 3.64,
+     "CD8": 0.91,
+     "population": "CD4 T",
+     "x": 3.64,
+     "y": 0.91
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 37,
+    "v": {
+     "layer": "points",
+     "CD4": 2.83,
+     "CD8": 1.3,
+     "population": "CD4 T",
+     "x": 2.83,
+     "y": 1.3
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 38,
+    "v": {
+     "layer": "points",
+     "CD4": 3.82,
+     "CD8": 0.71,
+     "population": "CD4 T",
+     "x": 3.82,
+     "y": 0.71
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 39,
+    "v": {
+     "layer": "points",
+     "CD4": 2.62,
+     "CD8": 0.84,
+     "population": "CD4 T",
+     "x": 2.62,
+     "y": 0.84
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 40,
+    "v": {
+     "layer": "points",
+     "CD4": 3.14,
+     "CD8": 0.77,
+     "population": "CD4 T",
+     "x": 3.14,
+     "y": 0.77
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 41,
+    "v": {
+     "layer": "points",
+     "CD4": 3.79,
+     "CD8": 0.47,
+     "population": "CD4 T",
+     "x": 3.79,
+     "y": 0.47
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 42,
+    "v": {
+     "layer": "points",
+     "CD4": 3.73,
+     "CD8": 0.37,
+     "population": "CD4 T",
+     "x": 3.73,
+     "y": 0.37
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 43,
+    "v": {
+     "layer": "points",
+     "CD4": 2.87,
+     "CD8": 1.17,
+     "population": "CD4 T",
+     "x": 2.87,
+     "y": 1.17
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 44,
+    "v": {
+     "layer": "points",
+     "CD4": 3.67,
+     "CD8": 1.26,
+     "population": "CD4 T",
+     "x": 3.67,
+     "y": 1.26
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 45,
+    "v": {
+     "layer": "points",
+     "CD4": 3.34,
+     "CD8": 0.96,
+     "population": "CD4 T",
+     "x": 3.34,
+     "y": 0.96
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 46,
+    "v": {
+     "layer": "points",
+     "CD4": 3.26,
+     "CD8": 1.14,
+     "population": "CD4 T",
+     "x": 3.26,
+     "y": 1.14
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 47,
+    "v": {
+     "layer": "points",
+     "CD4": 3.13,
+     "CD8": 1.02,
+     "population": "CD4 T",
+     "x": 3.13,
+     "y": 1.02
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 48,
+    "v": {
+     "layer": "points",
+     "CD4": 3.44,
+     "CD8": 0.9,
+     "population": "CD4 T",
+     "x": 3.44,
+     "y": 0.9
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 49,
+    "v": {
+     "layer": "points",
+     "CD4": 3.52,
+     "CD8": 1.14,
+     "population": "CD4 T",
+     "x": 3.52,
+     "y": 1.14
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 50,
+    "v": {
+     "layer": "points",
+     "CD4": 4.04,
+     "CD8": 1.04,
+     "population": "CD4 T",
+     "x": 4.04,
+     "y": 1.04
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 51,
+    "v": {
+     "layer": "points",
+     "CD4": 3.02,
+     "CD8": 0.74,
+     "population": "CD4 T",
+     "x": 3.02,
+     "y": 0.74
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 52,
+    "v": {
+     "layer": "points",
+     "CD4": 3.19,
+     "CD8": 1.29,
+     "population": "CD4 T",
+     "x": 3.19,
+     "y": 1.29
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 53,
+    "v": {
+     "layer": "points",
+     "CD4": 3.06,
+     "CD8": 1.06,
+     "population": "CD4 T",
+     "x": 3.06,
+     "y": 1.06
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 54,
+    "v": {
+     "layer": "points",
+     "CD4": 3.97,
+     "CD8": -0.18,
+     "population": "CD4 T",
+     "x": 3.97,
+     "y": -0.18
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 55,
+    "v": {
+     "layer": "points",
+     "CD4": 2.73,
+     "CD8": 1,
+     "population": "CD4 T",
+     "x": 2.73,
+     "y": 1
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 56,
+    "v": {
+     "layer": "points",
+     "CD4": 3.37,
+     "CD8": 1,
+     "population": "CD4 T",
+     "x": 3.37,
+     "y": 1
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 57,
+    "v": {
+     "layer": "points",
+     "CD4": 3.02,
+     "CD8": 1.18,
+     "population": "CD4 T",
+     "x": 3.02,
+     "y": 1.18
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 58,
+    "v": {
+     "layer": "points",
+     "CD4": 3.32,
+     "CD8": 0.68,
+     "population": "CD4 T",
+     "x": 3.32,
+     "y": 0.68
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 59,
+    "v": {
+     "layer": "points",
+     "CD4": 4.22,
+     "CD8": 1.05,
+     "population": "CD4 T",
+     "x": 4.22,
+     "y": 1.05
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 60,
+    "v": {
+     "layer": "points",
+     "CD4": 2.97,
+     "CD8": 0.86,
+     "population": "CD4 T",
+     "x": 2.97,
+     "y": 0.86
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 61,
+    "v": {
+     "layer": "points",
+     "CD4": 3.11,
+     "CD8": 0.87,
+     "population": "CD4 T",
+     "x": 3.11,
+     "y": 0.87
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 62,
+    "v": {
+     "layer": "points",
+     "CD4": 2.05,
+     "CD8": 0.7,
+     "population": "CD4 T",
+     "x": 2.05,
+     "y": 0.7
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 63,
+    "v": {
+     "layer": "points",
+     "CD4": 3.62,
+     "CD8": 0.41,
+     "population": "CD4 T",
+     "x": 3.62,
+     "y": 0.41
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 64,
+    "v": {
+     "layer": "points",
+     "CD4": 3.17,
+     "CD8": 1.3,
+     "population": "CD4 T",
+     "x": 3.17,
+     "y": 1.3
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 65,
+    "v": {
+     "layer": "points",
+     "CD4": 3.56,
+     "CD8": 1.53,
+     "population": "CD4 T",
+     "x": 3.56,
+     "y": 1.53
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 66,
+    "v": {
+     "layer": "points",
+     "CD4": 2.49,
+     "CD8": 0.75,
+     "population": "CD4 T",
+     "x": 2.49,
+     "y": 0.75
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 67,
+    "v": {
+     "layer": "points",
+     "CD4": 3.06,
+     "CD8": 1.16,
+     "population": "CD4 T",
+     "x": 3.06,
+     "y": 1.16
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 68,
+    "v": {
+     "layer": "points",
+     "CD4": 3.66,
+     "CD8": -0.23,
+     "population": "CD4 T",
+     "x": 3.66,
+     "y": -0.23
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 69,
+    "v": {
+     "layer": "points",
+     "CD4": 3.66,
+     "CD8": 0.29,
+     "population": "CD4 T",
+     "x": 3.66,
+     "y": 0.29
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 70,
+    "v": {
+     "layer": "points",
+     "CD4": 3.49,
+     "CD8": 0.27,
+     "population": "CD4 T",
+     "x": 3.49,
+     "y": 0.27
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 71,
+    "v": {
+     "layer": "points",
+     "CD4": 3.27,
+     "CD8": 1.4,
+     "population": "CD4 T",
+     "x": 3.27,
+     "y": 1.4
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 72,
+    "v": {
+     "layer": "points",
+     "CD4": 3.14,
+     "CD8": 0.98,
+     "population": "CD4 T",
+     "x": 3.14,
+     "y": 0.98
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 73,
+    "v": {
+     "layer": "points",
+     "CD4": 3.53,
+     "CD8": 0.96,
+     "population": "CD4 T",
+     "x": 3.53,
+     "y": 0.96
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 74,
+    "v": {
+     "layer": "points",
+     "CD4": 3.16,
+     "CD8": 1.54,
+     "population": "CD4 T",
+     "x": 3.16,
+     "y": 1.54
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 75,
+    "v": {
+     "layer": "points",
+     "CD4": 3.64,
+     "CD8": 0.78,
+     "population": "CD4 T",
+     "x": 3.64,
+     "y": 0.78
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 76,
+    "v": {
+     "layer": "points",
+     "CD4": 4.35,
+     "CD8": 0.42,
+     "population": "CD4 T",
+     "x": 4.35,
+     "y": 0.42
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 77,
+    "v": {
+     "layer": "points",
+     "CD4": 3.58,
+     "CD8": 0.79,
+     "population": "CD4 T",
+     "x": 3.58,
+     "y": 0.79
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 78,
+    "v": {
+     "layer": "points",
+     "CD4": 3.26,
+     "CD8": 1.2,
+     "population": "CD4 T",
+     "x": 3.26,
+     "y": 1.2
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 79,
+    "v": {
+     "layer": "points",
+     "CD4": 3.29,
+     "CD8": 1.17,
+     "population": "CD4 T",
+     "x": 3.29,
+     "y": 1.17
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 80,
+    "v": {
+     "layer": "points",
+     "CD4": 2.56,
+     "CD8": 0.27,
+     "population": "CD4 T",
+     "x": 2.56,
+     "y": 0.27
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 81,
+    "v": {
+     "layer": "points",
+     "CD4": 3.46,
+     "CD8": 0.5,
+     "population": "CD4 T",
+     "x": 3.46,
+     "y": 0.5
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 82,
+    "v": {
+     "layer": "points",
+     "CD4": 2.77,
+     "CD8": 0.28,
+     "population": "CD4 T",
+     "x": 2.77,
+     "y": 0.28
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 83,
+    "v": {
+     "layer": "points",
+     "CD4": 3.73,
+     "CD8": 1.21,
+     "population": "CD4 T",
+     "x": 3.73,
+     "y": 1.21
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 84,
+    "v": {
+     "layer": "points",
+     "CD4": 3.82,
+     "CD8": 0.51,
+     "population": "CD4 T",
+     "x": 3.82,
+     "y": 0.51
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 85,
+    "v": {
+     "layer": "points",
+     "CD4": 3.2,
+     "CD8": 0.42,
+     "population": "CD4 T",
+     "x": 3.2,
+     "y": 0.42
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 86,
+    "v": {
+     "layer": "points",
+     "CD4": 3.52,
+     "CD8": 1.57,
+     "population": "CD4 T",
+     "x": 3.52,
+     "y": 1.57
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 87,
+    "v": {
+     "layer": "points",
+     "CD4": 2.83,
+     "CD8": 1.56,
+     "population": "CD4 T",
+     "x": 2.83,
+     "y": 1.56
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 88,
+    "v": {
+     "layer": "points",
+     "CD4": 3.61,
+     "CD8": 0.83,
+     "population": "CD4 T",
+     "x": 3.61,
+     "y": 0.83
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 89,
+    "v": {
+     "layer": "points",
+     "CD4": 2.37,
+     "CD8": 1.49,
+     "population": "CD4 T",
+     "x": 2.37,
+     "y": 1.49
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 90,
+    "v": {
+     "layer": "points",
+     "CD4": 3.16,
+     "CD8": 0.65,
+     "population": "CD4 T",
+     "x": 3.16,
+     "y": 0.65
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 91,
+    "v": {
+     "layer": "points",
+     "CD4": 3.37,
+     "CD8": 1.07,
+     "population": "CD4 T",
+     "x": 3.37,
+     "y": 1.07
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 92,
+    "v": {
+     "layer": "points",
+     "CD4": 3.83,
+     "CD8": 0.47,
+     "population": "CD4 T",
+     "x": 3.83,
+     "y": 0.47
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 93,
+    "v": {
+     "layer": "points",
+     "CD4": 3.68,
+     "CD8": 1.52,
+     "population": "CD4 T",
+     "x": 3.68,
+     "y": 1.52
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 94,
+    "v": {
+     "layer": "points",
+     "CD4": 3.81,
+     "CD8": 0.82,
+     "population": "CD4 T",
+     "x": 3.81,
+     "y": 0.82
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 95,
+    "v": {
+     "layer": "points",
+     "CD4": 2.89,
+     "CD8": 1.33,
+     "population": "CD4 T",
+     "x": 2.89,
+     "y": 1.33
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 96,
+    "v": {
+     "layer": "points",
+     "CD4": 3.25,
+     "CD8": 0.95,
+     "population": "CD4 T",
+     "x": 3.25,
+     "y": 0.95
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 97,
+    "v": {
+     "layer": "points",
+     "CD4": 3.8,
+     "CD8": 0.79,
+     "population": "CD4 T",
+     "x": 3.8,
+     "y": 0.79
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 98,
+    "v": {
+     "layer": "points",
+     "CD4": 2.24,
+     "CD8": 0.74,
+     "population": "CD4 T",
+     "x": 2.24,
+     "y": 0.74
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 99,
+    "v": {
+     "layer": "points",
+     "CD4": 2.42,
+     "CD8": 1.24,
+     "population": "CD4 T",
+     "x": 2.42,
+     "y": 1.24
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 100,
+    "v": {
+     "layer": "points",
+     "CD4": 3.33,
+     "CD8": 0.64,
+     "population": "CD4 T",
+     "x": 3.33,
+     "y": 0.64
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 101,
+    "v": {
+     "layer": "points",
+     "CD4": 3.2,
+     "CD8": 1.25,
+     "population": "CD4 T",
+     "x": 3.2,
+     "y": 1.25
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 102,
+    "v": {
+     "layer": "points",
+     "CD4": 3.23,
+     "CD8": 1.46,
+     "population": "CD4 T",
+     "x": 3.23,
+     "y": 1.46
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 103,
+    "v": {
+     "layer": "points",
+     "CD4": 3.17,
+     "CD8": 1.34,
+     "population": "CD4 T",
+     "x": 3.17,
+     "y": 1.34
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 104,
+    "v": {
+     "layer": "points",
+     "CD4": 3.83,
+     "CD8": 1.58,
+     "population": "CD4 T",
+     "x": 3.83,
+     "y": 1.58
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 105,
+    "v": {
+     "layer": "points",
+     "CD4": 2.92,
+     "CD8": 1.27,
+     "population": "CD4 T",
+     "x": 2.92,
+     "y": 1.27
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 106,
+    "v": {
+     "layer": "points",
+     "CD4": 2.41,
+     "CD8": 0.44,
+     "population": "CD4 T",
+     "x": 2.41,
+     "y": 0.44
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 107,
+    "v": {
+     "layer": "points",
+     "CD4": 2.38,
+     "CD8": 1.35,
+     "population": "CD4 T",
+     "x": 2.38,
+     "y": 1.35
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 108,
+    "v": {
+     "layer": "points",
+     "CD4": 2.68,
+     "CD8": 0.89,
+     "population": "CD4 T",
+     "x": 2.68,
+     "y": 0.89
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 109,
+    "v": {
+     "layer": "points",
+     "CD4": 3.12,
+     "CD8": 0.89,
+     "population": "CD4 T",
+     "x": 3.12,
+     "y": 0.89
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 110,
+    "v": {
+     "layer": "points",
+     "CD4": 2.95,
+     "CD8": 1,
+     "population": "CD4 T",
+     "x": 2.95,
+     "y": 1
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 111,
+    "v": {
+     "layer": "points",
+     "CD4": 3.95,
+     "CD8": 0.92,
+     "population": "CD4 T",
+     "x": 3.95,
+     "y": 0.92
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 112,
+    "v": {
+     "layer": "points",
+     "CD4": 3.42,
+     "CD8": 1.32,
+     "population": "CD4 T",
+     "x": 3.42,
+     "y": 1.32
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 113,
+    "v": {
+     "layer": "points",
+     "CD4": 3.12,
+     "CD8": 0.37,
+     "population": "CD4 T",
+     "x": 3.12,
+     "y": 0.37
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 114,
+    "v": {
+     "layer": "points",
+     "CD4": 2.97,
+     "CD8": 1.35,
+     "population": "CD4 T",
+     "x": 2.97,
+     "y": 1.35
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 115,
+    "v": {
+     "layer": "points",
+     "CD4": 2.51,
+     "CD8": 0.65,
+     "population": "CD4 T",
+     "x": 2.51,
+     "y": 0.65
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 116,
+    "v": {
+     "layer": "points",
+     "CD4": 3.62,
+     "CD8": 1.23,
+     "population": "CD4 T",
+     "x": 3.62,
+     "y": 1.23
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 117,
+    "v": {
+     "layer": "points",
+     "CD4": 3.2,
+     "CD8": 1.24,
+     "population": "CD4 T",
+     "x": 3.2,
+     "y": 1.24
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 118,
+    "v": {
+     "layer": "points",
+     "CD4": 3.27,
+     "CD8": 0.4,
+     "population": "CD4 T",
+     "x": 3.27,
+     "y": 0.4
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 119,
+    "v": {
+     "layer": "points",
+     "CD4": 2.54,
+     "CD8": 0.63,
+     "population": "CD4 T",
+     "x": 2.54,
+     "y": 0.63
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 120,
+    "v": {
+     "layer": "points",
+     "CD4": 3.59,
+     "CD8": 0.66,
+     "population": "CD4 T",
+     "x": 3.59,
+     "y": 0.66
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 121,
+    "v": {
+     "layer": "points",
+     "CD4": 2.82,
+     "CD8": 0.58,
+     "population": "CD4 T",
+     "x": 2.82,
+     "y": 0.58
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 122,
+    "v": {
+     "layer": "points",
+     "CD4": 2.56,
+     "CD8": 0.85,
+     "population": "CD4 T",
+     "x": 2.56,
+     "y": 0.85
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 123,
+    "v": {
+     "layer": "points",
+     "CD4": 2.7,
+     "CD8": 1.05,
+     "population": "CD4 T",
+     "x": 2.7,
+     "y": 1.05
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 124,
+    "v": {
+     "layer": "points",
+     "CD4": 2.21,
+     "CD8": 1.04,
+     "population": "CD4 T",
+     "x": 2.21,
+     "y": 1.04
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 125,
+    "v": {
+     "layer": "points",
+     "CD4": 2.93,
+     "CD8": 0.08,
+     "population": "CD4 T",
+     "x": 2.93,
+     "y": 0.08
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 126,
+    "v": {
+     "layer": "points",
+     "CD4": 3.5,
+     "CD8": 0.78,
+     "population": "CD4 T",
+     "x": 3.5,
+     "y": 0.78
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 127,
+    "v": {
+     "layer": "points",
+     "CD4": 2.26,
+     "CD8": 0.53,
+     "population": "CD4 T",
+     "x": 2.26,
+     "y": 0.53
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 128,
+    "v": {
+     "layer": "points",
+     "CD4": 3.32,
+     "CD8": 0.71,
+     "population": "CD4 T",
+     "x": 3.32,
+     "y": 0.71
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 129,
+    "v": {
+     "layer": "points",
+     "CD4": 3.53,
+     "CD8": 1.21,
+     "population": "CD4 T",
+     "x": 3.53,
+     "y": 1.21
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 130,
+    "v": {
+     "layer": "points",
+     "CD4": 3.48,
+     "CD8": 1.04,
+     "population": "CD4 T",
+     "x": 3.48,
+     "y": 1.04
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 131,
+    "v": {
+     "layer": "points",
+     "CD4": 3.76,
+     "CD8": 1.18,
+     "population": "CD4 T",
+     "x": 3.76,
+     "y": 1.18
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 132,
+    "v": {
+     "layer": "points",
+     "CD4": 3.39,
+     "CD8": 0.02,
+     "population": "CD4 T",
+     "x": 3.39,
+     "y": 0.02
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 133,
+    "v": {
+     "layer": "points",
+     "CD4": 3.58,
+     "CD8": 1.45,
+     "population": "CD4 T",
+     "x": 3.58,
+     "y": 1.45
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 134,
+    "v": {
+     "layer": "points",
+     "CD4": 3.08,
+     "CD8": 0.7,
+     "population": "CD4 T",
+     "x": 3.08,
+     "y": 0.7
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 135,
+    "v": {
+     "layer": "points",
+     "CD4": 4.01,
+     "CD8": 0.16,
+     "population": "CD4 T",
+     "x": 4.01,
+     "y": 0.16
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 136,
+    "v": {
+     "layer": "points",
+     "CD4": 3.4,
+     "CD8": 1.92,
+     "population": "CD4 T",
+     "x": 3.4,
+     "y": 1.92
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 137,
+    "v": {
+     "layer": "points",
+     "CD4": 2.81,
+     "CD8": 1.19,
+     "population": "CD4 T",
+     "x": 2.81,
+     "y": 1.19
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 138,
+    "v": {
+     "layer": "points",
+     "CD4": 3.99,
+     "CD8": 0.85,
+     "population": "CD4 T",
+     "x": 3.99,
+     "y": 0.85
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 139,
+    "v": {
+     "layer": "points",
+     "CD4": 3.44,
+     "CD8": 1.28,
+     "population": "CD4 T",
+     "x": 3.44,
+     "y": 1.28
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 140,
+    "v": {
+     "layer": "points",
+     "CD4": 2.82,
+     "CD8": 0.86,
+     "population": "CD4 T",
+     "x": 2.82,
+     "y": 0.86
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 141,
+    "v": {
+     "layer": "points",
+     "CD4": 1.02,
+     "CD8": 3.35,
+     "population": "CD8 T",
+     "x": 1.02,
+     "y": 3.35
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 142,
+    "v": {
+     "layer": "points",
+     "CD4": 0.89,
+     "CD8": 2.92,
+     "population": "CD8 T",
+     "x": 0.89,
+     "y": 2.92
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 143,
+    "v": {
+     "layer": "points",
+     "CD4": 0.47,
+     "CD8": 2.85,
+     "population": "CD8 T",
+     "x": 0.47,
+     "y": 2.85
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 144,
+    "v": {
+     "layer": "points",
+     "CD4": 1.27,
+     "CD8": 3.04,
+     "population": "CD8 T",
+     "x": 1.27,
+     "y": 3.04
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 145,
+    "v": {
+     "layer": "points",
+     "CD4": 0.54,
+     "CD8": 2.65,
+     "population": "CD8 T",
+     "x": 0.54,
+     "y": 2.65
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 146,
+    "v": {
+     "layer": "points",
+     "CD4": 2.02,
+     "CD8": 3.48,
+     "population": "CD8 T",
+     "x": 2.02,
+     "y": 3.48
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 147,
+    "v": {
+     "layer": "points",
+     "CD4": 1.17,
+     "CD8": 1.91,
+     "population": "CD8 T",
+     "x": 1.17,
+     "y": 1.91
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 148,
+    "v": {
+     "layer": "points",
+     "CD4": 1.16,
+     "CD8": 3.2,
+     "population": "CD8 T",
+     "x": 1.16,
+     "y": 3.2
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 149,
+    "v": {
+     "layer": "points",
+     "CD4": 1.61,
+     "CD8": 3.18,
+     "population": "CD8 T",
+     "x": 1.61,
+     "y": 3.18
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 150,
+    "v": {
+     "layer": "points",
+     "CD4": 0.87,
+     "CD8": 3.22,
+     "population": "CD8 T",
+     "x": 0.87,
+     "y": 3.22
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 151,
+    "v": {
+     "layer": "points",
+     "CD4": 0.08,
+     "CD8": 3.43,
+     "population": "CD8 T",
+     "x": 0.08,
+     "y": 3.43
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 152,
+    "v": {
+     "layer": "points",
+     "CD4": 1.04,
+     "CD8": 2.71,
+     "population": "CD8 T",
+     "x": 1.04,
+     "y": 2.71
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 153,
+    "v": {
+     "layer": "points",
+     "CD4": 1.46,
+     "CD8": 3.76,
+     "population": "CD8 T",
+     "x": 1.46,
+     "y": 3.76
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 154,
+    "v": {
+     "layer": "points",
+     "CD4": 0.31,
+     "CD8": 2.72,
+     "population": "CD8 T",
+     "x": 0.31,
+     "y": 2.72
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 155,
+    "v": {
+     "layer": "points",
+     "CD4": 1.02,
+     "CD8": 3.08,
+     "population": "CD8 T",
+     "x": 1.02,
+     "y": 3.08
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 156,
+    "v": {
+     "layer": "points",
+     "CD4": 0.73,
+     "CD8": 2.59,
+     "population": "CD8 T",
+     "x": 0.73,
+     "y": 2.59
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 157,
+    "v": {
+     "layer": "points",
+     "CD4": 1.79,
+     "CD8": 3.44,
+     "population": "CD8 T",
+     "x": 1.79,
+     "y": 3.44
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 158,
+    "v": {
+     "layer": "points",
+     "CD4": 0.4,
+     "CD8": 2.44,
+     "population": "CD8 T",
+     "x": 0.4,
+     "y": 2.44
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 159,
+    "v": {
+     "layer": "points",
+     "CD4": 1.62,
+     "CD8": 3.42,
+     "population": "CD8 T",
+     "x": 1.62,
+     "y": 3.42
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 160,
+    "v": {
+     "layer": "points",
+     "CD4": 1.66,
+     "CD8": 3.34,
+     "population": "CD8 T",
+     "x": 1.66,
+     "y": 3.34
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 161,
+    "v": {
+     "layer": "points",
+     "CD4": 0.53,
+     "CD8": 3.11,
+     "population": "CD8 T",
+     "x": 0.53,
+     "y": 3.11
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 162,
+    "v": {
+     "layer": "points",
+     "CD4": -0.01,
+     "CD8": 2.69,
+     "population": "CD8 T",
+     "x": -0.01,
+     "y": 2.69
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 163,
+    "v": {
+     "layer": "points",
+     "CD4": 0.88,
+     "CD8": 3.22,
+     "population": "CD8 T",
+     "x": 0.88,
+     "y": 3.22
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 164,
+    "v": {
+     "layer": "points",
+     "CD4": 0.59,
+     "CD8": 2.95,
+     "population": "CD8 T",
+     "x": 0.59,
+     "y": 2.95
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 165,
+    "v": {
+     "layer": "points",
+     "CD4": 1.09,
+     "CD8": 3.16,
+     "population": "CD8 T",
+     "x": 1.09,
+     "y": 3.16
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 166,
+    "v": {
+     "layer": "points",
+     "CD4": 1.17,
+     "CD8": 3.09,
+     "population": "CD8 T",
+     "x": 1.17,
+     "y": 3.09
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 167,
+    "v": {
+     "layer": "points",
+     "CD4": 0.76,
+     "CD8": 3.33,
+     "population": "CD8 T",
+     "x": 0.76,
+     "y": 3.33
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 168,
+    "v": {
+     "layer": "points",
+     "CD4": 0.92,
+     "CD8": 2.65,
+     "population": "CD8 T",
+     "x": 0.92,
+     "y": 2.65
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 169,
+    "v": {
+     "layer": "points",
+     "CD4": 0.64,
+     "CD8": 3,
+     "population": "CD8 T",
+     "x": 0.64,
+     "y": 3
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 170,
+    "v": {
+     "layer": "points",
+     "CD4": 0.85,
+     "CD8": 3.07,
+     "population": "CD8 T",
+     "x": 0.85,
+     "y": 3.07
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 171,
+    "v": {
+     "layer": "points",
+     "CD4": 0.9,
+     "CD8": 3.07,
+     "population": "CD8 T",
+     "x": 0.9,
+     "y": 3.07
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 172,
+    "v": {
+     "layer": "points",
+     "CD4": 0.84,
+     "CD8": 2.47,
+     "population": "CD8 T",
+     "x": 0.84,
+     "y": 2.47
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 173,
+    "v": {
+     "layer": "points",
+     "CD4": 1.08,
+     "CD8": 3.44,
+     "population": "CD8 T",
+     "x": 1.08,
+     "y": 3.44
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 174,
+    "v": {
+     "layer": "points",
+     "CD4": 1.08,
+     "CD8": 2.92,
+     "population": "CD8 T",
+     "x": 1.08,
+     "y": 2.92
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 175,
+    "v": {
+     "layer": "points",
+     "CD4": 1.09,
+     "CD8": 2.59,
+     "population": "CD8 T",
+     "x": 1.09,
+     "y": 2.59
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 176,
+    "v": {
+     "layer": "points",
+     "CD4": 0.1,
+     "CD8": 3.03,
+     "population": "CD8 T",
+     "x": 0.1,
+     "y": 3.03
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 177,
+    "v": {
+     "layer": "points",
+     "CD4": 0.51,
+     "CD8": 3.31,
+     "population": "CD8 T",
+     "x": 0.51,
+     "y": 3.31
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 178,
+    "v": {
+     "layer": "points",
+     "CD4": 0.44,
+     "CD8": 1.9,
+     "population": "CD8 T",
+     "x": 0.44,
+     "y": 1.9
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 179,
+    "v": {
+     "layer": "points",
+     "CD4": 0.46,
+     "CD8": 3.66,
+     "population": "CD8 T",
+     "x": 0.46,
+     "y": 3.66
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 180,
+    "v": {
+     "layer": "points",
+     "CD4": 0.74,
+     "CD8": 2.42,
+     "population": "CD8 T",
+     "x": 0.74,
+     "y": 2.42
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 181,
+    "v": {
+     "layer": "points",
+     "CD4": 0.58,
+     "CD8": 3.22,
+     "population": "CD8 T",
+     "x": 0.58,
+     "y": 3.22
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 182,
+    "v": {
+     "layer": "points",
+     "CD4": 1.11,
+     "CD8": 3.07,
+     "population": "CD8 T",
+     "x": 1.11,
+     "y": 3.07
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 183,
+    "v": {
+     "layer": "points",
+     "CD4": 1.52,
+     "CD8": 3.3,
+     "population": "CD8 T",
+     "x": 1.52,
+     "y": 3.3
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 184,
+    "v": {
+     "layer": "points",
+     "CD4": 0.89,
+     "CD8": 3.25,
+     "population": "CD8 T",
+     "x": 0.89,
+     "y": 3.25
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 185,
+    "v": {
+     "layer": "points",
+     "CD4": 1.59,
+     "CD8": 3.41,
+     "population": "CD8 T",
+     "x": 1.59,
+     "y": 3.41
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 186,
+    "v": {
+     "layer": "points",
+     "CD4": 1.33,
+     "CD8": 2.55,
+     "population": "CD8 T",
+     "x": 1.33,
+     "y": 2.55
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 187,
+    "v": {
+     "layer": "points",
+     "CD4": 0.84,
+     "CD8": 3.31,
+     "population": "CD8 T",
+     "x": 0.84,
+     "y": 3.31
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 188,
+    "v": {
+     "layer": "points",
+     "CD4": 0.78,
+     "CD8": 3.45,
+     "population": "CD8 T",
+     "x": 0.78,
+     "y": 3.45
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 189,
+    "v": {
+     "layer": "points",
+     "CD4": 1.15,
+     "CD8": 3.38,
+     "population": "CD8 T",
+     "x": 1.15,
+     "y": 3.38
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 190,
+    "v": {
+     "layer": "points",
+     "CD4": 0.81,
+     "CD8": 4.07,
+     "population": "CD8 T",
+     "x": 0.81,
+     "y": 4.07
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 191,
+    "v": {
+     "layer": "points",
+     "CD4": 1.42,
+     "CD8": 2.91,
+     "population": "CD8 T",
+     "x": 1.42,
+     "y": 2.91
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 192,
+    "v": {
+     "layer": "points",
+     "CD4": 0.94,
+     "CD8": 4.09,
+     "population": "CD8 T",
+     "x": 0.94,
+     "y": 4.09
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 193,
+    "v": {
+     "layer": "points",
+     "CD4": 0.76,
+     "CD8": 3.37,
+     "population": "CD8 T",
+     "x": 0.76,
+     "y": 3.37
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 194,
+    "v": {
+     "layer": "points",
+     "CD4": 1.31,
+     "CD8": 3,
+     "population": "CD8 T",
+     "x": 1.31,
+     "y": 3
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 195,
+    "v": {
+     "layer": "points",
+     "CD4": 0.41,
+     "CD8": 3.08,
+     "population": "CD8 T",
+     "x": 0.41,
+     "y": 3.08
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 196,
+    "v": {
+     "layer": "points",
+     "CD4": 1.05,
+     "CD8": 3.47,
+     "population": "CD8 T",
+     "x": 1.05,
+     "y": 3.47
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 197,
+    "v": {
+     "layer": "points",
+     "CD4": 1.23,
+     "CD8": 3.01,
+     "population": "CD8 T",
+     "x": 1.23,
+     "y": 3.01
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 198,
+    "v": {
+     "layer": "points",
+     "CD4": 1.26,
+     "CD8": 3.23,
+     "population": "CD8 T",
+     "x": 1.26,
+     "y": 3.23
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 199,
+    "v": {
+     "layer": "points",
+     "CD4": 0.99,
+     "CD8": 3.02,
+     "population": "CD8 T",
+     "x": 0.99,
+     "y": 3.02
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 200,
+    "v": {
+     "layer": "points",
+     "CD4": 0.8,
+     "CD8": 3.29,
+     "population": "CD8 T",
+     "x": 0.8,
+     "y": 3.29
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 201,
+    "v": {
+     "layer": "points",
+     "CD4": 0.46,
+     "CD8": 2.74,
+     "population": "CD8 T",
+     "x": 0.46,
+     "y": 2.74
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 202,
+    "v": {
+     "layer": "points",
+     "CD4": 0.9,
+     "CD8": 2.39,
+     "population": "CD8 T",
+     "x": 0.9,
+     "y": 2.39
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 203,
+    "v": {
+     "layer": "points",
+     "CD4": 0.72,
+     "CD8": 2.16,
+     "population": "CD8 T",
+     "x": 0.72,
+     "y": 2.16
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 204,
+    "v": {
+     "layer": "points",
+     "CD4": 0.61,
+     "CD8": 3.24,
+     "population": "CD8 T",
+     "x": 0.61,
+     "y": 3.24
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 205,
+    "v": {
+     "layer": "points",
+     "CD4": 1.14,
+     "CD8": 2.98,
+     "population": "CD8 T",
+     "x": 1.14,
+     "y": 2.98
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 206,
+    "v": {
+     "layer": "points",
+     "CD4": 0.8,
+     "CD8": 2.4,
+     "population": "CD8 T",
+     "x": 0.8,
+     "y": 2.4
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 207,
+    "v": {
+     "layer": "points",
+     "CD4": 1.67,
+     "CD8": 3.22,
+     "population": "CD8 T",
+     "x": 1.67,
+     "y": 3.22
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 208,
+    "v": {
+     "layer": "points",
+     "CD4": 1.36,
+     "CD8": 2.63,
+     "population": "CD8 T",
+     "x": 1.36,
+     "y": 2.63
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 209,
+    "v": {
+     "layer": "points",
+     "CD4": 0.82,
+     "CD8": 2.24,
+     "population": "CD8 T",
+     "x": 0.82,
+     "y": 2.24
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 210,
+    "v": {
+     "layer": "points",
+     "CD4": 1.23,
+     "CD8": 3.39,
+     "population": "CD8 T",
+     "x": 1.23,
+     "y": 3.39
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 211,
+    "v": {
+     "layer": "points",
+     "CD4": 0.1,
+     "CD8": 2.98,
+     "population": "CD8 T",
+     "x": 0.1,
+     "y": 2.98
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 212,
+    "v": {
+     "layer": "points",
+     "CD4": 1.16,
+     "CD8": 2.26,
+     "population": "CD8 T",
+     "x": 1.16,
+     "y": 2.26
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 213,
+    "v": {
+     "layer": "points",
+     "CD4": 0.13,
+     "CD8": 2.55,
+     "population": "CD8 T",
+     "x": 0.13,
+     "y": 2.55
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 214,
+    "v": {
+     "layer": "points",
+     "CD4": 0.64,
+     "CD8": 2.41,
+     "population": "CD8 T",
+     "x": 0.64,
+     "y": 2.41
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 215,
+    "v": {
+     "layer": "points",
+     "CD4": 0.91,
+     "CD8": 3.1,
+     "population": "CD8 T",
+     "x": 0.91,
+     "y": 3.1
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 216,
+    "v": {
+     "layer": "points",
+     "CD4": 1.17,
+     "CD8": 3.29,
+     "population": "CD8 T",
+     "x": 1.17,
+     "y": 3.29
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 217,
+    "v": {
+     "layer": "points",
+     "CD4": 1.53,
+     "CD8": 3.49,
+     "population": "CD8 T",
+     "x": 1.53,
+     "y": 3.49
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 218,
+    "v": {
+     "layer": "points",
+     "CD4": 0.35,
+     "CD8": 2.79,
+     "population": "CD8 T",
+     "x": 0.35,
+     "y": 2.79
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 219,
+    "v": {
+     "layer": "points",
+     "CD4": 0.45,
+     "CD8": 2.55,
+     "population": "CD8 T",
+     "x": 0.45,
+     "y": 2.55
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 220,
+    "v": {
+     "layer": "points",
+     "CD4": 0.87,
+     "CD8": 3,
+     "population": "CD8 T",
+     "x": 0.87,
+     "y": 3
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 221,
+    "v": {
+     "layer": "points",
+     "CD4": 1.11,
+     "CD8": 2.33,
+     "population": "CD8 T",
+     "x": 1.11,
+     "y": 2.33
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 222,
+    "v": {
+     "layer": "points",
+     "CD4": 0.38,
+     "CD8": 2.99,
+     "population": "CD8 T",
+     "x": 0.38,
+     "y": 2.99
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 223,
+    "v": {
+     "layer": "points",
+     "CD4": 0.82,
+     "CD8": 2.87,
+     "population": "CD8 T",
+     "x": 0.82,
+     "y": 2.87
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 224,
+    "v": {
+     "layer": "points",
+     "CD4": 0.87,
+     "CD8": 2.68,
+     "population": "CD8 T",
+     "x": 0.87,
+     "y": 2.68
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 225,
+    "v": {
+     "layer": "points",
+     "CD4": 1.19,
+     "CD8": 3.15,
+     "population": "CD8 T",
+     "x": 1.19,
+     "y": 3.15
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 226,
+    "v": {
+     "layer": "points",
+     "CD4": 0.86,
+     "CD8": 2.72,
+     "population": "CD8 T",
+     "x": 0.86,
+     "y": 2.72
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 227,
+    "v": {
+     "layer": "points",
+     "CD4": 0.83,
+     "CD8": 1.86,
+     "population": "CD8 T",
+     "x": 0.83,
+     "y": 1.86
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 228,
+    "v": {
+     "layer": "points",
+     "CD4": 0.49,
+     "CD8": 3.02,
+     "population": "CD8 T",
+     "x": 0.49,
+     "y": 3.02
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 229,
+    "v": {
+     "layer": "points",
+     "CD4": 0.27,
+     "CD8": 3.08,
+     "population": "CD8 T",
+     "x": 0.27,
+     "y": 3.08
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 230,
+    "v": {
+     "layer": "points",
+     "CD4": 0.96,
+     "CD8": 2.42,
+     "population": "CD8 T",
+     "x": 0.96,
+     "y": 2.42
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 231,
+    "v": {
+     "layer": "points",
+     "CD4": 0.79,
+     "CD8": 2.87,
+     "population": "CD8 T",
+     "x": 0.79,
+     "y": 2.87
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 232,
+    "v": {
+     "layer": "points",
+     "CD4": 1.09,
+     "CD8": 3.26,
+     "population": "CD8 T",
+     "x": 1.09,
+     "y": 3.26
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 233,
+    "v": {
+     "layer": "points",
+     "CD4": 0.88,
+     "CD8": 2.64,
+     "population": "CD8 T",
+     "x": 0.88,
+     "y": 2.64
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 234,
+    "v": {
+     "layer": "points",
+     "CD4": 0.84,
+     "CD8": 2.97,
+     "population": "CD8 T",
+     "x": 0.84,
+     "y": 2.97
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 235,
+    "v": {
+     "layer": "points",
+     "CD4": 1.21,
+     "CD8": 3.12,
+     "population": "CD8 T",
+     "x": 1.21,
+     "y": 3.12
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 236,
+    "v": {
+     "layer": "points",
+     "CD4": 0.6,
+     "CD8": 2.43,
+     "population": "CD8 T",
+     "x": 0.6,
+     "y": 2.43
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 237,
+    "v": {
+     "layer": "points",
+     "CD4": 0.74,
+     "CD8": 2.69,
+     "population": "CD8 T",
+     "x": 0.74,
+     "y": 2.69
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 238,
+    "v": {
+     "layer": "points",
+     "CD4": 0.43,
+     "CD8": 2.95,
+     "population": "CD8 T",
+     "x": 0.43,
+     "y": 2.95
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 239,
+    "v": {
+     "layer": "points",
+     "CD4": 0.69,
+     "CD8": 3.04,
+     "population": "CD8 T",
+     "x": 0.69,
+     "y": 3.04
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 240,
+    "v": {
+     "layer": "points",
+     "CD4": 1.12,
+     "CD8": 2.83,
+     "population": "CD8 T",
+     "x": 1.12,
+     "y": 2.83
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 241,
+    "v": {
+     "layer": "points",
+     "CD4": 1.88,
+     "CD8": 2.86,
+     "population": "CD8 T",
+     "x": 1.88,
+     "y": 2.86
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 242,
+    "v": {
+     "layer": "points",
+     "CD4": 1.36,
+     "CD8": 3.05,
+     "population": "CD8 T",
+     "x": 1.36,
+     "y": 3.05
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 243,
+    "v": {
+     "layer": "points",
+     "CD4": 1.37,
+     "CD8": 2,
+     "population": "CD8 T",
+     "x": 1.37,
+     "y": 2
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 244,
+    "v": {
+     "layer": "points",
+     "CD4": 0.58,
+     "CD8": 3.1,
+     "population": "CD8 T",
+     "x": 0.58,
+     "y": 3.1
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 245,
+    "v": {
+     "layer": "points",
+     "CD4": 1.15,
+     "CD8": 3.98,
+     "population": "CD8 T",
+     "x": 1.15,
+     "y": 3.98
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 246,
+    "v": {
+     "layer": "points",
+     "CD4": 1.04,
+     "CD8": 3.54,
+     "population": "CD8 T",
+     "x": 1.04,
+     "y": 3.54
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 247,
+    "v": {
+     "layer": "points",
+     "CD4": 1.22,
+     "CD8": 3.4,
+     "population": "CD8 T",
+     "x": 1.22,
+     "y": 3.4
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 248,
+    "v": {
+     "layer": "points",
+     "CD4": 1.11,
+     "CD8": 2.93,
+     "population": "CD8 T",
+     "x": 1.11,
+     "y": 2.93
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 249,
+    "v": {
+     "layer": "points",
+     "CD4": 1.11,
+     "CD8": 2.55,
+     "population": "CD8 T",
+     "x": 1.11,
+     "y": 2.55
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 250,
+    "v": {
+     "layer": "points",
+     "CD4": 1.4,
+     "CD8": 2.57,
+     "population": "CD8 T",
+     "x": 1.4,
+     "y": 2.57
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 251,
+    "v": {
+     "layer": "points",
+     "CD4": 0.9,
+     "CD8": 1.59,
+     "population": "Double negative",
+     "x": 0.9,
+     "y": 1.59
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 252,
+    "v": {
+     "layer": "points",
+     "CD4": 0.71,
+     "CD8": 0.71,
+     "population": "Double negative",
+     "x": 0.71,
+     "y": 0.71
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 253,
+    "v": {
+     "layer": "points",
+     "CD4": 1.29,
+     "CD8": 0.71,
+     "population": "Double negative",
+     "x": 1.29,
+     "y": 0.71
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 254,
+    "v": {
+     "layer": "points",
+     "CD4": 0.46,
+     "CD8": 0.81,
+     "population": "Double negative",
+     "x": 0.46,
+     "y": 0.81
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 255,
+    "v": {
+     "layer": "points",
+     "CD4": 1.04,
+     "CD8": 1,
+     "population": "Double negative",
+     "x": 1.04,
+     "y": 1
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 256,
+    "v": {
+     "layer": "points",
+     "CD4": 0.48,
+     "CD8": 1.44,
+     "population": "Double negative",
+     "x": 0.48,
+     "y": 1.44
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 257,
+    "v": {
+     "layer": "points",
+     "CD4": 1.5,
+     "CD8": 0.71,
+     "population": "Double negative",
+     "x": 1.5,
+     "y": 0.71
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 258,
+    "v": {
+     "layer": "points",
+     "CD4": 0.91,
+     "CD8": 0.52,
+     "population": "Double negative",
+     "x": 0.91,
+     "y": 0.52
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 259,
+    "v": {
+     "layer": "points",
+     "CD4": 1.39,
+     "CD8": 0.4,
+     "population": "Double negative",
+     "x": 1.39,
+     "y": 0.4
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 260,
+    "v": {
+     "layer": "points",
+     "CD4": 1.08,
+     "CD8": 0.5,
+     "population": "Double negative",
+     "x": 1.08,
+     "y": 0.5
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 261,
+    "v": {
+     "layer": "points",
+     "CD4": 0.51,
+     "CD8": 1,
+     "population": "Double negative",
+     "x": 0.51,
+     "y": 1
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 262,
+    "v": {
+     "layer": "points",
+     "CD4": 1.36,
+     "CD8": 0.7,
+     "population": "Double negative",
+     "x": 1.36,
+     "y": 0.7
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 263,
+    "v": {
+     "layer": "points",
+     "CD4": 0.52,
+     "CD8": 1.04,
+     "population": "Double negative",
+     "x": 0.52,
+     "y": 1.04
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 264,
+    "v": {
+     "layer": "points",
+     "CD4": 0.78,
+     "CD8": 0.83,
+     "population": "Double negative",
+     "x": 0.78,
+     "y": 0.83
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 265,
+    "v": {
+     "layer": "points",
+     "CD4": 1.44,
+     "CD8": 1.18,
+     "population": "Double negative",
+     "x": 1.44,
+     "y": 1.18
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 266,
+    "v": {
+     "layer": "points",
+     "CD4": 0.58,
+     "CD8": 1.66,
+     "population": "Double negative",
+     "x": 0.58,
+     "y": 1.66
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 267,
+    "v": {
+     "layer": "points",
+     "CD4": 0.8,
+     "CD8": 1.03,
+     "population": "Double negative",
+     "x": 0.8,
+     "y": 1.03
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 268,
+    "v": {
+     "layer": "points",
+     "CD4": 0.53,
+     "CD8": 0.68,
+     "population": "Double negative",
+     "x": 0.53,
+     "y": 0.68
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 269,
+    "v": {
+     "layer": "points",
+     "CD4": 0.07,
+     "CD8": 1.45,
+     "population": "Double negative",
+     "x": 0.07,
+     "y": 1.45
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 270,
+    "v": {
+     "layer": "points",
+     "CD4": 1.37,
+     "CD8": 0.19,
+     "population": "Double negative",
+     "x": 1.37,
+     "y": 0.19
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 271,
+    "v": {
+     "layer": "points",
+     "CD4": 0.17,
+     "CD8": 0.02,
+     "population": "Double negative",
+     "x": 0.17,
+     "y": 0.02
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 272,
+    "v": {
+     "layer": "points",
+     "CD4": 1.29,
+     "CD8": 0.51,
+     "population": "Double negative",
+     "x": 1.29,
+     "y": 0.51
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 273,
+    "v": {
+     "layer": "points",
+     "CD4": 0.77,
+     "CD8": 0.57,
+     "population": "Double negative",
+     "x": 0.77,
+     "y": 0.57
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 274,
+    "v": {
+     "layer": "points",
+     "CD4": 0.75,
+     "CD8": 0.24,
+     "population": "Double negative",
+     "x": 0.75,
+     "y": 0.24
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 275,
+    "v": {
+     "layer": "points",
+     "CD4": 0.81,
+     "CD8": 0.1,
+     "population": "Double negative",
+     "x": 0.81,
+     "y": 0.1
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 276,
+    "v": {
+     "layer": "points",
+     "CD4": 0.77,
+     "CD8": 0.83,
+     "population": "Double negative",
+     "x": 0.77,
+     "y": 0.83
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 277,
+    "v": {
+     "layer": "points",
+     "CD4": 1,
+     "CD8": 0.6,
+     "population": "Double negative",
+     "x": 1,
+     "y": 0.6
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 278,
+    "v": {
+     "layer": "points",
+     "CD4": 0.42,
+     "CD8": 0.77,
+     "population": "Double negative",
+     "x": 0.42,
+     "y": 0.77
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 279,
+    "v": {
+     "layer": "points",
+     "CD4": 0.6,
+     "CD8": 1.36,
+     "population": "Double negative",
+     "x": 0.6,
+     "y": 1.36
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 280,
+    "v": {
+     "layer": "points",
+     "CD4": 1.12,
+     "CD8": 0.65,
+     "population": "Double negative",
+     "x": 1.12,
+     "y": 0.65
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 281,
+    "v": {
+     "layer": "points",
+     "CD4": 0.6,
+     "CD8": 0.4,
+     "population": "Double negative",
+     "x": 0.6,
+     "y": 0.4
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 282,
+    "v": {
+     "layer": "points",
+     "CD4": 0.41,
+     "CD8": 0.55,
+     "population": "Double negative",
+     "x": 0.41,
+     "y": 0.55
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 283,
+    "v": {
+     "layer": "points",
+     "CD4": 0.92,
+     "CD8": 0.92,
+     "population": "Double negative",
+     "x": 0.92,
+     "y": 0.92
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 284,
+    "v": {
+     "layer": "points",
+     "CD4": 1.04,
+     "CD8": 1.58,
+     "population": "Double negative",
+     "x": 1.04,
+     "y": 1.58
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 285,
+    "v": {
+     "layer": "points",
+     "CD4": 0.5,
+     "CD8": 0.71,
+     "population": "Double negative",
+     "x": 0.5,
+     "y": 0.71
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 286,
+    "v": {
+     "layer": "points",
+     "CD4": 1.97,
+     "CD8": -0.08,
+     "population": "Double negative",
+     "x": 1.97,
+     "y": -0.08
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 287,
+    "v": {
+     "layer": "points",
+     "CD4": 0.58,
+     "CD8": 0.77,
+     "population": "Double negative",
+     "x": 0.58,
+     "y": 0.77
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 288,
+    "v": {
+     "layer": "points",
+     "CD4": 0.86,
+     "CD8": 0.87,
+     "population": "Double negative",
+     "x": 0.86,
+     "y": 0.87
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 289,
+    "v": {
+     "layer": "points",
+     "CD4": 0.7,
+     "CD8": 0.85,
+     "population": "Double negative",
+     "x": 0.7,
+     "y": 0.85
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 290,
+    "v": {
+     "layer": "points",
+     "CD4": 0.82,
+     "CD8": 1.02,
+     "population": "Double negative",
+     "x": 0.82,
+     "y": 1.02
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 291,
+    "v": {
+     "layer": "points",
+     "CD4": 0.01,
+     "CD8": 0.33,
+     "population": "Double negative",
+     "x": 0.01,
+     "y": 0.33
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 292,
+    "v": {
+     "layer": "points",
+     "CD4": 0.8,
+     "CD8": 0.27,
+     "population": "Double negative",
+     "x": 0.8,
+     "y": 0.27
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 293,
+    "v": {
+     "layer": "points",
+     "CD4": 0.36,
+     "CD8": 0.96,
+     "population": "Double negative",
+     "x": 0.36,
+     "y": 0.96
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 294,
+    "v": {
+     "layer": "points",
+     "CD4": 0.53,
+     "CD8": 0.97,
+     "population": "Double negative",
+     "x": 0.53,
+     "y": 0.97
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 295,
+    "v": {
+     "layer": "points",
+     "CD4": 1.11,
+     "CD8": 0.83,
+     "population": "Double negative",
+     "x": 1.11,
+     "y": 0.83
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 296,
+    "v": {
+     "layer": "points",
+     "CD4": 1.01,
+     "CD8": 0.66,
+     "population": "Double negative",
+     "x": 1.01,
+     "y": 0.66
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 297,
+    "v": {
+     "layer": "points",
+     "CD4": 0.21,
+     "CD8": 0.69,
+     "population": "Double negative",
+     "x": 0.21,
+     "y": 0.69
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 298,
+    "v": {
+     "layer": "points",
+     "CD4": 0.99,
+     "CD8": 0.48,
+     "population": "Double negative",
+     "x": 0.99,
+     "y": 0.48
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 299,
+    "v": {
+     "layer": "points",
+     "CD4": 0.76,
+     "CD8": 1.01,
+     "population": "Double negative",
+     "x": 0.76,
+     "y": 1.01
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 300,
+    "v": {
+     "layer": "points",
+     "CD4": 0.43,
+     "CD8": 0.97,
+     "population": "Double negative",
+     "x": 0.43,
+     "y": 0.97
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 301,
+    "v": {
+     "layer": "points",
+     "CD4": 1.58,
+     "CD8": 0.47,
+     "population": "Double negative",
+     "x": 1.58,
+     "y": 0.47
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 302,
+    "v": {
+     "layer": "points",
+     "CD4": 0.86,
+     "CD8": 0.64,
+     "population": "Double negative",
+     "x": 0.86,
+     "y": 0.64
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 303,
+    "v": {
+     "layer": "points",
+     "CD4": 1.45,
+     "CD8": 0.83,
+     "population": "Double negative",
+     "x": 1.45,
+     "y": 0.83
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 304,
+    "v": {
+     "layer": "points",
+     "CD4": 1.18,
+     "CD8": 0.41,
+     "population": "Double negative",
+     "x": 1.18,
+     "y": 0.41
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 305,
+    "v": {
+     "layer": "points",
+     "CD4": 0.79,
+     "CD8": 0.7,
+     "population": "Double negative",
+     "x": 0.79,
+     "y": 0.7
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 306,
+    "v": {
+     "layer": "points",
+     "CD4": 0.05,
+     "CD8": 1.31,
+     "population": "Double negative",
+     "x": 0.05,
+     "y": 1.31
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 307,
+    "v": {
+     "layer": "points",
+     "CD4": 1.18,
+     "CD8": -0.03,
+     "population": "Double negative",
+     "x": 1.18,
+     "y": -0.03
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 308,
+    "v": {
+     "layer": "points",
+     "CD4": 1.11,
+     "CD8": 0.64,
+     "population": "Double negative",
+     "x": 1.11,
+     "y": 0.64
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 309,
+    "v": {
+     "layer": "points",
+     "CD4": 0.99,
+     "CD8": 0.85,
+     "population": "Double negative",
+     "x": 0.99,
+     "y": 0.85
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 310,
+    "v": {
+     "layer": "points",
+     "CD4": 0.17,
+     "CD8": 0.61,
+     "population": "Double negative",
+     "x": 0.17,
+     "y": 0.61
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 311,
+    "v": {
+     "layer": "points",
+     "CD4": 1.43,
+     "CD8": 0.46,
+     "population": "Double negative",
+     "x": 1.43,
+     "y": 0.46
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 312,
+    "v": {
+     "layer": "points",
+     "CD4": 0.37,
+     "CD8": 0.13,
+     "population": "Double negative",
+     "x": 0.37,
+     "y": 0.13
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 313,
+    "v": {
+     "layer": "points",
+     "CD4": 0.29,
+     "CD8": 0.84,
+     "population": "Double negative",
+     "x": 0.29,
+     "y": 0.84
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 314,
+    "v": {
+     "layer": "points",
+     "CD4": 1.51,
+     "CD8": 0.88,
+     "population": "Double negative",
+     "x": 1.51,
+     "y": 0.88
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 315,
+    "v": {
+     "layer": "points",
+     "CD4": 0.9,
+     "CD8": 1.64,
+     "population": "Double negative",
+     "x": 0.9,
+     "y": 1.64
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 316,
+    "v": {
+     "layer": "points",
+     "CD4": 0.58,
+     "CD8": 0.42,
+     "population": "Double negative",
+     "x": 0.58,
+     "y": 0.42
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 317,
+    "v": {
+     "layer": "points",
+     "CD4": 1.02,
+     "CD8": 0.93,
+     "population": "Double negative",
+     "x": 1.02,
+     "y": 0.93
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 318,
+    "v": {
+     "layer": "points",
+     "CD4": 0.37,
+     "CD8": 0.21,
+     "population": "Double negative",
+     "x": 0.37,
+     "y": 0.21
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 319,
+    "v": {
+     "layer": "points",
+     "CD4": 0.92,
+     "CD8": 0.8,
+     "population": "Double negative",
+     "x": 0.92,
+     "y": 0.8
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 320,
+    "v": {
+     "layer": "points",
+     "CD4": 0.25,
+     "CD8": 0.62,
+     "population": "Double negative",
+     "x": 0.25,
+     "y": 0.62
+    }
+   }
+  ],
+  "bar": [
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 1,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.08,
+     "CD8": 3.43,
+     "population": "CD8 T",
+     "x": -0.01,
+     "x2": 0.1353333333333333,
+     "y": 0,
+     "y2": 5
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 2,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.07,
+     "CD8": 1.45,
+     "population": "Double negative",
+     "x": -0.01,
+     "x2": 0.1353333333333333,
+     "y": 5,
+     "y2": 8
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 3,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.27,
+     "CD8": 3.08,
+     "population": "CD8 T",
+     "x": 0.1353333333333333,
+     "x2": 0.2806666666666666,
+     "y": 0,
+     "y2": 1
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 4,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.17,
+     "CD8": 0.02,
+     "population": "Double negative",
+     "x": 0.1353333333333333,
+     "x2": 0.2806666666666666,
+     "y": 1,
+     "y2": 5
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 5,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.31,
+     "CD8": 2.72,
+     "population": "CD8 T",
+     "x": 0.2806666666666666,
+     "x2": 0.42599999999999993,
+     "y": 0,
+     "y2": 5
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 6,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.42,
+     "CD8": 0.77,
+     "population": "Double negative",
+     "x": 0.2806666666666666,
+     "x2": 0.42599999999999993,
+     "y": 5,
+     "y2": 11
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 7,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.47,
+     "CD8": 2.85,
+     "population": "CD8 T",
+     "x": 0.42599999999999993,
+     "x2": 0.5713333333333332,
+     "y": 0,
+     "y2": 10
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 8,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.46,
+     "CD8": 0.81,
+     "population": "Double negative",
+     "x": 0.42599999999999993,
+     "x2": 0.5713333333333332,
+     "y": 10,
+     "y2": 18
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 9,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.59,
+     "CD8": 2.95,
+     "population": "CD8 T",
+     "x": 0.5713333333333332,
+     "x2": 0.7166666666666666,
+     "y": 0,
+     "y2": 8
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 10,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.71,
+     "CD8": 0.71,
+     "population": "Double negative",
+     "x": 0.5713333333333332,
+     "x2": 0.7166666666666666,
+     "y": 8,
+     "y2": 15
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 11,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.73,
+     "CD8": 2.59,
+     "population": "CD8 T",
+     "x": 0.7166666666666666,
+     "x2": 0.8619999999999999,
+     "y": 0,
+     "y2": 19
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 12,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.78,
+     "CD8": 0.83,
+     "population": "Double negative",
+     "x": 0.7166666666666666,
+     "x2": 0.8619999999999999,
+     "y": 19,
+     "y2": 31
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 13,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.89,
+     "CD8": 2.92,
+     "population": "CD8 T",
+     "x": 0.8619999999999999,
+     "x2": 1.0073333333333332,
+     "y": 0,
+     "y2": 14
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 14,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.9,
+     "CD8": 1.59,
+     "population": "Double negative",
+     "x": 0.8619999999999999,
+     "x2": 1.0073333333333332,
+     "y": 14,
+     "y2": 22
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 15,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.02,
+     "CD8": 3.35,
+     "population": "CD8 T",
+     "x": 1.0073333333333332,
+     "x2": 1.1526666666666665,
+     "y": 0,
+     "y2": 18
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 16,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.04,
+     "CD8": 1,
+     "population": "Double negative",
+     "x": 1.0073333333333332,
+     "x2": 1.1526666666666665,
+     "y": 18,
+     "y2": 26
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 17,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.27,
+     "CD8": 3.04,
+     "population": "CD8 T",
+     "x": 1.1526666666666665,
+     "x2": 1.2979999999999998,
+     "y": 0,
+     "y2": 12
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 18,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.29,
+     "CD8": 0.71,
+     "population": "Double negative",
+     "x": 1.1526666666666665,
+     "x2": 1.2979999999999998,
+     "y": 12,
+     "y2": 16
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 19,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.33,
+     "CD8": 2.55,
+     "population": "CD8 T",
+     "x": 1.2979999999999998,
+     "x2": 1.4433333333333331,
+     "y": 0,
+     "y2": 7
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 20,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.39,
+     "CD8": 0.4,
+     "population": "Double negative",
+     "x": 1.2979999999999998,
+     "x2": 1.4433333333333331,
+     "y": 7,
+     "y2": 12
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 21,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.46,
+     "CD8": 3.76,
+     "population": "CD8 T",
+     "x": 1.4433333333333331,
+     "x2": 1.5886666666666664,
+     "y": 0,
+     "y2": 3
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 22,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.5,
+     "CD8": 0.71,
+     "population": "Double negative",
+     "x": 1.4433333333333331,
+     "x2": 1.5886666666666664,
+     "y": 3,
+     "y2": 7
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 23,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.61,
+     "CD8": 3.18,
+     "population": "CD8 T",
+     "x": 1.5886666666666664,
+     "x2": 1.7339999999999998,
+     "y": 0,
+     "y2": 5
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 24,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.79,
+     "CD8": 3.44,
+     "population": "CD8 T",
+     "x": 1.7339999999999998,
+     "x2": 1.879333333333333,
+     "y": 0,
+     "y2": 1
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 25,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.02,
+     "CD8": 3.48,
+     "population": "CD8 T",
+     "x": 1.879333333333333,
+     "x2": 2.0246666666666666,
+     "y": 0,
+     "y2": 2
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 26,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.97,
+     "CD8": -0.08,
+     "population": "Double negative",
+     "x": 1.879333333333333,
+     "x2": 2.0246666666666666,
+     "y": 2,
+     "y2": 3
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 27,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.05,
+     "CD8": 0.7,
+     "population": "CD4 T",
+     "x": 2.0246666666666666,
+     "x2": 2.17,
+     "y": 0,
+     "y2": 1
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 28,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.24,
+     "CD8": 0.74,
+     "population": "CD4 T",
+     "x": 2.17,
+     "x2": 2.3153333333333332,
+     "y": 0,
+     "y2": 3
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 29,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.35,
+     "CD8": 0.76,
+     "population": "CD4 T",
+     "x": 2.3153333333333332,
+     "x2": 2.4606666666666666,
+     "y": 0,
+     "y2": 7
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 30,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.58,
+     "CD8": 1.25,
+     "population": "CD4 T",
+     "x": 2.4606666666666666,
+     "x2": 2.606,
+     "y": 0,
+     "y2": 8
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 31,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.73,
+     "CD8": 1.31,
+     "population": "CD4 T",
+     "x": 2.606,
+     "x2": 2.751333333333333,
+     "y": 0,
+     "y2": 6
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 32,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.86,
+     "CD8": 1,
+     "population": "CD4 T",
+     "x": 2.751333333333333,
+     "x2": 2.8966666666666665,
+     "y": 0,
+     "y2": 10
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 33,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.01,
+     "CD8": 0.5,
+     "population": "CD4 T",
+     "x": 2.8966666666666665,
+     "x2": 3.042,
+     "y": 0,
+     "y2": 11
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 34,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.16,
+     "CD8": 0.56,
+     "population": "CD4 T",
+     "x": 3.042,
+     "x2": 3.187333333333333,
+     "y": 0,
+     "y2": 15
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 35,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.22,
+     "CD8": 1.45,
+     "population": "CD4 T",
+     "x": 3.187333333333333,
+     "x2": 3.3326666666666664,
+     "y": 0,
+     "y2": 18
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 36,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.38,
+     "CD8": 0.27,
+     "population": "CD4 T",
+     "x": 3.3326666666666664,
+     "x2": 3.4779999999999998,
+     "y": 0,
+     "y2": 16
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 37,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.48,
+     "CD8": 1.3,
+     "population": "CD4 T",
+     "x": 3.4779999999999998,
+     "x2": 3.623333333333333,
+     "y": 0,
+     "y2": 17
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 38,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.74,
+     "CD8": 0.05,
+     "population": "CD4 T",
+     "x": 3.623333333333333,
+     "x2": 3.7686666666666664,
+     "y": 0,
+     "y2": 11
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 39,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.81,
+     "CD8": 1.05,
+     "population": "CD4 T",
+     "x": 3.7686666666666664,
+     "x2": 3.9139999999999997,
+     "y": 0,
+     "y2": 10
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 40,
+    "v": {
+     "layer": "hist",
+     "CD4": 4.04,
+     "CD8": 1.04,
+     "population": "CD4 T",
+     "x": 3.9139999999999997,
+     "x2": 4.059333333333333,
+     "y": 0,
+     "y2": 5
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 41,
+    "v": {
+     "layer": "hist",
+     "CD4": 4.22,
+     "CD8": 1.05,
+     "population": "CD4 T",
+     "x": 4.204666666666666,
+     "x2": 4.35,
+     "y": 0,
+     "y2": 2
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 42,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.4,
+     "CD8": -0.16,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 3,
+     "y": -0.23,
+     "y2": -0.086
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 43,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.74,
+     "CD8": 0.05,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 2,
+     "y": -0.086,
+     "y2": 0.058000000000000024
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 44,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.17,
+     "CD8": 0.02,
+     "population": "Double negative",
+     "x": 2,
+     "x2": 5,
+     "y": -0.086,
+     "y2": 0.058000000000000024
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 45,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.55,
+     "CD8": 0.14,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 3,
+     "y": 0.058000000000000024,
+     "y2": 0.20200000000000004
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 46,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.37,
+     "CD8": 0.19,
+     "population": "Double negative",
+     "x": 3,
+     "x2": 6,
+     "y": 0.058000000000000024,
+     "y2": 0.20200000000000004
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 47,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.38,
+     "CD8": 0.27,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 5,
+     "y": 0.20200000000000004,
+     "y2": 0.3460000000000001
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 48,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.75,
+     "CD8": 0.24,
+     "population": "Double negative",
+     "x": 5,
+     "x2": 9,
+     "y": 0.20200000000000004,
+     "y2": 0.3460000000000001
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 49,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.25,
+     "CD8": 0.35,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 11,
+     "y": 0.3460000000000001,
+     "y2": 0.4900000000000001
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 50,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.39,
+     "CD8": 0.4,
+     "population": "Double negative",
+     "x": 11,
+     "x2": 18,
+     "y": 0.3460000000000001,
+     "y2": 0.4900000000000001
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 51,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.01,
+     "CD8": 0.5,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 9,
+     "y": 0.4900000000000001,
+     "y2": 0.6340000000000001
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 52,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.91,
+     "CD8": 0.52,
+     "population": "Double negative",
+     "x": 9,
+     "x2": 17,
+     "y": 0.4900000000000001,
+     "y2": 0.6340000000000001
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 53,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.35,
+     "CD8": 0.76,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 17,
+     "y": 0.6340000000000001,
+     "y2": 0.778
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 54,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.71,
+     "CD8": 0.71,
+     "population": "Double negative",
+     "x": 17,
+     "x2": 31,
+     "y": 0.6340000000000001,
+     "y2": 0.778
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 55,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.41,
+     "CD8": 0.87,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 19,
+     "y": 0.778,
+     "y2": 0.9220000000000002
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 56,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.46,
+     "CD8": 0.81,
+     "population": "Double negative",
+     "x": 19,
+     "x2": 31,
+     "y": 0.778,
+     "y2": 0.9220000000000002
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 57,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.86,
+     "CD8": 1,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 18,
+     "y": 0.9220000000000002,
+     "y2": 1.0660000000000003
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 58,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.04,
+     "CD8": 1,
+     "population": "Double negative",
+     "x": 18,
+     "x2": 28,
+     "y": 0.9220000000000002,
+     "y2": 1.0660000000000003
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 59,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.81,
+     "CD8": 1.14,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 16,
+     "y": 1.0660000000000003,
+     "y2": 1.2100000000000002
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 60,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.44,
+     "CD8": 1.18,
+     "population": "Double negative",
+     "x": 16,
+     "x2": 17,
+     "y": 1.0660000000000003,
+     "y2": 1.2100000000000002
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 61,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.58,
+     "CD8": 1.25,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 21,
+     "y": 1.2100000000000002,
+     "y2": 1.354
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 62,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.05,
+     "CD8": 1.31,
+     "population": "Double negative",
+     "x": 21,
+     "x2": 22,
+     "y": 1.2100000000000002,
+     "y2": 1.354
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 63,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.98,
+     "CD8": 1.41,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 8,
+     "y": 1.354,
+     "y2": 1.4980000000000002
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 64,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.48,
+     "CD8": 1.44,
+     "population": "Double negative",
+     "x": 8,
+     "x2": 11,
+     "y": 1.354,
+     "y2": 1.4980000000000002
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 65,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.65,
+     "CD8": 1.58,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 7,
+     "y": 1.4980000000000002,
+     "y2": 1.6420000000000003
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 66,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.9,
+     "CD8": 1.59,
+     "population": "Double negative",
+     "x": 7,
+     "x2": 10,
+     "y": 1.4980000000000002,
+     "y2": 1.6420000000000003
+    }
+   },
+   {
+    "name": null,
+    "group": "Double negative",
+    "rank": 67,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.58,
+     "CD8": 1.66,
+     "population": "Double negative",
+     "x": 0,
+     "x2": 1,
+     "y": 1.6420000000000003,
+     "y2": 1.786
+    }
+   },
+   {
+    "name": null,
+    "group": "CD4 T",
+    "rank": 68,
+    "v": {
+     "layer": "hist",
+     "CD4": 3.4,
+     "CD8": 1.92,
+     "population": "CD4 T",
+     "x": 0,
+     "x2": 1,
+     "y": 1.786,
+     "y2": 1.9300000000000002
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 69,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.17,
+     "CD8": 1.91,
+     "population": "CD8 T",
+     "x": 1,
+     "x2": 4,
+     "y": 1.786,
+     "y2": 1.9300000000000002
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 70,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.37,
+     "CD8": 2,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 1,
+     "y": 1.9300000000000002,
+     "y2": 2.0740000000000003
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 71,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.72,
+     "CD8": 2.16,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 1,
+     "y": 2.0740000000000003,
+     "y2": 2.2180000000000004
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 72,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.82,
+     "CD8": 2.24,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 3,
+     "y": 2.2180000000000004,
+     "y2": 2.3620000000000005
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 73,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.4,
+     "CD8": 2.44,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 8,
+     "y": 2.3620000000000005,
+     "y2": 2.5060000000000002
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 74,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.73,
+     "CD8": 2.59,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 9,
+     "y": 2.5060000000000002,
+     "y2": 2.6500000000000004
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 75,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.54,
+     "CD8": 2.65,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 10,
+     "y": 2.6500000000000004,
+     "y2": 2.7940000000000005
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 76,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.89,
+     "CD8": 2.92,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 9,
+     "y": 2.7940000000000005,
+     "y2": 2.938
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 77,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.27,
+     "CD8": 3.04,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 22,
+     "y": 2.938,
+     "y2": 3.0820000000000003
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 78,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.16,
+     "CD8": 3.2,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 13,
+     "y": 3.0820000000000003,
+     "y2": 3.2260000000000004
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 79,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.02,
+     "CD8": 3.35,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 12,
+     "y": 3.2260000000000004,
+     "y2": 3.3700000000000006
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 80,
+    "v": {
+     "layer": "hist",
+     "CD4": 2.02,
+     "CD8": 3.48,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 13,
+     "y": 3.3700000000000006,
+     "y2": 3.5140000000000007
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 81,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.04,
+     "CD8": 3.54,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 1,
+     "y": 3.5140000000000007,
+     "y2": 3.6580000000000004
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 82,
+    "v": {
+     "layer": "hist",
+     "CD4": 1.46,
+     "CD8": 3.76,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 2,
+     "y": 3.6580000000000004,
+     "y2": 3.802
+    }
+   },
+   {
+    "name": null,
+    "group": "CD8 T",
+    "rank": 83,
+    "v": {
+     "layer": "hist",
+     "CD4": 0.81,
+     "CD8": 4.07,
+     "population": "CD8 T",
+     "x": 0,
+     "x2": 3,
+     "y": 3.946,
+     "y2": 4.09
+    }
+   }
+  ]
+ }
+}

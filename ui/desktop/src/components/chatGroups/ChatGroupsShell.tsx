@@ -694,9 +694,13 @@ function useTabTitlesFromSessionList(groups: ReturnType<typeof useChatGroups>): 
         for (const [id, row] of rows) {
           const acp = row.acp ?? undefined;
           const parent = row.diverged_from ?? undefined;
-          if (next[id]?.acp === acp && next[id]?.diverged_from === parent) continue;
+          const origin = row.origin ?? undefined;
+          const known = next[id];
+          if (known?.acp === acp && known?.diverged_from === parent && known?.origin === origin) {
+            continue;
+          }
           if (next === prev) next = { ...prev };
-          if (acp || parent) next[id] = { acp, diverged_from: parent };
+          if (acp || parent || origin) next[id] = { acp, diverged_from: parent, origin };
           else delete next[id];
         }
         return next;
@@ -1036,7 +1040,8 @@ export function ChatGroupsShell({ onChatChange }: ChatGroupsShellProps) {
             desktop.closeWindow?.();
             return;
           }
-          dispatchNow({ type: 'closeTab', tabId: draggedTabId });
+          // It went to another window, so Reopen closed tab leaves it alone.
+          dispatchNow({ type: 'closeTab', tabId: draggedTabId, moved: true });
         })
         .catch(() => {
           // An IPC failure is not a reason to lose a chat.

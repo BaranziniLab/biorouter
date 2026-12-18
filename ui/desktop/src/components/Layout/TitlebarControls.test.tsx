@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
+import { atKeyboard } from '../../test/keyboard';
 import { SidebarProvider } from '../ui/sidebar';
 import {
   getSessionTitlePadding,
@@ -9,6 +9,8 @@ import {
   TitlebarControls,
   TITLEBAR_CONTROL_RESERVE_PROPERTY,
 } from './TitlebarControls';
+
+let restore = () => {};
 
 beforeEach(() => {
   vi.stubGlobal('innerWidth', 800);
@@ -23,11 +25,13 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
-  delete document.documentElement.dataset.biorouterSurface;
+  restore();
+  restore = () => {};
 });
 
 describe('TitlebarControls', () => {
   it('keeps the floor disclosure clickable, named, and clear of the window buttons', () => {
+    restore = atKeyboard('mac');
     render(
       <SidebarProvider defaultOpen={false}>
         <TitlebarControls hidden={false} isMacOS />
@@ -43,11 +47,11 @@ describe('TitlebarControls', () => {
     expect(toggle).toHaveAttribute('aria-controls', 'conversations-column');
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
     expect(toggle).toHaveStyle({ width: '28px', height: '28px' });
-    expect(toggle.title).toMatch(/^Show conversations/);
+    expect(toggle.title).toBe('Show conversations · ⌘B');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
-    expect(toggle.title).toMatch(/^Hide conversations/);
+    expect(toggle.title).toBe('Hide conversations · ⌘B');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-pressed', 'false');
   });
@@ -62,8 +66,8 @@ describe('TitlebarControls', () => {
     expect(getSessionTitlePadding(false)).toBe('16px');
   });
 
-  it('opens the served drawer without advertising a native shortcut', () => {
-    document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
+  it('opens the served drawer, with the key of the computer the browser is on', () => {
+    restore = atKeyboard('windows', 'served');
     render(
       <SidebarProvider defaultOpen>
         <TitlebarControls hidden={false} isMacOS={false} />
@@ -71,11 +75,11 @@ describe('TitlebarControls', () => {
     );
     const toggle = screen.getByRole('button', { name: 'Conversations' });
     expect(screen.getByTestId('titlebar-controls')).toHaveStyle({ left: '16px', top: '8px' });
-    expect(toggle).not.toHaveAttribute('aria-keyshortcuts');
-    expect(toggle.title).toBe('Show conversations');
+    expect(toggle).toHaveAttribute('aria-keyshortcuts', 'Control+B');
+    expect(toggle.title).toBe('Show conversations · Ctrl+B');
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(toggle.title).toBe('Hide conversations');
+    expect(toggle.title).toBe('Hide conversations · Ctrl+B');
   });
 
   it('returns the toggle to the rail at exactly 815px', () => {

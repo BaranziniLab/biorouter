@@ -183,6 +183,7 @@ mod tests {
             retry: None,
             decision_settings: None,
             orchestration_plan: None,
+            icon: None,
         }
     }
 
@@ -231,6 +232,7 @@ mod tests {
             retry: None,
             decision_settings: None,
             orchestration_plan: None,
+            icon: None,
         };
 
         let secrets = discover_workflow_secrets(&workflow);
@@ -281,6 +283,7 @@ mod tests {
             retry: None,
             decision_settings: None,
             orchestration_plan: None,
+            icon: None,
         };
 
         let secrets = discover_workflow_secrets(&workflow);
@@ -339,6 +342,7 @@ mod tests {
             retry: None,
             decision_settings: None,
             orchestration_plan: None,
+            icon: None,
         };
 
         let secrets = discover_workflow_secrets(&workflow);

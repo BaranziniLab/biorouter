@@ -3,97 +3,52 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Volcano Plot</title>
+    <title>Volcano plot</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    <style>
-        .chart-wrap { position: relative; height: 480px; }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="viz-root">
-        <div class="container">
-            <div class="header"><h1 id="title">Volcano Plot</h1></div>
-            <p class="figure-description" id="thresholdDescription"></p>
-            <div class="figure-scroll" tabindex="0" role="region" aria-label="Volcano plot"><div class="chart-wrap"><canvas id="chart" role="img" aria-label="Volcano plot; exact values and threshold classes follow in the figure data"></canvas></div></div>
-            <div class="figure-legend" id="legend" aria-label="Threshold classifications"></div>
-        </div>
-    </div>
-    <details class="figure-data"><summary>View figure data</summary><div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div></details>
+    <main class="fig"></main>
     <script>
-        const volcanoData = {{VOLCANO_DATA}};
-        BioRouterViz.autoResize();
-        BioRouterViz.guard(function () {
-            BioRouterViz.applyScientificStyles();
-            BioRouterViz.applyChartDefaults();
-            if (volcanoData.title) document.getElementById('title').textContent = volcanoData.title;
-
-            const fcThr = (typeof volcanoData.fcThreshold === 'number') ? volcanoData.fcThreshold : 1.0;
-            const pThr = (typeof volcanoData.pThreshold === 'number') ? volcanoData.pThreshold : 1.301;
-            const UP = BioRouterViz.palette[2], DOWN = BioRouterViz.palette[0], NS = BioRouterViz.colors.muted;
-            const thresholdNote = 'Thresholds: |log₂ fold-change| ≥ ' + fcThr + ' and −log₁₀(p) ≥ ' + pThr + '. Dashed lines mark these limits.';
-            document.getElementById('thresholdDescription').textContent = thresholdNote;
-
-            const pts = volcanoData.points.map(function (p) {
-                let cls = NS;
-                let category = 'Thresholds not met';
-                let shape = 'circle';
-                if (p.negLog10P >= pThr && p.log2fc >= fcThr) { cls = UP; category = 'Positive threshold met'; shape = 'triangle'; }
-                else if (p.negLog10P >= pThr && p.log2fc <= -fcThr) { cls = DOWN; category = 'Negative threshold met'; shape = 'rectRot'; }
-                return { x: p.log2fc, y: p.negLog10P, _label: p.label, _c: cls, _category: category, _shape: shape };
-            });
-
-            const thresholdLines = {
-                id: 'thresholdLines',
-                afterDraw: function (chart) {
-                    const ctx = chart.ctx, xs = chart.scales.x, ys = chart.scales.y;
-                    ctx.save();
-                    ctx.beginPath(); ctx.rect(xs.left, ys.top, xs.right - xs.left, ys.bottom - ys.top); ctx.clip();
-                    ctx.strokeStyle = BioRouterViz.colors.muted;
-                    ctx.setLineDash([5, 4]);
-                    ctx.lineWidth = 1;
-                    [fcThr, -fcThr].forEach(function (v) {
-                        const px = xs.getPixelForValue(v);
-                        ctx.beginPath(); ctx.moveTo(px, ys.top); ctx.lineTo(px, ys.bottom); ctx.stroke();
-                    });
-                    const py = ys.getPixelForValue(pThr);
-                    ctx.beginPath(); ctx.moveTo(xs.left, py); ctx.lineTo(xs.right, py); ctx.stroke();
-                    ctx.restore();
-                }
+        const DATA = {{VOLCANO_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, S = V.style, host = document.querySelector('main'), look = V.useLook('volcano', DATA);
+            const fold = DATA.fcThreshold ?? 1, cut = DATA.pThreshold ?? 1.301;
+            const side = (p) => (p.negLog10P > cut && p.log2fc >= fold ? 0 : p.negLog10P > cut && p.log2fc <= -fold ? 1 : 2);
+            const rows = DATA.points.map((p, i) => ({ i, gene: p.label ?? '', fc: p.log2fc, p: p.negLog10P, side: side(p) }));
+            // Only the groups that have a gene: a key names nothing that is not drawn.
+            const groups = [['Up', 'up'], ['Down', 'down'], ['Not significant', 'other']].map(([name, role], k) => ({ name, role, k })).filter(({ k }) => rows.some((r) => r.side === k));
+            const color = V.colors(groups.map((g) => g.name), groups.map((g) => g.role)), place = (r) => groups.findIndex((g) => g.k === r.side);
+            const extent = (values) => values.reduce(([lo, hi], v) => [Math.min(lo, v), Math.max(hi, v)], [Infinity, -Infinity]);
+            // A P value as a paper prints it: 0.003, or 3.2 times a power of ten.
+            const pText = (y) => {
+                if (y <= 3) return `P = ${V.format(10 ** -y)}`;
+                let ten = Math.ceil(y), lead = Math.round(10 ** (ten - y) * 10) / 10;
+                if (lead >= 10) { lead = 1; ten -= 1; }
+                return `P = ${lead} × 10^{−${ten}}`;
             };
-
-            new Chart(document.getElementById('chart').getContext('2d'), {
-                type: 'scatter',
-                data: { datasets: [{
-                    label: 'features',
-                    data: pts,
-                    pointBackgroundColor: pts.map(function (p) { return p._c; }),
-                    pointBorderColor: pts.map(function (p) { return p._c; }),
-                    pointStyle: pts.map(function (p) { return p._shape; }),
-                    pointRadius: 4, pointHoverRadius: 6
-                }] },
-                options: {
-                    responsive: true, maintainAspectRatio: false,
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: { callbacks: { label: function (ctx) {
-                            const p = ctx.raw;
-                            return BioRouterViz.wrapChartTooltip((p._label ? p._label + ' — ' : '') + 'log2FC=' + p.x + ', -log10p=' + p.y + '. ' + p._category, ctx.chart);
-                        } } }
-                    },
-                    scales: {
-                        x: { title: { display: true, text: 'log₂ fold-change' }, suggestedMin: -fcThr, suggestedMax: fcThr, grid: { color: BioRouterViz.colors.grid } },
-                        y: { title: { display: true, text: '−log₁₀(p)' }, suggestedMax: pThr, beginAtZero: true, grid: { color: BioRouterViz.colors.grid } }
-                    }
+            const reach = Math.max(fold * 1.15, ...extent(rows.map((r) => Math.abs(r.fc)))) * 1.05;
+            V.figure(host, {
+                select: 'xy',
+                order: (p, q) => q.rank - p.rank,
+                key: groups.map((g, s) => ({ name: g.name, group: g.name, role: g.role, color: color[s] })),
+                data: { italic: [0], columns: ['Gene', 'log2 fold change', '-log10 P'], rows: [...rows].sort((p, q) => q.p - p.p).map((r) => [r.gene, r.fc, r.p]) },
+                draw(svg, { width, height, size }) {
+                    const a = V.axes(svg, { width, height, size, x: { domain: [-reach, reach], title: 'log2 Fold Change' }, y: { domain: V.domain([cut * 1.1, ...rows.map((r) => r.p)], true), title: '-log10 P' } });
+                    const within = (v, lo, hi) => v > lo && v < hi, p = a.plot;
+                    const rules = [...[-fold, fold].map((v) => a.x(v)).filter((x) => within(x, p.left, p.right)).map((x) => V.rule(svg, x, p.top, x, p.bottom)), ...[a.y(cut)].filter((y) => within(y, p.top, p.bottom)).map((y) => V.rule(svg, p.left, y, p.right, y))];
+                    const marks = V.points(svg, [...rows].sort((q, r) => (r.side === 2) - (q.side === 2)).map((r) => {
+                        const s = place(r), change = `log2 fold change ${V.format(r.fc)}`;
+                        return { i: r.i, x: a.x(r.fc), y: a.y(r.p), s, color: color[s], rank: r.p, hit: r.side < 2, gene: r.gene, italic: !!r.gene, value: r.gene || change, name: r.gene ? `${change}, ${pText(r.p)}` : pText(r.p) };
+                    }));
+                    // The names go by the gene; the reading keeps both of its lines.
+                    const told = marks.map((m) => m.name);
+                    for (const m of marks) m.name = m.gene;
+                    V.nameMarks(svg, marks.filter((m) => m.hit && m.gene).sort((q, r) => r.rank - q.rank).slice(0, 40), marks, { size, plot: p, italic: true, rules });
+                    marks.forEach((m, k) => { m.name = told[k]; });
+                    return marks;
                 },
-                plugins: [thresholdLines]
             });
-            BioRouterViz.renderFigureLegend(document.getElementById('legend'), [
-                { label: '▲ Positive threshold met', color: UP }, { label: '◆ Negative threshold met', color: DOWN }, { label: '● Thresholds not met', color: NS }
-            ]);
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Feature', 'log₂ fold-change', '−log₁₀(p)', 'Classification'],
-                pts.map((point) => [point._label || '—', point.x, point.y, point._category]), thresholdNote);
-            BioRouterViz.reportSize();
         });
     </script>
 </body>

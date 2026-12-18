@@ -1,7 +1,7 @@
 pub(crate) mod a2ui;
 mod builder;
 mod completion;
-mod elicitation;
+pub(crate) mod elicitation;
 mod executed_calls;
 mod export;
 mod input;
@@ -257,6 +257,9 @@ pub struct CliSession {
     /// `status` field in `--output-format json`, both of which used to claim
     /// success no matter what happened.
     last_abort: Option<TurnAbortCode>,
+    /// The words of an answer whose question ended before they arrived, sent as the person's next
+    /// message.
+    late_answer: Option<String>,
     /// #31: the private per-run session store backing a `--no-session` run.
     /// Held only so the temp directory outlives the session; dropped (and the
     /// store deleted, best-effort) with the session.
@@ -515,6 +518,7 @@ impl CliSession {
             retry_config,
             output_format,
             last_abort: None,
+            late_answer: None,
             ephemeral_store_dir: None,
             final_session_snapshot: None,
             turn_started: None,
@@ -877,6 +881,22 @@ impl CliSession {
         self.push_message(message);
         self.process_agent_response(interactive, cancel_token)
             .await?;
+        self.send_late_answer().await
+    }
+
+    /// Send the words of an answer whose question had ended as the person's own message.
+    async fn send_late_answer(&mut self) -> Result<()> {
+        while let Some(words) = self.late_answer.take() {
+            if self.turn_cancelled {
+                break;
+            }
+            eprintln!("{}", console::style(elicitation::ENDED).dim());
+            self.push_message(Message::user().with_text(words));
+            output::show_thinking();
+            self.process_agent_response(true, CancellationToken::default())
+                .await?;
+            output::hide_thinking();
+        }
         Ok(())
     }
 
@@ -1421,6 +1441,15 @@ impl CliSession {
         history: &HistoryManager,
         editor: &mut rustyline::Editor<BioRouterCompleter, rustyline::history::DefaultHistory>,
     ) -> Result<()> {
+        // `2` is read as the second answer when the chat ends with a question.
+        let picked = a2ui::short_reply(self.messages.messages(), content);
+        if let Some(taken) = picked
+            .as_deref()
+            .and_then(|words| elicitation::took(content.trim(), words))
+        {
+            println!("{}", console::style(taken).dim());
+        }
+        let content = picked.as_deref().unwrap_or(content);
         match self.run_mode {
             RunMode::Normal => {
                 history.save(editor);
@@ -1443,6 +1472,7 @@ impl CliSession {
                 self.process_agent_response(true, CancellationToken::default())
                     .await?;
                 output::hide_thinking();
+                self.send_late_answer().await?;
 
                 let elapsed = start_time.elapsed();
                 let elapsed_str = format_elapsed_time(elapsed);
@@ -1913,6 +1943,9 @@ impl CliSession {
         // which `process_message` does inline (a task-local does not follow a
         // spawn); `headless_auto_decision` stays as the fallback for a card
         // that arrives from outside the scope.
+        //
+        // A question an extension asks is one of those: the loop cancels it and says so on stderr.
+        biorouter::user_surface::this_host_ends_questions();
         let result = biorouter::user_surface::without_human_surface(self.process_message(
             message,
             false,
@@ -2246,7 +2279,7 @@ impl CliSession {
                                         output::render_text(note, None, true);
                                     }
                                 }
-                            } else if let Some((elicitation_id, elicitation_message, schema)) = find_elicitation_request(&message) {
+                            } else if let Some(request) = elicitation::Request::find(&message) {
                                 // #40/#31: an elicitation cannot be answered when nobody
                                 // is at the terminal — same predicate as tool
                                 // confirmations. Cancel it with a MODEL-VISIBLE result
@@ -2266,11 +2299,7 @@ impl CliSession {
                                          but this run is non-interactive - cancelled \
                                          automatically. Run interactively (`-s`) in a terminal \
                                          with stdin attached to answer it.",
-                                        elicitation_message
-                                            .lines()
-                                            .next()
-                                            .unwrap_or(&elicitation_message)
-                                            .trim()
+                                        request.message.lines().next().unwrap_or_default().trim()
                                     );
                                     if is_stream_json_mode {
                                         emit_stream_event(&StreamEvent::Notification {
@@ -2286,7 +2315,7 @@ impl CliSession {
                                     }
                                     if let Err(e) =
                                         biorouter::action_required_manager::ActionRequiredManager::global()
-                                            .submit_cancellation(&self.session_id, elicitation_id)
+                                            .submit_cancellation(&self.session_id, request.id)
                                             .await
                                     {
                                         eprintln!(
@@ -2299,64 +2328,47 @@ impl CliSession {
                                 output::hide_thinking();
                                 let _ = progress_bars.hide();
 
-                                match elicitation::collect_elicitation_input(&elicitation_message, &schema) {
-                                    Ok(Some(user_data)) => {
-                                        let user_data_value = serde_json::to_value(user_data)
-                                            .unwrap_or(serde_json::Value::Object(serde_json::Map::new()));
-                                        let response_message = Message::user()
-                                            .with_content(MessageContent::action_required_elicitation_response(
-                                                elicitation_id,
-                                                user_data_value,
-                                            ))
-                                            .with_visibility(false, true);
-                                        self.messages.push(response_message.clone());
-                                        // Elicitation responses return an empty stream - the response
-                                        // unblocks the waiting tool call via ActionRequiredManager.
-                                        //
-                                        // #31/#41: a CONSTRUCTION error here (e.g. persisting the
-                                        // response inside Agent::reply) must not `?` out past the
-                                        // structured-output finalizer — that left json-mode stdout
-                                        // empty and stream-json without a terminating `complete`.
-                                        // Record the abort and end the turn through the one
-                                        // finalizer, exactly like a mid-stream failure.
-                                        // `.err()` consumes the returned (empty)
-                                        // stream inside this statement, so no
-                                        // agent-borrowing temporary outlives it
-                                        // and the failure arm may call &mut self.
-                                        let elicitation_reply_err = self
-                                            .agent
-                                            .reply(response_message, session_config.clone(), Some(cancel_token.clone()))
-                                            .await
-                                            .err();
-                                        if let Some(e) = elicitation_reply_err {
-                                            self.last_abort = Some(record_reply_failure(
-                                                &e,
-                                                &self.output_format,
-                                                &self.active_session_store(),
-                                            ));
+                                let mut asking = elicitation::Asking::new(&request);
+                                let ended = elicitation::ask(
+                                    &mut asking,
+                                    elicitation::read_line,
+                                    &mut std::io::stderr(),
+                                );
+                                let answer = match ended {
+                                    Ok(elicitation::Ended::Answered(data)) => Some(data),
+                                    Ok(elicitation::Ended::Skipped) => None,
+                                    stopped => {
+                                        // Ctrl+C stops the request and the turn with it: the
+                                        // cancel note is the one line.
+                                        if let Err(e) = stopped {
+                                            output::render_error(&format!("Failed to collect input: {e}"));
                                             ended_by_failure = true;
-                                            cancel_token_clone.cancel();
-                                            drop(stream);
-                                            if let Err(e) = self.handle_interrupted_messages().await {
-                                                eprintln!("Error handling interruption: {}", e);
-                                            }
-                                            break;
+                                        }
+                                        cancel_token_clone.cancel();
+                                        drop(stream);
+                                        break;
+                                    }
+                                };
+                                let delivery = elicitation::deliver(
+                                    &self.agent.config.session_manager,
+                                    &self.session_id,
+                                    &mut self.messages,
+                                    &request.id,
+                                    answer.clone(),
+                                )
+                                .await;
+                                match delivery {
+                                    elicitation::Delivery::Late if answer.is_some() => {
+                                        self.late_answer =
+                                            Some(asking.words()).filter(|words| !words.is_empty());
+                                        if self.late_answer.is_none() {
+                                            eprintln!("{}", console::style(elicitation::UNSENT).dim());
                                         }
                                     }
-                                    Ok(None) => {
-                                        // The person cancelled the request, and with it
-                                        // the turn: the cancel note is the one line.
-                                        cancel_token_clone.cancel();
-                                        drop(stream);
-                                        break;
+                                    elicitation::Delivery::Failed(problem) => {
+                                        output::render_error(&format!("The answer was not sent: {problem}"));
                                     }
-                                    Err(e) => {
-                                        output::render_error(&format!("Failed to collect input: {}", e));
-                                        ended_by_failure = true;
-                                        cancel_token_clone.cancel();
-                                        drop(stream);
-                                        break;
-                                    }
+                                    _ => {}
                                 }
                             } else {
                                 log_tool_metrics(&message, &self.messages);
@@ -3495,23 +3507,6 @@ fn find_tool_confirmation(
         }
     }
     None
-}
-
-/// Extract elicitation request from a message
-fn find_elicitation_request(message: &Message) -> Option<(String, String, Value)> {
-    message.content.iter().find_map(|content| {
-        if let MessageContent::ActionRequired(action) = content {
-            if let ActionRequiredData::Elicitation {
-                id,
-                message,
-                requested_schema,
-            } = &action.data
-            {
-                return Some((id.clone(), message.clone(), requested_schema.clone()));
-            }
-        }
-        None
-    })
 }
 
 /// Handle MCP notification event (logging or progress)
@@ -4726,6 +4721,8 @@ mod tests {
             headless.contains("without_human_surface(self.process_message("),
             "the turn must run inside the unattended scope: {headless}"
         );
+        // Without it an extension's question is refused before this loop can say it was asked.
+        assert!(headless.contains("user_surface::this_host_ends_questions();"));
         // `process_message` drains the reply stream inline; a spawned drain
         // would leave the task-local scope behind.
         let process = source

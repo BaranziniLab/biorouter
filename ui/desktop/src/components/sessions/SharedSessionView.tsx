@@ -4,8 +4,14 @@ import { SessionMessages } from './SessionViewComponents';
 import { formatChatTimestamp } from '../../utils/dateUtils';
 import { MainPanelLayout } from '../Layout/MainPanelLayout';
 import { PageHeader } from '../Layout/PageHeader';
+import {
+  ArtifactChatProvider,
+  useOpenFromTranscript,
+  useSavedArtifactChat,
+} from '../artifacts/ArtifactChatContext';
 import ArtifactViewer from '../artifacts/ArtifactViewer';
 import { useArtifactPanel } from '../artifacts/useArtifactPanel';
+import { useReplayPanelKey } from '../artifacts/panel/usePanel';
 import { useIsMobile } from '../../hooks/use-mobile';
 import { ReadableContent } from '../Layout/ReadableContent';
 import { SHARED_CHAT, SHARED_CHAT_INFO, billedTokens, messageCount, ranIn } from './copy';
@@ -16,6 +22,8 @@ interface SharedSessionViewProps {
   error: string | null;
   onRetry: () => void;
 }
+
+const NO_MESSAGES: SharedSessionDetails['messages'] = [];
 
 /**
  * A chat someone shared, read-only. It wears the same 44px band as every other
@@ -33,8 +41,16 @@ const SharedSessionView: React.FC<SharedSessionViewProps> = ({
   // The same panel the live chat and the saved-session page mount. A shared
   // transcript is the one that leaves the machine, and it gets the identical
   // figure surface.
-  const artifactPanel = useArtifactPanel({ isMobile: useIsMobile(), allowWindowResize: false });
-  const { splitPaneRef, artifact: presentedArtifact, openArtifact } = artifactPanel;
+  const panelKey = useReplayPanelKey(`view:shared:${session?.share_token ?? 'loading'}`);
+  const artifactPanel = useArtifactPanel({
+    panelKey,
+    isMobile: useIsMobile(),
+    allowWindowResize: false,
+  });
+  const { splitPaneRef, presented, openArtifact } = artifactPanel;
+  const messages = session?.messages ?? NO_MESSAGES;
+  const artifactChat = useSavedArtifactChat(messages, session?.working_dir);
+  const openFromTranscript = useOpenFromTranscript(artifactChat.index, openArtifact);
 
   const loaded = !isLoading && session !== null;
   const title = session?.description || SHARED_CHAT;
@@ -62,40 +78,48 @@ const SharedSessionView: React.FC<SharedSessionViewProps> = ({
           and the panel beside it. The column and body flatten in a preview
           layout rather than re-parent, so the panel is never remounted; rung 2
           measures this box and places the pieces by `data-preview-area`. */}
-      <div
-        ref={splitPaneRef}
-        {...artifactPanel.splitPaneProps}
-        className="relative flex flex-1 min-h-0 min-w-0"
-      >
-        <div data-preview-area="column" className="flex min-w-0 flex-1 flex-col">
-          <div data-preview-area="header" className="flex-shrink-0">
-            <PageHeader title={title} info={info} adornment={facts.join(' · ')} />
-          </div>
-          <div data-preview-area="body" className="flex min-h-0 flex-1 flex-col">
-            {/* A real reading column on the CHAT measure, like its local twin
+      <ArtifactChatProvider value={artifactChat}>
+        <div
+          ref={splitPaneRef}
+          {...artifactPanel.splitPaneProps}
+          className="relative flex flex-1 min-h-0 min-w-0"
+        >
+          <div data-preview-area="column" className="flex min-w-0 flex-1 flex-col">
+            <div data-preview-area="header" className="flex-shrink-0">
+              <PageHeader title={title} info={info} adornment={facts.join(' · ')} />
+            </div>
+            <div data-preview-area="body" className="flex min-h-0 flex-1 flex-col">
+              {/* A real reading column on the CHAT measure, like its local twin
                 `SessionHistoryView` and the live chat, so the three cannot
                 drift. It is part of the shell, not of the loaded chat, so the
                 content does not jump from pane-wide to columned as it loads. */}
-            <div data-preview-area="transcript" className="flex min-h-0 flex-1 flex-col">
-              <ReadableContent size="chat" className="flex min-h-0 flex-1 flex-col px-6">
-                <SessionMessages
-                  messages={session?.messages || []}
-                  sessionId={session ? `shared:${session.share_token}` : 'shared:loading'}
-                  isLoading={isLoading}
-                  error={error}
-                  onRetry={onRetry}
-                  onOpenArtifact={openArtifact}
-                  workingDir={session?.working_dir}
-                />
-              </ReadableContent>
+              <div data-preview-area="transcript" className="flex min-h-0 flex-1 flex-col">
+                <ReadableContent size="chat" className="flex min-h-0 flex-1 flex-col px-6">
+                  <SessionMessages
+                    messages={messages}
+                    sessionId={session ? `shared:${session.share_token}` : 'shared:loading'}
+                    isLoading={isLoading}
+                    error={error}
+                    onRetry={onRetry}
+                    onOpenArtifact={openFromTranscript}
+                    workingDir={session?.working_dir}
+                  />
+                </ReadableContent>
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Read-only: no `onRenderError`, so no repair listener, and nothing
+          {/* Read-only: no `onRenderError`, so no repair listener, and nothing
             auto-opens. */}
-        {presentedArtifact && <ArtifactViewer {...artifactPanel.viewerProps} />}
-      </div>
+          {presented && (
+            <ArtifactViewer
+              {...artifactPanel.viewerProps}
+              surface="replay"
+              workingDir={session?.working_dir}
+            />
+          )}
+        </div>
+      </ArtifactChatProvider>
     </MainPanelLayout>
   );
 };

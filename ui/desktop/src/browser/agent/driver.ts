@@ -2,21 +2,31 @@ import type { BrowserWindow, WebContents } from 'electron';
 import log from 'electron-log';
 import {
   agentBrowserTab,
+  agentBrowserTabByPanelId,
   agentBrowserTabLoad,
   agentBrowserTabs,
+  agentFrameClosed,
+  agentMayUse,
   beginAgentInput,
   closeAgentBrowserTab,
   controlAgentBrowserTab,
   createAgentBrowserTab,
   endAgentInput,
   navigateAgentBrowserTab,
+  onPageClosedToAgent,
+  panelPageRevision,
+  panelPageSize,
   reportAgentActivity,
   setAgentDownloadRoute,
   settleWindowDictationBeforeAgentFocus,
   showAgentBrowserTab,
+  siteAnswersHeard,
   type AgentDownloadReport,
   type AgentTabInfo,
+  type AgentUse,
 } from '../../utils/embeddedBrowser';
+import { guardedPicture } from './pictureGuard';
+import { COPY_NOTE, STALE_COPY, panelBench, type PanelCopy } from '../../utils/panelBench';
 import {
   CONTAINS_FUNCTION,
   DESCRIBE_COVER_FUNCTION,
@@ -53,14 +63,17 @@ import {
 } from './types';
 
 /**
- * The Biorouter Browser's agent driver (BB-11 to BB-15): what main does with one `browser`
- * operation the daemon sent through the chat's window.
+ * The Biorouter Browser's agent driver (BB-11 to BB-15, context.md 4): what main does with one
+ * `browser` operation the daemon sent through the chat's window.
  *
- * - **Only the chat's own agent tabs.** A tab the person opened has no `agentSession` and is
- *   never found here.
- * - **Only a visible tab.** Before every operation the tab is shown in the chat's panel; if the
- *   panel cannot show it within 2.5 s (a menu or a modal is over it, the panel is closed) the
- *   operation fails with a reason the model can retry on (BB-15).
+ * - **The chat's panel pages, under one rule.** Every page of the chat's panel counts: the
+ *   person's, the agent's and applications. `agentMayUse` (embeddedBrowser.ts) decides each use,
+ *   before the operation and again before its result is handed back. Tabs are named by the
+ *   panel's own ids (`p-4`).
+ * - **Looking moves nothing; acting is seen.** A snapshot, a read, a picture, a wait or a tab
+ *   switch works on a page behind another tab without bringing it forward. An acting operation
+ *   needs the chat on screen and first brings its tab forward, without keyboard focus; if the
+ *   panel cannot show it within 2.5 s the operation fails with a reason the model can retry on.
  * - **One operation at a time per tab**, in a queue; the person's own input is never blocked.
  * - **Checked actions** (BB-13): references resolve through the stored `backendNodeId`, the
  *   target is scrolled into view, must be visible, enabled, stable and not covered, and is
@@ -87,12 +100,87 @@ type TabState = {
   queue: Promise<unknown>;
   download: AgentDownloadReport | null;
   stopListening: () => void;
+  /** Each child frame's address as last seen, so a reference into it is judged by its site. */
+  frameUrls: Map<string, string>;
 };
 
 const tabStates = new WeakMap<WebContents, TabState>();
 /** `${window id}:${session}` -> the view id of the chat's current agent tab. */
 const currentTabs = new Map<string, string>();
-const inFlight = new Map<string, { controller: AbortController; contents: WebContents | null }>();
+const inFlight = new Map<
+  string,
+  { controller: AbortController; contents: WebContents | null; target: WebContents | null }
+>();
+
+/** Hiding a page, or a "no" for its site, stops what the agent runs in it (context.md 4.3). */
+onPageClosedToAgent((contents) => {
+  for (const running of inFlight.values()) {
+    if (running.target === contents) running.controller.abort(new Error('closed'));
+  }
+});
+
+/** Operations that look: they work on a page behind another tab and never bring it forward. */
+const LOOKING_OPERATIONS = new Set(['snapshot', 'read', 'screenshot', 'wait', 'tabs']);
+
+/** On the person's tabs everything that moves the page is an act (context.md 4.5). */
+const PERSON_TAB_ACTS = new Set([
+  'scroll',
+  'hover',
+  'click',
+  'fill',
+  'type',
+  'press',
+  'select',
+  'dialog',
+  'drag',
+]);
+
+const APPROVAL_REFUSAL = "Only the person answers what this application's own agent asks.";
+const APP_PUBLIC_MODEL_REFUSAL =
+  "This application's agent runs on a public model, so this private chat cannot work in it.";
+const NOT_ON_SCREEN =
+  "Biorouter's browser runs in this chat's side panel, and the chat is not on screen. Ask the person to open the chat.";
+
+/** The model's sentence for a page the rule closed (context.md 3.4). */
+function closedSentence(use: Exclude<AgentUse, 'yes'>, tab: string, app: boolean): string {
+  switch (use) {
+    case 'hidden':
+      return `The person hid ${tab} from you. Go on without it.`;
+    case 'ask':
+      return "The person has not allowed this site for this chat's model yet. They can press Allow above the page.";
+    case 'declined':
+      return "The person chose not to let this chat's model read this site. Go on without it.";
+    case 'local':
+      return app
+        ? "This application works with a private model, which this chat's model cannot read."
+        : 'This page is on this computer or the local network, which a model outside the institution cannot read.';
+    case 'gone':
+      return 'That page is no longer loaded. Ask the person to open it again.';
+  }
+}
+
+function tabName(info: AgentTabInfo): string {
+  return info.tab ?? 'this tab';
+}
+
+/**
+ * An application's address, port and token are never shown (context.md 4.6): every string of a
+ * result that names its origin, with any path after it, reads `application <id>` instead.
+ */
+function redactApplication<T>(value: T, origin: string, appId: string): T {
+  const host = origin.replace(/^https?:\/\//, '');
+  const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(?:${escape(origin)}|${escape(host)})[^\\s)\\]"'<>]*`, 'g');
+  const visit = (item: unknown): unknown => {
+    if (typeof item === 'string') return item.replace(pattern, `application ${appId}`);
+    if (Array.isArray(item)) return item.map(visit);
+    if (item && typeof item === 'object') {
+      return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, visit(inner)]));
+    }
+    return item;
+  };
+  return visit(value) as T;
+}
 
 const SHOW_WAIT_MS = 2_500;
 const HIGHLIGHT_MS = 300;
@@ -189,6 +277,7 @@ function stateFor(contents: WebContents): TabState {
     queue: Promise.resolve(),
     download: null,
     stopListening: () => undefined,
+    frameUrls: new Map(),
   };
   created.stopListening = cdp.on((event: CdpEvent) => onCdpEvent(created, contents, event));
   contents.once('destroyed', () => {
@@ -211,6 +300,7 @@ function onCdpEvent(state: TabState, contents: WebContents, event: CdpEvent): vo
       state.refs.invalidateAll(url);
     } else {
       state.refs.invalidateFrame(frame.id, url);
+      if (typeof frame.url === 'string') state.frameUrls.set(frame.id, frame.url);
     }
   } else if (event.method === 'Page.javascriptDialogOpening') {
     state.dialog = {
@@ -249,7 +339,8 @@ async function waitShown(
 ): Promise<AgentTabInfo> {
   let info = agentBrowserTab(window, viewId);
   if (!info) throw new OpFailure('The browser tab was closed. Use browser_open to open a page.');
-  if (info.visible) return info;
+  // Shown, and bound to its panel tab, so the rule can name it (context.md 4.1).
+  if (info.visible && info.tab) return info;
   await raceAbort(settleWindowDictationBeforeAgentFocus(window), signal);
   showAgentBrowserTab(window, viewId);
   const until = Date.now() + SHOW_WAIT_MS;
@@ -257,7 +348,7 @@ async function waitShown(
     await delay(50, signal);
     info = agentBrowserTab(window, viewId);
     if (!info) throw new OpFailure('The browser tab was closed. Use browser_open to open a page.');
-    if (info.visible) return info;
+    if (info.visible && info.tab) return info;
   }
   throw new OpFailure(
     "The browser panel is not visible right now (it is closed, or a menu or dialog covers it). Try again in a moment; if it keeps failing, ask the person to show the chat's side panel.",
@@ -315,6 +406,8 @@ type Context = {
   deps: DriverDeps;
   /** Isolated worlds made during this operation, per frame key. */
   worlds: Map<string, number>;
+  /** The private copy this operation works in, for a figure, report, sheet or HTML file (4.7). */
+  copy: PanelCopy | null;
 };
 
 type Resolved = {
@@ -429,6 +522,16 @@ async function resolveRef(ctx: Context, ref: unknown): Promise<Resolved> {
   const target = ctx.state.refs.get(ref);
   if (!target)
     throw new OpFailure(ctx.state.refs.staleReason(ref, url), { refs_invalidated: true });
+  if (target.frameKey !== 'main' && ctx.request.tier === 'public') {
+    // A reference taken before the chat's model became public names nothing in a closed frame.
+    const frameUrl = ctx.state.frameUrls.get(target.frameKey);
+    if (frameUrl === undefined || frameClosed(ctx, frameUrl)) {
+      throw new OpFailure(
+        `${target.ref} is in a part of the page this chat's model cannot read. Take a new browser_snapshot.`,
+        { refs_invalidated: true }
+      );
+    }
+  }
   const sessionId = sessionForFrame(ctx, target.frameKey);
   if (target.frameKey !== 'main' && !sessionId) {
     // A same-process child frame: its nodes are reached through the main session.
@@ -474,7 +577,9 @@ async function resolveRef(ctx: Context, ref: unknown): Promise<Resolved> {
     target.backendNodeId = match.backendNodeId;
   }
   const offset = await frameOffset(ctx, target.frameKey);
-  return { target, sessionId, objectId, offset, label: describeTarget(target) };
+  const resolved = { target, sessionId, objectId, offset, label: describeTarget(target) };
+  if (!LOOKING_OPERATIONS.has(ctx.request.op)) await refuseApproval(ctx, resolved);
+  return resolved;
 }
 
 /** What `browser_drag` names an end by (AD-17): a reference, a CSS selector, or visible text. */
@@ -573,13 +678,15 @@ async function resolveLocator(
       });
       return ctx.state.refs.get(ref)!;
     })();
-  return {
+  const resolved: Resolved = {
     target,
     sessionId: undefined,
     objectId,
     offset: { x: 0, y: 0 },
     label: describeTarget(target),
   };
+  await refuseApproval(ctx, resolved);
+  return resolved;
 }
 
 /** Why a locator did not name exactly one element, as `LOCATE_FUNCTION` reports it. */
@@ -953,15 +1060,98 @@ async function opNavigate(ctx: Context): Promise<BrowserAgentResult> {
   };
 }
 
-function tabInfos(window: BrowserWindow, sessionId: string): BrowserAgentTabInfo[] {
-  const current = currentTabs.get(sessionKey(window, sessionId));
-  return agentBrowserTabs(window, sessionId).map((tab) => ({
-    tab: tab.label,
-    title: tab.title,
-    url: tab.url,
-    active: tab.viewId === current,
-    opened_by: 'agent',
-  }));
+/**
+ * The chat's websites and applications as its model may know them (context.md 3.6, 4.1): a
+ * page closed to it by the rule is named by its host only, a hidden one by its id only, an
+ * application by `application <id>`. The other kinds of tab are in the panel's own list.
+ */
+function tabInfos(
+  window: BrowserWindow,
+  request: Pick<BrowserAgentRequest, 'sessionId' | 'tier' | 'provider'>
+): BrowserAgentTabInfo[] {
+  const current = currentTabs.get(sessionKey(window, request.sessionId));
+  const out: BrowserAgentTabInfo[] = [];
+  for (const tab of agentBrowserTabs(window, request.sessionId)) {
+    if (!tab.tab) continue;
+    const use = agentMayUse(window, tab.viewId, request.sessionId, request.tier, request.provider);
+    if (use === 'gone') continue;
+    const opened_by = tab.openedBy;
+    const active = tab.viewId === current;
+    if (use === 'hidden') {
+      out.push({ tab: tab.tab, title: '', url: '', active, opened_by, closed: 'hidden' });
+    } else if (use === 'yes') {
+      out.push({ tab: tab.tab, title: tab.title, url: tab.url, active, opened_by });
+    } else {
+      out.push({
+        tab: tab.tab,
+        title: '',
+        url: tab.appId ? `application ${tab.appId}` : use === 'local' ? '' : (tab.site ?? ''),
+        active,
+        opened_by,
+        closed: use,
+      });
+    }
+  }
+  return out;
+}
+
+/** With a public model, whether a frame at this address is closed to the model (context.md 4.4). */
+function frameClosed(ctx: Context, frameUrl: string): boolean {
+  return agentFrameClosed(
+    ctx.window,
+    ctx.info.viewId,
+    ctx.request.sessionId,
+    ctx.request.tier,
+    frameUrl
+  );
+}
+
+/**
+ * Refuse an act on or inside an application's own approval (context.md 4.6): only the person
+ * answers what the application's own agent asks.
+ */
+async function refuseApproval(ctx: Context, node: Resolved): Promise<void> {
+  if (!ctx.info.appId) return;
+  const inside = await callOn<boolean>(
+    ctx,
+    node.objectId,
+    node.sessionId,
+    `function () {
+      let el = this.nodeType === 1 ? this : this.parentElement;
+      while (el) {
+        if (el.closest && el.closest('[data-br-approval]')) return true;
+        const root = el.getRootNode && el.getRootNode();
+        el = root && root.host ? root.host : null;
+      }
+      return false;
+    }`
+  ).catch(() => true);
+  if (inside) throw new OpFailure(APPROVAL_REFUSAL, { error_kind: 'application_approval' });
+}
+
+/** The same for keys while the keyboard focus is in an application's approval. */
+async function refuseFocusInApproval(ctx: Context): Promise<void> {
+  if (!ctx.info.appId) return;
+  const world = await worldFor(ctx, 'main');
+  const result = await ctx.state.cdp
+    .send<{ result: { value?: boolean } }>('Runtime.evaluate', {
+      expression: `(() => {
+        let el = document.activeElement;
+        while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+        while (el) {
+          if (el.closest && el.closest('[data-br-approval]')) return true;
+          const root = el.getRootNode && el.getRootNode();
+          el = root && root.host ? root.host : null;
+        }
+        return false;
+      })()`,
+      contextId: world,
+      returnByValue: true,
+    })
+    .catch(() => ({ result: { value: true } }));
+  if (result.result.value !== false) {
+    throw new OpFailure(APPROVAL_REFUSAL, { error_kind: 'application_approval' });
+  }
 }
 
 /** Collect every frame's accessibility tree and DOM facts. */
@@ -975,11 +1165,14 @@ async function collectFrames(ctx: Context): Promise<Map<string, SnapshotFrame>> 
     const isMain = node.frame.id === mainId;
     const key = isMain ? 'main' : node.frame.id;
     if (!isMain && cdp.frameSessions.has(node.frame.id)) return;
+    // With a public model a frame of a site the rule closes is left out, with what it holds.
+    if (!isMain && frameClosed(ctx, node.frame.url)) return;
     const ax = await cdp
       .send<{
         nodes: AXNode[];
       }>('Accessibility.getFullAXTree', isMain ? {} : { frameId: node.frame.id })
       .catch(() => null);
+    if (!isMain) ctx.state.frameUrls.set(key, node.frame.url);
     if (ax) {
       frames.set(key, {
         frameKey: key,
@@ -994,13 +1187,15 @@ async function collectFrames(ctx: Context): Promise<Map<string, SnapshotFrame>> 
   await visit(tree.frameTree);
   // Out-of-process frames (cross-site iframes) through their own sessions, one level deep.
   for (const [frameId, sessionId] of cdp.frameSessions) {
+    const childTree = await cdp
+      .send<{ frameTree: FrameTreeNode }>('Page.getFrameTree', {}, sessionId)
+      .catch(() => null);
+    if (!childTree || frameClosed(ctx, childTree.frameTree.frame.url)) continue;
+    ctx.state.frameUrls.set(frameId, childTree.frameTree.frame.url);
     const ax = await cdp
       .send<{ nodes: AXNode[] }>('Accessibility.getFullAXTree', {}, sessionId)
       .catch(() => null);
     if (!ax) continue;
-    const childTree = await cdp
-      .send<{ frameTree: FrameTreeNode }>('Page.getFrameTree', {}, sessionId)
-      .catch(() => null);
     frames.set(frameId, {
       frameKey: frameId,
       url: childTree?.frameTree.frame.url ?? '',
@@ -1215,9 +1410,10 @@ async function opSnapshot(ctx: Context): Promise<BrowserAgentResult> {
   if (result.scopeMissing)
     throw new OpFailure('That element is not in the accessibility tree (it may be hidden).');
   const title = ctx.contents.getTitle();
+  const owner = ctx.info.openedBy === 'agent' ? 'opened by Biorouter' : 'opened by the person';
   const header = [
-    `Page: ${title.replace(/\s+/g, ' ').slice(0, 300)}  ${ctx.contents.getURL()}`,
-    `Tab ${ctx.info.label}, opened by Biorouter. References last until this page navigates.`,
+    `Page: ${title.replace(/\s+/g, ' ').slice(0, 300)}  ${agentBrowserTab(ctx.window, ctx.info.viewId)?.url ?? ''}`,
+    `Tab ${tabName(ctx.info)}, ${owner}. References last until this page navigates.`,
   ].join('\n');
   const fitted = fitText(`${header}\n${result.text}`, maxChars + header.length + 1);
   return {
@@ -1261,13 +1457,16 @@ async function opScreenshot(ctx: Context): Promise<BrowserAgentResult> {
   let what = 'the visible page';
   if (typeof ctx.request.args.ref === 'string') {
     const node = await resolveRef(ctx, ctx.request.args.ref);
-    await cdp
-      .send(
-        'DOM.scrollIntoViewIfNeeded',
-        { backendNodeId: node.target.backendNodeId },
-        node.sessionId
-      )
-      .catch(() => undefined);
+    // Looking never moves a page the person opened; the clip reaches beyond the viewport.
+    if (ctx.info.openedBy === 'agent') {
+      await cdp
+        .send(
+          'DOM.scrollIntoViewIfNeeded',
+          { backendNodeId: node.target.backendNodeId },
+          node.sessionId
+        )
+        .catch(() => undefined);
+    }
     const quads = await cdp.send<{ quads: number[][] }>(
       'DOM.getContentQuads',
       { backendNodeId: node.target.backendNodeId },
@@ -1311,8 +1510,30 @@ async function opScreenshot(ctx: Context): Promise<BrowserAgentResult> {
         ? `the page's first ${FULL_PAGE_MAX_CSS_HEIGHT} CSS pixels`
         : 'the whole page';
   }
-  const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', params);
-  let png: Buffer = Buffer.from(shot.data, 'base64');
+  const pageRevision = () =>
+    ctx.copy ? ctx.copy.revision : panelPageRevision(ctx.window, ctx.info.viewId);
+  const size = ctx.copy
+    ? { width: ctx.copy.width, height: ctx.copy.height }
+    : panelPageSize(ctx.window, ctx.info.viewId);
+  const revision = pageRevision();
+  // Protected fields draw nothing in any picture, the agent's own tabs included, and with a
+  // public model a frame of a closed site is hidden (context.md 4.4).
+  const picture =
+    size && size.width >= 1 && size.height >= 1
+      ? await guardedPicture(cdp, {
+          tier: ctx.request.tier,
+          closedFrame: (frameUrl) => frameClosed(ctx, frameUrl),
+          deadlineMs: Math.max(0, Math.min(6_000, ctx.deadline - Date.now() - 500)),
+          params,
+        })
+      : null;
+  if (!picture || revision !== pageRevision()) {
+    throw new OpFailure(
+      `${tabName(ctx.info)} could not be pictured safely. Read its text or structure instead.`,
+      { error_kind: 'no_capture' }
+    );
+  }
+  let png: Buffer = Buffer.from(picture);
   if (ctx.deps.resizePng) {
     png =
       ctx.request.args.full_page === true
@@ -1469,7 +1690,9 @@ async function opWait(ctx: Context): Promise<BrowserAgentResult> {
 async function opClick(ctx: Context): Promise<BrowserAgentResult> {
   const node = await resolveRef(ctx, ctx.request.args.ref);
   const facts = await factsOf(ctx, node);
-  if (ctx.request.grant !== 'act' && !isPlainLinkClick(facts)) {
+  // A plain same-site link stays free on the agent's own tabs; on the person's every click is an
+  // act (context.md 4.5), refused before this is reached.
+  if (ctx.request.grant !== 'act' && !(ctx.info.openedBy === 'agent' && isPlainLinkClick(facts))) {
     // Nothing has happened: the daemon asks the person for the act grant and sends this again.
     return {
       ok: false,
@@ -1607,6 +1830,7 @@ async function opType(ctx: Context): Promise<BrowserAgentResult> {
     await focusNode(ctx, node);
     label = node.label;
   } else {
+    await refuseFocusInApproval(ctx);
     const focused = await focusedIsProtected(ctx);
     if (focused === 'protected')
       throw new OpFailure(PROTECTED_FIELD_REFUSAL, { error_kind: 'protected_field' });
@@ -1645,6 +1869,8 @@ async function opPress(ctx: Context): Promise<BrowserAgentResult> {
     const facts = await factsOf(ctx, node);
     await actionablePoint(ctx, node, facts, false);
     await focusNode(ctx, node);
+  } else {
+    await refuseFocusInApproval(ctx);
   }
   const before = ctx.state.mainNavigations;
   const stopDownloads = withDownloads(ctx);
@@ -2066,10 +2292,14 @@ function tabFacts(ctx: Context, before: Set<string>): NonNullable<BrowserAgentRe
   const info = agentBrowserTab(ctx.window, ctx.info.viewId);
   const opened = agentBrowserTabs(ctx.window, ctx.request.sessionId)
     .filter((tab) => !before.has(tab.viewId))
-    .map((tab) => ({ tab: tab.label, url: tab.url }));
+    .map((tab) => ({
+      tab: tab.tab ?? 'a new tab',
+      url: tab.hidden ? '' : tab.appId ? `application ${tab.appId}` : (tab.site ?? ''),
+    }));
   const dialog = ctx.state.dialog;
   return {
-    tab: ctx.info.label,
+    tab: info?.tab ?? ctx.info.tab ?? '',
+    opened_by: info?.openedBy ?? ctx.info.openedBy,
     url: info?.url ?? '',
     title: info?.title ?? '',
     opened_tabs: opened,
@@ -2085,38 +2315,191 @@ function tabFacts(ctx: Context, before: Set<string>): NonNullable<BrowserAgentRe
   };
 }
 
-/** The tab an operation runs on: the chat's current agent tab, or a new one. */
+/**
+ * The tab an operation runs on (context.md 3.6). `browser_open` uses the current tab only when
+ * the agent opened it, else a new one: it never replaces a person's page. A named tab (`tab`)
+ * becomes the current one. Without a name: the current tab, else the tab in front when it is a
+ * page, else the newest tab the agent opened.
+ */
 function pickTab(window: BrowserWindow, request: BrowserAgentRequest): AgentTabInfo {
   const key = sessionKey(window, request.sessionId);
   const currentId = currentTabs.get(key);
   let current = currentId ? agentBrowserTab(window, currentId) : null;
-  if (!current) {
-    // The current tab closed: fall back to the chat's newest agent tab.
-    const all = agentBrowserTabs(window, request.sessionId);
-    current = all[all.length - 1] ?? null;
-    if (current) currentTabs.set(key, current.viewId);
-  }
-  if (request.op === 'open' && (request.args.new_tab === true || !current)) {
-    const created = createAgentBrowserTab(window, request.sessionId);
-    if (!created) throw new OpFailure('The browser could not open a tab in this window.');
-    currentTabs.set(key, created.viewId);
-    return created;
-  }
-  if (request.op === 'tabs') {
-    const action = String(request.args.action ?? 'list');
-    if (action !== 'list') {
-      const label = String(request.args.tab ?? '');
-      const found = agentBrowserTabs(window, request.sessionId).find((tab) => tab.label === label);
-      if (!found) throw new OpFailure(`There is no tab ${label}. Use browser_tabs to list them.`);
-      return found;
+  if (current && current.contents.isDestroyed()) current = null;
+  const ownTabs = () =>
+    agentBrowserTabs(window, request.sessionId).filter((tab) => tab.openedBy === 'agent');
+  if (request.op === 'open') {
+    if (request.args.new_tab === true || !current || current.openedBy !== 'agent') {
+      const created = createAgentBrowserTab(window, request.sessionId);
+      if (!created) throw new OpFailure('The browser could not open a tab in this window.');
+      currentTabs.set(key, created.viewId);
+      return created;
     }
+    return current;
+  }
+  const named =
+    request.tab ??
+    (request.op === 'tabs' && typeof request.args.tab === 'string' ? request.args.tab : undefined);
+  if (named) {
+    const found = agentBrowserTabByPanelId(window, request.sessionId, named);
+    if (!found) {
+      throw new OpFailure(`${named} is not a web page or application here.`, {
+        error_kind: 'needs_copy',
+        tab: named,
+      });
+    }
+    currentTabs.set(key, found.viewId);
+    return found;
+  }
+  if (!current && request.front) {
+    current = agentBrowserTabByPanelId(window, request.sessionId, request.front);
+  }
+  if (!current) {
+    const own = ownTabs();
+    current = own[own.length - 1] ?? null;
   }
   if (!current) {
     throw new OpFailure('No browser tab is open in this chat yet. Use browser_open first.', {
       error_kind: 'no_tab',
     });
   }
+  currentTabs.set(key, current.viewId);
   return current;
+}
+
+/**
+ * A call that names no tab works on the tab it worked on last; before there is one, on the tab in
+ * front of the chat's panel, whatever it holds (a figure there is worked on in a copy), and only
+ * then on the agent's newest tab.
+ */
+function withDefaultTab(window: BrowserWindow, request: BrowserAgentRequest): BrowserAgentRequest {
+  if (request.tab || !request.front || request.op === 'open' || request.op === 'tabs') {
+    return request;
+  }
+  const currentId = currentTabs.get(sessionKey(window, request.sessionId));
+  const current = currentId ? agentBrowserTab(window, currentId) : null;
+  if (current && !current.contents.isDestroyed()) return request;
+  return { ...request, tab: request.front };
+}
+
+/** What a copy can do: it is a document, never a place to open, leave or answer a dialog in. */
+const COPY_OPERATIONS = new Set([
+  'snapshot',
+  'read',
+  'screenshot',
+  'wait',
+  'scroll',
+  'hover',
+  'click',
+  'fill',
+  'type',
+  'press',
+  'select',
+  'drag',
+]);
+
+/**
+ * One operation in a private copy (context.md 4.7). The copy sits in an off-screen window of its
+ * own, so nothing the person sees moves; the act question is the same one, as on the person's
+ * own tabs. A copy that was dropped or replaced meanwhile gives "That tab changed".
+ */
+async function runOnCopy(
+  window: BrowserWindow,
+  request: BrowserAgentRequest,
+  copy: PanelCopy,
+  deps: DriverDeps
+): Promise<BrowserAgentResult> {
+  const tab = copy.tab;
+  if (!COPY_OPERATIONS.has(request.op)) {
+    return {
+      ok: false,
+      detail: `${tab} is a document, not a website: only browser_snapshot, reading and acting on its elements work in it.`,
+      data: { tab },
+    };
+  }
+  if (PERSON_TAB_ACTS.has(request.op) && request.grant !== 'act') {
+    return {
+      ok: false,
+      detail: `${request.op} in ${tab} needs the permission to act on websites`,
+      data: { needs_act_grant: true, tab },
+    };
+  }
+  const contents = copy.window.webContents;
+  const controller = new AbortController();
+  const deadlineMs = Math.min(120_000, Math.max(1_000, request.deadlineMs || 30_000));
+  const deadline = Date.now() + deadlineMs;
+  const timer = setTimeout(() => controller.abort(new Error('timeout')), deadlineMs);
+  inFlight.set(request.requestId, { controller, contents, target: contents });
+  const info: AgentTabInfo = {
+    viewId: `panel-copy:${tab}`,
+    tab,
+    contents,
+    visible: true,
+    url: '',
+    title: contents.getTitle().slice(0, 512),
+    isLoading: false,
+    personInputAt: 0,
+    openedBy: 'person',
+    hidden: false,
+    appId: null,
+    appPrivateModel: null,
+    site: null,
+  };
+  const state = stateFor(contents);
+  const ctx: Context = {
+    window,
+    request,
+    contents,
+    info,
+    state,
+    signal: controller.signal,
+    deadline,
+    startedAt: Date.now(),
+    deps,
+    worlds: new Map(),
+    copy,
+  };
+  const run = async (): Promise<BrowserAgentResult> => {
+    await raceAbort(state.cdp.attach(), controller.signal);
+    return raceAbort(OPERATIONS[request.op](ctx), controller.signal);
+  };
+  try {
+    const queued = state.queue.then(run, run);
+    state.queue = queued.catch(() => undefined);
+    const result = await queued;
+    const now = panelBench().get(window, request.sessionId, tab);
+    if (!now || now.revision !== copy.revision) {
+      return { ok: false, detail: STALE_COPY, data: { tab, refs_invalidated: true } };
+    }
+    return {
+      ...result,
+      detail: `${result.detail} (${COPY_NOTE})`,
+      data: { ...result.data, tab, url: '', title: info.title },
+    };
+  } catch (error) {
+    const failure = error instanceof OpFailure ? error : null;
+    return {
+      ok: false,
+      detail: failure
+        ? failure.message
+        : controller.signal.aborted
+          ? 'The operation was canceled.'
+          : `The browser could not do that: ${error instanceof Error ? error.message : String(error)}`,
+      data: { tab, ...(failure?.extra ?? {}) },
+    };
+  } finally {
+    clearTimeout(timer);
+    inFlight.delete(request.requestId);
+  }
+}
+
+/** The refusal for a page the rule closed, with nothing taken from it. */
+function refusal(use: Exclude<AgentUse, 'yes'>, info: AgentTabInfo): BrowserAgentResult {
+  return {
+    ok: false,
+    detail: closedSentence(use, tabName(info), info.appId !== null),
+    data: { tab: info.tab ?? '', error_kind: `page_${use}` },
+  };
 }
 
 /**
@@ -2125,67 +2508,175 @@ function pickTab(window: BrowserWindow, request: BrowserAgentRequest): AgentTabI
  */
 export async function runAgentBrowserOperation(
   window: BrowserWindow,
-  request: BrowserAgentRequest,
+  asked: BrowserAgentRequest,
   deps: DriverDeps
 ): Promise<BrowserAgentResult> {
-  if (!BROWSER_AGENT_OPS.has(request.op)) {
-    return { ok: false, detail: `${String(request.op)} is not a browser operation.` };
+  if (!BROWSER_AGENT_OPS.has(asked.op)) {
+    return { ok: false, detail: `${String(asked.op)} is not a browser operation.` };
   }
+  const request = withDefaultTab(window, asked);
+  // The daemon spoke for this chat: a private frame or another provider empties its answers.
+  siteAnswersHeard(request.sessionId, request.tier, request.provider);
   if (request.op === 'tabs' && String(request.args.action ?? 'list') === 'list') {
-    const tabs = tabInfos(window, request.sessionId);
+    const tabs = tabInfos(window, request);
     return {
       ok: true,
       detail: tabs.length
         ? `${tabs.length} tab${tabs.length === 1 ? '' : 's'}`
-        : 'no browser tabs are open in this chat',
+        : 'no web pages are open in this chat',
       data: { tabs },
     };
+  }
+  const tabsAction = request.op === 'tabs' ? String(request.args.action ?? 'list') : null;
+  const acting = tabsAction === 'close' || !LOOKING_OPERATIONS.has(request.op);
+  // A figure, report, sheet or HTML file is worked on in its private copy (context.md 4.7).
+  if (
+    request.tab &&
+    request.op !== 'tabs' &&
+    !agentBrowserTabByPanelId(window, request.sessionId, request.tab)
+  ) {
+    const copy = panelBench().get(window, request.sessionId, request.tab);
+    if (copy) return runOnCopy(window, request, copy, deps);
+    if (
+      !LOOKING_OPERATIONS.has(request.op) &&
+      panelBench().wasDropped(window, request.sessionId, request.tab)
+    ) {
+      return { ok: false, detail: STALE_COPY, data: { tab: request.tab, refs_invalidated: true } };
+    }
+  }
+  if (acting && !request.onScreen) {
+    return { ok: false, detail: NOT_ON_SCREEN, data: { error_kind: 'chat_not_on_screen' } };
   }
   const controller = new AbortController();
   const deadlineMs = Math.min(120_000, Math.max(1_000, request.deadlineMs || 30_000));
   const deadline = Date.now() + deadlineMs;
   const timer = setTimeout(() => controller.abort(new Error('timeout')), deadlineMs);
-  const running: { controller: AbortController; contents: WebContents | null } = {
+  const running: {
+    controller: AbortController;
+    contents: WebContents | null;
+    target: WebContents | null;
+  } = {
     controller,
     contents: null,
+    target: null,
   };
-  const abortDetail = () =>
-    abortError(controller.signal).message === 'timeout'
-      ? `The operation timed out after ${Math.round(deadlineMs / 1000)} s. The page may have changed: take a browser_snapshot before acting again, and never repeat a click, fill or submit blindly.`
-      : 'The operation was canceled.';
+  const abortDetail = () => {
+    const reason = abortError(controller.signal).message;
+    if (reason === 'timeout') {
+      return `The operation timed out after ${Math.round(deadlineMs / 1000)} s. The page may have changed: take a browser_snapshot before acting again, and never repeat a click, fill or submit blindly.`;
+    }
+    if (reason === 'closed')
+      return 'The person closed this tab to you while it ran. Go on without it.';
+    return 'The operation was canceled.';
+  };
   inFlight.set(request.requestId, running);
   let info: AgentTabInfo | null = null;
+  const ruleOf = (target: AgentTabInfo) =>
+    agentMayUse(window, target.viewId, request.sessionId, request.tier, request.provider);
+  const finish = (result: BrowserAgentResult, target: AgentTabInfo | null): BrowserAgentResult => {
+    // An application's address, port and token never leave (context.md 4.6).
+    if (target?.appId) {
+      const raw = target.contents.isDestroyed() ? '' : target.contents.getURL();
+      try {
+        const origin = new URL(raw).origin;
+        if (origin && origin !== 'null') return redactApplication(result, origin, target.appId);
+      } catch {
+        // No address to hide.
+      }
+    }
+    return result;
+  };
   try {
     info = pickTab(window, request);
+    running.target = info.contents;
     const contents = info.contents;
+    // Before anything: the one rule (context.md 4.1). `open` in a tab of the agent's own is the
+    // act that loads it, so only a hidden mark stops it here; the whole rule is asked once the
+    // page is there, below.
+    const opensOwn = request.op === 'open' && info.openedBy === 'agent';
+    const first = ruleOf(info);
+    if (first !== 'yes' && (!opensOwn || first === 'hidden')) {
+      return finish(refusal(first, info), info);
+    }
+    if (acting && info.appId) {
+      if (request.op === 'navigate' && String(request.args.action) !== 'reload') {
+        return finish(
+          {
+            ok: false,
+            detail: `${tabName(info)} is an application. browser_navigate can only reload it.`,
+            data: { tab: info.tab ?? '' },
+          },
+          info
+        );
+      }
+      // Two models meet here: what is typed goes to the application's own model (4.6).
+      if (request.tier === 'private' && info.appPrivateModel !== true) {
+        return finish(
+          { ok: false, detail: APP_PUBLIC_MODEL_REFUSAL, data: { tab: info.tab ?? '' } },
+          info
+        );
+      }
+    }
+    // On a tab the person opened, everything that moves the page asks for the act grant.
+    if (info.openedBy === 'person' && PERSON_TAB_ACTS.has(request.op) && request.grant !== 'act') {
+      return finish(
+        {
+          ok: false,
+          detail: `${request.op === 'scroll' ? 'scrolling' : `${request.op} on`} ${tabName(info)} needs the permission to act on websites`,
+          data: { needs_act_grant: true, tab: info.tab ?? '' },
+        },
+        info
+      );
+    }
     if (request.op === 'tabs') {
       running.contents = contents;
-      const action = String(request.args.action);
-      if (action === 'close') {
+      if (tabsAction === 'close') {
+        if (info.openedBy !== 'agent') {
+          return finish(
+            {
+              ok: false,
+              detail: `${tabName(info)} is the person's tab; only they can close it.`,
+              data: { tab: info.tab ?? '' },
+            },
+            info
+          );
+        }
         await raceAbort(settleWindowDictationBeforeAgentFocus(window), controller.signal);
         closeAgentBrowserTab(window, info.viewId);
         const key = sessionKey(window, request.sessionId);
         if (currentTabs.get(key) === info.viewId) currentTabs.delete(key);
-        return {
-          ok: true,
-          detail: `closed tab ${info.label}`,
-          data: { tabs: tabInfos(window, request.sessionId) },
-        };
+        return finish(
+          {
+            ok: true,
+            detail: `closed tab ${tabName(info)}`,
+            data: { tabs: tabInfos(window, request) },
+          },
+          info
+        );
       }
+      // Switching makes it the tab the next calls act on; the person's view does not move.
       currentTabs.set(sessionKey(window, request.sessionId), info.viewId);
-      await waitShown(window, info.viewId, controller.signal);
-      return {
-        ok: true,
-        detail: `switched to tab ${info.label}`,
-        data: {
-          tabs: tabInfos(window, request.sessionId),
-          tab: info.label,
-          url: info.url,
-          title: info.title,
+      return finish(
+        {
+          ok: true,
+          detail: `switched to tab ${tabName(info)}`,
+          data: {
+            tabs: tabInfos(window, request),
+            tab: info.tab ?? '',
+            opened_by: info.openedBy,
+            url: info.url,
+            title: info.title,
+          },
         },
-      };
+        info
+      );
     }
-    const shownInfo = await waitShown(window, info.viewId, controller.signal);
+    // Acting brings the tab forward, without keyboard focus, so the person sees what is done.
+    // Looking never does: a page behind another tab is read where it is (context.md 4.5).
+    const shownInfo = acting ? await waitShown(window, info.viewId, controller.signal) : info;
+    if (opensOwn && ruleOf(shownInfo) === 'hidden') {
+      return finish(refusal('hidden', shownInfo), shownInfo);
+    }
     const state = stateFor(contents);
     if (state.dialog && request.op !== 'dialog') {
       throw new OpFailure(
@@ -2210,9 +2701,10 @@ export async function runAgentBrowserOperation(
         startedAt: Date.now(),
         deps,
         worlds: new Map(),
+        copy: null,
       };
       reportAgentActivity(window, shownInfo.viewId, true);
-      const blocksGuestDictation = PAGE_MUTATING_OPERATIONS.has(request.op);
+      const blocksGuestDictation = acting && PAGE_MUTATING_OPERATIONS.has(request.op);
       try {
         if (blocksGuestDictation)
           await raceAbort(beginAgentInput(window, shownInfo.viewId), controller.signal);
@@ -2241,30 +2733,133 @@ export async function runAgentBrowserOperation(
     };
     const queued = state.queue.then(run, run);
     state.queue = queued.catch(() => undefined);
+    let result: BrowserAgentResult;
     try {
-      return await raceAbort(queued, controller.signal);
+      result = await raceAbort(queued, controller.signal);
     } catch (error) {
       // Once running, let the operation finish its abort cleanup and include
       // the tab facts it collected. Queued callers can return immediately.
-      if (running.contents && controller.signal.aborted) return await queued;
-      throw error;
+      if (running.contents && controller.signal.aborted) result = await queued;
+      else throw error;
     }
+    // Again before anything taken from the page is handed back: a page that was hidden, whose
+    // site was declined, or that moved somewhere the model may not read gives nothing.
+    const after = ruleOf(shownInfo);
+    if (after === 'gone' && opensOwn && !result.ok) {
+      // A load that failed or was refused left no page: its reason is all there is to give.
+      return finish(
+        {
+          ok: false,
+          detail: result.detail,
+          data: {
+            tab: shownInfo.tab ?? '',
+            load: result.data?.load,
+            error_kind: result.data?.error_kind,
+          },
+        },
+        shownInfo
+      );
+    }
+    if (after !== 'yes') return finish(refusal(after, shownInfo), shownInfo);
+    return finish(result, shownInfo);
   } catch (error) {
     const failure = error instanceof OpFailure ? error : null;
-    return {
-      ok: false,
-      detail: failure
-        ? failure.message
-        : controller.signal.aborted
-          ? abortDetail()
-          : `The browser could not do that: ${error instanceof Error ? error.message : String(error)}`,
-      data: {
-        ...(info ? { tab: info.label, url: info.url, title: info.title } : {}),
-        ...(failure?.extra ?? {}),
+    const detail = failure
+      ? failure.message
+      : controller.signal.aborted
+        ? abortDetail()
+        : `The browser could not do that: ${error instanceof Error ? error.message : String(error)}`;
+    if (!info) return { ok: false, detail, data: { ...(failure?.extra ?? {}) } };
+    // The rule once more, on the page as it is now: it can have been hidden, declined or left
+    // while the call waited, and then its address, title and dialog stay with the person.
+    const now = agentBrowserTab(window, info.viewId) ?? info;
+    const use = ruleOf(now);
+    if (use !== 'yes') {
+      if (request.op !== 'open' || now.openedBy !== 'agent' || use === 'hidden') {
+        return finish(refusal(use, now), now);
+      }
+      // Its own tab, where the page before this one may be closed to it: why the load failed, and
+      // nothing of that page.
+      return finish(
+        {
+          ok: false,
+          detail,
+          data: {
+            tab: now.tab ?? '',
+            opened_by: now.openedBy,
+            load: failure?.extra?.load,
+            error_kind: failure?.extra?.error_kind,
+          },
+        },
+        now
+      );
+    }
+    return finish(
+      {
+        ok: false,
+        detail,
+        data: {
+          tab: now.tab ?? '',
+          opened_by: now.openedBy,
+          url: now.url,
+          title: now.title,
+          ...(failure?.extra ?? {}),
+        },
       },
-    };
+      now
+    );
   } finally {
     clearTimeout(timer);
     inFlight.delete(request.requestId);
   }
+}
+
+/**
+ * A picture of a page for `panelAgent.page` (context.md 3.6, 4.4): asked under the rule before
+ * and after, in the page's own queue, with protected fields and closed frames kept out. The page
+ * is never brought forward, loaded or resized; a view with no size gives `no_capture`.
+ */
+export async function picturePanelPage(
+  window: BrowserWindow,
+  viewId: string,
+  request: { sessionId: string; tier: 'private' | 'public'; provider: string; deadlineMs?: number }
+): Promise<
+  | { ok: true; png: Buffer; title: string; url: string | null; sourceRevision: string }
+  | { ok: false; why: Exclude<AgentUse, 'yes'> | 'loading' | 'no_capture' }
+> {
+  const rule = () => agentMayUse(window, viewId, request.sessionId, request.tier, request.provider);
+  const first = rule();
+  if (first !== 'yes') return { ok: false, why: first };
+  const info = agentBrowserTab(window, viewId);
+  if (!info) return { ok: false, why: 'gone' };
+  if (info.contents.isLoadingMainFrame()) return { ok: false, why: 'loading' };
+  const size = panelPageSize(window, viewId);
+  if (!size || size.width < 1 || size.height < 1) return { ok: false, why: 'no_capture' };
+  const revision = panelPageRevision(window, viewId);
+  const state = stateFor(info.contents);
+  const deadlineMs = Math.min(10_000, Math.max(1_000, request.deadlineMs ?? 6_000));
+  const take = async () => {
+    await state.cdp.attach();
+    return guardedPicture(state.cdp, {
+      tier: request.tier,
+      closedFrame: (frameUrl) =>
+        agentFrameClosed(window, viewId, request.sessionId, request.tier, frameUrl),
+      deadlineMs,
+    });
+  };
+  const queued = state.queue.then(take, take);
+  state.queue = queued.catch(() => undefined);
+  const picture = await queued.catch(() => null);
+  const after = rule();
+  if (after !== 'yes') return { ok: false, why: after };
+  if (revision !== panelPageRevision(window, viewId)) return { ok: false, why: 'loading' };
+  if (!picture) return { ok: false, why: 'no_capture' };
+  const now = agentBrowserTab(window, viewId);
+  return {
+    ok: true,
+    png: Buffer.from(picture),
+    title: now?.title ?? '',
+    url: now?.appId ? null : (now?.url ?? ''),
+    sourceRevision: revision ?? '',
+  };
 }

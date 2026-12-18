@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { renderHook } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { createArtifactIndexStore, useOpenFromTranscript } from './artifacts/ArtifactChatContext';
 
 /**
  * Rung 0's wiring in BaseChat (spec 3.5).
@@ -198,10 +200,11 @@ describe('BaseChat: the transcript does not re-render for the rail or the previe
     expect(code.match(/<ProgressiveMessageList\b/g) ?? []).toHaveLength(1);
     expect(element.startsWith('<ProgressiveMessageList')).toBe(true);
     // Rendered once: in the transcript slot, unless a new chat's first message
-    // is still on its way there (V2-R8-2).
+    // is still on its way there (V2-R8-2). Its questions read the pane they are in, whose value is
+    // one object per chat, so the list is not drawn again for it.
     expect(code.match(/\btranscriptList\b/g) ?? []).toHaveLength(2);
     expect(code).toMatch(
-      /\{firstSend\.message \? \(\s*<FirstSendTranscript[\s\S]*?\/>\s*\) : \(\s*transcriptList\s*\)\}/
+      /\{firstSend\.message \? \(\s*<FirstSendTranscript[\s\S]*?\/>\s*\) : \(\s*<AskPaneContext\.Provider value=\{askPane\}>\s*\{transcriptList\}\s*<\/AskPaneContext\.Provider>\s*\)\}/
     );
     // Above the early return, so the hook order never changes.
     expect(memoStart).toBeLessThan(code.indexOf('if (sessionLoadError)'));
@@ -230,12 +233,24 @@ describe('BaseChat: the transcript does not re-render for the rail or the previe
     }
   });
 
-  it('opens an artifact through a stable wrapper, since the panel rebuilds its own on every open', () => {
+  it('opens an artifact through one stable function', () => {
     expect(element).toContain('onOpenArtifact={openArtifactFromTranscript}');
-    expect(code).toMatch(/openArtifactRef\.current = handleOpenArtifact;/);
-    expect(code).toMatch(
-      /const openArtifactFromTranscript = useCallback\(\s*\([^)]*\) => openArtifactRef\.current\(artifact\),\s*\[\]\s*\)/
+    expect(code).toContain(
+      'const openArtifactFromTranscript = useOpenFromTranscript(artifactIndexStore, handleOpenArtifact);'
     );
+    // The function is the same for as long as the store is, whatever it is given to call.
+    const store = createArtifactIndexStore();
+    const opens = [vi.fn(), vi.fn()];
+    const { result, rerender } = renderHook(({ open }) => useOpenFromTranscript(store, open), {
+      initialProps: { open: opens[0] },
+    });
+    const first = result.current;
+    rerender({ open: opens[1] });
+    expect(result.current).toBe(first);
+    const file = { kind: 'file', title: 'a.csv', path: '/work/a.csv' } as const;
+    first(file);
+    expect(opens[0]).not.toHaveBeenCalled();
+    expect(opens[1]).toHaveBeenCalledWith(file);
   });
 });
 
@@ -408,7 +423,10 @@ describe('BaseChat: no figure the usage ledger then withdraws (V2-R5-5)', () => 
 
 describe('BaseChat: the transcript keeps its newest line through a resize (V2-R6-1)', () => {
   const scrollAreaElement = () =>
-    code.slice(code.indexOf('<ScrollArea\n'), code.indexOf('>', code.indexOf('paddingY={0}')));
+    code.slice(
+      code.indexOf('<TranscriptScrollArea\n'),
+      code.indexOf('>', code.indexOf('paddingY={0}'))
+    );
 
   it('hands the live transcript the follow hook, with the stacked preview and the mount', () => {
     expect(code).toMatch(

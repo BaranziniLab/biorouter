@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type RefObject } from 'react';
 import { cn } from '../../utils';
-import { PanelRight } from '../icons/app-icons';
+import { ListTodo } from '../icons/app-icons';
 import { Button } from '../ui/button';
 import { Popover, PopoverAnchor, PopoverContent } from '../ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip';
@@ -195,7 +195,7 @@ export function SummaryHeaderButton({
               else onPopoverOpenChange(!popoverOpen);
             }}
           >
-            <PanelRight />
+            <ListTodo />
           </Button>
         </TooltipTrigger>
         <TooltipContent>{tooltip}</TooltipContent>

@@ -8,7 +8,7 @@ The [Biorouter design system](../../design.md#december-2026-design-foundations) 
 
 ## Finding a page
 
-The left rail holds Home, New chat, Crew and History, followed by the component pages and Settings. Hover an icon or focus it with the keyboard for its name. New chat starts a chat (⌘T on Mac, Ctrl+T elsewhere). When the window is short, use **Components** for the grouped destinations. Keep policy restrictions, unread counts and accessible names when a link moves.
+The left rail holds Home, New chat, Crew and History, followed by the component pages and Settings. Hover an icon or focus it with the keyboard for its name. New chat starts a chat (⌘T on Mac, Ctrl+T elsewhere). The first seven pages have a number, in the rail's order: ⌥⌘1 to ⌥⌘7 on Mac, Alt+1 to Alt+7 elsewhere. [Keyboard shortcuts](keyboard-shortcuts.md) lists every key. When the window is short, use **Components** for the grouped destinations. Keep policy restrictions, unread counts and accessible names when a link moves.
 
 | Window width | Desktop layout |
 |---|---|
@@ -30,7 +30,7 @@ Keep user text, its fold and floating actions right-aligned within 78% of the 76
 
 ## Settings and Models
 
-**Settings** is one scrolling page. Appearance holds theme and mode. Chats includes approvals, links and automatic tabs. Keep the full Privacy disclosure visible in either state. Desktop adds controls for this computer. On macOS keep at least one of the menu bar and Dock icons available.
+**Settings** is one scrolling page. Appearance holds theme and mode. Chats includes approvals, links and automatic tabs. Privacy is two one-line rows, the current model with its tier and the **Privacy tiers** switch. The full disclosure about non-private models opens from the first row's help mark, above the switch and whether the tiers are on or off. The notice that the tiers are off stays on the page. Desktop adds controls for this computer. On macOS keep at least one of the menu bar and Dock icons available.
 
 Under **Chats → Open tabs automatically**, **Not for subagents** is the default. It keeps delegated work in the background unless a tab is explicitly requested. **Always** requests tabs for new subagents subject to the existing limits. **Never** sends notifications even for requested tabs. See [workspace control](../agent-loop/workspace-control.md#opening-subagent-tabs-automatically).
 

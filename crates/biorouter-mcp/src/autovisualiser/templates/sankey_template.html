@@ -3,235 +3,164 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sankey Diagram</title>
-
+    <title>Flows</title>
     {{ASSETS}}
-    <script>{{COMMON}}</script>
-    
-
-    
-    <style>
-        * { box-sizing: border-box; }
-        body { margin: 0; padding: clamp(12px, 2.5vw, 28px); background: var(--bg); color: var(--text); font: 14px/1.4 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
-        .container { max-width: 1200px; min-width: 0; margin: 0 auto; }
-        h1, .chart-title { margin: 0 0 14px; font-size: clamp(18px, 2vw, 22px); font-weight: 600; line-height: 1.3; text-align: left; overflow-wrap: anywhere; }
-        .figure-subtitle { margin: -6px 0 14px; color: var(--muted); overflow-wrap: anywhere; }
-        .figure-scroll { max-width: 100%; overflow: auto; }
-        svg { display: block; }
-        .tooltip { position: absolute; white-space: pre-line; opacity: 0; pointer-events: none; }
-        .figure-data { max-width: 1200px; margin: 16px auto 0; padding-top: 10px; border-top: 1px solid var(--border); }
-        summary { width: fit-content; color: var(--muted); cursor: pointer; }
-        .table-scroll { max-height: 360px; overflow: auto; margin-top: 10px; }
-        table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; text-align: left; }
-        caption { text-align: left; color: var(--muted); padding-bottom: 8px; overflow-wrap: anywhere; }
-        th, td { padding: 7px 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
-        th { font-weight: 600; overflow-wrap: normal; }
-        td { font-variant-numeric: tabular-nums; }
-        .numeric { white-space: nowrap; }
-        button { color: inherit; font: inherit; }
-        button:focus-visible, summary:focus-visible, .figure-scroll:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
-        .stats-panel { display: flex; flex-wrap: wrap; gap: 8px 24px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); color: var(--muted); }
-        .stat-card, .stat-item { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-        .stat-value { font-size: 14px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text); }
-        .stat-title, .stat-label { font-size: 12px; }
-        .chart-legend, .legend-items { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; }
-        .legend-panel { margin-top: 14px; }
-        .legend-title { font-weight: 500; }
-        .legend-item { display: flex; align-items: baseline; gap: 6px; max-width: 100%; min-width: 0; border: 0; padding: 2px 0; background: none; cursor: pointer; text-align: left; }
-        .legend-label { min-width: 0; overflow-wrap: anywhere; }
-        .legend-value { color: var(--muted); font-variant-numeric: tabular-nums; }
-        .legend-color { width: 14px; height: 3px; flex: 0 0 14px; align-self: center; }
-        .legend-item[aria-pressed="false"] { opacity: 0.55; text-decoration: line-through; }
-        .node rect { cursor: pointer; stroke: var(--bg); stroke-width: 1px; }
-        .node text { fill: var(--text); font-size: 14px; pointer-events: none; }
-        .link { fill: none; stroke-opacity: 0.4; cursor: pointer; }
-        .link:hover { stroke-opacity: 0.7; }
-    </style>
+    <script>{{FIGURE}}</script>
 </head>
 <body>
-    <div class="container">
-        <h1>Flow between stages</h1>
-        <div class="figure-scroll" tabindex="0" aria-label="Sankey diagram"><svg id="sankey" role="img" aria-label="Flows between stages; Values follow in the data table"></svg></div>
-        <div class="tooltip" id="tooltip"></div>
-    </div>
-
-    <details class="figure-data">
-        <summary>View figure data</summary>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="Figure data"><table id="figureData"></table></div>
-    </details>
-
+    <main></main>
     <script>
-
-        BioRouterViz.applyPageTheme();
-
-        // Data will be injected here
-        const sankeyData = {{SANKEY_DATA}};
-
-        // Sankey variables
-        let svg, sankey, tooltip;
-        const width = 500;
-        const height = 400;
-        const margin = { top: 20, right: 20, bottom: 20, left: 20 };
-
-        // Color schemes for different categories
-        const colorScale = d3.scaleOrdinal(BioRouterViz.palette);
-
-        // Initialize SVG
-        function initializeSVG() {
-            svg = d3.select("#sankey")
-                .attr("width", width)
-                .attr("height", height);
-            
-            svg.selectAll("*").remove();
-            
-            sankey = d3.sankey()
-                .nodeWidth(20)
-                .nodePadding(10)
-                .extent([[margin.left, margin.top], [width - margin.right, height - margin.bottom]]);
-            
-            tooltip = d3.select("#tooltip");
-        }
-
-        // Draw the Sankey diagram
-        function drawSankey(data) {
-            // Create a map of node names to indices
-            const nodeMap = new Map();
-            data.nodes.forEach((node, index) => {
-                nodeMap.set(node.name, index);
-            });
-
-            // Process data for D3 Sankey - convert node names to indices in links
-            const processedLinks = data.links.map(link => ({
-                source: nodeMap.get(link.source),
-                target: nodeMap.get(link.target),
-                value: link.value
-            }));
-
-            const graph = sankey({
-                nodes: data.nodes.map(d => ({ ...d })),
-                links: processedLinks
-            });
-
-            // Draw links
-            svg.append("g")
-                .selectAll("path")
-                .data(graph.links)
-                .enter().append("path")
-                .attr("class", "link")
-                .attr("d", d3.sankeyLinkHorizontal())
-                .attr("stroke", d => {
-                    const sourceCategory = d.source.category;
-                    return colorScale(sourceCategory || d.source.name);
-                })
-                .attr("stroke-width", d => Math.max(1, d.width))
-                .on("mouseover", function(event, d) {
-                    showLinkTooltip(event, d);
-                })
-                .on("mouseout", hideTooltip);
-
-            // Draw nodes
-            const node = svg.append("g")
-                .selectAll("g")
-                .data(graph.nodes)
-                .enter().append("g")
-                .attr("class", "node");
-
-            node.append("rect")
-                .attr("x", d => d.x0)
-                .attr("y", d => d.y0)
-                .attr("height", d => d.y1 - d.y0)
-                .attr("width", d => d.x1 - d.x0)
-                .attr("fill", d => colorScale(d.category || d.name))
-                .on("mouseover", function(event, d) {
-                    showNodeTooltip(event, d);
-                })
-                .on("mouseout", hideTooltip);
-
-            // Add node labels
-            node.append("text")
-                .attr("x", d => d.x0 < width / 2 ? d.x1 + 6 : d.x0 - 6)
-                .attr("y", d => (d.y1 + d.y0) / 2)
-                .attr("dy", "0.35em")
-                .attr("text-anchor", d => d.x0 < width / 2 ? "start" : "end")
-                .text(d => d.name)
-                .each(function(d) {
-                    BioRouterViz.fitSvgLabel(this, d.name, width / 3 - 20);
-                    if (d.y1 - d.y0 < 18) this.textContent = '';
-                })
-                .style("fill", BioRouterViz.colors.text);
-        }
-
-        // Tooltip functions
-        function showNodeTooltip(event, d) {
-            const totalIn = d.targetLinks.reduce((sum, link) => sum + link.value, 0);
-            const totalOut = d.sourceLinks.reduce((sum, link) => sum + link.value, 0);
-            
-            tooltip.style("opacity", 1)
-                .text(d.name + '\nCategory: ' + (d.category || '—') +
-                    '\nTotal in: ' + totalIn.toLocaleString() + '\nTotal out: ' + totalOut.toLocaleString())
-                .style("left", (event.pageX + 10) + "px")
-                .style("top", (event.pageY - 10) + "px");
-        }
-
-        function showLinkTooltip(event, d) {
-            tooltip.style("opacity", 1)
-                .text(d.source.name + ' → ' + d.target.name + '\nFlow: ' + d.value.toLocaleString())
-                .style("left", (event.pageX + 10) + "px")
-                .style("top", (event.pageY - 10) + "px");
-        }
-
-        function hideTooltip() {
-            tooltip.style("opacity", 0);
-        }
-
-        // Function to measure and report content size for iframe auto-resizing
-        function reportContentSize() {
-            // Get the actual content height
-            const contentHeight = Math.max(
-                document.body.scrollHeight,
-                document.body.offsetHeight,
-                document.documentElement.clientHeight,
-                document.documentElement.scrollHeight,
-                document.documentElement.offsetHeight
-            );
-            
-            // Send size change message to parent window (for MCP-UI iframe auto-resize)
-            // The message format must match what the MCP-UI client expects
-            if (window.parent !== window) {
-                window.parent.postMessage({
-                    type: 'ui-size-change',  // lowercase as expected by MCP-UI client
-                    payload: {
-                        height: contentHeight
-                        // width is optional, we're not setting it to allow responsive design
-                    }
-                }, '*');
-            }
-        }
-
-        // Initialize and render on load
-        window.onload = function() {
-            initializeSVG();
-            drawSankey(sankeyData);
-            BioRouterViz.hideOverlappingSvgLabels(svg.node(), '.node text');
-            BioRouterViz.renderFigureData(document.getElementById('figureData'), ['Source', 'Target', 'Flow'], sankeyData.links.map((link) =>
-                [link.source, link.target, link.value]), 'flow values.');
-            BioRouterViz.autoResize();
-            
-            // Report initial size
-            setTimeout(reportContentSize, 100);
-            
-            // Watch for size changes using ResizeObserver if available
-            if (typeof ResizeObserver !== 'undefined') {
-                const resizeObserver = new ResizeObserver(() => {
-                    reportContentSize();
+        const DATA = {{SANKEY_DATA}};
+        BioRouterViz.guard(() => {
+            const V = BioRouterViz, { style: S } = V, look = V.useLook('sankey', DATA), own = DATA.nodes.map((_, i) => look.style('node', i, {}));
+            const say = (v) => V.format(v, Number.isInteger(v) ? 1 : Math.abs(v) >= 100 ? 0.1 : 0);
+            const index = new Map(DATA.nodes.map((n, i) => [n.name, i])), ends = DATA.links.map((l) => [index.get(l.source), index.get(l.target)]);
+            // The flows laid out in columns. With `held`, a flow that passes a column on its way has a place of its own there, like a node
+            // without a bar, so that it runs through no bar and no name.
+            const lay = (box, pad, held) => {
+                const nodes = DATA.nodes.map((n, i) => ({ name: n.name, at: layers?.[i] })), links = [];
+                DATA.links.forEach((l, i) => {
+                    let [from, to] = ends[i];
+                    if (held) for (let k = layers[from] + 1; k < layers[to]; k++) { nodes.push({ at: k, pass: true }); links.push({ i, source: from, target: nodes.length - 1, value: l.value }); from = nodes.length - 1; }
+                    links.push({ i, source: from, target: to, value: l.value });
                 });
-                resizeObserver.observe(document.body);
-                resizeObserver.observe(document.documentElement);
-            }
-            
-            // Fallback: also report on window resize
-            window.addEventListener('resize', reportContentSize);
-        };
+                const flow = d3.sankey().nodeId((n) => n.index).nodeAlign(layers ? (n) => n.at : d3.sankeyCenter).nodeWidth(10).nodePadding(pad).extent(box), out = flow({ nodes, links });
+                return { ...out, settle: () => flow.update(out) };
+            };
+            let layers, first;
+            try { first = lay([[0, 0], [600, 400]], 8); } catch { return V.fail('These flows run in a circle.', 'Show them as a network instead.'); }
+            layers = first.nodes.map((n) => n.layer);
+            const deep = Math.max(...layers), columns = d3.range(deep + 1).map((k) => first.nodes.filter((n) => n.layer === k));
+            const passing = columns.map((_, k) => ends.filter(([from, to]) => layers[from] < k && layers[to] > k).length), skips = passing.some(Boolean);
+
+            // Colors tell the categories. Without them, up to ten sources, one per palette color, tell their own flows apart and the rest is gray; else one blue.
+            const sources = columns[0].map((n) => n.name), named = DATA.nodes.some((n) => n.category), split = !named && sources.length > 1 && sources.length <= S.series.length;
+            const groups = named ? [...new Set(DATA.nodes.map((n) => n.category || 'Other'))] : split ? sources : ['All'], colors = V.colors(groups);
+            const side = DATA.nodes.map((n) => groups.indexOf(named ? n.category || 'Other' : split ? n.name : 'All')), color = side.map((s) => (s < 0 ? S.other : colors[s]));
+
+            // A name in at most three lines, each inside `room`. One that does not fit so is one line that ends in an ellipsis.
+            const wrap = (text, room, size) => {
+                const { lines } = V.wrap(text, room, size);
+                if (lines.length <= 3 && lines.every((t) => V.measure(t, size) <= room)) return lines;
+                let t = text; while (t.length > 1 && V.measure(t + '…', size) > room) t = t.slice(0, -1);
+                return [t.trimEnd() + '…'];
+            };
+            // Where everything stands at one width and text size. The drawings below are tried in turn until every name is clear of the bars,
+            // the flows and the other names, and every bar of flows that are not its own (a name under its bar costs a little, so that all
+            // stand over theirs where they can); when none is clear, the one that comes nearest is drawn.
+            const solve = (width, text, given) => {
+                const told = own.map((_, i) => look.style('name', i, { size: text, color: S.ink })), size = Math.max(...told.map((t) => t.size)), px = (n) => told[n.index].size, lead = (n) => px(n) * 1.2, wide = (n, lines) => Math.max(0, ...lines.map((t) => V.measure(t, px(n))));
+                const names = own.map((o, i) => (o.hidden || o.label === false || look.labels === 'none' || told[i].hidden ? '' : typeof o.label === 'string' ? o.label : DATA.nodes[i].name));
+                const outer = (n) => !n.layer || n.layer === deep, rows = (held) => columns.map((c, k) => c.length + (held ? passing[k] : 0));
+
+                // Left to right. The names of the two end columns stand beside their bars, outside the flows, where that leaves the flows `least`
+                // px from column to column. Every other name stands over its bar, beside it or under it. With `level`, the flows stay level
+                // beside a column for a part of the width of its names, and bend between.
+                const across = ({ least, held, level }) => {
+                    const longest = Math.max(...first.nodes.filter(outer).map((n) => wide(n, names[n.index].split(' ')))), end = Math.min(260, Math.max(width * (deep > 1 ? 0.24 : 0.3), Math.min(width * 0.36, longest + 1))), span = (k) => Math.max(0, ...columns[k].map((n) => wide(n, wrap(names[n.index], end, px(n))))) + 8, left = span(0), right = span(deep), beside = (width - left - right) / deep >= least;
+                    if (least < 130 && !beside) return null;
+                    const space = (beside ? width - left - right : width) / deep, out = (n) => beside && outer(n), lines = first.nodes.map((n) => wrap(names[n.index], out(n) ? end : space - 16, px(n))), tall = (n) => lines[n.index].length * lead(n);
+                    const over = first.nodes.filter((n) => !out(n) && columns[n.layer].every((q) => q.y0 >= n.y0)), top = Math.max(0, ...over.map(tall)) + 6, pad = Math.max(...first.nodes.map((n) => tall(n) + (out(n) ? 2 : 8))), most = Math.max(...rows(held));
+                    const height = given ?? Math.round(Math.max(width < 480 ? 340 : 360, Math.min(1600, top + most * (pad + 16)))), { nodes, links } = lay([[beside ? left : 0, top], [width - (beside ? right : 0), height - 4]], pad, held);
+                    const reach = columns.map((c) => level * Math.max(0, ...c.map((n) => (out(n) ? 0 : wide(n, lines[n.index]) / (outer(n) ? 1 : 2) + 6))));
+                    const parts = links.map((l) => { const [x0, x1] = [l.source.x1, l.target.x0], [a, b] = [reach[l.source.layer], reach[l.target.layer]], by = Math.min(1, (0.6 * (x1 - x0)) / (a + b || 1)); return { ...l, x0, x1: l.target.pass ? l.target.x1 : x1, from: x0 + a * by, to: x1 - b * by }; });
+                    // How much of a box's width a flow runs through. Each step counts from the one before it, so that a thin steep flow is not missed between two.
+                    const crossed = (b) => { const xs = [...d3.range(b[0], b[2], 4), b[2]]; return xs.filter((x, i) => parts.some((f) => { if (x < f.x0 || x > f.x1) return false; const y = [middle(f, Math.max(f.x0, xs[i - 1] ?? x)), middle(f, x)], h = f.width / 2; return Math.max(...y) + h > b[1] && Math.min(...y) - h < b[3]; })).length / xs.length; };
+                    // Two names on a line stand well apart, or they read as one. Names choose in turn and then once more, so that one gives way to a
+                    // neighbor that has nowhere else to stand; where that still leaves two too close, they choose from the other end.
+                    const real = nodes.filter((n) => !n.pass), order = [...real.filter(out), ...real.filter((n) => !out(n))].filter((n) => wide(n, lines[n.index]));
+                    const stand = (turn) => {
+                        const spot = new Map();
+                        for (const n of [...turn, ...turn]) {
+                            const w = wide(n, lines[n.index]), h = tall(n), mid = (n.x0 + n.x1) / 2, up = n.y0 - 6 - h + px(n) * 0.2, under = n.y1 + 5, half = (n.y0 + n.y1 - h) / 2, [toRight, toLeft] = [[n.x1 + 8, half, 'start'], [n.x0 - 8, half, 'end']];
+                            const taken = [...real.map((m) => [m.x0, m.y0, m.x1, Math.max(m.y1, m.y0 + 2), 6]), ...order.filter((q) => q !== n && spot.has(q)).map((q) => [...spot.get(q).b, Math.max(6, 0.75 * Math.max(px(n), px(q)))])], places = out(n) ? [n.layer ? toRight : toLeft] : [!n.sourceLinks.length && toRight, !n.targetLinks.length && toLeft, [mid, up, 'middle'], [n.x0, up, 'start'], [n.x1, up, 'end'], [mid, under, 'middle', 0.01], [n.x0, under, 'start', 0.01], [n.x1, under, 'end', 0.01]].filter(Boolean);
+                            spot.set(n, places.map(([x, y, anchor, less = 0]) => {
+                                const a = anchor === 'start' ? x : anchor === 'end' ? x - w : x - w / 2, b = [a, y, a + w, y + h];
+                                if (a < -1 || b[2] > width + 1 || y < -px(n) * 0.2 || b[3] > height + 1) return { x, y, anchor, b, cost: 100 };
+                                return { x, y, anchor, b, cost: less + (out(n) ? 0 : crossed([a - 2, y + px(n) * 0.15, a + w + 2, y + h])) + d3.sum(taken, (q) => (q[1] < b[3] && q[3] > y && q[0] < b[2] + q[4] && q[2] > a - q[4] ? (q[0] < b[2] + 6 && q[2] > a - 6 ? 10 : 3) : 0)) };
+                            }).reduce((a, b) => (b.cost < a.cost ? b : a)));
+                        }
+                        return spot;
+                    }, costOf = (spot) => d3.sum([...spot.values()], (q) => q.cost);
+                    let spot = stand(order);
+                    if (costOf(spot) > 0.1) { const back = stand([...order].reverse()); if (costOf(back) < costOf(spot)) spot = back; }
+                    // A flow that runs behind a bar it does not belong to reads as if it stopped there.
+                    const behind = d3.sum(real, (n) => parts.filter((f) => f.x0 < n.x0 && f.x1 > n.x1 && Math.abs(middle(f, (n.x0 + n.x1) / 2) - (n.y0 + n.y1) / 2) < (f.width + n.y1 - n.y0) / 2).length);
+                    return { told, lines, height, nodes: real, parts, spots: [...spot].map(([n, q]) => ({ n, x: q.x, y: q.y + px(n) * 0.95, anchor: q.anchor })), cost: costOf(spot) + behind + lines.flat().filter((t) => t.endsWith('…')).length };
+                };
+
+                // From the top down, for many columns in a narrow place: every name stands over its bar, where the flows into it end. The
+                // bars of a row keep the distance their names and the flows that pass between them need.
+                const down = (held) => {
+                    const gap = size, lines = [];
+                    for (const [k, c] of columns.entries()) {
+                        let room = width + 8, sum;
+                        do { room -= 8; c.forEach((n) => { lines[n.index] = wrap(names[n.index], room, px(n)); }); sum = d3.sum(c, (n) => wide(n, lines[n.index])) + gap * (rows(held)[k] - 1) + 4 * (held ? passing[k] : 0); } while (sum > width && room > 32);
+                        if (sum > width) return null;
+                    }
+                    if (lines.flat().some((t) => t.endsWith('…'))) return null;
+                    const strip = columns.map((c) => { const most = Math.max(...c.map((n) => (names[n.index] ? lines[n.index].length * lead(n) : 0))); return most && most + 6; }), most = Math.max(...rows(held));
+                    const height = given ?? Math.ceil(d3.sum(strip) + 56 * deep + 20);
+                    for (let pad = Math.min(40, (width * 0.4) / most); pad * (most - 1) < width * 0.94; pad *= 1.15) {
+                        const { nodes, links, settle } = lay([[strip[0], 0], [height - 4, width]], pad, held);
+                        if (!d3.groups(nodes, (n) => n.layer).every(([, row]) => {
+                            const put = row.sort((a, b) => a.y0 - b.y0).map((n) => { const c = (n.y0 + n.y1) / 2, half = Math.max((n.y1 - n.y0) / 2, n.pass ? 0 : wide(n, lines[n.index]) / 2); return { n, half, c, at: c }; });
+                            put.forEach((q, i) => { q.at = Math.max(q.at, q.half + (i ? put[i - 1].at + put[i - 1].half + gap : 0)); });
+                            for (let i = put.length - 1; i >= 0; i--) put[i].at = Math.min(put[i].at, (i === put.length - 1 ? width : put[i + 1].at - put[i + 1].half - gap) - put[i].half);
+                            for (const { n, c, at } of put) { n.y0 += at - c; n.y1 += at - c; }
+                            return put[0].at - put[0].half > -0.5;
+                        })) continue;
+                        settle();
+                        const parts = links.map((l) => { const to = l.target.x0 - strip[l.target.layer]; return { ...l, x0: l.source.x1, x1: l.target.pass ? l.target.x1 : to, from: l.source.x1, to }; }), real = nodes.filter((n) => !n.pass);
+                        return { told, lines, height, down: true, nodes: real, parts, spots: real.filter((n) => names[n.index]).map((n) => ({ n, x: (n.y0 + n.y1) / 2, y: n.x0 - 6 - (lines[n.index].length - 1) * lead(n), anchor: 'middle' })), cost: 0 };
+                    }
+                    return null;
+                };
+
+                let best = null;
+                for (const held of skips ? [false, true] : [false]) for (const level of [0, 0.5, 1]) if (!(best?.cost === 0)) { const one = across({ least: 130, held, level }); if (!best || one.cost < best.cost) best = one; }
+                if (best.cost > 0.1) for (const turn of [() => across({ least: 84, held: skips, level: 1 }), () => down(skips)]) { const one = best.cost > 0.1 && turn(); if (one && one.cost < best.cost) best = one; }
+                return best;
+            };
+            // The middle of a flow at a place along it. It bends between `from` and `to`; the curve is solved by halving.
+            const middle = (f, x) => {
+                if (x <= f.from) return f.y0;
+                if (x >= f.to) return f.y1;
+                let lo = 0, hi = 1;
+                for (let i = 0; i < 16; i++) { const t = (lo + hi) / 2; if (f.from + (f.to - f.from) * (1.5 * t * (1 - t) + t ** 3) < x) lo = t; else hi = t; }
+                return f.y0 + (f.y1 - f.y0) * (3 * lo * lo - 2 * lo ** 3);
+            };
+            // The page asks for a height and then draws: the same answer serves both.
+            let last;
+            const plan = (width, size, given) => { if (!last || last.width !== width || last.text !== size || (given != null && last.plan.height !== given)) last = { width, text: size, plan: solve(width, size, given) }; return last.plan; };
+
+            V.figure(document.querySelector('main'), {
+                label: DATA.title || 'Flows',
+                key: named && groups.length > 1 ? groups.map((name, i) => ({ name, group: name, color: colors[i] })) : undefined,
+                height: (width, size) => plan(width, size).height,
+                data: { columns: ['From', 'To', 'Amount'], rows: DATA.links.map((l) => [l.source, l.target, l.value]) },
+                draw: (svg, { width, height, size }) => {
+                    const p = plan(width, size, height), flows = [], bars = [], at = (along, across) => (p.down ? `${across} ${along}` : `${along} ${across}`), box = (n) => (p.down ? [n.y0, n.x0, n.y1, n.x1] : [n.x0, n.y0, n.x1, n.y1]);
+                    DATA.links.forEach((l, i) => {
+                        const [from, to] = ends[i], parts = p.parts.filter((f) => f.i === i), st = look.style('edge', i, { color: color[from], opacity: 0.35 });
+                        if (st.hidden || !parts[0].width) return;
+                        const h = parts[0].width / 2, side1 = parts.map((f, k) => { const mid = (f.from + f.to) / 2; return `${k ? 'L' : 'M'}${at(f.x0, f.y0 - h)}L${at(f.from, f.y0 - h)}C${at(mid, f.y0 - h)} ${at(mid, f.y1 - h)} ${at(f.to, f.y1 - h)}L${at(f.x1, f.y1 - h)}`; });
+                        const side2 = [...parts].reverse().map((f) => { const mid = (f.from + f.to) / 2; return `L${at(f.x1, f.y1 + h)}L${at(f.to, f.y1 + h)}C${at(mid, f.y1 + h)} ${at(mid, f.y0 + h)} ${at(f.from, f.y0 + h)}L${at(f.x0, f.y0 + h)}`; });
+                        const el = V.el(svg, 'path', { d: side1.join('') + side2.join('') + 'Z', fill: st.color, 'fill-opacity': st.opacity, 'data-s': side[from] });
+                        const f = parts[Math.floor(parts.length / 2)], c = [(f.from + f.to) / 2, (f.y0 + f.y1) / 2];
+                        flows.push({ x: c[p.down ? 1 : 0], y: c[p.down ? 0 : 1], el, s: side[from], value: say(l.value), name: `${l.source} to ${l.target}`, inside: (px, py) => { const [x, y] = p.down ? [py, px] : [px, py]; return parts.some((q) => x >= q.x0 && x <= q.x1 && Math.abs(y - middle(q, x)) <= Math.max(3, h)); } });
+                    });
+                    for (const n of p.nodes) {
+                        n.y1 = Math.max(n.y1, n.y0 + 2);
+                        const el = V.bar(svg, ...box(n), color[n.index], { look: own[n.index], 'data-s': side[n.index] });
+                        if (el) bars.push({ box: box(n), el, s: side[n.index], value: say(n.value), name: n.name });
+                    }
+                    // Where a name still has to cross a flow it stands on an edge of the ground.
+                    for (const { n, x, y, anchor } of p.spots) p.lines[n.index].forEach((t, i) => V.write(svg, t, { x, y: y + i * p.told[n.index].size * 1.2, 'text-anchor': anchor, 'font-size': p.told[n.index].size, fill: p.told[n.index].color, 'data-s': side[n.index] < 0 ? null : side[n.index], stroke: S.ground, 'stroke-width': 4, 'stroke-linejoin': 'round', 'paint-order': 'stroke' }));
+                    return [...bars, ...flows];
+                },
+            });
+        });
     </script>
 </body>
 </html>

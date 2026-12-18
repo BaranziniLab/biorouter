@@ -619,7 +619,7 @@ prompt: |
      Record observations by client and fixture in {{ workspace_dir }}/phase2_a2ui.md.
 
   ### Academic Figure Presentation
-  Check all 32 figure kinds through `a2ui__describe_figure`. Use `a2ui__render_figure` and
+  Check all 34 figure kinds through `a2ui__describe_figure`. Use `a2ui__render_figure` and
   `a2ui__render_dashboard` with the fictional queue comparison. In a cold offline renderer,
   verify the A2UI Figure summary and one sandboxed HTML artifact for each result. Confirm
   local libraries and map layers work without downloads, including with the retired

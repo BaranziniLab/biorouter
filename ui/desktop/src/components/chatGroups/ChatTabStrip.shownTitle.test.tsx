@@ -118,17 +118,25 @@ describe('ChatTabStrip: the title a tab shows', () => {
     expect(node.querySelector('.br-tab__label')?.textContent).toBe('Living news router');
   });
 
-  it('a scheduled run keeps "Scheduled job:", because its tab draws no clock to say it', () => {
-    const { container } = renderStrip({
-      tabs: [tab({ title: 'Scheduled job: daily-meditation' })],
-      tabAnnotations: {},
-      sessionTypes: { s1: 'scheduled' },
-    });
-    const node = tabNode(container);
-    expect(node.querySelector('[data-chat-kind]')?.getAttribute('data-chat-kind')).toBe('chat');
-    expect(node.querySelector('.br-tab__label')?.textContent).toBe(
-      'Scheduled job: daily-meditation'
-    );
+  it('a scheduled run drops "Scheduled job:" once its tab draws the clock, and not before', () => {
+    const title = 'Scheduled job: daily-meditation';
+    const shown = (sessionTypes: ChatTabStripProps['sessionTypes']) => {
+      const { container, unmount } = renderStrip({
+        tabs: [tab({ title })],
+        tabAnnotations: {},
+        sessionTypes,
+      });
+      const node = tabNode(container);
+      const said = [
+        node.querySelector('[data-chat-kind]')?.getAttribute('data-chat-kind'),
+        node.querySelector('.br-tab__label')?.textContent,
+      ];
+      unmount();
+      return said;
+    };
+    expect(shown({ s1: 'scheduled' })).toEqual(['scheduled', 'daily-meditation']);
+    // Its row has not answered: the bubble says nothing, so the prefix stays.
+    expect(shown({})).toEqual(['chat', title]);
   });
 
   it('rename starts from the stored name, under a label that names the shown title', () => {

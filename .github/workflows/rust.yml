@@ -80,6 +80,8 @@ on:
       - 'landing/marketplace-search.js'
       - 'landing/declarations.json'
       - 'landing/scripts/lib/declarations-cases.json'
+      - 'landing/icons.json'
+      - 'landing/scripts/lib/icon-check.mjs'
       - 'docs/website/**/*.md'
       - 'docs/website/*.md'
   schedule:
@@ -1067,7 +1069,20 @@ jobs:
   # check reports the skip as passing.
   test-macos:
     name: test (macos-latest)
-    timeout-minutes: 120
+    # 150 minutes, not 120, for a full suite that builds cold. A change to any
+    # member's Cargo.toml changes rust-cache's key, so the run restores main's
+    # cache as a partial match, and rust-cache then deletes every artifact in it
+    # older than a week (its clean on a mismatch). Main's artifacts were older,
+    # so every dependency was built again. Measured on pull request #722
+    # (2026-12-17): the Ollama step built 737 crates in 16 min 14 s (5 crates and
+    # 7 to 12 min when warm), the lib + bins step built 147 more in 69 min 55 s
+    # (36 to 55 min when warm), and the job was cancelled at 120 minutes, 6
+    # minutes into the dictation step, which takes 8 minutes on main. A cold job
+    # needs about 123 minutes, plus the cache save on main; a warm one takes 74
+    # to 98. The first push to main after such a change builds the same way, and
+    # it has to finish: a job cancelled at its limit can skip rust-cache's save
+    # (see `cache-on-failure` below), and then every later run starts cold too.
+    timeout-minutes: 150
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.website_only != 'true' }}
     runs-on: macos-latest

@@ -1,6 +1,7 @@
 import { isA2uiName } from '../../../utils/a2uiName';
 import builtInExtensionsData from '../../../built-in-extensions.json';
 import { FALLBACK_REGISTRY, marketplaceEntryFor, type BaamRegistry } from '../../baam/registry';
+import { CAPABILITIES } from '../capabilities/capabilities';
 
 /**
  * The name a person reads for an extension, wherever Biorouter says one (principle 10: names,
@@ -19,35 +20,49 @@ import { FALLBACK_REGISTRY, marketplaceEntryFor, type BaamRegistry } from '../..
  */
 
 /**
- * Platform capabilities are compiled into the agent and have no catalogue entry, so their
- * display name is stated here. The key is the lowercased name with its whitespace dropped.
- *
- * `workspace` is the daemon's `Workspace` capability, which the daemon itself calls Workspace
- * Control (`bundled_extension_display_name`) and so does Settings > Chat > Capabilities
- * (`capabilities.ts`). Without the entry a load toast or a History row said "Workspace" for the
- * same thing.
+ * Bundled capabilities are compiled into the agent and have no marketplace entry, so their display
+ * name is the one the Capabilities list states (`CAPABILITIES` in `capabilities.ts`, spelled as
+ * the daemon's `bundled_extension_display_name` serves it), by the lowercased name with its
+ * whitespace dropped. `workspace` is Workspace Control there, `chatrecall` Chat Recall and
+ * `code_execution` Code Execution. A `Map`, so a name such as `constructor` finds nothing.
  */
-const PLATFORM_EXTENSION_DISPLAY_NAMES: Record<string, string> = {
-  chatrecall: 'Chat Recall',
-  workspace: 'Workspace Control',
-};
+const CAPABILITY_NAMES: ReadonlyMap<string, string> = new Map(
+  CAPABILITIES.map(({ key, label }) => [key, label])
+);
 
-/** A key read as words, each capitalised (`code_execution` is `Code Execution`). */
+/**
+ * Brand words a key cannot spell, because a key is lowercased (`name_to_key` in
+ * `config/extensions.rs`), as their makers spell them. Matched whatever the case, as whole words.
+ */
+const BRAND_WORDS: ReadonlyMap<string, string> = new Map([
+  ['github', 'GitHub'],
+  ['gitlab', 'GitLab'],
+  ['openai', 'OpenAI'],
+  ['pubmed', 'PubMed'],
+]);
+
+/**
+ * A name nothing knows, read as words: a hyphen or an underscore is a space, a brand word is
+ * spelled as its maker spells it (`github` is GitHub), and every other letter stays as written
+ * (`my-lab_tool` is `my lab tool`). Capitals added here would be guesses, and a guess reads
+ * `Github` or `Cdwagent`; the letters the person or the server wrote are never wrong.
+ */
 function readAsWords(name: string): string {
   return name
-    .split(/[-_]/) // Split on hyphens and underscores
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .split(/[-_\s]+/)
+    .filter((word) => word !== '')
+    .map((word) => BRAND_WORDS.get(word.toLowerCase()) ?? word)
     .join(' ');
 }
 
-/** The name a platform capability is given, by its key, or `undefined`. */
+/** The name a bundled capability is given, by its key, or `undefined`. */
 function platformNameFor(name: string): string | undefined {
-  return PLATFORM_EXTENSION_DISPLAY_NAMES[name.toLowerCase().replace(/\s+/g, '')];
+  return CAPABILITY_NAMES.get(name.toLowerCase().replace(/\s+/g, ''));
 }
 
 /**
- * The last resort: a platform capability's stated name, else a key read as words
- * (`code_execution` is `Code Execution`).
+ * The last resort: a bundled capability's stated name (`code_execution` is `Code Execution`),
+ * else the name read as words, its own letters kept (`my-lab_tool` is `my lab tool`).
  */
 export function formatExtensionName(name: string): string {
   return platformNameFor(name) ?? readAsWords(name);
@@ -85,10 +100,11 @@ function builtInNameFor(key: string): string | null {
  *   1. for a `builtin` entry, the bundled capabilities' catalogue (`computercontroller` is
  *      `Biorouter Copilot`), and only when the catalogue does not know it, the entry's own
  *      `display_name`;
- *   2. the platform names (`Chat Recall`, `Workspace Control`), never for an installed entry;
+ *   2. the capability names (`Chat Recall`, `Workspace Control`), never for an installed entry;
  *   3. the bundled capabilities' catalogue again, for a bare key or a platform entry;
  *   4. the marketplace catalogue (`cdwagent` is `CDWAgent`), for anything that is not bundled;
- *   5. the key read as words, only when nothing above knows it.
+ *   5. the name read as words, its own letters kept and brand words spelled as their makers
+ *      spell them (`github` is `GitHub`), only when nothing above knows it.
  *
  * The marketplace lookup is for prose only and is as loose as `marketplaceEntryFor` is, so it
  * is never a reason to treat an extension as a different one. It reads the snapshot bundled with

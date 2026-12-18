@@ -223,7 +223,7 @@ export function NodePreview({ kbId, node, mode, previewSha, onClose }: Props) {
       role="dialog"
       aria-label={`Preview ${nodeTitle(node)}`}
       data-testid="knowledge-node-preview"
-      className="absolute top-12 right-4 z-[var(--z-dropdown)] flex max-h-[calc(100%-5rem)] w-[min(360px,calc(100%-2rem))] flex-col overflow-hidden rounded-container border border-border-subtle bg-background-default shadow-popover"
+      className="br-graph-preview absolute top-12 right-4 z-[var(--z-dropdown)] flex max-h-[calc(100%-5rem)] w-[min(360px,calc(100%-2rem))] flex-col overflow-hidden rounded-container border border-border-subtle bg-background-default shadow-popover"
     >
       {/* Crew's pane header (spec 3.12): one 44px line, the node's mark and its
           name, and the close. The facts that shared the old two-line header

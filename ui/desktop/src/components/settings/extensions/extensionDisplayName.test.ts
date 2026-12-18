@@ -3,6 +3,7 @@ import { extensionDisplayName, formatExtensionName } from './extensionDisplayNam
 import { getFriendlyTitle } from './subcomponents/ExtensionList';
 import type { BaamRegistry } from '../../baam/registry';
 import type { FixedExtensionEntry } from '../../ConfigContext';
+import { CAPABILITIES } from '../capabilities/capabilities';
 
 /**
  * Principle 10: one extension, one name, on every surface. These pin the order the resolver
@@ -23,7 +24,7 @@ describe('extensionDisplayName', () => {
     expect(extensionDisplayName('a2ui')).toBe('A2UI');
     expect(extensionDisplayName('autovisualiser')).toBe('A2UI');
     expect(extensionDisplayName({ name: 'autovisualizer', type: 'builtin' })).toBe('A2UI');
-    expect(extensionDisplayName({ name: 'autovisualiser', type: 'stdio' })).toBe('Autovisualiser');
+    expect(extensionDisplayName({ name: 'autovisualiser', type: 'stdio' })).toBe('autovisualiser');
     // The underscore and the space spell one key.
     expect(extensionDisplayName('agent_drafter')).toBe('Application Drafter');
     expect(extensionDisplayName('Application Drafter')).toBe('Application Drafter');
@@ -34,6 +35,22 @@ describe('extensionDisplayName', () => {
   it('keeps the platform names', () => {
     expect(extensionDisplayName('chatrecall')).toBe('Chat Recall');
     expect(extensionDisplayName('Chat Recall')).toBe('Chat Recall');
+  });
+
+  /**
+   * A bundled capability has no marketplace entry, so its name is the one the Capabilities list
+   * states. Without it, a capability whose key nothing else knows would read as its lowercase key.
+   */
+  it('names every bundled capability as the Capabilities list does', () => {
+    for (const { key, label } of CAPABILITIES) {
+      expect(extensionDisplayName(key)).toBe(label);
+      expect(extensionDisplayName({ name: key, type: 'platform' })).toBe(label);
+      expect(formatExtensionName(key)).toBe(label);
+    }
+    // The names the daemon gives its platform entries, which are not always their keys.
+    expect(extensionDisplayName('Extension Manager')).toBe('Extension Manager');
+    expect(extensionDisplayName('extensionmanager')).toBe('Extension Manager');
+    expect(extensionDisplayName({ name: 'Browser', type: 'platform' })).toBe('Biorouter Browser');
   });
 
   /**
@@ -50,15 +67,38 @@ describe('extensionDisplayName', () => {
 
   it('does not give a platform name to an extension the user installed', () => {
     // `workspace` is a likely name for somebody's own MCP server. It is theirs, not the capability.
-    expect(extensionDisplayName({ name: 'workspace', type: 'stdio' })).toBe('Workspace');
+    expect(extensionDisplayName({ name: 'workspace', type: 'stdio' })).toBe('workspace');
     expect(extensionDisplayName({ name: 'chatrecall', type: 'streamable_http' })).toBe(
-      'Chatrecall'
+      'chatrecall'
     );
+    expect(extensionDisplayName({ name: 'models', type: 'stdio' })).toBe('models');
   });
 
-  it('falls back to the key read as words only when nothing knows it', () => {
-    expect(extensionDisplayName('code_execution')).toBe('Code Execution');
-    expect(extensionDisplayName('my-lab_tool')).toBe('My Lab Tool');
+  it('falls back to the name read as words, its own letters kept, only when nothing knows it', () => {
+    expect(extensionDisplayName('my-lab_tool')).toBe('my lab tool');
+    expect(extensionDisplayName('pubchem')).toBe('pubchem');
+    expect(extensionDisplayName({ name: 'LabBench', type: 'stdio' })).toBe('LabBench');
+    expect(extensionDisplayName({ name: 'My  lab tool', type: 'stdio' })).toBe('My lab tool');
+    // A name that is a property of every object is still only a name.
+    expect(extensionDisplayName('constructor')).toBe('constructor');
+    expect(formatExtensionName('constructor')).toBe('constructor');
+  });
+
+  /**
+   * A key is lowercased, so title-casing an unknown one invented capitals: a question from the
+   * `github` server read "Asked by the Github extension".
+   */
+  it('spells a brand word in an unknown name as its maker does, and nothing else', () => {
+    expect(extensionDisplayName('github')).toBe('GitHub');
+    expect(extensionDisplayName('gitlab')).toBe('GitLab');
+    expect(extensionDisplayName('openai')).toBe('OpenAI');
+    expect(extensionDisplayName('pubmed')).toBe('PubMed');
+    expect(extensionDisplayName({ name: 'github', type: 'stdio' })).toBe('GitHub');
+    expect(extensionDisplayName({ name: 'Github', type: 'stdio' })).toBe('GitHub');
+    expect(extensionDisplayName('github-mcp')).toBe('GitHub mcp');
+    expect(extensionDisplayName('mcp_server_github')).toBe('mcp server GitHub');
+    // Only a whole word is a brand word.
+    expect(extensionDisplayName('githubtools')).toBe('githubtools');
   });
 
   /**
@@ -91,8 +131,8 @@ describe('extensionDisplayName', () => {
     expect(
       extensionDisplayName({ name: 'lab_notes', type: 'builtin', display_name: 'Lab notes' })
     ).toBe('Lab notes');
-    // With no stored name either, the key is read as words, as before.
-    expect(extensionDisplayName({ name: 'lab_notes', type: 'builtin' })).toBe('Lab Notes');
+    // With no stored name either, the key is read as words, its letters kept.
+    expect(extensionDisplayName({ name: 'lab_notes', type: 'builtin' })).toBe('lab notes');
   });
 
   it('does not trust a display name on an installed entry to rename the marketplace’s', () => {
@@ -105,7 +145,7 @@ describe('extensionDisplayName', () => {
 
   it('never turns an installed extension into a bundled one, whatever it is called', () => {
     // A stdio entry that happens to be called `webdocuments` is the user's own, and is named as such.
-    expect(extensionDisplayName({ name: 'webdocuments', type: 'stdio' })).toBe('Webdocuments');
+    expect(extensionDisplayName({ name: 'webdocuments', type: 'stdio' })).toBe('webdocuments');
     // An entry that says nothing about its type (a bare key) may be either.
     expect(extensionDisplayName({ name: 'webdocuments' })).toBe('Web & Documents');
   });
