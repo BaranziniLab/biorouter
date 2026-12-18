@@ -432,6 +432,17 @@ fn extract_authorized_document(
 
 static WEB_SCRAPE_CLIENT_BUILD_LOCK: Mutex<()> = Mutex::new(());
 
+/// `<cache>/computer_controller` (the folder name predates this extension and
+/// keeps existing caches), with the cache folder following `BIOROUTER_PATH_ROOT`
+/// like every other app folder. ⚠ It used `platform_dirs`, which ignores the
+/// root, so a sandboxed run cached into the person's real folder and its
+/// `cache` tool's `clear` deleted that folder whole.
+fn documents_cache_dir() -> PathBuf {
+    crate::paths::app_dir(crate::paths::AppDir::Cache)
+        .map(|cache| cache.join("computer_controller"))
+        .unwrap_or_else(|| std::env::temp_dir().join("biorouter-webdocuments"))
+}
+
 impl Default for WebDocumentsServer {
     fn default() -> Self {
         Self::new()
@@ -449,9 +460,7 @@ impl WebDocumentsServer {
     }
 
     fn with_document_read_mode(document_read_mode: DocumentReadMode) -> Self {
-        let cache_dir = crate::paths::platform_dirs()
-            .map(|dirs| dirs.cache.join("computer_controller"))
-            .unwrap_or_else(|_| std::env::temp_dir().join("biorouter-webdocuments"));
+        let cache_dir = documents_cache_dir();
         let _ = fs::create_dir_all(&cache_dir);
         Self {
             tool_router: Self::tool_router(),
@@ -2267,5 +2276,21 @@ mod tests {
         assert!(!web_scrape_status_is_retryable(StatusCode::FORBIDDEN));
         assert!(!web_scrape_status_is_retryable(StatusCode::NOT_FOUND));
         assert!(!web_scrape_status_is_retryable(StatusCode::BAD_REQUEST));
+    }
+
+    /// A server's cache, which `cache`'s `clear` deletes whole, is inside this
+    /// binary's sandbox root (`test_sandbox.rs`), never the person's real
+    /// cache folder.
+    #[test]
+    fn the_cache_follows_the_path_root() {
+        let root =
+            crate::paths::path_root_override().expect("the lib test binary has a sandbox root");
+        let expected = std::path::PathBuf::from(root)
+            .join("cache")
+            .join("computer_controller");
+        assert_eq!(documents_cache_dir(), expected);
+        let server = WebDocumentsServer::new();
+        assert_eq!(server.cache_dir, expected);
+        assert!(server.cache_dir.is_dir());
     }
 }

@@ -355,12 +355,18 @@ fn persist_path_for(working_dir: &Path) -> Option<PathBuf> {
 }
 
 fn undo_base_dir() -> Option<PathBuf> {
-    if let Ok(root) = std::env::var("BIOROUTER_PATH_ROOT") {
-        return Some(PathBuf::from(root).join("config").join("developer_undo"));
-    }
-    crate::paths::platform_dirs()
-        .ok()
-        .map(|dirs| dirs.config.join("developer_undo"))
+    undo_base_dir_in(crate::paths::path_root_override().as_deref())
+}
+
+/// The pure core of [`undo_base_dir`]: the config folder resolved the way
+/// every app folder is ([`crate::paths::resolve_app_dir`]). ⚠ It read the
+/// variable itself and took a blank root literally, as a relative `config/`
+/// inside whatever folder the process ran in, usually the person's project.
+fn undo_base_dir_in(root_env: Option<&str>) -> Option<PathBuf> {
+    crate::paths::resolve_app_dir(root_env, crate::paths::AppDir::Config, || {
+        crate::paths::platform_dirs().ok()
+    })
+    .map(|config| config.join("developer_undo"))
 }
 
 /// A stable hash of the (canonicalized when possible) working directory, so
@@ -736,6 +742,30 @@ mod tests {
         let work = TempDir::new().unwrap();
         let h = FileHistory::persistent(work.path());
         assert!(h.persist_path.is_none());
+    }
+
+    /// The history folder sits under a sandbox root, and a blank root is no
+    /// root: the platform's config folder, never a relative `config/` inside
+    /// whatever folder the process runs in. Pure, so it sets no variable.
+    #[test]
+    fn a_blank_root_never_puts_the_history_in_a_relative_folder() {
+        assert_eq!(
+            undo_base_dir_in(Some("/tmp/undo root")),
+            Some(
+                PathBuf::from("/tmp/undo root")
+                    .join("config")
+                    .join("developer_undo")
+            )
+        );
+        let platform = undo_base_dir_in(None);
+        for blank in ["", "   ", "\t"] {
+            let resolved = undo_base_dir_in(Some(blank));
+            assert_eq!(resolved, platform, "root {blank:?}");
+            assert!(
+                resolved.is_none_or(|dir| dir.is_absolute()),
+                "root {blank:?}"
+            );
+        }
     }
 
     /// The persistence tests above pin process-global env vars. If one of them

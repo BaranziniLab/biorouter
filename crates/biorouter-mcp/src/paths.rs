@@ -26,11 +26,18 @@
 //! Every platform directory in both crates, `Paths` included, now comes from
 //! [`platform_dirs`], because on Windows the answer depends on whether the
 //! folder earlier releases used has been moved yet ([`crate::app_folder`]);
-//! the same test fails on any other `choose_app_strategy` call in this crate. Not every
-//! caller honours `BIOROUTER_PATH_ROOT`, and that part is deliberate: the
-//! cache-dir resolvers (`webdocuments`, `autovisualiser`) are outside this
-//! module's remit, and `developer::undo_history` hand-rolls the same
-//! `BIOROUTER_PATH_ROOT` branch correctly.
+//! the same test fails on any other `choose_app_strategy` call in this crate.
+//!
+//! A store that needs a folder of its own asks [`app_dir`], which honours
+//! `BIOROUTER_PATH_ROOT` the way `Paths` does: `<root>/config`, `<root>/data`
+//! and `<root>/cache`. The Developer background jobs' pid folder, the web and
+//! documents cache, the figure debug dumps and the undo history used to reach
+//! [`platform_dirs`] directly (the undo history read the root itself, but took
+//! a blank one as a relative folder), so a sandboxed run recorded pids in,
+//! cached files in, and on "clear cache" recursively deleted, the person's
+//! real folders. [`platform_dirs`] never reads the root; call it only for the
+//! real folders on purpose, as the secret guard does so that a sandboxed run
+//! still protects them.
 
 use etcetera::{choose_app_strategy, AppStrategy, HomeDirError};
 use std::path::{Path, PathBuf};
@@ -165,6 +172,59 @@ pub fn in_state_dir(sub: &str) -> PathBuf {
     state_dir().join(sub)
 }
 
+/// One of the app's folders, for a store that resolves it through [`app_dir`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppDir {
+    Config,
+    Data,
+    /// Files that can be fetched or made again: `<root>/cache` under a
+    /// sandbox root, the platform cache folder otherwise. `Paths` has no
+    /// counterpart, because no store in `biorouter` keeps a cache.
+    Cache,
+}
+
+impl AppDir {
+    fn name(self) -> &'static str {
+        match self {
+            AppDir::Config => "config",
+            AppDir::Data => "data",
+            AppDir::Cache => "cache",
+        }
+    }
+
+    fn of(self, dirs: PlatformDirs) -> PathBuf {
+        match self {
+            AppDir::Config => dirs.config,
+            AppDir::Data => dirs.data,
+            AppDir::Cache => dirs.cache,
+        }
+    }
+}
+
+/// The app folder `which`, honouring `BIOROUTER_PATH_ROOT` the way
+/// `biorouter::config::Paths` does: `<root>/config`, `<root>/data` or
+/// `<root>/cache` under a root [`path_root_override`] honours, else the
+/// platform's own folder. `None` only with no root and no home directory, so
+/// each caller keeps the fallback it had (a temporary folder, or nothing kept).
+pub fn app_dir(which: AppDir) -> Option<PathBuf> {
+    resolve_app_dir(path_root_override().as_deref(), which, || {
+        platform_dirs().ok()
+    })
+}
+
+/// The pure core of [`app_dir`], testable without the process environment. A
+/// blank root is no root, as everywhere else; a root is used as given.
+pub fn resolve_app_dir(
+    root_env: Option<&str>,
+    which: AppDir,
+    platform: impl FnOnce() -> Option<PlatformDirs>,
+) -> Option<PathBuf> {
+    match root_env.filter(|root| !root.trim().is_empty()) {
+        Some(root) => Some(PathBuf::from(root).join(which.name())),
+        None => platform().map(|dirs| which.of(dirs)),
+    }
+}
+
 /// The pure core of [`config_dir`], split out so it is testable without
 /// mutating process env (which races every other test in the binary).
 pub fn resolve_config_dir(root_env: Option<&str>, platform_fallback: &Path) -> PathBuf {
@@ -199,6 +259,72 @@ mod tests {
         assert_eq!(resolve_config_dir(None, &fallback), fallback);
         assert_eq!(resolve_config_dir(Some(""), &fallback), fallback);
         assert_eq!(resolve_config_dir(Some("   "), &fallback), fallback);
+    }
+
+    const APP_DIRS: [AppDir; 3] = [AppDir::Config, AppDir::Data, AppDir::Cache];
+
+    fn some_platform() -> Option<PlatformDirs> {
+        Some(PlatformDirs {
+            config: PathBuf::from("/home/u/.config/biorouter"),
+            data: PathBuf::from("/home/u/.local/share/biorouter"),
+            state: Some(PathBuf::from("/home/u/.local/state/biorouter")),
+            cache: PathBuf::from("/home/u/.cache/biorouter"),
+            local_data: PathBuf::from("/home/u/.local/share/biorouter"),
+        })
+    }
+
+    /// Under a root every app folder is `<root>/<name>`, taken raw, and the
+    /// platform's folders are never even resolved.
+    #[test]
+    fn every_app_dir_follows_the_sandbox_root() {
+        for (which, name) in APP_DIRS.into_iter().zip(["config", "data", "cache"]) {
+            for root in [
+                "/tmp/sandbox",
+                "/tmp/sandbox/",
+                "/tmp/sand box",
+                "/tmp/ sandbox",
+            ] {
+                assert_eq!(
+                    resolve_app_dir(Some(root), which, || panic!("a root resolved the platform")),
+                    Some(PathBuf::from(root).join(name)),
+                    "{which:?} under {root:?}"
+                );
+            }
+        }
+    }
+
+    /// Unset, empty and blank roots are no root: the platform's own folder,
+    /// and nothing at all when there is no home directory either.
+    #[test]
+    fn a_blank_or_absent_root_is_the_platform_folder() {
+        let dirs = some_platform().unwrap();
+        for root in [None, Some(""), Some("   "), Some("\t")] {
+            assert_eq!(
+                resolve_app_dir(root, AppDir::Config, some_platform),
+                Some(dirs.config.clone())
+            );
+            assert_eq!(
+                resolve_app_dir(root, AppDir::Data, some_platform),
+                Some(dirs.data.clone())
+            );
+            assert_eq!(
+                resolve_app_dir(root, AppDir::Cache, some_platform),
+                Some(dirs.cache.clone())
+            );
+            assert_eq!(resolve_app_dir(root, AppDir::Cache, || None), None);
+        }
+    }
+
+    /// This binary runs under a root of its own (`test_sandbox.rs`), and the
+    /// resolver every store calls answers inside it, in agreement with
+    /// [`config_dir`].
+    #[test]
+    fn app_dir_answers_inside_this_binarys_sandbox() {
+        let root = path_root_override().expect("the lib test binary has a sandbox root");
+        for (which, name) in APP_DIRS.into_iter().zip(["config", "data", "cache"]) {
+            assert_eq!(app_dir(which), Some(PathBuf::from(&root).join(name)));
+        }
+        assert_eq!(app_dir(AppDir::Config), Some(config_dir()));
     }
 
     /// A resolver outside a sandbox holds the lock of the legacy folder it

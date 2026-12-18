@@ -375,8 +375,7 @@ impl SecretGuard {
         let mut machine_builder = GitignoreBuilder::new(cwd);
         add_builtin_floor(&mut builder, &declared);
         add_builtin_floor(&mut machine_builder, &declared);
-        if let Ok(dirs) = crate::paths::platform_dirs() {
-            let global = dirs.config.join(".biorouterignore");
+        for global in global_ignore_files() {
             let _ = builder.add(&global);
             let _ = machine_builder.add(&global);
         }
@@ -1218,19 +1217,44 @@ fn has_separator(s: &str) -> bool {
     s.contains('/') || s.contains('\\')
 }
 
+/// The global ignore files, in the order they are layered: `<config>/.biorouterignore` as
+/// this process resolves the config folder (`BIOROUTER_PATH_ROOT` honoured, which is the file
+/// the workspace map reads too), then the platform one when it differs, as for
+/// [`extension_roots`]: a run under a root keeps its own rules and still the person's.
+///
+/// ⚠ It read only the platform file, so a sandboxed run's own global rules never applied.
+fn global_ignore_files() -> Vec<PathBuf> {
+    let platform = crate::paths::platform_dirs().ok().map(|dirs| dirs.config);
+    resolve_global_ignore_files(
+        crate::paths::path_root_override().as_deref(),
+        platform.as_deref(),
+    )
+}
+
+/// The pure core of [`global_ignore_files`], testable without the process environment.
+fn resolve_global_ignore_files(
+    root_env: Option<&str>,
+    platform_config: Option<&Path>,
+) -> Vec<PathBuf> {
+    let resolved = crate::paths::resolve_app_dir(root_env, crate::paths::AppDir::Config, || None);
+    let mut files: Vec<PathBuf> = resolved
+        .into_iter()
+        .chain(platform_config.map(Path::to_path_buf))
+        .map(|config| config.join(".biorouterignore"))
+        .collect();
+    files.dedup();
+    files
+}
+
 /// Ignore files that contribute to a guard rooted at `cwd`, in the order they
-/// are layered: global (`<config>/.biorouterignore`) first, then project-local
+/// are layered: global ([`global_ignore_files`]) first, then project-local
 /// (`<cwd>/.biorouterignore`). Only files that exist are returned, so creating
 /// or deleting one changes the list itself and therefore the fingerprint.
 fn ignore_sources(cwd: &Path) -> Vec<PathBuf> {
-    let mut sources = Vec::with_capacity(2);
-
-    if let Ok(dirs) = crate::paths::platform_dirs() {
-        let global = dirs.config.join(".biorouterignore");
-        if global.is_file() {
-            sources.push(global);
-        }
-    }
+    let mut sources: Vec<PathBuf> = global_ignore_files()
+        .into_iter()
+        .filter(|global| global.is_file())
+        .collect();
 
     let local = cwd.join(".biorouterignore");
     if local.is_file() {
@@ -3904,6 +3928,38 @@ mod tests {
         let guard = SecretGuard::build(dir.path(), &sources);
         assert!(guard.is_denied(Path::new("c.txt")));
         assert!(guard.is_denied(Path::new("b.txt")));
+    }
+
+    /// Under a sandbox root the guard reads the root's own global ignore file (the one the
+    /// workspace map reads), then the person's platform one; with no root, or a blank one,
+    /// only the platform file. This binary runs under a root (`test_sandbox.rs`).
+    #[test]
+    fn the_global_ignore_files_follow_the_path_root_and_keep_the_platform_one() {
+        let platform = Path::new("/home/u/.config/biorouter");
+        let sandboxed = PathBuf::from("/tmp/sandbox")
+            .join("config")
+            .join(".biorouterignore");
+        assert_eq!(
+            resolve_global_ignore_files(Some("/tmp/sandbox"), Some(platform)),
+            vec![sandboxed.clone(), platform.join(".biorouterignore")]
+        );
+        assert_eq!(
+            resolve_global_ignore_files(Some("/tmp/sandbox"), None),
+            vec![sandboxed]
+        );
+        for root in [None, Some(""), Some("   ")] {
+            assert_eq!(
+                resolve_global_ignore_files(root, Some(platform)),
+                vec![platform.join(".biorouterignore")],
+                "root {root:?}"
+            );
+        }
+        let root =
+            crate::paths::path_root_override().expect("the lib test binary has a sandbox root");
+        assert_eq!(
+            global_ignore_files().first(),
+            Some(&PathBuf::from(root).join("config").join(".biorouterignore"))
+        );
     }
 
     #[test]

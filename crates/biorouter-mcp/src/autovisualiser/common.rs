@@ -936,10 +936,9 @@ pub fn debug_dump(name: &str, html: &str) {
     if !enabled {
         return;
     }
-    let Ok(dirs) = crate::paths::platform_dirs() else {
+    let Some(dir) = debug_dump_dir() else {
         return;
     };
-    let dir = dirs.cache.join("autovisualiser");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
@@ -947,6 +946,13 @@ pub fn debug_dump(name: &str, html: &str) {
     if std::fs::write(&file, html).is_err() {
         tracing::warn!("Failed to save figure debug output");
     }
+}
+
+/// `<cache>/autovisualiser`, the cache folder following `BIOROUTER_PATH_ROOT`
+/// like every other app folder: a dump holds every value a figure was given, so
+/// a sandboxed run must not write it into the person's real cache.
+fn debug_dump_dir() -> Option<std::path::PathBuf> {
+    crate::paths::app_dir(crate::paths::AppDir::Cache).map(|cache| cache.join("autovisualiser"))
 }
 
 /// Build the standard two-part tool result: a `ui://` HTML resource for the user
@@ -1215,5 +1221,24 @@ mod inline_cdn_tests {
         // A document with nothing to inline comes back unchanged.
         let plain = "<html><body><script>1</script></body></html>";
         assert_eq!(inline_pinned_cdn_assets(plain), plain);
+    }
+}
+
+#[cfg(test)]
+mod debug_dump_dir_tests {
+    /// A figure debug dump goes inside this binary's sandbox root
+    /// (`test_sandbox.rs`), never into the person's real cache folder.
+    #[test]
+    fn debug_dumps_follow_the_path_root() {
+        let root =
+            crate::paths::path_root_override().expect("the lib test binary has a sandbox root");
+        assert_eq!(
+            super::debug_dump_dir(),
+            Some(
+                std::path::PathBuf::from(root)
+                    .join("cache")
+                    .join("autovisualiser")
+            )
+        );
     }
 }

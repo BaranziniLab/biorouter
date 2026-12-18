@@ -582,3 +582,38 @@ fn the_rewrite_covers_the_files_the_stores_really_use() {
         );
     }
 }
+
+/// `biorouter_mcp::paths::app_dir`, which the stores `Paths` cannot reach ask (the
+/// Developer background jobs' pid folder, the web and documents cache, the figure debug
+/// dumps, the undo history), agrees with `Paths` for config and data, and puts the cache
+/// at `<root>/cache` under a root. A blank root is no root on both sides.
+#[test]
+#[serial]
+fn the_mcp_app_dirs_agree_with_paths() {
+    use biorouter_mcp::paths::{app_dir, AppDir};
+    for root in [
+        None,
+        Some("/tmp/br-path-agreement"),
+        Some("/tmp/br path agreement"),
+        Some(""),
+        Some("   "),
+    ] {
+        with_path_root(root, || {
+            assert_eq!(
+                app_dir(AppDir::Config),
+                Some(Paths::config_dir()),
+                "{root:?}"
+            );
+            assert_eq!(app_dir(AppDir::Data), Some(Paths::data_dir()), "{root:?}");
+            let cache = match root.filter(|root| !root.trim().is_empty()) {
+                Some(root) => PathBuf::from(root).join("cache"),
+                None => {
+                    biorouter_mcp::paths::platform_dirs()
+                        .expect("a home dir")
+                        .cache
+                }
+            };
+            assert_eq!(app_dir(AppDir::Cache), Some(cache), "{root:?}");
+        });
+    }
+}

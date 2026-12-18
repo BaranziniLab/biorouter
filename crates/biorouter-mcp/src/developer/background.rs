@@ -1525,15 +1525,32 @@ async fn still_ours(pid: u32, identity: &JobIdentity) -> bool {
 // path fires until the live process still matches it (`same_process`). A record
 // we cannot positively tie back to our own child is dropped, not killed.
 
-/// Directory holding the per-job pid files. Honors `BIOROUTER_DEVELOPER_RUN_DIR`
-/// (tests point it at a scratch dir); otherwise `<data>/developer/run`.
+/// Directory holding the per-job pid files: `BIOROUTER_DEVELOPER_RUN_DIR` when
+/// it names one (tests and the measurement kit point it at a scratch dir),
+/// otherwise `<data>/developer/run`, which follows `BIOROUTER_PATH_ROOT` like
+/// every other app folder.
 fn run_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("BIOROUTER_DEVELOPER_RUN_DIR") {
+    run_dir_from(std::env::var("BIOROUTER_DEVELOPER_RUN_DIR").ok())
+}
+
+/// The pure core of [`run_dir`]. A blank override is none: taken literally it
+/// is a relative folder, a different one in every process.
+///
+/// ⚠ The data folder comes from [`crate::paths::app_dir`], never from
+/// `platform_dirs`, which ignores the root: a sandboxed run then recorded its
+/// jobs in, and reaped from, the person's real `<data>/developer/run`.
+fn run_dir_from(explicit: Option<String>) -> PathBuf {
+    if let Some(dir) = explicit.filter(|dir| !dir.trim().is_empty()) {
         return PathBuf::from(dir);
     }
-    crate::paths::platform_dirs()
-        .map(|dirs| dirs.data.join("developer/run"))
-        .unwrap_or_else(|_| std::env::temp_dir().join("biorouter/developer/run"))
+    crate::paths::app_dir(crate::paths::AppDir::Data)
+        .map(|data| data.join("developer").join("run"))
+        .unwrap_or_else(|| {
+            std::env::temp_dir()
+                .join("biorouter")
+                .join("developer")
+                .join("run")
+        })
 }
 
 fn pidfile_name(parent: u32, child: u32) -> String {
@@ -2417,6 +2434,28 @@ mod tests {
     fn new_jobs() -> BackgroundJobs {
         ensure_test_run_dir();
         BackgroundJobs::new()
+    }
+
+    /// With no override the pid folder is inside this binary's sandbox root
+    /// (`test_sandbox.rs`), like every other app folder, and never the
+    /// person's real data folder. A named folder still wins; a blank one is no
+    /// override. Pure, so it reads none of the variables other tests set.
+    #[test]
+    fn the_run_dir_follows_the_path_root_unless_one_is_named() {
+        let root =
+            crate::paths::path_root_override().expect("the lib test binary has a sandbox root");
+        let default = PathBuf::from(root)
+            .join("data")
+            .join("developer")
+            .join("run");
+        assert_eq!(run_dir_from(None), default);
+        assert_eq!(run_dir_from(Some(String::new())), default);
+        assert_eq!(run_dir_from(Some("  ".into())), default);
+        let named = std::env::temp_dir().join("a named run dir");
+        assert_eq!(
+            run_dir_from(Some(named.to_string_lossy().into_owned())),
+            named
+        );
     }
 
     /// A fresh, isolated scratch dir for hermetic reaping tests that pass the
