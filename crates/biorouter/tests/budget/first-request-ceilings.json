@@ -3,8 +3,8 @@
   "rosters": {
     "cli-default": {
       "macos": {
-        "total": 44122,
-        "system": 19861,
+        "total": 43902,
+        "system": 19641,
         "tools": 24261,
         "tool_count": 51,
         "blocks": {
@@ -25,14 +25,14 @@
           "capability decisions": 54,
           "capability decisions > Instructions": 75,
           "capability developer": 67,
-          "capability developer > Instructions": 1202,
+          "capability developer > Instructions": 1023,
           "capability dictionary": 25,
           "capability extensionmanager": 88,
           "capability extensionmanager > Instructions": 654,
           "capability knowledge": 282,
           "capability knowledge > Instructions": 2455,
           "capability memory": 78,
-          "capability memory > Instructions": 559,
+          "capability memory > Instructions": 518,
           "capability models": 25,
           "capability platform": 80,
           "capability platform > Instructions": 32,
@@ -161,9 +161,9 @@
     },
     "cli-code-execution-off": {
       "macos": {
-        "total": 62908,
-        "system": 19283,
-        "tools": 43625,
+        "total": 62667,
+        "system": 19063,
+        "tools": 43604,
         "tool_count": 109,
         "blocks": {
           "identity": 170,
@@ -181,14 +181,14 @@
           "capability decisions": 54,
           "capability decisions > Instructions": 75,
           "capability developer": 92,
-          "capability developer > Instructions": 1202,
+          "capability developer > Instructions": 1023,
           "capability dictionary": 25,
           "capability extensionmanager": 146,
           "capability extensionmanager > Instructions": 654,
           "capability knowledge": 310,
           "capability knowledge > Instructions": 2455,
           "capability memory": 78,
-          "capability memory > Instructions": 559,
+          "capability memory > Instructions": 518,
           "capability models": 25,
           "capability platform": 80,
           "capability platform > Instructions": 32,
@@ -291,7 +291,7 @@
           "decisions__decision_models": 179,
           "developer__analyze": 294,
           "developer__image_processor": 96,
-          "developer__shell": 745,
+          "developer__shell": 724,
           "developer__shell_kill": 110,
           "developer__shell_status": 482,
           "developer__text_editor": 682,
@@ -371,8 +371,8 @@
     },
     "cli-small-local": {
       "macos": {
-        "total": 44610,
-        "system": 20349,
+        "total": 44390,
+        "system": 20129,
         "tools": 24261,
         "tool_count": 51,
         "blocks": {
@@ -393,14 +393,14 @@
           "capability decisions": 54,
           "capability decisions > Instructions": 75,
           "capability developer": 67,
-          "capability developer > Instructions": 1202,
+          "capability developer > Instructions": 1023,
           "capability dictionary": 25,
           "capability extensionmanager": 88,
           "capability extensionmanager > Instructions": 654,
           "capability knowledge": 282,
           "capability knowledge > Instructions": 2455,
           "capability memory": 78,
-          "capability memory > Instructions": 559,
+          "capability memory > Instructions": 518,
           "capability models": 25,
           "capability platform": 80,
           "capability platform > Instructions": 32,
@@ -626,8 +626,8 @@
     },
     "desktop": {
       "macos": {
-        "total": 52661,
-        "system": 22771,
+        "total": 52441,
+        "system": 22551,
         "tools": 29890,
         "tool_count": 77,
         "blocks": {
@@ -649,7 +649,7 @@
           "capability decisions": 54,
           "capability decisions > Instructions": 75,
           "capability developer": 67,
-          "capability developer > Instructions": 1202,
+          "capability developer > Instructions": 1023,
           "capability dictionary": 90,
           "capability dictionary > Instructions": 134,
           "capability extensionmanager": 88,
@@ -657,7 +657,7 @@
           "capability knowledge": 282,
           "capability knowledge > Instructions": 2455,
           "capability memory": 78,
-          "capability memory > Instructions": 559,
+          "capability memory > Instructions": 518,
           "capability models": 48,
           "capability models > Instructions": 401,
           "capability platform": 90,
@@ -819,5 +819,11 @@
       }
     }
   },
-  "shell_guidance": {}
+  "shell_guidance": {
+    "PowerShell7": 195,
+    "WindowsPowerShell51": 208,
+    "Cmd": 170,
+    "Posix": 119,
+    "OtherUnix": 116
+  }
 }

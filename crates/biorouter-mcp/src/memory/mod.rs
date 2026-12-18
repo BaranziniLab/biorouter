@@ -932,8 +932,6 @@ impl MemoryServer {
             Local memories (this project only) are listed below, EXCEPT any that a chat on a private (institutional or self-hosted) model saved; those are counted, never shown, and have to be fetched with retrieve_memories from a chat that is itself on a private model. Global memories are listed by category name only; their contents are NOT in this prompt and have to be fetched with retrieve_memories.
             Please keep what is listed in mind when answering future questions.
             Do not bring up memories unless relevant.
-            Note: if the user has not saved any memories, these sections will be empty.
-            Note: if the user removes a memory that was previously loaded into the system, please remove it from the system instructions.
             "#};
 
         updated_instructions.push_str("\n\n");
@@ -1937,6 +1935,27 @@ mod tests {
     // is refused for a private chat, so "remember the cohort file is at
     // data/phi_2026.csv" lands in local memory, and local memory was the leak.
     // ------------------------------------------------------------------
+
+    /// The preamble asks for nothing the model cannot do: it cannot edit its own
+    /// system instructions, and with no memories saved there are no sections to
+    /// be empty.
+    #[test]
+    fn the_preamble_does_not_ask_to_edit_system_instructions() {
+        let temp = tempdir().unwrap();
+        let instructions = server_at(temp.path()).compose_instructions("BASE");
+        assert!(
+            instructions.contains("Here are the user's currently saved memories"),
+            "{instructions}"
+        );
+        assert!(
+            !instructions.contains("system instructions"),
+            "{instructions}"
+        );
+        assert!(
+            !instructions.contains("sections will be empty"),
+            "{instructions}"
+        );
+    }
 
     /// The leak itself. A private chat stores a project note; a later session's
     /// system prompt must not carry it.

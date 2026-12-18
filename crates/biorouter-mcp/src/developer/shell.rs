@@ -1,4 +1,10 @@
-use std::{env, ffi::OsString, path::Path, process::Stdio, sync::Once};
+use std::{
+    env,
+    ffi::OsString,
+    path::Path,
+    process::Stdio,
+    sync::{Once, OnceLock},
+};
 
 pub use biorouter_sandbox::console::{no_console_window, no_console_window_std};
 pub use biorouter_sandbox::environment::{
@@ -22,56 +28,169 @@ pub struct ShellConfig {
 }
 
 impl Default for ShellConfig {
+    /// The shell this process detected once (see [`shell_kind`]), so the
+    /// command that runs and the Developer text that describes it can never
+    /// disagree.
     fn default() -> Self {
-        #[cfg(windows)]
-        {
-            Self::detect_windows_shell()
-        }
-        #[cfg(not(windows))]
-        {
-            let shell = env::var("SHELL").unwrap_or_else(|_| "bash".to_string());
-            Self {
-                executable: shell,
-                args: vec!["-c".to_string()], // -c is standard across bash/zsh/fish
-                envs: vec![],
-            }
+        let shell = detected_shell();
+        Self {
+            executable: shell.executable.clone(),
+            args: shell.kind.command_args(),
+            envs: vec![],
         }
     }
 }
 
-impl ShellConfig {
-    #[cfg(windows)]
-    fn detect_windows_shell() -> Self {
-        // Check for PowerShell first (more modern)
-        if let Ok(ps_path) = which::which("pwsh") {
-            // PowerShell 7+ (cross-platform PowerShell)
-            Self {
-                executable: ps_path.to_string_lossy().to_string(),
-                args: vec![
-                    "-NoProfile".to_string(),
-                    "-NonInteractive".to_string(),
-                    "-Command".to_string(),
-                ],
-                envs: vec![],
-            }
-        } else if let Ok(ps_path) = which::which("powershell") {
-            // Windows PowerShell 5.1
-            Self {
-                executable: ps_path.to_string_lossy().to_string(),
-                args: vec![
-                    "-NoProfile".to_string(),
-                    "-NonInteractive".to_string(),
-                    "-Command".to_string(),
-                ],
-                envs: vec![],
-            }
+/// Which shell runs the `shell` tool's commands, and so which syntax the
+/// Developer text may teach for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellKind {
+    /// PowerShell 7 or later (`pwsh`): `&&` and `;` both chain.
+    PowerShell7,
+    /// Windows PowerShell 5.1 (`powershell.exe`), which has no `&&`.
+    WindowsPowerShell51,
+    /// `cmd.exe`, used when neither PowerShell is on PATH.
+    Cmd,
+    /// A Unix shell known to accept `&&`: sh, bash, zsh, dash, ksh or fish.
+    Posix,
+    /// Any other Unix shell. Nothing is said about its syntax.
+    OtherUnix,
+}
+
+/// The Unix shells, by file name, known to chain with `&&`.
+const POSIX_SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ksh", "fish"];
+/// How the `shell:` fact line ends for a [`ShellKind::Posix`] shell.
+const POSIX_CHAINING: &str = "; chain with '&&'";
+const PWSH_FACT: &str = "shell: PowerShell 7 (pwsh); chain with '&&' or ';'";
+const WINDOWS_POWERSHELL_FACT: &str =
+    "shell: Windows PowerShell 5.1 (powershell.exe); chain with ';' or 'if ($?) { ... }', not '&&'";
+const CMD_FACT: &str = "shell: cmd.exe; chain with '&&'";
+
+impl ShellKind {
+    /// Every kind, for tests and budgets that must cover each one.
+    pub const ALL: [ShellKind; 5] = [
+        Self::PowerShell7,
+        Self::WindowsPowerShell51,
+        Self::Cmd,
+        Self::Posix,
+        Self::OtherUnix,
+    ];
+
+    /// The kind of a Unix shell, from the file name of the executable that runs.
+    pub fn of_unix_shell(executable: &str) -> Self {
+        let name = Path::new(executable)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(executable);
+        if POSIX_SHELLS.contains(&name) {
+            Self::Posix
         } else {
-            // Fall back to cmd.exe
-            Self {
-                executable: "cmd".to_string(),
-                args: vec!["/c".to_string()],
-                envs: vec![],
+            Self::OtherUnix
+        }
+    }
+
+    /// The `shell:` fact line the Developer instructions carry: which shell
+    /// runs and how to chain commands in it. A Unix shell is named by the
+    /// executable that runs, and an [`ShellKind::OtherUnix`] shell gets no
+    /// chaining advice the code has not checked.
+    pub fn fact_line(self, executable: &str) -> String {
+        match self {
+            Self::PowerShell7 => PWSH_FACT.to_string(),
+            Self::WindowsPowerShell51 => WINDOWS_POWERSHELL_FACT.to_string(),
+            Self::Cmd => CMD_FACT.to_string(),
+            Self::Posix => format!("shell: {executable}{POSIX_CHAINING}"),
+            Self::OtherUnix => format!("shell: {executable}"),
+        }
+    }
+
+    /// The kind a `shell:` fact line names: the inverse of [`Self::fact_line`].
+    /// `None` for a line that is not a fact line.
+    pub fn from_fact_line(line: &str) -> Option<Self> {
+        let named = line.strip_prefix("shell: ")?;
+        Some(match line {
+            PWSH_FACT => Self::PowerShell7,
+            WINDOWS_POWERSHELL_FACT => Self::WindowsPowerShell51,
+            CMD_FACT => Self::Cmd,
+            _ if named.ends_with(POSIX_CHAINING) => Self::Posix,
+            _ => Self::OtherUnix,
+        })
+    }
+
+    /// The arguments that make the shell run one command string.
+    fn command_args(self) -> Vec<String> {
+        let args: &[&str] = match self {
+            Self::PowerShell7 | Self::WindowsPowerShell51 => {
+                &["-NoProfile", "-NonInteractive", "-Command"]
             }
+            Self::Cmd => &["/c"],
+            // -c is standard across sh, bash, zsh, fish and the rest.
+            Self::Posix | Self::OtherUnix => &["-c"],
+        };
+        args.iter().map(|arg| arg.to_string()).collect()
+    }
+}
+
+/// The shell this process runs commands in: its executable and its kind.
+#[derive(Debug, Clone)]
+struct DetectedShell {
+    executable: String,
+    kind: ShellKind,
+}
+
+/// The kind of the shell this process runs commands in. Detected once per
+/// process, by the same detection [`ShellConfig::default`] builds from.
+pub fn shell_kind() -> ShellKind {
+    detected_shell().kind
+}
+
+/// The `shell:` fact line for the shell this process runs commands in.
+pub fn shell_fact_line() -> String {
+    let shell = detected_shell();
+    shell.kind.fact_line(&shell.executable)
+}
+
+fn detected_shell() -> &'static DetectedShell {
+    static DETECTED: OnceLock<DetectedShell> = OnceLock::new();
+    DETECTED.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            detect_windows_shell()
+        }
+        #[cfg(not(windows))]
+        {
+            unix_shell(env::var("SHELL").ok())
+        }
+    })
+}
+
+/// The Unix shell for a `SHELL` value: that shell, or `bash` when it is unset
+/// or empty.
+#[cfg_attr(windows, allow(dead_code))]
+fn unix_shell(shell_var: Option<String>) -> DetectedShell {
+    let executable = shell_var
+        .filter(|shell| !shell.is_empty())
+        .unwrap_or_else(|| "bash".to_string());
+    let kind = ShellKind::of_unix_shell(&executable);
+    DetectedShell { executable, kind }
+}
+
+/// PowerShell 7 (`pwsh`) first, then Windows PowerShell 5.1, else `cmd`.
+#[cfg(windows)]
+fn detect_windows_shell() -> DetectedShell {
+    if let Ok(path) = which::which("pwsh") {
+        DetectedShell {
+            executable: path.to_string_lossy().to_string(),
+            kind: ShellKind::PowerShell7,
+        }
+    } else if let Ok(path) = which::which("powershell") {
+        DetectedShell {
+            executable: path.to_string_lossy().to_string(),
+            kind: ShellKind::WindowsPowerShell51,
+        }
+    } else {
+        DetectedShell {
+            executable: "cmd".to_string(),
+            kind: ShellKind::Cmd,
         }
     }
 }
@@ -1047,6 +1166,25 @@ pub async fn kill_process_group(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With `SHELL` unset or empty the runner uses `bash`, and that is the shell
+    /// the text names, never a `/bin/sh` of its own.
+    #[test]
+    fn an_unset_shell_runs_bash() {
+        for value in [None, Some(String::new())] {
+            let shell = unix_shell(value);
+            assert_eq!(shell.executable, "bash");
+            assert_eq!(shell.kind, ShellKind::Posix);
+            assert_eq!(
+                shell.kind.fact_line(&shell.executable),
+                "shell: bash; chain with '&&'"
+            );
+        }
+        let nu = unix_shell(Some("/usr/bin/nu".to_string()));
+        assert_eq!(nu.kind, ShellKind::OtherUnix);
+        assert_eq!(ShellKind::OtherUnix.command_args(), ["-c"]);
+        assert_eq!(ShellKind::Cmd.command_args(), ["/c"]);
+    }
 
     /// The defect this replaced: on Windows `expand_path` had no tilde branch at
     /// all, so `~/notes.md` reached `std::fs` verbatim and either created a

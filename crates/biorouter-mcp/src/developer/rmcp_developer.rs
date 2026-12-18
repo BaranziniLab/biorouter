@@ -32,7 +32,10 @@ use tokio::{
 use tokio_stream::{wrappers::SplitStream, StreamExt as _};
 use tokio_util::sync::CancellationToken;
 
-use crate::developer::{paths::get_shell_path_dirs, shell::ShellConfig};
+use crate::developer::{
+    paths::get_shell_path_dirs,
+    shell::{shell_fact_line, shell_kind, ShellConfig, ShellKind},
+};
 use crate::secret_guard::SecretGuard;
 
 use super::analyze::{types::AnalyzeParams, CodeAnalyzer};
@@ -191,10 +194,11 @@ fn with_progress_token(
 
 /// Build a git context + version-control policy block for the extension
 /// instructions. If `cwd` is inside a git work tree, the agent is told the
-/// current branch and how many files are uncommitted, plus a concise policy
-/// encouraging disciplined commits and forbidding destructive history ops
-/// without an explicit request. Outside a repo this returns an empty string so
-/// it adds no noise to non-versioned tasks.
+/// current branch and how many files are uncommitted, plus one rule forbidding
+/// destructive history ops without an explicit request. It says nothing about
+/// committing: the system prompt's rule (commit or push only when the user asks)
+/// is the one rule. Outside a repo this returns an empty string so it adds no
+/// noise to non-versioned tasks.
 fn git_context_block(cwd: &std::path::Path) -> String {
     let git = |args: &[&str]| -> Option<String> {
         let mut command = std::process::Command::new("git");
@@ -229,19 +233,161 @@ fn git_context_block(cwd: &std::path::Path) -> String {
 
         Version control (this directory is a git repository):
         - git: branch {branch}, {dirty_str}
-        - Treat git as part of doing the work: as you complete a logical unit (a module,
-          a fix, a passing test suite), stage and commit it with a clear, specific message.
-          Prefer several small, meaningful commits over one giant one; don't end with a
-          large pile of uncommitted changes.
-        - Before finishing, run `git status` and commit outstanding work so the result is
-          reproducible from a clean checkout. Add a `.gitignore` for build artifacts and
-          dependencies (e.g. target/, __pycache__/, node_modules/, build/) rather than
-          committing them.
         - Never run history-rewriting or destructive git commands (`git reset --hard`,
           `git push --force`, `git clean -fd`, `git rebase`, branch deletion) unless the
           user explicitly asks for them.
     "#}
 }
+
+/// The opening of the Developer instructions: what the capability is for, then
+/// the environment facts (operating system, working directory, the `shell:`
+/// line and whether this is a container). A pure function of its inputs, so the
+/// text for every operating system can be checked on any of them.
+fn base_instructions(os: &str, cwd: &str, shell_fact: &str, in_container: bool) -> String {
+    let container_info = if in_container { "container: true" } else { "" };
+    match os {
+        "windows" => formatdoc! {r#"
+            The Developer capability lets you edit files and run shell commands,
+            and can be used to solve a wide range of problems.
+
+            You can use the shell tool to run Windows commands.
+
+            Use the shell tool as needed to locate files or interact with the project.
+
+            This capability is the default, first-choice tool for everyday file and system work: use `shell`
+            to list, copy, move, delete, or find files and to run commands, and use `text_editor` to read
+            (`view`), create/overwrite (`write`), and edit (`str_replace`, `insert`) files. Prefer these
+            direct tools over routing a simple file or shell operation through a code-execution script or
+            another capability or extension. Reach for those only when a task needs real computation, control flow, or a
+            specialized capability.
+
+            Use `analyze` for delegated codebase understanding when it is in the effective tool roster; retain its summary.
+
+            operating system: {os}
+            current directory: {cwd}
+            {shell_fact}
+            {container_info}
+            "#
+        },
+        _ => formatdoc! {r#"
+            The Developer capability lets you edit files and run shell commands,
+            and can be used to solve a wide range of problems.
+
+            You can use the shell tool to run any command that would work on the relevant operating system.
+            Use the shell tool as needed to locate files or interact with the project.
+
+            This capability is the default, first-choice tool for everyday file and system work: use `shell`
+            to list, copy, move, delete, or find files (`ls`, `cp`, `mv`, `rm`, `mkdir`, `rg`) and to run
+            commands, and use `text_editor` to read (`view`), create/overwrite (`write`), and edit
+            (`str_replace`, `insert`) files. Prefer these direct tools over routing a simple file or shell
+            operation through a code-execution script or another capability or extension. Reach for those only when a task
+            needs real computation, control flow, or a specialized capability. When you just need a file's
+            contents, use `text_editor` view rather than `cat`/`head` in shell.
+
+            Use `analyze` for delegated codebase understanding when it is in the effective tool roster; retain its summary.
+
+            Always prefer ripgrep (rg -C 3) to grep.
+
+            operating system: {os}
+            current directory: {cwd}
+            {shell_fact}
+            {container_info}
+            "#
+        },
+    }
+}
+
+/// The shell tool's instructions: what holds in every shell, then
+/// [`shell_guidance`] for the kind of shell that runs.
+fn shell_tool_instructions(kind: ShellKind) -> String {
+    let common = indoc! {r#"
+        Additional Shell Tool Instructions:
+        Execute a command in the shell.
+
+        This will return the output and error concatenated into a single string, as
+        you would see from running on the command line. There will also be an indication
+        of if the command succeeded or failed.
+
+        Avoid commands that produce a large amount of output, and consider piping those outputs to files.
+
+        A command run in the foreground has a wall-clock budget (240 seconds by default). When it
+        expires the command's whole process group is killed and the call fails, and nothing is left
+        running. Work that may legitimately take longer belongs in background=true, where its log
+        file (and shell_status / shell_kill, when you have them) let you watch it without blocking
+        the turn.
+
+        For a long-lived command (dev server, build, test suite, training run) that you need to
+        keep running and observe, run shell with `background=true` rather than backgrounding it inside
+        the command. That returns a job_id and the path of a log file, with the command that reads it,
+        and keeps the process alive across tool calls. The log's last line gives the exit status once
+        the job ends. If you have them, call `shell_status` to wait for it to finish (it returns the
+        moment it exits, or after a timeout still running, so it never blocks your turn or kills the
+        job), `shell_status` with no timeout to peek at new output, and `shell_kill` to stop it.
+        Completion is decided by the command's exit status.
+
+        Use this shell tool directly for filesystem operations rather than wrapping them in a
+        code-execution script. To read or write a file's contents, prefer the
+        `text_editor` tool (view/write/str_replace) over `cat`/`head`/`sed`/`echo >` in the shell.
+
+        **Important**: Each shell command runs in its own process. Things like directory changes or
+        sourcing files do not persist between tool calls. So you may need to repeat them each time by
+        stringing together commands.
+
+        If fetching web content, consider adding Accept: text/markdown header
+    "#};
+    format!("{common}\n{}", shell_guidance(kind))
+}
+
+/// The Developer text that depends on the kind of shell that runs: how to find
+/// files and code, how to run a virtual environment's programs, and, on
+/// Windows, how to write paths. A pure function of the kind, so every kind can
+/// be checked on any operating system. How to chain commands is the `shell:`
+/// fact line's ([`ShellKind::fact_line`]), so no guidance names `&&`.
+pub fn shell_guidance(kind: ShellKind) -> &'static str {
+    match kind {
+        ShellKind::Posix | ShellKind::OtherUnix => UNIX_SHELL_GUIDANCE,
+        ShellKind::PowerShell7 | ShellKind::WindowsPowerShell51 => POWERSHELL_SHELL_GUIDANCE,
+        ShellKind::Cmd => CMD_SHELL_GUIDANCE,
+    }
+}
+
+const UNIX_SHELL_GUIDANCE: &str = indoc! {r#"
+    **Important**: Use ripgrep - `rg` - exclusively when you need to locate a file or a code reference,
+    other solutions may produce too large output because of hidden files! For example *do not* use `find` or `ls -r`
+      - List files by name: `rg --files | rg <filename>`
+      - List files that contain a regex: `rg '<regex>' -l`
+
+    Run a virtual environment's programs by path, as in `venv/bin/python -m pip install numpy`.
+"#};
+
+/// Both PowerShell kinds read the same syntax here; only their chaining differs,
+/// and that is the fact line's. A virtual environment is used by path rather
+/// than through `Activate.ps1`, which the default execution policy of a Windows
+/// client refuses to run.
+const POWERSHELL_SHELL_GUIDANCE: &str = indoc! {r#"
+    **Important**: To find files and code, prefer ripgrep (`rg`); it respects .gitignore and is fast:
+      - A file by name: `rg --files | rg example.py`
+      - Content inside files: `rg 'class Example'`
+    Without ripgrep, use PowerShell (it may also list ignored or hidden files):
+      - A file by name: `Get-ChildItem -Recurse -Filter example.py`
+      - Content inside files: `Get-ChildItem -Recurse -Filter *.py | Select-String 'class Example'`
+
+    Run a virtual environment's programs by path, as in `./venv/Scripts/python -m pip install numpy`.
+    Use forward slashes in paths (e.g. `C:/Users/name`), so a sequence such as \n in a path is not read as a newline.
+"#};
+
+/// cmd quotes with `"` only, and its own commands read `/` as an option.
+const CMD_SHELL_GUIDANCE: &str = indoc! {r#"
+    **Important**: To find files and code, prefer ripgrep (`rg`); it respects .gitignore and is fast:
+      - A file by name: `rg --files | rg example.py`
+      - Content inside files: `rg "class Example"`
+    Without ripgrep, use cmd (it may also list ignored or hidden files):
+      - A file by name: `dir /s /b example.py`
+      - Content inside files: `findstr /s /i "class Example" *.py`
+
+    Run a virtual environment's programs by path, as in `venv\Scripts\python -m pip install numpy`.
+    Write paths with backslashes (`C:\Users\name`): cmd's own commands, such as `dir`, read `/` as an option.
+"#};
 
 /// Parameters for the text_editor tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -288,17 +434,17 @@ pub struct ShellParams {
     /// working directory for this call only. An absolute path is recommended; a
     /// relative path resolves against the session working directory. Note that a
     /// `cd` inside `command` does not persist to later calls (each call runs in
-    /// its own process) — use this field, or chain with `&&`, instead.
+    /// its own process) — use this field instead.
     #[serde(default)]
     pub working_directory: Option<String>,
     /// Run the command in the background instead of waiting for it to finish.
     /// Use this for long-lived commands (dev servers, builds, test suites,
     /// training runs) you need to keep running and observe. Returns a job_id
     /// and a log file that receives the job's output and, once it ends, a last
-    /// line with its exit status; read the file with `tail`. shell_status /
-    /// shell_kill also watch and stop the job when you have them. A job that
-    /// ends within 2 seconds reports its exit status and output at once. Do NOT
-    /// append `&` yourself for this — set background=true.
+    /// line with its exit status. shell_status / shell_kill also watch and stop
+    /// the job when you have them. A job that ends within 2 seconds reports its
+    /// exit status and output at once. Do NOT append `&` yourself for this — set
+    /// background=true.
     #[serde(default)]
     pub background: Option<bool>,
     /// Optional short label for a background job, shown by shell_status.
@@ -933,73 +1079,8 @@ impl ServerHandler for DeveloperServer {
         let os = std::env::consts::OS;
         let in_container = Self::is_definitely_container();
 
-        let base_instructions = match os {
-            "windows" => formatdoc! {r#"
-                The Developer capability lets you edit files and run shell commands,
-                and can be used to solve a wide range of problems.
-
-                You can use the shell tool to run Windows commands (PowerShell or CMD).
-                When using paths, you can use either backslashes or forward slashes.
-
-                Use the shell tool as needed to locate files or interact with the project.
-
-                This capability is the default, first-choice tool for everyday file and system work: use `shell`
-                to list, copy, move, delete, or find files and to run commands, and use `text_editor` to read
-                (`view`), create/overwrite (`write`), and edit (`str_replace`, `insert`) files. Prefer these
-                direct tools over routing a simple file or shell operation through a code-execution script or
-                another capability or extension. Reach for those only when a task needs real computation, control flow, or a
-                specialized capability.
-
-                Use `analyze` for delegated codebase understanding when it is in the effective tool roster; retain its summary.
-
-                Your windows/screen tools can be used for visual debugging. You should not use these tools unless
-                prompted to, but you can mention they are available if they are relevant.
-
-                operating system: {os}
-                current directory: {cwd}
-                {container_info}
-                "#,
-                os=os,
-                cwd=cwd_display,
-                container_info=if in_container { "container: true" } else { "" },
-            },
-            _ => {
-                let shell_info = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string());
-
-                formatdoc! {r#"
-                The Developer capability lets you edit files and run shell commands,
-                and can be used to solve a wide range of problems.
-
-            You can use the shell tool to run any command that would work on the relevant operating system.
-            Use the shell tool as needed to locate files or interact with the project.
-
-            This capability is the default, first-choice tool for everyday file and system work: use `shell`
-            to list, copy, move, delete, or find files (`ls`, `cp`, `mv`, `rm`, `mkdir`, `rg`) and to run
-            commands, and use `text_editor` to read (`view`), create/overwrite (`write`), and edit
-            (`str_replace`, `insert`) files. Prefer these direct tools over routing a simple file or shell
-            operation through a code-execution script or another capability or extension. Reach for those only when a task
-            needs real computation, control flow, or a specialized capability. When you just need a file's
-            contents, use `text_editor` view rather than `cat`/`head` in shell.
-
-            Use `analyze` for delegated codebase understanding when it is in the effective tool roster; retain its summary.
-
-            Your windows/screen tools can be used for visual debugging. You should not use these tools unless
-            prompted to, but you can mention they are available if they are relevant.
-
-            Always prefer ripgrep (rg -C 3) to grep.
-
-            operating system: {os}
-            current directory: {cwd}
-            shell: {shell}
-            {container_info}
-                "#,
-                os=os,
-                cwd=cwd_display,
-                shell=shell_info,
-                container_info=if in_container { "container: true" } else { "" },
-                }
-            }
-        };
+        let base_instructions =
+            base_instructions(os, &cwd_display, &shell_fact_line(), in_container);
 
         // Check if editor model exists and augment with custom llm editor tool description
         let editor_description = if let Some(ref editor) = self.editor_model {
@@ -1062,78 +1143,7 @@ impl ServerHandler for DeveloperServer {
             "#}
         };
 
-        // Create comprehensive shell tool instructions
-        let common_shell_instructions = indoc! {r#"
-            Additional Shell Tool Instructions:
-            Execute a command in the shell.
-
-            This will return the output and error concatenated into a single string, as
-            you would see from running on the command line. There will also be an indication
-            of if the command succeeded or failed.
-
-            Avoid commands that produce a large amount of output, and consider piping those outputs to files.
-
-            A command run in the foreground has a wall-clock budget (240 seconds by default). When it
-            expires the command's whole process group is killed and the call fails, and nothing is left
-            running. Work that may legitimately take longer belongs in background=true, where its log
-            file (and shell_status / shell_kill, when you have them) let you watch it without blocking
-            the turn.
-
-            Use this shell tool directly for filesystem operations (ls, cp, mv, rm, mkdir, rg) rather than
-            wrapping them in a code-execution script. To read or write a file's contents, prefer the
-            `text_editor` tool (view/write/str_replace) over `cat`/`head`/`sed`/`echo >` in the shell.
-
-            **Important**: Each shell command runs in its own process. Things like directory changes or
-            sourcing files do not persist between tool calls. So you may need to repeat them each time by
-            stringing together commands.
-
-            If fetching web content, consider adding Accept: text/markdown header
-        "#};
-
-        let windows_specific = indoc! {r#"
-            **Important**: For searching files and code:
-
-            Preferred: Use ripgrep (`rg`) when available - it respects .gitignore and is fast:
-              - To locate a file by name: `rg --files | rg example.py`
-              - To locate content inside files: `rg 'class Example'`
-
-            Alternative Windows commands (if ripgrep is not installed):
-              - To locate a file by name: `dir /s /b example.py`
-              - To locate content inside files: `findstr /s /i "class Example" *.py`
-
-            Note: Alternative commands may show ignored/hidden files that should be excluded.
-
-              - Multiple commands: Use && to chain commands, avoid newlines
-              - Example: `cd example && dir` or `activate.bat && pip install numpy`
-
-             **Important**: Use forward slashes in paths (e.g., `C:/Users/name`) to avoid
-                 escape character issues with backslashes, i.e. \n in a path could be
-                 mistaken for a newline.
-        "#};
-
-        let unix_specific = indoc! {r#"
-            For a long-lived command (dev server, build, test suite, training run) that you need to
-            keep running and observe, run shell with `background=true` rather than appending `&`. That
-            returns a job_id and the path of a log file, and keeps the process alive across tool calls.
-            Read the log with `tail`; its last line gives the exit status once the job ends. If you have
-            them, call `shell_status` to wait for it to finish (it returns the moment it exits, or after
-            a timeout still running, so it never blocks your turn or kills the job), `shell_status` with
-            no timeout to peek at new output, and `shell_kill` to stop it. Completion is decided by the
-            command's exit status.
-
-            **Important**: Use ripgrep - `rg` - exclusively when you need to locate a file or a code reference,
-            other solutions may produce too large output because of hidden files! For example *do not* use `find` or `ls -r`
-              - List files by name: `rg --files | rg <filename>`
-              - List files that contain a regex: `rg '<regex>' -l`
-
-              - Multiple commands: Use && to chain commands, avoid newlines
-              - Example: `cd example && ls` or `source env/bin/activate && pip install numpy`
-        "#};
-
-        let shell_tool_desc = match os {
-            "windows" => format!("{}{}", common_shell_instructions, windows_specific),
-            _ => format!("{}{}", common_shell_instructions, unix_specific),
-        };
+        let shell_tool_desc = shell_tool_instructions(shell_kind());
 
         let git_desc = cwd.as_deref().map(git_context_block).unwrap_or_default();
 
@@ -1782,10 +1792,10 @@ impl DeveloperServer {
     ///
     /// Avoid commands that produce a large amount of output, and consider piping those outputs to files.
     /// For long-lived commands (dev servers, builds, test suites), set `background=true` instead of
-    /// appending `&`; this returns a job_id and a log file you can read with `tail`.
+    /// appending `&`; this returns a job_id and a log file, and the reply says how to read it.
     #[tool(
         name = "shell",
-        description = "Execute a command in the shell.This will return the output and error concatenated into a single string, as you would see from running on the command line. There will also be an indication of if the command succeeded or failed. Avoid commands that produce a large amount of output, and consider piping those outputs to files. For a long-lived command (dev server, build, test suite, training run) that you need to keep running and observe, set background=true instead of appending `&`: it returns a job_id and the path of a log file that receives the job's output and ends with its exit status, which you can read with `tail`; if you have shell_status and shell_kill, they also peek at, wait for and stop the job. A foreground command has a wall-clock budget (240s by default): if it exceeds it, its whole process group is killed and the call fails, so anything that may run longer belongs in background=true. Keep each foreground command, any sleep included, under about 200s at the default budget; one that starts with a sleep as long as the budget is refused without running."
+        description = "Execute a command in the shell.This will return the output and error concatenated into a single string, as you would see from running on the command line. There will also be an indication of if the command succeeded or failed. Avoid commands that produce a large amount of output, and consider piping those outputs to files. For a long-lived command (dev server, build, test suite, training run) that you need to keep running and observe, set background=true instead of appending `&`: it returns a job_id and the path of a log file that receives the job's output and ends with its exit status; if you have shell_status and shell_kill, they also peek at, wait for and stop the job. A foreground command has a wall-clock budget (240s by default): if it exceeds it, its whole process group is killed and the call fails, so anything that may run longer belongs in background=true. Keep each foreground command, any sleep included, under about 200s at the default budget; one that starts with a sleep as long as the budget is refused without running."
     )]
     pub async fn shell(
         &self,
@@ -4097,6 +4107,247 @@ mod tests {
             !instructions.contains(&dir.display().to_string()),
             "and must not advertise the directory that no longer exists"
         );
+    }
+
+    /// The instructions `get_info` reports for a server over a fresh folder.
+    fn instructions_in_a_fresh_folder() -> String {
+        let tmp = tempfile::tempdir().unwrap();
+        DeveloperServer::new()
+            .with_working_dir(tmp.path().to_path_buf())
+            .get_info()
+            .instructions
+            .unwrap_or_default()
+    }
+
+    /// Each kind's shell text teaches that shell's syntax only, and chaining is
+    /// said once, on the `shell:` line: Windows PowerShell 5.1 has no `&&`,
+    /// PowerShell gets no cmd syntax, cmd gets no PowerShell, and a Unix shell
+    /// the code does not know gets no chaining advice at all.
+    #[test]
+    fn shell_guidance_names_each_kind_and_its_chaining() {
+        for kind in ShellKind::ALL {
+            let fact = kind.fact_line("/bin/example");
+            let guidance = shell_guidance(kind);
+            assert!(
+                !guidance.contains("&&"),
+                "{kind:?}: chaining is the fact line's to say:\n{guidance}"
+            );
+            match kind {
+                ShellKind::WindowsPowerShell51 => assert!(
+                    fact.contains("not '&&'") && !fact.contains("chain with '&&'"),
+                    "{fact}"
+                ),
+                ShellKind::PowerShell7 | ShellKind::Cmd | ShellKind::Posix => {
+                    assert!(fact.contains("chain with '&&'"), "{kind:?}: {fact}")
+                }
+                ShellKind::OtherUnix => {
+                    assert_eq!(fact, "shell: /bin/example", "no chaining advice unchecked")
+                }
+            }
+            let (must, must_not): (&[&str], &[&str]) = match kind {
+                ShellKind::PowerShell7 | ShellKind::WindowsPowerShell51 => (
+                    &["Get-ChildItem", "Select-String"],
+                    &["dir /s", "findstr", "activate.bat", "tail"],
+                ),
+                ShellKind::Cmd => (
+                    &["dir /s /b", "findstr", r#"rg "class Example""#],
+                    &["Get-ChildItem", "Select-String", "Activate.ps1", "rg '"],
+                ),
+                ShellKind::Posix | ShellKind::OtherUnix => (
+                    &["rg --files"],
+                    &["Get-ChildItem", "Select-String", "dir /s", "findstr"],
+                ),
+            };
+            for word in must {
+                assert!(
+                    guidance.contains(word),
+                    "{kind:?} lacks {word}:\n{guidance}"
+                );
+            }
+            for word in must_not {
+                assert!(
+                    !guidance.contains(word),
+                    "{kind:?} teaches {word}, another shell's syntax:\n{guidance}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unix_kind_follows_the_shell_file_name() {
+        for shell in [
+            "/bin/bash",
+            "/bin/zsh",
+            "/usr/local/bin/fish",
+            "/bin/sh",
+            "/usr/bin/dash",
+            "/bin/ksh",
+            "bash",
+        ] {
+            assert_eq!(ShellKind::of_unix_shell(shell), ShellKind::Posix, "{shell}");
+        }
+        for shell in ["/usr/bin/nu", "/usr/bin/xonsh", "/opt/bash5"] {
+            assert_eq!(
+                ShellKind::of_unix_shell(shell),
+                ShellKind::OtherUnix,
+                "{shell}"
+            );
+        }
+    }
+
+    /// The fact line names its kind and the kind can be read back, so a reader
+    /// of the prompt (the first-request budget) finds the guidance it carries.
+    #[test]
+    fn the_fact_line_names_its_kind_and_back() {
+        for kind in ShellKind::ALL {
+            let fact = kind.fact_line("/usr/bin/example");
+            assert!(fact.starts_with("shell: "), "{fact}");
+            assert_eq!(ShellKind::from_fact_line(&fact), Some(kind), "{fact}");
+        }
+        assert_eq!(ShellKind::from_fact_line("operating system: macos"), None);
+    }
+
+    /// The `shell:` line names the shell `ShellConfig` runs. It used to read
+    /// `SHELL` itself and fall back to `/bin/sh`, while the runner fell back to
+    /// `bash`, so with `SHELL` unset the text named a shell that never ran.
+    #[cfg(unix)]
+    #[test]
+    #[serial]
+    fn the_shell_line_names_what_runs() {
+        let saved = std::env::var_os("SHELL");
+        std::env::remove_var("SHELL");
+        let instructions = instructions_in_a_fresh_folder();
+        let runs = ShellConfig::default().executable;
+        if let Some(value) = saved {
+            std::env::set_var("SHELL", value);
+        }
+        let line = instructions
+            .lines()
+            .find(|line| line.starts_with("shell:"))
+            .expect("the instructions carry a shell: line");
+        assert!(
+            line == format!("shell: {runs}") || line.starts_with(&format!("shell: {runs};")),
+            "the shell: line {line:?} must name the shell that runs, {runs:?}"
+        );
+    }
+
+    /// The text names the kind this process detected: its `shell:` line reads
+    /// back as that kind, and every line of that kind's guidance is in it.
+    #[test]
+    #[serial]
+    fn detected_kind_matches_the_text() {
+        let instructions = instructions_in_a_fresh_folder();
+        let kind = shell_kind();
+        let line = instructions
+            .lines()
+            .find(|line| line.starts_with("shell:"))
+            .expect("the instructions carry a shell: line on every OS");
+        assert_eq!(ShellKind::from_fact_line(line), Some(kind), "{line}");
+        for wanted in shell_guidance(kind)
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+        {
+            assert!(
+                instructions.lines().any(|line| line == wanted),
+                "{kind:?}: the instructions lack {wanted:?}"
+            );
+        }
+        let runs = ShellConfig::default().executable;
+        #[cfg(windows)]
+        let runs = runs.to_lowercase();
+        #[cfg(windows)]
+        match kind {
+            ShellKind::PowerShell7 => assert!(runs.ends_with("pwsh.exe"), "{runs}"),
+            ShellKind::WindowsPowerShell51 => assert!(runs.ends_with("powershell.exe"), "{runs}"),
+            ShellKind::Cmd => assert_eq!(runs, "cmd"),
+            other => panic!("a Unix kind on Windows: {other:?}"),
+        }
+        #[cfg(not(windows))]
+        assert_eq!(kind, ShellKind::of_unix_shell(&runs), "{runs}");
+    }
+
+    /// Every operating system's text carries the `shell:` line it is given.
+    /// Windows used to say "PowerShell or CMD" and carry no line at all.
+    #[test]
+    fn every_os_carries_the_shell_line() {
+        for (os, kind) in [
+            ("windows", ShellKind::WindowsPowerShell51),
+            ("windows", ShellKind::Cmd),
+            ("macos", ShellKind::Posix),
+            ("linux", ShellKind::OtherUnix),
+        ] {
+            let fact = kind.fact_line("/bin/example");
+            let text = base_instructions(os, "/work", &fact, false);
+            assert!(text.lines().any(|line| line == fact), "{os}: {text}");
+            assert!(!text.contains("PowerShell or CMD"), "{os}: {text}");
+        }
+    }
+
+    /// Background jobs work in every shell, so every kind is told how to use them.
+    #[test]
+    fn background_advice_is_given_on_every_os() {
+        for kind in ShellKind::ALL {
+            let text = shell_tool_instructions(kind);
+            assert!(
+                text.contains("run shell with `background=true`"),
+                "{kind:?}: {text}"
+            );
+            assert!(
+                text.contains("If you have them, call `shell_status`"),
+                "{kind:?}: {text}"
+            );
+        }
+    }
+
+    /// The shell tool's own description and schema go out with every request
+    /// and cannot know the shell, so they name no shell's syntax.
+    #[test]
+    fn the_shell_tool_description_does_not_hard_code_and_and() {
+        let tools = DeveloperServer::tool_router().list_all();
+        let shell = tools.iter().find(|tool| tool.name == "shell").unwrap();
+        let description = shell.description.as_deref().unwrap_or_default();
+        let schema = serde_json::to_string(&shell.input_schema).unwrap();
+        for text in [description, schema.as_str()] {
+            assert!(!text.contains("&&"), "{text}");
+            assert!(!text.contains("`tail`"), "{text}");
+        }
+    }
+
+    /// The system prompt's rule is to commit only when the user asks, so the git
+    /// block keeps the branch and the destructive-git rule and asks for no
+    /// commit.
+    #[test]
+    fn no_commit_mandate_in_the_git_block() {
+        let repo = tempfile::tempdir().unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo.path())
+            .output()
+            .expect("git runs");
+        assert!(init.status.success(), "git init failed");
+        let block = git_context_block(repo.path());
+        assert!(
+            block.contains("Version control (this directory is a git repository)"),
+            "{block}"
+        );
+        assert!(block.contains("Never run history-rewriting"), "{block}");
+        for line in block.lines() {
+            let line = line.trim_start();
+            assert!(
+                line.starts_with("- git:") || !line.contains("commit"),
+                "the git block asks for a commit: {line}"
+            );
+        }
+    }
+
+    /// The Developer text mentions no window or screen tools; it has none.
+    #[test]
+    fn no_window_or_screen_tools_sentence() {
+        for os in ["windows", "macos", "linux"] {
+            let text = base_instructions(os, "/work", "shell: /bin/bash", false);
+            assert!(!text.contains("windows/screen"), "{os}: {text}");
+            assert!(!text.contains("visual debugging"), "{os}: {text}");
+        }
     }
 
     /// Creates a test transport using in-memory streams instead of stdio

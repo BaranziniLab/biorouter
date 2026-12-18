@@ -9,6 +9,7 @@ biorouter::keep_this_test_binary_off_the_os_credential_store!();
 
 mod budget_support;
 
+use biorouter_mcp::developer::shell::ShellKind;
 use budget_support::{
     compare, measure, split_blocks, take_out_shell_text, FirstRequest, Measured, Scrub,
     ShellGuidance,
@@ -397,5 +398,51 @@ fn the_ceilings_file_is_consistent() {
             shell.is_empty(),
             "shell guidance ceilings before shell_guidance(kind) exists"
         );
+    } else {
+        let kinds: Vec<String> = ShellKind::ALL.iter().map(|k| format!("{k:?}")).collect();
+        let mut named: Vec<String> = shell.keys().cloned().collect();
+        named.sort();
+        let mut wanted = kinds.clone();
+        wanted.sort();
+        assert_eq!(
+            named, wanted,
+            "one shell_guidance ceiling per kind of shell"
+        );
     }
+}
+
+/// The shell text Developer writes for each kind of shell: the `shell:` fact line and the
+/// guidance, counted for every kind on every OS, because the first-request counts leave it out.
+/// Prints the table and fails on any difference from the `shell_guidance` ceilings.
+#[tokio::test]
+async fn every_kind_of_shell_has_its_text_budgeted() {
+    let counter = biorouter::token_counter::create_token_counter()
+        .await
+        .unwrap();
+    let path = budget_support::ceilings_path();
+    let ceilings: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let mut measured = serde_json::Map::new();
+    let mut failures = Vec::new();
+    for kind in ShellKind::ALL {
+        let fact = kind.fact_line(match kind {
+            ShellKind::OtherUnix => "/usr/bin/nu",
+            _ => "/bin/bash",
+        });
+        let guidance = budget_support::developer_shell_guidance(&fact).unwrap();
+        let tokens = counter.count_tokens(&format!("{fact}\n{guidance}"));
+        let name = format!("{kind:?}");
+        let ceiling = ceilings["shell_guidance"][&name].as_u64();
+        eprintln!("{name:<22} {tokens:>5}  ceiling {ceiling:?}");
+        if ceiling != Some(tokens as u64) {
+            failures.push(format!("{name}: measured {tokens}, ceiling {ceiling:?}"));
+        }
+        measured.insert(name, json!(tokens));
+    }
+    assert!(
+        failures.is_empty(),
+        "the shell text differs from {}:\n  {}\n\nMeasured shell_guidance table:\n{}",
+        path.display(),
+        failures.join("\n  "),
+        serde_json::to_string_pretty(&Value::Object(measured)).unwrap()
+    );
 }

@@ -2,7 +2,7 @@
 //!
 //! Each test captures the first request a roster sends to its model: the system text and the
 //! tools. This module scrubs what differs by machine (the scratch folder, the date), takes out
-//! the shell text that depends on which shell a machine has (once `shell_guidance(kind)` exists),
+//! the shell text that depends on which shell a machine has (Developer's `shell_guidance(kind)`),
 //! splits the system text into named blocks, counts every block and every tool with the o200k
 //! tokenizer Biorouter itself uses, and compares the counts with
 //! `crates/biorouter/tests/budget/first-request-ceilings.json`.
@@ -220,9 +220,19 @@ fn looks_like_a_date(window: &[u8]) -> bool {
 /// not depend on which shell a machine has; a separate pure test budgets every kind.
 pub type ShellGuidance = fn(fact_line: &str) -> Result<String, String>;
 
-/// Wired once `shell_guidance(kind)` lands (item B). Until then nothing is taken out and the
-/// Developer block is counted whole.
-pub const SHELL_GUIDANCE: Option<ShellGuidance> = None;
+/// Developer's own `shell_guidance(kind)` (item B), for the kind the fact line names.
+pub const SHELL_GUIDANCE: Option<ShellGuidance> = Some(developer_shell_guidance);
+
+/// The shell guidance Developer writes for the shell a `shell:` fact line names. A fact line
+/// that names no kind fails, so a changed fact line cannot leave its guidance counted.
+pub fn developer_shell_guidance(fact_line: &str) -> Result<String, String> {
+    let kind = biorouter_mcp::developer::shell::ShellKind::from_fact_line(fact_line)
+        .ok_or_else(|| format!("`{fact_line}` names no kind of shell Developer knows"))?;
+    Ok(biorouter_mcp::developer::rmcp_developer::shell_guidance(kind).to_string())
+}
+
+/// The block that carries Developer's instructions, and with them the shell text.
+pub const DEVELOPER_INSTRUCTIONS: &str = "capability developer > Instructions";
 
 /// Take the shell text out of `system`: the `shell:` fact line and every line of the guidance
 /// for its kind. A prompt without the fact line FAILS rather than being counted whole, so the cut
@@ -669,7 +679,13 @@ fn clip(name: &str) -> String {
 /// ceilings committed for this roster and OS family. On a failure the measured section is
 /// printed and written under the build's test scratch, ready to commit.
 pub async fn check(roster: &str, request: &FirstRequest) {
-    let measured = measure(roster, request, SHELL_GUIDANCE)
+    // Only a prompt that carries Developer's instructions carries shell text (a subagent's has
+    // none); one that does must carry its `shell:` line, or `take_out_shell_text` fails.
+    let carries_developer = split_blocks(&request.system)
+        .iter()
+        .any(|block| block.name == DEVELOPER_INSTRUCTIONS);
+    let guidance = SHELL_GUIDANCE.filter(|_| carries_developer);
+    let measured = measure(roster, request, guidance)
         .await
         .unwrap_or_else(|e| panic!("roster {roster}: {e}"));
     let path = ceilings_path();

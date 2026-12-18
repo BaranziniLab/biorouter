@@ -39,7 +39,7 @@ use tokio::io::AsyncReadExt;
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinSet;
 
-use super::shell::{configure_shell_command, ShellConfig};
+use super::shell::{configure_shell_command, shell_kind, ShellConfig, ShellKind};
 use crate::active_work::{active_work, ActiveWorkKind};
 
 /// Cap a single job's captured output so a runaway process cannot exhaust
@@ -498,7 +498,7 @@ impl StartReport {
                 (Some(path), _) => format!(
                     "Its output goes to the log file {path}; read it with `{read}`. When the job ends, the file's last line says how, as in `[biorouter: background job {id} exited with status N]`. If you have shell_status, it can also show the job's new output or wait for it to finish (timeout_secs), and shell_kill stops it.",
                     path = path.display(),
-                    read = read_log_command(path),
+                    read = read_log_command(path, shell_kind()),
                 ),
                 (None, error) => format!(
                     "Its output could not be written to a log file ({}), so read it with shell_status if you have it; shell_kill stops it.",
@@ -544,18 +544,26 @@ impl StartReport {
     }
 }
 
-/// A command that prints the end of a log, for the platform's shell.
-fn read_log_command(path: &Path) -> String {
+/// A command that prints the end of a log, in the kind of shell that runs
+/// commands (the job runs in that shell too). cmd has no tail, so it prints the
+/// whole log; a Windows path never holds `"`.
+fn read_log_command(path: &Path, kind: ShellKind) -> String {
     let shown = path.display().to_string();
-    if cfg!(windows) {
-        format!("Get-Content -Tail 50 '{}'", shown.replace('\'', "''"))
-    } else if shown
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+'))
-    {
-        format!("tail -n 50 {shown}")
-    } else {
-        format!("tail -n 50 '{}'", shown.replace('\'', "'\\''"))
+    match kind {
+        ShellKind::PowerShell7 | ShellKind::WindowsPowerShell51 => {
+            format!("Get-Content -Tail 50 '{}'", shown.replace('\'', "''"))
+        }
+        ShellKind::Cmd => format!("type \"{shown}\""),
+        ShellKind::Posix | ShellKind::OtherUnix => {
+            if shown
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-' | '+'))
+            {
+                format!("tail -n 50 {shown}")
+            } else {
+                format!("tail -n 50 '{}'", shown.replace('\'', "'\\''"))
+            }
+        }
     }
 }
 
@@ -3416,19 +3424,35 @@ mod tests {
 
     #[test]
     fn the_read_command_quotes_a_path_the_shell_would_split() {
+        let plain = Path::new("/tmp/biorouter-job-1-job-1-a.log");
         assert_eq!(
-            read_log_command(Path::new("/tmp/biorouter-job-1-job-1-a.log")),
-            if cfg!(windows) {
-                "Get-Content -Tail 50 '/tmp/biorouter-job-1-job-1-a.log'"
-            } else {
-                "tail -n 50 /tmp/biorouter-job-1-job-1-a.log"
-            }
+            read_log_command(plain, ShellKind::Posix),
+            "tail -n 50 /tmp/biorouter-job-1-job-1-a.log"
         );
-        if !cfg!(windows) {
-            assert_eq!(
-                read_log_command(Path::new("/tmp/my dir/it's.log")),
-                "tail -n 50 '/tmp/my dir/it'\\''s.log'"
-            );
+        assert_eq!(
+            read_log_command(Path::new("/tmp/my dir/it's.log"), ShellKind::Posix),
+            "tail -n 50 '/tmp/my dir/it'\\''s.log'"
+        );
+        assert_eq!(
+            read_log_command(Path::new(r"C:\Temp\it's.log"), ShellKind::PowerShell7),
+            r"Get-Content -Tail 50 'C:\Temp\it''s.log'"
+        );
+    }
+
+    /// The read command is written in the shell that runs: cmd cannot run
+    /// PowerShell's `Get-Content`, and neither Windows shell has `tail`.
+    #[test]
+    fn the_read_command_follows_the_shell_kind() {
+        let log = Path::new(r"C:\Temp\job 1.log");
+        for kind in ShellKind::ALL {
+            let read = read_log_command(log, kind);
+            match kind {
+                ShellKind::PowerShell7 | ShellKind::WindowsPowerShell51 => {
+                    assert_eq!(read, r"Get-Content -Tail 50 'C:\Temp\job 1.log'")
+                }
+                ShellKind::Cmd => assert_eq!(read, r#"type "C:\Temp\job 1.log""#),
+                ShellKind::Posix | ShellKind::OtherUnix => assert!(read.starts_with("tail -n 50 ")),
+            }
         }
     }
 
