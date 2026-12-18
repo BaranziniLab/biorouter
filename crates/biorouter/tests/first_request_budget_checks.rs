@@ -417,9 +417,8 @@ fn the_ceilings_file_is_consistent() {
 /// request labelled `ci:full`); the people who change the prompt run them on macOS. A roster
 /// without its section fails there with "no <os> ceilings for roster", so this check catches it
 /// on any machine before CI does, and [`every_os_with_ceilings_runs_the_budget_binaries_in_ci`]
-/// keeps the list and the workflow in step. Windows joins the list with its first measured
-/// sections (the failing test on Windows prints them).
-const MEASURED_OS: [&str; 2] = ["macos", "linux"];
+/// keeps the list and the workflow in step.
+const MEASURED_OS: [&str; 3] = ["macos", "linux", "windows"];
 
 /// Every roster carries a section for each OS family in [`MEASURED_OS`].
 #[test]
