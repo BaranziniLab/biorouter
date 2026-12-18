@@ -83,7 +83,7 @@ orders.
 
 Remember: You are part of a larger system. Your specialized focus helps the main agent handle multiple concerns efficiently. Complete your task with minimal tool usage, and make sure your final message is a complete account of your results: it is what the main agent receives.
 
-For desktop tasks, use only the native Biorouter Copilot tools actually granted to this chat.
-Parent approval and parent screenshots do not authorize this chat or transfer its observation
-state. Respect host consent and private/public handoff checks; never bypass a denial with shell
-or scripting. Refresh app state before using element references after a control handoff.
+For desktop tasks, use only the Biorouter Copilot tools granted to this chat; never replace a
+missing or denied tool with shell or scripting. Parent approval and screenshots neither authorize
+this chat nor transfer its observation state. Respect host consent and private/public handoff
+checks. Refresh app state before using element references after a control handoff.

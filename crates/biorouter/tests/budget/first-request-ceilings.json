@@ -3,13 +3,13 @@
   "rosters": {
     "cli-default": {
       "macos": {
-        "total": 40137,
-        "system": 17137,
+        "total": 40208,
+        "system": 17208,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -142,13 +142,13 @@
         }
       },
       "linux": {
-        "total": 40136,
-        "system": 17136,
+        "total": 40207,
+        "system": 17207,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -281,13 +281,13 @@
         }
       },
       "windows": {
-        "total": 40091,
-        "system": 17091,
+        "total": 40162,
+        "system": 17162,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -422,13 +422,13 @@
     },
     "cli-code-execution-off": {
       "macos": {
-        "total": 57369,
-        "system": 16432,
+        "total": 57440,
+        "system": 16503,
         "tools": 40937,
         "tool_count": 96,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -611,13 +611,13 @@
         }
       },
       "linux": {
-        "total": 57368,
-        "system": 16431,
+        "total": 57439,
+        "system": 16502,
         "tools": 40937,
         "tool_count": 96,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -800,13 +800,13 @@
         }
       },
       "windows": {
-        "total": 57323,
-        "system": 16386,
+        "total": 57394,
+        "system": 16457,
         "tools": 40937,
         "tool_count": 96,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -991,13 +991,13 @@
     },
     "cli-small-local": {
       "macos": {
-        "total": 40557,
-        "system": 17557,
+        "total": 40628,
+        "system": 17628,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -1143,13 +1143,13 @@
         }
       },
       "linux": {
-        "total": 40556,
-        "system": 17556,
+        "total": 40627,
+        "system": 17627,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -1295,13 +1295,13 @@
         }
       },
       "windows": {
-        "total": 40511,
-        "system": 17511,
+        "total": 40582,
+        "system": 17582,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -2287,13 +2287,13 @@
     },
     "desktop-copilot-not-allowed": {
       "macos": {
-        "total": 48616,
-        "system": 19934,
+        "total": 48687,
+        "system": 20005,
         "tools": 28682,
         "tool_count": 66,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -2466,13 +2466,13 @@
         }
       },
       "linux": {
-        "total": 48615,
-        "system": 19933,
+        "total": 48686,
+        "system": 20004,
         "tools": 28682,
         "tool_count": 66,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,
@@ -2645,13 +2645,13 @@
         }
       },
       "windows": {
-        "total": 48569,
-        "system": 19887,
+        "total": 48640,
+        "system": 19958,
         "tools": 28682,
         "tool_count": 66,
         "blocks": {
           "identity": 170,
-          "tool state": 78,
+          "tool state": 149,
           "capability a2ui": 52,
           "capability a2ui > Interactive answers": 260,
           "capability a2ui > Instructions": 596,

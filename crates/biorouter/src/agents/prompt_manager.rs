@@ -1846,6 +1846,79 @@ mod tests {
         }
     }
 
+    /// The rule against reaching the desktop through the shell, joined into one line.
+    const NO_COPILOT_SENTENCE: &str = "Biorouter Copilot is not offered in this chat: never \
+        capture or read the screen, its windows or apps, or send them clicks or keys, through \
+        the shell or a script. Say it cannot be done here and point to Copilot's setup if the \
+        person wants it done for them, or tell them how to do it themselves.";
+
+    /// Where Biorouter Copilot has no tool this turn, one sentence keeps the model off the
+    /// desktop through the shell. The rule lived only in the Copilot section, which E-3 hides
+    /// there, and a direct shell then named the front app with osascript (chat 15, 5 runs of 5).
+    /// It is said once in the stock, small-local and composed prompts, beside the not-yet-allowed
+    /// note, and never where Copilot has a tool, so the Copilot section never repeats it.
+    #[test]
+    fn a_chat_without_copilot_is_told_not_to_script_the_desktop() {
+        let at = DateTime::<Utc>::from_timestamp(0, 0).unwrap();
+        let stock = PromptManager::with_timestamp(at);
+        let mut composed = PromptManager::with_timestamp(at);
+        composed.set_composed_system_prompt_override("CUSTOM_STUDY_PROMPT".into());
+        let note = "Biorouter Copilot is installed but not allowed yet.";
+        let mut withheld = capability_with_tools("computercontroller", &[]);
+        withheld.withheld_note = Some(note.into());
+        for (manager, is_composed) in [(&stock, false), (&composed, true)] {
+            for variant in [PromptVariant::Default, PromptVariant::SmallLocal] {
+                for (copilot, offered) in [
+                    (None, false),
+                    (
+                        Some(capability_with_tools("computercontroller", &[])),
+                        false,
+                    ),
+                    (Some(withheld.clone()), false),
+                    (
+                        Some(capability_with_tools("computercontroller", &["list_apps"])),
+                        true,
+                    ),
+                ] {
+                    let noted = copilot
+                        .as_ref()
+                        .is_some_and(|info| info.withheld_note.is_some());
+                    let roster = std::iter::once(capability_with_tools("developer", &["shell"]))
+                        .chain(copilot);
+                    let prompt = one_line(
+                        &manager
+                            .builder()
+                            .with_extensions(roster)
+                            .with_prompt_variant(variant)
+                            .build(),
+                    );
+                    assert_eq!(
+                        prompt.matches(NO_COPILOT_SENTENCE).count(),
+                        usize::from(!offered),
+                        "{prompt}"
+                    );
+                    assert_eq!(prompt.contains(note), noted, "{prompt}");
+                    assert_eq!(
+                        prompt.matches("## Biorouter Copilot").count(),
+                        usize::from(offered && !is_composed),
+                        "{prompt}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A delegated child reads its own template, never the tool-state header, and holds a direct
+    /// shell: its Copilot line covers a missing tool, not only a denied one.
+    #[test]
+    fn a_subagent_is_told_not_to_script_the_desktop_without_copilot() {
+        let prompt = one_line(include_str!("../prompts/subagent_system.md"));
+        assert!(
+            prompt.contains("never replace a missing or denied tool with shell or scripting"),
+            "{prompt}"
+        );
+    }
+
     /// Every capability and extension with a `Tools:` line is covered by the one rule in the
     /// header; no section repeats it.
     #[test]
