@@ -137,6 +137,16 @@ const TRUNCATION_CONTINUATION_MESSAGE: &str = "Your previous response was cut of
 /// buy a second attempt. `MistakeTracker`'s provider-error budget cannot bound
 /// this: an empty reply is a completed request, which resets that budget.
 const MAX_EMPTY_REPLY_RETRIES: u32 = 1;
+/// Reminders one run of the reply loop sends a model that ends its reply while
+/// subagents it started are still to collect ([`delegated_work_supervision_prompt`]).
+/// Past them the loop stops asking: the turn ends the way a limit ends it, and
+/// its tail collects every result into the chat itself, through the native
+/// supervision wait. A tool call does not reset the count, so a model that
+/// answers each reminder with some other call cannot spin either; a steer the
+/// person types restarts it, as it restarts the action limit (D4a). Without the
+/// bound a model that kept answering "Done." was asked again for as long as the
+/// turn lasted (1,758 requests in 180 seconds on a fake model).
+const MAX_SUPERVISION_REMINDERS: u32 = 2;
 /// Model-only note for the corrective attempt. Without it the request is the
 /// one that just came back empty.
 const EMPTY_REPLY_NOTE: &str = "Your previous reply was empty: it had no text and no tool call, so nothing reached the person. Continue the task now. Answer in text, or call the tool you need.";
@@ -1952,9 +1962,14 @@ fn prepare_coding_agent_bridge_tool(tool: &Tool) -> Tool {
     bridged
 }
 
-fn delegated_work_supervision_prompt(parent_session_id: &str) -> Option<String> {
+/// The subagents `parent_session_id` started whose work it has not collected:
+/// running, waiting to continue, finished with a result nobody read, or in a
+/// later turn of their own. Oldest first.
+fn outstanding_delegated_work(
+    parent_session_id: &str,
+) -> Vec<Arc<crate::agents::subagent_handle::BackgroundSubagent>> {
     let services = crate::workspace_services::get();
-    let running: Vec<_> = crate::agents::subagent_handle::list_for_session(parent_session_id)
+    crate::agents::subagent_handle::list_for_session(parent_session_id)
         .into_iter()
         .filter(|handle| {
             handle.is_running()
@@ -1964,6 +1979,42 @@ fn delegated_work_supervision_prompt(parent_session_id: &str) -> Option<String> 
                     services.is_turn_active(handle.child_session_id.as_str())
                 })
         })
+        .collect()
+}
+
+/// Whether the loop may send one more supervision reminder, counting it in
+/// `sent`, or the reminders are spent ([`MAX_SUPERVISION_REMINDERS`]). A steer
+/// the person typed that is waiting (`person_steered`) restarts the count, as
+/// it restarts the action limit.
+fn take_supervision_reminder(sent: &mut u32, person_steered: bool) -> bool {
+    if *sent >= MAX_SUPERVISION_REMINDERS && person_steered {
+        *sent = 0;
+    }
+    if *sent >= MAX_SUPERVISION_REMINDERS {
+        return false;
+    }
+    *sent += 1;
+    true
+}
+
+/// What the person is told when the reminders are spent and the turn waits to
+/// collect its subagents' results itself (`titles`, oldest first).
+fn supervision_handover_notice(titles: &[String]) -> String {
+    let (results, them) = if titles.len() == 1 {
+        ("Its result is", "it")
+    } else {
+        ("Their results are", "them")
+    };
+    format!(
+        "Waiting for {} this chat started ({}). {results} added here when ready; Stop stops {them}.",
+        subagent_count(titles.len()),
+        first_three_and_more(titles)
+    )
+}
+
+fn delegated_work_supervision_prompt(parent_session_id: &str) -> Option<String> {
+    let running: Vec<_> = outstanding_delegated_work(parent_session_id)
+        .into_iter()
         .map(|handle| handle.child_session_id.clone())
         .collect();
     if running.is_empty() {
@@ -5215,6 +5266,10 @@ enum WrapUp {
     /// A per-chat or monthly usage limit is reached
     /// ([`crate::agents::usage_limit`]).
     UsageLimit,
+    /// The model ended its reply again after its supervision reminders were
+    /// spent, and the turn waits to collect its subagents' results itself
+    /// ([`MAX_SUPERVISION_REMINDERS`]).
+    Supervision,
 }
 
 /// The request the loop top is about to send, as the usage limit gate
@@ -5388,6 +5443,7 @@ fn wound_down_notice(names: &[String], why: WrapUp) -> Option<String> {
         WrapUp::ActionLimit => "ended because it reached its action limit",
         WrapUp::ToolCallLimit => "ended because it reached its tool-call limit",
         WrapUp::UsageLimit => "ended because it reached a usage limit",
+        WrapUp::Supervision => "ended to wait for its subagents' results",
     };
     let subject = if rest.is_empty() {
         format!("Monitor {first} was")
@@ -16760,6 +16816,11 @@ impl Agent {
             // #542: corrective attempts spent on empty replies, for the whole
             // reply (see `MAX_EMPTY_REPLY_RETRIES`).
             let mut empty_reply_retries = 0u32;
+            // Reminders to collect delegated work sent this reply, and whether
+            // they are spent and the next loop top hands that work to the turn's
+            // end (see `MAX_SUPERVISION_REMINDERS`).
+            let mut supervision_reminders = 0u32;
+            let mut hand_over_supervision = false;
             // Everything this reply reads from config, resolved once — see
             // `ReplyLoopPolicy` for what each field is and why the resolution is
             // not written out here.
@@ -16859,23 +16920,68 @@ impl Agent {
                             break;
                         }
                         StructuredFinalOutputAction::ContinueSupervising(prompt) => {
-                            info!("parent remains active to supervise delegated work");
-                            let (supervision, published) = persist_steering_message(
-                                &session_manager,
-                                &session_config.id,
-                                prompt,
-                            )
-                            .await?;
-                            if let Some(published) = published {
-                                yield published;
+                            if take_supervision_reminder(
+                                &mut supervision_reminders,
+                                self.has_pending_user_direct_steer(),
+                            ) {
+                                info!("parent remains active to supervise delegated work");
+                                let (supervision, published) = persist_steering_message(
+                                    &session_manager,
+                                    &session_config.id,
+                                    prompt,
+                                )
+                                .await?;
+                                if let Some(published) = published {
+                                    yield published;
+                                }
+                                if signed_replay_context.take().is_some() {
+                                    conversation =
+                                        crate::conversation::without_bedrock_reasoning(&conversation);
+                                }
+                                conversation.push(supervision);
+                            } else {
+                                hand_over_supervision = true;
                             }
-                            if signed_replay_context.take().is_some() {
-                                conversation =
-                                    crate::conversation::without_bedrock_reasoning(&conversation);
-                            }
-                            conversation.push(supervision);
                         }
                     }
+                }
+
+                // The model ended its reply again with work it delegated still to
+                // collect, and its reminders are spent. Rather than ask again (with
+                // no bound, a model that kept answering "Done." was asked for as long
+                // as the turn lasted), the turn ends the way a limit ends it: its
+                // tail waits for each subagent and stores the result in this chat
+                // when it is ready, and a steer the person types ends that wait and
+                // carries the turn on. A structured output held back while the work
+                // was outstanding stays held: it was written without those results.
+                if std::mem::take(&mut hand_over_supervision) {
+                    let titles: Vec<String> = outstanding_delegated_work(&session_config.id)
+                        .into_iter()
+                        .map(|handle| handle.title.clone())
+                        .collect();
+                    info!(
+                        subagents = titles.len(),
+                        "supervision reminders spent; the turn collects delegated work itself"
+                    );
+                    self.record_turn_exit(TurnExit::ResumableForUserInput);
+                    crate::agents::subagent_handle::begin_parent_closing(&session_config.id);
+                    native_supervision_required = true;
+                    if !titles.is_empty() {
+                        let text = supervision_handover_notice(&titles);
+                        yield AgentEvent::Message(
+                            boxed_off_frame(|| self.durable_notice(&session_config.id, text))
+                                .await,
+                        );
+                    }
+                    for event in boxed_off_frame(|| self.forced_exit_monitor_notices(
+                        &session_config.id,
+                        WrapUp::Supervision,
+                    ))
+                    .await
+                    {
+                        yield event;
+                    }
+                    break;
                 }
 
                 if !std::mem::take(&mut restart_steer_reissue) {
@@ -18895,8 +19001,16 @@ impl Agent {
                     let supervision_prompt =
                         delegated_work_supervision_prompt(&session_config.id);
                     if let Some(prompt) = supervision_prompt {
-                        info!("parent remains active to supervise delegated work");
-                        messages_to_add.push(named(model_only_user_text(prompt)));
+                        if take_supervision_reminder(
+                            &mut supervision_reminders,
+                            self.has_pending_user_direct_steer(),
+                        ) {
+                            info!("parent remains active to supervise delegated work");
+                            messages_to_add.push(named(model_only_user_text(prompt)));
+                        } else {
+                            // Ends at the loop top, once this reply is stored.
+                            hand_over_supervision = true;
+                        }
                     } else {
                         let final_output_state = self
                             .final_output_tool
@@ -28466,8 +28580,51 @@ mod tests {
                  because it reached its tool-call limit."
             )
         );
+        assert_eq!(
+            wound_down_notice(&["'Task done'".to_string()], WrapUp::Supervision).as_deref(),
+            Some(
+                "Monitor 'Task done' was not checked at the end of this turn: the turn ended \
+                 to wait for its subagents' results."
+            )
+        );
+        assert_eq!(
+            supervision_handover_notice(&["Plot the data".to_string()]),
+            "Waiting for 1 subagent this chat started ('Plot the data'). Its result is added \
+             here when ready; Stop stops it."
+        );
+        assert_eq!(
+            supervision_handover_notice(&five),
+            "Waiting for 5 subagents this chat started ('a', 'b', 'c', and 2 more). Their \
+             results are added here when ready; Stop stops them."
+        );
         assert_eq!(one_line_name("Plot\nthe\tdata"), "Plot the data");
         assert_eq!(one_line_name(&"x".repeat(90)).chars().count(), 80);
+    }
+
+    /// The supervision reminders are bounded per reply, a tool call does not
+    /// buy more, and only a steer the person typed restarts the count.
+    #[test]
+    fn supervision_reminders_are_bounded_and_a_person_steer_restarts_them() {
+        let mut sent = 0;
+        for _ in 0..MAX_SUPERVISION_REMINDERS {
+            assert!(take_supervision_reminder(&mut sent, false));
+        }
+        assert!(!take_supervision_reminder(&mut sent, false), "spent");
+        assert!(
+            !take_supervision_reminder(&mut sent, false),
+            "and stays spent"
+        );
+        assert!(
+            take_supervision_reminder(&mut sent, true),
+            "a steer the person typed restarts the count"
+        );
+        assert_eq!(sent, 1);
+        let mut fresh = 0;
+        assert!(
+            take_supervision_reminder(&mut fresh, true),
+            "a steer before the bound changes nothing"
+        );
+        assert_eq!(fresh, 1);
     }
 
     /// A monitor a turn has said it did not check is named once that turn,

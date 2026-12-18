@@ -55,6 +55,10 @@ Two things suppress a tab whatever was asked: no desktop window attached (a term
 
 A background subagent still carries its `subagent` badge, so when you open it from the side panel or from History, its tab shows which chat it belongs to.
 
+### When the parent ends without collecting a result
+
+The chat that started a subagent collects its result (with `workspace_watch` or `workspace_read_conversation`) before it gives its final answer. If its model ends a reply without doing that, the turn reminds it, at most twice a turn. After that the turn stops asking and ends the way the action limit ends it: it shows "Waiting for 1 subagent this chat started ('…'). Its result is added here when ready; Stop stops it.", waits, and adds each result to the chat as it arrives. A message you send while it waits ends the wait, and the turn carries on with it. A structured final output the model wrote before collecting the results is not shown, because it was written without them. Before this bound, a model that kept answering "Done." was reminded for as long as the turn lasted.
+
 ### The subagent tab
 
 When a subagent's tab opens (from the side panel, from History, or at spawn when a tab was asked for), it opens **in the background** (it never steals the composer you are typing into) and carries a `subagent` badge. The tab is titled by the subagent's role, with "{role}: {task}" as its tooltip; a subagent with no role is titled by its task. At the top of its transcript, one line shows:

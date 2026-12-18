@@ -1017,3 +1017,247 @@ async fn a_subagent_is_linked_to_its_parent_and_gains_no_grant_by_being_spawned(
         }
     }
 }
+
+/// How many parent requests an [`UnsupervisingParent`] answers before it gives up on the
+/// turn. Far above the bound the loop keeps, so reaching it means there is no bound.
+const GIVE_UP_AFTER: usize = 40;
+
+/// A parent that never supervises. After its spawn batch it ends every reply without
+/// collecting its subagent: with the text "Done.", or, when `final_output` is set, with a
+/// call to the workflow's final-output tool. Past [`GIVE_UP_AFTER`] requests it trips
+/// `give_up`, so a build whose supervision reminders have no bound ends the test with a
+/// count rather than a hang.
+struct UnsupervisingParent {
+    inner: Arc<ScriptedSubagentProvider>,
+    parent_calls: AtomicUsize,
+    give_up: CancellationToken,
+    final_output: bool,
+}
+
+#[async_trait]
+impl Provider for UnsupervisingParent {
+    async fn complete(
+        &self,
+        system_prompt: &str,
+        messages: &[Message],
+        tools: &[Tool],
+    ) -> Result<(Message, ProviderUsage), ProviderError> {
+        if system_prompt.contains("You are a specialized subagent") {
+            return self.inner.complete(system_prompt, messages, tools).await;
+        }
+        let call = self.parent_calls.fetch_add(1, Ordering::SeqCst);
+        if call == 0 {
+            return self.inner.complete(system_prompt, messages, tools).await;
+        }
+        if call + 1 >= GIVE_UP_AFTER {
+            self.give_up.cancel();
+        }
+        let reply = if self.final_output {
+            // A different answer each time, so no repeat guard ends the turn first.
+            Message::assistant().with_tool_request(
+                format!("final-{call}"),
+                Ok(rmcp::model::CallToolRequestParams {
+                    task: None,
+                    meta: None,
+                    name: "workflow__final_output".into(),
+                    arguments: Some(rmcp::object!({ "answer": format!("done {call}") })),
+                }),
+            )
+        } else {
+            Message::assistant().with_text("Done.")
+        };
+        Ok((
+            reply,
+            ProviderUsage::new(
+                "mock-model".to_string(),
+                biorouter::providers::base::Usage::new(Some(10), Some(5), Some(15)),
+            ),
+        ))
+    }
+
+    async fn complete_with_model(
+        &self,
+        _model_config: &ModelConfig,
+        system_prompt: &str,
+        messages: &[Message],
+        tools: &[Tool],
+    ) -> Result<(Message, ProviderUsage), ProviderError> {
+        self.complete(system_prompt, messages, tools).await
+    }
+
+    fn get_model_config(&self) -> ModelConfig {
+        self.inner.get_model_config()
+    }
+
+    fn metadata() -> ProviderMetadata {
+        ScriptedSubagentProvider::metadata()
+    }
+
+    fn get_name(&self) -> &str {
+        "unsupervising-parent"
+    }
+}
+
+/// One turn of a parent that never supervises its one subagent, with the action limit far
+/// above the bound under test. The parent's provider, and every message the turn yielded.
+async fn run_unsupervising_parent(
+    final_output: bool,
+) -> (Harness, Arc<UnsupervisingParent>, Vec<Message>) {
+    let h = harness(vec![call("lone", Call::sub("lone", "ok:lone"))]).await;
+    let parent = Arc::new(UnsupervisingParent {
+        inner: Arc::new(ScriptedSubagentProvider::new(vec![call(
+            "lone",
+            Call::sub("lone", "ok:lone"),
+        )])),
+        parent_calls: AtomicUsize::new(0),
+        give_up: CancellationToken::new(),
+        final_output,
+    });
+    h.agent
+        .update_provider(parent.clone(), &h.session_id)
+        .await
+        .expect("the unsupervising parent binds");
+    if final_output {
+        h.agent
+            .add_final_output_tool(biorouter::workflow::Response {
+                json_schema: Some(serde_json::json!({
+                    "type": "object",
+                    "properties": { "answer": { "type": "string" } },
+                    "required": ["answer"]
+                })),
+            })
+            .await;
+    }
+
+    let stream = h
+        .agent
+        .reply(
+            Message::user().with_text("delegate the work"),
+            biorouter::agents::SessionConfig {
+                id: h.session_id.clone(),
+                schedule_id: None,
+                max_turns: Some(200),
+                max_tool_calls: None,
+                budget: None,
+                retry_config: None,
+                reasoning_effort: None,
+            },
+            Some(parent.give_up.clone()),
+        )
+        .await
+        .expect("the turn starts");
+    let messages = tokio::time::timeout(Duration::from_secs(120), async {
+        use futures::StreamExt;
+        tokio::pin!(stream);
+        let mut out = Vec::new();
+        while let Some(event) = stream.next().await {
+            if let biorouter::agents::AgentEvent::Message(message) =
+                event.expect("the turn does not error")
+            {
+                out.push(message);
+            }
+        }
+        out
+    })
+    .await
+    .expect("the turn ends");
+    (h, parent, messages)
+}
+
+/// A message's words: its text, and the words of any notice it carries for the person.
+fn words(message: &Message) -> String {
+    let notices = message.content.iter().filter_map(|content| match content {
+        biorouter::conversation::message::MessageContent::SystemNotification(notice) => {
+            Some(notice.msg.clone())
+        }
+        _ => None,
+    });
+    std::iter::once(message.as_concat_text())
+        .chain(notices)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What the parent's stored conversation holds, as words, in order.
+async fn stored_texts(h: &Harness) -> Vec<String> {
+    h.agent
+        .config
+        .session_manager
+        .get_session(&h.session_id, true)
+        .await
+        .expect("the parent's session reads")
+        .conversation
+        .expect("the parent has a conversation")
+        .messages()
+        .iter()
+        .map(words)
+        .collect()
+}
+
+/// The shared checks: two reminders and no more, the subagent's result collected into the
+/// parent's chat by the turn itself, and the person told what the turn waited for.
+async fn assert_supervision_was_bounded(
+    h: &Harness,
+    parent: &UnsupervisingParent,
+    messages: &[Message],
+) {
+    let requests = parent.parent_calls.load(Ordering::SeqCst);
+    assert!(
+        !parent.give_up.is_cancelled(),
+        "the parent was reminded to supervise without a bound: {requests} requests in one turn"
+    );
+    // The spawn, the reply that ignored the subagent, then one reply to each of the two
+    // reminders the loop sends before it stops asking.
+    assert_eq!(requests, 4, "parent requests in the turn");
+
+    let stored = stored_texts(h).await;
+    let reminders = stored
+        .iter()
+        .filter(|text| text.contains("still require supervision"))
+        .count();
+    assert_eq!(reminders, 2, "reminders stored: {stored:#?}");
+    assert!(
+        stored
+            .iter()
+            .any(|text| text.contains("reached a terminal result")
+                && text.contains("child lone done")),
+        "the subagent's result is collected into the parent's chat: {stored:#?}"
+    );
+    let notice = "Waiting for 1 subagent this chat started";
+    assert!(
+        stored.iter().any(|text| text.contains(notice)),
+        "the person is told what the turn waits for: {stored:#?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| words(message).contains(notice)),
+        "and sees it live"
+    );
+    for handle in biorouter::agents::subagent_handle::list_for_session(&h.session_id) {
+        assert!(
+            handle.latest_generation_collected(),
+            "{} is left uncollected",
+            handle.child_session_id
+        );
+    }
+}
+
+/// SUB: a parent that ends its reply without collecting its subagent is reminded, and the
+/// reminders are bounded. Before the bound a model that kept answering "Done." was
+/// re-prompted without end (1,758 requests in 180 seconds on a fake model). Now, after two
+/// reminders, the turn stops asking, collects the result into the chat itself and ends.
+#[tokio::test]
+async fn a_parent_that_never_supervises_gets_two_reminders_and_its_result_is_still_collected() {
+    let (h, parent, messages) = run_unsupervising_parent(false).await;
+    assert_supervision_was_bounded(&h, &parent, &messages).await;
+}
+
+/// SUB: the same bound when the parent offers a structured final output instead of text:
+/// the output is held back while a subagent is uncollected, and the reminders that sends
+/// count toward the same bound.
+#[tokio::test]
+async fn a_structured_final_output_that_ignores_its_subagent_is_bounded_the_same_way() {
+    let (h, parent, messages) = run_unsupervising_parent(true).await;
+    assert_supervision_was_bounded(&h, &parent, &messages).await;
+}
