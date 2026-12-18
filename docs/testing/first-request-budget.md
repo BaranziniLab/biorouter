@@ -4,11 +4,11 @@
 > **Status:** Current. Added on 2026-12-17 (`e4b00b994`); ceilings for macOS, Linux and Windows since `f9ac83fe6`.
 > **Audience:** anyone who changes the system prompt, a capability's instructions, a tool description or what a chat is offered by default, and maintainers of `.github/workflows/rust.yml`.
 
-Every chat sends its model the same opening: the system prompt and the schema of every tool it may call. That opening is paid for on every turn that is not cached, and it is what a small local model has to read before it can do anything. The first-request budget is a set of tests that capture that opening for five rosters, count it, and fail when any part of it changes size, so a sentence or a tool cannot be added without someone deciding to add it.
+Every chat sends its model the same opening: the system prompt and the schema of every tool it may call. That opening is paid for on every turn that is not cached, and it is what a small local model has to read before it can do anything. The first-request budget is a set of tests that capture that opening for six rosters, count it, and fail when any part of it changes size, so a sentence or a tool cannot be added without someone deciding to add it.
 
 ## What is measured
 
-Four test binaries run the real code paths and record the first request that reaches a fake model on loopback (`FakeModel`, `crates/biorouter/tests/budget_support/mod.rs:726`):
+Three test binaries run the real code paths and record each roster's first request: the CLI and desktop binaries at a fake model on loopback (`FakeModel`, `crates/biorouter/tests/budget_support/mod.rs:743`), the subagent binary in a provider inside the test process that records the child's request (`RecordingProvider`, `crates/biorouter/tests/first_request_budget_subagent.rs:61`):
 
 | Roster | Test | What it runs |
 | --- | --- | --- |
@@ -16,16 +16,17 @@ Four test binaries run the real code paths and record the first request that rea
 | `cli-code-execution-off` | `crates/biorouter-cli/tests/first_request_budget.rs:90` | the same, with Code Execution turned off in `config.yaml` |
 | `cli-small-local` | `crates/biorouter-cli/tests/first_request_budget.rs:96` | the same, with `BIOROUTER_SYSTEM_PROMPT_VARIANT=small_local` |
 | `desktop` | `crates/biorouter-server/tests/first_request_budget_desktop.rs` | the daemon set up as a desktop launch sets it up (the person's key, the three hosts, the privacy records), a chat opened with `/agent/start`, one `/reply` |
+| `desktop-copilot-not-allowed` | the same test | a second chat in the same daemon, with Biorouter Copilot installed but not yet allowed by the person |
 | `subagent` | `crates/biorouter/tests/first_request_budget_subagent.rs` | a chat in Completely Autonomous mode that delegates one task; the child's first request is the one counted |
 
 The fourth binary, `crates/biorouter/tests/first_request_budget_checks.rs`, tests the counting itself: the block splitter, the comparison in both directions, the scrub, the shell text seam and the ceilings file. All four share `crates/biorouter/tests/budget_support/mod.rs`, which the three crates include by path.
 
 A count depends on the OS family and on nothing else on the machine:
 
-- The CLI rosters run the binary with `env_clear()` and pass through only `PATH`, `SystemRoot`, `WINDIR`, `TMP`, `TEMP` and `TMPDIR` (`PASSED_THROUGH`, `budget_support/mod.rs:40`), plus a home and platform folders under the scratch root and, on Unix, `SHELL=/bin/bash` (`home_environment`, `budget_support/mod.rs:848`).
-- The two in-process binaries clear their own environment before `main` (`isolate_this_process`, `budget_support/mod.rs:824`), because a provider key in a developer's shell adds a provider to a tool description.
+- The CLI rosters run the binary with `env_clear()` and pass through only `PATH`, `SystemRoot`, `WINDIR`, `TMP`, `TEMP` and `TMPDIR` (`PASSED_THROUGH`, `budget_support/mod.rs:40`), plus a home and platform folders under the scratch root and, on Unix, `SHELL=/bin/bash` (`home_environment`, `budget_support/mod.rs:874`).
+- The two in-process binaries clear their own environment before `main` (`isolate_this_process`, `budget_support/mod.rs:850`), because a provider key in a developer's shell adds a provider to a tool description.
 - The scratch folder is replaced with `<root>` and the prompt's date with `YYYY-MM-DD` (`Scrub`, `budget_support/mod.rs:114`). A date more than a day from today is prompt text and is left alone (`scrub_dates`, `budget_support/mod.rs:188`).
-- Biorouter Copilot is offered only where it can work (see [Biorouter Copilot](../extensions/built-in/computer-controller.md#where-copilot-is-offered)), which would make the count depend on the machine. The CLI rosters point `BIOROUTER_COMPUTER_USE_DIR` at a folder that does not exist (`first_request_budget.rs:48`), so Copilot is hidden on every OS alike. The desktop and subagent binaries pin Copilot as offered with `computer_use::support::test_support::pin` (`first_request_budget_desktop.rs:88`, `first_request_budget_subagent.rs:209`), a hook compiled only into tests and crates whose dev-dependencies enable the `test-support` feature; no environment variable reaches it.
+- Biorouter Copilot is offered only where it can work (see [Biorouter Copilot](../extensions/built-in/computer-controller.md#where-copilot-is-offered)), which would make the count depend on the machine. The CLI rosters point `BIOROUTER_COMPUTER_USE_DIR` at a folder that does not exist (`first_request_budget.rs:48`), so Copilot is hidden on every OS alike. The desktop and subagent binaries pin Copilot's answer with `computer_use::support::test_support::pin` (`first_request_budget_desktop.rs:94`, `first_request_budget_subagent.rs:209`), a hook compiled only into tests and crates whose dev-dependencies enable the `test-support` feature; no environment variable reaches it. `desktop` and `subagent` pin Copilot as offered. `desktop-copilot-not-allowed` pins it as installed but not yet allowed, the state of a first chat on a Mac before the person grants Accessibility and Screen Recording: Copilot offers no tool and its section is one sentence, so that sentence has a ceiling (the `capability computercontroller` block, 41 tokens), and a longer sentence or Copilot's 13 tools coming back fails the budget. The state exists only on macOS, but the pin measures it on every OS.
 
 ## How it is counted
 
@@ -67,6 +68,9 @@ The ceilings at `f9ac83fe6`, in o200k tokens:
 | `desktop` | macOS | 52,575 | 21,224 | 31,351 | 79 |
 | `desktop` | Linux | 52,574 | 21,223 | 31,351 | 79 |
 | `desktop` | Windows | 52,528 | 21,177 | 31,351 | 79 |
+| `desktop-copilot-not-allowed` | macOS | 48,616 | 19,934 | 28,682 | 66 |
+| `desktop-copilot-not-allowed` | Linux | 48,615 | 19,933 | 28,682 | 66 |
+| `desktop-copilot-not-allowed` | Windows | 48,569 | 19,887 | 28,682 | 66 |
 | `subagent` | all three | 17,873 | 2,316 | 15,557 | 41 |
 
 Linux is one token below macOS in each roster that carries Developer's full text, because the operating system's name, "linux", is one token fewer. Windows differs only in the Developer instructions block (552 against 598) and, for `desktop`, one token in the models block. The tools and the tool counts are the same on the three operating systems.

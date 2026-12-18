@@ -482,9 +482,13 @@ pub struct ExtensionManager {
     spawn_stand_in: std::sync::Mutex<Option<McpClientBox>>,
     /// Test only: what a builtin of this name answers to [`biorouter_mcp::Support`]. In this
     /// crate's tests every other builtin is supported, so no test depends on the machine it runs
-    /// on (a real builtin's answer is its own crate's to test).
+    /// on, unless the test sets [`Self::builtins_answer_for_themselves`].
     #[cfg(test)]
     support_stand_in: std::sync::Mutex<Option<(String, biorouter_mcp::Support)>>,
+    /// Test only: every builtin the stand-in does not name gives its own answer, through the path
+    /// a chat takes in production.
+    #[cfg(test)]
+    builtins_answer_for_themselves: std::sync::atomic::AtomicBool,
     /// J-P03: a preset child's fixed tools, set once by [`Self::seal`]
     /// (`Agent::install_spawn_tool_clamp`) and never replaced. While it is set
     /// nothing can be added, by `manage_extensions`, by another chat or by
@@ -2511,6 +2515,8 @@ impl ExtensionManager {
             spawn_stand_in: std::sync::Mutex::default(),
             #[cfg(test)]
             support_stand_in: std::sync::Mutex::default(),
+            #[cfg(test)]
+            builtins_answer_for_themselves: std::sync::atomic::AtomicBool::new(false),
             tool_clamp: std::sync::OnceLock::new(),
             install_retry_approvals: Default::default(),
             turn_ceilings: Arc::default(),
@@ -4506,22 +4512,31 @@ impl ExtensionManager {
         hidden
     }
 
-    #[cfg(not(test))]
+    /// What the builtin `name` answers now: its own `machine_supported`, which keeps its own
+    /// cache. In this crate's tests a stand-in answers first.
     async fn builtin_support(&self, name: &str) -> biorouter_mcp::Support {
+        #[cfg(test)]
+        if let Some(support) = self.stand_in_support(name) {
+            return support;
+        }
         match biorouter_mcp::builtin_server(name) {
             Some(builtin) => (builtin.machine_supported)().await,
             None => biorouter_mcp::Support::Supported,
         }
     }
 
+    /// The stand-in's answer for `name`, else `Supported` unless the test asked the builtins to
+    /// answer for themselves.
     #[cfg(test)]
-    async fn builtin_support(&self, name: &str) -> biorouter_mcp::Support {
-        self.support_stand_in
-            .lock()
-            .unwrap()
-            .as_ref()
-            .filter(|(stand_in, _)| stand_in == name)
-            .map_or(biorouter_mcp::Support::Supported, |(_, support)| *support)
+    fn stand_in_support(&self, name: &str) -> Option<biorouter_mcp::Support> {
+        let stand_in = self.support_stand_in.lock().unwrap();
+        match stand_in.as_ref() {
+            Some((stand_in, support)) if stand_in == name => Some(*support),
+            _ => (!self
+                .builtins_answer_for_themselves
+                .load(std::sync::atomic::Ordering::SeqCst))
+            .then_some(biorouter_mcp::Support::Supported),
+        }
     }
 
     /// E-3: take a builtin's tools out of a MODEL's list while the builtin cannot work here, or
@@ -9267,6 +9282,15 @@ mod tests {
 
     /// Every list a model reads, by the four listers E-3 changes.
     async fn model_tool_names(manager: &ExtensionManager) -> Vec<Vec<String>> {
+        model_tool_names_of(manager, "stand_in", "other").await
+    }
+
+    /// [`model_tool_names`] where `extension` is the builtin under test and `other` is excluded.
+    async fn model_tool_names_of(
+        manager: &ExtensionManager,
+        extension: &str,
+        other: &str,
+    ) -> Vec<Vec<String>> {
         let names = |tools: Vec<Tool>| -> Vec<String> {
             tools.iter().map(|tool| tool.name.to_string()).collect()
         };
@@ -9281,13 +9305,13 @@ mod tests {
             ),
             names(
                 manager
-                    .get_prefixed_tools_for_extension_and_capability("stand_in", cap)
+                    .get_prefixed_tools_for_extension_and_capability(extension, cap)
                     .await
                     .unwrap(),
             ),
             names(
                 manager
-                    .get_prefixed_tools_excluding_for("other", Some(cap), None)
+                    .get_prefixed_tools_excluding_for(other, Some(cap), None)
                     .await
                     .unwrap(),
             ),
@@ -9378,6 +9402,96 @@ mod tests {
         let stand_in = infos.iter().find(|info| info.name == "stand_in").unwrap();
         assert_eq!(stand_in.withheld_note, None);
         assert!(dispatch_stand_in(&manager).await.is_ok());
+    }
+
+    /// The owner's answer to E-3 through the path a chat really takes, for Biorouter Copilot. On a
+    /// Mac where the person has not allowed Copilot yet, no tool list a model reads holds its
+    /// tools, its section is the one note, and a call is refused with that note. Once the person
+    /// allows it and setup's Request access has read the grants again, the next lists offer its
+    /// tools, in the same process, with nothing restarted or reloaded. Copilot answers for itself
+    /// (`machine_supported`, the answer setup keeps, `request_permissions`); only what the
+    /// operating system would say is stood in for (`StandInMac`), so this runs on every OS and
+    /// touches no desktop, permission or engine.
+    #[tokio::test]
+    async fn a_copilot_grant_reaches_the_next_roster_without_a_restart() {
+        use biorouter_mcp::computer_use::support::{test_support, NOT_ALLOWED_YET};
+        const COPILOT: &str = "computercontroller";
+        let _copilot = crate::security::computer_use::tests::test_serial()
+            .lock()
+            .await;
+        let mac = test_support::StandInMac::default();
+        test_support::stand_in(Some(mac.clone()));
+        let root = tempfile::tempdir().unwrap();
+        let manager = ExtensionManager::new_without_provider(root.path().to_path_buf());
+        manager
+            .add_mock_extension(COPILOT.to_string(), Arc::new(MockClient {}))
+            .await;
+        manager
+            .add_mock_extension("other".to_string(), Arc::new(MockClient {}))
+            .await;
+        manager
+            .builtins_answer_for_themselves
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let copilot_tools = |lists: &[Vec<String>]| -> Vec<usize> {
+            lists
+                .iter()
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter(|name| name.starts_with("computercontroller__"))
+                        .count()
+                })
+                .collect()
+        };
+        let note = |infos: Vec<ExtensionInfo>| {
+            let section = infos
+                .into_iter()
+                .find(|info| info.name == COPILOT)
+                .expect("Copilot's section");
+            (section.withheld_note, section.instructions.is_empty())
+        };
+
+        // Not allowed yet: no tool in any list, the note as its section, a call refused with it.
+        let lists = model_tool_names_of(&manager, COPILOT, "other").await;
+        assert_eq!(copilot_tools(&lists), [0, 0, 0, 0], "{lists:?}");
+        assert!(lists[0].contains(&"other__tool".to_string()), "{lists:?}");
+        assert_eq!(
+            note(manager.get_extensions_info().await),
+            (Some(NOT_ALLOWED_YET.to_string()), true)
+        );
+        assert_eq!(
+            manager.builtin_refusal("computercontroller__tool").await,
+            Some(NOT_ALLOWED_YET)
+        );
+
+        // The person allows Copilot in System Settings. A new chat reads the answer setup keeps
+        // (at most 30 seconds old) until setup reads again.
+        mac.granted.store(true, std::sync::atomic::Ordering::SeqCst);
+        let lists = model_tool_names_of(&manager, COPILOT, "other").await;
+        assert_eq!(copilot_tools(&lists), [0, 0, 0, 0], "{lists:?}");
+
+        // Setup's Request access finishes with a fresh read...
+        let readiness = biorouter_mcp::computer_use::request_permissions().await;
+        assert_eq!(readiness["status"], "ready", "{readiness}");
+        // ...so the next lists offer every Copilot tool, its section is its own again and a call
+        // is no longer refused for want of the grant. Nothing was restarted or reloaded.
+        let every = manager
+            .get_prefixed_tools_unfiltered(None)
+            .await
+            .unwrap()
+            .iter()
+            .map(|tool| tool.name.to_string())
+            .collect::<Vec<_>>();
+        let every = copilot_tools(&[every])[0];
+        assert!(every > 0);
+        let lists = model_tool_names_of(&manager, COPILOT, "other").await;
+        assert_eq!(copilot_tools(&lists), [every; 4], "{lists:?}");
+        assert_eq!(note(manager.get_extensions_info().await).0, None);
+        assert_eq!(
+            manager.builtin_refusal("computercontroller__tool").await,
+            None
+        );
+        test_support::stand_in(None);
     }
 
     #[tokio::test]

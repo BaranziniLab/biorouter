@@ -162,12 +162,23 @@ pub fn machine_supported() -> BoxFuture<'static, Support> {
         if let Some(pinned) = test_support::pinned() {
             return pinned;
         }
-        let machine = machine_wide().await;
-        if machine != Support::Supported || Platform::current() != Platform::MacOs {
+        let (platform, machine) = this_machine().await;
+        if machine != Support::Supported || platform != Platform::MacOs {
             return machine;
         }
         with_grant(machine, grant_now().await)
     })
+}
+
+/// This computer's platform and machine-wide answer. A test's stand-in Mac
+/// (`test_support::StandInMac`) has its runtime, and nothing on the computer is probed.
+async fn this_machine() -> (Platform, Support) {
+    if test_support::stood_in() {
+        let mac = Platform::MacOs;
+        let machine = decide_machine(mac, || Runtime::Present, || true, || AtspiRead::TimedOut);
+        return (mac, machine);
+    }
+    (Platform::current(), machine_wide().await)
 }
 
 /// [`decide_machine`] for this process, decided once and logged once.
@@ -225,15 +236,19 @@ async fn grant_now() -> Grant {
 }
 
 /// Lets an in-process test pin Copilot's answer, so a roster it measures does not depend on the
-/// machine it runs on. Compiled only into this crate's tests and into crates whose
-/// `[dev-dependencies]` enable `test-support`; no environment variable reaches it, so a
-/// subprocess can never be pinned.
+/// machine it runs on, or stand in for what the operating system tells Copilot, so a test drives
+/// the real path above it ([`StandInMac`]). Compiled only into this crate's tests and into crates
+/// whose `[dev-dependencies]` enable `test-support`; no environment variable reaches it, so a
+/// subprocess can never be pinned or stood in for.
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support {
     use crate::Support;
-    use std::sync::{Mutex, PoisonError};
+    use serde_json::{json, Value};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError};
 
     static PINNED: Mutex<Option<Support>> = Mutex::new(None);
+    static STAND_IN: Mutex<Option<StandInMac>> = Mutex::new(None);
 
     /// Pin the answer for the rest of this process, or `None` to read the machine again.
     pub fn pin(support: Option<Support>) {
@@ -243,11 +258,57 @@ pub mod test_support {
     pub(super) fn pinned() -> Option<Support> {
         *PINNED.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// What the operating system tells Copilot, stood in for: a Mac with Copilot's runtime
+    /// installed, whose permission read reports the person's grants as `granted` holds, and on
+    /// which setup's Request access asks the system for nothing. Everything above it is the real
+    /// code: the machine-wide decision, the answer setup keeps, a tool list's read of it and
+    /// Request access's fresh read. So a test runs the macOS path on every OS and never touches
+    /// this computer's desktop, its permissions or the engine.
+    #[derive(Clone, Debug, Default)]
+    pub struct StandInMac {
+        pub granted: Arc<AtomicBool>,
+    }
+
+    /// Stand in for this computer for the rest of this process, or `None` to read it again. The
+    /// answer setup keeps is forgotten either way, because it was read from the other machine.
+    pub fn stand_in(machine: Option<StandInMac>) {
+        *STAND_IN.lock().unwrap_or_else(PoisonError::into_inner) = machine;
+        super::super::READINESS.forget();
+    }
+
+    pub(in crate::computer_use) fn stood_in() -> bool {
+        STAND_IN
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+
+    /// The stand-in's answer where setup reads the engine (`fresh_readiness`), in its shape.
+    pub(in crate::computer_use) fn stood_in_readiness() -> Option<Value> {
+        let stand_in = STAND_IN.lock().unwrap_or_else(PoisonError::into_inner);
+        stand_in.as_ref().map(|mac| {
+            let status = if mac.granted.load(Ordering::SeqCst) {
+                "ready"
+            } else {
+                "os_permission_required"
+            };
+            json!({ "status": status })
+        })
+    }
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
-mod test_support {
+pub(super) mod test_support {
     pub(super) fn pinned() -> Option<crate::Support> {
+        None
+    }
+
+    pub(in crate::computer_use) fn stood_in() -> bool {
+        false
+    }
+
+    pub(in crate::computer_use) fn stood_in_readiness() -> Option<serde_json::Value> {
         None
     }
 }
@@ -256,7 +317,6 @@ mod test_support {
 mod tests {
     use super::*;
     use serde_json::json;
-    use std::sync::atomic::{AtomicBool, Ordering};
 
     fn present() -> Runtime {
         Runtime::Present
@@ -385,39 +445,6 @@ mod tests {
             decide_machine(Platform::Windows, present, unasked, unasked),
             Support::Supported
         );
-    }
-
-    /// The owner's rule: a person who allows Copilot gets its tools in their next new chat
-    /// without restarting Biorouter. A tool list reads setup's kept answer, and setup's Request
-    /// access ends in a fresh read (`request_permissions` ends in `probe_readiness(true)`).
-    #[tokio::test]
-    async fn a_grant_reaches_the_next_roster_without_a_restart() {
-        let cache = super::super::ReadinessCache::default();
-        let granted = AtomicBool::new(false);
-        let engine = || async {
-            let status = if granted.load(Ordering::SeqCst) {
-                "ready"
-            } else {
-                "os_permission_required"
-            };
-            json!({ "status": status })
-        };
-        let machine = decide_machine(Platform::MacOs, present, unasked, unasked);
-        let roster = |refresh: bool| {
-            let cache = &cache;
-            async move {
-                with_grant(
-                    machine,
-                    Grant::of_readiness(&cache.read(refresh, engine).await),
-                )
-            }
-        };
-        assert_eq!(roster(false).await, Support::NotAllowedYet(NOT_ALLOWED_YET));
-        granted.store(true, Ordering::SeqCst);
-        // Request access finishes with a fresh read...
-        roster(true).await;
-        // ...so the next new chat's tool list offers the tools, in the same process.
-        assert_eq!(roster(false).await, Support::Supported);
     }
 
     #[tokio::test]

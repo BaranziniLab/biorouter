@@ -679,6 +679,23 @@ fn clip(name: &str) -> String {
 /// ceilings committed for this roster and OS family. On a failure the measured section is
 /// printed and written under the build's test scratch, ready to commit.
 pub async fn check(roster: &str, request: &FirstRequest) {
+    check_each(&[(roster, request.clone())]).await;
+}
+
+/// [`check`] for several rosters one test captures: every roster is measured and its table
+/// printed before the test fails, so one run prints every section that needs committing.
+pub async fn check_each(rosters: &[(&str, FirstRequest)]) {
+    let mut failures = Vec::new();
+    for (roster, request) in rosters {
+        failures.extend(differences(roster, request).await);
+    }
+    if !failures.is_empty() {
+        panic!("{}", failures.join("\n\n"));
+    }
+}
+
+/// What [`check`] fails with for one roster, or `None` when it matches its ceilings.
+async fn differences(roster: &str, request: &FirstRequest) -> Option<String> {
     // Only a prompt that carries Developer's instructions carries shell text (a subagent's has
     // none); one that does must carry its `shell:` line, or `take_out_shell_text` fails.
     let carries_developer = split_blocks(&request.system)
@@ -698,7 +715,7 @@ pub async fn check(roster: &str, request: &FirstRequest) {
     eprintln!("{}", table(&measured, ceiling));
     let failures = compare(&measured, ceiling);
     if failures.is_empty() {
-        return;
+        return None;
     }
     let section = serde_json::to_string_pretty(&measured.section()).unwrap();
     let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("first-request-budget");
@@ -709,14 +726,14 @@ pub async fn check(roster: &str, request: &FirstRequest) {
         })
         .map(|file| format!("written to {}", file.display()))
         .unwrap_or_else(|e| format!("not written: {e}"));
-    panic!(
+    Some(format!(
         "the first request of roster {roster} on {} differs from {}:\n  {}\n\n\
          Measured section for rosters.{roster}.{} ({written}):\n{section}",
         os_family(),
         path.display(),
         failures.join("\n  "),
         os_family(),
-    );
+    ))
 }
 
 // --- A fake model on loopback --------------------------------------------------------------
@@ -793,17 +810,26 @@ impl FakeModel {
     /// The chat's first turn: the first request that offers tools and carries
     /// [`FIRST_MESSAGE`] in a user message.
     pub fn first_turn(&self) -> Option<Value> {
-        self.requests().into_iter().find(|request| {
-            request["tools"]
-                .as_array()
-                .is_some_and(|tools| !tools.is_empty())
-                && request["messages"].as_array().is_some_and(|messages| {
-                    messages.iter().any(|message| {
-                        message["role"] == "user"
-                            && message["content"].to_string().contains(FIRST_MESSAGE)
+        self.turns().into_iter().next()
+    }
+
+    /// Every such turn, in the order they arrived: one per chat when each chat sends
+    /// [`FIRST_MESSAGE`] once.
+    pub fn turns(&self) -> Vec<Value> {
+        self.requests()
+            .into_iter()
+            .filter(|request| {
+                request["tools"]
+                    .as_array()
+                    .is_some_and(|tools| !tools.is_empty())
+                    && request["messages"].as_array().is_some_and(|messages| {
+                        messages.iter().any(|message| {
+                            message["role"] == "user"
+                                && message["content"].to_string().contains(FIRST_MESSAGE)
+                        })
                     })
-                })
-        })
+            })
+            .collect()
     }
 
     pub async fn stop(mut self) {

@@ -1,12 +1,15 @@
-//! First-request budget, desktop roster: the first request a chat opened from the desktop app sends
-//! to its model.
+//! First-request budget, desktop rosters: the first request a chat opened from the desktop app sends
+//! to its model, with Biorouter Copilot offered (`desktop`) and with Copilot installed but not yet
+//! allowed by the person (`desktop-copilot-not-allowed`, the first chat on a Mac before Copilot's
+//! Accessibility and Screen Recording grants, where Copilot keeps one sentence and offers no tool).
 //!
 //! Its own binary, because the settings, Crew and models hosts are process-global `OnceLock`s. It
 //! sets up the daemon the way `commands/agent.rs` does for a desktop launch (the person's key, the
-//! three hosts, the privacy records, `BIOROUTER_DESKTOP_BROWSER=1`), opens a chat through
-//! `/agent/start`, posts a fresh window snapshot, and sends one `/reply` to a fake model on
-//! loopback. The counts are compared with `crates/biorouter/tests/budget/first-request-ceilings.json`
-//! (see `budget_support`).
+//! three hosts, the privacy records, `BIOROUTER_DESKTOP_BROWSER=1`), and for each roster opens a
+//! chat through `/agent/start`, posts a fresh window snapshot, and sends one `/reply` to a fake
+//! model on loopback. Copilot's answer is pinned for each chat, so both rosters are measured on
+//! every OS. The counts are compared with
+//! `crates/biorouter/tests/budget/first-request-ceilings.json` (see `budget_support`).
 //!
 //! In process, so this binary clears its own environment before `main` (`isolate_this_process`):
 //! a provider key or a `BIOROUTER_*` variable in the developer's shell must not change the roster.
@@ -17,7 +20,7 @@ mod test_sandbox;
 #[path = "../../biorouter/tests/budget_support/mod.rs"]
 mod budget_support;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -84,11 +87,62 @@ async fn desktop_daemon() -> Arc<AppState> {
     biorouter_server::routes::models_tools::install(state.clone());
     biorouter_server::routes::settings_tools::install(state.clone(), true);
     biorouter_server::workspace::services::restore_job_watches(state.clone()).await;
-    // Biorouter Copilot is offered here on every OS, whatever this machine's runtime and grants.
-    biorouter_mcp::computer_use::support::test_support::pin(Some(
-        biorouter_mcp::Support::Supported,
-    ));
     state
+}
+
+/// Pin Biorouter Copilot's answer for the next chat, whatever this machine's runtime and grants.
+fn copilot(support: biorouter_mcp::Support) {
+    biorouter_mcp::computer_use::support::test_support::pin(Some(support));
+}
+
+/// Open a chat the way the desktop app does, post a fresh window snapshot and send the first
+/// message; the chat's first turn as the fake model received it.
+async fn first_turn_of_a_new_chat(app: &axum::Router, work: &Path, model: &FakeModel) -> Value {
+    let before = model.turns().len();
+    let (status, body) = send(
+        app,
+        "POST",
+        "/agent/start",
+        json!({ "working_dir": work.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "/agent/start: {body}");
+    let session_id = serde_json::from_str::<Value>(&body).unwrap()["id"]
+        .as_str()
+        .expect("/agent/start names the chat")
+        .to_string();
+
+    let (status, body) = send(
+        app,
+        "PUT",
+        "/settings/client-state",
+        json!({
+            "clientId": "first-request-budget-window",
+            "surface": "desktop",
+            "snapshot": {"appearance.theme": "light"},
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "/settings/client-state: {body}"
+    );
+
+    let (status, body) = send(
+        app,
+        "POST",
+        "/reply",
+        json!({
+            "user_message": Message::user().with_text(FIRST_MESSAGE),
+            "session_id": session_id,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "/reply: {body}");
+    model.turns().get(before).cloned().unwrap_or_else(|| {
+        panic!("the chat's first turn never reached the fake model; the reply stream was:\n{body}")
+    })
 }
 
 async fn send(app: &axum::Router, method: &str, uri: &str, body: Value) -> (StatusCode, String) {
@@ -142,54 +196,19 @@ async fn the_first_request_of_a_desktop_chat_fits_its_ceilings() {
         ),
     );
 
-    let (status, body) = send(
-        &app,
-        "POST",
-        "/agent/start",
-        json!({ "working_dir": work.to_string_lossy() }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "/agent/start: {body}");
-    let session_id = serde_json::from_str::<Value>(&body).unwrap()["id"]
-        .as_str()
-        .expect("/agent/start names the chat")
-        .to_string();
-
-    let (status, body) = send(
-        &app,
-        "PUT",
-        "/settings/client-state",
-        json!({
-            "clientId": "first-request-budget-window",
-            "surface": "desktop",
-            "snapshot": {"appearance.theme": "light"},
-        }),
-    )
-    .await;
-    assert_eq!(
-        status,
-        StatusCode::NO_CONTENT,
-        "/settings/client-state: {body}"
-    );
-
-    let (status, body) = send(
-        &app,
-        "POST",
-        "/reply",
-        json!({
-            "user_message": Message::user().with_text(FIRST_MESSAGE),
-            "session_id": session_id,
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "/reply: {body}");
-
-    let turn = model.first_turn();
+    copilot(biorouter_mcp::Support::Supported);
+    let offered = first_turn_of_a_new_chat(&app, &work, &model).await;
+    copilot(biorouter_mcp::Support::NotAllowedYet(
+        biorouter_mcp::computer_use::support::NOT_ALLOWED_YET,
+    ));
+    let not_allowed = first_turn_of_a_new_chat(&app, &work, &model).await;
     model.stop().await;
-    let turn = turn.unwrap_or_else(|| {
-        panic!("the chat's first turn never reached the fake model; the reply stream was:\n{body}")
-    });
-    let request = FirstRequest::from_chat_completions(&turn).unwrap();
+
     let scrub = Scrub::new().path(scratch, "<root>").path(&root, "<root>");
-    budget_support::check("desktop", &scrub.request(&request)).await;
+    let request = |turn: &Value| scrub.request(&FirstRequest::from_chat_completions(turn).unwrap());
+    budget_support::check_each(&[
+        ("desktop", request(&offered)),
+        ("desktop-copilot-not-allowed", request(&not_allowed)),
+    ])
+    .await;
 }

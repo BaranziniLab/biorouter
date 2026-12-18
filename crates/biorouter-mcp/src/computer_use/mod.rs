@@ -1911,6 +1911,14 @@ impl ReadinessCache {
         *cache = Some((std::time::Instant::now(), result.clone()));
         result
     }
+
+    /// Drop the kept answer, unless a read is under way. For a test's stand-in machine.
+    #[cfg(any(test, feature = "test-support"))]
+    fn forget(&self) {
+        if let Ok(mut kept) = self.0.try_lock() {
+            *kept = None;
+        }
+    }
 }
 
 static READINESS: once_cell::sync::Lazy<ReadinessCache> =
@@ -2042,6 +2050,10 @@ pub async fn request_permissions() -> Value {
 
 #[cfg(target_os = "macos")]
 async fn request_os_permissions() -> Result<(), String> {
+    if support::test_support::stood_in() {
+        // A test's stand-in Mac asks the system for nothing.
+        return Ok(());
+    }
     let payload = tokio::task::spawn_blocking(manifest::locate)
         .await
         .map_err(|e| e.to_string())?
@@ -2084,6 +2096,9 @@ pub async fn probe_readiness(refresh: bool) -> Value {
 }
 
 async fn fresh_readiness() -> Value {
+    if let Some(stood_in) = support::test_support::stood_in_readiness() {
+        return stood_in;
+    }
     let mut result = diagnostics();
     if result.get("status").and_then(Value::as_str) == Some("probe_pending") {
         match tokio::time::timeout(PROBE_BOUND, doctor()).await {
