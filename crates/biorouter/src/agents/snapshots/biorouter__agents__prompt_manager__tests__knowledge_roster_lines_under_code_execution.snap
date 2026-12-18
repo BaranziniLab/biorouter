@@ -2,6 +2,4 @@
 source: crates/biorouter/src/agents/prompt_manager.rs
 expression: "roster_lines(&prompt, \"knowledge\")"
 ---
-Effective module tools: `kb_abort_txn`, `kb_add_raw_source`, `kb_append_log`, `kb_begin_txn`, `kb_commit_txn`, `kb_create_base`, `kb_delete_base`, `kb_export`, `kb_get_active`, `kb_get_graph`, `kb_import`, `kb_lint`, `kb_list_bases`, `kb_list_history`, `kb_list_pages`, `kb_merge`, `kb_merge_preview`, `kb_read_page`, `kb_restore_state`, `kb_search`, `kb_search_raw_sources`, `kb_set_active`, `kb_validate_page`, `kb_write_page`.
-Directly callable this turn: `knowledge__kb_delete_base`.
-Call `kb_abort_txn`, `kb_add_raw_source`, `kb_append_log`, `kb_begin_txn`, `kb_commit_txn`, `kb_create_base`, `kb_export`, `kb_get_active`, `kb_get_graph`, `kb_import`, `kb_lint`, `kb_list_bases`, `kb_list_history`, `kb_list_pages`, `kb_merge`, `kb_merge_preview`, `kb_read_page`, `kb_restore_state`, `kb_search`, `kb_search_raw_sources`, `kb_set_active`, `kb_validate_page`, `kb_write_page` inside `code_execution__execute_code` by importing them from "knowledge".
+Tools: `knowledge__kb_delete_base` (direct); `kb_abort_txn`, `kb_add_raw_source`, `kb_append_log`, `kb_begin_txn`, `kb_commit_txn`, `kb_create_base`, `kb_export`, `kb_get_active`, `kb_get_graph`, `kb_import`, `kb_lint`, `kb_list_bases`, `kb_list_history`, `kb_list_pages`, `kb_merge`, `kb_merge_preview`, `kb_read_page`, `kb_restore_state`, `kb_search`, `kb_search_raw_sources`, `kb_set_active`, `kb_validate_page`, `kb_write_page` (in `code_execution__execute_code`, import from "knowledge").

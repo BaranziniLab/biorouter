@@ -1,8 +1,11 @@
+{% macro tools_line(entry, kind) %}
+{% if entry.directly_callable_tools or entry.module_only_tools %}Tools: {% for tool in entry.directly_callable_tools %}`{{entry.name}}__{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %}{% if entry.directly_callable_tools %} (direct){% endif %}{% if entry.directly_callable_tools and entry.module_only_tools %}; {% endif %}{% for tool in entry.module_only_tools %}`{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %}{% if entry.module_only_tools %} (in `code_execution__execute_code`, import from "{{entry.name}}"){% endif %}.{% else %}No tool from this {{kind}} is directly callable this turn.{% endif %}
+{% endmacro %}
 # Current Tool State
 
 Capabilities are tool surfaces shipped with Biorouter. They are not extensions. Extensions are user-installed or
 third-party connectors. The sections below are authoritative for this turn; do not infer current availability from
-earlier messages or tool calls.
+earlier messages or tool calls. Where a section has a `Tools:` line, call or claim only the tools that line lists.
 
 # Enabled Capabilities
 
@@ -19,18 +22,7 @@ earlier messages or tool calls.
 {% if capability.instructions %}### Instructions
 {{capability.instructions}}{% endif %}
 {% elif capability.available_tools %}
-Effective module tools: {% for tool in capability.available_tools %}`{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %}.
-{% if capability.directly_callable_tools %}
-Directly callable this turn: {% for tool in capability.directly_callable_tools %}`{{capability.name}}__{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %}.
-{% if capability.module_only_tools %}
-Call {% for tool in capability.module_only_tools %}`{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %} inside `code_execution__execute_code` by importing them from "{{capability.name}}".
-{% endif %}
-{% elif code_execution_mode and code_execute_available %}
-Call these tools inside `code_execution__execute_code` by importing from "{{capability.name}}".
-{% else %}
-No tool from this capability is directly callable this turn.
-{% endif %}
-Do not call or claim any tool from this capability that is absent from the effective list above.
+{{ tools_line(capability, "capability") }}
 {% if capability.has_resources and extension_resource_tools_available %}
 {% if extension_resource_tools_directly_callable %}
 Resources can be accessed with `extensionmanager__list_resources` and `extensionmanager__read_resource`.
@@ -50,8 +42,6 @@ An answer is not an approval. Never ask for passwords, keys or tokens: model and
 {% endif %}
 {% if capability.instructions %}### Instructions
 {{capability.instructions}}{% endif %}
-{% else %}
-This capability is loaded but has no effective tools for this turn; do not follow stale tool guidance for it.
 {% endif %}
 {% endfor %}
 {% else %}
@@ -84,13 +74,7 @@ for this turn.
 {% if extension.instructions %}### Instructions
 {{extension.instructions}}{% endif %}
 {% elif extension.available_tools %}
-Effective module tools: {% for tool in extension.available_tools %}`{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %}.
-{% if extension.directly_callable_tools %}
-Directly callable this turn: {% for tool in extension.directly_callable_tools %}`{{extension.name}}__{{tool}}`{% if not loop.last %}, {% endif %}{% endfor %}.
-{% elif code_execution_mode and code_execute_available %}
-These tools are available through Code Execution, not as direct calls.
-{% endif %}
-Do not call or claim any tool from this extension that is absent from the effective list above.
+{{ tools_line(extension, "extension") }}
 {% if extension.has_resources and extension_resource_tools_available %}
 {% if extension_resource_tools_directly_callable %}
 Resources can be accessed with `extensionmanager__list_resources` and `extensionmanager__read_resource`.
@@ -100,8 +84,6 @@ Resources can be accessed through the Extension Manager module tools `list_resou
 {% endif %}
 {% if extension.instructions %}### Instructions
 {{extension.instructions}}{% endif %}
-{% else %}
-This extension is loaded but has no effective tools for this turn; do not follow stale tool guidance for it.
 {% endif %}
 {% endfor %}
 

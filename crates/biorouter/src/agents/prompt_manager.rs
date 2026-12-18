@@ -220,6 +220,10 @@ struct SystemPromptContext {
     /// pages to them (AD-16). False in a subagent, a scheduled run, the CLI, `serve`, or a chat
     /// that switched the browser off.
     browser_tools_available: bool,
+    /// Biorouter Copilot has a tool this turn, direct or in the script catalogue, so the prompt
+    /// carries the Copilot section. A Copilot entry with no tools (hidden on this computer, or
+    /// withheld with a note) leaves the section out.
+    copilot_tools_available: bool,
     developer_shell_available: bool,
     developer_text_editor_available: bool,
     /// The tool is on the model's OWN tool list this turn, as opposed to
@@ -409,6 +413,7 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
             &mut extensions_info,
             crate::crew::tool_host::get().is_some(),
         );
+        leave_out_empty_sections(&mut extensions_info);
         if manager.composes_a_custom_prompt() {
             narrow_developer_guidance(&mut extensions_info);
         }
@@ -431,16 +436,17 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
     }
 }
 
-/// What the model is told about Crew in place of "no effective tools" where this process has no
-/// Crew tool host (an in-process terminal chat, WI-9): no chat here can be offered the person
-/// tools, so the sentence names the two places that can.
+/// What the model is told about Crew when it has no tools and this process has no Crew tool host
+/// (an in-process terminal chat, WI-9): no chat here can be offered the person tools, so the
+/// sentence names the two places that can.
 pub const CREW_NEEDS_THE_DAEMON: &str =
     "Crew actions as you need the desktop app or biorouter session --shared-daemon.";
 
-/// Give the Crew capability [`CREW_NEEDS_THE_DAEMON`] in place of the template's "loaded but has
-/// no effective tools" sentence, when `crew_host` is false and its effective roster is empty.
-/// With a host the empty roster has another cause (a subagent, an app's chat, a scheduled run)
-/// and keeps the template's sentence; a roster with any tool keeps its guidance.
+/// Give the Crew capability [`CREW_NEEDS_THE_DAEMON`] when `crew_host` is false and its effective
+/// roster is empty, where the section would otherwise be left out
+/// ([`leave_out_empty_sections`]). With a host the empty roster has another cause (a subagent,
+/// an app's chat, a scheduled run) and the section is left out; a roster with any tool keeps its
+/// guidance.
 ///
 /// The entry is replaced by one that carries only the sentence and no roster, which the
 /// template renders as the capability's instructions, so Crew's guidance for tools this chat
@@ -467,6 +473,17 @@ fn name_crew_without_a_host(extensions_info: &mut [ExtensionInfo], crew_host: bo
                 ExtensionInfo::capability(&info.name, CREW_NEEDS_THE_DAEMON, info.has_resources);
         }
     }
+}
+
+/// Leave out every capability and extension that is known to have no tools this turn and has no
+/// withheld note. Its section would say only that it has nothing, beside guidance for tools the
+/// model cannot call. A section with a withheld note stays, because the note tells the model why
+/// and what the person can do; an unknown roster stays, because nothing says it is empty (Crew's
+/// daemon sentence is one: [`name_crew_without_a_host`] runs first).
+fn leave_out_empty_sections(extensions_info: &mut Vec<ExtensionInfo>) {
+    extensions_info.retain(|info| {
+        !info.tool_roster_known || !info.available_tools.is_empty() || info.withheld_note.is_some()
+    });
 }
 
 /// The Developer tools its server instructions teach the model to use.
@@ -509,8 +526,9 @@ fn developer_guidance_for_roster(instructions: &str, roster: &[String]) -> Strin
         parts.push(
             "Use `shell` to run commands and for file-system work. Each command runs in its own \
              process, so a directory change or a sourced file does not carry over to the next \
-             call; chain dependent commands with `&&` in one call. Prefer `rg` to locate files or \
-             code. Avoid commands that print a large amount of output; write it to a file instead."
+             call; chain dependent commands in one call, as the `shell:` line below says. Prefer \
+             `rg` to locate files or code. Avoid commands that print a large amount of output; \
+             write it to a file instead."
                 .to_string(),
         );
     }
@@ -613,6 +631,21 @@ fn capability_has_tool(capabilities: &[ExtensionInfo], capability: &str, tool: &
     })
 }
 
+/// Biorouter Copilot's capability key (its extension name, kept for configuration
+/// compatibility), as [`prompt_name_key`] spells it.
+const COPILOT_CAPABILITY: &str = "computercontroller";
+
+/// The capability has at least one tool this turn, direct or in the script catalogue, the way
+/// [`capability_has_tool`] counts one: an unknown roster counts, and a withheld capability does
+/// not.
+fn capability_has_any_tool(capabilities: &[ExtensionInfo], capability: &str) -> bool {
+    capabilities.iter().any(|info| {
+        prompt_name_key(&info.name) == capability
+            && info.withheld_note.is_none()
+            && (!info.tool_roster_known || !info.available_tools.is_empty())
+    })
+}
+
 fn capability_has_direct_tool(
     capabilities: &[ExtensionInfo],
     capability: &str,
@@ -629,14 +662,12 @@ fn capability_has_direct_tool(
 /// compared as the template compares them: lowercased.
 const A2UI_CAPABILITY_NAMES: [&str; 3] = ["a2ui", "autovisualiser", "autovisualizer"];
 
-/// Give each capability with a known roster the tools a script imports because the model's own
-/// list does not carry them, sorted. Call only while Code Execution is on and `execute_code` is
-/// reachable: elsewhere a tool missing from the direct list is not reachable at all.
-fn mark_module_only_tools(capabilities: &mut [ExtensionInfo]) {
-    for info in capabilities
-        .iter_mut()
-        .filter(|info| info.tool_roster_known)
-    {
+/// Give each capability or extension with a known roster the tools a script imports because the
+/// model's own list does not carry them, sorted. Call only while Code Execution is on and
+/// `execute_code` is reachable: elsewhere a tool missing from the direct list is not reachable at
+/// all.
+fn mark_module_only_tools(entries: &mut [ExtensionInfo]) {
+    for info in entries.iter_mut().filter(|info| info.tool_roster_known) {
         let mut tools: Vec<String> = info
             .available_tools
             .iter()
@@ -683,7 +714,7 @@ fn build_system_prompt_context(
     code_execution_mode: bool,
     live_clock: String,
 ) -> SystemPromptContext {
-    let (mut capabilities, extensions): (Vec<_>, Vec<_>) = extensions_info
+    let (mut capabilities, mut extensions): (Vec<_>, Vec<_>) = extensions_info
         .into_iter()
         .partition(|info| info.classification == ExtensionClassification::Capability);
     let code_execute_available =
@@ -691,6 +722,7 @@ fn build_system_prompt_context(
     let scripts_reach_modules = code_execution_mode && code_execute_available;
     if scripts_reach_modules {
         mark_module_only_tools(&mut capabilities);
+        mark_module_only_tools(&mut extensions);
     }
     let figures = answer_figures(&capabilities, scripts_reach_modules);
     let answer_figures_available = figures.is_some();
@@ -735,6 +767,7 @@ fn build_system_prompt_context(
     let skill_load_available = capability_has_tool(&capabilities, "skills", "loadSkill");
     let knowledge_search_available = capability_has_tool(&capabilities, "knowledge", "kb_search");
     let browser_tools_available = capability_has_tool(&capabilities, "browser", "browser_open");
+    let copilot_tools_available = capability_has_any_tool(&capabilities, COPILOT_CAPABILITY);
 
     let developer_shell_available = capability_has_tool(&capabilities, "developer", "shell");
     let developer_text_editor_available =
@@ -789,6 +822,7 @@ fn build_system_prompt_context(
         skill_load_available,
         knowledge_search_available,
         browser_tools_available,
+        copilot_tools_available,
         current_date_time: manager.fixed_timestamp.clone().unwrap_or(live_clock),
         biorouter_mode,
         is_autonomous: biorouter_mode == BioRouterMode::Auto,
@@ -1463,11 +1497,8 @@ mod tests {
 
         let prompt = manager.builder().with_extension(restricted).build();
 
-        assert!(prompt.contains("## developer"), "{prompt}");
-        assert!(
-            prompt.contains("loaded but has no effective tools for this turn"),
-            "{prompt}"
-        );
+        // An empty effective roster leaves the section out, its stale guidance with it.
+        assert!(!prompt.contains("## developer"), "{prompt}");
         assert!(
             !prompt.contains("stale instructions that must not be followed"),
             "restricted capability guidance must not survive an empty effective roster: {prompt}"
@@ -1556,9 +1587,10 @@ mod tests {
     }
 
     /// With a host installed, an empty Crew roster has another cause (a subagent, an app's chat,
-    /// a scheduled run), so it keeps the stock sentence and never points at the daemon.
+    /// a scheduled run), so the section is left out like any other empty one, and nothing points
+    /// at the daemon.
     #[tokio::test]
-    async fn crew_with_a_host_keeps_the_stock_sentence() {
+    async fn crew_with_a_host_and_no_tools_is_left_out() {
         let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
         let host: std::sync::Arc<dyn crate::crew::tool_host::CrewToolHost> =
             std::sync::Arc::new(UnusedHost);
@@ -1566,17 +1598,17 @@ mod tests {
             build_with(&manager, vec![crew_with_no_tools()])
         })
         .await;
-        let crew = crew_section(&prompt);
-        assert!(
-            crew.contains("loaded but has no effective tools for this turn"),
-            "{crew}"
-        );
+        assert!(!prompt.contains("## crew"), "{prompt}");
         assert!(!prompt.contains(CREW_NEEDS_THE_DAEMON), "{prompt}");
+        assert!(
+            !prompt.contains("Never ask for a password"),
+            "Crew's guidance must not survive an empty roster: {prompt}"
+        );
     }
 
     /// The sentence needs Crew enabled: without the capability, or with tools in its roster,
-    /// nothing points at the daemon, even with no host. Another capability's empty roster keeps
-    /// the stock sentence.
+    /// nothing points at the daemon, even with no host. Another capability's empty roster leaves
+    /// its section out.
     #[tokio::test]
     async fn the_daemon_sentence_needs_crew_enabled_with_an_empty_roster() {
         let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
@@ -1594,10 +1626,7 @@ mod tests {
             !without_crew.contains(CREW_NEEDS_THE_DAEMON),
             "{without_crew}"
         );
-        assert!(
-            without_crew.contains("loaded but has no effective tools for this turn"),
-            "{without_crew}"
-        );
+        assert!(!without_crew.contains("## developer"), "{without_crew}");
         assert!(!with_tools.contains(CREW_NEEDS_THE_DAEMON), "{with_tools}");
         assert!(
             crew_section(&with_tools).contains("focused capability guidance"),
@@ -1720,10 +1749,201 @@ mod tests {
             assert!(!prompt.contains("browser_*"), "{prompt}");
             assert!(!prompt.contains("## Biorouter Browser"), "{prompt}");
             assert!(
-                prompt.contains("The\nBiorouter Browser is not offered in this chat"),
+                one_line(&prompt).contains("The Biorouter Browser is not offered in this chat"),
                 "{prompt}"
             );
         }
+    }
+
+    /// The web_scrape sentence for a chat without the Biorouter Browser, joined into one line.
+    const NO_BROWSER_SENTENCE: &str = "The Biorouter Browser is not offered in this chat: for the \
+        plain text of a public page use webdocuments web_scrape, or tell the person the browser \
+        is not available here.";
+
+    /// E-3: the Copilot section is there only when Copilot has a tool this turn. Hidden on this
+    /// computer, or withheld with a note, it leaves no section behind; the note itself stays.
+    #[test]
+    fn no_copilot_section_without_copilot_tools() {
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        let mut withheld = capability_with_tools("computercontroller", &[]);
+        withheld.withheld_note = Some("Biorouter Copilot is installed but not allowed yet.".into());
+        for (roster, note) in [
+            (vec![], false),
+            (
+                vec![capability_with_tools("computercontroller", &[])],
+                false,
+            ),
+            (vec![withheld], true),
+        ] {
+            let prompt = manager
+                .builder()
+                .with_extensions(roster.into_iter())
+                .build();
+            assert!(!prompt.contains("## Biorouter Copilot"), "{prompt}");
+            assert!(!prompt.contains("`perform_secondary_action`"), "{prompt}");
+            assert_eq!(
+                prompt.contains("Biorouter Copilot is installed but not allowed yet."),
+                note,
+                "{prompt}"
+            );
+        }
+        let offered = manager
+            .builder()
+            .with_extension(capability_with_tools("computercontroller", &["list_apps"]))
+            .build();
+        assert_eq!(offered.matches("## Biorouter Copilot").count(), 1);
+    }
+
+    /// The pointer to webdocuments for a chat without the Biorouter Browser is said once,
+    /// whether Copilot is offered or not, and never where the Browser is offered.
+    #[test]
+    fn the_no_browser_fallback_survives_without_copilot() {
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        let copilot = || capability_with_tools("computercontroller", &["get_app_state"]);
+        let browser = || capability_with_tools("browser", &["browser_open"]);
+        for (roster, expected) in [
+            (vec![], 1),
+            (vec![copilot()], 1),
+            (vec![browser()], 0),
+            (vec![copilot(), browser()], 0),
+        ] {
+            let prompt = one_line(
+                &manager
+                    .builder()
+                    .with_extensions(roster.into_iter())
+                    .build(),
+            );
+            assert_eq!(
+                prompt.matches(NO_BROWSER_SENTENCE).count(),
+                expected,
+                "{prompt}"
+            );
+        }
+    }
+
+    /// Every capability and extension with a `Tools:` line is covered by the one rule in the
+    /// header; no section repeats it.
+    #[test]
+    fn the_roster_warning_appears_once() {
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        let mut connector = ExtensionInfo::new("custom_connector", "connector guidance", false);
+        connector.tool_roster_known = true;
+        connector.available_tools = vec!["lookup".into()];
+        connector.directly_callable_tools = vec!["lookup".into()];
+        for mode in [false, true] {
+            let prompt = manager
+                .builder()
+                .with_extension(capability_with_tools("developer", &["shell"]))
+                .with_extension(capability_with_tools("todo", &["todo_write"]))
+                .with_extension(code_execution())
+                .with_extension(connector.clone())
+                .with_code_execution_mode(mode)
+                .build();
+            assert_eq!(
+                prompt.matches("call or claim only the tools").count(),
+                1,
+                "{prompt}"
+            );
+            assert!(!prompt.contains("Do not call or claim"), "{prompt}");
+            assert!(
+                prompt.contains("Tools: `custom_connector__lookup` (direct)."),
+                "{prompt}"
+            );
+        }
+    }
+
+    /// An extension reached only from a Code Execution script names the tools it imports and
+    /// where from, in the same one line a capability uses.
+    #[test]
+    fn an_extension_names_the_tools_it_imports() {
+        let mut connector = ExtensionInfo::new("custom_connector", "connector guidance", false);
+        connector.tool_roster_known = true;
+        connector.available_tools = vec!["lookup".into(), "fetch".into()];
+        let prompt = prompt_with(vec![connector.clone(), code_execution()], true);
+        assert!(
+            prompt.contains(
+                "Tools: `fetch`, `lookup` (in `code_execution__execute_code`, import from \
+                 \"custom_connector\")."
+            ),
+            "{prompt}"
+        );
+        // Without Code Execution nothing reaches them, and the line says so.
+        let prompt = prompt_with(vec![connector, code_execution()], false);
+        assert!(
+            prompt.contains("No tool from this extension is directly callable this turn."),
+            "{prompt}"
+        );
+        assert!(!prompt.contains(IMPORTED), "{prompt}");
+    }
+
+    /// A capability or an extension known to have no tools this turn, and with no note saying
+    /// why, has no section at all: not its heading, not a sentence that it is empty, not its
+    /// instructions.
+    #[test]
+    fn an_empty_capability_without_a_note_is_left_out() {
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        let mut empty_capability =
+            ExtensionInfo::capability("knowledge", "knowledge guidance", false);
+        empty_capability.tool_roster_known = true;
+        let mut empty_extension =
+            ExtensionInfo::new("custom_connector", "connector guidance", false);
+        empty_extension.tool_roster_known = true;
+        let prompt = manager
+            .builder()
+            .with_extension(empty_capability)
+            .with_extension(empty_extension)
+            .with_extension(capability_with_tools("todo", &["todo_write"]))
+            .build();
+        for gone in [
+            "## knowledge",
+            "knowledge guidance",
+            "## custom_connector",
+            "connector guidance",
+            "no effective tools",
+        ] {
+            assert!(!prompt.contains(gone), "{gone}: {prompt}");
+        }
+        assert!(prompt.contains("## todo"), "{prompt}");
+        assert!(
+            prompt.contains("No third-party extensions are loaded for this turn."),
+            "{prompt}"
+        );
+    }
+
+    /// A capability withheld with a note keeps its section and its note even with no tools, so
+    /// the model can say why and what the person can do.
+    #[test]
+    fn an_empty_capability_with_a_withheld_note_stays() {
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        let mut withheld = capability_with_tools("knowledge", &[]);
+        withheld.instructions = "knowledge guidance".into();
+        withheld.withheld_note = Some("Knowledge is not used in this chat.".into());
+        let prompt = manager.builder().with_extension(withheld).build();
+        assert!(prompt.contains("## knowledge"), "{prompt}");
+        assert!(
+            prompt.contains("Knowledge is not used in this chat."),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("knowledge guidance"), "{prompt}");
+    }
+
+    /// Without a Crew host, an empty Crew roster keeps its daemon sentence while an empty
+    /// Developer roster beside it is left out.
+    #[tokio::test]
+    async fn crew_without_a_host_keeps_its_sentence() {
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        let mut developer = ExtensionInfo::capability("developer", "developer guidance", false);
+        developer.tool_roster_known = true;
+        let prompt = crate::crew::tool_host::with_host_for_tests(None, async {
+            build_with(&manager, vec![crew_with_no_tools(), developer])
+        })
+        .await;
+        assert!(
+            crew_section(&prompt).contains(CREW_NEEDS_THE_DAEMON),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("## developer"), "{prompt}");
+        assert!(!prompt.contains("developer guidance"), "{prompt}");
     }
 
     #[test]
@@ -2207,9 +2427,12 @@ mod tests {
         "kb_write_page",
     ];
 
-    /// The line a2ui reads in Code Execution mode after "Directly callable this turn".
-    const A2UI_IMPORTS: &str = "Call `describe_catalog`, `describe_figure`, `render_dashboard`, \
-        `render_figure` inside `code_execution__execute_code` by importing them from \"a2ui\".";
+    /// The import half of a2ui's `Tools:` line in Code Execution mode, after its direct tool.
+    const A2UI_IMPORTS: &str = "`describe_catalog`, `describe_figure`, `render_dashboard`, \
+        `render_figure` (in `code_execution__execute_code`, import from \"a2ui\").";
+
+    /// What a `Tools:` line says of the tools a script imports.
+    const IMPORTED: &str = "(in `code_execution__execute_code`, import from";
 
     /// A capability with a known roster of `tools`, of which only `direct` is on the model's own list.
     fn partly_direct(name: &str, tools: &[&str], direct: &[&str]) -> ExtensionInfo {
@@ -2234,17 +2457,17 @@ mod tests {
             .build()
     }
 
-    /// One capability's roster lines: everything after its heading up to the closing
-    /// "Do not call or claim" line.
+    /// One capability's roster: the `Tools:` line under its heading.
     fn roster_lines<'a>(prompt: &'a str, name: &str) -> &'a str {
         let heading = format!("\n## {name}\n");
         let (_, rest) = prompt
             .split_once(heading.as_str())
             .expect("the capability's heading");
-        let (roster, _) = rest
-            .split_once("Do not call or claim")
-            .expect("the roster's closing line");
-        roster.trim()
+        let section = rest.split("\n## ").next().unwrap_or(rest);
+        section
+            .lines()
+            .find(|line| line.starts_with("Tools: "))
+            .expect("the capability's Tools line")
     }
 
     /// Tool Routing's figure bullet, as rendered, or `None` when the prompt has none.
@@ -2267,20 +2490,18 @@ mod tests {
         let a2ui = partly_direct("a2ui", &A2UI_TOOLS, &["present_surface"]);
         let prompt = prompt_with(vec![a2ui, code_execution()], true);
         let roster = roster_lines(&prompt, "a2ui");
-        assert!(
-            roster.contains("Directly callable this turn: `a2ui__present_surface`."),
-            "{roster}"
-        );
-        assert!(roster.contains(A2UI_IMPORTS), "{roster}");
         assert_eq!(
-            roster.matches("by importing them from").count(),
-            1,
+            roster,
+            format!("Tools: `a2ui__present_surface` (direct); {A2UI_IMPORTS}"),
             "{roster}"
         );
+        assert_eq!(roster.matches(IMPORTED).count(), 1, "{roster}");
         let (_, capabilities) = prompt.split_once("# Enabled Capabilities").unwrap();
         let (capabilities, _) = capabilities.split_once("# Loaded Extensions").unwrap();
         assert!(!capabilities.contains("()"), "{capabilities}");
-        assert!(!capabilities.contains("Call  inside"), "{capabilities}");
+        for empty_group in ["Tools:  ", "Tools: .", "Tools: (", "; (in"] {
+            assert!(!capabilities.contains(empty_group), "{capabilities}");
+        }
 
         let counter = crate::token_counter::create_token_counter()
             .await
@@ -2306,7 +2527,7 @@ mod tests {
 
     #[test]
     fn only_a_partly_direct_known_roster_under_code_execution_names_imports() {
-        let imports = "by importing them from";
+        let imports = IMPORTED;
         // Every tool direct: nothing is imported.
         let direct = capability_with_tools("a2ui", &A2UI_TOOLS);
         assert!(!prompt_with(vec![direct, code_execution()], true).contains(imports));
@@ -2824,14 +3045,14 @@ mod tests {
     }
 
     /// The whole small-local overlay as a small model sees it in the
-    /// reporter's setup — Code Execution mode on, Developer reachable only
-    /// through `execute_code`. Snapshotted alone, so a base-prompt edit does
-    /// not churn it.
+    /// reporter's setup, Code Execution mode on, with the roster that mode now
+    /// gives: `shell` and `text_editor` are direct calls there too
+    /// (`reply_parts::survives_code_execution_filter`). Snapshotted alone, so a
+    /// base-prompt edit does not churn it.
     #[test]
     fn small_local_overlay_under_code_execution() {
         let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
-        let mut developer = capability_with_tools("developer", &["shell", "text_editor"]);
-        developer.directly_callable_tools.clear();
+        let developer = capability_with_tools("developer", &["shell", "text_editor"]);
         let prompt = manager
             .builder()
             .with_extension(developer)
@@ -2991,9 +3212,8 @@ Run long work with background=true, wait with `shell_status`, stop it with `shel
         assert_eq!(prompt.matches(CUSTOM).count(), 1, "{prompt}");
         for needed in [
             "# Current Tool State",
-            "Effective module tools: `shell`.",
-            "Directly callable this turn: `developer__shell`.",
-            "Do not call or claim any tool from this capability that is absent",
+            "Tools: `developer__shell` (direct).",
+            "Where a section has a `Tools:` line, call or claim only the tools that line lists.",
             "Yield the turn after registering a host watch",
             "Before reporting a task complete, verify it",
             "<tool-output untrusted=\"true\" tool=\"...\">",
@@ -3022,6 +3242,27 @@ Run long work with background=true, wait with `shell_status`, stop it with `shel
         for stock_only in ["You are Biorouter", "# Response Guidelines", "# Ambiguity"] {
             assert!(!prompt.contains(stock_only), "{stock_only:?} in:\n{prompt}");
         }
+    }
+
+    /// The narrowed shell sentence names no chaining operator: Windows PowerShell 5.1 has no
+    /// `&&`. It points at the `shell:` fact line the server reports, which it keeps.
+    #[test]
+    fn narrowed_shell_guidance_does_not_hard_code_and_and() {
+        let narrowed = developer_guidance_for_roster(DEVELOPER_INSTRUCTIONS, &["shell".into()]);
+        assert!(!narrowed.contains("&&"), "{narrowed}");
+        assert!(
+            narrowed
+                .contains("chain dependent commands in one call, as the `shell:` line below says"),
+            "{narrowed}"
+        );
+        let sentence = narrowed.find("as the `shell:` line below says").unwrap();
+        let fact = narrowed
+            .find("\nshell: /bin/bash")
+            .expect("the shell fact line is kept");
+        assert!(
+            sentence < fact,
+            "the fact line comes after the sentence: {narrowed}"
+        );
     }
 
     /// Developer's server text names every Developer tool. Under a partial

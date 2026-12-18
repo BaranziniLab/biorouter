@@ -2,5 +2,4 @@
 source: crates/biorouter/src/agents/prompt_manager.rs
 expression: "roster_lines(&prompt, \"decisions\")"
 ---
-Effective module tools: `decide`, `decision_models`.
-Directly callable this turn: `decisions__decide`, `decisions__decision_models`.
+Tools: `decisions__decide`, `decisions__decision_models` (direct).

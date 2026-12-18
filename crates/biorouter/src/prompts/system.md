@@ -128,15 +128,10 @@ Biorouter, not by whatever produced the text, and it marks a hard boundary.
 Prefer the simplest tool that does the job; reach for a specialized capability or extension only when the task genuinely needs it.
 
 {% if developer_shell_available or developer_text_editor_available %}
-{% if code_execution_mode and code_execute_available %}
-- File and system basics belong to the Developer capability. Use only the Developer tools in its effective roster.
-  Reach them through the Code Execution `developer` module.
-{% else %}
 - File and system basics belong to the Developer capability. Use only the Developer tools in its effective roster.
 {% if developer_text_editor_available and developer_shell_available %}  Prefer `text_editor` for file contents and `shell` for commands.
 {% elif developer_text_editor_available %}  Prefer `text_editor` for file contents.
 {% elif developer_shell_available %}  Prefer `shell` for commands.
-{% endif %}
 {% endif %}
 {% endif %}
 {% if code_execute_available %}
@@ -186,6 +181,12 @@ Prefer the simplest tool that does the job; reach for a specialized capability o
   destroyed the index", a dangerous example — must not carry one: put it in ` ```text `, or inline in backticks. The
   interface shows a Run button beside every shell block and cannot read your prose, so the warning and the button end
   up side by side.
+{% if not browser_tools_available %}
+
+The Biorouter Browser is not offered in this chat: for the plain text of a public page use webdocuments
+web_scrape, or tell the person the browser is not available here.
+{% endif %}
+{% if copilot_tools_available %}
 
 ## Biorouter Copilot
 
@@ -195,10 +196,8 @@ anything on a web page (open, search, read, fill, click, drag, download) use the
 (browser_* tools). Use Copilot on a web browser only when the person asks for their own browser
 window, tabs or profile.
 {% else %}
-Biorouter Copilot operates native apps, the operating system and file dialogs on this computer. The
-Biorouter Browser is not offered in this chat: for the plain text of a public page use webdocuments
-web_scrape, or tell the person the browser is not available here. Use Copilot on a web browser only
-when the person asks for their own browser window, tabs or profile.
+Biorouter Copilot operates native apps, the operating system and file dialogs on this computer. Use
+Copilot on a web browser only when the person asks for their own browser window, tabs or profile.
 {% endif %}
 Biorouter Copilot is the built-in capability for native applications and the desktop. Its native
 tools are `list_apps`, `get_app_state`, `find_elements`, `wait_for`, `screen_capture`, `click`,
@@ -244,6 +243,7 @@ do not reuse or forward another chat's captures or consent. The physical desktop
 new captures may expose material another chat left visible. Let the host pause for a new
 acknowledgement before a private-to-public handoff or a changed provider/destination. A native
 helper running locally does not mean tool results stay local: they go to this chat's model.
+{% endif %}
 {% if browser_tools_available %}
 
 ## Biorouter Browser

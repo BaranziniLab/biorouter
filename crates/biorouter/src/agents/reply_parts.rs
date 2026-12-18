@@ -706,10 +706,19 @@ pub(crate) fn survives_code_execution_filter(
         // refused there with "call it directly" (live check F6). Directly callable, the view is
         // drawn and a waiting question holds the turn for its answer.
         || tool_name == A2UI_VIEW_TOOL
+        // The two everyday file and command tools, by exact name. A model reaches for them on
+        // nearly every task, and a script around each call costs a round of JavaScript for one
+        // command. They stay in the catalogue too, so a script can still import them. Their job
+        // tools (`shell_status`, `shell_kill`) stay in scripts.
+        || DIRECT_FILE_AND_COMMAND_TOOLS.contains(&tool_name)
 }
 
 /// The one A2UI tool a chat in Code Execution mode keeps on its roster.
 const A2UI_VIEW_TOOL: &str = "a2ui__present_surface";
+
+/// The Developer tools a chat in Code Execution mode keeps on its roster as well as in the
+/// script catalogue.
+const DIRECT_FILE_AND_COMMAND_TOOLS: [&str; 2] = ["developer__shell", "developer__text_editor"];
 
 /// The tools a Code Execution script may never call, which the model therefore calls
 /// directly. ONE predicate answers both lists:
@@ -883,6 +892,9 @@ pub(crate) fn can_request_background(tool_name: &str) -> bool {
 /// Put the background option on every tool that may run in the background, `excluded` aside:
 /// the interface's frontend tools, and the ones only this chat's agent loop may run
 /// ([`names_run_only_from_the_agent_loop`]).
+///
+/// A tool whose own schema already has a `background` parameter runs itself in the background,
+/// so it keeps that one way and gets no second one from the host.
 pub(crate) fn add_background_option(
     tools: &mut [Tool],
     excluded: &HashSet<String>,
@@ -892,7 +904,10 @@ pub(crate) fn add_background_option(
     }
     let mut offered = HashSet::new();
     for tool in tools {
-        if excluded.contains(tool.name.as_ref()) || !can_request_background(&tool.name) {
+        if excluded.contains(tool.name.as_ref())
+            || !can_request_background(&tool.name)
+            || declares_its_own_background(tool)
+        {
             continue;
         }
         let mut schema = (*tool.input_schema).clone();
@@ -917,6 +932,17 @@ pub(crate) fn add_background_option(
         offered.insert(tool.name.to_string());
     }
     offered
+}
+
+/// The parameter a tool declares when it can run itself in the background.
+const OWN_BACKGROUND_PARAMETER: &str = "background";
+
+/// Does `tool`'s input schema declare its own `background` parameter?
+fn declares_its_own_background(tool: &Tool) -> bool {
+    tool.input_schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .is_some_and(|properties| properties.contains_key(OWN_BACKGROUND_PARAMETER))
 }
 
 pub(crate) fn take_background_option(call: &mut CallToolRequestParams) -> Result<bool, ErrorData> {
@@ -995,6 +1021,41 @@ mod background_option_tests {
         assert_eq!(tools[3].input_schema, original);
         assert_eq!(tools[4].input_schema, extension_schema);
         assert_eq!(tools[5].input_schema, original);
+    }
+
+    /// A tool that can already run itself in the background keeps that one way: the host adds
+    /// no second background option beside its own `background` parameter. Generic: it reads
+    /// the schema, never the tool's name.
+    #[test]
+    fn a_tool_with_its_own_background_parameter_gets_no_second_one() {
+        let plain = Arc::new(serde_json::Map::from_iter([(
+            "type".into(),
+            serde_json::json!("object"),
+        )]));
+        let own = Arc::new(serde_json::Map::from_iter([
+            ("type".into(), serde_json::json!("object")),
+            (
+                "properties".into(),
+                json!({ "command": { "type": "string" }, "background": { "type": "boolean" } }),
+            ),
+        ]));
+        let mut tools = vec![
+            Tool::new("fixture__runs_itself", "own background", Arc::clone(&own)),
+            Tool::new("fixture__one_shot", "one-shot call", Arc::clone(&plain)),
+            Tool::new(TOOL_JOB, "job actions", Arc::clone(&plain)),
+        ];
+        assert_eq!(
+            add_background_option(&mut tools, &HashSet::new()),
+            HashSet::from(["fixture__one_shot".to_owned()])
+        );
+        assert_eq!(tools[0].input_schema, own, "its own schema is untouched");
+        assert!(tools[0].input_schema["properties"]
+            .get(BACKGROUND_FIELD)
+            .is_none());
+        assert_eq!(
+            tools[1].input_schema["properties"][BACKGROUND_FIELD]["type"],
+            "boolean"
+        );
     }
 
     #[test]
@@ -2650,8 +2711,11 @@ mod tests {
     /// tokens from 26,694 to 0). Two consecutive turns, with every platform
     /// extension loaded and the chat changing in between the way a turn
     /// changes it (messages stored, the checklist written, the clock moving),
-    /// must render an identical prompt and identical tools.
+    /// must render an identical prompt and identical tools. Serial with the tests that set the
+    /// workspace services override: whether a tool gets the host's background option reads that
+    /// process-global slot, so a neighbour setting it between the two turns would change a tool.
     #[tokio::test]
+    #[serial_test::serial(workspace_services)]
     async fn two_consecutive_turns_send_an_identical_system_prompt_and_tools() -> anyhow::Result<()>
     {
         use crate::agents::extension::{ExtensionConfig, PLATFORM_EXTENSIONS};
@@ -2873,9 +2937,10 @@ mod tests {
         for name in ["a2ui__render_figure", "a2ui__describe_catalog"] {
             assert!(!survives_code_execution_filter(name, &prefix, &no_frontend));
         }
-        // Dropped: everything the model is supposed to reach through code.
+        // Dropped: everything the model is supposed to reach through code, the shell's job
+        // tools included.
         assert!(!survives_code_execution_filter(
-            "developer__shell",
+            "developer__shell_status",
             &prefix,
             &no_frontend
         ));
@@ -3331,7 +3396,7 @@ mod tests {
             ));
         }
         assert!(!survives_code_execution_filter(
-            "developer__shell",
+            "developer__shell_status",
             "code_execution__",
             &frontend
         ));
@@ -3340,6 +3405,198 @@ mod tests {
             "code_execution__",
             &frontend
         ));
+    }
+
+    /// The two everyday Developer tools survive the Code Execution filter by their exact names,
+    /// and nothing else of Developer's does: not the shell's job tools, and not a look-alike
+    /// name from another extension.
+    #[test]
+    fn shell_and_text_editor_stay_direct_and_importable_in_code_execution_mode() {
+        let frontend = HashSet::new();
+        for name in ["developer__shell", "developer__text_editor"] {
+            assert!(
+                survives_code_execution_filter(name, "code_execution__", &frontend),
+                "{name} must stay directly callable"
+            );
+        }
+        for name in [
+            "developer__shell_status",
+            "developer__shell_kill",
+            "developer__analyze",
+            "docker__shell",
+            "developer__shell_x",
+        ] {
+            assert!(
+                !survives_code_execution_filter(name, "code_execution__", &frontend),
+                "{name} stays in scripts"
+            );
+        }
+    }
+
+    /// Clears the workspace services override when a test ends, pass or panic.
+    struct ClearWorkspaceServices;
+
+    impl Drop for ClearWorkspaceServices {
+        fn drop(&mut self) {
+            crate::workspace_services::clear_test_override();
+        }
+    }
+
+    /// C, end to end on a real agent with Developer and Code Execution: the model's roster has
+    /// `developer__shell` and `developer__text_editor` as direct calls, the shell with its own
+    /// `background` parameter and no second one from the host, while the shell's job tools stay
+    /// in scripts. The script catalogue still lists all of Developer's tools, so a script can
+    /// import the two direct ones as well. The rendered Developer section places each tool
+    /// exactly where the roster has it.
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn code_execution_roster_has_shell_direct_with_one_background_and_job_tools_in_scripts(
+    ) -> anyhow::Result<()> {
+        // A daemon stand-in, so the host's own background option is in force for this chat.
+        crate::workspace_services::set_for_tests(Some(Arc::new(
+            crate::workspace_services::NullServices,
+        )));
+        let _clear = ClearWorkspaceServices;
+
+        let dir = tempfile::TempDir::new()?;
+        let sessions = Arc::new(crate::session::SessionManager::new(
+            dir.path().join("sessions"),
+        ));
+        let agent = Agent::with_config(crate::agents::AgentConfig::new(
+            Arc::clone(&sessions),
+            Arc::new(crate::config::permission::PermissionManager::new(
+                dir.path().join("config"),
+            )),
+            None,
+            crate::config::BioRouterMode::Auto,
+        ));
+        agent
+            .extension_manager
+            .set_working_dir(dir.path().to_path_buf())
+            .await;
+        agent
+            .add_extension(crate::agents::extension::ExtensionConfig::Builtin {
+                name: "developer".into(),
+                description: "developer".into(),
+                display_name: Some("Developer".into()),
+                timeout: Some(300),
+                bundled: Some(true),
+                available_tools: vec![],
+            })
+            .await?;
+        agent
+            .add_extension(crate::agents::extension::ExtensionConfig::Platform {
+                name: CODE_EXECUTION_EXTENSION.into(),
+                description: "code execution".into(),
+                bundled: Some(true),
+                available_tools: vec![],
+            })
+            .await?;
+        let session = sessions
+            .create_session(dir.path().to_path_buf(), "A chat".into(), SessionType::User)
+            .await?;
+        let provider: Arc<dyn Provider> = Arc::new(MockProvider {
+            model_config: ModelConfig::new("test-model")?,
+        });
+        agent
+            .update_provider(Arc::clone(&provider), &session.id)
+            .await?;
+
+        let surface = agent
+            .prepare_model_tool_surface(&session.id, &provider)
+            .await;
+        assert!(
+            surface.code_execution_active,
+            "precondition: Code Execution narrowing must be in force, else this proves nothing"
+        );
+        let direct = |name: &str| {
+            surface
+                .directly_callable_tools
+                .iter()
+                .find(|tool| tool.name == name)
+                .cloned()
+        };
+        assert!(
+            direct(TOOL_JOB).is_some(),
+            "precondition: the host's background option must be on offer"
+        );
+        assert!(
+            surface
+                .directly_callable_tools
+                .iter()
+                .any(|tool| tool.input_schema["properties"]
+                    .get(BACKGROUND_FIELD)
+                    .is_some()),
+            "precondition: some direct tool must carry the host's background option"
+        );
+
+        let shell = direct("developer__shell").expect("the shell is a direct call");
+        assert!(
+            shell.input_schema["properties"].get("background").is_some(),
+            "the shell keeps its own background parameter: {:?}",
+            shell.input_schema
+        );
+        assert!(
+            shell.input_schema["properties"]
+                .get(BACKGROUND_FIELD)
+                .is_none(),
+            "no second background option beside the shell's own"
+        );
+        assert!(direct("developer__text_editor").is_some());
+        for name in ["developer__shell_status", "developer__shell_kill"] {
+            assert!(direct(name).is_none(), "{name} stays in scripts");
+        }
+
+        let catalogue: Vec<String> = agent
+            .extension_manager
+            .get_prefixed_tools_excluding_for(CODE_EXECUTION_EXTENSION, None, Some(&session.id))
+            .await?
+            .into_iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+        for name in [
+            "developer__shell",
+            "developer__text_editor",
+            "developer__shell_status",
+            "developer__shell_kill",
+        ] {
+            assert!(
+                catalogue.iter().any(|listed| listed == name),
+                "{name} must stay importable: {catalogue:?}"
+            );
+        }
+
+        let (_tools, _toolshim_tools, system_prompt) = agent
+            .prepare_tools_and_prompt(&session.id, dir.path())
+            .await?;
+        let developer = system_prompt
+            .split("\n## ")
+            .find(|section| section.starts_with("developer\n"))
+            .unwrap_or_else(|| panic!("no developer section in:\n{system_prompt}"));
+        let tools_line = developer
+            .lines()
+            .find(|line| line.starts_with("Tools: "))
+            .unwrap_or_else(|| panic!("no Tools line in:\n{developer}"));
+        assert!(
+            tools_line.contains("`developer__shell`")
+                && tools_line.contains("`developer__text_editor`")
+                && tools_line.contains("(direct)"),
+            "{tools_line}"
+        );
+        let (direct_part, imported_part) = tools_line
+            .split_once("; ")
+            .unwrap_or_else(|| panic!("the job tools are imported: {tools_line}"));
+        for name in ["shell_status", "shell_kill"] {
+            assert!(
+                imported_part.contains(&format!("`{name}`")),
+                "{name} is imported: {tools_line}"
+            );
+            assert!(
+                !direct_part.contains(name),
+                "{name} is not direct: {tools_line}"
+            );
+        }
+        Ok(())
     }
 
     /// The CLASS guard, and the thing that was missing while issue #141 was
