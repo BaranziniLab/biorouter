@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::final_output_tool::FinalOutputTool;
 use super::platform_tools;
+use super::provider_recovery::{Repair, RequestRecovery, POLICY_STOP};
 /// Re-exported for [`crate::scheduler`], which classifies a finished scheduled
 /// run and has to be able to recognise one that stopped because a permission
 /// prompt expired with nobody there to answer it.
@@ -3247,6 +3248,11 @@ pub(crate) const GOAL_NOT_JUDGED_AT_USAGE_LIMIT: &str = "The /goal was not check
 /// branches that matched its old markers (`content_filter_error`,
 /// `(content_filter)`) matched nothing any more, and are gone.
 fn provider_retry_notice(error: &ProviderError, attempt: u32, limit: u32) -> String {
+    if Repair::for_error(error).is_some() {
+        return format!(
+            "The model rejected part of the request. Trying a simpler version ({attempt}/{limit})…"
+        );
+    }
     let said = error.to_string();
     let reason = said.trim_end().trim_end_matches(['.', '!', '?']).trim_end();
     format!("The model call failed: {reason}. Trying again ({attempt}/{limit})…")
@@ -16466,6 +16472,7 @@ impl Agent {
             let mut done_gate_iterations: u32 = 0;
             let mut stall_watch = crate::agents::stall::StallWatch::default();
             let mut mistakes = crate::agents::mistakes::MistakeTracker::default();
+            let mut request_recovery = RequestRecovery::default();
             // Set once the stall check has told the model to wrap up: the action
             // count by which this turn must be over, so a model that ignores the
             // give-up instruction and keeps calling tools cannot spin all the way
@@ -17008,16 +17015,24 @@ impl Agent {
                 let conversation_with_moim = match signed_replay_context.as_ref() {
                     Some(replay) => replay.clone(),
                     None => {
-                        self.assemble_turn_context(
+                        let context = self.assemble_turn_context(
                             &session_config.id,
                             &conversation,
                             &working_dir,
                             cancel_token.as_ref(),
                         )
-                        .await
+                        .await;
+                        request_recovery.project(context)
                     }
                 };
 
+                // A tool roster can be refreshed between iterations. Enforce
+                // the fallback at the point we issue the request and bridge.
+                if request_recovery.without_tools() {
+                    tools.clear();
+                    toolshim_tools.clear();
+                    bridge_plan = None;
+                }
                 let iteration_provider = Arc::clone(&reply_provider);
                 Box::pin(self.check_crew_before_request(
                     &session_config.id, &iteration_provider, rebuilt_for_effort
@@ -17309,6 +17324,15 @@ impl Agent {
                         break;
                     }
 
+                    // A filter verdict can be followed by usage metadata. Drain
+                    // that accounting, never a tool call or a retryable error.
+                    if matches!(pending_turn_abort, Some((TurnAbortCode::ProviderFailure { kind: crate::providers::errors::ProviderErrorKind::Policy }, _))) {
+                        if let Ok((_, Some(usage), _)) = next {
+                            turn_usage = Some(usage);
+                        }
+                        continue;
+                    }
+
                     if let Some(held) = released_at_error.take() {
                         if let Some(message) =
                             released_at_error_outcome(*held, &next, &mistakes, &mistake_config)
@@ -17378,7 +17402,37 @@ impl Agent {
                                 turn_usage = Some(usage.clone());
                             }
 
+                            if last_finish_reason.as_deref().is_some_and(crate::providers::errors::policy_finish) {
+                                let retracted = mirrored_catalog.take_unlanded();
+                                if !retracted.is_empty() {
+                                    yield AgentEvent::ToolCallsRetracted { ids: retracted };
+                                }
+                                let message = named(assistant_text(POLICY_STOP).user_only());
+                                yield AgentEvent::Message(message.clone());
+                                messages_to_add.push(message);
+                                pending_turn_abort = Some((
+                                    TurnAbortCode::ProviderFailure { kind: crate::providers::errors::ProviderErrorKind::Policy },
+                                    POLICY_STOP.to_owned(),
+                                ));
+                                continue;
+                            }
+
                             if let Some(response) = response {
+                                if request_recovery.without_tools() && response.content.iter().any(|part| matches!(part,
+                                    MessageContent::ToolRequest(_) | MessageContent::FrontendToolRequest(_))) {
+                                    let retracted = mirrored_catalog.take_unlanded();
+                                    if !retracted.is_empty() {
+                                        yield AgentEvent::ToolCallsRetracted { ids: retracted };
+                                    }
+                                    let notice = "The provider rejected the tool list and the model still needs a tool. Please review the enabled tools before continuing.";
+                                    let message = named(assistant_text(notice).user_only());
+                                    yield AgentEvent::Message(message.clone());
+                                    messages_to_add.push(message);
+                                    pending_turn_abort = Some((TurnAbortCode::ProviderFailure {
+                                        kind: crate::providers::errors::ProviderErrorKind::InvalidRequest,
+                                    }, notice.to_owned()));
+                                    break;
+                                }
                                 made_user_visible_progress |=
                                     message_has_user_visible_progress(&response);
                                 ever_made_user_visible_progress |= made_user_visible_progress;
@@ -18331,6 +18385,11 @@ impl Agent {
                             );
                             match mistakes.observe_provider_error(&mistake_config, provider_err, retry_point) {
                                 crate::agents::mistakes::ProviderErrorAction::Recover { notice, attempt, limit } => {
+                                    if let Some(repair) = Repair::for_error(provider_err) {
+                                        request_recovery.remember(repair, conversation_with_moim.messages());
+                                    } else if notice.is_none() {
+                                        request_recovery.retry_before_output(provider_err);
+                                    }
                                     warn!(
                                         error_type = provider_err.telemetry_type(),
                                         attempt,
@@ -18356,10 +18415,7 @@ impl Agent {
                                         provider_retry_notice(provider_err, attempt, limit),
                                     ));
                                     // Model-visible only: the hint is loop plumbing, and
-                                    // the user already has the notification above. None
-                                    // when nothing reached the conversation: the retry is
-                                    // then the same request, so the model answers what
-                                    // it was asked rather than the note (`RetryPoint`).
+                                    // the user already has the notification above.
                                     if let Some(notice) = notice {
                                         let note = model_only_user_text_with_new_id(
                                             crate::tool_inspection::frame_loop_warnings(
@@ -18393,14 +18449,18 @@ impl Agent {
                                     );
                                     // #59: named before the yield, persisted under
                                     // the same id below.
-                                    let message = named(assistant_text(notice));
+                                    let message = named(assistant_text(&notice).user_only());
                                     yield AgentEvent::Message(message.clone());
                                     messages_to_add.push(message);
                                     pending_turn_abort = Some((
                                         TurnAbortCode::ProviderFailure {
                                             kind: provider_err.kind(),
                                         },
-                                        provider_err.to_string(),
+                                        if provider_err.kind() == crate::providers::errors::ProviderErrorKind::Policy || Repair::for_error(provider_err).is_some() {
+                                            notice.to_owned()
+                                        } else {
+                                            provider_err.to_string()
+                                        },
                                     ));
                                     break;
                                 }
@@ -18491,6 +18551,9 @@ impl Agent {
                     // A usage limit stopped the turn inside the stream loop (the
                     // context-overflow arm). No retry logic and no exit gates:
                     // the turn ends below once this iteration is stored.
+                } else if did_recover_provider_error_this_iteration {
+                    // The next request carries a specific recovery instruction.
+                    // Supervision and final-output reminders must not replace it.
                 } else if did_restart_for_catalog_this_iteration {
                     // Resume only after the completed tool records become durable below.
                 } else if did_restart_for_steer_this_iteration {
@@ -18555,6 +18618,19 @@ impl Agent {
                                 ));
                             }
                         }
+                } else if request_recovery.without_tools() && !did_recovery_compact_this_iteration {
+                    // Never ask repeatedly for a mandatory tool we withheld.
+                    if self.final_output_tool.lock().await.is_some() || !made_user_visible_progress {
+                        let notice = "The provider rejected the tool list and the task could not finish without tools. Please review the enabled tools before continuing.";
+                        let message = named(assistant_text(notice).user_only());
+                        yield AgentEvent::Message(message.clone());
+                        messages_to_add.push(message);
+                        pending_turn_abort = Some((TurnAbortCode::ProviderFailure {
+                            kind: crate::providers::errors::ProviderErrorKind::InvalidRequest,
+                        }, notice.to_owned()));
+                    } else {
+                        exit_chat = true;
+                    }
                 } else if no_tools_called {
                     // Observability: a turn that ends without a tool call is either a
                     // natural completion ("stop") or an unreported end (None).
@@ -18595,14 +18671,6 @@ impl Agent {
                         }
                         } else if did_recovery_compact_this_iteration {
                         // Avoid setting exit_chat; continue from last user message in the conversation
-                        } else if did_recover_provider_error_this_iteration {
-                        // BR-66: the provider call failed recoverably and any hint is
-                        // already in `messages_to_add`. No tool ran and the model said
-                        // nothing, so this is not a finished turn — take the retry
-                        // rather than ending the turn (or handing it to the retry
-                        // manager, whose job is a *completed* response that failed
-                        // validation). Bounded by `provider_error_retries`, and by
-                        // `max_turns` like every other iteration.
                         } else if !made_user_visible_progress
                             && !reply_said_something
                             && !is_token_cancelled(&cancel_token)
@@ -19221,7 +19289,11 @@ impl Agent {
                 if matches!(code, TurnAbortCode::ProviderFailure { .. }) {
                     self.provider_failed_last_turn.store(true, Ordering::SeqCst);
                 }
+                let policy_stop = matches!(code, TurnAbortCode::ProviderFailure { kind: crate::providers::errors::ProviderErrorKind::Policy });
                 yield AgentEvent::TurnAborted { code, message };
+                if policy_stop {
+                    return;
+                }
             }
 
             // BR-12: the turn is complete — the agent loop drained and control is

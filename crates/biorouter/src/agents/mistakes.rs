@@ -52,6 +52,7 @@
 //! behaviour), and each threshold has its own key
 //! (see [`MistakeConfig::from_config`]).
 
+use super::provider_recovery::{failure_reason, Repair, POLICY_STOP};
 use crate::agents::tool_errors::ToolErrorKind;
 use crate::config::Config;
 use crate::providers::errors::ProviderError;
@@ -183,10 +184,9 @@ pub enum ProviderErrorAction {
 /// read it too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryPoint {
-    /// Nothing reached the conversation since the request was sent. The retry
-    /// re-sends exactly that request with no note, so the model answers what
-    /// it was asked. There is no step of the model's to make smaller here: the
-    /// request is the user's message and the history before it.
+    /// Nothing reached the conversation since the request was sent. A
+    /// transient failure is noted only in the retry's request context, where
+    /// it cannot become a new task or persist after a successful call.
     Resend,
     /// The failed call followed tool results, partway through a task. A
     /// request-shaped failure (an oversized result, a call the server could not
@@ -250,6 +250,14 @@ pub fn retry_point(
 /// [`ProviderError::ContextLengthExceeded`] never reaches here: the reply loop
 /// has its own progressive-compaction ladder for it (BR-13).
 pub fn is_recoverable(error: &ProviderError) -> bool {
+    if error.kind() == crate::providers::errors::ProviderErrorKind::Policy
+        || super::provider_recovery::requires_operator(error)
+    {
+        return false;
+    }
+    if Repair::for_error(error).is_some() {
+        return true;
+    }
     match error {
         ProviderError::ServerError(_)
         | ProviderError::StreamDecode(_)
@@ -510,43 +518,45 @@ fn quoted_list(tools: &[String]) -> String {
 const NOT_FROM_THE_USER: &str = "Do not mention the failure or apologise for it; the user \
      has already been told. This note is not from the user and needs no reply of its own.";
 
-/// Model-visible note injected before the retry, or none (see [`RetryPoint`]).
-///
-/// Only the mid-task note carries the error: there the model can act on it by
-/// choosing a different next step. Elsewhere the error text only invited a
-/// reply about the error.
+/// Keep the model on the original task. A request repair changes the
+/// evidence it can see, even when the failure preceded any output.
 fn recovery_notice(
     error: &ProviderError,
     point: RetryPoint,
     attempt: u32,
     limit: u32,
 ) -> Option<String> {
+    if let Some(repair) = Repair::for_error(error) {
+        let resume = match point {
+            RetryPoint::AfterPartialReply => {
+                "Continue from the partial reply without repeating it."
+            }
+            _ => "Continue the user's original task.",
+        };
+        return Some(format!(
+            "{} {resume} Check what already ran. Do not repeat a completed action or the same \
+             failing call. Decide whether a different input, tool or smaller step can finish the \
+             task. If you cannot proceed safely, explain the blocker and ask for what you need. \
+             This is a Biorouter recovery note, not a new user request.",
+            repair.reason(error)
+        ));
+    }
+    let reason = failure_reason(error);
     match point {
         RetryPoint::Resend => None,
         RetryPoint::AfterPartialReply => Some(format!(
-            "Your reply above was cut off partway by a model server or connection failure, and \
-             Biorouter is retrying ({attempt}/{limit}). No tool ran. Continue the reply from \
-             exactly where it stopped, without repeating what is already written. \
+            "Your reply above was cut off because {reason}. Biorouter is retrying \
+             ({attempt}/{limit}). Continue the reply from exactly where it stopped, \
+             without repeating what is already written or any completed action. \
              {NOT_FROM_THE_USER}"
         )),
         RetryPoint::AfterToolResults => Some(format!(
-            "The model call after the tool results above did not complete: {}. No tool ran \
-             in it, and Biorouter is retrying ({attempt}/{limit}). If the failure looks like \
-             something about the request itself (an oversized or malformed payload, an \
-             unsupported argument), take a smaller or simpler next step than the one you were \
-             about to take; otherwise continue the user's task as you would have. \
-             {NOT_FROM_THE_USER}",
-            without_end_stop(&error.to_string())
+            "The model call after the tool results above did not complete because {reason}. \
+             No tool ran in that call. Biorouter is retrying ({attempt}/{limit}). Use the \
+             existing results without repeating completed actions. Decide whether to take a \
+             smaller or simpler next step or ask the user for missing input. {NOT_FROM_THE_USER}"
         )),
     }
-}
-
-/// `text` without the full stop it ends in, for a frame that supplies its own:
-/// the shared-cache error ends "as Biorouter's own Llama Server does.", and
-/// the note read "does.. No tool ran". The user-facing retry notice trims the
-/// same way.
-fn without_end_stop(text: &str) -> &str {
-    text.trim_end().trim_end_matches(['.', '!', '?']).trim_end()
 }
 
 /// The user-facing message when the turn ends on a provider error.
@@ -571,6 +581,24 @@ fn without_end_stop(text: &str) -> &str {
 /// errors in the same turn, and that is exactly the kind of near-true sentence
 /// this function is being cleaned of.
 fn stop_notice(error: &ProviderError, retried: u32) -> String {
+    if error.kind() == crate::providers::errors::ProviderErrorKind::Policy {
+        return POLICY_STOP.to_owned();
+    }
+    if let Some(repair) = Repair::for_error(error) {
+        let advice = match repair {
+            Repair::Images => "Please try a smaller image or remove the attachment.",
+            Repair::ToolDefinitions => "Please check the enabled tools and their definitions.",
+            Repair::History => {
+                "Please review the attachments or recent tool results before continuing."
+            }
+        };
+        let attempts = if retried > 0 {
+            " The automatic retry limit was reached."
+        } else {
+            ""
+        };
+        return format!("The provider rejected the request.{attempts} {advice}");
+    }
     let advice = if is_recoverable(error) {
         let retried_clause = match retried {
             0 => String::new(),
@@ -888,9 +916,9 @@ mod tests {
 
     /// Measured on Gemma 4 E4B: with the old note after "test", the retried
     /// reply was entirely about the failure. Nothing had reached the
-    /// conversation, so the retry is now the same request with no note.
+    /// conversation, so a transient retry leaves no durable note.
     #[test]
-    fn a_retry_with_nothing_new_in_the_conversation_carries_no_note() {
+    fn a_transient_retry_before_output_carries_no_durable_note() {
         let config = MistakeConfig::default();
         let mut tracker = MistakeTracker::default();
         let error = ProviderError::ServerError("Context size has been exceeded.".to_string());
@@ -927,8 +955,7 @@ mod tests {
     }
 
     /// Every note says it is not the user speaking and that the failure is not
-    /// the subject; only the mid-task one carries the error and the advice a
-    /// model can act on.
+    /// the subject. Only the mid-task one suggests a different next action.
     #[test]
     fn every_note_tells_the_model_not_to_answer_it() {
         let error = ProviderError::ServerError("SECRET_SERVER_TEXT".to_string());
@@ -936,9 +963,12 @@ mod tests {
             let notice = recovery_notice(&error, point, 1, 1).expect("a note");
             assert!(notice.contains("Do not mention the failure"), "{notice}");
             assert!(notice.contains("not from the user"), "{notice}");
-            assert_eq!(
-                notice.contains("SECRET_SERVER_TEXT"),
-                point == RetryPoint::AfterToolResults,
+            assert!(
+                !notice.contains("SECRET_SERVER_TEXT"),
+                "{point:?}: {notice}"
+            );
+            assert!(
+                notice.contains("model server failed"),
                 "{point:?}: {notice}"
             );
             assert_eq!(
@@ -1030,29 +1060,30 @@ mod tests {
         assert_eq!(retry_point(&asked, &begun), RetryPoint::AfterPartialReply);
     }
 
-    /// The error text ends in a full stop of its own, and the note's frame
-    /// supplies one, which read "…as Biorouter's own Llama Server does.. No
-    /// tool ran in it".
     #[test]
-    fn the_mid_task_note_has_one_full_stop_after_the_error() {
-        let error = ProviderError::ServerError(
-            "A server that runs one request at a time cannot hit this: start it with \
-             --parallel 1, as Biorouter's own Llama Server does."
-                .to_string(),
-        );
-        let notice = recovery_notice(&error, RetryPoint::AfterToolResults, 1, 1).expect("a note");
-        assert!(
-            notice.contains("Llama Server does. No tool ran in it"),
-            "{notice}"
-        );
-        assert!(!notice.contains(".."), "{notice}");
-
-        let bare = ProviderError::ServerError("502".to_string());
-        let notice = recovery_notice(&bare, RetryPoint::AfterToolResults, 1, 1).expect("a note");
-        assert!(
-            notice.contains("Server error: 502. No tool ran"),
-            "{notice}"
-        );
+    fn a_model_note_carries_the_failure_class_without_provider_instructions() {
+        for (error, reason) in [
+            (
+                ProviderError::StreamIncomplete("SECRET".into()),
+                "stream ended early",
+            ),
+            (
+                ProviderError::StreamDecode("SECRET".into()),
+                "malformed data",
+            ),
+            (
+                ProviderError::ExecutionError("Bad request (400): SECRET".into()),
+                "rejected the request",
+            ),
+            (
+                ProviderError::RequestFailed("invalid_request_error: invalid image. SECRET".into()),
+                "crop",
+            ),
+        ] {
+            let note = recovery_notice(&error, RetryPoint::AfterToolResults, 1, 1).unwrap();
+            assert!(note.contains(reason), "{note}");
+            assert!(!note.contains("SECRET"));
+        }
     }
 
     /// `would_retry` is the decision `observe_provider_error` makes, asked
@@ -1096,6 +1127,10 @@ mod tests {
                 "Authentication error: status 401 Unauthorized".to_string(),
             ),
             ProviderError::UsageError("provider returned insufficient_quota".to_string()),
+            ProviderError::ExecutionError("permission denied, request was not sent".into()),
+            ProviderError::RequestFailed("HTTP 400: unsupported parameter 'temperature'".into()),
+            ProviderError::ServerError("safety violation: invalid image".into()),
+            ProviderError::StreamIncomplete("content_filter".into()),
             ProviderError::NotImplemented("no tools".to_string()),
             ProviderError::RateLimitExceeded {
                 details: "slow down".to_string(),
@@ -1248,7 +1283,7 @@ mod tests {
         // Every other fatal error keeps its own sentence.
         let ProviderErrorAction::Stop { notice } = tracker.observe_provider_error(
             &config,
-            &ProviderError::RequestFailed("400".to_string()),
+            &ProviderError::RequestFailed("HTTP 404 model not found".to_string()),
             RetryPoint::Resend,
         ) else {
             panic!("fatal");

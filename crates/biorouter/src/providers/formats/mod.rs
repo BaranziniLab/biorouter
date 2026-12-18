@@ -2,6 +2,7 @@ pub mod anthropic;
 pub mod audience;
 #[cfg(feature = "aws-providers")]
 pub mod bedrock;
+pub(crate) mod claude_images;
 pub mod databricks;
 pub mod gcpvertexai;
 pub mod google;

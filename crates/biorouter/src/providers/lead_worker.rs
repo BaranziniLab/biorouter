@@ -785,6 +785,13 @@ impl Provider for LeadWorkerProvider {
         // accounting ledger does not attribute worker spend to the wrapper's
         // lead-provider get_name().
         let (mut final_result, serving_provider_name) = match result {
+            Err(error)
+                if Arc::ptr_eq(&provider, &self.lead_provider)
+                    || !crate::agents::mistakes::is_recoverable(&error)
+                    || error.is_request_rejection() =>
+            {
+                return Err(error)
+            }
             Err(original_error) => {
                 tracing::warn!("Technical failure with {} provider, retrying with default model (lead provider)", provider_type);
 
@@ -796,6 +803,12 @@ impl Provider for LeadWorkerProvider {
                             "✅ Default model (lead provider) succeeded after technical failure"
                         );
                         (Ok(value), self.lead_provider.get_name().to_string())
+                    }
+                    Err(error)
+                        if !crate::agents::mistakes::is_recoverable(&error)
+                            || error.is_request_rejection() =>
+                    {
+                        return Err(error)
                     }
                     Err(_) => {
                         tracing::error!("❌ Default model (lead provider) also failed - returning original error");
@@ -1125,6 +1138,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_worker_rejection_does_not_fall_back_to_the_lead() {
+        use crate::providers::errors::ProviderErrorKind;
+        let lead = Arc::new(MockProvider {
+            name: "lead".into(),
+            model_config: ModelConfig::new_or_fail("lead-model"),
+        });
+        let worker = Arc::new(MockFailureProvider {
+            name: "worker".into(),
+            model_config: ModelConfig::new_or_fail("worker-model"),
+            should_fail: true,
+        });
+        let provider = LeadWorkerProvider::new(lead, worker, Some(1));
+        provider.complete("system", &[], &[]).await.unwrap();
+        for (input, expected) in [
+            ("policy fixture", ProviderErrorKind::Policy),
+            ("credentials fixture", ProviderErrorKind::Auth),
+            ("validation fixture", ProviderErrorKind::InvalidRequest),
+        ] {
+            let failure = provider.complete(input, &[], &[]).await.unwrap_err();
+            assert_eq!(failure.kind(), expected);
+        }
+    }
+
+    #[tokio::test]
     async fn test_technical_failure_retry() {
         let lead_provider = Arc::new(MockFailureProvider {
             name: "lead".to_string(),
@@ -1231,10 +1268,19 @@ mod tests {
         async fn complete_with_model(
             &self,
             _model_config: &ModelConfig,
-            _system: &str,
+            system: &str,
             _messages: &[Message],
             _tools: &[Tool],
         ) -> Result<(Message, ProviderUsage), ProviderError> {
+            if system == "policy fixture" {
+                return Err(ProviderError::RequestFailed("safety policy".into()));
+            }
+            if system == "credentials fixture" {
+                return Err(ProviderError::Authentication("invalid key".into()));
+            }
+            if system == "validation fixture" {
+                return Err(ProviderError::RequestFailed("HTTP 400".into()));
+            }
             if self.should_fail {
                 Err(ProviderError::ExecutionError(
                     "Simulated failure".to_string(),

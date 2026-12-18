@@ -1300,6 +1300,18 @@ fn agent_facing_stream(
                 crate::providers::base::set_current_model(&usage.model);
             }
 
+            // A refusal ends generation, including toolshim interpretation.
+            // Only final accounting is allowed to follow a filter verdict.
+            if usage.as_ref().and_then(|u| u.finish_reason.as_deref()).is_some_and(crate::providers::errors::policy_finish) {
+                yield (None, usage, None);
+                while let Some(Ok((_, usage, _))) = stream.next().await {
+                    if usage.is_some() {
+                        yield (None, usage, None);
+                    }
+                }
+                return;
+            }
+
             // The toolshim only WATCHES while the reply streams; the text
             // still reaches the user token by token.
             if let (Some(message), Some(_)) = (message.as_ref(), toolshim_interpreter.as_ref()) {

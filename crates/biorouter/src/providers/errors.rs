@@ -321,6 +321,133 @@ pub(crate) fn names_an_invalid_key(text: &str) -> bool {
     .any(|phrase| text.contains(phrase))
 }
 
+pub(crate) fn policy_finish(reason: &str) -> bool {
+    matches!(
+        reason.to_ascii_lowercase().as_str(),
+        "content_filter"
+            | "content_filtered"
+            | "guardrail_intervened"
+            | "guardrailintervened"
+            | "refusal"
+            | "safety"
+            | "blocked"
+            | "prohibited_content"
+            | "blocklist"
+            | "recitation"
+    )
+}
+
+pub(crate) fn policy_code(code: &str) -> bool {
+    policy_finish(code) || policy_rejection(code)
+}
+
+/// A gateway can supply a generic code alongside a more specific type, or
+/// vice versa. Preserve account failures before simplifying a rejected input.
+pub(crate) fn account_error(body: &serde_json::Value) -> Option<ProviderError> {
+    let error = body.get("error").filter(|e| e.is_object()).unwrap_or(body);
+    for label in ["code", "type"]
+        .into_iter()
+        .filter_map(|key| error.get(key)?.as_str())
+        .chain(
+            error
+                .pointer("/metadata/error_type")
+                .and_then(|v| v.as_str()),
+        )
+    {
+        match label {
+            "authentication"
+            | "authentication_error"
+            | "invalid_api_key"
+            | "permission_denied"
+            | "permission_error"
+            | "unauthorized"
+            | "access_denied" => {
+                return Some(ProviderError::Authentication(
+                    "The provider refused the credentials or account permissions.".into(),
+                ));
+            }
+            "insufficient_quota"
+            | "quota_exceeded"
+            | "billing_hard_limit"
+            | "billing_error"
+            | "payment_required"
+            | "insufficient_credits" => {
+                return Some(ProviderError::RequestFailed(
+                    "Payment required for this provider account.".into(),
+                ));
+            }
+            _ => {}
+        }
+    }
+    let message = error.get("message")?.as_str()?;
+    message
+        .to_ascii_lowercase()
+        .contains("credit balance")
+        .then(|| ProviderError::RequestFailed("Payment required for this provider account.".into()))
+}
+
+pub(crate) fn policy_payload(body: &serde_json::Value) -> bool {
+    [
+        "/error/code",
+        "/error/type",
+        "/code",
+        "/type",
+        "/__type",
+        "/metadata/error_type",
+        "/details/error_code",
+        "/error/metadata/error_type",
+        "/error/details/error_code",
+    ]
+    .iter()
+    .filter_map(|key| body.pointer(key)?.as_str())
+    .any(policy_code)
+        || [
+            "/error/message",
+            "/message",
+            "/error",
+            "/Message",
+            "/errorMessage",
+        ]
+        .iter()
+        .filter_map(|key| body.pointer(key)?.as_str())
+        .any(policy_rejection)
+}
+
+pub(crate) fn policy_rejection(details: &str) -> bool {
+    let details = details.to_ascii_lowercase();
+    details
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|code| {
+            matches!(
+                code,
+                "content_filter" | "refusal" | "prohibited_content" | "policy_violation"
+            )
+        })
+        || [
+            "content_policy",
+            "content policy",
+            "safety policy",
+            "safety filter",
+            "safety violation",
+            "policy violation",
+            "blocked by safety",
+            "content blocked",
+            "content filter blocked",
+            "content_filtered",
+            "content filtering policy",
+            "guardrailintervened",
+            "guardrail_intervened",
+            "guardrail intervened",
+            "blocked by a guardrail",
+            "blocked by guardrail",
+            "safety refusal",
+            "biosecurity",
+            "biosafety",
+        ]
+        .iter()
+        .any(|marker| details.contains(marker))
+}
+
 fn classify_provider_details(details: &str) -> ProviderErrorKind {
     let details = without_urls(&details.to_ascii_lowercase());
     let status = |code: &str| mentions_status(&details, code);
@@ -332,7 +459,10 @@ fn classify_provider_details(details: &str) -> ProviderErrorKind {
         || names_an_invalid_key(&details)
     {
         ProviderErrorKind::Auth
-    } else if details.contains("insufficient_quota")
+    } else if policy_rejection(&details) {
+        ProviderErrorKind::Policy
+    } else if status("402")
+        || details.contains("insufficient_quota")
         || details.contains("quota_exceeded")
         || details.contains("billing_hard_limit")
         || details.contains("payment required")
@@ -347,15 +477,6 @@ fn classify_provider_details(details: &str) -> ProviderErrorKind {
         || details.contains("too many tokens")
     {
         ProviderErrorKind::ContextLength
-    } else if details.contains("content_policy")
-        || details.contains("safety policy")
-        || details.contains("safety filter")
-        || details.contains("content blocked")
-        // Azure's in-stream verdict (`formats::openai`): "Azure's content
-        // filter blocked this reply (flagged: …)".
-        || details.contains("content filter blocked")
-    {
-        ProviderErrorKind::Policy
     } else if status("404")
         || details.contains("model_not_found")
         || details.contains("model not found")
@@ -365,9 +486,13 @@ fn classify_provider_details(details: &str) -> ProviderErrorKind {
     {
         ProviderErrorKind::ModelUnavailable
     } else if status("400")
+        || status("415")
         || status("422")
         || details.contains("bad request")
+        || details.contains("validationexception")
         || details.contains("invalid_request")
+        || details.contains("invalid request")
+        || details.contains("invalid image")
         || details.contains("invalid argument")
         || details.contains("invalid_argument")
         || details.contains("unsupported parameter")
@@ -395,6 +520,35 @@ fn classify_provider_details(details: &str) -> ProviderErrorKind {
 }
 
 impl ProviderError {
+    /// The API accepted the call and reported an unfamiliar failure during
+    /// generation. Allow one agent-level continuation without opting into
+    /// transport retries or echoing the provider's arbitrary response.
+    pub(crate) fn generation_failed() -> Self {
+        Self::ExecutionError("Provider reported an error while generating the reply.".into())
+    }
+
+    /// Input errors returned by an API share legacy variants with local setup
+    /// and permission failures. Only the former justify changing a request.
+    pub(crate) fn is_request_rejection(&self) -> bool {
+        let (Self::RequestFailed(text) | Self::ExecutionError(text)) = self else {
+            return false;
+        };
+        let text = without_urls(&text.to_ascii_lowercase());
+        ["400", "415", "422"]
+            .iter()
+            .any(|code| mentions_status(&text, code))
+            || [
+                "bad request",
+                "rejected the request",
+                "invalid request",
+                "invalid_request",
+                "invalid_argument",
+                "validationexception",
+            ]
+            .iter()
+            .any(|term| text.contains(term))
+    }
+
     pub fn technical_metadata(&self) -> Option<serde_json::Value> {
         match self {
             Self::Transport(diagnostic) => Some(diagnostic.metadata()),
@@ -413,6 +567,15 @@ impl ProviderError {
         match self {
             ProviderError::Authentication(_) => ProviderErrorKind::Auth,
             ProviderError::RateLimitExceeded { .. } => ProviderErrorKind::RateLimit,
+            // A proxy may wrap a refusal in a server error. Decide before
+            // either the transport retry or the agent sends a second request.
+            ProviderError::ServerError(details)
+            | ProviderError::StreamDecode(details)
+            | ProviderError::StreamIncomplete(details)
+                if policy_rejection(details) =>
+            {
+                ProviderErrorKind::Policy
+            }
             ProviderError::ServerError(_) => ProviderErrorKind::Server,
             ProviderError::StreamDecode(_) | ProviderError::StreamIncomplete(_) => {
                 ProviderErrorKind::Network

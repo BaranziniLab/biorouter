@@ -89,15 +89,7 @@ pub enum ResponseContentBlock {
         name: String,
         input: Value,
     },
-    /// Any content-block `type` this decoder does not model — `refusal` above
-    /// all. The non-streaming twin of [`ContentPart::Unknown`], and closed for
-    /// the same reason it was: `#[serde(other)]` on the enclosing item fires
-    /// only when the *item's* tag is unknown, so a `message` item carrying a
-    /// refusal block selects `Message` and then fails one level down.
-    ///
-    /// Like the streaming half, an unmodelled block contributes no content —
-    /// a refusal reaches the user as absent text rather than as an error, and
-    /// surfacing refusal text is deliberately a separate change.
+    Refusal,
     #[serde(other)]
     Unknown,
 }
@@ -151,6 +143,8 @@ pub enum ResponsesStreamEvent {
         content_index: i32,
         part: ContentPart,
     },
+    #[serde(rename = "response.refusal.delta", alias = "response.refusal.done")]
+    Refusal,
     #[serde(rename = "response.output_text.delta")]
     OutputTextDelta {
         sequence_number: i32,
@@ -249,7 +243,10 @@ pub enum ResponsesStreamEvent {
         arguments: String,
     },
     #[serde(rename = "error")]
-    Error { error: Value },
+    Error {
+        #[serde(flatten)]
+        fields: Value,
+    },
     /// Any `type` this decoder does not model.
     ///
     /// ⚠ **Not defensive tidiness — without it a single unmodelled tag costs
@@ -269,7 +266,7 @@ pub enum ResponsesStreamEvent {
     /// the report was about, and it now has its own
     /// [`ResponsesStreamEvent::ResponseIncomplete`] variant. What is left for
     /// this arm is tags that carry nothing this crate consumes —
-    /// `response.refusal.delta` / `.done`, and the event types the Responses
+    /// for example, the event types the Responses
     /// API keeps adding for built-in tools and reasoning summaries.
     ///
     /// Inert by construction: `apply_stream_event` already ends in a catch-all
@@ -424,25 +421,7 @@ pub enum ContentPart {
         name: String,
         arguments: String,
     },
-    /// Any part `type` this decoder does not model — `refusal` above all.
-    ///
-    /// ⚠ The enum-level arm on [`ResponsesStreamEvent`] cannot cover this, and
-    /// that is easy to get wrong: `#[serde(other)]` fires only when the *tag*
-    /// matches no variant. A `response.content_part.added` whose `part` is
-    /// `{"type":"refusal",…}` carries a tag this decoder knows, so it selects
-    /// `ContentPartAdded` and then fails on the nested part — the same
-    /// whole-turn loss, one level down. A refusal also reappears inside
-    /// `response.completed`'s `output[].content[]`, which is `Vec<ContentPart>`.
-    ///
-    /// Neither consumer can lose anything to this arm. `pending_output_item`
-    /// looks only for `ToolCall` parts; `process_streaming_output_items` reads
-    /// `OutputText` as well (`content.push(MessageContent::text(&text))`), and
-    /// an unmodelled part is neither — so it contributes nothing and removes
-    /// nothing. ⚠ This paragraph read "both consumers already ignore every part
-    /// that is not a `ToolCall`", which is false of the text arm; the
-    /// conclusion held, the premise did not. It does mean a refusal reaches the
-    /// user as absent text rather than as an error; surfacing refusal text is a
-    /// separate change and is deliberately not made here.
+    Refusal,
     #[serde(other)]
     Unknown,
 }
@@ -749,7 +728,10 @@ pub fn responses_api_to_message(
                                 content.push(MessageContent::text(text));
                             }
                         }
-                        // A block this decoder does not model — a refusal, say.
+                        ResponseContentBlock::Refusal => {
+                            return Err(super::openai::content_filter_stopped_reply())
+                        }
+                        // A block this decoder does not model.
                         // Contributes nothing, exactly as its streaming twin
                         // `ContentPart::Unknown` does.
                         ResponseContentBlock::Unknown => {}
@@ -863,11 +845,8 @@ fn process_streaming_output_items(
                                 completion_confirmed,
                             ));
                         }
-                        // An unmodelled part (a refusal, say) contributes no
-                        // content. Spelled out rather than folded into a `_`
-                        // arm so a genuinely new part type still has to be
-                        // considered here.
-                        ContentPart::Unknown => {}
+                        // Refusals stop the stream before any tool is released.
+                        ContentPart::Refusal | ContentPart::Unknown => {}
                     }
                 }
             }
@@ -975,6 +954,40 @@ enum StreamingOutputItemState {
     Pending(PendingOutputItem),
     Unconfirmed(ResponseOutputItemInfo),
     Completed(ResponseOutputItemInfo),
+}
+
+impl ResponseOutputItemInfo {
+    fn has_refusal(&self) -> bool {
+        matches!(self, Self::Message {content, ..} if content.iter().any(|part| matches!(part, ContentPart::Refusal)))
+    }
+}
+
+impl ResponsesStreamEvent {
+    fn has_refusal(&self) -> bool {
+        match self {
+            Self::Refusal
+            | Self::ContentPartAdded {
+                part: ContentPart::Refusal,
+                ..
+            }
+            | Self::ContentPartDone {
+                part: ContentPart::Refusal,
+                ..
+            } => true,
+            Self::OutputItemAdded { item, .. } | Self::OutputItemDone { item, .. } => {
+                item.has_refusal()
+            }
+            Self::ResponseCompleted { response, .. }
+            | Self::ResponseIncomplete {
+                response: Some(response),
+                ..
+            } => response
+                .output
+                .iter()
+                .any(ResponseOutputItemInfo::has_refusal),
+            _ => false,
+        }
+    }
 }
 
 /// The mutable state one Responses stream accumulates while it is read.
@@ -1094,7 +1107,12 @@ fn pending_output_item(item: ResponseOutputItemInfo) -> Option<PendingOutputItem
                             (content_index, PendingFunctionCall { call_id: id, name })
                         })
                     }
-                    (_, ContentPart::OutputText { .. } | ContentPart::Unknown) => None,
+                    (
+                        _,
+                        ContentPart::OutputText { .. }
+                        | ContentPart::Refusal
+                        | ContentPart::Unknown,
+                    ) => None,
                 })
                 .collect::<BTreeMap<_, _>>();
             (!calls.is_empty()).then_some(PendingOutputItem { item_id: id, calls })
@@ -1266,6 +1284,42 @@ fn context_overflow(error: &Value) -> Option<crate::providers::errors::ProviderE
     })
 }
 
+fn response_failure(error: &Value, label: &str) -> crate::providers::errors::ProviderError {
+    use crate::providers::errors::{policy_payload, ProviderError};
+    if policy_payload(error) {
+        return super::openai::content_filter_stopped_reply();
+    }
+    if let Some(failure) = crate::providers::errors::account_error(error) {
+        return failure;
+    }
+    if let Some(overflow) = context_overflow(error) {
+        return overflow;
+    }
+    let code = error
+        .get("code")
+        .and_then(Value::as_str)
+        .or_else(|| error.get("type").and_then(Value::as_str));
+    match code {
+        Some("server_error" | "overloaded_error" | "timeout") => {
+            ProviderError::ServerError(format!("{label} during generation."))
+        }
+        Some("rate_limit_exceeded") => ProviderError::RateLimitExceeded {
+            details: format!("{label} due to rate limiting."),
+            retry_delay: None,
+        },
+        Some("model_not_found" | "not_found_error" | "invalid_model") => {
+            ProviderError::RequestFailed(format!("{label} (model not found)."))
+        }
+        Some("invalid_request_error" | "invalid_prompt" | "invalid_value") => {
+            ProviderError::RequestFailed(format!("{label} due to an invalid request."))
+        }
+        Some(code) if code.starts_with("invalid_image") || code.starts_with("image_") => {
+            ProviderError::RequestFailed(format!("{label} due to invalid image data."))
+        }
+        _ => ProviderError::generation_failed(),
+    }
+}
+
 /// Apply one decoded event to the stream state.
 ///
 /// ⚠ `response.output_text.delta` is deliberately not handled here. It is the
@@ -1389,17 +1443,12 @@ fn apply_stream_event(
             let error = error
                 .or_else(|| response.and_then(|response| response.get("error").cloned()))
                 .unwrap_or(Value::Null);
-            if let Some(overflow) = context_overflow(&error) {
-                return Err(overflow.into());
-            }
-            return Err(anyhow!("Responses API failed: {:?}", error));
+            return Err(response_failure(&error, "Responses API failed").into());
         }
 
-        ResponsesStreamEvent::Error { error } => {
-            if let Some(overflow) = context_overflow(&error) {
-                return Err(overflow.into());
-            }
-            return Err(anyhow!("Responses API error: {:?}", error));
+        ResponsesStreamEvent::Error { fields } => {
+            let error = fields.get("error").unwrap_or(&fields);
+            return Err(response_failure(error, "Responses API error").into());
         }
 
         _ => {
@@ -1448,8 +1497,12 @@ where
         // like a second source of truth and invites a "fix" that starts using
         // it, which would duplicate every token.
         let mut state = ResponsesStreamState::default();
+        let mut refused = false;
 
         'outer: while let Some(response) = stream.next().await {
+            if refused && response.is_err() {
+                break;
+            }
             let response_str = response?;
 
             let data_line = match stream_frame_payload(&response_str) {
@@ -1461,7 +1514,23 @@ where
                 break 'outer;
             }
 
-            match parse_stream_event(data_line)? {
+            let event = match parse_stream_event(data_line) {
+                Err(_) if refused => break,
+                result => result?,
+            };
+            refused |= event.has_refusal();
+            if refused {
+                // Account for the terminal usage without releasing calls,
+                // text or another error after a safety verdict.
+                if let ResponsesStreamEvent::ResponseCompleted { response, .. }
+                    | ResponsesStreamEvent::ResponseIncomplete { response: Some(response), .. } = event {
+                    let usage = absorb_completed_response(response, state.model_name.as_deref(), &mut state.output_items);
+                    yield (None, Some(usage), None);
+                    break 'outer;
+                }
+                continue;
+            }
+            match event {
                 ResponsesStreamEvent::OutputTextDelta { delta, .. } => {
                     state.is_text_response = true;
 
@@ -1494,6 +1563,9 @@ where
             }
         }
 
+        if refused {
+            Err::<(), _>(super::openai::content_filter_stopped_reply())?;
+        }
         if let Some((message, usage)) = state.into_final_item() {
             yield (message, usage, None);
         }
@@ -1530,8 +1602,8 @@ pub fn stream_responses_api(
             // `context_overflow`) keeps its type, as in `stream_openai_compat`;
             // anything else is a decode error, as before.
             let (message, usage, pending) = message.map_err(|error| {
-                error.downcast::<ProviderError>().unwrap_or_else(|error|
-                    ProviderError::RequestFailed(format!("Stream decode error: {}", error))
+                error.downcast::<ProviderError>().unwrap_or_else(|_|
+                    ProviderError::StreamDecode("The Responses API returned an unreadable stream frame.".into())
                 )
             })?;
             log.write(&message, usage.as_ref().map(|f| f.usage).as_ref())?;
@@ -2334,7 +2406,7 @@ data: [DONE]
     /// deserialize, so the caller gets an error instead of the message the
     /// model did produce.
     #[test]
-    fn a_refusal_and_a_built_in_item_do_not_fail_the_non_streaming_path() {
+    fn a_refusal_in_a_non_streamed_reply_stops_before_tool_dispatch() {
         let response: ResponsesApiResponse = serde_json::from_value(json!({
             "id": "resp_ns",
             "object": "response",
@@ -2357,8 +2429,7 @@ data: [DONE]
         }))
         .expect("a response carrying a refusal and a built-in item must decode");
 
-        let message = responses_api_to_message(&response).expect("message");
-        assert_eq!(message.as_concat_text(), "here is what I can do");
+        assert_a_policy_block(&responses_api_to_message(&response).unwrap_err());
     }
 
     /// Latent until reasoning summaries are requested, and fatal the moment
@@ -2400,13 +2471,8 @@ data: [DONE]
         ));
     }
 
-    /// The same for the refusal events, and for a tag nobody has invented yet.
-    ///
-    /// Catches: a "fix" that special-cases `response.incomplete` with its own
-    /// named variant instead of an open arm — which passes the test above and
-    /// leaves every other unmodelled tag fatal.
     #[test]
-    fn other_unmodelled_tags_decode_too() {
+    fn refusal_tags_are_distinct_from_unmodelled_events() {
         for payload in [
             r#"{"type":"response.refusal.delta","sequence_number":4,"delta":"I cannot"}"#,
             r#"{"type":"response.refusal.done","sequence_number":5,"refusal":"I cannot"}"#,
@@ -2414,7 +2480,15 @@ data: [DONE]
         ] {
             let event = parse_stream_event(payload)
                 .unwrap_or_else(|err| panic!("{payload} must decode, got {err}"));
-            assert!(matches!(event, ResponsesStreamEvent::Unknown), "{payload}");
+            assert_eq!(
+                event.has_refusal(),
+                payload.contains("response.refusal."),
+                "{payload}"
+            );
+            assert!(
+                event.has_refusal() || matches!(event, ResponsesStreamEvent::Unknown),
+                "{payload}"
+            );
         }
     }
 
@@ -2447,7 +2521,7 @@ data: [DONE]
     /// closed — the exact half-fix the report warns about, which passes every
     /// test above.
     #[tokio::test]
-    async fn a_refusal_content_part_does_not_fail_the_stream() {
+    async fn a_refusal_stops_the_stream_without_losing_the_prefix() {
         let lines = r#"
 data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_ref","object":"response","created_at":1,"status":"in_progress","model":"gpt-5.4","output":[]}}
 data: {"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_1","output_index":0,"content_index":0,"delta":"before"}
@@ -2456,7 +2530,15 @@ data: {"type":"response.completed","sequence_number":3,"response":{"id":"resp_re
 data: [DONE]
 "#;
         let (text, error) = drain(lines).await;
-        assert_eq!(error, None, "a refusal part must not fail the request");
+        assert!(error
+            .as_deref()
+            .is_some_and(|e| e.contains("content filter blocked")));
+        assert_a_policy_block(
+            &first_error(lines)
+                .await
+                .downcast::<ProviderError>()
+                .unwrap(),
+        );
         assert_eq!(text, "before");
     }
 
@@ -2627,7 +2709,55 @@ data: {"type":"response.failed","response":{"id":"resp_overflow","object":"respo
         ] {
             let error = first_error(lines).await;
             assert!(error.to_string().contains(expected), "{error}");
-            assert!(error.downcast_ref::<ProviderError>().is_none(), "{error}");
+            assert!(
+                matches!(
+                    error.downcast_ref::<ProviderError>(),
+                    Some(ProviderError::ServerError(_) | ProviderError::RateLimitExceeded { .. })
+                ),
+                "{error}"
+            );
+            assert!(
+                !error.to_string().contains("boom") && !error.to_string().contains("slow down")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn flat_errors_are_classified_without_disclosing_provider_text() {
+        for code in [Value::Null, json!("unknown")] {
+            let error = response_failure(
+                &json!({"code":code, "type":"authentication_error", "message":"too many tokens"}),
+                "Responses API error",
+            );
+            assert!(error.kind().is_auth());
+            assert!(!crate::agents::mistakes::is_recoverable(&error));
+        }
+        for (code, expected) in [
+            (
+                "invalid_image",
+                crate::providers::errors::ProviderErrorKind::InvalidRequest,
+            ),
+            (
+                "content_filter",
+                crate::providers::errors::ProviderErrorKind::Policy,
+            ),
+            (
+                "new_stream_failure",
+                crate::providers::errors::ProviderErrorKind::Other,
+            ),
+        ] {
+            let frame = format!(r#"data: {{"type":"error","code":"{code}","message":"PRIVATE"}}"#);
+            let error = first_error(&frame)
+                .await
+                .downcast::<ProviderError>()
+                .unwrap();
+            assert_eq!(error.kind(), expected);
+            assert!(!error.to_string().contains("PRIVATE"));
+            assert_eq!(
+                crate::agents::mistakes::is_recoverable(&error),
+                code != "content_filter"
+            );
+            assert!(!crate::providers::retry::should_retry(&error));
         }
     }
 
