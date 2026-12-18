@@ -991,8 +991,8 @@
     },
     "cli-small-local": {
       "macos": {
-        "total": 40602,
-        "system": 17602,
+        "total": 40525,
+        "system": 17525,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
@@ -1096,7 +1096,6 @@
           "Running on a Smaller Model > - Use the Code Execution capability only": 32,
           "Running on a Smaller Model > - Reach for a specialized capability or": 17,
           "Running on a Smaller Model > - Before saying a task is done,": 22,
-          "Running on a Smaller Model > - For desktop observation or control, use": 77,
           "Additional Instructions:": 148
         },
         "per_tool": {
@@ -1143,8 +1142,8 @@
         }
       },
       "linux": {
-        "total": 40601,
-        "system": 17601,
+        "total": 40524,
+        "system": 17524,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
@@ -1248,7 +1247,6 @@
           "Running on a Smaller Model > - Use the Code Execution capability only": 32,
           "Running on a Smaller Model > - Reach for a specialized capability or": 17,
           "Running on a Smaller Model > - Before saying a task is done,": 22,
-          "Running on a Smaller Model > - For desktop observation or control, use": 77,
           "Additional Instructions:": 148
         },
         "per_tool": {
@@ -1295,8 +1293,8 @@
         }
       },
       "windows": {
-        "total": 40556,
-        "system": 17556,
+        "total": 40479,
+        "system": 17479,
         "tools": 23000,
         "tool_count": 40,
         "blocks": {
@@ -1400,7 +1398,6 @@
           "Running on a Smaller Model > - Use the Code Execution capability only": 32,
           "Running on a Smaller Model > - Reach for a specialized capability or": 17,
           "Running on a Smaller Model > - Before saying a task is done,": 22,
-          "Running on a Smaller Model > - For desktop observation or control, use": 77,
           "Additional Instructions:": 148
         },
         "per_tool": {

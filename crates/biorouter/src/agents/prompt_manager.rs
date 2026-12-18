@@ -1860,6 +1860,8 @@ mod tests {
     /// a tool, so the Copilot section never repeats it. It is the header's one sentence between
     /// the roster rule and the capabilities, and it never names Copilot: hidden until allowed,
     /// Copilot is mentioned only by its own not-yet-allowed note, and not at all without an entry.
+    /// The small-local overlay has no desktop line of its own: where Copilot has a tool its own
+    /// section says how to use it, and where it has none the header's sentence is the rule.
     #[test]
     fn a_chat_without_copilot_is_told_not_to_script_the_desktop() {
         let at = DateTime::<Utc>::from_timestamp(0, 0).unwrap();
@@ -1906,6 +1908,11 @@ mod tests {
                         usize::from(offered && !is_composed),
                         "{prompt}"
                     );
+                    if variant == PromptVariant::SmallLocal {
+                        let overlay = small_local_overlay(&prompt);
+                        assert!(!overlay.contains("Copilot"), "{overlay}");
+                        assert!(!overlay.contains("desktop"), "{overlay}");
+                    }
                     if offered {
                         continue;
                     }
@@ -1915,13 +1922,8 @@ mod tests {
                         .and_then(|rest| rest.split(" # Enabled Capabilities").next())
                         .expect("the tool state header");
                     assert_eq!(header, NO_DESKTOP_SCRIPTING_SENTENCE, "{prompt}");
-                    // The small-local overlay's own desktop line is older and outside this test.
-                    let main = prompt
-                        .split("# Running on a Smaller Model")
-                        .next()
-                        .unwrap_or_default();
                     assert_eq!(
-                        main.matches("Copilot").count(),
+                        prompt.matches("Copilot").count(),
                         usize::from(noted),
                         "{prompt}"
                     );
