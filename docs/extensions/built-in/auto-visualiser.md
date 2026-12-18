@@ -59,7 +59,7 @@ root = Question("Which floor should we explore?", ["North", "South"])
 
 ### Tools and clients
 
-Use the tools exposed for this turn. `a2ui__describe_catalog` with no arguments lists components and an example. Pass `{"component":"BarChart"}` for the exact schema. For a tool-generated view, pass the Express source **without the tags** as the `express` string to `a2ui__present_surface`. It returns an embedded `application/vnd.a2ui+json` resource and a text summary. Skip the duplicate in prose. A client-only session can use only the tools its client provides.
+Use the tools exposed for this turn. `a2ui__describe_catalog` with no arguments lists components and an example. Pass `{"component":"BarChart"}`, a name exactly as listed, for its schema. Any other name answers with the list and, under `matches`, the components that share a word with it, so `{"component":"Chart"}` names `BarChart` and `LineChart` in one call. For a tool-generated view, pass the Express source **without the tags** as the `express` string to `a2ui__present_surface`. It returns an embedded `application/vnd.a2ui+json` resource and a text summary. Skip the duplicate in prose. A client-only session can use only the tools its client provides.
 
 [ACP clients](../../integrations/acp.md#optional-a2ui-displays) receive a text projection. Clients that advertise A2UI 1.0 with `biorouter:science:v1` in their supported catalogs can also receive structured views through `org.biorouter/a2ui` metadata. Display negotiation grants no additional authority.
 

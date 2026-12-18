@@ -422,9 +422,9 @@
     },
     "cli-code-execution-off": {
       "macos": {
-        "total": 57414,
+        "total": 57433,
         "system": 16477,
-        "tools": 40937,
+        "tools": 40956,
         "tool_count": 96,
         "blocks": {
           "identity": 170,
@@ -512,7 +512,7 @@
           "Additional Instructions:": 148
         },
         "per_tool": {
-          "a2ui__describe_catalog": 105,
+          "a2ui__describe_catalog": 124,
           "a2ui__describe_figure": 345,
           "a2ui__present_surface": 229,
           "a2ui__render_dashboard": 1279,
@@ -611,9 +611,9 @@
         }
       },
       "linux": {
-        "total": 57413,
+        "total": 57432,
         "system": 16476,
-        "tools": 40937,
+        "tools": 40956,
         "tool_count": 96,
         "blocks": {
           "identity": 170,
@@ -701,7 +701,7 @@
           "Additional Instructions:": 148
         },
         "per_tool": {
-          "a2ui__describe_catalog": 105,
+          "a2ui__describe_catalog": 124,
           "a2ui__describe_figure": 345,
           "a2ui__present_surface": 229,
           "a2ui__render_dashboard": 1279,
@@ -800,9 +800,9 @@
         }
       },
       "windows": {
-        "total": 57368,
+        "total": 57387,
         "system": 16431,
-        "tools": 40937,
+        "tools": 40956,
         "tool_count": 96,
         "blocks": {
           "identity": 170,
@@ -890,7 +890,7 @@
           "Additional Instructions:": 148
         },
         "per_tool": {
-          "a2ui__describe_catalog": 105,
+          "a2ui__describe_catalog": 124,
           "a2ui__describe_figure": 345,
           "a2ui__present_surface": 229,
           "a2ui__render_dashboard": 1279,

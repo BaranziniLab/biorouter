@@ -52,7 +52,7 @@ The table of every block and tool, measured beside its ceiling, always prints (p
 
 `crates/biorouter/tests/budget/first-request-ceilings.json` holds one section per roster and OS family (`macos`, `linux`, `windows`), each with `total`, `system`, `tools`, `tool_count`, `blocks` and `per_tool`, and the `shell_guidance` table, one ceiling per kind of shell. Ceilings are kept per OS family because Developer's instructions name the operating system and differ on Windows (no Unix command list). `the_ceilings_file_is_consistent` (`first_request_budget_checks.rs:350`) holds each section's tools to their sum and the total to system plus tools, and `every_roster_has_ceilings_for_each_os_its_tests_run_on` (`first_request_budget_checks.rs:425`) fails on any machine when a roster lacks a section for one of the three families.
 
-The ceilings at `a1e6e6e45`, in o200k tokens. The `desktop-copilot-not-allowed` sections were measured on macOS; the Linux and Windows ones are the `desktop` sections less the same Copilot entries (`capability computercontroller` 99 to 41, its `Instructions` block, the system prompt's Biorouter Copilot section and the 13 `computercontroller__*` tools), and dispatched run 50313503625, at `99cb6cdbf`, passed with them on all three operating systems. Since then the four rosters without a Copilot tool moved on Linux and Windows by the amounts measured on macOS: +71 at `b4d72cd4a` (dispatched run 50347152039, at `2363a9dd8`, passed on all three), -26 at `6c183cff8`, and -77 for `cli-small-local` alone at `a1e6e6e45`, when the small-local overlay lost its Copilot line.
+The ceilings, in o200k tokens. The `desktop-copilot-not-allowed` sections were measured on macOS; the Linux and Windows ones are the `desktop` sections less the same Copilot entries (`capability computercontroller` 99 to 41, its `Instructions` block, the system prompt's Biorouter Copilot section and the 13 `computercontroller__*` tools), and dispatched run 50313503625, at `99cb6cdbf`, passed with them on all three operating systems. Since then the four rosters without a Copilot tool moved on Linux and Windows by the amounts measured on macOS: +71 at `b4d72cd4a` (dispatched run 50347152039, at `2363a9dd8`, passed on all three), -26 at `6c183cff8`, and -77 for `cli-small-local` alone at `a1e6e6e45`, when the small-local overlay lost its Copilot line. Then `cli-code-execution-off` alone grew by 19 on all three, in its `a2ui__describe_catalog` tool (105 to 124), when that tool's description began to say what a name not in the list gets: measured on macOS, and the same on Linux and Windows because the text names no operating system.
 
 | Roster | OS | Total | System | Tools | Tool count |
 | --- | --- | --- | --- | --- | --- |
@@ -62,9 +62,9 @@ The ceilings at `a1e6e6e45`, in o200k tokens. The `desktop-copilot-not-allowed` 
 | `cli-small-local` | macOS | 40,525 | 17,525 | 23,000 | 40 |
 | `cli-small-local` | Linux | 40,524 | 17,524 | 23,000 | 40 |
 | `cli-small-local` | Windows | 40,479 | 17,479 | 23,000 | 40 |
-| `cli-code-execution-off` | macOS | 57,414 | 16,477 | 40,937 | 96 |
-| `cli-code-execution-off` | Linux | 57,413 | 16,476 | 40,937 | 96 |
-| `cli-code-execution-off` | Windows | 57,368 | 16,431 | 40,937 | 96 |
+| `cli-code-execution-off` | macOS | 57,433 | 16,477 | 40,956 | 96 |
+| `cli-code-execution-off` | Linux | 57,432 | 16,476 | 40,956 | 96 |
+| `cli-code-execution-off` | Windows | 57,387 | 16,431 | 40,956 | 96 |
 | `desktop` | macOS | 52,575 | 21,224 | 31,351 | 79 |
 | `desktop` | Linux | 52,574 | 21,223 | 31,351 | 79 |
 | `desktop` | Windows | 52,528 | 21,177 | 31,351 | 79 |

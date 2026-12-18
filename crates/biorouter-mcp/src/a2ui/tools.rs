@@ -295,7 +295,7 @@ impl A2uiRouter {
 
     #[tool(
         name = "describe_catalog",
-        description = "List local A2UI components and a present_surface example, or supply one component name for its exact schema."
+        description = "List local A2UI components and a present_surface example, or pass one exact name from that list for its schema. Any other name answers with the list and the names that share a word with it."
     )]
     pub async fn describe_catalog(
         &self,
@@ -311,10 +311,12 @@ impl A2uiRouter {
             "protocolVersion": "1.0",
             "instructions": CATALOG["instructions"],
         });
-        if let Some(name) = params.component {
-            let mut schema = CATALOG["components"].get(&name).cloned().ok_or_else(|| {
-                ErrorData::invalid_params("Unknown component. Call describe_catalog with no arguments to list components.", None)
-            })?;
+        let schema = params
+            .component
+            .as_deref()
+            .and_then(|name| CATALOG["components"].get(name))
+            .cloned();
+        if let (Some(name), Some(mut schema)) = (&params.component, schema) {
             let mut definitions = Map::new();
             collect_definitions(&schema, &mut definitions);
             schema["$defs"] = Value::Object(definitions);
@@ -327,8 +329,16 @@ impl A2uiRouter {
             answer["a2uiAgentCapabilities"] = super::agent_capabilities();
             // The ones the questions replaced still draw, for a saved answer. Nobody is told of them.
             let retired = CATALOG["retired"].as_array().expect("retired components");
-            let current = |name: &&String| !retired.contains(&json!(name));
-            answer["components"] = json!(components.keys().filter(current).collect::<Vec<_>>());
+            let current: Vec<&String> = components
+                .keys()
+                .filter(|name| !retired.contains(&json!(name)))
+                .collect();
+            // A name that is not a component gets the list in the same call, never a stand-in.
+            if let Some(asked) = &params.component {
+                answer["note"] = json!(NOT_A_COMPONENT);
+                answer["matches"] = json!(sharing_a_word(asked, &current));
+            }
+            answer["components"] = json!(current);
             answer["example"] = json!({
                 "express": r#"root = LineChart(title="Example counts", points=[{x: 1, y: 3}, {x: 2, y: 5}])"#
             });
@@ -337,6 +347,59 @@ impl A2uiRouter {
             Content::json(answer)?.with_audience(vec![Role::Assistant])
         ]))
     }
+}
+
+/// What `describe_catalog` says beside the list when the name it was given is not a component.
+/// It never repeats that name.
+const NOT_A_COMPONENT: &str = "No component has that exact name. Pass a name exactly as it is in components; matches holds the ones that share a word with it, closest first.";
+
+/// The components that share a word with a name that is not one of them, closest first, in
+/// catalog order otherwise: `Chart` finds BarChart and LineChart, and `bar chart` puts BarChart
+/// first. A word is shared when one starts with the other, so `charts` and `heat map` still find
+/// theirs.
+fn sharing_a_word<'a>(asked: &str, components: &[&'a String]) -> Vec<&'a String> {
+    let asked_words = words(asked);
+    let mut found: Vec<(usize, &String)> = components
+        .iter()
+        .filter_map(|&name| {
+            let own = words(name);
+            let shared = asked_words
+                .iter()
+                .filter(|word| {
+                    own.iter().any(|part| {
+                        part.starts_with(word.as_str()) || word.starts_with(part.as_str())
+                    })
+                })
+                .count();
+            (shared > 0).then_some((shared, name))
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, name)| name).collect()
+}
+
+/// The lowercase words of a name, split at anything but a letter or digit and where a capital
+/// follows a small letter (`KaplanMeierPlot` is kaplan, meier, plot). Words under three letters
+/// say too little to match on.
+fn words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut after_small = false;
+    for c in name.chars() {
+        if !c.is_ascii_alphanumeric() {
+            words.push(String::new());
+            after_small = false;
+            continue;
+        }
+        if c.is_ascii_uppercase() && after_small {
+            words.push(String::new());
+        }
+        after_small = !c.is_ascii_uppercase();
+        if let Some(word) = words.last_mut() {
+            word.push(c.to_ascii_lowercase());
+        }
+    }
+    words.retain(|word| word.len() >= 3);
+    words
 }
 
 /// The three components that ask, in the words a model needs: their whole schema is several
@@ -979,6 +1042,68 @@ mod tests {
         }
         // An old answer's component is still described to whoever asks by name.
         assert!(describe(&router, Some("Decision")).await["schema"].is_object());
+    }
+
+    /// A name that is not a component answers in the same call: the list, and the components that
+    /// share a word with it, so a model that asked for `Chart` goes straight to `BarChart`. Nothing
+    /// stands in for the exact name, the asked text is not repeated, and a retired component is
+    /// never suggested.
+    #[tokio::test]
+    async fn a_near_miss_lists_the_components_that_share_its_words() {
+        let router = A2uiRouter::new();
+        let listing = describe(&router, None).await;
+        let matches = |answer: &Value| -> Vec<String> {
+            let mut found: Vec<String> = answer["matches"]
+                .as_array()
+                .expect("a near miss lists its matches")
+                .iter()
+                .map(|name| name.as_str().unwrap().to_owned())
+                .collect();
+            found.sort();
+            found
+        };
+        for (asked, expected) in [
+            ("Chart", &["BarChart", "LineChart"][..]),
+            (
+                "Plot",
+                &[
+                    "KaplanMeierPlot",
+                    "ManhattanPlot",
+                    "ScatterPlot",
+                    "VolcanoPlot",
+                ],
+            ),
+            ("network graph", &["NetworkGraph", "PipelineGraph"]),
+            ("linechart", &["LineChart"]),
+            ("Heat map", &["Heatmap"]),
+            ("Picker", &[]),
+            ("Pie", &[]),
+        ] {
+            let answer = describe(&router, Some(asked)).await;
+            assert_eq!(matches(&answer), expected, "{asked}");
+            assert!(
+                answer.get("schema").is_none(),
+                "{asked} stood in for a component"
+            );
+            assert!(answer.get("component").is_none(), "{asked}");
+            assert_eq!(answer["components"], listing["components"], "{asked}");
+            assert_eq!(answer["example"], listing["example"], "{asked}");
+            assert!(
+                answer["note"].as_str().unwrap().contains("exact"),
+                "{asked}"
+            );
+        }
+        // The closest name comes first.
+        let bar = describe(&router, Some("bar chart")).await;
+        assert_eq!(bar["matches"][0], "BarChart");
+        assert!(bar["matches"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("LineChart")));
+        // The asked text never comes back, only names from the catalog.
+        let echoed = describe(&router, Some("Chart private_test")).await;
+        assert_eq!(matches(&echoed), ["BarChart", "LineChart"]);
+        assert!(!echoed.to_string().contains("private_test"));
     }
 
     async fn donut(call: Value) -> (Value, CallToolResult) {
