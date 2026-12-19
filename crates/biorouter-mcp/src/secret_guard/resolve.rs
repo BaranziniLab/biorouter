@@ -383,6 +383,9 @@ pub(crate) struct Resolver<'a> {
     /// rule, keyed by the file and whether it is read as compiled AppleScript
     /// ([`desktop::judge_script`]).
     desktop_scripts: HashMap<(PathBuf, bool), Option<String>>,
+    /// The whole command this scan reads, judged as a script a code reader runs when the command
+    /// names that script again and so may write it first ([`Self::refuse_desktop_scripts`]).
+    desktop_input: String,
 }
 
 /// An app bundle found in Biorouter's extensions folder, and the names it may be started by.
@@ -420,6 +423,7 @@ impl<'a> Resolver<'a> {
             extension_bundles: None,
             desktop_quiet: false,
             desktop_scripts: HashMap::new(),
+            desktop_input: String::new(),
         }
     }
 
@@ -540,6 +544,7 @@ impl<'a> Resolver<'a> {
         // body, because the file it writes can be run later.
         self.helper
             .note(&command.replace(['\'', '"', '\\', '`'], ""));
+        self.desktop_input = command.to_string();
         self.under_grammars(grammars, |me| {
             // Which here-documents are data is decided once per grammar, from
             // this pass's own tokens, and everything below uses that one
@@ -1193,6 +1198,7 @@ impl<'a> Resolver<'a> {
 
     /// [`Self::refuse_secret_reader`] for one command line whose program is `args[at.index]`.
     fn refuse_reading(&mut self, args: &[Word], at: &ProgramAt, state: &State, depth: u8) -> Scan {
+        self.refuse_desktop_package(args, at, state)?;
         let Some(program) = args.get(at.index) else {
             return Ok(());
         };
@@ -1301,6 +1307,38 @@ impl<'a> Resolver<'a> {
         self.refuse_desktop_scripts(&name, program, rest, state)
     }
 
+    /// A package runner at or before the program ([`desktop::package_runner`]: `npx -y robotjs`,
+    /// `uvx mss@9.0.1`, `sudo pipx run mss==9`): every word after it is code, and the package it
+    /// fetches is read as an import. Asked before the program is required, because the wrapper
+    /// reading of `uvx mss==9.0.1` takes the package for an assignment and finds no program.
+    fn refuse_desktop_package(&mut self, args: &[Word], at: &ProgramAt, state: &State) -> Scan {
+        if self.reading_data || self.desktop_quiet {
+            return Ok(());
+        }
+        let names: Vec<String> = args
+            .iter()
+            .map(|word| desktop::bare_name(&word_text(word)))
+            .collect();
+        for start in 0..names.len().min(at.index + 1) {
+            let Some(own) = desktop::package_runner(&names[start..]) else {
+                continue;
+            };
+            let after = args.get(start + 1 + own..).unwrap_or(&[]);
+            for text in self.joined_readings(after, state) {
+                self.refuse_desktop_code(&text)?;
+            }
+            let package = after
+                .iter()
+                .filter_map(plain_text)
+                .find(|word| !word.starts_with('-'));
+            if let Some(package) = package {
+                self.refuse_desktop_code(&desktop::package_import(&package))?;
+            }
+            return Ok(());
+        }
+        Ok(())
+    }
+
     /// [`Self::refuse_desktop_at`] for a command line a launcher starts, whose program is not
     /// yet found. Only the desktop rule reads it: the secret readers are not extended to
     /// launchers.
@@ -1357,6 +1395,12 @@ impl<'a> Resolver<'a> {
     /// program that reads code (Python's up to `-m` or `-c`; for `cmd`, not the `/` options).
     /// What `osascript` and `osacompile` run is read as possibly compiled. At most
     /// [`desktop::MAX_SCRIPT_FILES`] files per scan, each read once.
+    ///
+    /// The same command may write the script before it runs it (`echo … > x.py && python3
+    /// x.py`, `… | tee x.py`, `Set-Content x.py …`), so the file on disk is not what runs. When
+    /// the command names the script's file anywhere but in the word that runs it, the command's
+    /// own text is judged as the script too, whoever writes it, with `\n` read as a line break as
+    /// `printf` and `echo -e` write it.
     fn refuse_desktop_scripts(
         &mut self,
         name: &str,
@@ -1365,10 +1409,10 @@ impl<'a> Resolver<'a> {
         state: &State,
     ) -> Scan {
         let by_extension = desktop::has_script_extension(&word_text(program));
-        let mut files: Vec<(PathBuf, bool)> = self
+        let mut files: Vec<(PathBuf, bool, &Word)> = self
             .word_paths(program, state, !by_extension)
             .into_iter()
-            .map(|path| (path, false))
+            .map(|path| (path, false, program))
             .collect();
         if reads_code(name) {
             let compiled = matches!(name, "osascript" | "osacompile");
@@ -1381,10 +1425,30 @@ impl<'a> Resolver<'a> {
                     continue;
                 }
                 let paths = self.word_paths(word, state, false);
-                files.extend(paths.into_iter().map(|path| (path, compiled)));
+                files.extend(paths.into_iter().map(|path| (path, compiled, word)));
             }
         }
-        for key in files {
+        for (path, compiled, word) in files {
+            let file = basename(&path.to_string_lossy()).to_string();
+            // Whole names only: `./s` is not named again by every `s` in the command.
+            let edge =
+                |c: Option<char>| !c.is_some_and(|c| c.is_alphanumeric() || "_.-".contains(c));
+            let named = |text: &str| {
+                text.match_indices(file.as_str())
+                    .filter(|(at, _)| {
+                        edge(text.get(..*at).and_then(|s| s.chars().next_back()))
+                            && edge(text.get(at + file.len()..).and_then(|s| s.chars().next()))
+                    })
+                    .count()
+            };
+            if !file.is_empty() && named(&self.desktop_input) > named(&word_text(word)) {
+                let text = self.desktop_input.replace("\\n", "\n");
+                if let Some(found) = desktop::code_controls_desktop(&text) {
+                    let shown = format!("{found} in the command that runs {file}");
+                    return Err(self.finding(&shown, None, Reason::Desktop));
+                }
+            }
+            let key = (path, compiled);
             if !key.0.is_file() {
                 continue;
             }

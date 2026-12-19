@@ -438,25 +438,32 @@ Two rules decide it:
   `xfce4-screenshooter` and `mate-screenshot` on X11; `ydotool`, `ydotoold`, `wtype`, `dotool`,
   `dotoolc`, `kdotool`, `grim`, `grimshot`, `hyprshot`, `wayshot`, `wf-recorder` and
   `wl-screenrec` on Wayland; `nircmd`, `nircmdc`, AutoHotkey and AutoIt (and an `.ahk` or `.au3`
-  script started by name) on Windows; and `mss` anywhere. A few programs are refused only for
-  some arguments: ImageMagick's `import` with `-window`, `-screen` or an image to write (also as
-  `magick import` and `gm import`), `ffmpeg` and GStreamer with a screen capture device
-  (`x11grab`, `gdigrab`, `avfoundation`, `ximagesrc`, `pipewiresrc` and the like), `tasklist /v`,
-  a D-Bus call (`qdbus`, `gdbus`, `dbus-send`, `busctl`) naming a screenshot, a screencast, remote
-  desktop or the active window, `hyprctl activewindow`, `clients` or `dispatch`, and
-  `swaymsg -t get_tree` or `seat`. The program is found the way the secret readers find theirs:
-  behind wrappers, through variables and globs, in `sh -c` and `eval`, in a here-document a shell
-  runs, and in what `xargs` and `find -exec` start. The command line a launcher starts is read
+  script started by name) on Windows; `mss` anywhere; and a program named for a desktop library
+  (`uvx pyautogui`, `pipx run pyautogui`, `uv tool run pyautogui`, which run the library's own
+  command). A few programs are refused only for some arguments: ImageMagick's `import` with
+  `-window`, `-screen` or an image to write (also as `magick import` and `gm import`), `ffmpeg`
+  and GStreamer with a screen capture device (`x11grab`, `gdigrab`, `avfoundation`, `ximagesrc`,
+  `pipewiresrc` and the like), `tasklist /v`, a D-Bus call (`qdbus`, `gdbus`, `dbus-send`,
+  `busctl`) naming a screenshot, a screencast, remote desktop or the active window,
+  `hyprctl activewindow`, `clients` or `dispatch`, and `swaymsg -t get_tree` or `seat`. The
+  program is found the way the secret readers find theirs: behind wrappers, through variables and
+  globs, in `sh -c` and `eval`, in a here-document a shell runs, and in what `xargs` and
+  `find -exec` start. The command line a launcher starts is read
   too (`cmd /c`, `start`, `Start-Process`).
 - **The code.** Code text is refused when it names an interface that does those things
-  (`System Events`, `frontmost application`, `CGWindowList…`, `CGEventPost`, `AXUIElement`,
-  ScreenCaptureKit, `pyautogui`, `pynput`, `ImageGrab`, `robotjs`, `java.awt.Robot`,
-  `CopyFromScreen`, `SendKeys`, `GetForegroundWindow`, `MainWindowTitle`, `_NET_ACTIVE_WINDOW`, the
-  desktop portals, GNOME Shell's screenshot and the like), imports `mss`, `keyboard` or `mouse` in a
-  Python import statement that starts a line or follows `;` (`from keyboard import send`,
-  `import os, mss`; prose such as "counts from mouse cortex" in a comment, a string or a plot title
-  is not one), or starts one of the programs above at the start of a line, a quoted string or a
-  backquote (`subprocess.run(["xdotool", …])`, `os.system('scrot s.png')`). It is read in an
+  (`"System Events"` as a quoted app name, `path to frontmost application`, `CGWindowList…`,
+  `CGEventPost`, `AXUIElement`, ScreenCaptureKit, `pyautogui`, `pynput`, `ImageGrab`, `robotjs`,
+  `java.awt.Robot`, `CopyFromScreen`, `SendKeys`, `GetForegroundWindow`, `MainWindowTitle`,
+  `_NET_ACTIVE_WINDOW`, the desktop portals, GNOME Shell's screenshot and the like), imports `mss`,
+  `keyboard` or `mouse` in a Python import statement that starts a line or follows `;` or a quote
+  (`from keyboard import send`, `import os, mss`, `echo 'import mss' > x.py`; prose such as
+  "counts from mouse cortex" in a comment, a string or a plot title is not one), or starts one of
+  the programs above at the start of a line, a quoted string or a backquote, written in lower case
+  as a command is, or in any case with `.exe` (`subprocess.run(["xdotool", …])`,
+  `os.system('scrot s.png')`, `"NirCmd.exe"`). An interface's
+  own name (`pyautogui`, `CGWindowListCopyWindowInfo`) is read anywhere in code, because prose
+  does not use it; words prose does use are read only in those code shapes, so "System events per
+  hour", "the frontmost window" and `print('Grim reading')` are not refused. It is read in an
   interpreter's inline code (`python3 -c`, `node -e`, and every word after `osascript`, `swift`,
   `pwsh`, `powershell`, `cscript` or `wscript`), in `python -m MODULE` as an import, in every
   here-document body that is not data, in a here-string or printed text a program that reads code
@@ -466,7 +473,14 @@ Two rules decide it:
   Biorouter's own figure scripts are read as text, see "Free text"), and in a script file a program
   that reads code runs (`python3 shot.py`, `bash shot.sh`, `./shot.sh`, `uv run shot.py`): its first
   MiB, at most 16 files in one scan. A compiled AppleScript cannot be read, so one that `osascript`
-  runs is refused.
+  runs is refused. The same command may write the script before it runs it
+  (`echo … > x.py && python3 x.py`, `… | tee x.py`, `Set-Content x.py …`), so the file on disk is
+  not what runs: when the command names the script's file anywhere but in the word that runs it,
+  the command's own text is judged as the script too, with `\n` read as a line break as `printf`
+  writes it. A package runner's words are read as code as well, and the package it fetches as an
+  import (`npx`, `bunx`, `pnpx`, `uvx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bun x`, `pipx run`,
+  `uv tool run`), so `npx screenshot-desktop`, `npx -y robotjs` and `uvx mss@9.0.1` are refused;
+  installing one (`npm install robotjs`, `pip install pyautogui`) is not.
 
 What stays allowed: opening a file or an app (`open`, `xdg-open`, `start report.html`,
 `Start-Process notepad.exe`), notifications and dialogs (`display notification`, `notify-send`),
@@ -1118,8 +1132,12 @@ boundary against a determined adversary — the same ruling that governs
   asks the person about once per app). A non-empty quoted title before `start`'s program is read as
   the program. Some text is refused although nothing would run: a comment or printed string that
   names an interface (`print("xdotool")`, `# don't use pyautogui`), a here-document body such as a
-  `git commit -F - <<'EOF'` message that names System Events, a setup script that installs
+  `git commit -F - <<'EOF'` message that names an interface, a setup script that installs
   `pyautogui`, and a diagram passed as `code` or a shell script passed as `script` that names one.
+  A program's name in lower case where a command could start is read as one, even in prose
+  (`print('grim')`, `# needs xdotool; grim too`), and a command that names a script it runs a
+  second time is judged as a whole, so another word in it can refuse the run
+  (`grep pyautogui x.py > x.py.log; python3 x.py`).
   Rewording, `git commit -m` or a `text_editor` write is the way around.
 
 ## Tests

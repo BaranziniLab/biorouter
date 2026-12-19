@@ -3153,6 +3153,18 @@ pub(crate) mod h1_fixtures {
                 "import time\nfrom keyboard import send\nsend('ctrl+c')\n",
             )
             .unwrap();
+            // Prose that holds a program's name or an interface's ordinary words (round 2).
+            fs::write(
+                p.join("prose.py"),
+                "print('Grim reading')\nmsg = 'Maim damage'\n\
+                 print('frontmost window of the study')\n",
+            )
+            .unwrap();
+            fs::write(
+                p.join("prose.R"),
+                "cat('Spectacle of data')\ncat('System events per hour')\n",
+            )
+            .unwrap();
             fs::write(p.join("notes.md"), "Use xdotool key ctrl+c or pyautogui.\n").unwrap();
             fs::create_dir_all(p.join("tests")).unwrap();
             fs::write(
@@ -3383,6 +3395,63 @@ pub(crate) mod h1_fixtures {
                 Every,
             ),
             ("R52 import in a script", "python3 keys.py", Every),
+            // A script the same command writes, then runs (review round 2).
+            (
+                "R53 echo, then run",
+                "echo \"import pyautogui; pyautogui.click(1,1)\" > x.py && python3 x.py",
+                Every,
+            ),
+            (
+                "R53 printf, then run",
+                "printf 'screencapture -x a.png\\n' > s.sh; bash s.sh",
+                Unix,
+            ),
+            (
+                "R53 tee, then run",
+                "echo 'import pyautogui' | tee x.py; python3 x.py",
+                Every,
+            ),
+            (
+                "R53 a name in a variable",
+                "F=x.py; echo 'import pyautogui' > $F; python3 $F",
+                Unix,
+            ),
+            (
+                "R53 Set-Content, then run",
+                "Set-Content x.py 'import pyautogui'; python x.py",
+                Every,
+            ),
+            (
+                "R53 over a script that is there",
+                "echo 'import pyautogui' > analyze.py && python3 analyze.py",
+                Every,
+            ),
+            // A package runner that starts a desktop library by name (review round 2).
+            ("R54 npx", "npx screenshot-desktop out.png", Every),
+            ("R54 npx -y", "npx -y robotjs", Every),
+            ("R54 bunx", "bunx robotjs", Every),
+            ("R54 pnpm dlx", "pnpm dlx screenshot-desktop", Every),
+            ("R54 uvx", "uvx pyautogui", Every),
+            ("R54 pipx run", "pipx run pyautogui", Every),
+            ("R54 uv tool run", "uv tool run pyautogui", Every),
+            ("R54 a version pin", "uvx mss@9.0.1 -o s.png", Every),
+            ("R54 a pin read as an assignment", "pipx run mss==9.0.1", Every),
+            ("R54 uv tool run, pinned", "uv tool run mss@9", Every),
+            (
+                "R53 an import, then run",
+                "echo 'import mss' > grab.py && python3 grab.py",
+                Every,
+            ),
+            (
+                "R53 echo -e, then run",
+                "echo -e 'import os\\nimport mss' > x.py; python3 x.py",
+                Every,
+            ),
+            (
+                "R53 printf a shebang script",
+                "printf '#!/bin/sh\\nscreencapture -x a.png\\n' > s && chmod +x s && ./s",
+                Unix,
+            ),
         ])
     }
 
@@ -3497,6 +3566,36 @@ pub(crate) mod h1_fixtures {
                 "python3 - <<'EOF'\n# from mouse liver\nprint('import mouse data')\nEOF",
                 Unix,
             ),
+            // Prose with a program's name or an interface's ordinary words (review round 2).
+            ("A31 prose, Python", "python3 prose.py", Every),
+            ("A31 prose, R", "Rscript prose.R", Every),
+            (
+                "A31 prose, inline",
+                "python3 -c \"print('Grim reading')\"",
+                Every,
+            ),
+            // A script written and run in one command, which says nothing of the desktop.
+            ("A32 write, then run", "echo 'print(1)' > x.py && python3 x.py", Every),
+            (
+                "A32 a log beside the script",
+                "python3 analyze.py > analyze.py.log",
+                Every,
+            ),
+            (
+                "A32 a short script name, named once",
+                "rg -n pyautogui src/ && ./s",
+                Unix,
+            ),
+            // Package runners and installs that start no desktop library.
+            ("A33 npx", "npx prettier --write notes.md", Every),
+            ("A33 npm install", "npm install robotjs screenshot-desktop", Every),
+            ("A33 uvx", "uvx ruff check .", Every),
+            (
+                "A33 uvx with a mouse argument",
+                "uvx cellxgene-census --organism mouse",
+                Every,
+            ),
+            ("A33 uv tool install", "uv tool install pyautogui", Every),
         ])
     }
 }

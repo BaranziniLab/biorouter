@@ -14,8 +14,14 @@
 //! command: Rule P names the program a command runs ([`program_controls_desktop`]), and Rule C
 //! reads code text ([`code_controls_desktop`]): an interpreter's inline code, a here-document
 //! body that is not data, a here-string or printed text a code reader takes, a PowerShell line,
-//! a dispatch argument named for code or a script ([`is_code_key`]), and a script file a code
-//! reader runs.
+//! a dispatch argument named for code or a script ([`is_code_key`]), a package runner's words
+//! and package ([`package_runner`]), and a script file a code reader runs (with the command's own
+//! text when the command may write that script first).
+//!
+//! An interface's own name (`pyautogui`, `CGWindowListCopyWindowInfo`) is read anywhere in code,
+//! because prose does not use it. Words prose does use are read only in their code shape: System
+//! Events as a quoted app name, `path to frontmost application`, `mss`, `keyboard` and `mouse` in
+//! an import statement, and a program's name in lower case where a command starts.
 //!
 //! This is accident prevention for a cooperative model, like the rest of the secret guard. It
 //! reads what a command says; it does not chase encodings, and a program that builds the word
@@ -150,7 +156,8 @@ const CODE_READERS: &[&str] = &[
 ];
 
 /// Programs every word after which is code: `-e`, `-Command` and bare words alike. Option
-/// words carry no API word, so judging the whole tail is safe.
+/// words carry no API word, so judging the whole tail is safe. A package runner's words are
+/// judged the same way ([`package_runner`]).
 pub(super) const JUDGE_ARGUMENTS: &[&str] = &[
     "osascript",
     "osacompile",
@@ -293,7 +300,8 @@ fn is_desktop_program(name: &str) -> bool {
 }
 
 /// Rule P: whether program `name` ([`bare_name`]) with these arguments controls the desktop.
-/// Each argument is every reading the shell may give it.
+/// Each argument is every reading the shell may give it. A program named for a desktop library
+/// counts like [`PROGRAMS`] (`uvx pyautogui`, which the resolver reads as running `pyautogui`).
 pub(super) fn program_controls_desktop(name: &str, args: &[Vec<String>]) -> bool {
     let args: Vec<Vec<String>> = args
         .iter()
@@ -303,7 +311,7 @@ pub(super) fn program_controls_desktop(name: &str, args: &[Vec<String>]) -> bool
         && args
             .iter()
             .all(|readings| readings.iter().all(|r| HELP_WORDS.contains(&r.as_str())));
-    if is_desktop_program(name) {
+    if is_desktop_program(name) || CODE_API.is_match(name) {
         return !help_only;
     }
     let any = |test: &dyn Fn(&str) -> bool| args.iter().flatten().any(|r| test(r));
@@ -416,11 +424,13 @@ fn split_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Rule C's three patterns, in [`code_controls_desktop`]'s order.
+/// Rule C's three patterns, in [`code_controls_desktop`]'s order. System Events counts as a
+/// quoted app name (`application "System Events"`, `Application('System Events')`, escaped
+/// `\"System Events\"`), not inside a sentence ("System events per hour").
 static CODE_API: Lazy<Regex> = Lazy::new(|| {
     Regex::new(concat!(
-        r"(?i:\bsystem\s+events\b)|(?i:com\.apple\.systemevents)",
-        r"|\bfrontmost(?:Application|App)\b|(?i:\bfrontmost\s+(?:application|app|process|window)\b)",
+        r#"(?i:["']system\s+events(?:\.app)?\\?["'])|(?i:com\.apple\.systemevents)"#,
+        r"|\bfrontmost(?:Application|App)\b|(?i:\bpath\s+to\s+frontmost\s+application\b)",
         r"|(?i:\bwhose\s+frontmost\b)|(?i:\bfrontmost\s+(?:is|=)\s*true\b)|\bactiveApplication\b",
         r"|\bCGWindowList\w*|\bCGDisplay(?:CreateImage|Stream)\w*|\bCGEventPost\w*|\bCGEventCreate\w*Event\b",
         r"|\bCGEvent\s*\(\s*(?:keyboard|mouse|scrollWheel)EventSource|\bAXUIElement\w*",
@@ -442,16 +452,16 @@ static CODE_API: Lazy<Regex> = Lazy::new(|| {
 });
 
 /// Modules whose names are ordinary words (`mss`, `keyboard`, `mouse`), judged only in a Python
-/// import statement: one that starts a line or follows `;`, and is shaped like one
-/// (`from keyboard import send`, `import mss`, `import os, mouse as m`, `import mss  # …`). So
-/// prose in a comment, a string or a title ("counts from mouse cortex", "import mouse data") is
-/// not read as one.
+/// import statement: one that starts a line, follows `;` or a quote (code a shell command writes,
+/// `echo 'import mss' > x.py`), and is shaped like one (`from keyboard import send`, `import mss`,
+/// `import os, mouse as m`, `import mss  # …`). So prose in a comment, a string or a title
+/// ("counts from mouse cortex", "import mouse data") is not read as one.
 static CODE_IMPORT: Lazy<Regex> = Lazy::new(|| {
     Regex::new(concat!(
-        r"(?m)(?:^|;)[ \t]*(?:",
+        r#"(?m)(?:^|[;"'`])[ \t]*(?:"#,
         r"(?P<from>from[ \t]+(?:mss|keyboard|mouse)(?:\.\w+)*[ \t]+import)\b",
         r"|(?P<import>import[ \t]+(?:[\w. \t]*,[ \t]*)*(?:mss|keyboard|mouse)(?:\.\w+)*)",
-        r"(?:[ \t]+as[ \t]+\w+)?[ \t]*(?:$|[\r;,#])",
+        r#"(?:[ \t]+as[ \t]+\w+)?[ \t]*(?:$|[\r;,#"'`])"#,
         r")",
     ))
     .expect("static regex")
@@ -459,7 +469,9 @@ static CODE_IMPORT: Lazy<Regex> = Lazy::new(|| {
 
 /// A program from [`PROGRAMS`] (not `mss`) or [`PROGRAM_PREFIXES`] where a command starts: at
 /// the start of a quoted string, a backquote, a line or a shell command (`subprocess.run(["xdotool",
-/// …])`, `os.system('scrot s.png')`, a line `grim out.png` in a shell script).
+/// …])`, `os.system('scrot s.png')`, a line `grim out.png` in a shell script). It is written as a
+/// command writes it: in lower case, or in any case with `.exe` (`NirCmd.exe`), so a capitalized
+/// word in prose (`print('Grim reading')`) is not one.
 static PROGRAM_START: Lazy<Regex> = Lazy::new(|| {
     let names: Vec<String> = PROGRAMS
         .iter()
@@ -472,8 +484,8 @@ static PROGRAM_START: Lazy<Regex> = Lazy::new(|| {
         )
         .collect();
     Regex::new(&format!(
-        r#"(?im)(?:^|[;&|(`]|\$\(|["']|\b(?:then|do|sudo|exec|nohup|xargs|env)\s)\s*(?:[^\s"'`;&|()]*[/\\])?(?P<program>{})(?:\.exe)?(?:$|[\s"'`;&|)])"#,
-        names.join("|")
+        r#"(?m)(?:^|[;&|(`]|\$\(|["']|\b(?:then|do|sudo|exec|nohup|xargs|env)\s)\s*(?:[^\s"'`;&|()]*[/\\])?(?P<program>(?:{names})(?:\.exe)?|(?i:(?:{names})\.exe))(?:$|[\s"'`;&|)])"#,
+        names = names.join("|")
     ))
     .expect("static regex")
 });
@@ -523,6 +535,33 @@ pub(super) fn is_code_key(key: &str) -> bool {
             && before.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit());
         head.is_empty() || head.ends_with(['_', '-']) || camel
     })
+}
+
+/// A package runner fetches the package its words name and runs it (`npx screenshot-desktop`,
+/// `pnpm dlx robotjs`, `uvx mss@9.0.1`, `pipx run mss`, `uv tool run mss`). `names` are a
+/// command's words as names ([`bare_name`]), starting at the runner: how many words of its own
+/// the runner takes before its package's, or `None` when the first word is no runner.
+pub(super) fn package_runner(names: &[String]) -> Option<usize> {
+    let name = |k: usize| names.get(k).map(String::as_str);
+    match (name(0)?, name(1), name(2)) {
+        ("npx" | "bunx" | "pnpx" | "uvx", _, _) => Some(0),
+        ("npm" | "pnpm" | "yarn" | "bun", Some("exec" | "dlx" | "x"), _) => Some(1),
+        ("pipx", Some("run"), _) => Some(1),
+        ("uv", Some("tool"), Some("run")) => Some(2),
+        _ => None,
+    }
+}
+
+/// The package a runner fetches, as the import Rule C reads, its version taken off:
+/// `robotjs@0.6` and `mss==9.0.1` import `robotjs` and `mss`.
+pub(super) fn package_import(package: &str) -> String {
+    let name = package
+        .char_indices()
+        .skip(1)
+        .find(|(_, c)| "@=<>~![".contains(*c))
+        .and_then(|(at, _)| package.get(..at))
+        .unwrap_or(package);
+    format!("import {name}")
 }
 
 /// Python, under any of its names (`py`, `python3.12`, `pypy3`).
@@ -608,6 +647,8 @@ mod tests {
             ("hyprctl", &["activewindow"]),
             ("swaymsg", &["-t", "get_tree"]),
             ("swaymsg", &["seat", "-", "cursor", "press", "button1"]),
+            ("pyautogui", &[]),
+            ("screenshot-desktop", &["out.png"]),
         ] {
             assert!(
                 program_controls_desktop(name, &words(args)),
@@ -631,6 +672,8 @@ mod tests {
             ("swaymsg", &["reload"]),
             ("open", &["-a", "Preview"]),
             ("notepad", &[]),
+            ("pyautogui", &["--help"]),
+            ("ruff", &["check", "."]),
         ] {
             assert!(
                 !program_controls_desktop(name, &words(args)),
@@ -680,6 +723,17 @@ mod tests {
             vec![line(&["notepad.exe"])]
         );
         assert!(launched("cmd", &line(&["/?"])).is_empty());
+        let runner = |names: &[&str]| package_runner(&line(names));
+        assert_eq!(runner(&["npx", "-y", "robotjs"]), Some(0));
+        assert_eq!(runner(&["pnpm", "dlx", "robotjs"]), Some(1));
+        assert_eq!(runner(&["uv", "tool", "run", "mss"]), Some(2));
+        assert_eq!(runner(&["npm", "install", "robotjs"]), None);
+        assert_eq!(runner(&["uv", "tool", "install", "mss"]), None);
+        assert_eq!(package_import("mss==9.0.1"), "import mss");
+        assert_eq!(
+            package_import("@nut-tree/nut-js@4"),
+            "import @nut-tree/nut-js"
+        );
     }
 
     #[test]
@@ -716,6 +770,13 @@ mod tests {
             "grim out.png",
             "if true; then wmctrl -l; fi",
             "Run, send.ahk",
+            "Process.Start(\"C:\\\\Tools\\\\NirCmd.exe\")",
+            "Application('System Events').processes()",
+            "tell app \"system events\" to keystroke \"v\"",
+            "NSAppleScript(source: \"tell application \\\"System Events\\\" to keystroke \\\"v\\\"\")",
+            "SBApplication.applicationWithName_(\"System Events\")",
+            "echo 'import mss' > x.py",
+            "python3 -c \"import os; import mouse\"",
         ] {
             assert!(code_controls_desktop(text).is_some(), "{text}");
         }
@@ -740,6 +801,14 @@ mod tests {
             "import mouse data first",
             "x <- read.csv('from mouse.csv')",
             "# shortcuts from keyboard layouts; import keyboard data",
+            "print('import mouse data')",
+            "print('Grim reading')",
+            "msg = 'Maim damage'",
+            "cat('Spectacle of data')",
+            "print(\"Peekaboo!\")",
+            "print('frontmost window of the study')",
+            "cat('System events per hour')",
+            "the frontmost application in the figure",
         ] {
             assert_eq!(code_controls_desktop(text), None, "{text}");
         }
