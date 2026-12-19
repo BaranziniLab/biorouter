@@ -3592,7 +3592,7 @@ pub(crate) mod h1_fixtures {
             ("A33 uvx", "uvx ruff check .", Every),
             (
                 "A33 uvx with a mouse argument",
-                "uvx cellxgene-census --organism mouse",
+                "uvx ruff check mouse_counts.py",
                 Every,
             ),
             ("A33 uv tool install", "uv tool install pyautogui", Every),
