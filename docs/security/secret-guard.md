@@ -524,7 +524,8 @@ backquoted name in it, and `python3 -m pytest`. Selenium's and Playwright's `sen
 blocked: it names {words}, which captures the screen, reads which app or window is in front or
 lists other apps' windows, or fakes clicks or key presses, and Biorouter never does that from a
 shell or a script in any chat; if the task needs it, tell the person, who can run it themselves
-in a terminal." `{words}` is what the command wrote. A word found in a here-document body gets
+in a terminal." `{words}` are the words it was refused for, as the command wrote them, with the
+script file's name when the words were found in one. A word found in a here-document body gets
 the note every refusal there gets (see "Here-documents"). The refusal names no tool or
 capability, so a chat where Copilot is not offered learns nothing about it
 (`desktop_refusal_names_no_capability`, `secret_guard.rs:4399`), and no `.biorouterignore` line reopens it, because it
