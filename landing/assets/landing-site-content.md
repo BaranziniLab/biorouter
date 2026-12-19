@@ -275,7 +275,7 @@ Where to contribute: the app and this website (BaranziniLab/biorouter), skills (
 
 **UCSF Academic Research Services (https://ars.ucsf.edu/)**
 - William Santo
-- Evan Philps
+- Evan Phelps
 - Rick Larson
 - Oksana Gologorskaya
 
