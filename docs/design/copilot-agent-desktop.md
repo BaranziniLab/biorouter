@@ -563,9 +563,11 @@ The secret guard also refuses, in every chat and whether or not Copilot is grant
 command or script that captures the screen, reads which app or window is in front or lists other
 apps' windows, or fakes clicks or key presses (`screencapture`, `xdotool`, `lsappinfo front`,
 System Events' `frontmost` or `keystroke`, `pyautogui`, `SendKeys` and the like; "Screen, front
-app and fake input" in [the secret guard](../security/secret-guard.md), wave 1e). Its refusal
-names no capability. Copilot's engine is started by the wrapper directly, never through a shell,
-so the rule does not touch it.
+app and fake input" in [the secret guard](../security/secret-guard.md#screen-front-app-and-fake-input),
+wave 1e; `Reason::Desktop`, `crates/biorouter-mcp/src/secret_guard/resolve.rs:195`). Its refusal
+names no capability. Copilot's engine is started by the wrapper directly
+(`crates/biorouter-mcp/src/computer_use/runner.rs:427`), never through a shell, so the rule does
+not touch it.
 
 ## Results returned to the model (AD-13)
 
@@ -918,8 +920,9 @@ Run on the owner's Mac with a packaged, Developer ID signed candidate. Agents ru
 never answer a macOS permission prompt; the owner does.
 
 1. Attribution: after allowing Biorouter Copilot in Accessibility and Screen Recording, a Copilot
-   snapshot and screenshot work; Biorouter itself is not listed in either pane; a Developer shell
-   `screencapture` does not gain access through Copilot's grant.
+   snapshot and screenshot work; Biorouter itself is not listed in either pane; a
+   `screencapture` started outside Copilot does not gain access through Copilot's grant. Since
+   wave 1e the secret guard refuses `screencapture` in a Developer shell before it runs.
 2. Update: a Mac with 1.94.5 and OCU's grants updates to the candidate; Copilot works without a new
    prompt, or the failure is recorded and AD-19's fallback applies. The bundle folder rename is
    decided from this result (AD-04).

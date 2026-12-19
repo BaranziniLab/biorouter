@@ -1,7 +1,7 @@
 # Developer capability
 
 > **What this is.** Two things in one file: a walkthrough of the built-in Developer capability (enabling it, a worked project-setup example, its six tools), and a reference on constraining it with permission modes, tool permissions and `.biorouterignore`.
-> **Status:** Current. The capability and its `shell` / `shell_status` / `shell_kill` / `text_editor` / `analyze` / `image_processor` tools ship in `crates/biorouter-mcp/src/developer`, and the permission modes described match `crates/biorouter/src/security`. The shell kinds, the instructions text, what `shell` returns in a script and the rule for a chat without Biorouter Copilot match the code on 2026-12-18.
+> **Status:** Current. The capability and its `shell` / `shell_status` / `shell_kill` / `text_editor` / `analyze` / `image_processor` tools ship in `crates/biorouter-mcp/src/developer`, and the permission modes described match `crates/biorouter/src/security`. The shell kinds, the instructions text, what `shell` returns in a script and the rule for a chat without Biorouter Copilot, with the secret guard's refusal of desktop commands under it (wave 1e), match the code on 2026-12-18.
 > **Audience:** end users, and anyone deciding how much autonomy to grant BioRouter.
 
 The Developer capability lets BioRouter automate developer-centric tasks: editing files, running shell commands, and setting up projects. It also provides enhanced code editing and codebase analysis tools. It is enabled by default when BioRouter is installed.
@@ -232,10 +232,18 @@ Where Copilot has no tool on a chat's list (switched off, waiting for its macOS 
 to work on this computer), the system prompt tells the model never to capture or read the screen,
 windows or apps, or send them clicks or keys, through the shell or a script, and, if no listed
 tool does it, to say so and tell the person how to do it themselves
-([The shell rule without Copilot](computer-controller.md#the-shell-rule-without-copilot)). That is
-an instruction, not a refusal: `shell` still runs such a command under the chat's permission mode.
-The one command it refuses for Copilot's sake is one that starts Copilot's own engine
-(`Reason::CopilotEngine`, `crates/biorouter-mcp/src/secret_guard/resolve.rs:173`).
+([The shell rule without Copilot](computer-controller.md#the-shell-rule-without-copilot)).
+
+In every chat, whether or not Copilot is offered, `shell` also refuses such a command before it
+runs, in the foreground and as a background job: the secret guard reads a command, the code an
+interpreter is given and the script files it runs, and refuses one that captures the screen,
+reads which app or window is in front or lists other apps' windows, or fakes clicks or key
+presses (`Reason::Desktop`, `crates/biorouter-mcp/src/secret_guard/resolve.rs:195`; checked at
+`crates/biorouter-mcp/src/developer/rmcp_developer.rs:1798`). The refusal names no capability and
+tells the model to tell the person, who can run the command in a terminal. Opening a file or an
+app, notifications, the clipboard, and installing, finding or testing these tools stay allowed
+([Screen, front app and fake input](../../security/secret-guard.md#screen-front-app-and-fake-input)).
+A shell may not start Copilot's own engine either (`Reason::CopilotEngine`, `resolve.rs:174`).
 
 ### Access control features
 
