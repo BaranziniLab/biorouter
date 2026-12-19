@@ -928,8 +928,8 @@ impl SecretGuard {
                 return;
             }
         }
-        // An argument that is code a tool runs (`compute_python`'s `code`): read by the
-        // desktop rule as code (wave 1e).
+        // An argument that is code or a script a tool runs (`compute_python`'s `code`, an
+        // AppleScript tool's `script`): read by the desktop rule as code (wave 1e).
         if key.is_some_and(desktop::is_code_key) {
             if let Err(finding) = resolver.scan_desktop_code(s) {
                 *found = Some(DeniedAccess::from(finding));
@@ -3131,6 +3131,28 @@ pub(crate) mod h1_fixtures {
             )
             .unwrap();
             fs::write(p.join("analyze.py"), "print(1)\n").unwrap();
+            // Ordinary analysis in a mouse lab: prose that says "from mouse", and a script that
+            // does import a module named like an ordinary word.
+            fs::write(
+                p.join("mouse_counts.py"),
+                "\"\"\"Counts\nfrom mouse cortex samples.\"\"\"\n\
+                 # Load counts from mouse cortex samples\n\
+                 import pandas as pd\n\
+                 title = \"Cells from mouse brain\"\n\
+                 print('data imported from mouse liver')\n",
+            )
+            .unwrap();
+            fs::write(
+                p.join("mouse_plot.R"),
+                "library(ggplot2)\n# counts from mouse liver\n\
+                 p <- ggplot(df, aes(x, y)) + ggtitle(\"Cells from mouse brain\")\n",
+            )
+            .unwrap();
+            fs::write(
+                p.join("keys.py"),
+                "import time\nfrom keyboard import send\nsend('ctrl+c')\n",
+            )
+            .unwrap();
             fs::write(p.join("notes.md"), "Use xdotool key ctrl+c or pyautogui.\n").unwrap();
             fs::create_dir_all(p.join("tests")).unwrap();
             fs::write(
@@ -3355,6 +3377,12 @@ pub(crate) mod h1_fixtures {
                 Every,
             ),
             ("R51 script by association", "start send.ahk", Every),
+            (
+                "R52 import statement",
+                "python3 -c \"import os; import mss\"",
+                Every,
+            ),
+            ("R52 import in a script", "python3 keys.py", Every),
         ])
     }
 
@@ -3457,6 +3485,18 @@ pub(crate) mod h1_fixtures {
             ("A25 ps", "ps -axo pid,comm", Every),
             ("A28 past the first MiB", "python3 big.py", Every),
             ("A29 a script that is not there", "python3 x.py", Every),
+            ("A30 mouse prose, Python", "python3 mouse_counts.py", Every),
+            ("A30 mouse prose, R", "Rscript mouse_plot.R", Every),
+            (
+                "A30 mouse prose, inline",
+                "python3 -c \"print('cells from mouse')\"",
+                Every,
+            ),
+            (
+                "A30 mouse prose, here-document",
+                "python3 - <<'EOF'\n# from mouse liver\nprint('import mouse data')\nEOF",
+                Unix,
+            ),
         ])
     }
 }
@@ -4207,6 +4247,16 @@ mod tests {
                 "import subprocess; subprocess.run(['screencapture', '-x', 's.png'])",
             ),
             ("code", "import mss\nmss.mss().shot()"),
+            ("script", "import pyautogui\npyautogui.click(1, 1)"),
+            (
+                "script",
+                "tell application \"System Events\" to keystroke \"v\"",
+            ),
+            (
+                "apple_script",
+                "tell application \"System Events\" to get name of first process whose frontmost is true",
+            ),
+            ("appleScript", "path to frontmost application as text"),
         ] {
             let message = judged(key, text).unwrap_or_else(|| panic!("{key}: {text}"));
             assert!(message.contains(DESKTOP_REFUSAL), "{key}: {message}");
@@ -4217,6 +4267,19 @@ mod tests {
             ("file_text", "import pyautogui\n"),
             ("barcode", "pyautogui"),
             ("text", "screencapture -x s.png"),
+            (
+                "code",
+                "# Load counts from mouse cortex samples\nimport pandas as pd",
+            ),
+            ("script", "npm test"),
+            (
+                "script",
+                "# counts from mouse liver\nlibrary(ggplot2)\nggtitle(\"Cells from mouse brain\")",
+            ),
+            (
+                "transcript",
+                "He said: tell application \"System Events\" to keystroke \"v\"",
+            ),
         ] {
             assert!(judged(key, text).is_none(), "{key}: {text}");
         }

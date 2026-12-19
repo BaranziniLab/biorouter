@@ -451,18 +451,22 @@ Two rules decide it:
 - **The code.** Code text is refused when it names an interface that does those things
   (`System Events`, `frontmost application`, `CGWindowList…`, `CGEventPost`, `AXUIElement`,
   ScreenCaptureKit, `pyautogui`, `pynput`, `ImageGrab`, `robotjs`, `java.awt.Robot`,
-  `CopyFromScreen`, `SendKeys`, `GetForegroundWindow`, `MainWindowTitle`, `_NET_ACTIVE_WINDOW`,
-  the desktop portals, GNOME Shell's screenshot and the like), imports `mss`, `keyboard` or
-  `mouse`, or starts one of the programs above at the start of a line, a quoted string or a
+  `CopyFromScreen`, `SendKeys`, `GetForegroundWindow`, `MainWindowTitle`, `_NET_ACTIVE_WINDOW`, the
+  desktop portals, GNOME Shell's screenshot and the like), imports `mss`, `keyboard` or `mouse` in a
+  Python import statement that starts a line or follows `;` (`from keyboard import send`,
+  `import os, mss`; prose such as "counts from mouse cortex" in a comment, a string or a plot title
+  is not one), or starts one of the programs above at the start of a line, a quoted string or a
   backquote (`subprocess.run(["xdotool", …])`, `os.system('scrot s.png')`). It is read in an
   interpreter's inline code (`python3 -c`, `node -e`, and every word after `osascript`, `swift`,
   `pwsh`, `powershell`, `cscript` or `wscript`), in `python -m MODULE` as an import, in every
   here-document body that is not data, in a here-string or printed text a program that reads code
-  takes (`python3 <<< …`, `echo … | osascript`), in a command line that looks like PowerShell, in
-  a tool argument named `code` or ending `_code` (`compute_python`), and in a script file a
-  program that reads code runs (`python3 shot.py`, `bash shot.sh`, `./shot.sh`,
-  `uv run shot.py`): its first MiB, at most 16 files in one scan. A compiled AppleScript cannot be
-  read, so one that `osascript` runs is refused.
+  takes (`python3 <<< …`, `echo … | osascript`), in a command line that looks like PowerShell, in a
+  tool argument whose name ends in the word `code` or `script` (`code`, `python_code`, `script`,
+  `apple_script`, `appleScript`: Compute's `code`, a third party's AppleScript or Python tool;
+  Biorouter's own figure scripts are read as text, see "Free text"), and in a script file a program
+  that reads code runs (`python3 shot.py`, `bash shot.sh`, `./shot.sh`, `uv run shot.py`): its first
+  MiB, at most 16 files in one scan. A compiled AppleScript cannot be read, so one that `osascript`
+  runs is refused.
 
 What stays allowed: opening a file or an app (`open`, `xdg-open`, `start report.html`,
 `Start-Process notepad.exe`), notifications and dialogs (`display notification`, `notify-send`),
@@ -1101,21 +1105,22 @@ boundary against a determined adversary — the same ruling that governs
   the current drive) or a one-letter part (`\d\.env`). The output redactor is the backstop for
   that residue: it withholds the credential bytes from the result whatever the path spelling.
 
-- **The screen, front app and fake input rule reads only what a command says** (wave 1e). It
-  does not refuse a word a program builds while it runs (string joins, base64, PowerShell's
+- **The screen, front app and fake input rule reads only what a command says** (wave 1e). It does
+  not refuse a word a program builds while it runs (string joins, base64, PowerShell's
   `-EncodedCommand`), a program word from a command substitution (`$(which screencapture)`) or a
-  renamed copy, code under a tool argument that is neither a command nor `code` (Python under a
-  key named `script` is read as a shell command), `cat shot.py | python3` (only `echo`, `printf`
-  and `print` are read as printed text), macOS `shortcuts run` and `automator`, a compiled
-  program, `npm run`, `make` and `python -m localmodule`, `ffmpeg -f avfoundation` written as a
-  Python list, a command run on another machine over `ssh`, a script past its first MiB or past
-  the 16th in one command, and a named app's own Apple Events (`tell application "Safari" to get
-  URL of front window`, which macOS asks the person about once per app). A non-empty quoted title
-  before `start`'s program is read as the program. Some text is refused although nothing would
-  run: a comment or printed string that names an interface (`print("xdotool")`,
-  `# don't use pyautogui`), a here-document body such as a `git commit -F - <<'EOF'` message that
-  names System Events, a setup script that installs `pyautogui`, and a diagram passed as `code`
-  that names one. Rewording, `git commit -m` or a `text_editor` write is the way around.
+  renamed copy, code under a tool argument whose name is neither a command nor ends in the word
+  `code` or `script` (Python under `source` or `snippet` is not read as code),
+  `cat shot.py | python3` (only `echo`, `printf` and `print` are read as printed text), macOS
+  `shortcuts run` and `automator`, a compiled program, `npm run`, `make` and
+  `python -m localmodule`, `ffmpeg -f avfoundation` written as a Python list, a command run on
+  another machine over `ssh`, a script past its first MiB or past the 16th in one command, and a
+  named app's own Apple Events (`tell application "Safari" to get URL of front window`, which macOS
+  asks the person about once per app). A non-empty quoted title before `start`'s program is read as
+  the program. Some text is refused although nothing would run: a comment or printed string that
+  names an interface (`print("xdotool")`, `# don't use pyautogui`), a here-document body such as a
+  `git commit -F - <<'EOF'` message that names System Events, a setup script that installs
+  `pyautogui`, and a diagram passed as `code` or a shell script passed as `script` that names one.
+  Rewording, `git commit -m` or a `text_editor` write is the way around.
 
 ## Tests
 

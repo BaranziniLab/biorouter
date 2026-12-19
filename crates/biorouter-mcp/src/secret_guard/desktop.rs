@@ -14,7 +14,8 @@
 //! command: Rule P names the program a command runs ([`program_controls_desktop`]), and Rule C
 //! reads code text ([`code_controls_desktop`]): an interpreter's inline code, a here-document
 //! body that is not data, a here-string or printed text a code reader takes, a PowerShell line,
-//! a dispatch argument named `code`, and a script file a code reader runs.
+//! a dispatch argument named for code or a script ([`is_code_key`]), and a script file a code
+//! reader runs.
 //!
 //! This is accident prevention for a cooperative model, like the rest of the secret guard. It
 //! reads what a command says; it does not chase encodings, and a program that builds the word
@@ -440,9 +441,20 @@ static CODE_API: Lazy<Regex> = Lazy::new(|| {
     .expect("static regex")
 });
 
-/// Modules whose names are ordinary words, judged only where they are imported.
+/// Modules whose names are ordinary words (`mss`, `keyboard`, `mouse`), judged only in a Python
+/// import statement: one that starts a line or follows `;`, and is shaped like one
+/// (`from keyboard import send`, `import mss`, `import os, mouse as m`, `import mss  # …`). So
+/// prose in a comment, a string or a title ("counts from mouse cortex", "import mouse data") is
+/// not read as one.
 static CODE_IMPORT: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?m)\b(?:import|from)\s+(?:mss|keyboard|mouse)\b").expect("static regex")
+    Regex::new(concat!(
+        r"(?m)(?:^|;)[ \t]*(?:",
+        r"(?P<from>from[ \t]+(?:mss|keyboard|mouse)(?:\.\w+)*[ \t]+import)\b",
+        r"|(?P<import>import[ \t]+(?:[\w. \t]*,[ \t]*)*(?:mss|keyboard|mouse)(?:\.\w+)*)",
+        r"(?:[ \t]+as[ \t]+\w+)?[ \t]*(?:$|[\r;,#])",
+        r")",
+    ))
+    .expect("static regex")
 });
 
 /// A program from [`PROGRAMS`] (not `mss`) or [`PROGRAM_PREFIXES`] where a command starts: at
@@ -472,7 +484,10 @@ pub(super) fn code_controls_desktop(text: &str) -> Option<String> {
     if let Some(found) = CODE_API.find(text) {
         return Some(found.as_str().to_string());
     }
-    if let Some(found) = CODE_IMPORT.find(text) {
+    let import = CODE_IMPORT
+        .captures(text)
+        .and_then(|caps| caps.name("from").or_else(|| caps.name("import")));
+    if let Some(found) = import {
         return Some(found.as_str().to_string());
     }
     PROGRAM_START
@@ -494,10 +509,20 @@ pub(super) fn looks_like_powershell(text: &str) -> bool {
     MARKER.is_match(text)
 }
 
-/// A dispatch argument whose value is code a tool runs: `code`, or a name ending `_code`.
+/// A dispatch argument whose value is code or a script a tool runs: a name whose last word is
+/// `code` or `script`, in any spelling (`code`, `python_code`, `script`, `apple-script`,
+/// `appleScript`). Not a word that only ends in those letters (`barcode`, `transcript`).
 pub(super) fn is_code_key(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    key == "code" || key.ends_with("_code")
+    ["code", "script"].iter().any(|word| {
+        let lower = key.to_ascii_lowercase();
+        let Some(head) = lower.strip_suffix(word) else {
+            return false;
+        };
+        let (before, last) = key.split_at(head.len());
+        let camel = last.starts_with(|c: char| c.is_ascii_uppercase())
+            && before.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit());
+        head.is_empty() || head.ends_with(['_', '-']) || camel
+    })
 }
 
 /// Python, under any of its names (`py`, `python3.12`, `pypy3`).
@@ -671,6 +696,13 @@ mod tests {
             "from PIL import ImageGrab",
             "import mss",
             "from pynput.mouse import Controller",
+            "import os; import mss",
+            "    from keyboard import add_hotkey",
+            "import mouse as m",
+            "import mss.tools",
+            "import time, keyboard",
+            "from mss import mss",
+            "import mss  # grabs the screen",
             "require('robotjs')",
             "new java.awt.Robot().createScreenCapture(r)",
             "[System.Windows.Forms.SendKeys]::SendWait('^c')",
@@ -701,6 +733,13 @@ mod tests {
             "page.screenshot({path: 's.png'})",
             "import numpy as np",
             "print(os.getcwd())",
+            "# Load counts from mouse cortex samples",
+            "ggtitle(\"Cells from mouse brain\")",
+            "data imported from mouse liver",
+            "\"\"\"Counts\nfrom mouse cortex samples.\"\"\"",
+            "import mouse data first",
+            "x <- read.csv('from mouse.csv')",
+            "# shortcuts from keyboard layouts; import keyboard data",
         ] {
             assert_eq!(code_controls_desktop(text), None, "{text}");
         }
@@ -726,8 +765,32 @@ mod tests {
         ] {
             assert!(!looks_like_powershell(text), "{text}");
         }
-        assert!(is_code_key("code") && is_code_key("Python_Code") && is_code_key("CODE"));
-        assert!(!is_code_key("barcode") && !is_code_key("file_text") && !is_code_key("codec"));
+        for key in [
+            "code",
+            "Python_Code",
+            "CODE",
+            "script",
+            "apple_script",
+            "apple-script",
+            "appleScript",
+            "JavaScript",
+            "pythonCode",
+        ] {
+            assert!(is_code_key(key), "{key}");
+        }
+        for key in [
+            "barcode",
+            "file_text",
+            "codec",
+            "description",
+            "transcript",
+            "manuscript",
+            "subscription",
+            "command",
+            "BARCODE",
+        ] {
+            assert!(!is_code_key(key), "{key}");
+        }
     }
 
     #[test]
