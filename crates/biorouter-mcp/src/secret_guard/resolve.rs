@@ -101,15 +101,12 @@ pub(crate) fn grammars_for_tests(input: &str, windows_host: bool) -> usize {
     grammars_for(input, windows_host).len()
 }
 
-/// A unix build keeps exactly one reading, so its cost is unchanged.
-fn grammars(input: &str) -> &'static [bool] {
-    grammars_for(input, cfg!(windows))
-}
-
-/// [`grammars`] for an explicit host, so the union is exercisable on any
+/// The grammars for a host of the given kind, so the union is exercisable on any
 /// machine — the same reason [`super::lex::lex_for`] takes its flag. Without
 /// this the Windows-only behaviour would be testable only on Windows, which is
-/// how the fail-open survived review in the first place.
+/// how the fail-open survived review in the first place. A scan asks it for the
+/// host it judges for, its `windows_host`; a unix host keeps exactly one reading,
+/// so its cost is unchanged.
 fn grammars_for(input: &str, windows_host: bool) -> &'static [bool] {
     if !windows_host {
         return &[false];
@@ -364,8 +361,12 @@ pub(crate) struct Resolver<'a> {
     dotglob: bool,
     /// Which reading of `\` this pass is lexing under. Set by
     /// [`Self::under_each_grammar`] for the length of one pass and never read
-    /// from the host: see [`grammars`].
+    /// from the host: see [`grammars_for`].
     windows_lexing: bool,
+    /// Whether the scan judges for a Windows host, whose shells read `\` two ways
+    /// ([`grammars_for`]): this build's own kind, except where a test asks what the
+    /// other kind answers ([`Self::for_host`]).
+    windows_host: bool,
     /// Inside a here-document body that is data, not a script this command
     /// runs (#546). Set only by [`Self::read_data_body`], for the length of
     /// that body.
@@ -418,6 +419,7 @@ impl<'a> Resolver<'a> {
             strict: true,
             dotglob: false,
             windows_lexing: cfg!(windows),
+            windows_host: cfg!(windows),
             reading_data: false,
             helper: HelperSighting::default(),
             extension_bundles: None,
@@ -425,6 +427,15 @@ impl<'a> Resolver<'a> {
             desktop_scripts: HashMap::new(),
             desktop_input: String::new(),
         }
+    }
+
+    /// This resolver judging for a host of the given kind, so a test on any machine can ask
+    /// what a Windows build answers through every entry point, the dispatch scan's included.
+    #[cfg(test)]
+    pub(crate) fn for_host(mut self, windows_host: bool) -> Self {
+        self.windows_host = windows_host;
+        self.windows_lexing = windows_host;
+        self
     }
 
     /// Refuse once the call has named the browser-key helper (BB-23) or started Biorouter
@@ -450,10 +461,10 @@ impl<'a> Resolver<'a> {
     }
 
     /// Run one scan under every grammar `input` could be read with, refusing if
-    /// **any** of them lands on a secret. See [`grammars`] for why this is a
+    /// **any** of them lands on a secret. See [`grammars_for`] for why this is a
     /// union rather than a choice, and for the two short-circuits.
     fn under_each_grammar(&mut self, input: &str, scan: impl FnMut(&mut Self) -> Scan) -> Scan {
-        self.under_grammars(grammars(input), scan)
+        self.under_grammars(grammars_for(input, self.windows_host), scan)
     }
 
     fn under_grammars(
@@ -492,7 +503,12 @@ impl<'a> Resolver<'a> {
 
     /// A shell command line or script, run from any of `bases`.
     pub(crate) fn scan_command(&mut self, command: &str, bases: &[Base]) -> Scan {
-        self.scan_command_under(grammars(command), command, bases)
+        self.scan_command_under(
+            grammars_for(command, self.windows_host),
+            None,
+            command,
+            bases,
+        )
     }
 
     /// [`Self::scan_command`] against an explicit host's grammar set, so a test
@@ -506,7 +522,7 @@ impl<'a> Resolver<'a> {
         bases: &[Base],
         windows_host: bool,
     ) -> Scan {
-        self.scan_command_under(grammars_for(command, windows_host), command, bases)
+        self.scan_command_under(grammars_for(command, windows_host), None, command, bases)
     }
 
     /// One grammar, chosen by the caller: the shape the guard had before the
@@ -518,7 +534,7 @@ impl<'a> Resolver<'a> {
         command: &str,
         bases: &[Base],
     ) -> Scan {
-        self.scan_command_under(&[windows], command, bases)
+        self.scan_command_under(&[windows], None, command, bases)
     }
 
     /// [`Self::scan_code`] against an explicit host's grammar set, for the reason
@@ -537,7 +553,20 @@ impl<'a> Resolver<'a> {
         self.refuse_helper()
     }
 
-    fn scan_command_under(&mut self, grammars: &[bool], command: &str, bases: &[Base]) -> Scan {
+    /// [`Self::scan_command`] under the given grammars. `script_grammar` is the one reading the
+    /// desktop rule takes when the input says which shell runs it ([`Self::scan_script_value`]);
+    /// with `None` the desktop rule reads every pass, as the secret rules always do. It is quiet
+    /// only in a pass whose reading is not that one, and only when a pass with that reading runs
+    /// too, so it is never quiet in every pass: an input with no `\` lexes alike under both
+    /// readings and gets one pass, in which the desktop rule reads.
+    fn scan_command_under(
+        &mut self,
+        grammars: &[bool],
+        script_grammar: Option<bool>,
+        command: &str,
+        bases: &[Base],
+    ) -> Scan {
+        let own = script_grammar.filter(|own| grammars.contains(own));
         // The text with the shell's quoting taken out (`bio"router"d`, `browser\-key`), for the
         // spellings no word reading recovers, such as a substitution the expander leaves unknown.
         // It includes a here-document body that is data (#546): the guard still reads such a
@@ -546,33 +575,43 @@ impl<'a> Resolver<'a> {
             .note(&command.replace(['\'', '"', '\\', '`'], ""));
         self.desktop_input = command.to_string();
         self.under_grammars(grammars, |me| {
-            // Which here-documents are data is decided once per grammar, from
-            // this pass's own tokens, and everything below uses that one
-            // answer: the walk reads those bodies as data, and the two readings
-            // of the whole command (the dot-glob detection and the code pass)
-            // see the command with those bodies blanked, because the walk has
-            // already read them (#546).
-            let tokens = lex::lex_for(command, me.windows_lexing);
-            let data = data_heredocs(&tokens);
-            let outside_data = blank_spans(command, data.iter().map(|(_, span)| span));
-            // Before the walk, and for every entry point alike: a test asking
-            // what another host would do must not silently lose the dot-glob
-            // detection the production path performs.
-            if dot_qualifier(&outside_data) {
-                me.dotglob = true;
-            }
-            let data_tokens: Vec<usize> = data.iter().map(|(index, _)| *index).collect();
-            let mut state = State::new(bases);
-            me.walk_tokens(tokens, &data_tokens, &mut state)?;
-            me.scan_code_in(&outside_data, &state)?;
-            // The Windows Developer shell runs PowerShell, whose lines the walk reads with shell
-            // grammars: a line that looks like PowerShell is also read as code (wave 1e).
-            if desktop::looks_like_powershell(&outside_data) {
-                me.refuse_desktop_code(&outside_data)?;
-            }
-            Ok(())
+            let not_its_own = own.is_some_and(|own| own != me.windows_lexing);
+            let quiet = me.desktop_quiet;
+            me.desktop_quiet = quiet || not_its_own;
+            let scanned = me.scan_command_pass(command, bases);
+            me.desktop_quiet = quiet;
+            scanned
         })?;
         self.refuse_helper()
+    }
+
+    /// One pass of [`Self::scan_command_under`], under the grammar `windows_lexing` names.
+    fn scan_command_pass(&mut self, command: &str, bases: &[Base]) -> Scan {
+        // Which here-documents are data is decided once per grammar, from
+        // this pass's own tokens, and everything below uses that one
+        // answer: the walk reads those bodies as data, and the two readings
+        // of the whole command (the dot-glob detection and the code pass)
+        // see the command with those bodies blanked, because the walk has
+        // already read them (#546).
+        let tokens = lex::lex_for(command, self.windows_lexing);
+        let data = data_heredocs(&tokens);
+        let outside_data = blank_spans(command, data.iter().map(|(_, span)| span));
+        // Before the walk, and for every entry point alike: a test asking
+        // what another host would do must not silently lose the dot-glob
+        // detection the production path performs.
+        if dot_qualifier(&outside_data) {
+            self.dotglob = true;
+        }
+        let data_tokens: Vec<usize> = data.iter().map(|(index, _)| *index).collect();
+        let mut state = State::new(bases);
+        self.walk_tokens(tokens, &data_tokens, &mut state)?;
+        self.scan_code_in(&outside_data, &state)?;
+        // The Windows Developer shell runs PowerShell, whose lines the walk reads with shell
+        // grammars: a line that looks like PowerShell is also read as code (wave 1e).
+        if desktop::looks_like_powershell(&outside_data) {
+            self.refuse_desktop_code(&outside_data)?;
+        }
+        Ok(())
     }
 
     /// A string a tool will treat as a path.
@@ -1392,11 +1431,12 @@ impl<'a> Resolver<'a> {
     /// The desktop rule over a dispatch argument under any other name, judged by what it says
     /// ([`desktop::read_value`]): text that reads as code by Rule C
     /// ([`desktop::code_value_controls_desktop`]), text that reads as a shell script as the command
-    /// it is ([`Self::scan_command`], the rules a command argument gets), and text that reads as
-    /// prose not at all. `read_as_command` says the argument's name already had it read as a
-    /// command: then the script is not read twice, and a line both readings claim (`X=1 rg
-    /// pyautogui src/`) is left to the command's reading. Quiet where [`Self::refuse_desktop_at`]
-    /// is.
+    /// it is ([`Self::scan_script_value`], the rules a command argument gets, with a script whose
+    /// `#!` line names a shell read by the desktop rule the way that shell reads it, on every
+    /// host), and text that reads as prose not at all. `read_as_command` says the argument's name
+    /// already had it read as a command: then the script is not read twice, and a line both
+    /// readings claim (`X=1 rg pyautogui src/`) is left to the command's reading. Quiet where
+    /// [`Self::refuse_desktop_at`] is.
     pub(crate) fn scan_desktop_value(
         &mut self,
         text: &str,
@@ -1413,9 +1453,24 @@ impl<'a> Resolver<'a> {
             }
         }
         if reading.shell && !read_as_command {
-            self.scan_command(text, bases)?;
+            self.scan_script_value(text, bases)?;
         }
         Ok(())
+    }
+
+    /// A value that reads as a shell script, read as the command it is ([`Self::scan_command`]),
+    /// the secret rules under every grammar the host's shells could read it with. The desktop
+    /// rule reads a script whose `#!` line names a shell and that shows nothing of cmd or
+    /// PowerShell ([`desktop::is_posix_script`]) the way that shell reads it, on every host: `\`
+    /// as an escape, and a line ending in `\` joined to the next. On a Windows host it is quiet in
+    /// the pass that reads `\` as a path separator, which split `apt-get install -y \` then
+    /// `  xdotool \` into two commands and refused `xdotool \`, a package's name. Any other script,
+    /// one with no `#!` line included, may be run by cmd or PowerShell, and is read both ways by
+    /// both rules and refused if either reading refuses.
+    fn scan_script_value(&mut self, text: &str, bases: &[Base]) -> Scan {
+        let grammars = grammars_for(text, self.windows_host);
+        let posix = desktop::is_posix_script(text).then_some(false);
+        self.scan_command_under(grammars, posix, text, bases)
     }
 
     /// The script files a program runs, read and judged by the desktop rule

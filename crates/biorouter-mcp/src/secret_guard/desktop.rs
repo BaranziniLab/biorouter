@@ -1143,6 +1143,42 @@ pub(super) fn read_value(text: &str) -> ValueReading {
     reading
 }
 
+/// What cmd or PowerShell writes and a POSIX shell does not: a batch file's own lines
+/// (`@echo off`, `setlocal`, `rem`), a cmd variable (`%USERPROFILE%`), PowerShell's `$env:`, and a
+/// path written with `\` from a drive (`C:\tools`), from the current folder (`.\tools`,
+/// `..\bin`) or from a server (`\\server\share`). With [`looks_like_powershell`], a sign that
+/// cmd or PowerShell may run the text, which read `\` as a path separator.
+static WINDOWS_SHELL: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"(?im)^\s*@?(?:echo\s+off\b|setlocal\b|endlocal\b|rem(?:\s|$))",
+        r"|%[A-Za-z_]\w+%|\$env:|\b[A-Za-z]:\\",
+        r#"|(?:^|[\s"'=(])(?:\.{1,2}\\[\w$%-]|\\\\[\w.-]+\\)"#,
+    ))
+    .expect("static regex")
+});
+
+/// Whether a value that reads as a shell script ([`read_value`]) is a POSIX shell's script,
+/// which every shell that runs it reads the same way on every OS: `\` is an escape, and a line
+/// ending in `\` is joined to the next. It is when its first line that is not blank is a `#!`
+/// line naming a shell (every shell one can name reads `\` that way) and nothing in it is what
+/// cmd or PowerShell writes ([`WINDOWS_SHELL`], [`looks_like_powershell`]). Text with no `#!`
+/// line is not, whatever its lines look like: nothing in it says which shell runs it, and cmd,
+/// and PowerShell by default, go on to the next line after one they cannot run (`set -e`,
+/// `export X=1`), so `cd \` then `nircmd …` runs nircmd there. Anything that is not may be run by
+/// cmd or PowerShell, which read `\` as a path separator, so a Windows host reads it both ways
+/// (fail closed).
+pub(super) fn is_posix_script(text: &str) -> bool {
+    let first = text
+        .lines()
+        .map(|line| line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}'))
+        .find(|line| !line.is_empty());
+    first
+        .and_then(|line| line.strip_prefix("#!"))
+        .is_some_and(shebang_runs_a_shell)
+        && !WINDOWS_SHELL.is_match(text)
+        && !looks_like_powershell(text)
+}
+
 /// Whether a `#!` line (after the `#!`) runs a shell: its program, or `env`'s first word that is
 /// not an option or a variable (`#!/usr/bin/env -S bash -e`).
 fn shebang_runs_a_shell(interpreter: &str) -> bool {

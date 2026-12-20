@@ -773,6 +773,28 @@ impl SecretGuard {
         arguments: &Map<String, Value>,
         env: &ShellEnv,
     ) -> Option<DeniedAccess> {
+        self.find_denied_access_with(arguments, env, resolve::Resolver::new(self, env))
+    }
+
+    /// [`Self::find_denied_access_in`] as a host of the given kind answers it, so a test on any
+    /// machine can ask what a Windows build's dispatch scan answers.
+    #[cfg(test)]
+    fn find_denied_access_as_host(
+        &self,
+        arguments: &Map<String, Value>,
+        env: &ShellEnv,
+        windows_host: bool,
+    ) -> Option<DeniedAccess> {
+        let resolver = resolve::Resolver::new(self, env).for_host(windows_host);
+        self.find_denied_access_with(arguments, env, resolver)
+    }
+
+    fn find_denied_access_with(
+        &self,
+        arguments: &Map<String, Value>,
+        env: &ShellEnv,
+        mut resolver: resolve::Resolver<'_>,
+    ) -> Option<DeniedAccess> {
         let mut bases = vec![resolve::Base::Dir(self.root.clone())];
         for (key, value) in arguments {
             if key_is_working_directory(key) {
@@ -781,7 +803,6 @@ impl SecretGuard {
                 }
             }
         }
-        let mut resolver = resolve::Resolver::new(self, env);
         let mut found = None;
         if let Err(finding) = scan_command_lines(arguments, &bases, &mut resolver) {
             return Some(DeniedAccess::from(finding));
@@ -4692,8 +4713,10 @@ mod tests {
     fn desktop_rule_judges_values_the_second_review_found() {
         let fake = FakeHome::new();
         let (g, env) = (fake.guard(), fake.env());
-        let judged = |arguments: &serde_json::Value| {
-            g.find_denied_access_in(arguments.as_object().unwrap(), &env)
+        // As a unix host and as a Windows host, whatever host runs the test: the setup script
+        // below was refused only on `test (windows-latest)`, whose shells read `\` two ways.
+        let judged = |arguments: &serde_json::Value, windows_host: bool| {
+            g.find_denied_access_as_host(arguments.as_object().unwrap(), &env, windows_host)
                 .map(|denied| denied.message())
         };
         let mut wrong = Vec::new();
@@ -4724,9 +4747,13 @@ mod tests {
             json!({"run": "cd /tmp && scrot a.png"}),
             json!({"steps": [{"run": "mkdir -p out; screencapture -x out/s.png"}]}),
         ] {
-            match judged(&arguments) {
-                Some(message) if message.contains(DESKTOP_REFUSAL) => {}
-                other => wrong.push(format!("not refused: {arguments} => {other:?}")),
+            for windows_host in [false, true] {
+                match judged(&arguments, windows_host) {
+                    Some(message) if message.contains(DESKTOP_REFUSAL) => {}
+                    other => wrong.push(format!(
+                        "not refused (windows host {windows_host}): {arguments} => {other:?}"
+                    )),
+                }
             }
         }
         for arguments in [
@@ -4753,8 +4780,118 @@ mod tests {
             json!({"data": "{\"script\": \"// cat configuration/.e''nv\\nplot().points()\"}"}),
             json!({"data": "{\"script\": \"plot().color(\\\"grim\\\")\"}"}),
         ] {
-            if let Some(message) = judged(&arguments) {
-                wrong.push(format!("refused: {arguments} => {message}"));
+            for windows_host in [false, true] {
+                if let Some(message) = judged(&arguments, windows_host) {
+                    wrong.push(format!(
+                        "refused (windows host {windows_host}): {arguments} => {message}"
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// A value that reads as a POSIX shell's script is read by the desktop rule the way that
+    /// shell reads it, on every host: a line ending in `\` is joined to the next, so
+    /// `apt-get install -y \` then `  xdotool \` installs xdotool and runs nothing. A Windows
+    /// host used to read it the way cmd and PowerShell read `\`, as a path separator, and refused
+    /// `  xdotool \` as a command (`test (windows-latest)`, run 50563007751). A script is POSIX
+    /// when its first line is a `#!` line naming a shell and nothing in it is cmd's or
+    /// PowerShell's. Every other script, one with no `#!` line included, is still read both ways
+    /// on a Windows host and refused when either reading refuses, and what a POSIX script really
+    /// runs is refused on both hosts.
+    #[test]
+    fn desktop_rule_reads_a_posix_script_as_posix_on_every_host() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let judged = |arguments: &serde_json::Value, windows_host: bool| {
+            g.find_denied_access_as_host(arguments.as_object().unwrap(), &env, windows_host)
+                .map(|denied| denied.message())
+        };
+        let refused = |answer: &Option<String>| {
+            answer
+                .as_deref()
+                .is_some_and(|message| message.contains(DESKTOP_REFUSAL))
+        };
+        let mut wrong = Vec::new();
+        for windows_host in [false, true] {
+            // Installing, with the package names on lines a `\` continues, in a script whose
+            // `#!` line names a shell.
+            for arguments in [
+                json!({"setup": "#!/bin/sh\nset -e\napt-get install -y \\\n  xdotool \\\n  scrot"}),
+                json!({"setup": "#!/usr/bin/env bash\nsudo apt-get install -y \\\n  xdotool"}),
+                json!({"setup": "\u{feff}\n#!/bin/bash\nbrew install \\\n  cliclick"}),
+                json!({"pre": "#!/bin/sh\nexport DEBIAN_FRONTEND=noninteractive\napt-get install -y \\\n  maim"}),
+                json!({"steps": [{"run": "#!/bin/bash\nset -euo pipefail\nsudo apt-get install -y \\\n  wmctrl"}]}),
+            ] {
+                let answer = judged(&arguments, windows_host);
+                if answer.is_some() {
+                    wrong.push(format!(
+                        "refused (windows host {windows_host}): {arguments} => {answer:?}"
+                    ));
+                }
+            }
+            // What a script runs once its lines are joined, with a `#!` line or without.
+            for arguments in [
+                json!({"setup": "#!/bin/sh\napt-get install -y \\\n  xdotool && xdotool key a"}),
+                json!({"pre": "#!/bin/sh\nset -e\ncd /tmp \\\n  && scrot a.png"}),
+                json!({"pre": "set -e\nmkdir -p out \\\n  && screencapture -x out/s.png"}),
+                json!({"pre": "#!/bin/sh\nscrot a.png"}),
+            ] {
+                let answer = judged(&arguments, windows_host);
+                if !refused(&answer) {
+                    wrong.push(format!(
+                        "not refused (windows host {windows_host}): {arguments} => {answer:?}"
+                    ));
+                }
+            }
+        }
+        // Text with no `#!` line, or with one and something of cmd's or PowerShell's, may be run by
+        // cmd or PowerShell, which read `cd \` and `nircmd …` as two commands, and `.\tools\…` or
+        // `\\server\share\…` as a path: refused on a Windows host, where either reading refusing
+        // is enough, and left alone on a unix host, whose shells join the lines and read `\` as an
+        // escape. cmd, and PowerShell by default, go on past a line they cannot run, so `set -e`
+        // or `export X=1` says nothing about which shell runs the rest (round 2 review). The
+        // installing rows are the price: without a `#!` line they are refused on a Windows host.
+        for arguments in [
+            json!({"setup": "set -e\napt-get install -y \\\n  xdotool \\\n  scrot"}),
+            json!({"pre": "export DEBIAN_FRONTEND=noninteractive\napt-get install -y \\\n  maim"}),
+            json!({"steps": [{"run": "set -euo pipefail\nsudo apt-get install -y \\\n  wmctrl"}]}),
+            json!({"run": "cd \\\nnircmd savescreenshot a.png"}),
+            json!({"pre": "set -e\ncd \\\nnircmd savescreenshot a.png"}),
+            json!({"pre": "export X=1\nset -euo pipefail\ncd \\\nnircmd savescreenshot a.png"}),
+            json!({"pre": "set -e\n.\\tools\\scrot.exe a.png"}),
+            json!({"pre": "set -e\n\\\\server\\share\\nircmd.exe savescreenshot a.png"}),
+            json!({"pre": "set -e\ndir C:\\Users\ncd \\\nnircmd savescreenshot a.png"}),
+            json!({"pre": "@echo off\nset -e\ncd \\\nnircmd savescreenshot a.png"}),
+            json!({"pre": "set -e\necho %USERPROFILE%\ncd \\\nnircmd savescreenshot a.png"}),
+            json!({"pre": "set -e\n$p = $env:TEMP\ncd \\\nnircmd savescreenshot a.png"}),
+            json!({"pre": "#!/bin/sh\ndir C:\\Users\ncd \\\nnircmd savescreenshot a.png"}),
+            json!({"pre": "#!/bin/sh\n.\\tools\\scrot.exe a.png"}),
+            json!({"pre": "#!/bin/sh\n\\\\server\\share\\nircmd.exe savescreenshot a.png"}),
+        ] {
+            let answer = judged(&arguments, true);
+            if !refused(&answer) {
+                wrong.push(format!(
+                    "not refused (windows host true): {arguments} => {answer:?}"
+                ));
+            }
+            let answer = judged(&arguments, false);
+            if answer.is_some() {
+                wrong.push(format!(
+                    "refused (windows host false): {arguments} => {answer:?}"
+                ));
+            }
+        }
+        // A PowerShell line makes the text code on every host (wave 1e), so this one is refused
+        // on a unix host too.
+        let arguments = json!({"pre": "export X=1\nGet-Process | Select-Object Name\ncd \\\nnircmd savescreenshot a.png"});
+        for windows_host in [false, true] {
+            let answer = judged(&arguments, windows_host);
+            if !refused(&answer) {
+                wrong.push(format!(
+                    "not refused (windows host {windows_host}): {arguments} => {answer:?}"
+                ));
             }
         }
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
