@@ -1264,7 +1264,7 @@ impl CodexProvider {
             // Codex applies to one `tools/call`, and `startup_timeout_sec` the
             // one it applies to the initial connect. Their defaults are far
             // below what Biorouter's slower tools need — `workspace_watch`
-            // alone advertises waits of up to 600 s — and a call that outruns
+            // alone advertises waits of up to 270 s — and a call that outruns
             // the deadline comes back as a transport timeout rather than as the
             // partial result the handler was about to return.
             config["mcp_servers"] = json!({

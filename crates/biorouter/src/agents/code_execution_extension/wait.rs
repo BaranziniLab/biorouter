@@ -42,23 +42,30 @@ pub(super) fn is_host_request(name: &str) -> bool {
 pub(super) const DEFAULT_TIMEOUT_SECS: u64 = 240;
 /// The longest one `wait_for` call waits.
 ///
-/// The 300 s per-call timeout (`DEFAULT_EXTENSION_TIMEOUT`) is enforced by
-/// `mcp_client::await_response`, on the transport of an MCP extension. Code
-/// Execution is an in-process platform extension and its `call_tool` is
-/// awaited with no timeout (`ExtensionManager::dispatch_tool_call` adds none),
-/// so a `wait_for` can block longer than that; each CHECK it makes is an
-/// ordinary short call to the status tool and stays under the transport
-/// limit. Ten minutes keeps a person's Stop and steer the only waits that
-/// matter: a longer wait belongs to `watch_job`, which ends the turn.
-pub(super) const MAX_TIMEOUT_SECS: u64 = 600;
+/// Every wait inside a turn stops by 270 s: this one, one `sleep()`, a
+/// script's whole waiting budget, `workspace_watch`, `workspace_send_prompt`
+/// waiting for a final message, and `shell_status`. That is the 300 s per-call
+/// timeout (`DEFAULT_EXTENSION_TIMEOUT`) less 30 s for the answer, so no wait
+/// outlasts a call that has that timeout. Code Execution itself is an
+/// in-process platform extension whose `call_tool` is awaited with no timeout
+/// (`ExtensionManager::dispatch_tool_call` adds none), and each CHECK a wait
+/// makes is an ordinary short call to the status tool. The turn is open while
+/// it waits, so a message the person sends meanwhile waits too (Stop ends the
+/// wait at once). A longer wait belongs to `watch_job`, which ends the turn.
+pub(super) const MAX_TIMEOUT_SECS: u64 = 270;
 /// Seconds between checks when none is given.
 pub(super) const DEFAULT_MIN_INTERVAL_SECS: u64 = 30;
 /// The shortest interval allowed between checks.
 pub(super) const MIN_INTERVAL_FLOOR_SECS: u64 = 10;
+/// The longest `min_interval` between checks, and the most one interval
+/// grows to on a status result's hint. `watch_job` validates its pacing
+/// through [`WaitPlan::from_params`] and ends the turn, so its interval keeps
+/// this cap even though a wait inside a turn stops by [`MAX_TIMEOUT_SECS`].
+pub(super) const MAX_INTERVAL_SECS: u64 = 600;
 /// The longest one `sleep()` call may be.
-pub(super) const MAX_SLEEP_SECS: u64 = 280;
+pub(super) const MAX_SLEEP_SECS: u64 = 270;
 /// How long one script may spend in `sleep()` and `wait_for()` together.
-pub(super) const SCRIPT_WAIT_BUDGET_SECS: u64 = 600;
+pub(super) const SCRIPT_WAIT_BUDGET_SECS: u64 = 270;
 /// How much of the last status result the model is shown.
 pub(super) const MAX_LAST_RESULT_BYTES: usize = 8 * 1024;
 /// The most of a job's earlier output ([`DrainedOutput`]) a wait result or a
@@ -120,7 +127,7 @@ pub(super) struct WaitForParams {
     /// {"pointer": "/status", "values": ["completed", "failed"]}.
     #[serde(default)]
     pub until: Option<WaitUntilParam>,
-    /// Seconds to wait in all before returning (default 240, at most 600).
+    /// Seconds to wait in all before returning (default 240, at most 270).
     /// On timeout, the wait condition was not met within the wait window.
     /// Zero accepts an immediately ready check without waiting.
     #[serde(default, deserialize_with = "de_seconds")]
@@ -222,7 +229,7 @@ impl WaitPlan {
             Some(value) => whole_seconds(value, "min_interval_seconds")?,
             None => DEFAULT_MIN_INTERVAL_SECS,
         }
-        .clamp(MIN_INTERVAL_FLOOR_SECS, MAX_TIMEOUT_SECS);
+        .clamp(MIN_INTERVAL_FLOOR_SECS, MAX_INTERVAL_SECS);
         Ok(Self {
             tool,
             arguments: params.arguments.unwrap_or_default(),
@@ -236,7 +243,7 @@ impl WaitPlan {
     pub(super) fn interval_after(&self, hint: Option<u64>) -> u64 {
         self.min_interval
             .max(hint.unwrap_or(0))
-            .min(MAX_TIMEOUT_SECS)
+            .min(MAX_INTERVAL_SECS)
     }
 }
 
@@ -1398,6 +1405,16 @@ mod tests {
         .unwrap();
         assert_eq!(plan.timeout, MAX_TIMEOUT_SECS);
         assert_eq!(plan.min_interval, MIN_INTERVAL_FLOOR_SECS);
+
+        // The interval has its own, longer cap: a watch shares this
+        // validation and ends the turn.
+        let plan = WaitPlan::from_params(
+            params(json!({"tool": "cdw__status", "min_interval_seconds": 9999})),
+            MAX_TIMEOUT_SECS,
+        )
+        .unwrap();
+        assert_eq!(plan.min_interval, MAX_INTERVAL_SECS);
+        assert_eq!(plan.interval_after(Some(9999)), MAX_INTERVAL_SECS);
 
         let inside_a_script =
             WaitPlan::from_params(params(json!({"tool": "cdw__status"})), 90).unwrap();

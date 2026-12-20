@@ -2897,7 +2897,7 @@ fn auto_compaction_notice(provider: &dyn Provider, threshold: f64) -> String {
 }
 
 /// Code Execution's job waits: `wait_for` sleeps between status checks for up
-/// to 600 s (240 by default), and `watch_job` waits on a job the same way. Both name forms. Like
+/// to 270 s (240 by default), and `watch_job` waits on a job the same way. Both name forms. Like
 /// a parking workspace tool, a wait does no work of its own while it holds the
 /// call open, and its checks run one at a time through
 /// `ExtensionManager::dispatch_tool_call`, which takes no dispatch permit, so
@@ -12574,12 +12574,12 @@ impl Agent {
         // still arrives from prefix-stripping models.
         //
         // BR-71 also adds two more wrappers with exactly that shape. Both PARK on
-        // work performed elsewhere, for up to 600 s:
+        // work performed elsewhere, for up to 270 s:
         //
         //   * `workspace_watch` — waits on other sessions' bus events (up to 32
-        //     ids, `timeout_s` clamped to 600). Eight concurrent watches take
+        //     ids, `timeout_s` clamped to 270). Eight concurrent watches take
         //     all eight permits and stall every other tool call in the daemon,
-        //     including the user's own foreground conversation, for ten minutes.
+        //     including the user's own foreground conversation, for 270 s.
         //   * `workspace_send_prompt` with `mode:"turn", wait:"final_message"` —
         //     the true deadlock: it holds a permit while waiting for the TARGET
         //     session's detached turn to finish, and that turn's own tool calls

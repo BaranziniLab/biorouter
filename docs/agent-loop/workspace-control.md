@@ -129,7 +129,7 @@ Tabs are not the only cap on a fan-out, though, and the other two are what actua
 
 ### Long jobs
 
-Every spawn the agent makes runs in the background. The `subagent` call returns the child's session id at once and the parent keeps working; `BIOROUTER_SUBAGENT_BACKGROUND` no longer decides this for a spawn from the agent loop, which forces it. The parent collects the result by **waiting**, not polling: it parks on `workspace_watch` until one (or all) of up to 32 named conversations finishes, up to a 600-second bound. A timeout there is not an error; the conversations keep running and it can wait again. The parent cannot end its turn while a child it started is still running or its result is still uncollected.
+Every spawn the agent makes runs in the background. The `subagent` call returns the child's session id at once and the parent keeps working; `BIOROUTER_SUBAGENT_BACKGROUND` no longer decides this for a spawn from the agent loop, which forces it. The parent collects the result by **waiting**, not polling: it parks on `workspace_watch` until one (or all) of up to 32 named conversations finishes, up to a 270-second bound. A timeout there is not an error; the conversations keep running and it can wait again. The parent cannot end its turn while a child it started is still running or its result is still uncollected.
 
 ### Staged work in phases
 
@@ -182,7 +182,7 @@ Every one of these is a real, named bound rather than a guideline.
 | Subagents *in flight* at once — queued plus running, per process | 64 | `BIOROUTER_SUBAGENT_MAX_INFLIGHT` |
 | Turns one conversation may inject into others at once | 4 | `BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS` |
 | Conversations one wait may watch | 32 | not configurable |
-| Wait / injected-reply timeout | 120 s default, 600 s maximum | per call |
+| Wait / injected-reply timeout | 120 s default, 270 s maximum | per call |
 | Rows per listing page | 50 default, 200 maximum | per call |
 | Characters per conversation read | 20,000 default, 200,000 maximum | per call |
 

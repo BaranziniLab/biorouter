@@ -215,7 +215,7 @@ struct WorkspaceSendPromptParams {
     /// finishes and return its final assistant message.
     #[serde(skip_serializing_if = "Option::is_none")]
     wait: Option<String>,
-    /// Bound for wait:"final_message" (default 120, max 600).
+    /// Bound for wait:"final_message" (default 120, max 270).
     #[serde(skip_serializing_if = "Option::is_none")]
     timeout_s: Option<u64>,
 }
@@ -513,7 +513,7 @@ struct WorkspaceWatchParams {
     /// them (or the timeout).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mode: Option<String>,
-    /// How long to wait, in seconds. Default 120, max 600. A timeout is NOT an
+    /// How long to wait, in seconds. Default 120, max 270. A timeout is NOT an
     /// error — the sessions keep running and you can watch again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     timeout_s: Option<u64>,
@@ -3471,7 +3471,7 @@ impl WorkspaceClient {
 
         // ui_ask-style bounded park (§4.1): watch the bus for the final
         // assistant message, bounded by timeout_s.
-        let timeout = std::time::Duration::from_secs(args.timeout_s.unwrap_or(120).clamp(1, 600));
+        let timeout = park_timeout(args.timeout_s);
         let mut follower = TurnFollower::collecting(
             final_rx.expect("the final-message wait subscribed before the turn started"),
             turn_id.clone(),
@@ -4781,7 +4781,7 @@ impl WorkspaceClient {
             Some("all") => true,
             Some(other) => return Err(format!("unknown mode '{other}' (any | all)")),
         };
-        let requested = std::time::Duration::from_secs(args.timeout_s.unwrap_or(120).clamp(1, 600));
+        let requested = park_timeout(args.timeout_s);
         // #110: what the *transport* allows, which is not always what the schema
         // advertises. A bridged coding-agent call is held open inside the
         // child's own MCP client, which applies a hard per-call wall clock and
@@ -5098,7 +5098,7 @@ impl WorkspaceClient {
         }
         // #110: say when the wait was shorter than the one asked for, and why.
         // A caller that is not told will read "still running" after 60 s as the
-        // answer to the 600-second question it asked, and either give up on a
+        // answer to the 270-second question it asked, and either give up on a
         // subagent that is working fine or start polling transcripts. Naming the
         // effective wait is what makes "watch again" the obvious next move.
         if let Some(requested) = clamped_from {
@@ -5150,6 +5150,29 @@ impl RenderedWatchReport<'_> {
             self.commit_collections();
         }
     }
+}
+
+/// How long `workspace_watch` and `workspace_send_prompt`'s
+/// `wait:"final_message"` park when the call names no `timeout_s`.
+const DEFAULT_PARK_SECS: u64 = 120;
+
+/// The longest either of them parks in one call.
+///
+/// Every wait inside a turn stops by 270 s: that keeps the call under the
+/// 300 s per-call timeout with room to answer, and a message the person sends
+/// meanwhile waits no longer than that behind it. A timeout is not an error;
+/// the agent watches again to keep waiting.
+const MAX_PARK_SECS: u64 = 270;
+
+/// The park a `timeout_s` asks for: [`DEFAULT_PARK_SECS`] when absent, at
+/// least one second and at most [`MAX_PARK_SECS`]. On a bridged call
+/// [`clamp_watch_to_transport`] may shorten it further.
+fn park_timeout(timeout_s: Option<u64>) -> std::time::Duration {
+    std::time::Duration::from_secs(
+        timeout_s
+            .unwrap_or(DEFAULT_PARK_SECS)
+            .clamp(1, MAX_PARK_SECS),
+    )
 }
 
 /// Shorten a requested wait to what the transport carrying this call allows.
@@ -7588,6 +7611,18 @@ pub(crate) mod tests {
             assert!(schema.contains(words), "{words}: {schema}");
         }
         assert!(!schema.contains("/agent/start"), "{schema}");
+    }
+
+    /// Both parking waits, `workspace_watch` and `workspace_send_prompt`
+    /// with `wait:"final_message"`, read `timeout_s` through `park_timeout`,
+    /// which stops at 270 s like every other wait inside a turn.
+    #[test]
+    fn workspace_watch_and_final_message_clamp_at_270() {
+        assert_eq!(park_timeout(Some(500)), Duration::from_secs(270));
+        assert_eq!(park_timeout(Some(271)), Duration::from_secs(270));
+        assert_eq!(park_timeout(Some(270)), Duration::from_secs(270));
+        assert_eq!(park_timeout(None), Duration::from_secs(120));
+        assert_eq!(park_timeout(Some(0)), Duration::from_secs(1));
     }
 
     // ---------------------------------------------------------------------
@@ -14621,7 +14656,7 @@ pub(crate) mod tests {
         assert!(handle.latest_generation_collected());
     }
 
-    /// D2: `workspace_watch` parks for up to ten minutes, and the model cannot
+    /// D2: `workspace_watch` parks for up to 270 s, and the model cannot
     /// read a steer until the tool returns — measured live at 122 s for a
     /// 180 s watch. A steer the PERSON types into the watching turn ends the
     /// watch early; the children keep running.

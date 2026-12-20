@@ -26,8 +26,8 @@
 {% endif %}
 {% endif %}
 {% if code_execute_available %}
-- In an `execute_code` script, use `sleep()` for up to 280 seconds per call. Sleep and in-script waits share
-  a total budget of 600 seconds per script.
+- In an `execute_code` script, use `sleep()` for up to 270 seconds per call. Sleep and in-script waits share
+  a total budget of 270 seconds per script.
 {% endif %}
 {% for capability in capabilities %}
 {% if capability.name|lower == 'workspace' and not capability.withheld_note and 'workspace_watch' in capability.directly_callable_tools %}

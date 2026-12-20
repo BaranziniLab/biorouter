@@ -464,7 +464,7 @@ const MAX_RECORDED_RESULTS: usize = 64;
 /// Both CLIs apply a hard per-call wall clock and abandon the request when it
 /// elapses; the default is far shorter than Biorouter's own long-running tools
 /// need. Issue #110 measured Claude Code's at ~60 s against a `workspace_watch`
-/// whose schema advertises waits of up to 600 s — every one of which died at 60
+/// whose schema then advertised waits of up to 600 s — every one of which died at 60
 /// with "The operation timed out", a transport failure the model may retry
 /// rather than an answer it can act on.
 ///
@@ -561,7 +561,7 @@ tokio::task_local! {
     ///
     /// A task-local because the tools that need it are ordinary MCP handlers
     /// with no idea what is calling them — `workspace_watch` accepts a
-    /// `timeout_s` up to 600 and must clamp it to what the *transport* allows,
+    /// `timeout_s` up to 270 and must clamp it to what the *transport* allows,
     /// and it cannot be handed that through a schema every other caller shares.
     ///
     /// Absent means "not a bridged call": an ordinary agent turn holds nothing

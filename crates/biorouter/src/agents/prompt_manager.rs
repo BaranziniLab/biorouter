@@ -3651,9 +3651,9 @@ Run long work with background=true, wait with `shell_status`, stop it with `shel
                 "call `code_execution__wait_for` once with a short timeout",
                 "Status checks default to every 30 seconds",
                 "Use `workspace_watch` to wait for other conversations",
-                "use `sleep()` for up to 280 seconds per call",
+                "use `sleep()` for up to 270 seconds per call",
                 "Sleep and in-script waits share",
-                "a total budget of 600 seconds per script",
+                "a total budget of 270 seconds per script",
                 "Avoid model-driven polling loops",
             ] {
                 assert!(

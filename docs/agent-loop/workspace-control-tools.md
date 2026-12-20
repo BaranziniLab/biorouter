@@ -211,7 +211,7 @@ The tool's own description tells the model to use it **only when necessary**, an
 | `text` | string | required | Must not be blank after trimming. |
 | `mode` | string | required | `turn` \| `steer` \| `note`. |
 | `wait` | string | `"none"` | Only `"final_message"` parks; every other value (including a typo) returns immediately. |
-| `timeout_s` | u64 | `120` | `.min(600)` only — there is no lower bound, so `timeout_s: 0` gives up instantly. |
+| `timeout_s` | u64 | `120` | `.clamp(1, 270)`, so `timeout_s: 0` waits one second and anything over 270 waits 270. |
 
 Two refusals precede the mode split: `refusing to inject into your own session — just continue the conversation`, and `text must not be empty`.
 
@@ -384,7 +384,7 @@ Parks until named conversations finish. This is the tool that replaces polling; 
 |---|---|---|---|
 | `session_ids` | string[] | required | 1 to 32 ids. Empty is an error; more than 32 is an error naming the cap. |
 | `mode` | string | `"any"` | `any` returns as soon as one finishes; `all` waits for every one. |
-| `timeout_s` | u64 | `120` | `.clamp(1, 600)`, then shortened to fit the transport — see below. |
+| `timeout_s` | u64 | `120` | `.clamp(1, 270)`, then shortened to fit the transport (see below). |
 | `assume_running` | bool | `false` | Skip the liveness pre-check and park unconditionally. Use when a turn is known to be starting but may not have claimed its lock yet. |
 
 ### The effective wait depends on the transport (#110)
@@ -393,7 +393,7 @@ Parks until named conversations finish. This is the tool that replaces polling; 
 On a **bridged coding-agent turn** (`claude_code`, `codex`) the call is held open
 inside the child's own MCP client, which applies a hard per-call wall clock and
 abandons the request when it elapses. Issue #110 measured that at ~60 seconds
-while this schema advertised 600, so every long watch failed with *"The operation
+while this schema then advertised 600, so every long watch failed with *"The operation
 timed out"* — a transport failure, not the non-error partial report this handler
 had ready.
 
@@ -410,7 +410,7 @@ Two things changed, and both are load-bearing:
 When the wait is shortened the reply says so, naming **both** numbers:
 
 ```text
-(Waited 50s of the 600s requested: this turn's transport ends a single tool call
+(Waited 50s of the 270s requested: this turn's transport ends a single tool call
 at 50s, so the wait was shortened to return this status instead of failing.
 Watch again to keep waiting — the completions above are not repeated.)
 ```
@@ -435,7 +435,7 @@ holds a `session_events::Subscription`, which only reclaims its session's
 1024-slot event ring when it drops; before this they looped for the life of the
 process after a watch ended, leaking a slot per watched session per watch. A wait
 that used to be killed by a child's 60-second deadline can now legitimately park
-for ten minutes, which makes those slots much easier to accumulate.
+for 270 seconds, which makes those slots much easier to accumulate.
 
 ### How liveness is decided
 

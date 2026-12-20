@@ -2496,8 +2496,8 @@ fn register_wait_functions(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), 
         if seconds > wait::MAX_SLEEP_SECS as f64 {
             return Err(JsNativeError::range()
                 .with_message(format!(
-                    "sleep() waits at most {} s per call; call it in a loop for a longer wait \
-                     (a script may wait {} s in all), or use wait_for() or watch_job()",
+                    "sleep() waits at most {} s per call, and a script may wait {} s in all \
+                     (sleep() and wait_for() together); for a longer wait, use watch_job()",
                     wait::MAX_SLEEP_SECS,
                     wait::SCRIPT_WAIT_BUDGET_SECS
                 ))
@@ -4959,7 +4959,7 @@ impl CodeExecutionClient {
     ) -> Option<Result<String, ScriptFailure>> {
         let unit = wait::wait_unit();
         let seconds = payload.parse::<f64>().unwrap_or(0.0).max(0.0);
-        let budget = unit * u32::try_from(wait::SCRIPT_WAIT_BUDGET_SECS).unwrap_or(600);
+        let budget = unit * u32::try_from(wait::SCRIPT_WAIT_BUDGET_SECS).unwrap_or(270);
         let requested = unit.mul_f64(seconds);
         if waited.saturating_add(requested) > budget {
             return Some(Err(Self::wait_budget_spent(*waited, unit).into()));
@@ -5511,8 +5511,8 @@ impl McpClientTrait for CodeExecutionClient {
                         }
                         record_result(status);
                         ```
-                        - sleep(seconds) pauses the script and spends no tokens: at most 280 s per call, and
-                          a script may wait 600 s in all (sleep and wait_for together). Past that, record what
+                        - sleep(seconds) pauses the script and spends no tokens: at most 270 s per call, and
+                          a script may wait 270 s in all (sleep and wait_for together). Past that, record what
                           you have and call code_execution__watch_job.
                         - wait_for({ tool, arguments, until, timeout_seconds, min_interval_seconds }) works like
                           code_execution__wait_for; `tool` is the full name, server__tool. It returns
@@ -5588,7 +5588,7 @@ impl McpClientTrait for CodeExecutionClient {
                           io.biorouter/operation envelope); "changed" to stop when the result changes (timing
                           fields such as elapsed_seconds are ignored); or {"pointer": "/status", "values":
                           ["completed", "failed"]} to stop when the value at that JSON pointer is one of them.
-                        - timeout_seconds (optional): default 240, at most 600. A timed out wait did not meet
+                        - timeout_seconds (optional): default 240, at most 270. A timed out wait did not meet
                           its condition. For an active job, call watch_job or wait_for again.
                         - min_interval_seconds (optional): seconds between checks, default 30, at least 10. A
                           longer recommended_poll_seconds, retry_after or poll_after in the result is honoured.
@@ -11024,7 +11024,7 @@ mod wait_tests {
         let artifacts = Arc::new(Mutex::new(CollectedArtifacts::default()));
         let token = CancellationToken::new();
         let unit = wait::wait_unit();
-        let mut waited = unit * 589 + unit / 2;
+        let mut waited = unit * 259 + unit / 2;
         hold_the_clock();
         let response = CodeExecutionClient::serve_wait_for(
             &harness.session_id,
@@ -11043,7 +11043,7 @@ mod wait_tests {
         assert_eq!(report["state"], "timed_out");
         assert_eq!(report["job_state"], "active");
         assert_eq!(report["checks"], 1);
-        assert!(waited <= unit * 600);
+        assert!(waited <= unit * 270);
         assert!(!token.is_cancelled());
     }
 
@@ -11144,9 +11144,9 @@ mod wait_tests {
     #[tokio::test]
     async fn sleep_is_capped_per_call() {
         let harness = harness(vec![job("running")]).await;
-        let result = execute(&harness, "sleep(281); record_result(1);").await;
+        let result = execute(&harness, "sleep(271); record_result(1);").await;
         let text = text_of(&result);
-        assert!(text.contains("at most 280 s per call"), "{text}");
+        assert!(text.contains("at most 270 s per call"), "{text}");
         let result = execute(&harness, "record_result(sleep(1));").await;
         assert!(
             text_of(&result).contains("Result: 1"),
@@ -11158,14 +11158,14 @@ mod wait_tests {
     #[tokio::test]
     async fn sleep_is_capped_by_the_scripts_waiting_budget() {
         let unit = wait::wait_unit();
-        let mut waited = unit * 590;
+        let mut waited = unit * 260;
         let refused =
             CodeExecutionClient::serve_sleep("20", &mut waited, &CancellationToken::new())
                 .await
                 .unwrap()
                 .unwrap_err();
         assert!(
-            refused.message.contains("at most 600 s in all"),
+            refused.message.contains("at most 270 s in all"),
             "{}",
             refused.message
         );
@@ -11174,7 +11174,7 @@ mod wait_tests {
             .unwrap()
             .unwrap();
         assert_eq!(slept, "5");
-        assert_eq!(waited, unit * 595);
+        assert_eq!(waited, unit * 265);
         let token = CancellationToken::new();
         token.cancel();
         assert!(
@@ -11183,6 +11183,59 @@ mod wait_tests {
                 .is_none(),
             "a stopped sleep answers nothing, which ends the script"
         );
+    }
+
+    /// Every wait inside a turn ends by 270 s: one `wait_for`, one `sleep()`
+    /// and a script's whole waiting budget. That keeps each under the 300 s
+    /// per-call timeout with room to answer, and a person's message waits no
+    /// longer than that behind it. A longer wait is `watch_job`'s, which ends
+    /// the turn.
+    #[tokio::test]
+    async fn every_in_turn_wait_caps_at_270() {
+        let harness = harness(vec![job("running")]).await;
+
+        // One sleep() call: 270 s is the most.
+        let refused = execute(&harness, "sleep(271); record_result(1);").await;
+        assert!(
+            text_of(&refused).contains("at most 270 s per call"),
+            "{}",
+            text_of(&refused)
+        );
+
+        // The script's budget, sleep() and wait_for() together: 270 s.
+        let unit = wait::wait_unit();
+        let mut waited = unit * 265;
+        let refused = CodeExecutionClient::serve_sleep("6", &mut waited, &CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            refused.message.contains("at most 270 s in all"),
+            "{}",
+            refused.message
+        );
+        CodeExecutionClient::serve_sleep("5", &mut waited, &CancellationToken::new())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(waited, unit * 270, "the whole budget can be spent");
+
+        // The top-level wait_for: a 500 s timeout resolves to 270 s.
+        hold_the_clock();
+        let result = wait_for(
+            &harness,
+            serde_json::json!({"tool": "fixture__status", "timeout_seconds": 500,
+                               "min_interval_seconds": 60}),
+        )
+        .await;
+        let report = result.structured_content.unwrap();
+        assert_eq!(report["state"], "timed_out", "{report}");
+        // Checks at 0, 60, 120, 180 and 240; the deadline starts no sixth.
+        assert_eq!(report["checks"], 5, "{report}");
+        // Elapsed time is rounded up to whole seconds, and the held clock's
+        // timer can land a fraction of a millisecond past the deadline.
+        let elapsed = report["elapsed_seconds"].as_u64().unwrap();
+        assert!((270..=271).contains(&elapsed), "{report}");
     }
 
     /// A script's `sleep()` holds no dispatch permit while it waits, and takes

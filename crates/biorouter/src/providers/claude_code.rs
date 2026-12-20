@@ -1890,7 +1890,7 @@ fn bridge_mcp_config() -> Result<Option<tempfile::NamedTempFile>, ProviderError>
     };
     // #110: `timeout` is the per-server **millisecond** hard wall clock Claude
     // Code applies to one `tools/call`. Its default killed every bridged call at
-    // ~60 s, which turned `workspace_watch`'s advertised 600-second wait — and
+    // ~60 s, which turned `workspace_watch`'s then advertised 600-second wait — and
     // any other slow Biorouter tool — into "The operation timed out": a
     // transport failure the model may retry, rather than the partial answer the
     // handler was about to return. The CLI's own help is explicit that progress
@@ -2308,7 +2308,7 @@ mod tests {
     ///
     /// `timeout` is a **millisecond** field that Claude Code's own help calls a
     /// "hard wall-clock limit per call", and its default abandoned every bridged
-    /// call at ~60 s — turning `workspace_watch`'s advertised 600-second wait,
+    /// call at ~60 s — turning `workspace_watch`'s then advertised 600-second wait,
     /// and any other slow Biorouter tool, into "The operation timed out" instead
     /// of the partial result the handler was about to return.
     ///

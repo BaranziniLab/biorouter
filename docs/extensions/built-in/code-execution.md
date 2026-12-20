@@ -36,7 +36,7 @@ In Code Mode the model discovers which tools the enabled capabilities and loaded
 | `execute_code` | Run one JavaScript program that batches multiple MCP tool calls into a single execution. This is the capability's primary tool. |
 | `search_modules` | Find a tool when the model does not know which module provides it. The result contains ready-to-use imports and signatures. |
 | `read_module` | Read the tool definitions for a module the model already knows — `"serverName"` lists every tool with its signature, `"serverName/toolName"` gives full detail for one tool. |
-| `wait_for` | Wait for a long-running job without a model request per check: Biorouter calls the job's status tool itself and returns one report when the wait stops, within a window of at most 10 minutes. |
+| `wait_for` | Wait for a long-running job without a model request per check: Biorouter calls the job's status tool itself and returns one report when the wait stops, within a window of at most 270 seconds. |
 | `watch_job` | Watch a long-running job and end the turn. Biorouter checks in the background, and the terminal outcome can trigger a continuation. For jobs that run for minutes to hours. |
 
 ## What Code Mode code looks like
@@ -101,10 +101,10 @@ The line-oriented terminal (`biorouter run`, `biorouter session`) and the full-s
 
 Every model request re-reads the whole conversation, so a model that checks a job by asking again every few seconds pays for the whole conversation each time. Code Execution gives it three ways to wait that cost nothing per check:
 
-- **`code_execution__wait_for`** calls the job's status tool on an interval and answers once, when the job is no longer active, when the result changes, or when its timeout (default 240 seconds, at most 600) passes.
+- **`code_execution__wait_for`** calls the job's status tool on an interval and answers once, when the job is no longer active, when the result changes, or when its timeout (default 240 seconds, at most 270) passes.
 - **`code_execution__watch_job`** returns a watch ID so the model can end its turn. Durable registration queues the initial status check for the daemon. A process-local watch starts with an in-turn check and ends on restart. Background checks use no model requests. The terminal outcome can trigger a best-effort continuation.
 - **A background shell job** checked with the Developer capability's `shell_status` returns only what the job printed since the last call. `wait_for` and `watch_job` return the latest status with a bounded tail of earlier output (up to 8 KiB). Older output can be truncated.
-- **Inside a script**, `wait_for({...})` does the same wait as the tool, `watch_job({...})` sets a watch and returns `{state: "watching", watch_id}` (then the script and turn should end) or, if the initial process-local check meets the stop condition, its last status, and `sleep(seconds)` pauses the script (`sleep()` at most 280 seconds per call; `sleep()` and `wait_for()` together at most 600 seconds per script).
+- **Inside a script**, `wait_for({...})` does the same wait as the tool, `watch_job({...})` sets a watch and returns `{state: "watching", watch_id}` (then the script and turn should end) or, if the initial process-local check meets the stop condition, its last status, and `sleep(seconds)` pauses the script (`sleep()` at most 270 seconds per call; `sleep()` and `wait_for()` together at most 270 seconds per script).
 
 ```javascript
 import { submit_job } from "module_name";

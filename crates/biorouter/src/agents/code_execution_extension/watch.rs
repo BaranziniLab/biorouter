@@ -1765,6 +1765,29 @@ mod tests {
         assert_eq!(next_interval(30, Some(60), Some(5)), 90);
     }
 
+    /// A watch takes its pacing from `WaitPlan::from_params`, whose waits
+    /// inside a turn stop at 270 s. A watch ends the turn, so its interval
+    /// keeps its own 600 s cap: checks ten minutes apart stay ten minutes
+    /// apart.
+    #[test]
+    fn a_watch_keeps_its_600_second_interval_cap() {
+        let watch = |min_interval_seconds: f64| {
+            validate(WatchJobParams {
+                tool: Some("cdw__status".into()),
+                min_interval_seconds: Some(min_interval_seconds),
+                ..WatchJobParams::default()
+            })
+            .unwrap()
+            .0
+        };
+        let plan = watch(600.0);
+        assert_eq!(plan.min_interval, 600);
+        assert_eq!(plan.interval_after(None), 600);
+        assert_eq!(next_interval(plan.min_interval, None, None), 600);
+        // Longer still stops at 600.
+        assert_eq!(watch(5000.0).min_interval, 600);
+    }
+
     #[test]
     fn wake_text_is_short_and_carries_the_note() {
         let spec = WatchSpec {

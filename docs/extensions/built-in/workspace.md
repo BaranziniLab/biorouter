@@ -65,7 +65,7 @@ The one boundary is privacy: a chat on a public model cannot inject into a conve
 
 > "Tell the QC chat to stop at step 3 and summarise." → `workspace_send_prompt { session_id: "…", text: "Stop at step 3 and summarize.", mode: "steer" }`
 
-Add `wait: "final_message"` to park until the target answers and get its reply back inline (default 120 s, max 600 s). The reply comes back whole, together with a **verdict** the agent can act on: `completed`, `declined`, `errored`, `timed_out` or `cancelled`. `declined` is the one to know about. The other conversation receives the text as a message from another agent, not from you, and is told to treat it with less trust than your own words — so it may refuse, especially when asked to run something. When it does, the agent is told it was *declined*, in the other conversation's own words, and that nothing was done. It used to be told only that the turn had finished. Every injection is permanently labelled — see [provenance](#provenance-injected-messages-are-labelled-forever).
+Add `wait: "final_message"` to park until the target answers and get its reply back inline (default 120 s, max 270 s). The reply comes back whole, together with a **verdict** the agent can act on: `completed`, `declined`, `errored`, `timed_out` or `cancelled`. `declined` is the one to know about. The other conversation receives the text as a message from another agent, not from you, and is told to treat it with less trust than your own words, so it may refuse, especially when asked to run something. When it does, the agent is told it was *declined*, in the other conversation's own words, and that nothing was done. It used to be told only that the turn had finished. Every injection is permanently labelled; see [provenance](#provenance-injected-messages-are-labelled-forever).
 
 ### `workspace_set_tools`
 
@@ -87,7 +87,7 @@ Parks until one (or all) of the named conversations finishes its current turn, a
 
 > "Tell me as soon as any of those three background jobs is done." → `workspace_watch { session_ids: ["…", "…", "…"], mode: "any" }`
 
-Up to 32 sessions per call; default timeout 120 s, max 600 s. A timeout is not an error — the sessions keep running and the agent can watch again.
+Up to 32 sessions per call; default timeout 120 s, max 270 s. A timeout is not an error: the sessions keep running and the agent can watch again.
 
 ### `workspace_open`
 

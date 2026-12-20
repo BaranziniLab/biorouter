@@ -16,7 +16,7 @@ The fix is to let the host do the waiting. A status check the host makes costs n
 |---|---|---|
 | Seconds to a few minutes, and the next step needs the result | `wait_for()` inside the script that started the job, or `code_execution__wait_for` | None between checks. Each wait returns when its condition is met, it fails, or its window expires |
 | Longer than a few minutes, or an unknown time | `code_execution__watch_job`, then end the turn | None during polling. The terminal notice may be followed by a continuation |
-| A loop the script controls (several jobs, a custom condition) | `sleep()` and a status call inside one script | None, for up to 600 seconds per script |
+| A loop the script controls (several jobs, a custom condition) | `sleep()` and a status call inside one script | None, for up to 270 seconds per script |
 
 A request made to check a job is the expensive way, whatever the interval: it re-reads the whole conversation to learn one status word.
 
@@ -29,7 +29,7 @@ Start the job with its provider tool and keep the returned handle. Pass the hand
 | `tool` | The status tool's full name, `server__tool`, for example `cdwagent__CDW-query_job_status`. It must be a tool the chat could import into an `execute_code` script. |
 | `arguments` | The status tool's arguments, for example `{"job_id": "abc"}`. Every check sends the same arguments. |
 | `until` | When to stop. Omitted or `"inactive"`: when the result no longer reads as an active job. `"changed"`: when the result changes. `{"pointer": "/status", "values": ["completed", "failed"]}`: when the value at that JSON pointer is one of the values. |
-| `timeout_seconds` | How long to wait in all. Default 240, at most 600. |
+| `timeout_seconds` | How long to wait in all. Default 240, at most 270. |
 | `min_interval_seconds` | Seconds between checks. Default 30, at least 10. A longer `recommended_poll_seconds`, `retry_after` or `poll_after` in a status result is used instead. |
 
 A result reads as an active job when it carries an `io.biorouter/operation` envelope (see [Operation outcomes](operation-outcomes.md)) whose status is `queued` or `running`, or a `status`, `state` or `phase` field (on the result or on an object directly inside it) such as `queued`, `running`, `executing` or `streaming`. Words such as `completed`, `failed`, `cancelled` and `timed_out` read as finished. The Developer capability's `shell_status` header is read too. With `"changed"`, fields that move with the clock (`elapsed_seconds`, `heartbeat_age`, `eta_seconds`, poll hints and similar) are ignored, so a job that only reports a newer heartbeat has not changed.
@@ -44,7 +44,7 @@ The top-level result includes the check count, elapsed seconds and the last stat
 - **Failed**: a status call failed. The result is an error naming the check and the tool's error.
 - **Cancelled**: Stop was pressed. The wait ends at once, during a check or a sleep.
 
-**Why ten minutes.** The 300 second per-call timeout (`DEFAULT_EXTENSION_TIMEOUT`) is enforced on the transport of an MCP extension (`mcp_client::await_response`). Code Execution is an in-process platform extension, and `ExtensionManager::dispatch_tool_call` adds no timeout of its own, so a `wait_for` call may block longer than 300 seconds. Each check it makes is an ordinary short call to the status tool and stays under that limit. The cap stays at ten minutes because the turn is open while it waits: a message the person sends meanwhile waits too (Stop ends the wait at once). A coding-agent bridge (Claude Code or Codex calling Biorouter's tools) has its own tool timeout, often 300 seconds, so a bridged child should keep the default. Longer jobs belong to `watch_job`.
+**Why 270 seconds.** Every wait inside a turn stops by 270 seconds: `wait_for`, one `sleep()`, a script's whole waiting budget, `workspace_watch`, `workspace_send_prompt` waiting for a final message, and `shell_status`. That is the 300 second per-call timeout (`DEFAULT_EXTENSION_TIMEOUT`) less 30 seconds for the answer, so no wait outlasts a call that has that timeout. Code Execution is an in-process platform extension, `ExtensionManager::dispatch_tool_call` adds no timeout of its own, and each check a wait makes is an ordinary short call to the status tool. The turn is open while it waits, so a message the person sends meanwhile waits too (Stop ends the wait at once). Longer jobs belong to `watch_job`, which ends the turn, so its `min_interval_seconds` keeps a separate cap of 600.
 
 **Status tools that hand out output once.** The Developer capability's `shell_status` returns only what the job printed since the last call, then moves past it, so a later call cannot return that output again. A wait or a legacy shell watch makes those calls itself, so it keeps the new output of every check before the last one (at most 8 KB, keeping the end) and puts it in its result under "Output from the earlier checks", before the last result. Without that, everything the job printed before the final check would be read once and lost. Other status tools return their whole state each time, so nothing extra is kept for them.
 
@@ -80,9 +80,9 @@ The app or daemon is required for `watch_job`. A standalone CLI session can use 
 Two functions are available inside `execute_code`:
 
 - `wait_for({ tool, arguments, until, timeout_seconds, min_interval_seconds })` does the same wait from a script and returns `{ state, job_state, results_ready, checks, elapsed_seconds, last_result }`. It can also return the matched `value`, `earlier_output` for a tool that hands out output once, or `watch_id` on timeout. The script receives the full accepted `last_result` without the top-level preview. `state` is `finished`, `changed`, `matched`, `not_a_job` or `timed_out`. A failed check throws with a `wait_report` property whose `state` is `check_failed`. `tool` must be one of the script's importable tools.
-- `sleep(seconds)` pauses the script without spending tokens. One call may sleep at most 280 seconds.
+- `sleep(seconds)` pauses the script without spending tokens. One call may sleep at most 270 seconds.
 
-A script may spend at most 600 seconds in `sleep()` and `wait_for()` together. Past that, `sleep()` throws and says to record what the script has and continue with `code_execution__wait_for` or a new script. The `execute_code` description points longer jobs at `code_execution__watch_job`. Stop ends a sleeping or waiting script at once. While it sleeps or waits, a script hands back the tool-dispatch slot its `execute_code` call holds (the daemon runs at most eight tool calls at once, across every chat), so sleeping scripts never hold up other tool calls; it takes the slot back before it carries on.
+A script may spend at most 270 seconds in `sleep()` and `wait_for()` together. Past that, `sleep()` throws and says to record what the script has and continue with `code_execution__wait_for` or a new script. The `execute_code` description points longer jobs at `code_execution__watch_job`. Stop ends a sleeping or waiting script at once. While it sleeps or waits, a script hands back the tool-dispatch slot its `execute_code` call holds (the daemon runs at most eight tool calls at once, across every chat), so sleeping scripts never hold up other tool calls; it takes the slot back before it carries on.
 
 ```javascript
 import { submit_job } from "module_name";

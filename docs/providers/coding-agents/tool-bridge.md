@@ -704,7 +704,7 @@ in a task-local for the duration of the call, readable as
 nothing is holding a socket open. `workspace_watch` reads it, shortens its wait,
 and **says both numbers** — the effective wait and the one that was asked for —
 because a caller told only "still running" after 50 s will read that as the answer
-to its 600-second question, and either abandon a subagent that is working fine or
+to its 270-second question, and either abandon a subagent that is working fine or
 fall back to polling transcripts, which is the behaviour the tool exists to
 replace. Coding-agent subagent delegation returns a visible background child
 session immediately. The outer BioRouter agent has an exit gate: while any such
@@ -715,7 +715,7 @@ invocation timeouts without detaching the work from the parent lifecycle, and a
 user can steer or stop the child from its tab or the CLI throughout.
 
 **And a parked tool must be cancellable.** With the deadline raised, a
-`workspace_watch` can legitimately hold the child's request for ten minutes — so
+`workspace_watch` can legitimately hold the child's request for 270 seconds, so
 a Stop that did not reach it would keep a cancelled turn alive for the whole
 wait. It now honours the turn's token and reaps the watcher tasks holding its
 event-ring subscriptions; see
