@@ -277,7 +277,7 @@ enum Verdict {
     Unverifiable,
 }
 
-type Scan = Result<(), Finding>;
+pub(crate) type Scan = Result<(), Finding>;
 
 #[derive(Clone)]
 enum Listing {
@@ -1387,6 +1387,35 @@ impl<'a> Resolver<'a> {
     /// The desktop rule over a dispatch argument that is code a tool runs (`code`, `*_code`).
     pub(crate) fn scan_desktop_code(&self, text: &str) -> Scan {
         self.refuse_desktop_code(text)
+    }
+
+    /// The desktop rule over a dispatch argument under any other name, judged by what it says
+    /// ([`desktop::read_value`]): text that reads as code by Rule C
+    /// ([`desktop::code_value_controls_desktop`]), text that reads as a shell script as the command
+    /// it is ([`Self::scan_command`], the rules a command argument gets), and text that reads as
+    /// prose not at all. `read_as_command` says the argument's name already had it read as a
+    /// command: then the script is not read twice, and a line both readings claim (`X=1 rg
+    /// pyautogui src/`) is left to the command's reading. Quiet where [`Self::refuse_desktop_at`]
+    /// is.
+    pub(crate) fn scan_desktop_value(
+        &mut self,
+        text: &str,
+        bases: &[Base],
+        read_as_command: bool,
+    ) -> Scan {
+        if self.reading_data || self.desktop_quiet {
+            return Ok(());
+        }
+        let reading = desktop::read_value(text);
+        if reading.code && !(read_as_command && reading.shell) {
+            if let Some(words) = desktop::code_value_controls_desktop(text) {
+                return Err(self.finding(&words, None, Reason::Desktop));
+            }
+        }
+        if reading.shell && !read_as_command {
+            self.scan_command(text, bases)?;
+        }
+        Ok(())
     }
 
     /// The script files a program runs, read and judged by the desktop rule

@@ -452,10 +452,10 @@ async fn issue522_compute_code_keeps_the_floor() {
     assert_eq!(runs.lock().unwrap().len(), 1, "the refused program ran");
 }
 
-/// Wave 1e at the dispatch scan: a command or a `code` argument that captures the screen, reads
-/// the front app or fakes input is refused before the tool is reached, for any extension, and a
-/// script's nested `shell()` is refused the same way. The sandbox records and runs nothing, and
-/// the nested shell names a program no test host has installed.
+/// Wave 1e at the dispatch scan: a command, a `code` argument or code under any other name that
+/// captures the screen, reads the front app or fakes input is refused before the tool is reached,
+/// for any extension, and a script's nested `shell()` is refused the same way. The sandbox
+/// records and runs nothing, and the nested shell names a program no test host has installed.
 #[tokio::test]
 async fn desktop_rule_holds_at_dispatch() {
     let (dir, em, _sm, id) = manager_with_a_session().await;
@@ -487,6 +487,15 @@ async fn desktop_rule_holds_at_dispatch() {
             "developer__shell",
             serde_json::json!({"command": "nircmd savescreenshot s.png"}),
         ),
+        // Code under a name that does not say it is code is judged by what it says.
+        (
+            "compute__compute_python",
+            serde_json::json!({"code": "print(1)", "source": "from PIL import ImageGrab\nImageGrab.grab()"}),
+        ),
+        (
+            "compute__compute_run",
+            serde_json::json!({"command": "true", "options": {"applescript": "tell application \"System Events\" to keystroke \"v\""}}),
+        ),
     ] {
         let message = refusal(&em, &id, name, arguments).await;
         assert!(message.contains("captures the screen"), "{name}: {message}");
@@ -511,6 +520,74 @@ async fn desktop_rule_holds_at_dispatch() {
     let text = text_of(&result);
     assert!(text.contains("Dispatch error from developer__shell"), "{text}");
     assert!(text.contains("captures the screen"), "{text}");
+}
+
+/// Wave 1e, section 8: the desktop rule reads code under any argument name, but never what the
+/// shipped Biorouter Copilot types, names or waits for. Only that extension's own tools get the
+/// projection, and the secret scan still reads each string as text.
+#[test]
+fn copilot_arguments_are_read_as_text() {
+    let copilot = builtin("computercontroller");
+    let of = |trusted: bool, key: &str, config: &ExtensionConfig, tool: &str| {
+        FreeTextFields::of(trusted, None, key, config, tool)
+    };
+    let key = "computercontroller";
+    assert_eq!(
+        of(true, key, &copilot, "computercontroller__find_elements"),
+        Some(FreeTextFields::CopilotArguments)
+    );
+    assert_eq!(
+        of(false, key, &copilot, "computercontroller__find_elements"),
+        None
+    );
+    assert_eq!(
+        of(true, key, &copilot, "computercontroller__nested__type_text"),
+        None
+    );
+    assert_eq!(of(true, key, &copilot, "computercontroller__"), None);
+    assert_eq!(
+        of(
+            true,
+            key,
+            &platform("computercontroller", &[]),
+            "computercontroller__type_text"
+        ),
+        None
+    );
+    assert_eq!(
+        of(true, "developer", &builtin("developer"), "developer__type_text"),
+        None
+    );
+
+    let arguments = object!({
+        "app": "TextEdit",
+        "name": "import pyautogui",
+        "window_title": "os.system('xdotool key a')",
+        "count": 2,
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let guard = biorouter_mcp::secret_guard::SecretGuard::for_dir(dir.path());
+    let refused = guard
+        .find_denied_access(&arguments)
+        .expect("read as another tool's arguments, the code is refused");
+    assert!(
+        refused.message().contains("captures the screen"),
+        "{}",
+        refused.message()
+    );
+    let scanned = FreeTextFields::CopilotArguments.withheld_from(&arguments);
+    assert_eq!(scanned["name"], serde_json::json!({"text": "import pyautogui"}));
+    assert_eq!(scanned["app"], serde_json::json!({"text": "TextEdit"}));
+    assert_eq!(scanned["count"], 2);
+    assert!(guard.find_denied_access(&scanned).is_none(), "{scanned:?}");
+    assert_eq!(arguments["name"], "import pyautogui", "the original changed");
+
+    let secret = FreeTextFields::CopilotArguments
+        .withheld_from(&object!({"text": "copy it from configuration/.env"}));
+    assert!(
+        guard.find_denied_access(&secret).is_some(),
+        "a protected path Copilot would type is still refused"
+    );
 }
 
 /// The projection itself: exactly the mapped strings are emptied, in a copy.

@@ -18,6 +18,12 @@
 //! and package ([`package_runner`]), and a script file a code reader runs (with the command's own
 //! text when the command may write that script first).
 //!
+//! A dispatch argument under any other name (`source`, `applescript`, `payload`) is judged by
+//! what it says, not by its name ([`read_value`]): text that reads as code is read by Rule C
+//! ([`code_value_controls_desktop`]), and text that reads as a shell script is read as the
+//! command it is. Text that starts as prose is not judged. Text a tool writes or types
+//! (`file_text`, `content`, `text`) is not a run, so it is not judged ([`is_text_key`]).
+//!
 //! An interface's own name (`pyautogui`, `CGWindowListCopyWindowInfo`) is read anywhere in code,
 //! because prose does not use it. Words prose does use are read only in their code shape: System
 //! Events as a quoted app name, `path to frontmost application`, `mss`, `keyboard` and `mouse` in
@@ -426,10 +432,11 @@ fn split_words(text: &str) -> Vec<String> {
 
 /// Rule C's three patterns, in [`code_controls_desktop`]'s order. System Events counts as a
 /// quoted app name (`application "System Events"`, `Application('System Events')`, escaped
-/// `\"System Events\"`), not inside a sentence ("System events per hour").
+/// `\"System Events\"` and escaped twice, `\\"System Events\\"`, as Python source writes it in
+/// a shell's string), not inside a sentence ("System events per hour").
 static CODE_API: Lazy<Regex> = Lazy::new(|| {
     Regex::new(concat!(
-        r#"(?i:["']system\s+events(?:\.app)?\\?["'])|(?i:com\.apple\.systemevents)"#,
+        r#"(?i:["']system\s+events(?:\.app)?\\*["'])|(?i:com\.apple\.systemevents)"#,
         r"|\bfrontmost(?:Application|App)\b|(?i:\bpath\s+to\s+frontmost\s+application\b)",
         r"|(?i:\bwhose\s+frontmost\b)|(?i:\bfrontmost\s+(?:is|=)\s*true\b)|\bactiveApplication\b",
         r"|\bCGWindowList\w*|\bCGDisplay(?:CreateImage|Stream)\w*|\bCGEventPost\w*|\bCGEventCreate\w*Event\b",
@@ -473,6 +480,117 @@ static CODE_IMPORT: Lazy<Regex> = Lazy::new(|| {
 /// command writes it: in lower case, or in any case with `.exe` (`NirCmd.exe`), so a capitalized
 /// word in prose (`print('Grim reading')`) is not one.
 static PROGRAM_START: Lazy<Regex> = Lazy::new(|| {
+    program_after(
+        r#"(?:^|[;&|(`]|\$\(|["']|\b(?:then|do|sudo|exec|nohup|xargs|env)\s)\s*(?:[^\s"'`;&|()]*[/\\])?"#,
+    )
+});
+
+/// A folder in front of a program's name (`/usr/sbin/`, `C:\Tools\`).
+const FOLDER: &str = r#"[^\s"'`;&|()]*[/\\]"#;
+
+/// A string literal's prefix in front of its quote: Python's `f`, `r`, `b`, `u` and their pairs,
+/// C#'s `@` and `$`.
+const STRING_PREFIX: &str = r"(?:[rRbBuUfF]{1,2}|[@$]{1,2})?";
+
+/// The calls that start a program, in the languages a tool runs code in (Lua's `os.execute`,
+/// R's `system2`, PHP's `shell_exec`, Elixir's `System.cmd` and Ruby's `Open3` among them).
+const RUN_CALLS: &str = concat!(
+    "system|popen|Popen|run|call|check_call|check_output|getoutput|getstatusoutput|spawn",
+    "|spawnSync|exec|execSync|execFile|execFileSync|execv|execvp|execve|execl|execlp|Start",
+    "|Command|new|ProcessBuilder|create_subprocess_exec|create_subprocess_shell",
+    "|execute|system2|shell_exec|passthru|proc_open|pcntl_exec|cmd|popen2|popen3",
+    "|capture2|capture2e|capture3|pipeline",
+);
+
+/// A string's opening quote: a triple quote (`"""screencapture a.png"""`), then a single one.
+const QUOTE: &str = r#"(?:"""|'''|["'])"#;
+
+/// Programs that run the program after them, found where a program starts (`env`, `nice -n 10`,
+/// `timeout 5`, `sudo`). Not `command`, whose `-v` only looks a program up.
+const WRAPPERS: &str = concat!(
+    "env|nice|nohup|sudo|doas|timeout|stdbuf|ionice|caffeinate|time|xargs|exec|arch|chrt",
+    "|taskset|setsid|unbuffer",
+);
+
+/// [`WRAPPERS`] in front of a program, each with its options, numbers and `NAME=value` words,
+/// in one string (`'timeout 5 scrot a.png'`) or as a list's items (`['/usr/bin/env', 'scrot']`,
+/// `['nice', '-n', '10', 'scrot']`): the program behind them is found as if it came first.
+static WRAPPED: Lazy<String> = Lazy::new(|| {
+    let gap = format!(r#"(?:\s+|["']\s*,\s*{STRING_PREFIX}["'])"#);
+    format!(
+        r#"(?:(?:{FOLDER})?(?:{WRAPPERS})(?:\.exe)?{gap}(?:(?:-[^\s"',]*|\d[^\s"',]*|[A-Za-z_]\w*=[^\s"',]*){gap})*)*"#
+    )
+});
+
+/// [`PROGRAM_START`] for an argument whose name does not say it is code
+/// ([`code_value_controls_desktop`]): a program only where code starts it, never at the start of
+/// a line or of a plain quoted word. Code starts one:
+///
+/// * inside a call that runs a program, its string in any prefix or a triple quote
+///   (`subprocess.run(['screencapture', …])`, `os.system(r'xdotool key a')`, `run(f'scrot {p}')`,
+///   `os.system("""scrot a.png""")`, `exec.Command("grim")`), in the calls with no parenthesis
+///   (Ruby's and Perl's `system "screencapture"`, `Kernel.exec "scrot"`), as a keyword argument
+///   (`Popen(executable='scrot')`, `{command: 'scrot'}`), or after `-c` (`['sh', '-c', 'xdotool
+///   key a']`);
+/// * after `do shell script` in any case, `Start-Process`, a notebook's `!`, or a shell word inside
+///   a string (`;`, `&`, `|`, a backquote, `$(`, `sudo`);
+/// * behind a wrapper such as `env`, `nice -n 10` or `timeout 5` in any of those places
+///   ([`WRAPPED`]);
+/// * with its folder (`"/usr/sbin/screencapture"`, `SHOT=/usr/sbin/screencapture`).
+///
+/// So a list of tools one per line and a label such as `'grim'` are not read as one there.
+static PROGRAM_CALL: Lazy<Regex> = Lazy::new(|| {
+    program_after(&format!(
+        concat!(
+            r#"(?:(?:[;&|`]|\$\(|\b(?:then|do|sudo|exec|nohup|xargs|env)\s|^[ \t]*!"#,
+            r#"|\b(?i:start-process|saps)\s+(?:-FilePath\s+)?["']?)\s*{wrapped}(?:{folder})?"#,
+            r#"|(?:\b(?:{calls})\s*\(\s*\[?|\b(?:system|exec|execute|spawn|popen)\s+"#,
+            r#"|["']?\b(?:args|argv|executable|cmd|command|program)["']?\s*[=:]\s*\[?"#,
+            r#"|-[A-Za-z]*c["']?\s*,?|\b(?i:shell\s+script)\s+)\s*{prefix}{quote}\s*{wrapped}(?:{folder})?"#,
+            r#"|(?:^|[\s=(\[,:"'`]){folder})"#,
+        ),
+        folder = FOLDER,
+        prefix = STRING_PREFIX,
+        quote = QUOTE,
+        calls = RUN_CALLS,
+        wrapped = WRAPPED.as_str(),
+    ))
+});
+
+/// A program put in a variable, as a string, a list's first item or a path (`cmd = ['screencapture',
+/// '-x']`, `$exe = "nircmd.exe"`, `SHOT=/usr/sbin/screencapture`, `cmd = ['nice', 'scrot']`): the
+/// variable is `var`. It counts only when the code then runs the variable ([`RUN_VARIABLE`]), so a
+/// list of labels such as `labels = ['grim', 'maim']` is not read as one.
+static PROGRAM_ASSIGNED: Lazy<Regex> = Lazy::new(|| {
+    program_after(&format!(
+        r#"(?:^|[^\w$.])(?P<var>\$?[A-Za-z_]\w*)\s*:?=\s*[\[({{]?\s*{prefix}(?:{quote})?\s*{wrapped}(?:{folder})?"#,
+        folder = FOLDER,
+        prefix = STRING_PREFIX,
+        quote = QUOTE,
+        wrapped = WRAPPED.as_str(),
+    ))
+});
+
+/// A variable a program is run from: a call's first argument (`subprocess.run(cmd)`,
+/// `os.execvp(prog, …)`), Ruby's `system cmd`, `Start-Process $exe`, a keyword argument
+/// (`Popen(args=cmd)`), or a shell's or PowerShell's command (`$SHOT -x`, `& $exe`).
+static RUN_VARIABLE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(&format!(
+        concat!(
+            r"(?m)(?:\b(?:{calls})\s*\(\s*\[?\s*\*?\s*\$?(?P<call>[A-Za-z_]\w*)",
+            r"|\b(?:system|exec|execute|spawn)\s+\$?(?P<bare>[A-Za-z_]\w*)",
+            r"|\b(?i:start-process|saps)\s+(?:-FilePath\s+)?\$(?P<process>[A-Za-z_]\w*)",
+            r"|\b(?:args|argv|executable|cmd|command|program)\s*=\s*\[?\s*\$?(?P<keyword>[A-Za-z_]\w*)",
+            r#"|(?:^|[;&|(`]|\$\()[ \t]*(?:&[ \t]*)?["']?\$\{{?(?P<shell>[A-Za-z_]\w*))"#,
+        ),
+        calls = RUN_CALLS,
+    ))
+    .expect("static regex")
+});
+
+/// A program from [`PROGRAMS`] (not `mss`) or [`PROGRAM_PREFIXES`] after `start`, written as a
+/// command writes it: in lower case, or in any case with `.exe`. Captured as `program`.
+fn program_after(start: &str) -> Regex {
     let names: Vec<String> = PROGRAMS
         .iter()
         .filter(|name| **name != "mss")
@@ -484,28 +602,559 @@ static PROGRAM_START: Lazy<Regex> = Lazy::new(|| {
         )
         .collect();
     Regex::new(&format!(
-        r#"(?m)(?:^|[;&|(`]|\$\(|["']|\b(?:then|do|sudo|exec|nohup|xargs|env)\s)\s*(?:[^\s"'`;&|()]*[/\\])?(?P<program>(?:{names})(?:\.exe)?|(?i:(?:{names})\.exe))(?:$|[\s"'`;&|)])"#,
+        r#"(?m){start}(?P<program>(?:{names})(?:\.exe)?|(?i:(?:{names})\.exe))(?:$|[\s"'`;&|)])"#,
         names = names.join("|")
     ))
     .expect("static regex")
-});
+}
 
 /// Rule C: the words in `text` that capture the screen, name the front app or window, list
 /// windows or fake input, as the text writes them; `None` when there are none.
 pub(super) fn code_controls_desktop(text: &str) -> Option<String> {
+    interface_or_import(text).or_else(|| program_in(&PROGRAM_START, text))
+}
+
+/// Rule C for a dispatch argument whose name does not say it is code (`source`, `payload`,
+/// `applescript`), asked when the text reads as code ([`read_value`]): an interface or an import,
+/// then a program only where code starts it ([`PROGRAM_CALL`]) or from a variable the code runs
+/// ([`program_run_from_variable`]).
+pub(super) fn code_value_controls_desktop(text: &str) -> Option<String> {
+    interface_or_import(text)
+        .or_else(|| program_in(&PROGRAM_CALL, text))
+        .or_else(|| program_run_from_variable(text))
+}
+
+/// A program the code puts in a variable ([`PROGRAM_ASSIGNED`]) and then runs from it
+/// ([`RUN_VARIABLE`]), as the code writes the program.
+fn program_run_from_variable(text: &str) -> Option<String> {
+    let assigned: Vec<(&str, &str)> = PROGRAM_ASSIGNED
+        .captures_iter(text)
+        .filter_map(|caps| {
+            let var = caps.name("var")?.as_str().trim_start_matches('$');
+            Some((var, caps.name("program")?.as_str()))
+        })
+        .collect();
+    if assigned.is_empty() {
+        return None;
+    }
+    RUN_VARIABLE.captures_iter(text).find_map(|caps| {
+        let used = ["call", "bare", "process", "keyword", "shell"]
+            .iter()
+            .find_map(|group| caps.name(group))?
+            .as_str();
+        assigned
+            .iter()
+            .find(|(var, _)| var.eq_ignore_ascii_case(used))
+            .map(|(_, program)| program.to_string())
+    })
+}
+
+/// Rule C's first two patterns: an interface's own name ([`CODE_API`]), then a desktop module
+/// in an import statement ([`CODE_IMPORT`]).
+fn interface_or_import(text: &str) -> Option<String> {
     if let Some(found) = CODE_API.find(text) {
         return Some(found.as_str().to_string());
     }
-    let import = CODE_IMPORT
+    CODE_IMPORT
         .captures(text)
-        .and_then(|caps| caps.name("from").or_else(|| caps.name("import")));
-    if let Some(found) = import {
-        return Some(found.as_str().to_string());
-    }
-    PROGRAM_START
+        .and_then(|caps| caps.name("from").or_else(|| caps.name("import")))
+        .map(|found| found.as_str().to_string())
+}
+
+/// The program `pattern` finds in `text`, as the text writes it.
+fn program_in(pattern: &Regex, text: &str) -> Option<String> {
+    pattern
         .captures(text)
         .and_then(|caps| caps.name("program"))
         .map(|found| found.as_str().to_string())
+}
+
+/// How a statement starts in the languages a tool runs code in, where a sentence does not start
+/// (keywords in lower case, as code writes them, so "If", "For" and "Return" open sentences):
+///
+/// * a docstring; an include or a whole import (`import pyautogui`, `import os, mss`,
+///   `import java.awt.Robot;`, `from PIL import ImageGrab`, `import (`, `import x from "y"`,
+///   `require('robotjs')`, `use framework "AppKit"`, `using System;`, `package main`), so "import
+///   pyautogui fails" is not one;
+/// * a declaration (`const`, `let`, `var`, `def`, `function`, `class`, `export const`), a typed
+///   one ending as a statement does (`Robot r = new Robot();`, `int n = 0;`), or one after a
+///   modifier ending in `{`, `;` or `=>` (`public static void main(…) {`,
+///   `static extern IntPtr GetForegroundWindow();`);
+/// * a block or a statement: a Python one holds a colon (`try:`, `for _ in x:`,
+///   `with open(p) as f:`, the colon ending the line), a C-family one a parenthesis or a brace
+///   (`if (x) {`, `try {`), and `return x`, `raise E(…)`, `await f()`, `print "x"`, Ruby's and
+///   Perl's `system "…"` (so "if possible: use it" and "return the value" are not code);
+/// * a decorator, a notebook's magic (`%matplotlib`) and shell line (`!scrot`);
+/// * AppleScript's `tell application`, `on run`, `do shell script`, `set x to`, `path to`,
+///   `activate`, `delay`, `repeat`, `display dialog`, `end tell`. AppleScript ignores case, so
+///   `tell application "…"`, `do shell script`, `set x to …`, `display dialog "…"` and `use
+///   framework "…"` also count capitalized where the line has the script's shape (`Tell
+///   application "System Events"`, `DO SHELL SCRIPT "…"`, `Set x to (…)`), and "Tell
+///   application owners" and "Set this to true" stay sentences;
+/// * VBScript's `Dim`, `Option Explicit`, `On Error`, `Sub` and `Function`, `WScript.`;
+/// * a function that runs at once; a .NET type (`[System.Windows.Forms.SendKeys]::`);
+/// * an assignment (`img = ImageGrab.grab()`, `x=1`, `$x=1`, `x <- 1`, `a, b = f()`,
+///   `Set sh = …`), a call (`f(`, `a.b(`), or a method called with no parenthesis
+///   (`Process.spawn "…"`, `Kernel.exec "…"`).
+///
+/// A line whose first call goes on as a sentence ("pyautogui.click() not working") is not one
+/// ([`sentence_after_call`]). PowerShell's own starts are [`looks_like_powershell`]'s.
+static CODE_START: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r#"^(?:"""|'''|#(?:include|import)\b|@import\b"#,
+        r"|import\s+[\w.]+(?:\s+as\s+\w+)?(?:\s*,\s*[\w.]+(?:\s+as\s+\w+)?)*\s*(?:;|#|//|\\[nr]|$)",
+        r"|import\s+static\s+[\w.*]+\s*;|import\s+[\w.]+\.\*\s*(?:;|$)|import\s*[{(]|import\s+\*\s+as\s+[\w$]+",
+        r#"|import\s+(?:type\s+)?[\w$]+\s*(?:,\s*(?:\{[^}\n]*\}|\*\s+as\s+[\w$]+)\s*)?from\s*["']|import\s+(?:[\w.]+\s+)?["']"#,
+        r"|from\s+[\w.]+\s+import\b",
+        r#"|require(?:_relative)?\s*[(\s]\s*["']|use\s+(?:framework|scripting\s+additions|AppleScript)\b|use\s+[\w:]+\s*;"#,
+        r"|using\s+[\w.]+\s*;|package\s+\w+\s*$|new\s+[\w.]+\s*\(",
+        r"|(?:const|let|var)\s+[^=\n]+=|(?:async\s+)?(?:def|func|function|fn|class)\s+\w+\s*[(:{<]",
+        r"|export\s+(?:default|const|let|var|function|class|async|type|interface|enum)\b|export\s*[{*]",
+        r"|(?:if|elif|else|for|while|try|except|finally|with|match|case)\b[^\n]*:\s*(?:#[^\n]*)?$",
+        r"|(?:if|for|while|switch|catch|foreach)\s*\(|(?:try|else|finally|do)\s*\{",
+        r#"|(?:return|raise|throw|yield|await|assert)(?:\s*$|\s*[;(\[{"'`]|\s+[\w$.]+\s*(?:[;(\[.,]|$))"#,
+        r"|throw\s+new\b|async\s+(?:def|function|with|for)\b",
+        r#"|(?:print|puts|say|system|exec|spawn)\s+["'$`]"#,
+        r"|@[\w.]+\s*(?:\(|$)|%%?[A-Za-z]\w*|![A-Za-z./~]",
+        r"|tell\s+(?:application|app|process)\b|on\s+run\b|do\s+shell\s+script\b|set\s+\w+\s+to\b|path\s+to\s",
+        r"|activate\s*$|delay\s+[\d.]|repeat\s*(?:$|\d|with\s+\w+\s+(?:from|in)\b|while\b|until\b)|display\s+(?:dialog|notification|alert)\b|end\s+(?:tell|if|repeat|try|run)\b",
+        r#"|(?i:tell\s+(?:application|app|process)\s+(?:id\s+)?["']|do\s+shell\s+script\s+(?:["'(]|[A-Za-z_]\w*\s*(?:&|$)))"#,
+        r#"|(?i:set\s+[A-Za-z_]\w*\s+to\s+(?:["'][^\n]*["']\s*$|[({]|\d[\d.]*\s*$|path\s+to\b|do\s+shell\s+script\b|(?:name|id|value|title|bounds|position|contents)\s+of\b"#,
+        r#"|(?:first|last|every|front|frontmost)\s+(?:\w+\s+){1,2}(?:of|whose|where)\b|current\s+(?:date|application)\b|(?:application|app)\s+["']))"#,
+        r#"|(?i:display\s+(?:dialog|notification|alert)\s+["']|use\s+(?:framework\s+["']|scripting\s+additions\s*$|AppleScript\s+version\s+["']))"#,
+        r"|Dim\s+\w+\s*(?:,|As\b|\(|$)|Option\s+Explicit\b|On\s+Error\s+(?:Resume|GoTo)\b|(?:Sub|Function)\s+\w+\s*\(|WScript\.\w+",
+        r"|\((?:async\s*)?(?:function\b|\([^)\n]*\)\s*=>|lambda\b)|(?:\[[\w.]+\])+::",
+        r"|(?:(?:public|private|protected|internal|static|final|abstract|extern|unsafe|override|virtual|sealed|partial|readonly|synchronized|volatile)\s+)+(?:[\w.<>\[\],?*&]+\s+)*[A-Za-z_]\w*\s*(?:\([^\n]*\)[^\n]*)?(?:\{|;|=>|=[^=][^\n]*;)\s*(?://[^\n]*)?$",
+        r"|(?:[A-Z][\w.]*|int|long|short|char|byte|bool|boolean|float|double|string|object|void|auto|dynamic|decimal|uint|ulong|ushort|sbyte|size_t|u?int\d+_t)(?:<[^>\n]*>)?(?:\[\s*\])*[*&?]?\s+[*&]?[A-Za-z_]\w*\s*(?:=[^=][^\n]*)?;\s*(?://[^\n]*)?$",
+        r"|(?:(?:Set|Dim|my|our|local)\s+)?\$?[A-Za-z_][\w.]*(?:\[[^\]\n]*\])?(?:\s*,\s*\$?[A-Za-z_][\w.]*)*\s*(?:<-|:?=|[-+*/%&|^]=)[^=]",
+        r"|[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\(|[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+[!?]?\s+[\x22'`:]",
+        r")",
+    ))
+    .expect("static regex")
+});
+
+/// Control words a parenthesis follows that make no call (`if(x) f();`, `while(…)`).
+const CONTROL_WORDS: &[&str] = &[
+    "if", "elif", "for", "foreach", "while", "switch", "catch", "return", "with", "until",
+    "unless", "and", "or", "not", "in", "is", "sizeof", "typeof",
+];
+
+/// Words code writes after a call on its line (`f() if x else y`, `system("x") or die`,
+/// `open(p) as f`, `x() is not None`), which a sentence's words are not.
+const CODE_WORDS: &[&str] = &[
+    "and",
+    "or",
+    "not",
+    "if",
+    "else",
+    "elif",
+    "for",
+    "in",
+    "is",
+    "as",
+    "unless",
+    "until",
+    "while",
+    "rescue",
+    "raise",
+    "then",
+    "do",
+    "end",
+    "from",
+    "with",
+    "where",
+    "new",
+    "await",
+    "async",
+    "yield",
+    "return",
+    "lambda",
+    "typeof",
+    "instanceof",
+    "throws",
+    "const",
+    "override",
+    "final",
+    "noexcept",
+    "mut",
+    "none",
+    "null",
+    "nil",
+    "true",
+    "false",
+    "self",
+    "this",
+];
+
+/// What follows the first call on a line ([`call_tail`]).
+enum CallTail<'a> {
+    /// The call closes on the line: the text after its parenthesis.
+    Closed(&'a str),
+    /// The call's parenthesis does not close on the line.
+    Open,
+}
+
+/// Whether `line`'s first call goes on as a sentence ("pyautogui.click() not working on macOS",
+/// "f() is blocked, what else can we do?") or opens and never closes ("pyautogui.click(" as a
+/// search) when no later line could close it. A line that reads as code by its start
+/// ([`CODE_START`]) is not code then: a search, a message or a question that opens with a call
+/// is prose.
+fn sentence_after_call(line: &str, more_lines: bool) -> bool {
+    match call_tail(line) {
+        Some(CallTail::Closed(tail)) => sentence_follows(tail),
+        Some(CallTail::Open) => !more_lines,
+        None => BARE_CALL.find(line).is_some_and(|call| {
+            // A method called with no parenthesis (`Kernel.exec "scrot"`): what follows its
+            // first argument, as after a call ("Node.js 'robotjs' does not build" is a sentence).
+            let tokens = tail_tokens(line.split_at(call.end()).1);
+            tokens.get(1..).is_some_and(sentence_in)
+        }),
+    }
+}
+
+/// A method called with no parenthesis at the start of a line, to its first argument
+/// (`Process.spawn `, `Kernel.exec `).
+static BARE_CALL: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+[!?]?\s+").expect("static regex"));
+
+/// The first call on `line` outside strings and comments: a name directly before `(` that is not
+/// a control word ([`CONTROL_WORDS`]), and what follows its closing parenthesis.
+fn call_tail(line: &str) -> Option<CallTail<'_>> {
+    let bytes = line.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut k = 0;
+    while let Some(&b) = bytes.get(k) {
+        if let Some(open) = quote {
+            if b == b'\\' {
+                k += 2;
+                continue;
+            }
+            if b == open {
+                quote = None;
+            }
+            k += 1;
+            continue;
+        }
+        let after_blank = k == 0 || bytes[k - 1].is_ascii_whitespace();
+        match b {
+            b'"' | b'\'' | b'`' => quote = Some(b),
+            b'#' if after_blank => return None,
+            b'/' if after_blank && bytes.get(k + 1) == Some(&b'/') => return None,
+            b'(' => {
+                let before = line.get(..k).unwrap_or_default();
+                let name = before
+                    .rsplit(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$' | '.')))
+                    .next()
+                    .unwrap_or_default();
+                let last = name.rsplit('.').next().unwrap_or_default();
+                let named =
+                    name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_' || c == '$');
+                if named && !last.is_empty() && !CONTROL_WORDS.contains(&last) {
+                    return Some(match closing_paren(line, k) {
+                        Some(end) => CallTail::Closed(line.get(end + 1..).unwrap_or_default()),
+                        None => CallTail::Open,
+                    });
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    None
+}
+
+/// Where the parenthesis that opens at byte `open` closes, strings skipped.
+fn closing_paren(line: &str, open: usize) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut k = open;
+    while let Some(&b) = bytes.get(k) {
+        if let Some(q) = quote {
+            if b == b'\\' {
+                k += 2;
+                continue;
+            }
+            if b == q {
+                quote = None;
+            }
+        } else {
+            match b {
+                b'"' | b'\'' | b'`' => quote = Some(b),
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+        k += 1;
+    }
+    None
+}
+
+/// A word (and whether a blank came before it), a punctuation mark, or anything else (a string,
+/// a number) after a call.
+#[derive(Clone, Copy)]
+enum Token<'a> {
+    Word(&'a str, bool),
+    Mark(char),
+    Other,
+}
+
+/// The tokens of `tail`, to a comment (`#`, `//`, `/*`, `(*`, `<#`, or `--` on its own). A word
+/// may hold an apostrophe ("doesn't").
+fn tail_tokens(tail: &str) -> Vec<Token<'_>> {
+    let mut tokens = Vec::new();
+    let mut rest = tail;
+    let mut blank = true;
+    while let Some(c) = rest.chars().next() {
+        if c.is_whitespace() {
+            blank = true;
+            rest = rest.split_at(c.len_utf8()).1;
+            continue;
+        }
+        let dashes = rest.starts_with("--")
+            && blank
+            && rest
+                .get(2..)
+                .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace));
+        if c == '#'
+            || dashes
+            || ["//", "/*", "(*", "<#"]
+                .iter()
+                .any(|open| rest.starts_with(open))
+        {
+            break;
+        }
+        if c.is_ascii_alphabetic() || c == '_' {
+            let end = rest
+                .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '\''))
+                .unwrap_or(rest.len());
+            let (word, after) = rest.split_at(end);
+            tokens.push(Token::Word(word, blank));
+            rest = after;
+        } else if matches!(c, '"' | '\'' | '`') {
+            let mut escaped = false;
+            let end = rest
+                .char_indices()
+                .skip(1)
+                .find(|&(_, ch)| {
+                    let closes = ch == c && !escaped;
+                    escaped = ch == '\\' && !escaped;
+                    closes
+                })
+                .map_or(rest.len(), |(at, ch)| at + ch.len_utf8());
+            tokens.push(Token::Other);
+            rest = rest.split_at(end).1;
+        } else if c.is_ascii_digit() {
+            let end = rest
+                .find(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '.' || ch == '_'))
+                .unwrap_or(rest.len());
+            tokens.push(Token::Other);
+            rest = rest.split_at(end).1;
+        } else {
+            tokens.push(Token::Mark(c));
+            rest = rest.split_at(c.len_utf8()).1;
+        }
+        blank = false;
+    }
+    tokens
+}
+
+/// Whether the text after a call goes on as a sentence: it starts with a word code does not
+/// write there ("not working", "returns what?", "permission error"), or two such words stand
+/// side by side ("is blocked, what else can we do?"). A word glued to a dash is an option
+/// (`-ErrorAction Stop`), and a tail that opens a block (`func f() error {`) is code.
+fn sentence_follows(tail: &str) -> bool {
+    let tail = tail.trim();
+    if tail.is_empty() || tail.ends_with('{') {
+        return false;
+    }
+    sentence_in(&tail_tokens(tail))
+}
+
+/// [`sentence_follows`] over tokens.
+fn sentence_in(tokens: &[Token<'_>]) -> bool {
+    if matches!(tokens.last(), Some(Token::Mark('{'))) {
+        return false;
+    }
+    let plain: Vec<bool> = tokens
+        .iter()
+        .enumerate()
+        .map(|(k, token)| {
+            let Token::Word(word, blank) = *token else {
+                return false;
+            };
+            let previous = k.checked_sub(1).and_then(|at| tokens.get(at)).copied();
+            if !blank && matches!(previous, Some(Token::Mark('-'))) {
+                return false;
+            }
+            let lower = word.to_ascii_lowercase();
+            if lower == "not" {
+                // `not in`, or `and not x`, `(not x)`, `= not x`; not "- not working".
+                let next_in = matches!(tokens.get(k + 1), Some(Token::Word(next, _)) if next.eq_ignore_ascii_case("in"));
+                let after_code = match previous {
+                    Some(Token::Word(before, _)) => {
+                        CODE_WORDS.contains(&before.to_ascii_lowercase().as_str())
+                    }
+                    Some(Token::Mark(mark)) => "([,=:{!".contains(mark),
+                    _ => false,
+                };
+                return !(next_in || after_code);
+            }
+            !CODE_WORDS.contains(&lower.as_str())
+        })
+        .collect();
+    plain.first() == Some(&true) || plain.windows(2).any(|pair| pair[0] && pair[1])
+}
+
+/// How a line of a shell script starts, in shapes a sentence does not take: `set -e`, a shell
+/// builtin with a shell's argument (`cd src`, `echo "$x"`, `export X=1`, `source ./env.sh`,
+/// `sudo …`), `if [`, a loop with `; do`, a variable set for a command (`X=1 make`, not Python's
+/// `x=f(a, b)`), batch's `@echo off`, or a code reader handed its code inline (`osascript -e '…'`,
+/// `python3 -c "…"`, `pwsh -Command "…"`). "cd into the repo", "export the table" and a bare
+/// `done` are not, nor is a bare `scrot a.png`: it cannot be told from a search for the tool or a
+/// list of packages, so it is not read as a script here.
+static SHELL_START: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"^(?:set\s+(?:[-+][A-Za-z]+|-o\s)|cd\s*$|cd\s+\S+\s*(?:&&|\|\||;|$)",
+        r#"|echo\s+(?:["'$-]|\S+\s*(?:[>|;&]|$))|printf\s+["'%]|export\s+[A-Za-z_]\w*(?:=|\s*$)"#,
+        r#"|(?:source|\.)\s+["'$~./]|unset\s+[A-Za-z_]\w*\s*$|(?:trap|eval)\s+["'$]|exec\s+(?:["'$]|\d*[<>])"#,
+        r"|sudo\s+\S|pushd\s+\S|popd\s*$|(?:if|while|until)\s+(?:\[|!\s|test\s)",
+        r#"|(?:for|while|until)\s[^\n]*;\s*do\b|case\s+["']?\$\S*\s+in\s*$"#,
+        r#"|[A-Za-z_]\w*=[^\s()\[\]{}'"]*\s+[A-Za-z_./~]|@echo\s+off\b"#,
+        r"|(?:[\w./~-]*/)?(?:osascript|osacompile|python[\d.]*|py|pypy3?|node|nodejs|deno|bun|ruby|perl|php|lua|luajit|julia|rscript|pwsh|powershell|swift|cscript|wscript)(?:\.exe)?",
+        r#"\s+(?:-\S+\s+(?:[A-Za-z]\w*\s+)?)*?(?:-e|-c|-E|-r|--eval|-(?i:command))\s+["'])"#,
+    ))
+    .expect("static regex")
+});
+
+/// A line in lower case that joins commands with `&&` or `||`, redirects its errors (`2>&1`) or
+/// substitutes a command (`$(`), or whose first word takes an option and is then followed by `; `
+/// or a redirect (`mkdir -p out; …`, `grep -n x a > b`): a shell script's line, when the line does
+/// not already read as code (Python's `a = b || c` does). Not a `|` (a table row) or a `;` in a
+/// sentence ("run it; xdotool failed").
+static SHELL_JOINS: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"^[a-z_./~][\w./~-]*\s(?:[^\n]*(?:&&|\|\||2>&1|\$\()",
+        r"|\s*-{1,2}[A-Za-z][^\n]*(?:;\s|\s>>?\s*\S))",
+    ))
+    .expect("static regex")
+});
+
+/// How prose starts: a list item, a quote, a fence, a table row, or a capitalized word followed
+/// by another ("Take a screenshot", "I tried", "Steps: 1"). A lone word ("Note", "Steps:") is
+/// passed over like a heading, so a later line decides.
+static PROSE_START: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(concat!(
+        r"^(?:[-*+\x{2022}]\s+\S|\d+[.)]\s+\S|>|```|~~~|\|",
+        r"|[A-Z][A-Za-z']*[,:;.!?]?\s+\S)",
+    ))
+    .expect("static regex")
+});
+
+/// How a comment line starts, and how a block comment starts and ends: skipped when looking for
+/// a value's statements (`# take a screenshot`, AppleScript's `--` and `(* *)`). Not `*`, which
+/// starts a list item in prose; a block comment's inner lines are skipped anyway.
+const LINE_COMMENTS: &[&str] = &["#", "//", "--"];
+const BLOCK_COMMENTS: &[(&str, &str)] =
+    &[("/*", "*/"), ("(*", "*)"), ("<#", "#>"), ("<!--", "-->")];
+
+/// The shells a `#!` line can name.
+const SHELLS: &[&str] = &[
+    "sh", "bash", "zsh", "ksh", "dash", "ash", "mksh", "fish", "csh", "tcsh", "busybox",
+];
+
+/// How a dispatch argument under a name that says neither code nor text reads ([`read_value`]).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ValueReading {
+    /// Some line starts a statement: read by Rule C ([`code_value_controls_desktop`]).
+    pub(super) code: bool,
+    /// Some line starts a shell script's line: read as the command it is.
+    pub(super) shell: bool,
+}
+
+/// How `text` reads: as code, as a shell script, both, or neither. A `#!` first line decides it
+/// (a shell's is a script, any other interpreter's is code). Otherwise the lines are read in
+/// order, blank lines and comments skipped: a line that starts a statement ([`CODE_START`], or a
+/// PowerShell line) makes it code, one that starts a shell script's line ([`SHELL_START`]) makes
+/// it a script ([`SHELL_JOINS`] only on a line that is not code), and a line that is neither is
+/// passed over (`x`, `}`, `scrot a.png`, a lone word, a call that goes on as a sentence). Text
+/// whose first line that decides anything is prose ([`PROSE_START`]) is neither, whatever it says
+/// further on: code a tool runs starts as code, and a message, a note or a Markdown body starts as
+/// prose.
+pub(super) fn read_value(text: &str) -> ValueReading {
+    let mut reading = ValueReading::default();
+    let mut in_block: Option<&str> = None;
+    let mut first = true;
+    let lines: Vec<&str> = text.lines().collect();
+    let last = lines.iter().rposition(|line| !line.trim().is_empty());
+    for (at, line) in lines.iter().enumerate() {
+        let line = line.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        if let Some(end) = in_block {
+            if line.contains(end) {
+                in_block = None;
+            }
+            continue;
+        }
+        if line.is_empty() {
+            continue;
+        }
+        if std::mem::take(&mut first) {
+            if let Some(interpreter) = line.strip_prefix("#!") {
+                let shell = shebang_runs_a_shell(interpreter);
+                return ValueReading {
+                    code: !shell,
+                    shell,
+                };
+            }
+        }
+        let more_lines = last.is_some_and(|last| at < last);
+        let code = CODE_START.is_match(line) && !sentence_after_call(line, more_lines);
+        let shell = SHELL_START.is_match(line) || (!code && SHELL_JOINS.is_match(line));
+        if code || shell {
+            reading.code |= code;
+            reading.shell |= shell;
+            continue;
+        }
+        if let Some((rest, end)) = BLOCK_COMMENTS
+            .iter()
+            .find_map(|&(start, end)| line.strip_prefix(start).map(|rest| (rest, end)))
+        {
+            if !rest.contains(end) {
+                in_block = Some(end);
+            }
+            continue;
+        }
+        if LINE_COMMENTS.iter().any(|start| line.starts_with(start)) {
+            continue;
+        }
+        if reading == ValueReading::default() && PROSE_START.is_match(line) {
+            return reading;
+        }
+        if looks_like_powershell(line) {
+            reading.code = true;
+        }
+    }
+    reading
+}
+
+/// Whether a `#!` line (after the `#!`) runs a shell: its program, or `env`'s first word that is
+/// not an option or a variable (`#!/usr/bin/env -S bash -e`).
+fn shebang_runs_a_shell(interpreter: &str) -> bool {
+    let mut words = interpreter.split_whitespace();
+    let mut program = words.next().map(bare_name).unwrap_or_default();
+    if program == "env" {
+        program = words
+            .find(|word| !word.starts_with('-') && !word.contains('='))
+            .map(bare_name)
+            .unwrap_or_default();
+    }
+    SHELLS.contains(&program.as_str())
 }
 
 /// Whether a command line reads as PowerShell, which the Windows Developer shell runs and the
@@ -535,6 +1184,25 @@ pub(super) fn is_code_key(key: &str) -> bool {
             && before.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit());
         head.is_empty() || head.ends_with(['_', '-']) || camel
     })
+}
+
+/// A dispatch argument whose value is text a tool writes into a file or types, never runs:
+/// `file_text` and the editor's `new_str` and `old_str`, a write's `content`, and the `text` and
+/// `value` Copilot types or sets (A26). Writing a script is not running it (A27), so these are
+/// not judged as code. Biorouter's own figure scripts are moved under `text` before the scan, so
+/// they are read as text too. Every other name is judged by what it says
+/// ([`read_value`]). The names are matched whole, in any case.
+pub(super) fn is_text_key(key: &str) -> bool {
+    [
+        "text",
+        "file_text",
+        "content",
+        "value",
+        "new_str",
+        "old_str",
+    ]
+    .iter()
+    .any(|name| key.eq_ignore_ascii_case(name))
 }
 
 /// A package runner fetches the package its words name and runs it (`npx screenshot-desktop`,
@@ -859,6 +1527,355 @@ mod tests {
             "BARCODE",
         ] {
             assert!(!is_code_key(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn text_keys() {
+        for key in [
+            "text",
+            "Text",
+            "file_text",
+            "content",
+            "value",
+            "new_str",
+            "old_str",
+        ] {
+            assert!(is_text_key(key), "{key}");
+        }
+        for key in [
+            "source",
+            "payload",
+            "context",
+            "text_code",
+            "contents",
+            "values",
+            "body",
+        ] {
+            assert!(!is_text_key(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn values_that_read_as_code() {
+        let reads_as = |text: &str| {
+            let reading = read_value(text);
+            (reading.code, reading.shell)
+        };
+        for text in [
+            "import os",
+            "from PIL import ImageGrab",
+            "#!/usr/bin/env python3\nimport os",
+            "# take a picture\n\n// and another\nx = 1",
+            "/* a header\n   comment */\nconst a = 1;",
+            "(* AppleScript *)\ntell application \"Music\" to pause",
+            "-- a note\nset x to 1",
+            "\u{feff}print(1)",
+            "  os.system('ls')",
+            "tell app \"Finder\" to quit",
+            "on run argv",
+            "path to desktop",
+            "do shell script \"ls\"",
+            "use framework \"AppKit\"",
+            "use strict;",
+            "using System;",
+            "package main",
+            "require 'robotjs'",
+            "const { exec } = require('child_process')",
+            "let x = 1",
+            "def shot():",
+            "async function main() {",
+            "fn main() {",
+            "class Shot:",
+            "(() => { })()",
+            "[System.Windows.Forms.SendKeys]::SendWait('a')",
+            "[void][Reflection.Assembly]::LoadWithPartialName('x')",
+            "img = ImageGrab.grab()",
+            "$g = New-Object x",
+            "Set sh = CreateObject(\"WScript.Shell\")",
+            "x := 1",
+            "new java.awt.Robot()",
+            "Get-Process | Select-Object Name",
+            "\"\"\"Docstring.\"\"\"",
+            // First lines that start no statement the list knew (the review's rows).
+            "x=1",
+            "for _ in [0]:",
+            "if True:",
+            "try:",
+            "with open(\"a\") as f:",
+            "while True:",
+            "if (x) {",
+            "export const a = 1",
+            "await import(\"robotjs\")",
+            "$x=1",
+            "print \"x\"",
+            "system \"ls\"",
+            "@app.route('/')",
+            "%matplotlib inline",
+            "!pip install numpy",
+            "x <- 1",
+            "a, b = f()",
+            "Dim sh",
+            "On Error Resume Next",
+            "delay 1",
+            "activate",
+            // A line that starts nothing is passed over, and a later one decides.
+            "}\nimport os",
+            "x\nimport os",
+            "#!/usr/bin/osascript\nactivate",
+            // The third review's rows: AppleScript in any case, a typed declaration, a lone word
+            // before the code, a method called with no parenthesis, whole imports.
+            "Tell application \"Finder\" to quit",
+            "TELL APP \"Finder\" TO QUIT",
+            "Do shell script \"ls\"",
+            "Set x to (path to me)",
+            "SET w TO first window of process \"Finder\"",
+            "Display dialog \"x\"",
+            "Robot r = new Robot();",
+            "List<String> xs = new ArrayList<>();",
+            "int n = 0;",
+            "public static void main(String[] args) throws Exception {",
+            "static extern IntPtr GetForegroundWindow();",
+            "Note\nimport os",
+            "Kernel.exec \"ls\"",
+            "import os\\nx = 1",
+            "import java.awt.Robot;",
+            "import React from 'react'",
+            "import { exec } from 'child_process'",
+            // A call followed by what code writes after it.
+            "f() if x else y",
+            "with open(p) as f:",
+            "def f() -> None:",
+            "func shot() error {",
+            "system(\"x\") or die \"y\";",
+            "$g.CopyFromScreen(0, 0) | Out-Null",
+            "x = f() is not None",
+            "y = f() and not g()",
+            "$p = Get-Thing(1) -ErrorAction Stop",
+            "subprocess.run(\n  ['ls'])",
+            // A comment after a call is not a sentence, `--` on its own included (Lua, SQL,
+            // AppleScript), so prose that writes ` -- ` as a dash after a call reads as code.
+            "f() # take a screenshot",
+            "f() -- take a screenshot",
+            "f(); /* take a screenshot */",
+        ] {
+            assert!(reads_as(text).0, "{text:?}");
+        }
+        for text in [
+            "#!/bin/bash\nscrot a.png",
+            "#!/usr/bin/env -S bash -e\nscrot a.png",
+            "#! /bin/sh\nx",
+            "set -e\nscrot a.png",
+            "set -euo pipefail",
+            "cd /tmp && scrot a.png",
+            "mkdir -p out; scrot out/a.png",
+            "echo hi",
+            "export DISPLAY=:0",
+            "for f in *.png; do echo $f; done",
+            "if [ -f a ]; then echo a; fi",
+            "@echo off",
+            "screencapture -x s.png > /dev/null 2>&1",
+            "X=1 make",
+            // A code reader handed its code inline.
+            "osascript -e 'display notification \"x\"'",
+            "/usr/bin/osascript -l JavaScript -e 'x'",
+            "python3 -c 'print(1)'",
+            "pwsh -Command \"Get-Date\"",
+        ] {
+            assert!(reads_as(text).1, "{text:?}");
+        }
+        assert_eq!(reads_as("#!/bin/bash\nimport pyautogui"), (false, true));
+        assert_eq!(reads_as("set -e\nrg -n pyautogui src/"), (false, true));
+        // A line that reads as code is not also a shell line for its operators or its `=`.
+        assert_eq!(reads_as("a = b | c"), (true, false));
+        assert_eq!(reads_as("if a > b:"), (true, false));
+        assert_eq!(reads_as("x=f(a, b)"), (true, false));
+        assert_eq!(reads_as("x=[1, 2]"), (true, false));
+        for text in [
+            "",
+            "pyautogui",
+            "Take a screenshot of the figure.",
+            "I tried screencapture -x first.",
+            "He said: tell application \"System Events\" to keystroke \"v\"",
+            "Steps:\n1. Run pyautogui.click(1, 1).",
+            "* Take a screenshot\n* then pyautogui.click(1, 1)",
+            "# Notes\n\nUse pyautogui.click(1, 1) in a terminal.",
+            "## Repro\n\n```python\nimport pyautogui\n```",
+            "Here is the fix:\n\nimport pyautogui\npyautogui.click()",
+            "# just a comment",
+            "/* only a comment */",
+            "3.12",
+            "a + b",
+            "https://example.org/x.csv",
+            "Set the value to 3",
+            "Let me know if this works.",
+            "If you can, run it: pyautogui.click(1, 1)",
+            "tell me about System Events",
+            // A bare command line, a search and a list of packages read alike, so none of them
+            // is read as a script: over-block 1 is not carried to every argument.
+            "screencapture -x s.png",
+            "scrot a.png",
+            "xdotool key ctrl+c not working on wayland",
+            "xdotool scrot maim",
+            "xdotool\nscrot\nmaim",
+            // Lower-case notes in the shapes a builtin, a keyword or a block start can take.
+            "run it; xdotool failed",
+            "tool | purpose\nxdotool | fakes keys",
+            "p > 0.05 for every arm; see the table",
+            "done",
+            "else",
+            "for example in the table",
+            "source of truth is .env",
+            "export the table to csv",
+            "echo the value back",
+            "cd into the repo",
+            "if possible: use pyautogui",
+            "return the value of pyautogui.size()",
+            "repeat the run with pyautogui",
+            // A call, an assignment or an import that goes on as a sentence, a call that never
+            // closes, and sentences that open with an AppleScript word.
+            "pyautogui.click(1, 1) not working",
+            "pyautogui.screenshot() permission error",
+            "import pyautogui fails",
+            "pyautogui.click(",
+            "x = f() returned None; why?",
+            "f() is blocked, what else can we do?",
+            "f() - not working",
+            "Set this to true",
+            "Tell application owners",
+            "Do shell scripts run here?",
+            "Activate the license",
+            "Activate",
+            "Note",
+            "Node.js 'robotjs' does not build",
+            "partial results (pyautogui.click) are flaky.",
+            "Let x = pyautogui.size()",
+            "Set focus to first field and click",
+        ] {
+            assert_eq!(reads_as(text), (false, false), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn values_judged_by_what_they_say() {
+        let judged = |text: &str| {
+            read_value(text)
+                .code
+                .then(|| code_value_controls_desktop(text))
+                .flatten()
+        };
+        for (text, words) in [
+            ("import pyautogui", "pyautogui"),
+            ("import os, mss", "import os, mss"),
+            (
+                "x = 1\nsubprocess.run(['screencapture', '-x', 's.png'])",
+                "screencapture",
+            ),
+            (
+                "x = 1\nsubprocess.run([\"/usr/sbin/screencapture\"])",
+                "screencapture",
+            ),
+            ("os.system('xdotool key a')", "xdotool"),
+            ("os.system(\"sleep 1; scrot s.png\")", "scrot"),
+            ("exec.Command(\"grim\", \"s.png\")", "grim"),
+            (
+                "do shell script \"/usr/sbin/screencapture -x s.png\"",
+                "screencapture",
+            ),
+            ("x = \"$(xdotool getactivewindow)\"", "xdotool"),
+            ("cmd = \"/usr/bin/xdotool key a\"", "xdotool"),
+            // A string's prefix, a call with no parenthesis, a keyword argument, `sh -c`.
+            (
+                "subprocess.run(f'screencapture {p}', shell=True)",
+                "screencapture",
+            ),
+            ("os.system(r'screencapture a.png')", "screencapture"),
+            (
+                "system \"screencapture\", \"-x\", \"s.png\"",
+                "screencapture",
+            ),
+            (
+                "subprocess.Popen(executable='scrot', args=['a.png'])",
+                "scrot",
+            ),
+            ("subprocess.run(['sh', '-c', 'xdotool key a'])", "xdotool"),
+            ("os.system(\"bash -lc 'grim a.png'\")", "grim"),
+            ("const opts = {command: 'maim'}", "maim"),
+            (
+                "Start-Process nircmd -ArgumentList 'savescreenshot s.png'",
+                "nircmd",
+            ),
+            ("%matplotlib inline\n!scrot a.png", "scrot"),
+            // A program in a variable the code runs.
+            (
+                "cmd = ['screencapture', '-x', '/tmp/s.png']\nsubprocess.run(cmd)",
+                "screencapture",
+            ),
+            (
+                "SCREENCAPTURE=/usr/sbin/screencapture\nsubprocess.run([SCREENCAPTURE])",
+                "screencapture",
+            ),
+            (
+                "$exe = 'nircmd.exe'\n& $exe savescreenshot s.png",
+                "nircmd.exe",
+            ),
+            (
+                "prog = \"xdotool\"\nos.execvp(prog, [prog, \"key\", \"a\"])",
+                "xdotool",
+            ),
+            // The third review: behind a wrapper, in a triple quote, a call the list lacked, a
+            // call with no parenthesis, a script in capitals, a quote escaped twice.
+            (
+                "subprocess.check_output(['/usr/bin/env', 'scrot', 'a.png'])",
+                "scrot",
+            ),
+            ("subprocess.run(['nice', '-n', '10', 'scrot'])", "scrot"),
+            ("os.system('timeout 5 scrot a.png')", "scrot"),
+            (
+                "os.system(\"\"\"screencapture a.png\"\"\")",
+                "screencapture",
+            ),
+            ("os.execute('screencapture a.png')", "screencapture"),
+            ("system2(\"scrot\", \"a.png\")", "scrot"),
+            ("Process.spawn \"screencapture -x a.png\"", "screencapture"),
+            ("Kernel.exec \"scrot a.png\"", "scrot"),
+            (
+                "os.execute(\"screencapture a.png\") -- take a screenshot",
+                "screencapture",
+            ),
+            ("pyautogui.press('a'); /* press the key a */", "pyautogui"),
+            ("shell_exec('scrot a.png');", "scrot"),
+            (
+                "DO SHELL SCRIPT \"screencapture -x a.png\"",
+                "screencapture",
+            ),
+            ("cmd = ['nice', 'scrot']\nsubprocess.run(cmd)", "scrot"),
+            (
+                "os.system('osascript -e \"tell app \\\\\"System Events\\\\\" to key code 9\"')",
+                "\"System Events\\\\\"",
+            ),
+        ] {
+            assert_eq!(judged(text).as_deref(), Some(words), "{text:?}");
+        }
+        for text in [
+            // Prose is not judged, whatever it names.
+            "You could use pyautogui.",
+            "Run screencapture -x s.png in a terminal.",
+            // Code that names a program only as a plain word (over-blocks 1 and 2 stay where
+            // they were: the line start and a plain quoted word are code keys' only).
+            "print('grim reaper')",
+            "labels = ['grim', 'maim', 'spectacle']",
+            "labels = ['grim', 'maim']\nprint(len(labels))",
+            "TOOLS = '''\nxdotool\nscrot\n'''",
+            "x = 1\nscrot s.png",
+            "import numpy as np",
+            "parser.add_argument('-c', '--config')",
+            // A lookup, and wrappers and programs that are only labels.
+            "os.system('command -v xdotool')",
+            "labels = ['env', 'scrot']",
+            "x = ['nice', 'scrot']\nprint(x)",
+        ] {
+            assert_eq!(judged(text), None, "{text:?}");
         }
     }
 

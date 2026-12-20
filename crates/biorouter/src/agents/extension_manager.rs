@@ -1403,6 +1403,12 @@ fn configured_tool_name(
 ///   as the path its key suggests, an ordinary web page was too complex
 ///   (2026-12-15). The `path` beside it keeps its reading, so where the text
 ///   goes is judged as before.
+/// - Every top-level string of a call to the shipped Biorouter Copilot
+///   (`computercontroller`): what it types, sets, picks, names or waits for.
+///   Copilot drives the desktop only after the person's grant, so the desktop
+///   rule, which reads code under any other argument name, never reads its
+///   arguments (wave 1e, section 8). Read as text, a protected path, a `file:`
+///   URL or a private reviewer link in one is still refused.
 ///
 /// Every other field of these calls, a field of the wrong JSON type, and every
 /// call to any other extension is scanned as before. The tool itself still
@@ -1429,12 +1435,15 @@ enum FreeTextFields {
     AppFigureScripts,
     /// `text_editor`: the `file_text` a write puts in the file, read as text.
     EditorFileText,
+    /// Biorouter Copilot: every top-level string of the call, read as text.
+    CopilotArguments,
 }
 
 impl FreeTextFields {
     /// The free text of the tool `prefixed_name` names, when the extension it
-    /// resolved to under `key` is the shipped Todo, Code Execution, a2ui or
-    /// Developer, or the Application Drafter's own `appcontrol`.
+    /// resolved to under `key` is the shipped Todo, Code Execution, a2ui,
+    /// Developer or Biorouter Copilot, or the Application Drafter's own
+    /// `appcontrol`.
     ///
     /// `trusted_bundled` is the entry's own record that it was built by the
     /// shipped registry (see [`Extension::trusted_bundled`]); a client
@@ -1457,6 +1466,12 @@ impl FreeTextFields {
         if let ExtensionConfig::Builtin { name, .. } = config {
             let renderer = trusted_bundled && name == "a2ui" && key == "a2ui";
             let developer = trusted_bundled && name == "developer" && key == "developer";
+            let copilot = trusted_bundled
+                && name == "computercontroller"
+                && key == "computercontroller"
+                && prefixed_name
+                    .strip_prefix("computercontroller__")
+                    .is_some_and(|tool| !tool.is_empty() && !tool.contains("__"));
             let app_control = served_by
                 == Some(std::any::TypeId::of::<
                     biorouter_mcp::agent_drafter::control::AppControlServer,
@@ -1468,6 +1483,7 @@ impl FreeTextFields {
                 "a2ui__render_dashboard" if renderer => Some(Self::ReportScripts),
                 "developer__text_editor" if developer => Some(Self::EditorFileText),
                 "appcontrol__ui_figure" if app_control => Some(Self::AppFigureScripts),
+                _ if copilot => Some(Self::CopilotArguments),
                 _ => None,
             };
         }
@@ -1551,6 +1567,14 @@ impl FreeTextFields {
                     .get_mut("file_text")
                     .filter(|value| value.is_string())
                 {
+                    let text = value.take();
+                    *value = serde_json::json!({ "text": text });
+                }
+            }
+            // Moved under `text` too: the secret scan reads each one as text, and
+            // the desktop rule does not read text a tool types.
+            Self::CopilotArguments => {
+                for value in scanned.values_mut().filter(|value| value.is_string()) {
                     let text = value.take();
                     *value = serde_json::json!({ "text": text });
                 }

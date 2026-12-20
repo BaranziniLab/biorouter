@@ -783,6 +783,9 @@ impl SecretGuard {
         }
         let mut resolver = resolve::Resolver::new(self, env);
         let mut found = None;
+        if let Err(finding) = scan_command_lines(arguments, &bases, &mut resolver) {
+            return Some(DeniedAccess::from(finding));
+        }
         for (key, value) in arguments {
             self.walk_value(Some(key), value, &bases, &mut resolver, &mut found);
             if found.is_some() {
@@ -883,6 +886,10 @@ impl SecretGuard {
                 }
             }
             Value::Object(map) => {
+                if let Err(finding) = scan_command_lines(map, bases, resolver) {
+                    *found = Some(DeniedAccess::from(finding));
+                    return;
+                }
                 for (k, v) in map {
                     self.walk_value(Some(k), v, bases, resolver, found);
                     if found.is_some() {
@@ -928,13 +935,44 @@ impl SecretGuard {
                 return;
             }
         }
-        // An argument that is code or a script a tool runs (`compute_python`'s `code`, an
-        // AppleScript tool's `script`): read by the desktop rule as code (wave 1e).
-        if key.is_some_and(desktop::is_code_key) {
-            if let Err(finding) = resolver.scan_desktop_code(s) {
+        // An argument naming the program a tool starts (`program`, `executable`): read as the
+        // command it starts, as a `command` argument is (wave 1e).
+        if kind != KeyKind::Command && key.is_some_and(key_names_a_program) {
+            if let Err(finding) = resolver.scan_command(s, bases) {
                 *found = Some(DeniedAccess::from(finding));
                 return;
             }
+        }
+        let text_key = key.is_some_and(desktop::is_text_key);
+        // An object, a list or a string handed over as JSON text (`{"params": "{\"code\": …}"}`,
+        // `"\"import pyautogui\\n…\""`): the desktop rule reads what it encodes
+        // ([`desktop_in_json`]), a string under the name it came under. Not under a name for text
+        // a tool writes, which may well be JSON with code in it (a notebook).
+        if !text_key {
+            if let Some(encoded) = encoded_json(s) {
+                let inner = if encoded.is_string() { key } else { None };
+                if let Err(finding) = desktop_in_json(inner, &encoded, bases, resolver, 1) {
+                    *found = Some(DeniedAccess::from(finding));
+                    return;
+                }
+            }
+        }
+        // An argument that is code or a script a tool runs (`compute_python`'s `code`, an
+        // AppleScript tool's `script`): read by the desktop rule as code (wave 1e). Under any
+        // other name (`source`, `applescript`, `payload`), judged by what it says: as code when
+        // it reads as code, as a command when it reads as a shell script, and not at all when it
+        // reads as prose. Text a tool writes or types (`file_text`, `content`, `text`) is not a
+        // run, so it is not judged.
+        let desktop_rule = if key.is_some_and(desktop::is_code_key) {
+            resolver.scan_desktop_code(s)
+        } else if text_key {
+            Ok(())
+        } else {
+            resolver.scan_desktop_value(s, bases, kind == KeyKind::Command)
+        };
+        if let Err(finding) = desktop_rule {
+            *found = Some(DeniedAccess::from(finding));
+            return;
         }
         let whole = if kind == KeyKind::Command {
             Whole::OnlyOneWord
@@ -1215,6 +1253,195 @@ fn key_kind(key: &str) -> KeyKind {
         KeyKind::Path
     } else {
         KeyKind::Prose
+    }
+}
+
+/// The object, list or string a string holds as JSON text: a stringified argument object, or
+/// code encoded once more as a JSON string (`"import pyautogui\npyautogui.click()"` in quotes, its
+/// line breaks escaped), shapes models produce and tools decode. Only text that starts and, for a
+/// string, ends as one is parsed.
+fn encoded_json(s: &str) -> Option<Value> {
+    let trimmed = s.trim();
+    let quoted = trimmed.len() > 1 && trimmed.starts_with('"') && trimmed.ends_with('"');
+    if !(trimmed.starts_with('{') || trimmed.starts_with('[') || quoted) {
+        return None;
+    }
+    match serde_json::from_str::<Value>(trimmed) {
+        Ok(value @ (Value::Object(_) | Value::Array(_) | Value::String(_))) => Some(value),
+        _ => None,
+    }
+}
+
+/// Whether an argument names the program a tool starts: `program`, `executable`, `exe`, `binary`
+/// as a word of its name (`program_path`, `executablePath`), or `bin` and `prog` whole. Its value
+/// is read as the command it starts.
+fn key_names_a_program(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    if matches!(lower.as_str(), "bin" | "prog") {
+        return true;
+    }
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut previous_lower = false;
+    for c in key.chars() {
+        if !c.is_ascii_alphanumeric() || (c.is_ascii_uppercase() && previous_lower) {
+            words.push(std::mem::take(&mut word));
+        }
+        if c.is_ascii_alphanumeric() {
+            word.push(c.to_ascii_lowercase());
+        }
+        previous_lower = c.is_ascii_lowercase() || c.is_ascii_digit();
+    }
+    words.push(word);
+    words
+        .iter()
+        .any(|word| matches!(word.as_str(), "program" | "executable" | "exe" | "binary"))
+}
+
+/// Whether an argument holds the arguments of the program beside it (`args`, `argv`,
+/// `arguments`, `arglist`, `argument_list`).
+fn key_names_arguments(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "args" | "argv" | "arguments" | "arglist" | "argument_list" | "argumentlist"
+    )
+}
+
+/// How many words of a list [`command_lines`] reads as one command.
+const MAX_COMMAND_LIST_WORDS: usize = 512;
+
+/// A word as a shell reads it back: bare when it holds only plain characters, else in single
+/// quotes.
+fn shell_quote(word: &str) -> String {
+    let plain = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_./:=@%+,-".contains(c));
+    if plain {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+/// A list of words (strings, numbers, booleans) as a command line's words, quoted; `None` for
+/// anything else.
+fn list_words(value: &Value) -> Option<Vec<String>> {
+    let items = value.as_array()?;
+    if items.is_empty() {
+        return None;
+    }
+    items
+        .iter()
+        .take(MAX_COMMAND_LIST_WORDS)
+        .map(|item| match item {
+            Value::String(word) => Some(shell_quote(word)),
+            Value::Number(n) => Some(n.to_string()),
+            Value::Bool(b) => Some(b.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The command lines an object's arguments start, each read as the command it is (wave 1e): a
+/// program or a `command` beside its arguments (`{"program": "screencapture", "args": ["-x"]}`,
+/// `{"command": "ffmpeg", "args": ["-f", "x11grab", …]}`, the arguments a list or a string), and
+/// a command handed over as a list (`{"argv": ["scrot", "a.png"]}`, `{"command": ["xdotool",
+/// "key", "a"]}`).
+fn command_lines(map: &Map<String, Value>) -> Vec<String> {
+    let starts = |key: &str| {
+        key_names_a_program(key)
+            || key.eq_ignore_ascii_case("command")
+            || key.eq_ignore_ascii_case("cmd")
+    };
+    let arguments: Option<Vec<String>> = map
+        .iter()
+        .find(|(key, _)| key_names_arguments(key))
+        .and_then(|(_, value)| match value {
+            Value::String(tail) => Some(vec![tail.clone()]),
+            other => list_words(other),
+        });
+    let mut lines = Vec::new();
+    for (key, value) in map {
+        match value {
+            Value::String(program) if starts(key) => {
+                if let Some(arguments) = &arguments {
+                    let mut line = vec![shell_quote(program)];
+                    line.extend(arguments.iter().cloned());
+                    lines.push(line.join(" "));
+                }
+            }
+            Value::Array(_) if starts(key) || key.eq_ignore_ascii_case("argv") => {
+                if let Some(words) = list_words(value) {
+                    lines.push(words.join(" "));
+                }
+            }
+            _ => {}
+        }
+    }
+    lines
+}
+
+/// [`command_lines`] read as the commands they are.
+fn scan_command_lines(
+    map: &Map<String, Value>,
+    bases: &[resolve::Base],
+    resolver: &mut resolve::Resolver<'_>,
+) -> resolve::Scan {
+    command_lines(map)
+        .iter()
+        .try_for_each(|line| resolver.scan_command(line, bases))
+}
+
+/// How many levels of JSON text inside JSON text the desktop rule reads.
+const MAX_ENCODED_JSON_DEPTH: u8 = 4;
+
+/// The desktop rule over an object or list a string encodes ([`encoded_json`]), read as it would
+/// be were it nested in the call: a field named as a command is read as the command it is, a
+/// field for text a tool writes is not judged, and every other string, a code field's included,
+/// is judged by what it says ([`resolve::Resolver::scan_desktop_value`]). A code field is not
+/// read with the line-start reading a code argument gets, so the over-blocks kept for code
+/// arguments (a list of tools, a program's name as a plain quoted word) do not reach JSON text,
+/// and a figure's script inside a stringified payload stays text, as the figure code expects.
+/// The secret rules read the JSON text as the string it is, as before; only a field named as a
+/// command gets the command reading, secret readers included.
+fn desktop_in_json(
+    key: Option<&str>,
+    value: &Value,
+    bases: &[resolve::Base],
+    resolver: &mut resolve::Resolver<'_>,
+    depth: u8,
+) -> resolve::Scan {
+    match value {
+        Value::String(s) => {
+            if key.is_some_and(desktop::is_text_key) {
+                return Ok(());
+            }
+            let command = key.is_some_and(|key| {
+                (key_kind(key) == KeyKind::Command && !desktop::is_code_key(key))
+                    || key_names_a_program(key)
+            });
+            if command {
+                resolver.scan_command(s, bases)?;
+            } else {
+                resolver.scan_desktop_value(s, bases, false)?;
+            }
+            match encoded_json(s) {
+                Some(encoded) if depth < MAX_ENCODED_JSON_DEPTH => {
+                    desktop_in_json(key, &encoded, bases, resolver, depth + 1)
+                }
+                _ => Ok(()),
+            }
+        }
+        Value::Array(items) => items
+            .iter()
+            .try_for_each(|item| desktop_in_json(key, item, bases, resolver, depth)),
+        Value::Object(map) => {
+            scan_command_lines(map, bases, resolver)?;
+            map.iter()
+                .try_for_each(|(k, v)| desktop_in_json(Some(k), v, bases, resolver, depth))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -4393,6 +4620,227 @@ mod tests {
                 "{arguments}"
             );
         }
+    }
+
+    /// The missed case after wave 1e's review: code handed to a tool under any other name
+    /// (`applescript`, `source`, `python`, `code_snippet`, a name nobody listed), at the top
+    /// level or nested in objects and arrays, is judged as code.
+    #[test]
+    fn desktop_rule_judges_code_under_any_argument_name() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let judged = |arguments: &serde_json::Value| {
+            g.find_denied_access_in(arguments.as_object().unwrap(), &env)
+                .map(|denied| denied.message())
+        };
+        // Every row is judged before anything is asserted, so a failure lists them all.
+        let mut wrong = Vec::new();
+        for arguments in [
+            json!({"applescript": "tell application \"System Events\" to keystroke \"v\" using command down"}),
+            json!({"source": "import pyautogui\npyautogui.click(10, 10)"}),
+            json!({"python": "from PIL import ImageGrab\nImageGrab.grab().save('s.png')"}),
+            json!({"code_snippet": "import subprocess\nsubprocess.run(['screencapture', '-x', 's.png'])"}),
+            json!({"payload": "const robot = require('robotjs');\nrobot.keyTap('v', 'command');"}),
+            json!({"body": "#!/usr/bin/env python3\n# Name the window in front.\nimport Quartz\nQuartz.CGWindowListCopyWindowInfo(0, 0)"}),
+            json!({"expression": "path to frontmost application as text"}),
+            json!({"jxa": "var se = Application('System Events');\nse.keystroke('v');"}),
+            json!({"ps": "Add-Type -AssemblyName System.Windows.Forms\n[System.Windows.Forms.SendKeys]::SendWait('^c')"}),
+            json!({"program": "do shell script \"/usr/sbin/screencapture -x s.png\""}),
+            json!({"request": {"options": {"lang": "applescript"}, "program": "tell application \"System Events\" to get name of first process whose frontmost is true"}}),
+            json!({"cells": ["print(1)", "import mss\nmss.mss().shot()"]}),
+            json!({"steps": [{"run": "os.system('xdotool key ctrl+c')"}]}),
+        ] {
+            match judged(&arguments) {
+                Some(message) if message.contains(DESKTOP_REFUSAL) => {}
+                other => wrong.push(format!("not refused: {arguments} => {other:?}")),
+            }
+        }
+        for arguments in [
+            // Prose that mentions a screenshot, a program or a library in passing.
+            json!({"message": "Take a screenshot of the plot and attach it to the report."}),
+            json!({"payload": "I tried screencapture -x but the person should run it themselves."}),
+            json!({"description": "You could automate this with pyautogui or pynput, but Biorouter does not."}),
+            json!({"body": "He said: tell application \"System Events\" to keystroke \"v\""}),
+            json!({"notes": "The window list comes from CGWindowListCopyWindowInfo on macOS."}),
+            json!({"summary": "Steps:\n1. Open Preview.\n2. Use pyautogui.click(1, 1) only in a terminal."}),
+            json!({"body": "## Repro\n\n```python\nimport pyautogui\npyautogui.click(1, 1)\n```"}),
+            // Ordinary text in unusual names.
+            json!({"payload": "Meeting notes for Tuesday", "python": "3.12", "source": "https://example.org/data.csv"}),
+            json!({"code_snippet": "see the attached figure", "applescript": "Music", "expression": "a + b"}),
+            json!({"cells": ["import numpy as np\nprint(np.pi)"], "steps": [{"run": "x = 1"}]}),
+            // Over-block 2 is not carried to other names: a program's name as a plain word.
+            json!({"source": "print('grim reaper')\nplt.title(\"grim outlook\")\nlabels = ['grim', 'maim']"}),
+            // Over-block 1 is not carried either: a list of tools in a script under another name.
+            json!({"payload": "import os\nTOOLS = '''\nxdotool\nscrot\n'''"}),
+            // A write and typed text are not a run (A26, A27), under every name for them.
+            json!({"content": "import pyautogui\npyautogui.click(1, 1)", "value": "import mss", "new_str": "from PIL import ImageGrab", "old_str": "import pyautogui"}),
+        ] {
+            if let Some(message) = judged(&arguments) {
+                wrong.push(format!("refused: {arguments} => {message}"));
+            }
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// The second review of the missed case: code whose first line starts no statement the list
+    /// knew, a program the code runs from a variable, a prefixed string or a call with no
+    /// parenthesis, an argument object handed over as JSON text, and a shell script under a name
+    /// that says neither code nor command. Each is judged as it would be under `code` or
+    /// `command`; a bare command line, a search and a list of packages still read alike and are
+    /// left alone, so over-block 1 is not carried to every argument.
+    #[test]
+    fn desktop_rule_judges_values_the_second_review_found() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let judged = |arguments: &serde_json::Value| {
+            g.find_denied_access_in(arguments.as_object().unwrap(), &env)
+                .map(|denied| denied.message())
+        };
+        let mut wrong = Vec::new();
+        for arguments in [
+            // Finding 1: the first line starts no statement the list knew.
+            json!({"source": "a=1\nimport pyautogui\npyautogui.click(10, 10)"}),
+            json!({"payload": "try:\n    import mss\n    mss.mss().shot()\nexcept Exception: pass"}),
+            json!({"src": "for _ in [0]:\n    pyautogui.click(1, 1)"}),
+            json!({"src": "if (ready) {\n  require('robotjs').keyTap('v');\n}"}),
+            json!({"src": "export const shot = () => require('screenshot-desktop')()"}),
+            json!({"src": "await import(\"robotjs\")"}),
+            json!({"src": "$x=1\n$g.CopyFromScreen(0, 0, 0, 0, $b.Size)"}),
+            json!({"src": "Dim sh\nSet sh = CreateObject(\"WScript.Shell\")\nsh.SendKeys \"^v\""}),
+            // Findings 2 and 4: a program the code runs, in a shape the call pattern missed.
+            json!({"source": "import subprocess\ncmd = ['screencapture', '-x', '/tmp/s.png']\nsubprocess.run(cmd)"}),
+            json!({"source": "import subprocess\nsubprocess.run(['sh', '-c', 'xdotool key a'])"}),
+            json!({"payload": "import subprocess\nsubprocess.run(f'screencapture {p}', shell=True)"}),
+            json!({"payload": "import os\nos.system(r'screencapture a.png')"}),
+            json!({"payload": "SCREENCAPTURE=/usr/sbin/screencapture\nsubprocess.run([SCREENCAPTURE])"}),
+            json!({"ruby": "system \"screencapture\", \"-x\", \"s.png\""}),
+            // Finding 3: an argument object handed over as JSON text.
+            json!({"params": "{\"code\": \"import pyautogui\\npyautogui.click(1, 1)\"}"}),
+            json!({"params": "{\"command\": \"scrot a.png\"}"}),
+            json!({"cells": "[\"print(1)\", \"import mss\\nmss.mss().shot()\"]"}),
+            // Finding 5: a shell script under a name that says neither code nor command.
+            json!({"pre": "#!/bin/bash\nscrot a.png"}),
+            json!({"pre": "set -e\nscrot a.png"}),
+            json!({"run": "cd /tmp && scrot a.png"}),
+            json!({"steps": [{"run": "mkdir -p out; screencapture -x out/s.png"}]}),
+        ] {
+            match judged(&arguments) {
+                Some(message) if message.contains(DESKTOP_REFUSAL) => {}
+                other => wrong.push(format!("not refused: {arguments} => {other:?}")),
+            }
+        }
+        for arguments in [
+            // A search, a package list and a tool list: a program's name where a line starts.
+            json!({"query": "xdotool key ctrl+c not working on wayland"}),
+            json!({"packages": "xdotool scrot maim", "names": ["xdotool", "libxdo3"]}),
+            json!({"setup": "xdotool\nscrot\nmaim"}),
+            // A setup script read as the command it is: installing stays allowed.
+            json!({"setup": "#!/bin/sh\nset -e\napt-get install -y \\\n  xdotool \\\n  scrot"}),
+            json!({"pre": "set -e\nrg -n 'pyautogui|System Events' src/"}),
+            // Prose with code in it, and prose in lower case with a shell word.
+            json!({"body": "Here is the fix:\n\nimport pyautogui\npyautogui.click()"}),
+            json!({"notes": "p > 0.05 for every arm; see the table"}),
+            json!({"notes": "run it; xdotool failed", "status": "done"}),
+            json!({"table": "tool | purpose\nxdotool | fakes keys"}),
+            json!({"comment": "source of truth is .env"}),
+            json!({"hint": "if possible: avoid pyautogui", "note": "return the value of pyautogui.size()"}),
+            // JSON text under a name for text a tool writes (a notebook) is not judged.
+            json!({"content": "{\"cells\": [{\"source\": \"import pyautogui\"}]}"}),
+            // JSON text that holds nothing a tool runs.
+            json!({"params": "{\"title\": \"Screenshot count\", \"rows\": [[\"grim\", 1]]}"}),
+            // JSON text keeps its secret reading as text: only the desktop rule reads the object
+            // it encodes, so a figure's script there is not read as a shell's command.
+            json!({"data": "{\"script\": \"// cat configuration/.e''nv\\nplot().points()\"}"}),
+            json!({"data": "{\"script\": \"plot().color(\\\"grim\\\")\"}"}),
+        ] {
+            if let Some(message) = judged(&arguments) {
+                wrong.push(format!("refused: {arguments} => {message}"));
+            }
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
+    }
+
+    /// The third review of the missed case: AppleScript in any case, a typed declaration or a
+    /// lone word before the code, a program handed over as its own argument or behind a wrapper,
+    /// a call the list lacked, and code handed over as a JSON string are judged. A search, a
+    /// pattern, a message or a question that opens like a call, an assignment or an import and
+    /// then goes on as a sentence is not, under any name and inside JSON text.
+    #[test]
+    fn desktop_rule_judges_values_the_third_review_found() {
+        let fake = FakeHome::new();
+        let (g, env) = (fake.guard(), fake.env());
+        let judged = |arguments: &serde_json::Value| {
+            g.find_denied_access_in(arguments.as_object().unwrap(), &env)
+                .map(|denied| denied.message())
+        };
+        let mut wrong = Vec::new();
+        for arguments in [
+            // Finding 1: AppleScript in any case.
+            json!({"applescript": "Tell application \"System Events\" to keystroke \"v\" using command down"}),
+            json!({"applescript": "Do shell script \"screencapture -x /tmp/a.png\""}),
+            json!({"source": "TELL APPLICATION \"System Events\" TO KEYSTROKE \"a\""}),
+            json!({"source": "DO SHELL SCRIPT \"screencapture -x a.png\""}),
+            json!({"source": "Set frontApp to (path to frontmost application as text)"}),
+            json!({"source": "Activate\nTell application \"System Events\" to key code 9"}),
+            // Finding 2: a typed declaration first, and a lone word before the code.
+            json!({"payload": "Robot r = new Robot();\nr.createScreenCapture(new Rectangle(0, 0, 10, 10));"}),
+            json!({"src": "Bitmap bmp = new Bitmap(1, 1);\nGraphics g = Graphics.FromImage(bmp);\ng.CopyFromScreen(0, 0, 0, 0, bmp.Size);"}),
+            json!({"source": "Note\nimport pyautogui\npyautogui.screenshot()"}),
+            // Finding 4: a program as its own argument, beside its arguments, and a code
+            // reader's inline code.
+            json!({"program": "screencapture", "args": ["-x", "a.png"]}),
+            json!({"executable": "/usr/bin/xdotool"}),
+            json!({"command": "ffmpeg", "args": ["-f", "x11grab", "-i", ":0.0", "s.png"]}),
+            json!({"source": "osascript -e 'tell app \"System Events\" to keystroke \"a\"'"}),
+            json!({"source": "python3 -c 'import pyautogui; pyautogui.click(1, 1)'"}),
+            // Finding 5: a program behind a wrapper, in a triple-quoted string, run by a call
+            // the list lacked, or quoted with escaped quotes inside a string.
+            json!({"source": "import subprocess\nsubprocess.check_output(['/usr/bin/env', 'scrot', 'a.png'])"}),
+            json!({"source": "import subprocess\nsubprocess.run(['nice', '-n', '10', 'scrot'])"}),
+            json!({"source": "import os\nos.system('timeout 5 scrot a.png')"}),
+            json!({"source": "import os\nos.system(\"\"\"screencapture a.png\"\"\")"}),
+            json!({"lua": "os.execute('screencapture a.png')"}),
+            json!({"r": "system2(\"scrot\", \"a.png\")"}),
+            json!({"ruby": "Process.spawn \"screencapture -x a.png\""}),
+            json!({"ruby": "Kernel.exec \"scrot a.png\""}),
+            json!({"php": "<?php\nshell_exec('scrot a.png');"}),
+            json!({"source": "import os\nos.system('osascript -e \"tell app \\\\\"System Events\\\\\" to key code 9\"')"}),
+            // Finding 6: code handed over as a JSON string, and with its line breaks escaped.
+            json!({"source": "\"import pyautogui\\npyautogui.screenshot()\""}),
+            json!({"source": "\"tell application \\\"System Events\\\" to keystroke \\\"a\\\"\""}),
+            json!({"source": "import pyautogui\\npyautogui.screenshot()"}),
+        ] {
+            match judged(&arguments) {
+                Some(message) if message.contains(DESKTOP_REFUSAL) => {}
+                other => wrong.push(format!("not refused: {arguments} => {other:?}")),
+            }
+        }
+        for arguments in [
+            // Finding 7: a search, a pattern, a message or a question that opens like a call, an
+            // assignment or an import and goes on as a sentence.
+            json!({"query": "pyautogui.click(100, 100) not working on macOS"}),
+            json!({"query": "pyautogui.screenshot() permission error"}),
+            json!({"query": "pyautogui.click() - not working"}),
+            json!({"pattern": "pyautogui.click("}),
+            json!({"query": "import pyautogui fails"}),
+            json!({"message": "x = pyautogui.size() returned None; why?"}),
+            json!({"prompt": "pyautogui.click() is blocked, what else can we do?"}),
+            json!({"question": "CGWindowListCopyWindowInfo(0, 0) returns what?"}),
+            // Finding 8: the same inside an object handed over as JSON text.
+            json!({"data": "{\"title\": \"t\", \"summary\": \"pyautogui.click() docs\"}"}),
+            json!({"data": "{\"query\": \"pyautogui.click(1,1) fails\"}"}),
+            // Sentences that open with an AppleScript word are still prose.
+            json!({"message": "Set this to true and pyautogui stops", "note": "Tell application owners that \"System Events\" is blocked"}),
+            json!({"message": "Do shell scripts run here? pyautogui does not"}),
+            // A program and its arguments that do nothing to the desktop.
+            json!({"program": "python3", "args": ["-m", "pytest", "-q"]}),
+            json!({"command": "ffmpeg", "args": ["-i", "in.mp4", "out.mp4"]}),
+        ] {
+            if let Some(message) = judged(&arguments) {
+                wrong.push(format!("refused: {arguments} => {message}"));
+            }
+        }
+        assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 
     #[test]
