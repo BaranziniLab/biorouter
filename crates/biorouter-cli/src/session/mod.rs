@@ -2006,6 +2006,24 @@ impl CliSession {
         }
     }
 
+    /// How `biorouter run` without `-s` ends, after [`Self::headless`] ended
+    /// the session (so a job that ended meanwhile is not named): one line on
+    /// `err` for each job of this chat still in the process's active work
+    /// ([`jobs_left_running`]), then `result` handed back as it came, so the
+    /// exit status is the one the run earned.
+    pub(crate) fn name_jobs_left_running(
+        &self,
+        result: Result<()>,
+        err: &mut dyn Write,
+    ) -> Result<()> {
+        let items = biorouter_mcp::active_work::active_work().list();
+        for line in jobs_left_running(&items, &self.session_id) {
+            // A line stderr cannot take changes nothing either.
+            let _ = writeln!(err, "{line}");
+        }
+        result
+    }
+
     /// Whether this run's supervision ended it short of its work: the
     /// monitor that stopped its turn (taken once), else the plan's phases
     /// held by their gates or left blocked
@@ -3196,6 +3214,56 @@ fn headless_run_effort(
     biorouter::agents::effort::ReasoningEffort::parse(raw)
         .map(Some)
         .ok_or_else(|| raw.to_string())
+}
+
+/// The most characters of a job's name a [`jobs_left_running`] line carries.
+const LEFT_RUNNING_NAME_CHARS: usize = 80;
+
+/// One stderr line for each job of `session_id` still in `items` (the
+/// process's active work) when a headless run ends.
+///
+/// A background shell job runs in its own process group with nothing tied to
+/// this process, so it outlives the run and its line says it was left running.
+/// A background tool job runs inside this process, so its line says it stops
+/// when the run exits. A line names the job only by the active-work title the
+/// run already showed (`job-3: build` reads `job-3 (build)`), on one line and
+/// at most [`LEFT_RUNNING_NAME_CHARS`] characters of it. Another chat's work
+/// and every other kind of work are left out.
+///
+/// Pure (no I/O), so the caller reads the registry and this is testable.
+fn jobs_left_running(
+    items: &[biorouter_mcp::active_work::ActiveWorkItem],
+    session_id: &str,
+) -> Vec<String> {
+    use biorouter_mcp::active_work::ActiveWorkKind;
+    let name = |title: &str| {
+        let one_line: String = title
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        match one_line.split_once(": ") {
+            Some((id, label)) if id.starts_with("job-") && !label.trim().is_empty() => format!(
+                "{id} ({})",
+                safe_truncate(label.trim(), LEFT_RUNNING_NAME_CHARS)
+            ),
+            _ => safe_truncate(one_line.trim(), LEFT_RUNNING_NAME_CHARS),
+        }
+    };
+    items
+        .iter()
+        .filter(|item| item.session_id.as_deref() == Some(session_id))
+        .filter_map(|item| match item.kind {
+            ActiveWorkKind::BackgroundJob => Some(format!(
+                "{} is still running; it was left running",
+                name(&item.title)
+            )),
+            ActiveWorkKind::BackgroundTool => Some(format!(
+                "{} is still running; it stops when this run exits",
+                name(&item.title)
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 /// #40: the auto-decision for a tool-confirmation prompt that cannot be
@@ -5363,6 +5431,166 @@ mod tests {
             "headless ended while a decision request was still in flight"
         );
         releaser.await.unwrap();
+    }
+
+    /// `biorouter run` without `-s` names, on stderr as it ends, each job of
+    /// its own chat that is still running, one line a job, and hands its
+    /// result back untouched, so the exit status does not move.
+    #[tokio::test]
+    async fn headless_run_names_jobs_still_running() {
+        use biorouter_mcp::active_work::{ActiveWorkGuard, ActiveWorkItem, ActiveWorkKind};
+
+        let item = |kind, title: &str, session: Option<&str>| ActiveWorkItem {
+            id: "x-1".to_string(),
+            kind,
+            title: title.to_string(),
+            detail: Some("cargo build --release".to_string()),
+            session_id: session.map(str::to_string),
+            started_at_epoch_ms: 0,
+            cancellable: true,
+        };
+        let items = [
+            item(ActiveWorkKind::BackgroundJob, "job-3: build", Some("this")),
+            item(ActiveWorkKind::BackgroundTool, "slow__fetch", Some("this")),
+            item(
+                ActiveWorkKind::BackgroundJob,
+                "job-4: theirs",
+                Some("other"),
+            ),
+            item(
+                ActiveWorkKind::BackgroundTool,
+                "slow__theirs",
+                Some("other"),
+            ),
+            item(ActiveWorkKind::BackgroundJob, "job-5: no chat", None),
+            item(ActiveWorkKind::Subagent, "researcher", Some("this")),
+            item(ActiveWorkKind::ForegroundCommand, "sleep 5", Some("this")),
+            item(ActiveWorkKind::DetachedTurn, "turn", Some("this")),
+            item(
+                ActiveWorkKind::BackgroundJob,
+                "job-6: two\nlines\x1b",
+                Some("this"),
+            ),
+        ];
+        assert_eq!(
+            jobs_left_running(&items, "this"),
+            [
+                "job-3 (build) is still running; it was left running",
+                "slow__fetch is still running; it stops when this run exits",
+                "job-6 (two lines) is still running; it was left running",
+            ]
+        );
+        assert!(
+            jobs_left_running(&items[2..8], "this").is_empty(),
+            "another chat's job, a job with no chat and other kinds of work are not named"
+        );
+        assert!(jobs_left_running(&[], "this").is_empty());
+        let long = format!("job-7: {}", "x".repeat(500));
+        let line = &jobs_left_running(
+            &[item(ActiveWorkKind::BackgroundJob, &long, Some("this"))],
+            "this",
+        )[0];
+        assert_eq!(
+            *line,
+            format!(
+                "job-7 ({}...) is still running; it was left running",
+                "x".repeat(LEFT_RUNNING_NAME_CHARS - 3)
+            ),
+            "a long label is cut"
+        );
+
+        // The run reads the process's registry for its own chat's jobs and
+        // writes their lines. Every test in this binary shares the registry
+        // (and may reuse this chat's id), so only this test's lines are read.
+        let tmp = tempfile::tempdir().unwrap();
+        let manager = Arc::new(biorouter::session::SessionManager::new(
+            tmp.path().to_path_buf(),
+        ));
+        let session = test_cli_session(manager, "text").await;
+        let end_run = |result: Result<()>| {
+            let mut err = Vec::new();
+            let result = session.name_jobs_left_running(result, &mut err);
+            let lines = String::from_utf8(err)
+                .unwrap()
+                .lines()
+                .filter(|line| line.contains("lane-d"))
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            (result, lines)
+        };
+        let ours = ActiveWorkGuard::register(
+            ActiveWorkKind::BackgroundJob,
+            "job-3: lane-d build",
+            None,
+            Some(session.session_id().clone()),
+            None,
+        );
+        let _theirs = ActiveWorkGuard::register(
+            ActiveWorkKind::BackgroundJob,
+            "job-4: lane-d theirs",
+            None,
+            Some(format!("{}-another-chat", session.session_id())),
+            None,
+        );
+        let ours_line = "job-3 (lane-d build) is still running; it was left running";
+        let (result, lines) = end_run(Ok(()));
+        assert!(result.is_ok(), "a run that succeeded still exits 0");
+        assert_eq!(lines, [ours_line], "this chat's job only");
+
+        // A failed run's error comes back as the very same value, so `main`
+        // gives it the same exit status.
+        let failed: anyhow::Error =
+            TurnFailed::new(TurnAbortCode::SessionStore, "the turn did not complete").into();
+        let before: *const TurnFailed = failed.downcast_ref::<TurnFailed>().unwrap();
+        let (result, lines) = end_run(Err(failed));
+        assert_eq!(lines, [ours_line]);
+        let after = result.expect_err("a failed run stays failed");
+        let after = after
+            .downcast_ref::<TurnFailed>()
+            .expect("still the turn's failure");
+        assert!(
+            std::ptr::eq(before, after),
+            "the error is handed back untouched"
+        );
+        assert_eq!(after.exit_code(), abort_exit::SESSION_STORE);
+
+        drop(ours);
+        let (result, lines) = end_run(Ok(()));
+        assert!(result.is_ok());
+        assert!(lines.is_empty(), "nothing when no job runs");
+
+        // `biorouter run` names them once its headless session has ended, on
+        // its headless branch only, so an interactive `-s` session and every
+        // other caller of `headless` (`term`, bench) print nothing, and it
+        // carries on with the result it was handed back.
+        let code_only = |source: &str| -> String {
+            source
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .flat_map(str::split_whitespace)
+                .collect()
+        };
+        let cli = include_str!("../cli.rs");
+        let (_, run) = cli
+            .split_once("async fn handle_run_command(")
+            .expect("handle_run_command");
+        let (run, _) = run.split_once("\n}\n").expect("handle_run_command body");
+        assert!(
+            code_only(run).contains(
+                "letresult=session.headless(contents).await;\
+                 letresult=session.name_jobs_left_running(result,&mutstd::io::stderr());"
+            ),
+            "`biorouter run` no longer names the jobs left running as it ends"
+        );
+        assert_eq!(cli.matches(".name_jobs_left_running(").count(), 1);
+        let (_, headless) = include_str!("mod.rs")
+            .split_once("pub async fn headless(")
+            .expect("headless");
+        let (headless, _) = headless.split_once("\n    }\n").expect("headless body");
+        assert!(
+            !headless.contains("jobs_left_running"),
+            "`headless` itself prints no job lines"
+        );
     }
 
     #[test]

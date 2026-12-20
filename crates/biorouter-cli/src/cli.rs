@@ -4174,6 +4174,9 @@ async fn handle_run_command(
         );
 
         let result = session.headless(contents).await;
+        // A job this run's chat left running is named on stderr, one line a
+        // job; the result, and so the exit status, passes through as it is.
+        let result = session.name_jobs_left_running(result, &mut std::io::stderr());
         // A run its supervision stopped ended normally; only its exit
         // status says so (H-6).
         // So did one that ended without a required file (#535) or with rows

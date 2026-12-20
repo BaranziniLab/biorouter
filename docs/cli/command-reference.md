@@ -1634,6 +1634,12 @@ model is told that nobody could be asked and nobody declined, and to carry on wi
 does not need approval. To approve calls yourself, run with `-s` in a terminal. See
 [When nobody can be asked](../security/permission-modes.md#when-nobody-can-be-asked).
 
+**Jobs still running at the end.** When a run without `-s` ends while a background job its chat
+started is still running, stderr gets one line for each such job, such as `job-3 (build) is still
+running; it was left running` for a shell job, which keeps running after the run, or a line saying
+a background tool job stops when the run exits, and the exit status is the same as it would be
+without them.
+
 **How the run ended.** With `--output-format stream-json`, the last line is the `complete` event;
 with `--output-format json`, the document's `metadata`. Both carry these fields beside
 `total_tokens` (and `status` in `json`):
