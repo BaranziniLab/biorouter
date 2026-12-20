@@ -238,12 +238,12 @@ In every chat, whether or not Copilot is offered, `shell` also refuses such a co
 runs, in the foreground and as a background job: the secret guard reads a command, the code an
 interpreter is given and the script files it runs, and refuses one that captures the screen,
 reads which app or window is in front or lists other apps' windows, or fakes clicks or key
-presses (`Reason::Desktop`, `crates/biorouter-mcp/src/secret_guard/resolve.rs:195`; checked at
+presses (`Reason::Desktop`, `crates/biorouter-mcp/src/secret_guard/resolve.rs:192`; checked at
 `crates/biorouter-mcp/src/developer/rmcp_developer.rs:1798`). The refusal names no capability and
 tells the model to tell the person, who can run the command in a terminal. Opening a file or an
 app, notifications, the clipboard, and installing, finding or testing these tools stay allowed
 ([Screen, front app and fake input](../../security/secret-guard.md#screen-front-app-and-fake-input)).
-A shell may not start Copilot's own engine either (`Reason::CopilotEngine`, `resolve.rs:174`).
+A shell may not start Copilot's own engine either (`Reason::CopilotEngine`, `resolve.rs:171`).
 
 ### Access control features
 

@@ -460,7 +460,7 @@ Two rules decide it:
   (`qdbus`, `gdbus`, `dbus-send`, `busctl`) naming a screenshot, a screencast, remote desktop or
   the active window, `hyprctl activewindow`, `clients` or `dispatch`, and `swaymsg -t get_tree` or
   `seat`. The program is found the way the secret readers find theirs (`refuse_reading`,
-  `resolve.rs:1239`, which asks `refuse_desktop_at`, `resolve.rs:1291`): behind wrappers, through
+  `resolve.rs:1211`, which asks `refuse_desktop_at`, `resolve.rs:1263`): behind wrappers, through
   variables and globs, in `sh -c` and `eval`, in a here-document a shell runs, and in what
   `xargs` and `find -exec` start. The command line a launcher starts is read too (`cmd /c`,
   `start`, `Start-Process`; `launched`, `desktop.rs:358`).
@@ -485,22 +485,22 @@ Two rules decide it:
   "System events per hour", "the frontmost window" and `print('Grim reading')` are not refused.
   Code text is read in:
   - an interpreter's inline code (`python3 -c`, `node -e`; `interpreter_code`,
-    `resolve.rs:5462`), every word after `osascript`, `osacompile`, `swift`, `pwsh`,
+    `resolve.rs:5423`), every word after `osascript`, `osacompile`, `swift`, `pwsh`,
     `powershell`, `cscript` or `wscript` (`JUDGE_ARGUMENTS`, `desktop.rs:167`), and
-    `python -m MODULE`, read as `import MODULE` (`resolve.rs:1339`);
-  - every here-document body that is not data (`resolve.rs:863`), and a here-string or printed
+    `python -m MODULE`, read as `import MODULE` (`resolve.rs:1311`);
+  - every here-document body that is not data (`resolve.rs:835`), and a here-string or printed
     text (`echo`, `printf`, `print`) that a program reading code takes: `python3 <<< …`,
-    `echo … | osascript` (`resolve.rs:722`, `resolve.rs:849`);
+    `echo … | osascript` (`resolve.rs:694`, `resolve.rs:821`);
   - a command line that looks like PowerShell, which the Windows Developer shell runs
-    (`looks_like_powershell`, `desktop.rs:1199`, asked at `resolve.rs:611`);
+    (`looks_like_powershell`, `desktop.rs:1163`, asked at `resolve.rs:581`);
   - a tool argument whose name ends in the word `code` or `script` (`is_code_key`,
-    `desktop.rs:1212`, asked by the dispatch scan at `crates/biorouter-mcp/src/secret_guard.rs:987`):
+    `desktop.rs:1176`, asked by the dispatch scan at `crates/biorouter-mcp/src/secret_guard.rs:987`):
     `code`, `python_code`, `script`, `apple_script`, `appleScript`, so Compute's `code` and a
     third party's AppleScript or Python tool, but not `transcript` or `barcode`. Biorouter's own
     figure scripts are read as text, see "Free text";
   - a tool argument under any other name (`source`, `applescript`, `python`, `code_snippet`,
     `payload`, `pre`, at any depth inside objects and arrays), judged by what it says
-    (`read_value`, `desktop.rs:1090`, asked through `scan_desktop_value`, `resolve.rs:1440`, at
+    (`read_value`, `desktop.rs:1090`, asked through `scan_desktop_value`, `resolve.rs:1416`, at
     `secret_guard.rs:992`). Its lines are read in order, blank lines and comments skipped. A `#!`
     first line decides: a shell's makes the text a shell script, any other interpreter's makes it
     code. Otherwise a line that starts a statement makes it code (`CODE_START`, `desktop.rs:702`:
@@ -555,22 +555,25 @@ Two rules decide it:
     - A shell script is read as the command it is, as an argument named `command` is, the secret
       rules included: `#!/bin/bash` then `scrot a.png`, `set -e` then `scrot a.png`,
       `cd /tmp && scrot a.png`. Installing and searching stay allowed there, as in any command.
-      A POSIX shell's script is read by the desktop rule the way that shell reads it, on every
-      host (`is_posix_script`, `desktop.rs:1170`, asked through `scan_script_value`,
-      `resolve.rs:1470`): `\` is an escape and a line ending in `\` is joined to the next, so
-      `apt-get install -y \` then `  xdotool \` installs a package and runs nothing on Windows
-      too. A script is POSIX when its first line that is not blank is a `#!` line naming a shell
-      and nothing in it is what cmd or PowerShell writes (`@echo off`, `rem`, `%USERPROFILE%`,
-      `$env:`, a path written with `\` such as `C:\tools`, `.\tools` or `\\server\share`, a
-      PowerShell line; `WINDOWS_SHELL`, `desktop.rs:1151`). Text with no `#!` line is not, however
-      POSIX its lines look: nothing in it says which shell runs it, and cmd, and PowerShell by
-      default, go on to the next line after one they cannot run, so `set -e`, then `cd \`, then
-      `nircmd savescreenshot a.png` runs nircmd there. Any script that is not POSIX may be run by
-      cmd or PowerShell, so a Windows host reads it both ways and refuses if either reading does.
-      That keeps one over-block on Windows: with no `#!` line, `set -e`, then
-      `apt-get install -y \`, then `  xdotool` is refused on a Windows host and allowed on macOS
-      and Linux; a `#!/bin/sh` first line lets it through everywhere. The secret rules read every
-      script both ways on a Windows host, as they do any command.
+      On a Windows host every script is read two ways, as any command is there, by every rule
+      (`scan_desktop_value`, `resolve.rs:1416`): with `\` as an escape, so a line ending in `\`
+      is joined to the next, and with `\` as a path separator, so it is not. The script is
+      refused if either reading refuses, whatever its first line says. A `#!` line does not say
+      which shell runs the rest: cmd fails on that line and goes on to the next, and PowerShell
+      reads it as a comment, so `#!/bin/sh`, then `cd \`, then `scrot a.png` runs scrot on
+      Windows, while a POSIX shell joins the last two lines into `cd scrot a.png` and runs
+      nothing. Text with no `#!` line says no more: cmd, and PowerShell by default, go on past a
+      line they cannot run, so `set -e` or `export X=1` does not name the shell either.
+      Reading both ways costs one over-block on Windows, accepted because it errs on the safe
+      side: a setup script with a package name on a line a `\` continues, such as `#!/bin/sh`,
+      `set -e`, `apt-get install -y \`, `  xdotool \`, `  scrot`, is refused on a Windows host,
+      `#!` line or not, because the second reading runs `  xdotool \` as a command. It is allowed
+      on macOS and Linux, and on Windows too when the package names share one line
+      (`apt-get install -y xdotool scrot`). An install with no line that reads as a shell
+      script's (no `#!`, `set -e`, `sudo` or `cd`, only `apt-get install -y \` then `  xdotool`)
+      is not read as a script at all under a name that says neither code nor command, so it is
+      allowed on every host; under `command` it is read as a command, both ways on Windows, and
+      refused there like the setup script.
     - A string that holds an object or a list as JSON text (`{"params": "{\"code\": …}"}`) is
       read field by field the same way (`desktop_in_json`, `secret_guard.rs:1429`, asked at
       `secret_guard.rs:973`): a field named as a command as the command it is, a field for text a
@@ -592,24 +595,24 @@ Two rules decide it:
       them back, so `{"program": "python3", "args": ["-m", "pytest", "-q"]}` and `ffmpeg` on a file
       stay allowed.
 
-    Text a tool writes or types is not judged (`is_text_key`, `desktop.rs:1231`): `file_text`,
+    Text a tool writes or types is not judged (`is_text_key`, `desktop.rs:1195`): `file_text`,
     `content`, `new_str`, `old_str`, and the `text` and `value` Copilot types or sets. No
     argument of the shipped Biorouter Copilot is judged: dispatch moves each of its strings
     under `text` first (`FreeTextFields::CopilotArguments`,
     `crates/biorouter/src/agents/extension_manager.rs:1576`), where the secret scan still
     reads it;
   - a script file a program that reads code runs (`python3 shot.py`, `bash shot.sh`,
-    `./shot.sh`, `uv run shot.py`; `refuse_desktop_scripts`, `resolve.rs:1488`, and
-    `judge_script`, `desktop.rs:1296`): a regular file with a script's extension or a `#!` line,
+    `./shot.sh`, `uv run shot.py`; `refuse_desktop_scripts`, `resolve.rs:1449`, and
+    `judge_script`, `desktop.rs:1260`): a regular file with a script's extension or a `#!` line,
     its first MiB, at most 16 files in one scan (`desktop.rs:219`, `desktop.rs:222`). A compiled
     AppleScript cannot be read, so one that `osascript` runs is refused. The same command may
     write the script before it runs it (`echo … > x.py && python3 x.py`, `… | tee x.py`,
     `Set-Content x.py …`), so the file on disk is not what runs: when the command names the
     script's file anywhere but in the word that runs it, the command's own text is judged as the
-    script too, with `\n` read as a line break as `printf` writes it (`resolve.rs:1528`);
+    script too, with `\n` read as a line break as `printf` writes it (`resolve.rs:1489`);
   - a package runner's words, and the package it fetches as an import (`npx`, `bunx`, `pnpx`,
     `uvx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bun x`, `pipx run`, `uv tool run`;
-    `package_runner`, `desktop.rs:1248`, asked by `refuse_desktop_package`, `resolve.rs:1353`),
+    `package_runner`, `desktop.rs:1212`, asked by `refuse_desktop_package`, `resolve.rs:1325`),
     so `npx screenshot-desktop`, `npx -y robotjs` and `uvx mss@9.0.1` are refused; installing one
     (`npm install robotjs`, `pip install pyautogui`) is not.
 
@@ -631,7 +634,7 @@ in a terminal." `{words}` are the words it was refused for, as the command wrote
 script file's name when the words were found in one. A word found in a here-document body gets
 the note every refusal there gets (see "Here-documents"). The refusal names no tool or
 capability, so a chat where Copilot is not offered learns nothing about it
-(`desktop_refusal_names_no_capability`, `secret_guard.rs:4984`), and no `.biorouterignore` line reopens it, because it
+(`desktop_refusal_names_no_capability`, `secret_guard.rs:5011`), and no `.biorouterignore` line reopens it, because it
 names no path for a negation to match. Biorouter Copilot's engine is started by Copilot's own
 tools directly (`spawn`, `crates/biorouter-mcp/src/computer_use/runner.rs:427`), never through a
 shell, so the rule does not touch it.
@@ -1275,12 +1278,6 @@ boundary against a determined adversary — the same ruling that governs
   that reads as an escape rather than a path: one name after a single `\` (`\.env`, the root of
   the current drive) or a one-letter part (`\d\.env`). The output redactor is the backstop for
   that residue: it withholds the credential bytes from the result whatever the path spelling.
-  The desktop rule reads one kind of text the POSIX way on a Windows host too: a tool argument
-  whose first line is a `#!` line naming a shell (see "A shell script is read as the command it
-  is" above). It takes that line at its word. A host that runs such text with cmd or PowerShell
-  anyway (cmd fails on the `#!` line and goes on, PowerShell reads it as a comment) runs a line
-  that `\` continues as a command of its own, and the desktop rule did not read it that way.
-  The secret rules still read it both ways.
 
 - **The screen, front app and fake input rule reads only what a command says** (wave 1e). It does
   not refuse a word a program builds while it runs (string joins, base64, PowerShell's
@@ -1369,11 +1366,14 @@ Two of the tests on tool arguments under other names judge every row through the
 a unix host and as a Windows host on any machine (`find_denied_access_as_host`,
 `crates/biorouter-mcp/src/secret_guard.rs:782`), so an answer only `test (windows-latest)` would
 give shows on a Mac too: `desktop_rule_judges_values_the_second_review_found` (`:4713`) and
-`desktop_rule_reads_a_posix_script_as_posix_on_every_host` (`:4804`). The second was added after
-CI run 50563007751 refused `apt-get install -y \` then `  xdotool \` on Windows only, and it also
-holds the other side: a script with no `#!` line, or one that shows cmd or PowerShell, is still
-refused on a Windows host when the reading that splits the line or keeps `\` in a path runs a
-desktop program, and left alone on a unix host.
+`desktop_rule_reads_a_script_both_ways_on_a_windows_host` (`:4824`). The second holds the Windows
+reading of a script. A `#!` line naming a shell, then `cd \`, then `scrot a.png`,
+`nircmd.exe savescreenshot a.png` or `xdotool key a` (a review's bypass of a version that took
+the `#!` line at its word on Windows) is refused on a Windows host and allowed on a unix host,
+whose shells join the lines. The setup script CI run 50563007751 refused on Windows only
+(`apt-get install -y \` then `  xdotool \`) is refused on a Windows host, `#!` line or not, and
+allowed on a unix host. An install with its package names on one line, or with no line that
+reads as a shell script's, is allowed on both.
 
 The H1 tables run every measured spelling — and the families around them — against a throwaway
 HOME holding made-up credentials, through the dispatch scan, through the resolver alone, through

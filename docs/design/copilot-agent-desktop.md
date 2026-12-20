@@ -564,7 +564,7 @@ command or script that captures the screen, reads which app or window is in fron
 apps' windows, or fakes clicks or key presses (`screencapture`, `xdotool`, `lsappinfo front`,
 System Events' `frontmost` or `keystroke`, `pyautogui`, `SendKeys` and the like; "Screen, front
 app and fake input" in [the secret guard](../security/secret-guard.md#screen-front-app-and-fake-input),
-wave 1e; `Reason::Desktop`, `crates/biorouter-mcp/src/secret_guard/resolve.rs:195`). Its refusal
+wave 1e; `Reason::Desktop`, `crates/biorouter-mcp/src/secret_guard/resolve.rs:192`). Its refusal
 names no capability. Copilot's engine is started by the wrapper directly
 (`crates/biorouter-mcp/src/computer_use/runner.rs:427`), never through a shell, so the rule does
 not touch it.

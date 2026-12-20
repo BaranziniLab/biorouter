@@ -4762,7 +4762,7 @@ mod tests {
             json!({"packages": "xdotool scrot maim", "names": ["xdotool", "libxdo3"]}),
             json!({"setup": "xdotool\nscrot\nmaim"}),
             // A setup script read as the command it is: installing stays allowed.
-            json!({"setup": "#!/bin/sh\nset -e\napt-get install -y \\\n  xdotool \\\n  scrot"}),
+            json!({"setup": "#!/bin/sh\nset -e\napt-get install -y xdotool scrot"}),
             json!({"pre": "set -e\nrg -n 'pyautogui|System Events' src/"}),
             // Prose with code in it, and prose in lower case with a shell word.
             json!({"body": "Here is the fix:\n\nimport pyautogui\npyautogui.click()"}),
@@ -4788,20 +4788,40 @@ mod tests {
                 }
             }
         }
+        // The setup script of run 50563007751, with its package names on lines a `\` continues:
+        // allowed on a unix host, whose shells join the lines. A Windows host reads it both ways,
+        // `#!` line or not, and the reading that takes `\` as a path separator runs `  xdotool \`
+        // as a command, so it is refused there, an over-block on the safe side
+        // (`desktop_rule_reads_a_script_both_ways_on_a_windows_host`).
+        let arguments =
+            json!({"setup": "#!/bin/sh\nset -e\napt-get install -y \\\n  xdotool \\\n  scrot"});
+        if let Some(message) = judged(&arguments, false) {
+            wrong.push(format!(
+                "refused (windows host false): {arguments} => {message}"
+            ));
+        }
+        match judged(&arguments, true) {
+            Some(message) if message.contains(DESKTOP_REFUSAL) => {}
+            other => wrong.push(format!(
+                "not refused (windows host true): {arguments} => {other:?}"
+            )),
+        }
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
 
-    /// A value that reads as a POSIX shell's script is read by the desktop rule the way that
-    /// shell reads it, on every host: a line ending in `\` is joined to the next, so
-    /// `apt-get install -y \` then `  xdotool \` installs xdotool and runs nothing. A Windows
-    /// host used to read it the way cmd and PowerShell read `\`, as a path separator, and refused
-    /// `  xdotool \` as a command (`test (windows-latest)`, run 50563007751). A script is POSIX
-    /// when its first line is a `#!` line naming a shell and nothing in it is cmd's or
-    /// PowerShell's. Every other script, one with no `#!` line included, is still read both ways
-    /// on a Windows host and refused when either reading refuses, and what a POSIX script really
-    /// runs is refused on both hosts.
+    /// On a Windows host the desktop rule reads a value that reads as a shell script both ways,
+    /// `\` as an escape (a line ending in `\` joined to the next) and `\` as a path separator, and
+    /// refuses it if either reading refuses, whatever its first line says: cmd fails on a `#!`
+    /// line and goes on to the next, and PowerShell reads it as a comment, so neither takes
+    /// `#!/bin/sh` at its word. A unix host reads it the POSIX way only. Commit 09f86b975 read a
+    /// script whose `#!` line names a shell only the POSIX way on a Windows host too, and let
+    /// `#!/bin/sh`, then `cd \`, then `scrot a.png` through there, which cmd and PowerShell run as
+    /// `cd \` and then `scrot a.png` (third review). The price is the setup script of run
+    /// 50563007751: `apt-get install -y \` then `  xdotool` is refused on a Windows host, `#!`
+    /// line or not, an over-block on the safe side. Every row is asked of a unix host and a
+    /// Windows host, whatever host runs the test.
     #[test]
-    fn desktop_rule_reads_a_posix_script_as_posix_on_every_host() {
+    fn desktop_rule_reads_a_script_both_ways_on_a_windows_host() {
         let fake = FakeHome::new();
         let (g, env) = (fake.guard(), fake.env());
         let judged = |arguments: &serde_json::Value, windows_host: bool| {
@@ -4814,49 +4834,56 @@ mod tests {
                 .is_some_and(|message| message.contains(DESKTOP_REFUSAL))
         };
         let mut wrong = Vec::new();
-        for windows_host in [false, true] {
-            // Installing, with the package names on lines a `\` continues, in a script whose
-            // `#!` line names a shell.
-            for arguments in [
-                json!({"setup": "#!/bin/sh\nset -e\napt-get install -y \\\n  xdotool \\\n  scrot"}),
-                json!({"setup": "#!/usr/bin/env bash\nsudo apt-get install -y \\\n  xdotool"}),
-                json!({"setup": "\u{feff}\n#!/bin/bash\nbrew install \\\n  cliclick"}),
-                json!({"pre": "#!/bin/sh\nexport DEBIAN_FRONTEND=noninteractive\napt-get install -y \\\n  maim"}),
-                json!({"steps": [{"run": "#!/bin/bash\nset -euo pipefail\nsudo apt-get install -y \\\n  wmctrl"}]}),
-            ] {
-                let answer = judged(&arguments, windows_host);
-                if answer.is_some() {
-                    wrong.push(format!(
-                        "refused (windows host {windows_host}): {arguments} => {answer:?}"
-                    ));
+        let mut expect =
+            |arguments: serde_json::Value, unix_refuses: bool, windows_refuses: bool| {
+                for (windows_host, refuses) in [(false, unix_refuses), (true, windows_refuses)] {
+                    let answer = judged(&arguments, windows_host);
+                    if refuses && !refused(&answer) {
+                        wrong.push(format!(
+                            "not refused (windows host {windows_host}): {arguments} => {answer:?}"
+                        ));
+                    } else if !refuses && answer.is_some() {
+                        wrong.push(format!(
+                            "refused (windows host {windows_host}): {arguments} => {answer:?}"
+                        ));
+                    }
                 }
-            }
-            // What a script runs once its lines are joined, with a `#!` line or without.
-            for arguments in [
-                json!({"setup": "#!/bin/sh\napt-get install -y \\\n  xdotool && xdotool key a"}),
-                json!({"pre": "#!/bin/sh\nset -e\ncd /tmp \\\n  && scrot a.png"}),
-                json!({"pre": "set -e\nmkdir -p out \\\n  && screencapture -x out/s.png"}),
-                json!({"pre": "#!/bin/sh\nscrot a.png"}),
-            ] {
-                let answer = judged(&arguments, windows_host);
-                if !refused(&answer) {
-                    wrong.push(format!(
-                        "not refused (windows host {windows_host}): {arguments} => {answer:?}"
-                    ));
-                }
-            }
-        }
-        // Text with no `#!` line, or with one and something of cmd's or PowerShell's, may be run by
-        // cmd or PowerShell, which read `cd \` and `nircmd …` as two commands, and `.\tools\…` or
-        // `\\server\share\…` as a path: refused on a Windows host, where either reading refusing
-        // is enough, and left alone on a unix host, whose shells join the lines and read `\` as an
-        // escape. cmd, and PowerShell by default, go on past a line they cannot run, so `set -e`
-        // or `export X=1` says nothing about which shell runs the rest (round 2 review). The
-        // installing rows are the price: without a `#!` line they are refused on a Windows host.
+            };
+        // The third review's bypass: a `#!` line naming a shell, then `cd \` and a desktop program
+        // on the next line. A POSIX shell joins the lines (`cd scrot a.png`, which runs nothing),
+        // so a unix host allows it; cmd and PowerShell run `cd \` and then the program, so a
+        // Windows host refuses it.
         for arguments in [
+            json!({"pre": "#!/bin/sh\ncd \\\nscrot a.png"}),
+            json!({"pre": "#!/bin/sh\ncd \\\nnircmd.exe savescreenshot a.png"}),
+            json!({"pre": "#!/bin/sh\ncd \\\nxdotool key a"}),
+            json!({"pre": "#!/usr/bin/env bash\nset -e\ncd \\\nscrot a.png"}),
+            json!({"steps": [{"run": "#!/bin/bash\ncd \\\nnircmd.exe savescreenshot a.png"}]}),
+        ] {
+            expect(arguments, false, true);
+        }
+        // Installing, with the package names on lines a `\` continues, `#!` line or not: allowed
+        // on a unix host, refused on a Windows host, whose second reading runs `  xdotool \` as a
+        // command (run 50563007751). The over-block the fail-closed reading costs.
+        for arguments in [
+            json!({"setup": "#!/bin/sh\nset -e\napt-get install -y \\\n  xdotool \\\n  scrot"}),
+            json!({"setup": "#!/usr/bin/env bash\nsudo apt-get install -y \\\n  xdotool"}),
+            json!({"setup": "\u{feff}\n#!/bin/bash\nbrew install \\\n  cliclick"}),
+            json!({"pre": "#!/bin/sh\nexport DEBIAN_FRONTEND=noninteractive\napt-get install -y \\\n  maim"}),
+            json!({"steps": [{"run": "#!/bin/bash\nset -euo pipefail\nsudo apt-get install -y \\\n  wmctrl"}]}),
             json!({"setup": "set -e\napt-get install -y \\\n  xdotool \\\n  scrot"}),
             json!({"pre": "export DEBIAN_FRONTEND=noninteractive\napt-get install -y \\\n  maim"}),
             json!({"steps": [{"run": "set -euo pipefail\nsudo apt-get install -y \\\n  wmctrl"}]}),
+            // Under a name that says command, any text is read as a command, so an install with
+            // no shell line at all is read both ways on a Windows host too.
+            json!({"command": "apt-get install -y \\\n  xdotool"}),
+        ] {
+            expect(arguments, false, true);
+        }
+        // Text that cmd or PowerShell would run, with a `#!` line or without: `cd \` and `nircmd …`
+        // as two commands, and `.\tools\…` or `\\server\share\…` as a path. Refused on a Windows
+        // host, left alone on a unix host, whose shells join the lines and read `\` as an escape.
+        for arguments in [
             json!({"run": "cd \\\nnircmd savescreenshot a.png"}),
             json!({"pre": "set -e\ncd \\\nnircmd savescreenshot a.png"}),
             json!({"pre": "export X=1\nset -euo pipefail\ncd \\\nnircmd savescreenshot a.png"}),
@@ -4870,29 +4897,29 @@ mod tests {
             json!({"pre": "#!/bin/sh\n.\\tools\\scrot.exe a.png"}),
             json!({"pre": "#!/bin/sh\n\\\\server\\share\\nircmd.exe savescreenshot a.png"}),
         ] {
-            let answer = judged(&arguments, true);
-            if !refused(&answer) {
-                wrong.push(format!(
-                    "not refused (windows host true): {arguments} => {answer:?}"
-                ));
-            }
-            let answer = judged(&arguments, false);
-            if answer.is_some() {
-                wrong.push(format!(
-                    "refused (windows host false): {arguments} => {answer:?}"
-                ));
-            }
+            expect(arguments, false, true);
         }
-        // A PowerShell line makes the text code on every host (wave 1e), so this one is refused
-        // on a unix host too.
-        let arguments = json!({"pre": "export X=1\nGet-Process | Select-Object Name\ncd \\\nnircmd savescreenshot a.png"});
-        for windows_host in [false, true] {
-            let answer = judged(&arguments, windows_host);
-            if !refused(&answer) {
-                wrong.push(format!(
-                    "not refused (windows host {windows_host}): {arguments} => {answer:?}"
-                ));
-            }
+        // What a script runs once its lines are joined is refused on both hosts, and so is a
+        // PowerShell line, which makes the text code on every host (wave 1e).
+        for arguments in [
+            json!({"setup": "#!/bin/sh\napt-get install -y \\\n  xdotool && xdotool key a"}),
+            json!({"pre": "#!/bin/sh\nset -e\ncd /tmp \\\n  && scrot a.png"}),
+            json!({"pre": "set -e\nmkdir -p out \\\n  && screencapture -x out/s.png"}),
+            json!({"pre": "#!/bin/sh\nscrot a.png"}),
+            json!({"pre": "export X=1\nGet-Process | Select-Object Name\ncd \\\nnircmd savescreenshot a.png"}),
+        ] {
+            expect(arguments, true, true);
+        }
+        // Installing with the package names on one line is allowed on both hosts, and so is an
+        // install with no line that reads as a shell script's (no `#!`, `set -e`, `sudo` or `cd`)
+        // under a name that says neither code nor command: it is not read as a script at all, so
+        // neither reading of `\` runs.
+        for arguments in [
+            json!({"setup": "#!/bin/sh\nset -e\napt-get install -y xdotool scrot"}),
+            json!({"steps": [{"run": "set -e\nsudo apt-get install -y wmctrl maim"}]}),
+            json!({"setup": "apt-get install -y \\\n  xdotool \\\n  scrot"}),
+        ] {
+            expect(arguments, false, false);
         }
         assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
     }
