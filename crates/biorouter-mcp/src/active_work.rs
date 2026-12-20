@@ -13,11 +13,21 @@
 //! depend on — mirroring the pid-file/singleton pattern the background-job
 //! reaper and llama.cpp sidecar use. Only two systems feed it; the scheduler is
 //! aggregated at the HTTP layer because it has its own registry and kill path.
+//!
+//! A job the model can be told about (one with a model-facing id such as
+//! `job-3`) registers through [`ActiveWorkRegistry::register_job`] and ends
+//! through [`ActiveWorkRegistry::finish_job`], which deregisters it and
+//! broadcasts one [`JobEnded`] to [`ActiveWorkRegistry::subscribe_job_ends`]
+//! when the job names its chat. A plain [`ActiveWorkRegistry::deregister`]
+//! broadcasts nothing. The broadcast is in-process only: the rows
+//! `GET /active_work` lists are the same [`ActiveWorkItem`]s either way.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use tokio::sync::broadcast;
 
 /// What kind of work an entry represents.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,6 +107,10 @@ struct Entry {
     title: String,
     detail: Option<String>,
     session_id: Option<String>,
+    /// The model-facing id (`job-3`) of an entry registered with
+    /// [`ActiveWorkRegistry::register_job`]; `None` for every other entry, which
+    /// [`ActiveWorkRegistry::finish_job`] then ends without a broadcast.
+    job_id: Option<String>,
     started_at_epoch_ms: u128,
     cancel: Option<CancelFn>,
 }
@@ -140,11 +154,58 @@ pub struct ActiveWorkItem {
     pub cancellable: bool,
 }
 
+/// How a job registered with [`ActiveWorkRegistry::register_job`] ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JobOutcome {
+    /// It ran to the end and succeeded.
+    Completed,
+    /// It ended in failure. `code` is a stable machine word (for example
+    /// `exit_status`), `message` a short sentence for the model.
+    Failed { code: String, message: String },
+    /// It was stopped before it ended on its own.
+    Cancelled,
+}
+
+/// One job's end, broadcast once by [`ActiveWorkRegistry::finish_job`].
+///
+/// ⚠ In-process only. `title` is the job's registered title, which is some
+/// chat's command or label, so a subscriber hands an end only to the chat
+/// `session_id` names and never serves it to an HTTP caller. An end exists
+/// only for a job that named its chat: a job registered with no session
+/// broadcasts nothing, because nothing says whose it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JobEnded {
+    /// The chat the job belongs to.
+    pub session_id: String,
+    /// The model-facing job id (`job-3`), not the registry id.
+    pub job_id: String,
+    pub kind: ActiveWorkKind,
+    pub title: String,
+    pub outcome: JobOutcome,
+    /// Whether a wait on this job was in flight when it ended, so whoever was
+    /// waiting already saw the end.
+    pub seen_by_waiter: bool,
+}
+
+/// How many ends the job-end channel keeps for a subscriber that has not read
+/// them. A subscriber that falls further behind loses the oldest and reads
+/// [`broadcast::error::RecvError::Lagged`]; the registry logs when that starts.
+pub const JOB_END_CAPACITY: usize = 256;
+
 /// Process-wide registry of live background jobs and subagents.
-#[derive(Default)]
 pub struct ActiveWorkRegistry {
     entries: Mutex<BTreeMap<String, Entry>>,
     next_id: AtomicU64,
+    job_ends: broadcast::Sender<JobEnded>,
+    /// Set while the job-end queue is full, so a subscriber that stopped
+    /// reading is logged once rather than on every end.
+    job_ends_lagging: AtomicBool,
+}
+
+impl Default for ActiveWorkRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ActiveWorkRegistry {
@@ -152,6 +213,8 @@ impl ActiveWorkRegistry {
         Self {
             entries: Mutex::new(BTreeMap::new()),
             next_id: AtomicU64::new(1),
+            job_ends: broadcast::channel(JOB_END_CAPACITY).0,
+            job_ends_lagging: AtomicBool::new(false),
         }
     }
 
@@ -166,6 +229,45 @@ impl ActiveWorkRegistry {
         session_id: Option<String>,
         cancel: Option<CancelFn>,
     ) -> String {
+        self.insert(kind, title.into(), detail, session_id, None, cancel)
+    }
+
+    /// Register a job the model knows by `job_id` (`job-3`), returning its
+    /// registry-unique id. The caller ends it with
+    /// [`ActiveWorkRegistry::finish_job`], which broadcasts its end; a plain
+    /// [`ActiveWorkRegistry::deregister`] drops it without one.
+    ///
+    /// The listed row is exactly the row [`ActiveWorkRegistry::register`]
+    /// would list for the same arguments, so `GET /active_work` shows it to
+    /// the same callers. `job_id` is never part of it.
+    pub fn register_job(
+        &self,
+        kind: ActiveWorkKind,
+        title: impl Into<String>,
+        detail: Option<String>,
+        session_id: Option<String>,
+        job_id: impl Into<String>,
+        cancel: Option<CancelFn>,
+    ) -> String {
+        self.insert(
+            kind,
+            title.into(),
+            detail,
+            session_id,
+            Some(job_id.into()),
+            cancel,
+        )
+    }
+
+    fn insert(
+        &self,
+        kind: ActiveWorkKind,
+        title: String,
+        detail: Option<String>,
+        session_id: Option<String>,
+        job_id: Option<String>,
+        cancel: Option<CancelFn>,
+    ) -> String {
         let id = format!(
             "{}-{}",
             kind.id_prefix(),
@@ -173,9 +275,10 @@ impl ActiveWorkRegistry {
         );
         let entry = Entry {
             kind,
-            title: title.into(),
+            title,
             detail,
             session_id,
+            job_id,
             started_at_epoch_ms: now_epoch_ms(),
             cancel,
         };
@@ -183,9 +286,65 @@ impl ActiveWorkRegistry {
         id
     }
 
-    /// Drop an entry once its work has finished. Idempotent.
+    /// Drop an entry once its work has finished. Idempotent. Broadcasts
+    /// nothing, even for an entry registered with
+    /// [`ActiveWorkRegistry::register_job`].
     pub fn deregister(&self, id: &str) {
         self.lock().remove(id);
+    }
+
+    /// End a job: deregister it and broadcast one [`JobEnded`].
+    ///
+    /// The broadcast happens only for a live entry registered with
+    /// [`ActiveWorkRegistry::register_job`] whose session is known. The entry
+    /// leaves the registry under the lock, so of any number of calls for one
+    /// id at most one broadcasts, and a call for an id already finished or
+    /// deregistered does nothing. An entry registered with
+    /// [`ActiveWorkRegistry::register`] is deregistered with no broadcast.
+    pub fn finish_job(&self, id: &str, outcome: JobOutcome, seen_by_waiter: bool) {
+        let removed = self.lock().remove(id);
+        let Some(entry) = removed else {
+            return;
+        };
+        let (Some(session_id), Some(job_id)) = (entry.session_id, entry.job_id) else {
+            return;
+        };
+        self.broadcast_job_end(JobEnded {
+            session_id,
+            job_id,
+            kind: entry.kind,
+            title: entry.title,
+            outcome,
+            seen_by_waiter,
+        });
+    }
+
+    /// Receive every job end broadcast from now on.
+    ///
+    /// The channel keeps [`JOB_END_CAPACITY`] unread ends. A receiver that
+    /// falls further behind reads `RecvError::Lagged(n)` once, then the newest
+    /// ends; the registry logs when its queue fills.
+    pub fn subscribe_job_ends(&self) -> broadcast::Receiver<JobEnded> {
+        self.job_ends.subscribe()
+    }
+
+    fn broadcast_job_end(&self, end: JobEnded) {
+        // `len` counts the ends some live receiver has not read yet. A full
+        // queue means this send evicts the oldest of them, so that receiver
+        // lags: log it once per stretch rather than on every end.
+        if self.job_ends.len() >= JOB_END_CAPACITY {
+            if !self.job_ends_lagging.swap(true, Ordering::Relaxed) {
+                tracing::warn!(
+                    capacity = JOB_END_CAPACITY,
+                    job_id = %end.job_id,
+                    "a job-end subscriber is not reading; the oldest unread job end is dropped"
+                );
+            }
+        } else {
+            self.job_ends_lagging.store(false, Ordering::Relaxed);
+        }
+        // An error only means nothing in this process subscribes (the CLI).
+        let _ = self.job_ends.send(end);
     }
 
     /// Snapshot every live entry, sorted by id (creation order within a kind).
@@ -276,10 +435,134 @@ fn now_epoch_ms() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
+    use tokio::sync::broadcast::error::TryRecvError;
 
     fn fresh() -> ActiveWorkRegistry {
         ActiveWorkRegistry::new()
+    }
+
+    fn start_job(reg: &ActiveWorkRegistry, session_id: Option<&str>, job_id: &str) -> String {
+        reg.register_job(
+            ActiveWorkKind::BackgroundJob,
+            format!("{job_id}: build"),
+            Some("cargo build".to_string()),
+            session_id.map(str::to_string),
+            job_id,
+            None,
+        )
+    }
+
+    /// `finish_job` takes the entry out under the lock, so a second call for
+    /// the same id (a cancel racing the supervisor, say) finds nothing and the
+    /// chat is told about the end once.
+    #[test]
+    fn job_end_is_broadcast_once() {
+        let reg = fresh();
+        let mut ends = reg.subscribe_job_ends();
+        let id = start_job(&reg, Some("s-chat"), "job-3");
+        assert!(id.starts_with("bg-"), "unexpected prefix: {id}");
+
+        let failed = JobOutcome::Failed {
+            code: "exit_status".to_string(),
+            message: "exited with status 2".to_string(),
+        };
+        reg.finish_job(&id, failed.clone(), true);
+        reg.finish_job(&id, JobOutcome::Completed, false);
+
+        assert_eq!(
+            ends.try_recv(),
+            Ok(JobEnded {
+                session_id: "s-chat".to_string(),
+                job_id: "job-3".to_string(),
+                kind: ActiveWorkKind::BackgroundJob,
+                title: "job-3: build".to_string(),
+                outcome: failed,
+                seen_by_waiter: true,
+            })
+        );
+        assert_eq!(ends.try_recv(), Err(TryRecvError::Empty));
+        assert_eq!(reg.get(&id), None, "finishing deregisters");
+    }
+
+    /// Only `finish_job` reports an end. A cleanup path that just drops the
+    /// row (a guard, a path that does not know the outcome) must not make the
+    /// chat believe the job ended.
+    #[test]
+    fn plain_deregister_broadcasts_nothing() {
+        let reg = fresh();
+        let mut ends = reg.subscribe_job_ends();
+        let id = start_job(&reg, Some("s-chat"), "job-4");
+
+        reg.deregister(&id);
+
+        assert_eq!(reg.get(&id), None);
+        assert_eq!(ends.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    /// A job that names no chat still lists and still deregisters, but its
+    /// end is broadcast to no one: nothing says whose it is.
+    #[test]
+    fn a_job_without_a_session_broadcasts_nothing() {
+        let reg = fresh();
+        let mut ends = reg.subscribe_job_ends();
+        let id = start_job(&reg, None, "job-5");
+        assert_eq!(reg.get(&id).map(|i| i.session_id), Some(None));
+
+        reg.finish_job(&id, JobOutcome::Completed, false);
+
+        assert_eq!(reg.get(&id), None, "finishing still deregisters");
+        assert_eq!(ends.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    /// `GET /active_work` filters rows by their `session_id` (issue #56), so a
+    /// job's row must be the row `register` lists for the same arguments: the
+    /// new API must not show a row to a caller who could not see it before.
+    #[test]
+    fn a_job_row_lists_like_a_plain_row() {
+        let reg = fresh();
+        for session_id in [Some("s-chat"), None] {
+            let plain = reg.register(
+                ActiveWorkKind::BackgroundJob,
+                "job-6: build",
+                Some("cargo build".to_string()),
+                session_id.map(str::to_string),
+                Some(Arc::new(|| {})),
+            );
+            let job = reg.register_job(
+                ActiveWorkKind::BackgroundJob,
+                "job-6: build",
+                Some("cargo build".to_string()),
+                session_id.map(str::to_string),
+                "job-6",
+                Some(Arc::new(|| {})),
+            );
+            let plain = reg.get(&plain).unwrap();
+            let job = reg.get(&job).unwrap();
+            assert!(job.id.starts_with("bg-"), "unexpected prefix: {}", job.id);
+            assert_eq!(
+                ActiveWorkItem {
+                    id: plain.id.clone(),
+                    started_at_epoch_ms: plain.started_at_epoch_ms,
+                    ..job
+                },
+                plain
+            );
+        }
+    }
+
+    /// The channel keeps 256 unread ends; the 257th evicts the oldest and the
+    /// slow receiver reads `Lagged` before the newest ends.
+    #[test]
+    fn the_job_end_channel_keeps_256_unread_ends() {
+        let reg = fresh();
+        let mut ends = reg.subscribe_job_ends();
+        // The literal, not the constant: the test pins the capacity itself.
+        for n in 0..=256 {
+            let id = start_job(&reg, Some("s-chat"), &format!("job-{n}"));
+            reg.finish_job(&id, JobOutcome::Completed, false);
+        }
+        assert_eq!(ends.try_recv(), Err(TryRecvError::Lagged(1)));
+        assert_eq!(ends.try_recv().map(|e| e.job_id), Ok("job-1".to_string()));
     }
 
     #[test]
