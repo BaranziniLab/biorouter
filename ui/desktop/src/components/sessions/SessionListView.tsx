@@ -1217,15 +1217,15 @@ const SessionListView: React.FC<SessionListViewProps> = React.memo(({ onSelectSe
     } catch (err) {
       if (load !== latestLoad.current) return;
       console.error('Failed to load sessions:', err);
-      if (!hasCachedSessions) {
-        setError(HISTORY_LOAD_ERROR);
-        setSessions([]);
-      } else {
-        // With a cached list the reader gets it rather than an error.
-        const cached = getCachedSessionList();
-        if (cached) startTransition(() => setSessions(cached));
-      }
-      setIsLoading(false);
+      // As on success, reveal only once the rows commit. The cache may
+      // have been cleared or filled while the request was in flight.
+      const cached = getCachedSessionList();
+      startTransition(() => {
+        setSessions(cached ?? []);
+        setAcpTotal(undefined);
+        setError(cached === null ? HISTORY_LOAD_ERROR : null);
+        setIsLoading(false);
+      });
     }
   }, [showSubagents]);
 

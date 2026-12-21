@@ -10,12 +10,13 @@
  * the cache is only the fallback when that fetch fails.
  */
 import { act, render, screen, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { Suspense, use, type ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SessionListView, { HISTORY_SKELETON_DELAY_MS } from './SessionListView';
 import { clearSessionListCache, updateCachedSessionList } from '../../utils/sessionListCache';
 import type { Session } from '../../api';
+import * as chatIcons from '../chats/ChatKindIcon';
 
 const mocks = vi.hoisted(() => ({ listSessions: vi.fn() }));
 
@@ -99,6 +100,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
@@ -138,6 +140,62 @@ describe('Chat history opens on its first fresh page', () => {
     await act(async () => page.resolve({ data: { sessions: [olderFresh, recent] } }));
     await waitFor(() => expect(contentLayer().className).toContain('opacity-100'));
     expect(rowNames()).toEqual(['Older chat', 'Recent chat']);
+  });
+
+  it('keeps the fallback hidden until the cached rows can commit', async () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW });
+    mocks.listSessions.mockRejectedValue(new Error('daemon unreachable'));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    // Hold the row render across a reveal tick without depending on machine load.
+    const ready = deferred<void>();
+    const Icon = chatIcons.ChatKindIcon;
+    const delayed = vi
+      .spyOn(chatIcons, 'ChatKindIcon')
+      .mockImplementation(function SlowIcon(props) {
+        use(ready.promise);
+        return <Icon {...props} />;
+      });
+    render(
+      <MemoryRouter>
+        <Suspense fallback={null}>
+          <SessionListView onSelectSession={vi.fn()} />
+        </Suspense>
+      </MemoryRouter>
+    );
+
+    await act(async () => {});
+    expect(delayed).toHaveBeenCalled();
+    act(() => {
+      vi.advanceTimersByTime(10);
+    });
+    expect(contentLayer().className).toContain('opacity-0');
+    expect(contentLayer().className).toContain('pointer-events-none');
+
+    await act(async () => ready.resolve());
+    act(() => {
+      vi.advanceTimersByTime(10);
+    });
+    expect(contentLayer().className).toContain('opacity-100');
+    expect(rowNames()).toEqual(['Recent chat', 'Older chat']);
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('offers retry if the cache was cleared while the failed read was pending', async () => {
+    const page = deferred<{ data: { sessions: Session[] } }>();
+    mocks.listSessions.mockReturnValue(page.promise);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderHistory();
+
+    await act(async () => {
+      clearSessionListCache();
+      page.reject(new Error('daemon unreachable'));
+    });
+
+    await waitFor(() => expect(contentLayer().className).toContain('opacity-100'));
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(rowNames()).toEqual([]);
   });
 
   it('falls back to the cached rows, not an error, when the fetch fails', async () => {
