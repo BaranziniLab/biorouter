@@ -151,7 +151,7 @@ mod tests {
             assert_eq!(parse(&body).is_ok(), allowed);
         }
         assert!(parse("NO_DURABLE_FACTS").unwrap().is_empty());
-        assert!(parse("NO_DURABLE_FACTS\n{"facts":[]}").is_err());
+        assert!(parse("NO_DURABLE_FACTS\n{\"facts\":[]}").is_err());
     }
 
     fn transcript(messages: &[Message]) -> Option<String> {

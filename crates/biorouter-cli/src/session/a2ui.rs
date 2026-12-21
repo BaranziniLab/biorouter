@@ -412,7 +412,10 @@ pub(crate) mod fixtures {
             let assistant_parts: Vec<_> = revised
                 .content
                 .iter()
-                .filter(|part| part.audience().is_some_and(|roles| roles == &[Role::Assistant]))
+                .filter(|part| {
+                    part.audience()
+                        .is_some_and(|roles| roles.as_slice() == [Role::Assistant])
+                })
                 .collect();
             assert!(assistant_parts.iter().any(|part| part
                 .as_image()

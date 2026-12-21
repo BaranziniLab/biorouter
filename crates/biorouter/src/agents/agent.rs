@@ -22551,7 +22551,7 @@ mod tests {
                 &mut extension_state_changed,
                 &mut post_results,
                 crate::guardrails::tool_output::ToolOutputGuardrailMode::Off,
-                &super::first_use::GuideSet::default(),
+                &crate::agents::first_use::GuideSet::default(),
                 crate::agents::tool_errors::ToolErrorTaxonomyConfig::default(),
             )
             .await;

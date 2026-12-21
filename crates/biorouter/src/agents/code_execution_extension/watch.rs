@@ -1969,7 +1969,7 @@ fn cancel_by_agent(session_id: &str, target: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
-pub(super) use tests::install_contract_test_host;
+pub(super) use watch_tests::install_contract_test_host;
 
 #[cfg(test)]
 mod tests {
