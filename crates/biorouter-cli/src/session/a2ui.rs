@@ -353,6 +353,112 @@ pub(crate) mod fixtures {
             Message::user().with_tool_response("call", Ok(result)),
         )
     }
+
+    const VEGA_LITE_TITLE: &str = "Revised measurements";
+    const PREVIEW_PNG: &str =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOosNEAAAIMAN1eaKzBAAAAAElFTkSuQmCC";
+    const PREVIEW_INSTRUCTION: &str = "If the preview is visible";
+
+    pub async fn vega_lite_revision() -> (Message, Message) {
+        use biorouter_mcp::a2ui::tools::{A2uiRouter, ARTIFACT_META};
+        use biorouter_mcp::autovisualiser::plot_runner::{scoped_vega, Runner};
+        use rmcp::handler::server::wrapper::Parameters;
+        use serde_json::Value;
+        use std::sync::Arc;
+
+        let runner: Arc<Runner> = Arc::new(|_| {
+            Some(Ok(json!({
+                "drawn": true,
+                "receipt": "Drawn.",
+                "preview_png": PREVIEW_PNG,
+            })
+            .to_string()))
+        });
+        let router = A2uiRouter::new();
+        let render =
+            |args: Value| router.render_figure(Parameters(serde_json::from_value(args).unwrap()));
+        let mut spec = json!({
+            "title": "Initial measurements",
+            "data": {"values": [{"value": 3}]},
+            "mark": "point",
+            "encoding": {"x": {"field": "value", "type": "quantitative"}},
+        });
+        scoped_vega(Some(runner), async {
+            let initial = render(json!({"kind": "vega-lite", "data": spec}))
+                .await
+                .unwrap();
+            let id = initial.structured_content.as_ref().unwrap()["id"]
+                .as_str()
+                .unwrap();
+            let stored = json!({"kind": "vega-lite", "data": spec});
+            spec["title"] = json!(VEGA_LITE_TITLE);
+            let args = json!({"id": id, "data": spec});
+            let revised = render(json!({"id": id, "data": spec, "stored": stored}))
+                .await
+                .unwrap();
+            let receipt = revised.structured_content.as_ref().unwrap();
+            assert_eq!(receipt["id"], id);
+            let page = revised
+                .content
+                .iter()
+                .find_map(|part| part.as_resource())
+                .unwrap();
+            let ResourceContents::BlobResourceContents { uri, meta, .. } = &page.resource else {
+                panic!("expected a figure HTML resource");
+            };
+            assert_eq!(receipt["uri"].as_str(), Some(uri.as_str()));
+            assert_eq!(*uri, format!("ui://vega-lite/{id}"));
+            assert_eq!(meta.as_ref().unwrap().0[ARTIFACT_META]["id"], id);
+            let assistant_parts: Vec<_> = revised
+                .content
+                .iter()
+                .filter(|part| part.audience().is_some_and(|roles| roles == &[Role::Assistant]))
+                .collect();
+            assert!(assistant_parts.iter().any(|part| part
+                .as_image()
+                .is_some_and(|image| image.mime_type == "image/png" && image.data == PREVIEW_PNG)));
+            assert!(assistant_parts.iter().any(|part| part
+                .as_text()
+                .is_some_and(|text| text.text.contains(PREVIEW_INSTRUCTION))));
+
+            let request = Message::assistant().with_tool_request(
+                "vega-lite-revision",
+                Ok(CallToolRequestParams {
+                    name: "a2ui__render_figure".into(),
+                    arguments: args.as_object().cloned(),
+                    task: None,
+                    meta: None,
+                }),
+            );
+            let response = Message::user().with_tool_response("vega-lite-revision", Ok(revised));
+            (request, response)
+        })
+        .await
+    }
+
+    pub fn assert_vega_lite_link_only(shown: &str) {
+        let mut links = shown
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("open in a browser: "));
+        let link = links.next().expect("terminal figure HTML link");
+        let path = url::Url::parse(link).unwrap().to_file_path().unwrap();
+        let page = std::fs::read_to_string(&path);
+        std::fs::remove_file(&path).unwrap();
+        let page = page.unwrap();
+        assert!(links.next().is_none(), "{shown}");
+        assert!(
+            shown.contains(&format!("Artifact: {VEGA_LITE_TITLE}")),
+            "{shown}"
+        );
+        assert!(page.contains(&format!("<title>{VEGA_LITE_TITLE}</title>")));
+        assert!(page.contains(&format!("data:image/png;base64,{PREVIEW_PNG}")));
+        for private in ["image/png", "iVBORw0KGgo", PREVIEW_INSTRUCTION] {
+            assert!(
+                !shown.contains(private),
+                "{private} reached terminal output"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

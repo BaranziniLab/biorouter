@@ -1609,6 +1609,23 @@ fn truncate_lines(s: &str, max_lines: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn tui_vega_lite_link_only_without_proven_picture_support() {
+        use crate::session::a2ui::fixtures::{assert_vega_lite_link_only, vega_lite_revision};
+
+        let (request, response) = vega_lite_revision().await;
+        for debug in [false, true] {
+            let mut app = super::App::new(super::StatusInfo::default());
+            app.push_message(&request, debug);
+            app.push_message(&response, debug);
+            let shown = app
+                .scrollback
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            assert_vega_lite_link_only(&shown.join("\n"));
+        }
+    }
 
     fn issue525_tui_projection(request_tool: &str, debug: bool) -> String {
         use biorouter::conversation::message::Message;

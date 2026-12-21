@@ -2441,6 +2441,30 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn classic_vega_lite_link_only_capture_child() {
+        let Ok(case) = std::env::var("BIOROUTER_VEGA_LITE_RENDER_CASE") else {
+            return;
+        };
+        let (request, response) = crate::session::a2ui::fixtures::vega_lite_revision().await;
+        let mut views = crate::session::a2ui::ToolCalls::default();
+        for message in [request, response] {
+            render_message_with_calls(&message, case == "debug", &mut views);
+        }
+    }
+
+    #[test]
+    fn classic_vega_lite_link_only_when_piped() {
+        for case in ["normal", "debug"] {
+            let shown = capture_renderer_child(
+                "session::output::tests::classic_vega_lite_link_only_capture_child",
+                "BIOROUTER_VEGA_LITE_RENDER_CASE",
+                case,
+            );
+            crate::session::a2ui::fixtures::assert_vega_lite_link_only(&shown);
+        }
+    }
+
     #[test]
     fn issue525_only_matching_pending_requests_can_show_call_records() {
         for case in ["wrong-response-id", "unsolicited-meta"] {
