@@ -7,7 +7,6 @@
  * call and a retry (about 200 tokens), and a word the kit accepts but the guide never names is a
  * word no model reaches for. So this file reads the guide as text and asks the kit itself: every
  * function, method and option written in it, every value it lists, and every example it gives.
- * `render-figure.md`'s example is drawn too, because that text is read on every turn.
  *
  * The kit says what a layer takes in its own refusal ("points has no option ... It takes x, y,
  * ..."), so the lists here are the kit's, never copies of them.
@@ -545,9 +544,10 @@ describe('every claim the plot guide makes', () => {
 describe('every example the plot guide gives', () => {
   it('draws its last line exactly as the case it was made from', () => {
     const example = lineOf('Example: ').slice('Example: '.length);
-    expect(draw(WEIGHTS, example).receipt).toBe(
-      'Drawn: 6 bars, 6 error bars, 36 points, 1 bracket.'
-    );
+    const { drawn, receipt, problems } = draw(WEIGHTS, example);
+    expect(drawn).toBe(true);
+    expect(receipt).toBe('Drawn: 6 bars, 6 error bars, 36 points, 1 bracket.');
+    expect(problems).toEqual([]);
   });
 
   it('draws a function as a curve over its domain', () => {
@@ -738,16 +738,15 @@ describe('every example the plot guide gives', () => {
   });
 });
 
-describe('the example render_figure gives on every turn', () => {
-  it('draws', () => {
-    const example = /, as (plot\(\{.*?\}\)(?:\.\w+\(\))+)[.,]/.exec(RENDER_FIGURE)![1];
-    expect(example).toBe('plot({x: "dose", y: "viability", color: "drug"}).points().line()');
-    expect(draw(DOSE, example).receipt).toBe('Drawn: 10 points, 2 lines.');
+describe('interactive plot instructions', () => {
+  it('keeps the legacy plot example and data fields out of the default render_figure description', () => {
+    expect(RENDER_FIGURE).toContain('Use kind `plot` for interactive plots.');
+    expect(RENDER_FIGURE).not.toMatch(/plot\(\{/);
+    expect(RENDER_FIGURE).not.toMatch(/data is \{/);
   });
 
-  it('names only the data fields the guide names', () => {
-    const fields = /data is \{([^}]*)\}/.exec(RENDER_FIGURE)![1].split(', ');
-    const guide = /data: \{([^}]*)\}/.exec(GUIDE)![1].replace(/"/g, '').split(', ');
-    for (const field of fields) expect(guide, field).toContain(field);
+  it('names the plot data fields in the on-demand guide', () => {
+    const fields = /^data: \{([^}]*)\}\.$/.exec(lineOf('data: '))![1].split(', ');
+    expect(fields).toEqual(['title', 'subtitle', 'caption', 'table', 'script', 'controls']);
   });
 });

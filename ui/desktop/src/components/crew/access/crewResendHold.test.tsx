@@ -152,13 +152,28 @@ describe('BaseChat routes every re-send through the Crew hold (F1)', () => {
     expect(source).toMatch(/<ChatTurnError error=\{turnErrorRow\} onRetry=\{heldRetryTurn\} \/>/);
     expect(source).toMatch(/onSteer=\{heldSteer\}/);
     expect(source).toMatch(/append=\{\(text: string\) => heldSubmit\(text\)\}/);
-    expect(source).toMatch(/submitAndReturnToBottom\(\{ sessionId, submit: heldSubmit \}/);
-    expect(source).toMatch(/submit: heldSubmit,/);
+    expect(source).toMatch(
+      /submitAndReturnToBottom<UserAttachment\[\]>\(\s*\{ sessionId, submit: \(text, files\) => heldSubmit\(text, files, directComposerSubmit\) \}/
+    );
+    expect(source).toMatch(
+      /submit: \(text, attachments\) =>\s*heldSubmit\(text, attachments, takeInitialComposerSubmit\(sessionId, text, attachments\)\)/
+    );
     // The unguarded senders are never handed out.
     expect(source).not.toMatch(/onMessageUpdate=\{onMessageUpdate\}/);
     expect(source).not.toMatch(/onRetry=\{retryTurn\}/);
     expect(source).not.toMatch(/onSteer=\{steer\}/);
     expect(source).not.toMatch(/submit: handleSubmit\b/);
+  });
+
+  it('sends unanswered steers through the hold without direct composer authority', () => {
+    expect(source).toMatch(/onSendAgain=\{subagentTabReadOnly \? undefined : handleSendAgain\}/);
+    expect(source).toMatch(
+      /const handleSendAgain = useCallback\(\s*\(text: string\) => \{\s*void heldSubmit\(text\);/
+    );
+    expect(source).toMatch(
+      /directComposerSubmit = false\) =>\s*refuseWhileCrewHeld\(\)\s*\? Promise\.resolve\(false\)\s*: withPanelLatched\(\(\) => handleSubmit\(text, attachments, directComposerSubmit\)\)/
+    );
+    expect(source).toMatch(/const directComposerSubmit = takeDirectComposerSubmit\(e\);/);
   });
 
   it('asks the hold before an artifact repair starts a turn of its own accord', () => {

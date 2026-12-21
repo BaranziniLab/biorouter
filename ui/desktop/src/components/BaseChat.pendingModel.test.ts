@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('../toasts', () => ({ toastError: vi.fn(), toastSuccess: vi.fn() }));
 
 import { bindHeldChatModel, heldModelMayBeSent } from './BaseChat';
+import { takeDirectComposerSubmit } from './ChatInput';
 import type Model from './settings/models/modelInterface';
 import type { ProviderDetails } from '../api';
 
@@ -193,6 +194,7 @@ describe('the actual pre-session accepted destination callback', () => {
     const setIsCreatingSession = vi.fn();
     const handleCreateSessionError = vi.fn(() => false);
     const bindings = {
+      takeDirectComposerSubmit,
       session: null,
       sessionId: null,
       isCreatingSession: false,
@@ -293,11 +295,12 @@ describe('the actual pre-session accepted destination callback', () => {
 
   it('reports no accepted destination if session creation fails', async () => {
     const h = harness();
-    h.createSession.mockRejectedValueOnce(new Error('session creation failed'));
+    const error = new Error('session creation failed');
+    h.createSession.mockRejectedValueOnce(error);
     expect(await h.submit(h.event)).toBe(false);
     expect(h.changeModel).not.toHaveBeenCalled();
     expect(h.onAcceptedSession).not.toHaveBeenCalled();
     expect(h.navigateToRoute).not.toHaveBeenCalled();
-    expect(h.handleCreateSessionError).toHaveBeenCalledTimes(1);
+    expect(h.handleCreateSessionError).toHaveBeenCalledExactlyOnceWith(error);
   });
 });

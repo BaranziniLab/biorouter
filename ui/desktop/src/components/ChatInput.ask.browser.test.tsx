@@ -285,6 +285,8 @@ describe.skipIf(!browser)('answers above the composer', () => {
     await keys.press('ArrowUp');
     await expect.poll(focused).toBe('Stage II');
     await keys.press('ArrowLeft');
+    await expect.poll(focused).toBe('Skip');
+    await keys.press('ArrowLeft');
     await expect.poll(focused).toBe('All stages, side by side');
     await keys.press('ArrowDown');
     await expect.poll(focused).toBe('field');

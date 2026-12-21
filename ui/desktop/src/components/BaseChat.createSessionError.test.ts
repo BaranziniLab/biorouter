@@ -68,7 +68,7 @@ describe('the pre-session submit is wired to the give-back', () => {
 
   it('resolves the failure with handleCreateSessionError’s false, not true', () => {
     const start = source.indexOf('const handleFormSubmit = async');
-    const end = source.indexOf('submitAndReturnToBottom(', start);
+    const end = source.indexOf('if (workflow && textValue.trim())', start);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
     const preSession = source.slice(start, end);
