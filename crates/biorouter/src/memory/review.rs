@@ -487,19 +487,31 @@ impl SessionManager {
     }
 
     pub async fn memory_drafts(&self, after: Option<&str>, limit: u32) -> Result<Vec<Draft>> {
+        let mut tx = self.storage().pool().await?.begin().await?;
+        // Approval holds the writer reservation through the Knowledge write and
+        // ledger commit. A lease expiring during that write cannot reopen it.
+        sqlx::query(
+            "UPDATE memory_review_drafts
+             SET state = 'pending', approval_token = NULL, approval_expires_at = NULL
+             WHERE state = 'approving' AND approval_expires_at <= unixepoch()",
+        )
+        .execute(&mut *tx)
+        .await?;
+
         let rows = sqlx::query_as::<_, DraftRow>(
             "SELECT d.* FROM memory_review_drafts d JOIN sessions s
                 ON s.id = d.source_id AND s.incarnation = d.incarnation
              LEFT JOIN memory_source_versions v ON v.source_id = d.source_id
              WHERE d.id > ? AND (
-                (d.state IN ('pending', 'approving') AND d.generation = COALESCE(v.generation, 0))
+                (d.state = 'pending' AND d.generation = COALESCE(v.generation, 0))
                 OR d.state IN ('accepted', 'revoking')
              ) ORDER BY d.id LIMIT ?",
         )
         .bind(after.unwrap_or_default())
         .bind(limit.min(MAX_PAGE))
-        .fetch_all(self.storage().pool().await?)
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
         rows.into_iter().map(Draft::try_from).collect()
     }
 
@@ -526,7 +538,7 @@ impl SessionManager {
     pub async fn claim_memory_approval(&self, draft: &Draft, destination: &str) -> Result<Option<ApprovalClaim>> {
         let expected = match draft.scope {
             Scope::Project(_) => "project",
-            Scope::User => "soul",
+            Scope::User => "preferences",
         };
         if destination != expected {
             return Ok(None);

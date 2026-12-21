@@ -67,7 +67,7 @@ async fn an_append_between_review_claim_and_write_prevents_the_write() {
 async fn one_reviewer_writes_and_only_the_exact_project_can_read() {
     let (_dir, sm, id, draft) = fixture().await;
     let draft = publish(&sm, &id, draft).await;
-    assert!(sm.claim_memory_approval(&draft, "soul").await.unwrap().is_none());
+    assert!(sm.claim_memory_approval(&draft, "preferences").await.unwrap().is_none());
     let (first, second) = tokio::join!(
         sm.claim_memory_approval(&draft, "project"),
         sm.claim_memory_approval(&draft, "project")
@@ -121,12 +121,10 @@ async fn approval_recovery_reuses_write_identity_and_rejects_expired_owner() {
         .await
         .unwrap()
         .unwrap();
-    sqlx::query("UPDATE memory_review_drafts SET approval_expires_at = 0 WHERE id = ?")
-        .bind(&draft.id)
-        .execute(sm.storage().pool().await.unwrap())
-        .await
-        .unwrap();
-    let current = sm.memory_draft(&draft.id).await.unwrap().unwrap();
+    assert!(sm.memory_drafts(None, 10).await.unwrap().is_empty());
+    expire_approval(&sm, &draft.id).await;
+    let current = sm.memory_drafts(None, 10).await.unwrap().remove(0);
+    assert_eq!(current.state, DraftState::Pending);
     let retry = sm
         .claim_memory_approval(&current, "project")
         .await
@@ -138,4 +136,32 @@ async fn approval_recovery_reuses_write_identity_and_rejects_expired_owner() {
         .await
         .unwrap());
     assert!(sm.commit_memory_approval(&retry, || Ok(())).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_relisted_expired_approval_can_be_dismissed() {
+    let (_dir, sm, id, candidate) = fixture().await;
+    let draft = publish(&sm, &id, candidate).await;
+    let old = sm
+        .claim_memory_approval(&draft, "project")
+        .await
+        .unwrap()
+        .unwrap();
+    expire_approval(&sm, &draft.id).await;
+    let current = sm.memory_drafts(None, 10).await.unwrap().remove(0);
+    assert_eq!(current.state, DraftState::Pending);
+    assert!(sm.dismiss_memory_draft(&current).await.unwrap());
+    assert!(sm.memory_drafts(None, 10).await.unwrap().is_empty());
+    assert!(!sm
+        .commit_memory_approval(&old, || panic!("dismissed approval wrote"))
+        .await
+        .unwrap());
+}
+
+async fn expire_approval(sm: &SessionManager, id: &str) {
+    sqlx::query("UPDATE memory_review_drafts SET approval_expires_at = 0 WHERE id = ?")
+        .bind(id)
+        .execute(sm.storage().pool().await.unwrap())
+        .await
+        .unwrap();
 }

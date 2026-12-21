@@ -18,7 +18,7 @@ fn destination(source: &Scope, stored: &Scope, reviewed: &Scope) -> Option<&'sta
         return None;
     }
     match stored {
-        Scope::User => Some("soul"),
+        Scope::User => Some("preferences"),
         Scope::Project(_) if stored == source => Some("project"),
         Scope::Project(_) => None,
     }
@@ -147,7 +147,7 @@ mod tests {
         assert_eq!(destination(&source, &other, &other), None);
         assert_eq!(
             destination(&source, &Scope::User, &Scope::User),
-            Some("soul")
+            Some("preferences")
         );
     }
 
