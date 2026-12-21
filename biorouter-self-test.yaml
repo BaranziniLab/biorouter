@@ -1010,7 +1010,9 @@ prompt: |
   4. Run `cargo test -p biorouter startup_purges_unregistered_legacy_residue_and_recreates_native_soul --lib`.
      Require the recreated base id to be exactly `soul`, its profile to be OKF, and both registered
      and unregistered legacy residue to be absent.
-  5. Record the exact commands, exit codes, current-format manifests, citation targets, and rollback
+  5. Run `cargo test -p biorouter --lib memory::` against the synthetic fixtures. Require
+     project isolation and review-gated draft and approved-memory behavior.
+  6. Record the exact commands, exit codes, current-format manifests, citation targets, and rollback
      assertions in {{ workspace_dir }}/phase3b_knowledge.md. Never copy page content from a real
      user knowledge base into the report.
   {% endif %}

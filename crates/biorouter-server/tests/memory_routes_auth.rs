@@ -155,3 +155,65 @@ async fn the_memory_routes_refuse_a_request_with_the_wrong_secret() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+#[serial_test::serial]
+async fn memory_review_requires_both_daemon_and_person_credentials() {
+    use biorouter_server::auth::install_user_action_digest;
+    use sha2::{Digest, Sha256};
+
+    const PERSON_KEY: &str = "synthetic-person-key-for-memory-review";
+    install_user_action_digest(Some(Sha256::digest(PERSON_KEY.as_bytes()).into()));
+
+    let root = tempfile::tempdir().unwrap();
+    let app = daemon(root.path()).await;
+    for path in [
+        "/memory/review",
+        "/memory/review/approve",
+        "/memory/review/dismiss",
+        "/memory/review/revoke",
+    ] {
+        let request = if path == "/memory/review" {
+            get(path, Some(SECRET))
+        } else {
+            post(
+                path,
+                Some(SECRET),
+                serde_json::json!({"id": "missing", "scope": "user"}),
+            )
+        };
+        let (status, _) = send(app.clone(), request).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}");
+    }
+
+    let mut request = get("/memory/review", None);
+    request
+        .headers_mut()
+        .insert("X-User-Action", PERSON_KEY.parse().unwrap());
+    let (status, _) = send(app.clone(), request).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let mut request = get("/memory/review", Some(SECRET));
+    request
+        .headers_mut()
+        .insert("X-User-Action", PERSON_KEY.parse().unwrap());
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get("cache-control").unwrap(), "no-store");
+
+    for (action, payload) in [
+        (
+            "approve",
+            serde_json::json!({"id": "missing", "scope": "user"}),
+        ),
+        ("dismiss", serde_json::json!({"id": "missing"})),
+        ("revoke", serde_json::json!({"id": "missing"})),
+    ] {
+        let mut request = post(&format!("/memory/review/{action}"), Some(SECRET), payload);
+        request
+            .headers_mut()
+            .insert("X-User-Action", PERSON_KEY.parse().unwrap());
+        let (status, _) = send(app.clone(), request).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{action}");
+    }
+}

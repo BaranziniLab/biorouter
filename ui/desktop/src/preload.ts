@@ -1071,6 +1071,12 @@ type ElectronAPI = {
   onExtensionUpdateEvent: (
     callback: (event: import('./utils/extensionUpdater').ExtensionUpdateEvent) => void
   ) => () => void;
+  listMemoryReview?: (cursor?: string) => Promise<import('./memoryReviewTypes').MemoryReviewPage>;
+  actOnMemoryReview?: (
+    action: import('./memoryReviewTypes').MemoryReviewAction,
+    id: string,
+    scope: import('./memoryReviewTypes').MemoryReviewScope
+  ) => Promise<number>;
   extensionUpdateInventory?: () => Promise<import('./utils/extensionUpdater').ExtensionUpdateRow[]>;
   checkExtensionUpdates?: () => Promise<import('./utils/extensionUpdater').ExtensionUpdateRow[]>;
   applyExtensionUpdates?: (keys: string[]) => Promise<void>;
@@ -1713,6 +1719,8 @@ const electronAPI: ElectronAPI = {
     ipcRenderer.on('extension-update-event', listener);
     return () => ipcRenderer.removeListener('extension-update-event', listener);
   },
+  listMemoryReview: (cursor) => ipcRenderer.invoke('memory-review:list', cursor),
+  actOnMemoryReview: (action, id, scope) => ipcRenderer.invoke('memory-review:act', action, id, scope),
   extensionUpdateInventory: () => ipcRenderer.invoke('extension-update:inventory'),
   checkExtensionUpdates: () => ipcRenderer.invoke('extension-update:check'),
   applyExtensionUpdates: (keys) => ipcRenderer.invoke('extension-update:apply', keys),

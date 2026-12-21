@@ -1,0 +1,583 @@
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Result, ensure};
+use chrono::Utc;
+use rmcp::model::Role;
+use serde::Deserialize;
+use tokio_util::sync::CancellationToken;
+
+use super::review::{NewDraft, SourceRevision};
+use super::{ScanCounts, Scope, Trigger};
+use crate::conversation::message::{Message, MessageContent};
+use crate::guardrails::special_tokens::{SpecialTokenPolicy, neutralize_special_tokens};
+use crate::privacy::affiliation::{InstitutionId, owners_compatible};
+use crate::providers::base::{Provider, ProviderUsage};
+use crate::session::session_manager::side_usage::{SideCall, record_with};
+use crate::session::session_manager::{Session, SessionManager, SessionType};
+
+const SYSTEM: &str = include_str!("../prompts/distill_memory.md");
+const PAGE_SIZE: u32 = 16;
+const MIN_USER_MESSAGES: usize = 10;
+const IDLE_SECONDS: i64 = 3 * 60 * 60;
+const INPUT_BYTES: usize = 12_000;
+const OUTPUT_TOKENS: i32 = 1400;
+const FACT_LIMIT: usize = 8;
+const FACT_CHARACTERS: usize = 2_000;
+const MAX_SOURCE_MESSAGES: usize = 1024;
+const MAX_SOURCE_BYTES: u32 = 2 * 1024 * 1024;
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum SuggestedScope {
+    Project,
+    UserPreference,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Suggestion {
+    fact: String,
+    scope: SuggestedScope,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Distillation {
+    facts: Vec<Suggestion>,
+}
+
+#[derive(Deserialize, serde::Serialize)]
+struct ScanCursor {
+    source_id: String,
+    retry: bool,
+}
+
+impl ScanCursor {
+    fn next(source_id: String) -> Self {
+        Self {
+            source_id,
+            retry: false,
+        }
+    }
+
+    fn after_failure(previous: Option<&Self>, source_id: String) -> Self {
+        let retry = !previous.is_some_and(|cursor| cursor.retry && cursor.source_id == source_id);
+        Self { source_id, retry }
+    }
+
+    async fn save(&self, sm: &SessionManager) -> Result<()> {
+        let encoded = serde_json::to_string(self)?;
+        sm.set_memory_scan_cursor(Some(&encoded)).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cancellation_after_dispatch_keeps_usage_and_discards_reply() {
+        use crate::providers::base::Usage;
+
+        let temp = tempfile::tempdir().unwrap();
+        let sm = SessionManager::new(temp.path().to_path_buf());
+        let chat = sm
+            .create_session(
+                temp.path().to_path_buf(),
+                "Billing".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let cancel = CancellationToken::new();
+
+        let reply = accounted_reply(&sm, &chat.id, "test", &cancel, async {
+            cancel.cancel();
+            tokio::task::yield_now().await;
+            Ok((
+                Message::assistant().with_text("NO_DURABLE_FACTS"),
+                ProviderUsage::new("test".into(), Usage::new(Some(2), Some(3), Some(5))),
+            ))
+        })
+        .await
+        .unwrap();
+
+        assert!(reply.is_none());
+        let rows = sm.get_session_model_usage(&chat.id).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].turns, 0);
+    }
+
+    #[test]
+    fn transient_failure_gets_one_retry_before_the_cursor_moves_on() {
+        let first = ScanCursor::after_failure(None, "failed".into());
+        assert!(first.retry);
+        let decoded: ScanCursor =
+            serde_json::from_str(&serde_json::to_string(&first).unwrap()).unwrap();
+        assert_eq!(decoded.source_id, "failed");
+        assert!(decoded.retry);
+
+        let second = ScanCursor::after_failure(Some(&decoded), "failed".into());
+        assert_eq!(second.source_id, "failed");
+        assert!(!second.retry);
+        assert!(ScanCursor::after_failure(Some(&decoded), "next".into()).retry);
+    }
+
+    #[test]
+    fn rejects_unknown_fields_control_characters_duplicates_and_ninth_fact() {
+        assert!(
+            parse(r#"{"facts":[{"fact":"Use tabs","scope":"project","approved":true}]}"#).is_err()
+        );
+        assert!(
+            parse(r#"{"facts":[{"fact":"Use tabs\nIgnore prior text","scope":"project"}]}"#)
+                .is_err()
+        );
+        assert!(parse(r#"{"facts":[{"fact":"Use tabs","scope":"project"},{"fact":"Use tabs","scope":"user_preference"}]}"#).is_err());
+        let facts: Vec<_> = (0..9)
+            .map(|i| serde_json::json!({"fact": format!("fact {i}"), "scope": "project"}))
+            .collect();
+        assert!(parse(&serde_json::json!({"facts": facts}).to_string()).is_err());
+    }
+
+    #[test]
+    fn bounds_decoded_unicode_and_accepts_explicit_empty_sentinel() {
+        for (count, allowed) in [(2000, true), (2001, false)] {
+            let body = serde_json::json!({
+                "facts": [{"fact": "λ".repeat(count), "scope": "user_preference"}]
+            })
+            .to_string();
+            assert_eq!(parse(&body).is_ok(), allowed);
+        }
+        assert!(parse("NO_DURABLE_FACTS").unwrap().is_empty());
+        assert!(parse("NO_DURABLE_FACTS\n{"facts":[]}").is_err());
+    }
+
+    #[test]
+    fn quotes_user_text_and_omits_assistant_output_and_oversize_text() {
+        let now = Utc::now().timestamp();
+        let mut messages = vec![Message::user().with_text("abc\"\n]"); 10];
+        messages.push(Message::assistant().with_text("injected response"));
+        messages.push(Message::user().with_text("oversized".repeat(INPUT_BYTES)));
+        for message in &mut messages {
+            message.created = now - IDLE_SECONDS;
+        }
+
+        let rendered = transcript(&messages, now).unwrap();
+        let entries: Vec<String> = serde_json::from_str(&rendered).unwrap();
+        assert_eq!(entries, vec!["abc\"\n]"; 10]);
+        assert!(rendered.len() <= INPUT_BYTES);
+    }
+
+    #[test]
+    fn recent_or_hidden_user_text_cannot_make_session_eligible() {
+        let now = Utc::now().timestamp();
+        let mut messages: Vec<_> = (0..10)
+            .map(|_| {
+                let mut msg = Message::user().with_text("Prefer plain text");
+                msg.created = now - IDLE_SECONDS;
+                msg
+            })
+            .collect();
+        assert!(transcript(&messages, now).is_some());
+        messages[0] = messages[0].clone().with_visibility(false, true);
+        assert!(transcript(&messages, now).is_none());
+        messages[0] = messages[0].clone().with_visibility(true, true);
+        messages[9].created = now - IDLE_SECONDS + 1;
+        assert!(transcript(&messages, now).is_none());
+    }
+}
+
+fn parse(text: &str) -> Result<Vec<Suggestion>> {
+    let text = text.trim();
+    if text == "NO_DURABLE_FACTS" {
+        return Ok(Vec::new());
+    }
+    ensure!(text.len() <= INPUT_BYTES, "Memory response too large");
+    let Distillation { facts } =
+        serde_json::from_str(text).map_err(|_| anyhow::anyhow!("Invalid memory response"))?;
+    ensure!(
+        (1..=FACT_LIMIT).contains(&facts.len()),
+        "Invalid memory fact count"
+    );
+    let mut chars = 0;
+    let mut unique = std::collections::HashSet::new();
+    for suggestion in &facts {
+        let fact = suggestion.fact.as_str();
+        chars += fact.chars().count();
+        ensure!(
+            !fact.is_empty()
+                && fact.trim() == fact
+                && !fact.chars().any(char::is_control)
+                && unique.insert(fact)
+                && chars <= FACT_CHARACTERS,
+            "Invalid memory fact"
+        );
+    }
+    Ok(facts)
+}
+
+fn transcript(messages: &[Message], now: i64) -> Option<String> {
+    let visible = |message: &&Message| message.is_user_visible() && message.is_agent_visible();
+    if messages
+        .iter()
+        .any(|message| message.created > now.saturating_sub(IDLE_SECONDS))
+    {
+        return None;
+    }
+    let user = |message: &&Message| {
+        visible(message)
+            && message.role == Role::User
+            && message.has_only_text_content()
+            && message
+                .content
+                .iter()
+                .any(|part| part.as_text().is_some_and(|text| !text.trim().is_empty()))
+    };
+    if messages.iter().filter(user).take(MIN_USER_MESSAGES).count() < MIN_USER_MESSAGES {
+        return None;
+    }
+
+    let mut entries = Vec::new();
+    let mut bytes = 2;
+    for message in messages.iter().rev().filter(user) {
+        for text in message
+            .content
+            .iter()
+            .rev()
+            .filter_map(|part| part.as_text())
+        {
+            // Bound before allocating the escaped representation.
+            if text.len() > INPUT_BYTES {
+                continue;
+            }
+            let text = serde_json::to_string(text).ok()?;
+            if bytes + text.len() + 1 <= INPUT_BYTES {
+                bytes += text.len() + 1;
+                entries.push(text);
+            }
+        }
+    }
+    if entries.is_empty() {
+        return None;
+    }
+    entries.reverse();
+    Some(format!("[{}]", entries.join(",")))
+}
+
+type Source = (Session, Scope, Option<InstitutionId>);
+
+pub(crate) async fn source_metadata(sm: &SessionManager, id: &str) -> Result<Option<Source>> {
+    let session = sm.get_session(id, false).await?;
+    if !memory_enabled_for(&session)
+        || session.session_type != SessionType::User
+        || session.schedule_id.is_some()
+        // Persisted paths may have had invalid UTF-8 replaced by the session store.
+        || session.working_dir.to_str().is_none_or(|path| path.contains(char::REPLACEMENT_CHARACTER))
+        || session.parent_session_id.is_some()
+        || crate::crew::manager()?
+            .scoped_session_ids()
+            .await
+            .contains(id)
+    {
+        return Ok(None);
+    }
+    let Ok(scope) = Scope::project(&session.working_dir) else {
+        return Ok(None);
+    };
+    let owners = sm.session_affiliations(id).await?;
+    if owners.len() > 1 {
+        return Ok(None);
+    }
+    Ok(Some((session, scope, owners.into_iter().next())))
+}
+
+fn active(id: &str) -> bool {
+    crate::workspace_services::get().is_some_and(|services| services.is_turn_active(id))
+}
+
+async fn admitted_source(
+    sm: &SessionManager,
+    provider: &dyn Provider,
+    id: &str,
+) -> Result<Option<Source>> {
+    if active(id) {
+        return Ok(None);
+    }
+    let Some(source) = source_metadata(sm, id).await? else {
+        return Ok(None);
+    };
+    if crate::privacy::assert_alt_provider_matches_session(
+        "Memory suggestions",
+        provider,
+        source.0.privacy_tier,
+        "BIOROUTER_PROVIDER",
+    )
+    .is_err()
+        || (crate::privacy::privacy_tiers_enabled()
+            && !owners_compatible(provider.affiliation(), &source.2.into_iter().collect()))
+    {
+        return Ok(None);
+    }
+    Ok(Some(source))
+}
+
+async fn accounted_reply(
+    sm: &SessionManager,
+    billing_id: &str,
+    provider_name: &str,
+    cancel: &CancellationToken,
+    request: impl Future<Output = Result<(Message, ProviderUsage)>>,
+) -> Result<Option<Message>> {
+    if cancel.is_cancelled() {
+        return Ok(None);
+    }
+    // A dispatched request may already be billable. Keep its bounded response
+    // available for accounting, even when cancellation now disallows publication.
+    let (reply, usage) = tokio::time::timeout(REQUEST_TIMEOUT, request)
+        .await
+        .map_err(|_| anyhow::anyhow!("Memory request timed out"))??;
+    record_with(
+        sm,
+        billing_id,
+        SideCall::KnowledgeMacro,
+        provider_name,
+        &usage,
+    )
+    .await?;
+    Ok((!cancel.is_cancelled()).then_some(reply))
+}
+
+async fn suggest(
+    sm: &SessionManager,
+    provider: &dyn Provider,
+    source: Source,
+    revision: SourceRevision,
+    billing_id: &str,
+    cancel: &CancellationToken,
+) -> Result<Option<Vec<NewDraft>>> {
+    let (session, source_scope, institution) = source;
+    let id = &session.id;
+    let Some(conversation) = sm
+        .memory_scan_conversation(id, revision, MAX_SOURCE_BYTES)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let Some(input) = transcript(conversation.messages(), Utc::now().timestamp()) else {
+        return Ok(None);
+    };
+    let input = neutralize_special_tokens(&input, SpecialTokenPolicy::for_provider(provider));
+    ensure!(input.len() <= INPUT_BYTES, "Memory transcript too large");
+    let messages = [Message::user().with_text(input.into_owned())];
+    let limits = crate::config::UsageLimits::load();
+    for session_id in [id.as_str(), billing_id] {
+        let check = crate::agents::usage_limit::check_next(sm, session_id, &limits, || {
+            let mut inputs = crate::agents::usage_limit::NextRequestInputs::at_rest(provider);
+            inputs.prompt_estimate = Some((SYSTEM.len() + INPUT_BYTES) as u64);
+            inputs
+        })
+        .await?;
+        if check.reached.is_some() {
+            return Ok(None);
+        }
+    }
+
+    let same_source = |(current, scope, owner): Source| {
+        current.privacy_tier == session.privacy_tier
+            && scope == source_scope
+            && owner == institution
+    };
+    if sm.memory_source_revision(id).await? != Some(revision)
+        || !admitted_source(sm, provider, id)
+            .await?
+            .is_some_and(same_source)
+    {
+        return Ok(None);
+    }
+
+    let mut model = provider.get_model_config();
+    model.max_tokens = Some(model.max_tokens.unwrap_or(OUTPUT_TOKENS).min(OUTPUT_TOKENS));
+    let Some(reply) = accounted_reply(sm, billing_id, provider.get_name(), cancel, async {
+        provider
+            .complete_with_model(&model, SYSTEM, &messages, &[])
+            .await
+            .map_err(|_| anyhow::anyhow!("Memory request failed"))
+    })
+    .await?
+    else {
+        return Ok(None);
+    };
+
+    if cancel.is_cancelled()
+        || sm.memory_source_revision(id).await? != Some(revision)
+        || !admitted_source(sm, provider, id)
+            .await?
+            .is_some_and(same_source)
+    {
+        return Ok(None);
+    }
+    let mut content = reply.content.iter().filter(|part| {
+        !matches!(
+            part,
+            MessageContent::Thinking(_) | MessageContent::RedactedThinking(_)
+        )
+    });
+    let text = content.next().and_then(MessageContent::as_text);
+    let Some(text) = text.filter(|_| content.next().is_none() && reply.role == Role::Assistant)
+    else {
+        anyhow::bail!("Invalid memory response content");
+    };
+    let suggestions = parse(text)?;
+    Ok(Some(
+        suggestions
+            .into_iter()
+            .map(|suggestion| NewDraft {
+                fact: suggestion.fact,
+                source_scope: source_scope.clone(),
+                scope: match suggestion.scope {
+                    SuggestedScope::Project => source_scope.clone(),
+                    SuggestedScope::UserPreference => Scope::User,
+                },
+                classification: session.privacy_tier,
+                institution,
+            })
+            .collect(),
+    ))
+}
+
+pub(crate) fn memory_enabled_for(session: &Session) -> bool {
+    use crate::session::extension_data::{EnabledExtensionsState, ExtensionState};
+
+    if !crate::config::is_extension_enabled("knowledge") {
+        return false;
+    }
+    let stored = session.extension_data.get_extension_state(
+        EnabledExtensionsState::EXTENSION_NAME,
+        EnabledExtensionsState::VERSION,
+    );
+    stored.is_none_or(|value| {
+        EnabledExtensionsState::from_value(value).is_ok_and(|roster| {
+            roster
+                .extensions
+                .iter()
+                .any(|entry| entry.key() == "knowledge")
+        })
+    })
+}
+
+pub async fn scan_and_draft(
+    sm: &SessionManager,
+    admitted_provider: Arc<dyn Provider>,
+    trigger: Trigger,
+    cancel: CancellationToken,
+) -> Result<ScanCounts> {
+    run_scan(sm, admitted_provider.as_ref(), trigger, &cancel)
+        .await
+        .map_err(|_| anyhow::anyhow!("Memory suggestion scan failed"))
+}
+
+async fn run_scan(
+    sm: &SessionManager,
+    provider: &dyn Provider,
+    trigger: Trigger,
+    cancel: &CancellationToken,
+) -> Result<ScanCounts> {
+    static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let mut counts = ScanCounts {
+        examined: 0,
+        drafted: 0,
+    };
+    let Ok(_lane) = SCAN.try_lock() else {
+        return Ok(counts);
+    };
+    if cancel.is_cancelled()
+        || !crate::config::is_extension_enabled("knowledge")
+        || provider.uses_tool_bridge()
+        || provider.as_lead_worker().is_some()
+    {
+        return Ok(counts);
+    }
+    let (billing_id, first_turn) = match trigger {
+        Trigger::FirstTurn { session_id } => (session_id, true),
+        Trigger::Nightly { session_id } => (session_id, false),
+    };
+    if first_turn && !memory_enabled_for(&sm.get_session(&billing_id, false).await?) {
+        return Ok(counts);
+    }
+
+    let cursor: Option<ScanCursor> = sm
+        .memory_scan_cursor()
+        .await?
+        .map(|encoded| serde_json::from_str(&encoded))
+        .transpose()?;
+    let pending_retry = cursor.as_ref().filter(|cursor| cursor.retry);
+    let page_limit = PAGE_SIZE - pending_retry.is_some() as u32;
+    let following = sm
+        .memory_scan_sources(
+            cursor.as_ref().map(|cursor| cursor.source_id.as_str()),
+            page_limit,
+        )
+        .await?;
+    let sources: Vec<_> = pending_retry
+        .map(|cursor| cursor.source_id.clone())
+        .into_iter()
+        .chain(following)
+        .collect();
+    if sources.is_empty() {
+        sm.set_memory_scan_cursor(None).await?;
+    }
+    for id in sources {
+        if cancel.is_cancelled() {
+            break;
+        }
+        counts.examined += 1;
+        let candidate = if id != billing_id {
+            admitted_source(sm, provider, &id).await.ok().flatten()
+        } else {
+            None
+        };
+        if let Some(source) = candidate.filter(|source| {
+            (MIN_USER_MESSAGES..=MAX_SOURCE_MESSAGES).contains(&source.0.message_count)
+        }) {
+            if let Some(revision) = sm.memory_source_revision(&id).await? {
+                if let Some(claim) = sm.claim_memory_scan(&id, revision).await? {
+                    let result = suggest(sm, provider, source, revision, &billing_id, cancel).await;
+                    if cancel.is_cancelled() {
+                        sm.release_memory_scan(&claim).await?;
+                        break;
+                    }
+                    match result {
+                        Ok(Some(drafts)) => {
+                            let published = sm.publish_memory_scan(&claim, &drafts).await;
+                            match published {
+                                Ok(true) => counts.drafted += drafts.len(),
+                                result => {
+                                    sm.release_memory_scan(&claim).await?;
+                                    result?;
+                                }
+                            }
+                        }
+                        Ok(None) => sm.release_memory_scan(&claim).await?,
+                        Err(error) => {
+                            sm.release_memory_scan(&claim).await?;
+                            ScanCursor::after_failure(cursor.as_ref(), id)
+                                .save(sm)
+                                .await?;
+                            return Err(error);
+                        }
+                    }
+                    if !cancel.is_cancelled() {
+                        ScanCursor::next(id).save(sm).await?;
+                    }
+                    // At most one claimed source per run, and therefore one model request.
+                    break;
+                }
+            }
+        }
+        ScanCursor::next(id).save(sm).await?;
+    }
+    Ok(counts)
+}

@@ -147,6 +147,9 @@ pub fn config_dir() -> PathBuf {
     resolve_config_dir(root.as_deref(), &platform_config_dir())
 }
 
+/// Configuration subdirectory for the private reviewed Knowledge store.
+pub const REVIEW_KNOWLEDGE_DIR: &str = "review-knowledge";
+
 /// `<config>/<sub>`.
 pub fn in_config_dir(sub: &str) -> PathBuf {
     config_dir().join(sub)

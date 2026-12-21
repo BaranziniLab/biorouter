@@ -3747,6 +3747,112 @@ impl KnowledgeService {
         Ok(std::fs::read_to_string(&abs)?)
     }
 
+    /// Persist one explicitly approved page using the source caller's classification.
+    /// The combined ratchet and page write share the KB and classification locks.
+    pub fn write_approved_page(
+        &self,
+        kb_id: &str,
+        path: &str,
+        content: &str,
+        source: &super::caller::KbCaller,
+    ) -> Result<()> {
+        let _kb_lock = self.lock_existing_kb(kb_id)?;
+        let _root_lock = self.lock_root()?;
+        let kb_root = self.approved_page_base_unlocked(kb_id, path)?;
+        source.assert_reachable(&self.root, kb_id)?;
+        match self.read_page(kb_id, path) {
+            Ok(current) if current == content => {}
+            Ok(_) => anyhow::bail!("the approved page has a different body"),
+            Err(ReadPageError::NotFound(_)) => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.stamp_base_unlocked(
+            kb_id,
+            source.is_private(),
+            super::affiliation::contributed_owners(source.affiliation()),
+        )?;
+        super::store::write_page(&kb_root, path, content, "Save approved memory", None)?;
+        self.rebuild_graph_cache(kb_id)
+    }
+
+    /// Check that a reviewed page is visible and still matches its committed body.
+    pub fn approved_page_classification(
+        &self,
+        kb_id: &str,
+        path: &str,
+        content: &str,
+        caller: &super::caller::KbCaller,
+        session_id: &str,
+    ) -> Result<Option<(bool, std::collections::BTreeSet<String>)>> {
+        let _root_lock = self.lock_root()?;
+        if self.hidden_for_scope_unlocked(Some(session_id))?.iter().any(|id| id == kb_id)
+            || !caller.can_reach(&self.root, kb_id)
+        {
+            return Ok(None);
+        }
+        let kb_root = self.approved_page_base_unlocked(kb_id, path)?;
+        match self.read_page(kb_id, path) {
+            Ok(body) if body == content => {
+                if !GitRepo::open(&kb_root)?.head_file_matches(Path::new(path), content.as_bytes())? {
+                    return Ok(None);
+                }
+                let private = super::tier::is_private(&self.root, kb_id);
+                let affiliation = super::tier::affiliation(&self.root, kb_id);
+                Ok(affiliation.owners().cloned().map(|owners| (private, owners)))
+            }
+            Ok(_) | Err(ReadPageError::NotFound(_)) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// Remove the approved copy from the working base while retaining Knowledge history.
+    pub fn remove_approved_page(&self, kb_id: &str, path: &str, content: &str) -> Result<()> {
+        let _kb_lock = self.lock_existing_kb(kb_id)?;
+        let _root_lock = self.lock_root()?;
+        let kb_root = self.approved_page_base_unlocked(kb_id, path)?;
+        let repo = GitRepo::open(&kb_root)?;
+        match self.read_page(kb_id, path) {
+            Ok(body) if body == content => {
+                let abs = super::store::resolve_readable_path(&kb_root, path)?;
+                std::fs::remove_file(abs)?;
+            }
+            Ok(_) => return Ok(()),
+            Err(ReadPageError::NotFound(_)) => {
+                if !repo.head_file_matches(Path::new(path), content.as_bytes())? {
+                    return Ok(());
+                }
+            }
+            Err(error) => return Err(error.into()),
+        }
+        repo.commit_all(super::types::ChangeKind::Manual, "Remove approved memory", None)?;
+        self.rebuild_graph_cache(kb_id)
+    }
+
+    fn approved_page_base_unlocked(&self, kb_id: &str, path: &str) -> Result<PathBuf> {
+        let id = path.strip_prefix("knowledge/approved-memory-")
+            .and_then(|file| file.strip_suffix(".md"))
+            .and_then(|id| uuid::Uuid::parse_str(id).ok());
+        anyhow::ensure!(id.is_some(), "invalid approved memory page path");
+        self.require_current_profile(kb_id)?;
+        let kb_root = paths::kb_root(&self.root, kb_id);
+        let entries = super::registry::load(&self.root)?;
+        let mut matches = entries
+            .iter()
+            .filter(|entry| entry.id == kb_id || entry.path == kb_root);
+        anyhow::ensure!(
+            matches.next().is_some_and(|entry| entry.id == kb_id && entry.path == kb_root)
+                && matches.next().is_none()
+                && !std::fs::symlink_metadata(&kb_root)?.is_symlink(),
+            "the approved destination is not a registered native base"
+        );
+        anyhow::ensure!(
+            !std::fs::symlink_metadata(kb_root.join("knowledge"))?.is_symlink()
+                && !std::fs::symlink_metadata(kb_root.join(path)).is_ok_and(|m| m.is_symlink()),
+            "the approved destination is a symbolic link"
+        );
+        Ok(kb_root)
+    }
+
     /// Read the persisted primary-KB id (set via the UI or `kb_set_active`).
     /// Returns `Ok(None)` if no preference file exists or it is explicitly
     /// blank. This is a raw persistence read; use [`Self::primary_for_session`]
@@ -4978,6 +5084,12 @@ mod tests {
             .unwrap_or_else(|e| panic!("the audit could not read {}: {e}", this.display()));
         // Composed, so the audit does not match itself.
         let needle = concat!("tier::", "stamp_unlocked(");
+        let approved = src
+            .split("pub fn write_approved_page(")
+            .nth(1)
+            .and_then(|body| body.split("pub fn approved_page_classification(").next())
+            .expect("approval must use the classified page adapter");
+        assert!(approved.contains("self.stamp_base_unlocked("));
         let sites: Vec<&str> = src
             .lines()
             .filter(|l| !l.trim_start().starts_with("//") && l.contains(needle))

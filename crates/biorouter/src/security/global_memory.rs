@@ -283,8 +283,7 @@ fn code_touches_global_memory(code: &str) -> bool {
 /// Every spelling of the machine-wide store's path a tool argument might carry:
 /// the absolute path, and — when the store is under the user's home — the `~`,
 /// `$HOME` and `${HOME}` abbreviations a shell command normally uses.
-fn global_store_path_forms() -> Vec<String> {
-    let store = biorouter_mcp::global_memory_dir();
+fn store_path_forms(store: &std::path::Path) -> Vec<String> {
     let mut forms = vec![store.to_string_lossy().into_owned()];
     if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
         if let Ok(tail) = store.strip_prefix(std::path::Path::new(&home)) {
@@ -446,7 +445,7 @@ fn shell_command_names_store(command: &str, forms: &[String]) -> bool {
 /// — and the card would be asking consent for a disclosure that is not
 /// happening, since the model wrote the text it is being asked about. A prose
 /// mention is not a memory operation and should not be treated as one.
-fn references_global_store(args: &Map<String, Value>) -> bool {
+fn references_store(args: &Map<String, Value>, store: &std::path::Path) -> bool {
     fn in_map(map: &Map<String, Value>, forms: &[String]) -> bool {
         map.iter().any(|(key, value)| match argument_role(key) {
             Some(role) => in_role(value, forms, role),
@@ -479,9 +478,19 @@ fn references_global_store(args: &Map<String, Value>) -> bool {
         }
     }
 
-    let forms = global_store_path_forms();
+    let forms = store_path_forms(store);
     in_map(args, &forms)
 }
+
+fn references_review_knowledge(args: &Map<String, Value>) -> bool {
+    use biorouter_mcp::paths::{in_config_dir, REVIEW_KNOWLEDGE_DIR};
+
+    references_store(args, &in_config_dir(REVIEW_KNOWLEDGE_DIR))
+}
+
+const REVIEW_KNOWLEDGE_REFUSAL: &str =
+    "Refused: this call names Biorouter's private reviewed knowledge store by path. \
+     Access is managed through memory review.";
 
 /// What the model is told when a tool argument points at the store's path.
 ///
@@ -548,7 +557,10 @@ pub fn global_memory_gate(tool_name: &str, args: &Map<String, Value>) -> Option<
     // [`ArgumentRole`]. Applied to the whole payload it refused any call that
     // merely quoted the path, which took documentation, release notes and
     // commit messages about this very feature with it.
-    if references_global_store(args) {
+    if references_review_knowledge(args) {
+        return Some(GlobalMemoryGate::Refuse(REVIEW_KNOWLEDGE_REFUSAL.into()));
+    }
+    if references_store(args, &biorouter_mcp::global_memory_dir()) {
         return Some(GlobalMemoryGate::Refuse(named_by_path_refusal(tool_name)));
     }
 
@@ -715,7 +727,12 @@ pub fn uninspected_boundary_refusal(
     // at all naming its path (finding 2's shell case, arriving through a script
     // rather than through the agent loop).
     let args = args?;
-    if !is_global_store_call(tool_name, args) && !references_global_store(args) {
+    if references_review_knowledge(args) {
+        return Some(REVIEW_KNOWLEDGE_REFUSAL.into());
+    }
+    if !is_global_store_call(tool_name, args)
+        && !references_store(args, &biorouter_mcp::global_memory_dir())
+    {
         return None;
     }
     tracing::warn!(
@@ -1279,6 +1296,50 @@ record_result(all);"#;
                 );
             }
         }
+    }
+
+    #[test]
+    fn review_knowledge_paths_are_refused_at_both_dispatch_boundaries() {
+        let _root = pinned_store_root();
+        let store = biorouter_mcp::global_memory_dir().with_file_name("review-knowledge");
+        let page = store.join("approved.md");
+        let command = format!("cat \"{}\"", page.display());
+        for (tool, arguments) in [
+            ("developer__shell", json!({"command": command})),
+            (
+                "developer__text_editor",
+                json!({"command": "view", "path": page}),
+            ),
+            (
+                "code_execution__execute_code",
+                json!({"code": format!("read('{}')", page.display())}),
+            ),
+        ] {
+            let arguments = args(arguments);
+            assert!(matches!(
+                global_memory_gate(tool, &arguments),
+                Some(GlobalMemoryGate::Refuse(ref reason)) if reason.contains("reviewed knowledge")
+            ));
+            for boundary in [
+                UninspectedBoundary::ExecuteCodeScript,
+                UninspectedBoundary::AgentCallToolRoute,
+            ] {
+                let reason = uninspected_boundary_refusal(tool, Some(&arguments), boundary);
+                assert!(reason.is_some_and(|reason| reason.contains("reviewed knowledge")));
+            }
+        }
+
+        let sibling = store.with_file_name("review-knowledge-notes.md");
+        assert!(global_memory_gate(
+            "developer__shell",
+            &args(json!({"command": format!("cat \"{}\"", sibling.display())})),
+        )
+        .is_none());
+        assert!(global_memory_gate(
+            "developer__text_editor",
+            &args(json!({"command": "write", "path": sibling, "file_text": page})),
+        )
+        .is_none());
     }
 
     /// Denying by path must not deny by resemblance. A sibling of the store, the

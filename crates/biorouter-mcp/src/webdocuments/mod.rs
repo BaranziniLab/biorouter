@@ -407,10 +407,8 @@ fn extract_authorized_document(
     let bound = authorized_exact_read(token, session, action, scope)
         .map_err(|_| authorization_required())?;
     let path = bound.absolute_path();
-    if crate::memory::is_in_global_memory_store(&path) {
-        return Err(crate::file_access::file_error(
-            crate::memory::global_memory_store_refusal(&path),
-        ));
+    if let Some(reason) = crate::memory::protected_memory_store_refusal(&path) {
+        return Err(crate::file_access::file_error(reason));
     }
     if SecretGuard::for_bounded_path(&bound)
         .map_err(crate::file_access::file_error)?
@@ -980,15 +978,11 @@ impl WebDocumentsServer {
         // the model supplies, so this tool reaches Biorouter's machine-wide
         // memory store as readily as the memory tools do — and the #63 consent
         // gate, which matches tool *names*, never sees it. The store is refused
-        // as a place; see `biorouter_mcp::memory::is_in_global_memory_store`.
+        // as a place; see `crate::memory::protected_memory_store_refusal`.
         if let Some(path) = path {
             let candidate = std::path::Path::new(path);
-            if crate::memory::is_in_global_memory_store(candidate) {
-                return Err(ErrorData::new(
-                    ErrorCode::INVALID_PARAMS,
-                    crate::memory::global_memory_store_refusal(candidate),
-                    None,
-                ));
+            if let Some(reason) = crate::memory::protected_memory_store_refusal(candidate) {
+                return Err(ErrorData::new(ErrorCode::INVALID_PARAMS, reason, None));
             }
         }
 

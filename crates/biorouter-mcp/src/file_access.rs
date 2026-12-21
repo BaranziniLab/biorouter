@@ -189,11 +189,8 @@ fn plan_document_file_access(
 pub fn preflight_file_access(plan: &FileAccessPlan, cwd: &Path) -> Result<()> {
     let session_guard = SecretGuard::for_dir(cwd);
     for request in &plan.requests {
-        if crate::memory::is_in_global_memory_store(&request.path) {
-            bail!(
-                "{}",
-                crate::memory::global_memory_store_refusal(&request.path)
-            );
+        if let Some(reason) = crate::memory::protected_memory_store_refusal(&request.path) {
+            bail!("{reason}");
         }
         let parent = request.path.parent().unwrap_or(cwd);
         if session_guard.is_denied_resolved(&request.path)
@@ -276,10 +273,8 @@ impl EditorAccess {
         // Match the spelling and the already-resolved capability identity. Do not
         // canonicalize a pathname again between the policy decision and the I/O.
         let root_guard = SecretGuard::for_bounded_path(&bound).map_err(file_error)?;
-        if crate::memory::is_in_global_memory_store(&actual) {
-            return Err(file_error(crate::memory::global_memory_store_refusal(
-                &actual,
-            )));
+        if let Some(reason) = crate::memory::protected_memory_store_refusal(&actual) {
+            return Err(file_error(reason));
         }
         if self.guard.is_denied(requested)
             || self.guard.is_denied(&actual)

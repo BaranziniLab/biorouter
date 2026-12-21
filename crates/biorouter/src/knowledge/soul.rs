@@ -102,10 +102,8 @@ const PREVIOUS_MEDITATION_WORKFLOW_SHA256: &[&str] = &[
     "573f3f9c6ce2c9b821632d77a64ee029d525db7aaa832562cebb7d5d7cb397d1",
     // v1.89.7 (eb594ded3).
     "c060d3b563139f2d1a7fa8c8425fec1f3d178241cb939482e95b1959f2db762c",
-    // Listed before any of the above, and matching no text ever committed on
-    // any ref. Kept: a hash that matches nothing upgrades nothing.
-    "142edbf98aca3e521649ddec05ed156ab16936303cc42cbe8cce1bc79c630772",
-    "a0558805057ffae5257fa805b73253a1b615300bec563a0126f4a23884f9884c",
+    // v1.90.0 (f81f5d64c).
+    "4c3e2f773574c46a7ed4572aabf475fd90bf197020a83fdd86fb02084c0a1ac1",
 ];
 const SOUL_OKF_SCHEMA: &str = include_str!("../../../biorouter-mcp/src/knowledge/schema_okf.md");
 const SOUL_LOG: &str = "# Log\n\n";
@@ -892,82 +890,27 @@ fn upgrade_existing_meditation_workflow(
     create_or_upgrade_built_in_file(Path::new(&job.source), content, previous_sha256).map(Some)
 }
 
-/// The "Meditation" workflow definition. It uses the user's configured
-/// default provider/model (no `settings` override), loads the update-soul
-/// skill, focuses on the Soul KB, and instructs the agent to digest recent
-/// user interactions into durable, personalised knowledge.
-pub const MEDITATION_WORKFLOW_YAML: &str = r#"version: 1.0.2
+pub(crate) fn uses_meditation_memory_review(job_id: &str, workflow_content: &str) -> bool {
+    if job_id != MEDITATION_SCHEDULE_ID {
+        return false;
+    }
+    if workflow_content == MEDITATION_WORKFLOW_YAML {
+        return true;
+    }
+    let hash = format!("{:x}", Sha256::digest(workflow_content.as_bytes()));
+    PREVIOUS_MEDITATION_WORKFLOW_SHA256.contains(&hash.as_str())
+}
+
+/// The stock definition used by the review-only Daily Meditation schedule.
+pub const MEDITATION_WORKFLOW_YAML: &str = r#"version: 1.0.3
 title: Meditation
 description: >-
-  Review the user's recent Biorouter sessions and save what matters about them
-  into the built-in "Soul" knowledge base: how they approach scientific
-  questions, the tools and commands they use, the tool responses they rely on,
-  and lasting personal details such as name, role, and preferences. Runs daily
-  at 3:00 AM by default as "Daily Meditation".
+  Suggest durable memories from eligible Biorouter chats for review. Runs
+  daily at 3:00 AM by default as "Daily Meditation".
 instructions: |-
-  You are maintaining the user's personal "Soul" knowledge base (id: soul).
-  Follow the `update-soul` skill exactly.
-
-  Goal: turn the user's recent interaction history into durable, high-signal,
-  personalised knowledge about THE USER, not a summary of every chat.
-
-  Procedure:
-  1. Find the user's recent REAL chat sessions with exactly one `chatrecall`
-     recent-mode call: omit both `query` and `session_id`, pass the supplied
-     `after_date` cursor, and set `limit` to 10. This lists recent sessions
-     without guessing vocabulary; do not substitute a keyword or synonym
-     search. Skip scheduled-job sessions (names starting with "Scheduled job:"),
-     especially this very session. Select at most three real sessions,
-     prioritising the most recent high-signal work over greetings or routine
-     follow-ups.
-  2. Call `platform__ingest_conversation` with EXPLICIT `session_ids` for the
-     most relevant recent session(s), targeting the `soul` knowledge base.
-     Never omit `session_ids`: omitting it defaults to the current scheduled
-     session, which contains nothing about the user. Prefer sessions since
-     the last Meditation. If chatrecall surfaces no real user sessions, stop
-     and make no changes.
-  3. Prioritise capturing:
-       - the way the user approaches different scientific questions,
-       - the tools and extensions they use and how they call them,
-       - the commands they run and the responses they rely on,
-       - personal information they reveal: name, role/occupation, affiliations,
-         stated preferences and working style.
-  4. Explicitly DISCARD low-value noise: greetings, chit-chat, one-off
-     irrelevant details, and anything that would not help a future assistant
-     serve this user better.
-  5. Keep the Soul coherent: use ordinary OKF markdown links to related page
-     paths, avoid duplicating facts already present, and prefer updating an
-     existing page over creating a near-duplicate.
-
-  If there is nothing new worth recording, say so and make no changes.
-extensions:
-- type: builtin
-  name: knowledge
-  display_name: Knowledge
-  description: Read, search, validate, and update Biorouter knowledge bases
-  timeout: 300
-  bundled: true
-  available_tools: []
-- type: platform
-  name: skills
-  description: Search the skills installed on this machine and load the one that matches the task in hand
-  bundled: true
-  available_tools: []
-- type: platform
-  name: chatrecall
-  description: Search your earlier chats and load a summary of one, so work you already did can be picked up here
-  bundled: true
-  available_tools: []
-knowledge_bases:
-  default: soul
-  visible:
-  - soul
-skills:
-- update-soul
-activities:
-- Update my Soul from recent interactions
-- Learn my preferences and working style
-- Record the tools and commands I use
+  The built-in Daily Meditation schedule prepares memory suggestions for
+  the user's review. Leave memory and knowledge bases unchanged here.
+extensions: []
 parameters: []
 "#;
 
@@ -1135,32 +1078,37 @@ mod tests {
         let wf: Workflow = serde_yaml::from_str(MEDITATION_WORKFLOW_YAML)
             .expect("Meditation workflow YAML must deserialize");
         assert_eq!(wf.title, "Meditation");
-        assert_eq!(wf.version, "1.0.2");
-        let kbs = wf.knowledge_bases.expect("knowledge_bases present");
-        assert_eq!(kbs.default.as_deref(), Some("soul"));
-        assert!(kbs.visible.iter().any(|k| k == "soul"));
+        assert_eq!(wf.version, "1.0.3");
+        assert!(wf.knowledge_bases.is_none());
+        assert!(wf.skills.unwrap_or_default().is_empty());
         assert!(wf
-            .skills
-            .unwrap_or_default()
-            .iter()
-            .any(|s| s == "update-soul"));
+            .extensions
+            .expect("explicitly disable extensions")
+            .is_empty());
+        let instructions = wf.instructions.expect("Meditation instructions");
+        assert!(instructions.contains("review"));
+        assert!(!instructions.contains("ingest_conversation"));
     }
 
     #[test]
-    fn meditation_keeps_discovery_bounded_and_omits_unneeded_todo_state() {
-        let wf: Workflow = serde_yaml::from_str(MEDITATION_WORKFLOW_YAML)
-            .expect("Meditation workflow YAML must deserialize");
-        let instructions = wf.instructions.expect("Meditation instructions");
-        assert!(instructions.contains("exactly one"), "{instructions}");
-        assert!(instructions.contains("omit both `query`"), "{instructions}");
-        assert!(instructions.contains("at most three"), "{instructions}");
-        assert!(
-            wf.extensions
-                .unwrap_or_default()
-                .iter()
-                .all(|extension| !extension.name().eq_ignore_ascii_case("todo")),
-            "Meditation does not need a task list for its fixed procedure"
-        );
+    fn only_daily_meditation_with_exact_stock_bytes_uses_memory_review() {
+        assert!(uses_meditation_memory_review(
+            MEDITATION_SCHEDULE_ID,
+            MEDITATION_WORKFLOW_YAML
+        ));
+        for (shipped, bytes) in SHIPPED_MEDITATION_TEXTS {
+            let content = std::str::from_utf8(bytes).unwrap();
+            assert!(
+                uses_meditation_memory_review(MEDITATION_SCHEDULE_ID, content),
+                "{shipped}"
+            );
+            assert!(!uses_meditation_memory_review("custom-meditation", content));
+        }
+        let customized = format!("{MEDITATION_WORKFLOW_YAML}# Person's edit\n");
+        assert!(!uses_meditation_memory_review(
+            MEDITATION_SCHEDULE_ID,
+            &customized
+        ));
     }
 
     /// The skill lands in the knowledge bundle, and a pre-bundle install is
@@ -1405,13 +1353,15 @@ mod tests {
             "v1.89.7 (eb594ded3)",
             include_bytes!("../../tests/fixtures/meditation/c060d3b5.yaml"),
         ),
+        (
+            "v1.90.0 (f81f5d64c)",
+            include_bytes!("../../tests/fixtures/meditation/4c3e2f77.yaml"),
+        ),
     ];
 
-    /// The hash of [`MEDITATION_WORKFLOW_YAML`] as it ships today (v1.90.0,
-    /// f81f5d64c). Changing the text fails this pin, and the message says what
-    /// else has to move with it.
+    /// Changing the stock workflow fails this pin until its history is updated.
     const CURRENT_MEDITATION_WORKFLOW_SHA256: &str =
-        "4c3e2f773574c46a7ed4572aabf475fd90bf197020a83fdd86fb02084c0a1ac1";
+        "585542007da5fe89e192ec9f204f3e32cee643244c87358364e4dd9d3d871211";
 
     fn sha256_hex(bytes: &[u8]) -> String {
         format!("{:x}", Sha256::digest(bytes))
@@ -1449,7 +1399,7 @@ mod tests {
 
     /// Diagnostics 20261006_2, end to end on the reporter's own bytes: the
     /// v1.85.2 text in both the workflow library and the schedule's copy.
-    /// Startup must replace both with today's text, which needs `update-soul`,
+    /// Startup must replace both with today's review-only workflow
     /// and keep the schedule's bookkeeping. Before the fix both copies kept
     /// `skills: [soul-writer]` and the job failed every night.
     #[test]
@@ -1502,7 +1452,7 @@ mod tests {
         assert_eq!(upgraded, MEDITATION_WORKFLOW_YAML);
         assert_eq!(serde_json::to_value(&jobs[0]).unwrap(), metadata_before);
         let workflow: Workflow = serde_yaml::from_str(&upgraded).unwrap();
-        assert_eq!(workflow.skills, Some(vec![SOUL_SKILL_DIR.to_string()]));
+        assert!(workflow.skills.unwrap_or_default().is_empty());
 
         // The next startup finds today's text and leaves it alone.
         assert_eq!(

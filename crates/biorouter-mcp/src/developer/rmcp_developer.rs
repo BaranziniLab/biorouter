@@ -2728,12 +2728,8 @@ impl DeveloperServer {
         // the #63 consent gate exists to put to the user, taken with a tool that
         // gate does not recognise. It is refused as a *place*, before the jail
         // and independently of the containment check below.
-        if crate::memory::is_in_global_memory_store(&resolved) {
-            return Err(ErrorData::new(
-                ErrorCode::INVALID_PARAMS,
-                crate::memory::global_memory_store_refusal(&resolved),
-                None,
-            ));
+        if let Some(reason) = crate::memory::protected_memory_store_refusal(&resolved) {
+            return Err(ErrorData::new(ErrorCode::INVALID_PARAMS, reason, None));
         }
 
         // Enforcing the jail always needs the base.

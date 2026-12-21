@@ -444,6 +444,21 @@ pub fn is_in_global_memory_store(path: &Path) -> bool {
     canonical_realish(path).starts_with(canonical_realish(&global_memory_dir()))
 }
 
+pub(crate) fn protected_memory_store_refusal(path: &Path) -> Option<String> {
+    let resolved = canonical_realish(path);
+    let reviewed = crate::paths::in_config_dir(crate::paths::REVIEW_KNOWLEDGE_DIR);
+    if resolved.starts_with(canonical_realish(&reviewed)) {
+        return Some(format!(
+            "Refused: {} is inside Biorouter's private reviewed knowledge store. Access is \
+             managed through memory review.",
+            path.display()
+        ));
+    }
+    resolved
+        .starts_with(canonical_realish(&global_memory_dir()))
+        .then(|| global_memory_store_refusal(path))
+}
+
 /// What a generic file tool tells the model when it refuses a path inside the
 /// store — including which call *does* work, so the refusal is a redirection
 /// rather than a dead end.

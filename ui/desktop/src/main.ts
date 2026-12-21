@@ -1749,6 +1749,65 @@ function extensionUpdateSender(event: Electron.IpcMainInvokeEvent): PackageUpdat
   return packageUpdateHost(client, id, daemon.userActionKey);
 }
 
+function memoryReviewDaemon(event: Electron.IpcMainInvokeEvent) {
+  const owner = appFrameOwner(event);
+  const daemon = owner && windowDaemons.get(owner.id);
+  const client = owner && biorouterdClients.get(owner.id);
+  if (
+    !daemon?.userActionKey ||
+    !daemon.secretKey ||
+    daemon.baseUrl.replace(/\/$/, '') !== client?.getConfig().baseUrl
+  ) {
+    throw new Error('The memory review service is unavailable in this window.');
+  }
+  return daemon;
+}
+
+ipcMain.handle('memory-review:list', async (event, cursor: unknown) => {
+  if (cursor !== undefined && (typeof cursor !== 'string' || cursor.length > 256)) {
+    throw new Error('Invalid memory review cursor.');
+  }
+  const daemon = memoryReviewDaemon(event);
+  const url = new URL('/memory/review', daemon.baseUrl);
+  if (typeof cursor === 'string') url.searchParams.set('after', cursor);
+  const response = await fetch(url, {
+    headers: { 'X-Secret-Key': daemon.secretKey, 'X-User-Action': daemon.userActionKey },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new Error('Could not read memories in this window.');
+  const page: import('./memoryReviewTypes').MemoryReviewPage = await response.json();
+  if (memoryReviewDaemon(event) !== daemon) {
+    throw new Error('Could not read memories in this window.');
+  }
+  return page;
+});
+
+ipcMain.handle('memory-review:act', async (event, action: unknown, id: unknown, scope: unknown) => {
+  if (
+    (action !== 'approve' && action !== 'dismiss' && action !== 'revoke') ||
+    typeof id !== 'string' ||
+    !id ||
+    id.length > 256 ||
+    (action === 'approve' && scope !== 'project' && scope !== 'user')
+  ) {
+    throw new Error('Invalid memory review action.');
+  }
+  const daemon = memoryReviewDaemon(event);
+  const response = await fetch(new URL(`/memory/review/${action}`, daemon.baseUrl), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Secret-Key': daemon.secretKey,
+      'X-User-Action': daemon.userActionKey,
+    },
+    body: JSON.stringify(action === 'approve' ? { id, scope } : { id }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(15000),
+  });
+  return response.status;
+});
+
 ipcMain.handle('extension-update:inventory', (event) =>
   extensionUpdateInventory(extensionUpdateSender(event))
 );

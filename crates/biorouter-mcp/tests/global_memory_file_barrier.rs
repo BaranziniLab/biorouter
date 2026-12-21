@@ -234,3 +234,50 @@ async fn the_cache_tool_cannot_read_or_delete_the_global_memory_store() {
     );
     assert!(file.exists(), "a global memory was deleted by a cache tool");
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial]
+async fn file_tools_refuse_review_knowledge_and_its_aliases() {
+    let root = tempfile::tempdir().unwrap();
+    let (_env, global_store, _) = planted_store(root.path());
+    let config = global_store.parent().unwrap();
+    let store = config.join("review-knowledge");
+    std::fs::create_dir(&store).unwrap();
+    let page = store.join("approved.md");
+    std::fs::write(&page, SECRET).unwrap();
+    let sibling = config.join("review-knowledge-notes.md");
+    std::fs::write(&sibling, "ORDINARY\n").unwrap();
+
+    let mut paths = vec![
+        page.clone(),
+        config.join("memory/../review-knowledge/approved.md"),
+    ];
+    #[cfg(unix)]
+    {
+        let alias = root.path().join("alias");
+        std::os::unix::fs::symlink(&store, &alias).unwrap();
+        paths.push(alias.join("approved.md"));
+    }
+    #[cfg(windows)]
+    paths.push(std::fs::canonicalize(&page).unwrap());
+
+    let developer = DeveloperServer::new().with_working_dir(root.path().to_path_buf());
+    let webdocuments = WebDocumentsServer::new();
+    for path in paths {
+        let path = path.to_string_lossy();
+        let view = developer.text_editor(text_editor("view", &path)).await;
+        assert!(view.is_err(), "{path}: {view:?}");
+        let delete = webdocuments
+            .cache(Parameters(CacheParams {
+                command: CacheCommand::Delete,
+                path: Some(path.into_owned()),
+            }))
+            .await;
+        assert!(delete.is_err(), "{delete:?}");
+    }
+    assert_eq!(std::fs::read_to_string(page).unwrap(), SECRET);
+    assert!(developer
+        .text_editor(text_editor("view", &sibling.to_string_lossy()))
+        .await
+        .is_ok());
+}

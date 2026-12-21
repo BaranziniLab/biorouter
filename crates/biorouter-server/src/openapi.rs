@@ -350,6 +350,13 @@ impl utoipa::Modify for ApiKeySecurity {
         use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
         let components = openapi.components.get_or_insert_with(Default::default);
         components.add_security_scheme(
+            "user_action",
+            SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
+                "X-User-Action",
+                "Desktop person authorization. The Electron main process supplies this key.",
+            ))),
+        );
+        components.add_security_scheme(
             "api_key",
             SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::with_description(
                 "X-Secret-Key",
@@ -636,6 +643,10 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::memory::memory_inventory,
         super::routes::memory::memory_delete_entry,
         super::routes::memory::memory_delete_category,
+        super::routes::memory::review::list_review,
+        super::routes::memory::review::approve_review,
+        super::routes::memory::review::dismiss_review,
+        super::routes::memory::review::revoke_review,
         super::routes::tunnel::start_tunnel,
         super::routes::tunnel::stop_tunnel,
         super::routes::tunnel::get_tunnel_status,
@@ -1443,6 +1454,11 @@ impl utoipa::Modify for ApiKeySecurity {
         super::routes::memory::MemoryDeleteEntryResponse,
         super::routes::memory::MemoryDeleteCategoryRequest,
         super::routes::memory::MemoryDeleteCategoryResponse,
+        super::routes::memory::review::ReviewScope,
+        super::routes::memory::review::ReviewDraft,
+        super::routes::memory::review::ReviewPage,
+        super::routes::memory::review::ReviewApproval,
+        super::routes::memory::review::ReviewSelection,
         biorouter_mcp::MemoryStoreInventory,
         biorouter_mcp::MemoryCategoryInventory,
         biorouter_mcp::MemoryEntry,

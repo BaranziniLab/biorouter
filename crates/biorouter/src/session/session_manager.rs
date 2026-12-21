@@ -5392,6 +5392,7 @@ impl SessionStorage {
                         Self::retreat_to_privacy_repair(&self.pool).await;
                     }
                 }
+                crate::memory::review::ensure_schema(&self.pool).await?;
                 Self::prepare_session_directory(&self.session_dir)?;
                 Ok::<(), anyhow::Error>(())
             })
@@ -8354,7 +8355,7 @@ impl SessionStorage {
         Self::conversation_on(&mut connection, session_id, hydrate_blobs).await
     }
 
-    async fn conversation_on(
+    pub(crate) async fn conversation_on(
         connection: &mut sqlx::SqliteConnection,
         session_id: &str,
         hydrate_blobs: bool,
@@ -9859,6 +9860,9 @@ impl SessionStorage {
                 .execute(&mut *tx)
                 .await?;
         }
+        sqlx::query("UPDATE memory_review_cursor SET source_id = NULL WHERE singleton = 1")
+            .execute(&mut *tx)
+            .await?;
         // Last, as before, and naming every chat it deletes: Crew's grants are keyed by
         // these ids outside this file (SCOPE-BIND; see `delete_session`).
         let deleted: Vec<(String, i64)> =

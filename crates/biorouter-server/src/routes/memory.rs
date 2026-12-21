@@ -50,6 +50,8 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::state::AppState;
 
+pub mod review;
+
 /// Both stores, as far as the caller can see them.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MemoryInventoryResponse {
@@ -342,8 +344,8 @@ pub fn router() -> Router {
     router_with_global_store(default_global_store())
 }
 
-pub fn routes(_state: Arc<AppState>) -> Router {
-    router()
+pub fn routes(state: Arc<AppState>) -> Router {
+    router().merge(review::router(state))
 }
 
 #[cfg(test)]

@@ -97,7 +97,7 @@ impl Jail {
             )
             .map_err(|_| JailError::Escape(requested.to_string()))?;
         if self.has_denied_component(bound.relative_path())
-            || crate::memory::is_in_global_memory_store(&bound.absolute_path())
+            || crate::memory::protected_memory_store_refusal(&bound.absolute_path()).is_some()
         {
             return Err(JailError::Denied(requested.to_string()));
         }

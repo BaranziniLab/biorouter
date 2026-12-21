@@ -17270,6 +17270,9 @@ impl Agent {
         dictionary_pending: Option<(String, u64)>,
     ) -> Result<BoxStream<'_, Result<AgentEvent>>> {
         let session_manager = self.config.session_manager.clone();
+        let mut memory_scan_on_first_request = session.workflow.is_none()
+            && crate::memory::is_first_turn(session.session_type, conversation.messages())
+            && crate::memory::memory_enabled_for(&session);
         let provider_conversation = crate::conversation::without_bedrock_reasoning(&conversation);
         let effort = self.resolve_effort(&session_config).await;
         // ⚠ DR-33: at a non-Normal effort `turn_provider` is rebuilt around the
@@ -18255,6 +18258,31 @@ impl Agent {
                     ProviderOpen::Cancelled => break,
                 };
                 self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::Streaming);
+
+                if std::mem::take(&mut memory_scan_on_first_request)
+                    && !is_token_cancelled(&cancel_token)
+                {
+                    boxed_off_frame(|| async {
+                        if !self.platform_tool_gates().await.knowledge {
+                            return;
+                        }
+                        let Ok(provider) = self.provider().await else {
+                            return;
+                        };
+                        // An effort rebuild cannot supply privacy metadata, and a
+                        // rebind since admission cannot supply authority for this turn.
+                        if Arc::ptr_eq(&provider, &origin_provider)
+                            && self.check_crew_before_request(&session_config.id, &provider, false).await.is_ok()
+                        {
+                            crate::memory::start_first_turn_scan(
+                                Arc::clone(&session_manager),
+                                provider,
+                                session_config.id.clone(),
+                                cancel_token.clone().unwrap_or_default(),
+                            );
+                        }
+                    }).await;
+                }
 
                 let mut no_tools_called = true;
                 let mut messages_to_add = Conversation::default();

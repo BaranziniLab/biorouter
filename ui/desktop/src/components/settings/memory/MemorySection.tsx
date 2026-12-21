@@ -21,6 +21,7 @@ import { Skeleton } from '../../ui/skeleton';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/Tooltip';
 import { SETTINGS_SECTION_IDS } from '../settingsSections';
 import { memoryCopy } from './copy';
+import MemoryReview from './MemoryReview';
 import './memory.css';
 
 /**
@@ -236,6 +237,8 @@ export default function MemorySection() {
         />
       }
     >
+      <MemoryReview />
+
       {error && (
         <Note tone="danger" role="status" className="mx-3 mb-2">
           {error}

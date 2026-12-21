@@ -2819,6 +2819,14 @@ async fn execute_job(
 
     let workflow_path = Path::new(&job.source);
     let workflow_content = fs::read_to_string(workflow_path)?;
+    let stock_meditation =
+        crate::knowledge::soul::uses_meditation_memory_review(&job.id, &workflow_content);
+    let workflow_content = if stock_meditation {
+        crate::knowledge::soul::MEDITATION_WORKFLOW_YAML
+    } else {
+        &workflow_content
+    };
+
 
     // Item 8: read the file the way every other door reads a workflow
     // (`Workflow::from_content`; YAML reads JSON too), so a top-level key that
@@ -2827,7 +2835,7 @@ async fn execute_job(
     // this replaced kept such a key out of its `Workflow` without a word, and
     // the run started without the monitors or plan its file declares. Nothing
     // exists yet, so a refused run leaves nothing behind.
-    let workflow = Workflow::from_content(&workflow_content)
+    let workflow = Workflow::from_content(workflow_content)
         .map_err(|error| error.context(crate::workflow::runtime::WORKFLOW_NOT_STARTED))?;
 
     let agent = Agent::new();
@@ -3058,6 +3066,33 @@ async fn execute_job(
     // `UNATTENDED_APPROVAL_RESPONSE` instead of parking for its TTL (#543).
     let transcript = &mut conversation;
     let stream_error = crate::user_surface::without_human_surface(async {
+        if stock_meditation {
+            let counts = crate::session_context::with_session_id(Some(session_id.clone()), async {
+                crate::memory::scan_and_draft(
+                    agent.config.session_manager.as_ref(),
+                    agent.provider().await?,
+                    crate::memory::Trigger::Nightly {
+                        session_id: session_id.clone(),
+                    },
+                    cancel_token,
+                )
+                .await
+            })
+            .await?;
+            if !run_token.is_cancelled() {
+                let status = Message::assistant().with_text(format!(
+                    "Examined {} chats and prepared {} memory suggestions for review.",
+                    counts.examined, counts.drafted
+                ));
+                agent
+                    .config
+                    .session_manager
+                    .add_message(&session_id, &status)
+                    .await?;
+            }
+            return Ok(None);
+        }
+
         let stream = crate::session_context::with_session_id(Some(session_id.clone()), async {
             agent
                 .reply(user_message, session_config, Some(cancel_token))
@@ -5263,6 +5298,24 @@ mod tests {
             classify_scheduled_run(false, false, &worked),
             ScheduledRunEnd::Completed
         );
+    }
+
+    #[test]
+    fn stock_meditation_uses_the_review_producer_before_the_reply_stream() {
+        let execute = include_str!("scheduler.rs")
+            .split("async fn execute_job(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n/// Why a scheduled run stopped").next())
+            .expect("execute_job production body");
+        let at = |needle: &str| execute.find(needle).expect(needle);
+        assert!(
+            at("uses_meditation_memory_review(&job.id, &workflow_content)")
+                < at("Workflow::from_content(workflow_content)")
+        );
+        assert!(at("runtime::install_prepared") < at("if stock_meditation {\n            let counts"));
+        assert!(at("without_human_surface(async") < at("crate::memory::scan_and_draft("));
+        assert!(at("crate::memory::Trigger::Nightly") < at("return Ok(None)"));
+        assert!(at("return Ok(None)") < at(".reply(user_message, session_config"));
     }
 
     /// **The scope has to cover the RUN, not the call that builds it.**
