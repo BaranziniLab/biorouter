@@ -1030,7 +1030,7 @@ mod tests {
 
     fn plan(until: Until, timeout: u64, min_interval: u64) -> WaitPlan {
         WaitPlan {
-            tool: "cdw__status".into(),
+            tool: "fixture__status".into(),
             arguments: JsonObject::new(),
             until,
             timeout,
@@ -1236,14 +1236,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_failed_check_ends_the_wait_as_an_error() {
         let mut checker = Scripted::new(vec![CheckReading {
-            value: Err("Tool error from cdw__status: not found".into()),
+            value: Err("Tool error from fixture__status: not found".into()),
             activity: JobActivity::Unknown,
             hint_secs: None,
         }]);
         let plan = plan(Until::Inactive, 240, 30);
         let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
         let error = report_text(&plan, &report, None).unwrap_err();
-        assert!(error.contains("check 1 of cdw__status failed"), "{error}");
+        assert!(error.contains("check 1 of fixture__status failed"), "{error}");
         let wire: Value =
             serde_json::from_str(&report_json(&plan, &report, None).unwrap()).unwrap();
         assert_eq!(wire["state"], "check_failed");
@@ -1389,7 +1389,7 @@ mod tests {
     #[test]
     fn plans_apply_defaults_floors_and_caps() {
         let plan = WaitPlan::from_params(
-            params(json!({"tool": "cdw__status", "arguments": {"job_id": "a"}})),
+            params(json!({"tool": "fixture__status", "arguments": {"job_id": "a"}})),
             MAX_TIMEOUT_SECS,
         )
         .unwrap();
@@ -1398,7 +1398,7 @@ mod tests {
         assert_eq!(plan.until, Until::Inactive);
 
         let plan = WaitPlan::from_params(
-            params(json!({"tool": "cdw__status", "timeout_seconds": 9999,
+            params(json!({"tool": "fixture__status", "timeout_seconds": 9999,
                           "min_interval_seconds": "2"})),
             MAX_TIMEOUT_SECS,
         )
@@ -1409,7 +1409,7 @@ mod tests {
         // The interval has its own, longer cap: a watch shares this
         // validation and ends the turn.
         let plan = WaitPlan::from_params(
-            params(json!({"tool": "cdw__status", "min_interval_seconds": 9999})),
+            params(json!({"tool": "fixture__status", "min_interval_seconds": 9999})),
             MAX_TIMEOUT_SECS,
         )
         .unwrap();
@@ -1417,7 +1417,7 @@ mod tests {
         assert_eq!(plan.interval_after(Some(9999)), MAX_INTERVAL_SECS);
 
         let inside_a_script =
-            WaitPlan::from_params(params(json!({"tool": "cdw__status"})), 90).unwrap();
+            WaitPlan::from_params(params(json!({"tool": "fixture__status"})), 90).unwrap();
         assert_eq!(inside_a_script.timeout, 90);
     }
 
@@ -1499,7 +1499,7 @@ mod tests {
         assert!(script.get("last_result_truncated").is_none());
         // The start and the end are both kept.
         assert!(
-            text.contains("Last result of cdw__status:\nstart"),
+            text.contains("Last result of fixture__status:\nstart"),
             "{text}"
         );
         assert!(text.contains("xend\n(The result is"), "{text}");

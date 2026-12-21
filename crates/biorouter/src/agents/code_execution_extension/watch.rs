@@ -1773,7 +1773,7 @@ mod tests {
     fn a_watch_keeps_its_600_second_interval_cap() {
         let watch = |min_interval_seconds: f64| {
             validate(WatchJobParams {
-                tool: Some("cdw__status".into()),
+                tool: Some("fixture__status".into()),
                 min_interval_seconds: Some(min_interval_seconds),
                 ..WatchJobParams::default()
             })
@@ -1795,7 +1795,7 @@ mod tests {
             session_id: "s".into(),
             incarnation: None,
             plan: WaitPlan {
-                tool: "cdw__status".into(),
+                tool: "fixture__status".into(),
                 arguments: JsonObject::new(),
                 until: Until::Inactive,
                 timeout: 3600,
@@ -1820,7 +1820,7 @@ mod tests {
             earlier_output: None,
         };
         let text = wake_text(&spec, &report).unwrap();
-        assert!(text.starts_with("[watch watch-7] cdw__status: the job is no longer active (9 checks over 15 min 5 s)."), "{text}");
+        assert!(text.starts_with("[watch watch-7] fixture__status: the job is no longer active (9 checks over 15 min 5 s)."), "{text}");
         assert!(text.contains("\"status\":\"completed\""), "{text}");
         assert!(text.contains("(long values cut)"), "{text}");
         assert!(
@@ -2587,7 +2587,7 @@ mod watch_tests {
 
     #[test]
     fn the_notice_is_for_the_person_only() {
-        let notice = watching_notice(&watching_text("cdw__status", "watch-1"));
+        let notice = watching_notice(&watching_text("fixture__status", "watch-1"));
         assert!(notice.is_user_visible());
         assert!(!notice.is_agent_visible());
     }
