@@ -404,6 +404,50 @@ mod tests {
     }
 
     #[test]
+    fn twenty_figure_history_sends_each_preview_once_and_keeps_all_receipts() {
+        let mut history = Vec::new();
+        let mut receipt_history = Vec::new();
+        let mut previews_sent = 0;
+        for index in 1..=20 {
+            let id = format!("figure-{index}");
+            let receipt = Content::text(format!("Figure {id} created."));
+            let png_payload = format!("preview-payload-for-{id}");
+            let [request, mut response] = tool_pair(
+                &id,
+                RENDER,
+                "vega-lite",
+                vec![receipt.clone(), image(&png_payload, true)],
+            );
+            let batch = stamp_batch(std::slice::from_mut(&mut response)).unwrap();
+            history.extend([request, response]);
+            receipt_history.extend(tool_pair(&id, RENDER, "vega-lite", vec![receipt]));
+            let original = history.clone();
+
+            let immediate = for_batch_request(&history, Some(batch.as_str()), true);
+            let preview_payloads = images(&immediate);
+            assert_eq!(preview_payloads, [png_payload.as_str()]);
+            previews_sent += preview_payloads.len();
+
+            for projected in [
+                for_batch_request(&history, Some(batch.as_str()), false),
+                for_batch_request(&history, None, true),
+            ] {
+                assert_eq!(projected.as_ref(), receipt_history.as_slice());
+            }
+            assert_eq!(history, original);
+
+            let next_turn = Message::user().with_content(MessageContent::text("Continue."));
+            history.push(next_turn.clone());
+            receipt_history.push(next_turn);
+            let later = for_batch_request(&history, None, true);
+            assert_eq!(later.as_ref(), receipt_history.as_slice());
+        }
+
+        assert_eq!(previews_sent, 20);
+        assert_eq!(images(&history).len(), 20);
+    }
+
+    #[test]
     fn projection_accepts_sealed_markers_from_legacy_figure_tool_names() {
         for name in [
             "autovisualiser__render_figure",
