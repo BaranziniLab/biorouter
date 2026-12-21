@@ -3956,10 +3956,16 @@ fn the_turn_provider_never_decides_a_tier() {
         let (before, after) = rest
             .split_once(witness)
             .unwrap_or_else(|| panic!("missing or reordered provider use: {witness}"));
-        assert!(!before.contains(".provider"), "unclassified context provider use before {witness}");
+        assert!(
+            !before.contains(".provider"),
+            "unclassified context provider use before {witness}"
+        );
         rest = after;
     }
-    assert!(!rest.contains(".provider"), "unclassified context provider use");
+    assert!(
+        !rest.contains(".provider"),
+        "unclassified context provider use"
+    );
     let holders: Vec<String> = TURN_PROVIDER_HOLDERS
         .iter()
         .map(|holder| {

@@ -813,9 +813,8 @@ fn build_system_prompt_context(
     let copilot_tools_available = copilot.is_some();
     let show_browser_fallback = !capability_has_tool(&capabilities, "browser", "browser_open")
         && !copilot.is_some_and(|info| {
-            info.instructions.contains(
-                biorouter_mcp::computer_use::contract::ROUTING_SENTENCE_WITHOUT_BROWSER,
-            )
+            info.instructions
+                .contains(biorouter_mcp::computer_use::contract::ROUTING_SENTENCE_WITHOUT_BROWSER)
         });
 
     let developer_shell_available = capability_has_tool(&capabilities, "developer", "shell");
@@ -1815,7 +1814,11 @@ mod tests {
         ];
 
         for browser_offered in [false, true] {
-            let available = if browser_offered { &tools[..] } else { &tools[..1] };
+            let available = if browser_offered {
+                &tools[..]
+            } else {
+                &tools[..1]
+            };
             attach_effective_tool_rosters(&mut entries, available, available);
             let prompt = manager
                 .builder()
@@ -1837,11 +1840,7 @@ mod tests {
                 browser_offered,
                 "{prompt}"
             );
-            assert_eq!(
-                prompt.contains("## browser\n"),
-                browser_offered,
-                "{prompt}"
-            );
+            assert_eq!(prompt.contains("## browser\n"), browser_offered, "{prompt}");
             if !browser_offered {
                 assert!(!prompt.contains("browser_*"), "{prompt}");
                 assert!(prompt.contains(contract::ROUTING_SENTENCE_WITHOUT_BROWSER));
