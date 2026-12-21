@@ -169,6 +169,111 @@ fn preview_labels_clear_dashed_rules_and_line_segments() {
     }
 }
 
+fn point_center(point: &Value) -> (f64, f64) {
+    let [l, t, r, b] = bounds(point);
+    (l.midpoint(r), t.midpoint(b))
+}
+
+fn label_distance(label: &Value, point: &Value) -> f64 {
+    let [l, t, r, b] = bounds(label);
+    let (x, y) = point_center(point);
+    (x - x.clamp(l, r)).hypot(y - y.clamp(t, b))
+}
+
+#[test]
+fn preview_labels_long_peak_annotations_clear_the_trace_and_intervening_rule() {
+    let heights = [76, 84, 86, 85, 80, 50, 32, 48, 57, 58, 56, 51, 41];
+    let samples: Vec<_> = heights
+        .iter()
+        .enumerate()
+        .map(|(i, y)| json!({"x": 10 + i, "y": y}))
+        .collect();
+    let names = [
+        "First maximum 86 at sample 12",
+        "Second maximum 58 at sample 19",
+    ];
+    let peaks = json!([
+        {"x": 12, "y": 86, "name": names[0]},
+        {"x": 19, "y": 58, "name": names[1]}
+    ]);
+    let x =
+        json!({"field": "x", "type": "quantitative", "scale": {"domain": [0, 32]}, "axis": null});
+    let y =
+        json!({"field": "y", "type": "quantitative", "scale": {"domain": [0, 100]}, "axis": null});
+    let spec = json!({
+        "width": 640, "height": 320, "padding": 0,
+        "layer": [
+            {"data": {"values": samples}, "mark": {"type": "line", "point": true, "strokeWidth": 3},
+             "encoding": {"x": x, "y": y}},
+            {"data": {"values": [{"x": 15}]}, "mark": {"type": "rule", "strokeDash": [5, 3], "strokeWidth": 2},
+             "encoding": {"x": x}},
+            {"data": {"values": peaks}, "mark": {"type": "point", "size": 120, "filled": true},
+             "encoding": {"x": x, "y": y}},
+            {"data": {"values": peaks},
+             "mark": {"type": "text", "align": "left", "baseline": "middle", "dx": 8,
+                      "fontSize": 14, "fontWeight": "bold", "color": "red"},
+             "encoding": {"x": x, "y": y, "text": {"field": "name"}}}
+        ]
+    });
+    let (_, after) = preview_labels(spec, &names);
+    let points = after["symbol"].as_array().unwrap();
+    assert_eq!(points.len(), heights.len() + names.len());
+    assert!(after["line"].is_array());
+    for label in after["text"].as_array().unwrap() {
+        assert_clear(label, &after["rule"][0]);
+        for point in points {
+            assert_clear(label, point);
+        }
+        // The line bounds include empty space. Test the stroke over the horizontal
+        // span shared by each segment and the padded label.
+        let [l, t, r, b] = bounds(label);
+        for pair in points[..heights.len()].windows(2) {
+            let (x1, y1) = point_center(&pair[0]);
+            let (x2, y2) = point_center(&pair[1]);
+            assert!(x1 < x2);
+            let left = x1.max(l - 2.0);
+            let right = x2.min(r + 2.0);
+            if left <= right {
+                let at = |x: f64| y1 + (x - x1) * (y2 - y1) / (x2 - x1);
+                assert!(
+                    at(left).max(at(right)) < t - 2.0 || at(left).min(at(right)) > b + 2.0,
+                    "segment {pair:?} crosses {label}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn preview_labels_long_annotation_keeps_its_anchor_nearest_the_label_edge() {
+    let name = "Parallel reference reading";
+    let x = json!({"field": "x", "type": "quantitative", "scale": {"domain": [0, 100]}});
+    let y = json!({"field": "y", "type": "quantitative", "scale": {"domain": [0, 100]}});
+    let spec = json!({
+        "width": 500, "height": 300, "padding": 0,
+        "layer": [
+            {"data": {"values": [{"x": 50, "y": 50}, {"x": 40, "y": 51}]},
+             "mark": {"type": "point", "size": 16, "filled": true}, "encoding": {"x": x, "y": y}},
+            {"data": {"values": [{"x": 60}]}, "mark": {"type": "rule", "strokeDash": [4, 4]},
+             "encoding": {"x": x}},
+            {"data": {"values": [{"x": 50, "y": 50, "name": name}]},
+             "mark": {"type": "text", "fontSize": 14, "color": "red"},
+             "encoding": {"x": x, "y": y, "text": {"field": "name"}}}
+        ]
+    });
+    let (_, after) = preview_labels(spec, &[name]);
+    let label = &after["text"][0];
+    let target = &after["symbol"][0];
+    let neighbor = &after["symbol"][1];
+    assert_clear(label, target);
+    assert_clear(label, neighbor);
+    assert_clear(label, &after["rule"][0]);
+    assert!(
+        label_distance(label, target) < label_distance(label, neighbor),
+        "annotation {label} appears to label the neighboring point {neighbor}"
+    );
+}
+
 #[test]
 fn preview_labels_clear_neighbors_without_moving_an_isolated_label() {
     let spec = json!({
@@ -359,6 +464,78 @@ fn preview_labels_keep_contrast_beyond_the_annotation_limit() {
     for label in labels {
         assert_cell_ink(&image, label, true);
     }
+}
+
+fn darkest_label_pixel(image: &resvg::tiny_skia::Pixmap, label: &Value) -> [u8; 3] {
+    let [l, t, r, b] = bounds(label);
+    let pixel = (t as u32..b as u32)
+        .flat_map(|y| (l as u32..r as u32).map(move |x| image.pixel(x, y).unwrap()))
+        .min_by_key(|p| p.green())
+        .unwrap();
+    [pixel.red(), pixel.green(), pixel.blue()]
+}
+
+#[test]
+fn preview_labels_darken_only_opaque_nominal_series_text_on_paper() {
+    let orange = [242, 142, 43];
+    let color = json!({
+        "field": "arm", "type": "nominal", "legend": null,
+        "scale": {"range": ["#F28E2B"]}
+    });
+    let mut spec = json!({
+        "width": 200, "height": 120, "padding": 0, "background": "#ffffff",
+        "data": {"values": [{"arm":"B","x":1,"v":2},{"arm":"B","x":3,"v":2}]},
+        "encoding": {
+            "x": {"field":"x", "type":"quantitative", "axis":null, "scale":{"domain":[0,4]}},
+            "y": {"value":60}
+        },
+        "layer": [
+            {"mark":{"type":"line","strokeWidth":4}, "encoding":{"color":color}},
+            {"mark":{"type":"text","fontSize":24,"dy":-25},
+                "encoding":{"color":color, "text":{"value":"Peak"}}},
+            {"mark":{"type":"text","fontSize":24,"dy":25,"color":"#F28E2B"},
+                "encoding":{"text":{"value":"Ref"}}}
+        ]
+    });
+    let render = |spec: &Value| {
+        let answer = dry(&json!({"biorouter_preview_v1": true, "spec": spec})).unwrap();
+        let image = preview_image(&answer);
+        let line = image.pixel(100, 60).unwrap();
+        assert_eq!([line.red(), line.green(), line.blue()], orange);
+        let labels = answer["marks"]["text"].as_array().unwrap();
+        assert_eq!(labels.len(), 4);
+        assert_eq!(darkest_label_pixel(&image, &labels[2]), orange);
+        darkest_label_pixel(&image, &labels[0])
+    };
+    let ink = render(&spec);
+    assert!(
+        ink[0] > ink[1] && ink[1] > ink[2],
+        "lost the orange hue {ink:?}"
+    );
+    let [r, g, b] = ink.map(|channel| {
+        let v = f64::from(channel) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let contrast = 1.05 / (0.05 + 0.2126 * r + 0.7152 * g + 0.0722 * b);
+    assert!(
+        contrast >= 4.5,
+        "series text {ink:?} only achieved {contrast}:1"
+    );
+
+    spec["layer"][1]["mark"]["opacity"] = json!(0.5);
+    assert!(render(&spec)[1] > 190, "translucent text must keep its ink");
+    spec["layer"][1]["mark"]["opacity"] = json!(1.0);
+    for i in 0..2 {
+        spec["layer"][i]["encoding"]["color"] = json!({
+            "field":"v", "type":"quantitative", "legend":null,
+            "scale":{"domain":[1,3], "range":["#F28E2B","#F28E2B"]}
+        });
+    }
+    assert_eq!(render(&spec), orange);
 }
 
 fn category_bars() -> Value {

@@ -629,6 +629,7 @@ prompt: |
   a required label beside a dashed reference line remains visible without crossing it.
   Compare totals from several monthly rows per category with the source sums. Distinguish
   additive quantities from rates and cumulative values. Check known units in every panel.
+  Chart a percentage with no stated reference and check that none is invented.
   Simulate a dropped stream before output. Only an eligible retry may receive the pending
   preview. A completed review or partial answer must not cause the image to be replayed.
   Draw an inline Vega-Lite spec with close labels and known synthetic values. On a supported

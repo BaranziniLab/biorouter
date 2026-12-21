@@ -220,10 +220,62 @@
     }
   }
 
+  // When a caption uses its series' color scale, adjust only its ink on
+  // plain paper. Require a visible data anchor of that same hue and position.
+  function contrastSeries(spec, vg, labels, paths, obstacles) {
+    if (spec.background !== '#ffffff' || !Array.isArray(spec.layer) || spec.view ||
+        spec.config?.view?.fill || spec.config?.style || spec.encoding?.fill ||
+        vg.axes?.some((axis) => axis.grid)) return;
+    const fields = new Set();
+    for (const layer of spec.layer) {
+      const type = layer.mark?.type || layer.mark;
+      if (!['line', 'point', 'circle', 'square', 'text', 'rule'].includes(type) || layer.encoding?.fill) return;
+      const color = layer.encoding?.color || spec.encoding?.color;
+      if (!color) continue;
+      if (color.type !== 'nominal' || typeof color.field !== 'string' || color.condition || color.scale === null) return;
+      if (type === 'text') {
+        if (layer.mark.color || layer.mark.fill || layer.mark.style) return;
+      } else if (type !== 'rule') fields.add(color.field);
+    }
+    if (fields.size !== 1) return;
+    const names = new Set();
+    for (const mark of vg.marks) {
+      const fill = mark.encode?.update?.fill;
+      if (mark.type === 'text' && mark.name && fill?.scale && fields.has(fill.field)) names.add(mark.name);
+    }
+    if (!names.size) return;
+    const anchors = new Set();
+    const opaque = (ink) => typeof ink === 'string' && /^#[0-9a-f]{6}$/i.test(ink);
+    for (const { data, mark, ox, oy } of paths) {
+      const stroke = mark.items[0].stroke;
+      if (!data || mark.marktype !== 'line' || !opaque(stroke)) continue;
+      for (const p of mark.items) {
+        if (p.defined !== false) anchors.add([ox + p.x, oy + p.y, stroke].join(','));
+      }
+    }
+    for (const { type, item, x, y } of obstacles) {
+      if (type !== 'symbol' || item.mark.role !== 'mark') continue;
+      const paint = item.fill && item.fill !== 'transparent' ? item.fill : item.stroke;
+      if (opaque(paint)) anchors.add([x, y, paint].join(','));
+    }
+    const contrast = vega.expressionFunction('contrast');
+    for (const { items, x, y } of labels.values()) {
+      const item = items[0];
+      if (items.length !== 1 || !names.has(item.mark.name) || (item.opacity ?? 1) !== 1 ||
+          (item.fillOpacity ?? 1) !== 1 || item.stroke || item.blend || !opaque(item.fill) ||
+          !anchors.has([x, y, item.fill].join(',')) || contrast(spec.background, item.fill) >= 4.5) continue;
+      const color = vega.expressionFunction('rgb')(item.fill);
+      for (let step = 1; step <= 12; ++step) {
+        const ink = color.darker(step / 5).formatHex();
+        if (contrast(spec.background, ink) >= 4.5) { item.fill = ink; break; }
+      }
+    }
+  }
+
   // Work in one coordinate system across layers, but keep each label in its own panel.
   // Every original label reserves its box until it has a safe replacement. The worker
   // never erases text or moves a data point to make an annotation fit.
-  function crowdedAnnotations(view, spec) {
+  function crowdedAnnotations(view, spec, vg) {
     const obstacles = [], paths = [], labels = new Map(), plots = new Set();
     const cells = new Map();
     const center = (x, y) => Math.round(x) + ',' + Math.round(y);
@@ -323,15 +375,22 @@
         continue;
       }
       const anchored = near.some((o) => o.type === 'symbol' && o.x === x && o.y === y);
-      const clear = (candidate, gap) => {
+      const clear = (candidate, gap, edgeGap = 0) => {
         if (!panel.encloses(candidate)) return false;
-        probes -= near.length;
+        const check = edgeGap ? obstacles : near;
+        probes -= check.length;
         if (probes < 0) return false;
         const area = candidate.clone().expand(gap);
         const cx = candidate.x1 + w / 2, cy = candidate.y1 + h / 2;
-        for (const o of near) {
-          if (candidate !== box && anchored && o.type === 'symbol' &&
-              Math.hypot(cx - o.x, cy - o.y) + 0.5 < Math.hypot(cx - x, cy - y)) return false;
+        for (const o of check) {
+          if (o === label) continue;
+          if (candidate !== box && anchored && o.type === 'symbol' && (o.x !== x || o.y !== y)) {
+            if (edgeGap) {
+              const dx = Math.max(candidate.x1 - o.x, 0, o.x - candidate.x2);
+              const dy = Math.max(candidate.y1 - o.y, 0, o.y - candidate.y2);
+              if (Math.hypot(dx, dy) <= edgeGap + 2) return false;
+            } else if (Math.hypot(cx - o.x, cy - o.y) + 0.5 < Math.hypot(cx - x, cy - y)) return false;
+          }
           if (!area.intersects(o.box)) continue;
           if (!o.segment || vega.intersectBoxLine(area.clone().expand(o.radius), ...o.segment)) return false;
         }
@@ -361,6 +420,22 @@
           }
         }
       }
+      // If a rule blocks a centered caption, try sliding it above or below its
+      // point. The point must still project onto the caption and stay closer
+      // to its edge than any other plotted point.
+      if (!best && anchored) {
+        for (const offset of [-8, -12, -18, 8, 12, 18]) {
+          const dy = y + offset - (offset < 0 ? box.y2 : box.y1);
+          for (const fraction of [0.375, 0.625, 0.25, 0.75, 0, 1]) {
+            const dx = x - fraction * w - box.x1;
+            if (clear(box.clone().translate(dx, dy), 2, Math.abs(offset))) {
+              best = { dx, dy };
+              break;
+            }
+          }
+          if (best || probes < 0) break;
+        }
+      }
       if (probes < 0) return true;
       if (!best) {
         // A later move can free the missing slot. Retry those labels only once.
@@ -375,6 +450,7 @@
         vega.boundItem(item);
       }
     }
+    if (!crowded) contrastSeries(spec, vg, labels, paths, obstacles);
     return crowded;
   }
 
@@ -507,7 +583,7 @@
     at.step = 'run';
     await view.runAsync();
     at.step = 'read';
-    if (preview && someMark(vg.marks, (m) => m.type === 'text') && crowdedAnnotations(view, spec)) {
+    if (preview && someMark(vg.marks, (m) => m.type === 'text') && crowdedAnnotations(view, spec, vg)) {
       note('check', 'layout')('Check annotation positions. Enlarge the panel or adjust label offsets if crowded.');
     }
     const scene = readScene(view);
