@@ -1062,6 +1062,8 @@ pub(crate) fn describe(action: &Action) -> Value {
         "available": action.run.is_some(),
         "approval": match action.tool {
             PersonTool::Read => "none, except the first read of a workspace's content in this chat, which asks the person once",
+            PersonTool::Change if action.name == "connect" => "A matching direct request can authorize one saved connection. Crew asks otherwise.",
+            PersonTool::Change if action.name == "send" => "A matching direct request can authorize one message with the exact text and channel and no files or references. Crew asks otherwise.",
             PersonTool::Change => "every call waits for the person to allow it once",
         },
     })

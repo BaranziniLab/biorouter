@@ -64,6 +64,30 @@ fn every_action_is_described_with_an_example_that_fits_it() {
     }
 }
 
+#[test]
+fn direct_crew_guidance_reserves_direct_approval_for_connect_and_send() {
+    for name in CHANGE_ACTIONS {
+        let action = catalog::find(PersonTool::Change, name).unwrap();
+        let description = catalog::describe(action);
+        let approval = description["approval"].as_str().unwrap();
+        match action.name {
+            "connect" => assert!(approval.contains("saved connection"), "{approval}"),
+            "send" => assert!(
+                approval.contains("exact text") && approval.contains("no files"),
+                "{approval}"
+            ),
+            _ => {
+                assert_eq!(approval, "every call waits for the person to allow it once");
+                continue;
+            }
+        }
+        assert!(
+            approval.contains("direct request") && approval.contains("otherwise"),
+            "{approval}"
+        );
+    }
+}
+
 /// What `describe` shows every user's model is a placeholder, never someone's account: a login
 /// in an example is on `example.edu`, a home folder is `/home/you`, and no example carries a
 /// person's name or a real server.

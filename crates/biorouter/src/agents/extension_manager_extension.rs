@@ -2705,7 +2705,7 @@ fn check_enable_allowed_impl(
         return Err(ErrorData::new(
             ErrorCode::RESOURCE_NOT_FOUND,
             format!(
-                "Extension '{}' not found. Use the exact installed name from search_available_extensions; do not retry guessed names. If absent from that inventory, use search_marketplace_extensions, then install_extension with its registry id after user approval.",
+                "Extension '{}' not found. Use the exact installed name from search_available_extensions; do not retry guessed names. If absent from that inventory, use search_marketplace_extensions, then install_extension with its registry id. The tool handles approval.",
                 extension_name
             ),
             None,
@@ -2725,7 +2725,7 @@ const EXTENSION_MANAGER_SHORT_INSTRUCTIONS: &str = indoc! {r#"
     - search_available_extensions: List installed extensions and their exact names, including any that are installed but not attached to this chat
     - manage_extensions: enable or disable an installed extension (`action` is `enable` or `disable`, never `attach`/`detach`)
     - search_marketplace_extensions: Search trusted BAAM entries; omit the query to browse everything visible to this model
-    - install_extension: Install an exact trusted registry id after user approval
+    - install_extension: Use the exact registry id and enable=false for install only. The tool handles approval.
     - delete_extension_package: Permanently delete one or several validated marketplace packages after one user approval
     - remove_extension: Permanently remove one or several installed extensions by installed name, marketplace or not
     - update_coding_agent_cli: Update the Codex or Claude Code CLI with its own updater after user approval, when a newer model is missing from its list
@@ -2744,10 +2744,8 @@ const EXTENSION_MANAGER_SHORT_INSTRUCTIONS: &str = indoc! {r#"
     and never call a removed tool unless the extension is attached again.
     Install only when the extension is absent. An install result with state attached names
     immediately callable availableTools; state installed means attach it before use.
-    Never provide a download URL or install
-    one by running shell commands, and NEVER ask the user to type an API key,
-    password or token into the chat — install_extension opens Biorouter's own
-    approval and credential dialogs, and a credential in a chat message cannot configure anything.
+    Never supply a download URL or install via shell. Never request credentials in chat.
+    Use the tool for any required approval or credential dialog.
     Package deletion preserves shared credentials.
     Use remove_extension to uninstall anything that did not come from the marketplace — a
     sideloaded .brxt or an MCP server configured by hand — naming it by its exact installed
@@ -4228,7 +4226,7 @@ impl ExtensionManagerClient {
             tools.extend([
             Tool::new(
                 INSTALL_EXTENSION_TOOL_NAME.to_owned(),
-                "Install a BAAM extension by its exact trusted registry id. Biorouter resolves the download URL itself and requires the user's proof-backed approval. A result attached to this chat lists exact availableTools that are callable immediately; an installed-only result must be attached before use."
+                "Install a BAAM extension by exact registry_id. Use enable=false for install only. Biorouter handles approval when needed. Only attached results list callable availableTools."
                     .to_owned(),
                 Arc::new(
                     serde_json::to_value(schema_for!(InstallExtensionParams))
@@ -4326,6 +4324,30 @@ mod argument_visibility_tests {
     //!     `search_marketplace_extensions` RETURNS `registryId` (camelCase) and
     //!     `install_extension` demands `registry_id` (snake_case), so it copied
     //!     the key out of our own output one call earlier.
+
+    #[test]
+    fn direct_install_guidance_leaves_approval_to_the_tool() {
+        let install = super::ExtensionManagerClient::tools_for(true)
+            .into_iter()
+            .find(|tool| tool.name == super::INSTALL_EXTENSION_TOOL_NAME)
+            .unwrap();
+        let description = install
+            .description
+            .as_deref()
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap();
+        let instructions = super::EXTENSION_MANAGER_SHORT_INSTRUCTIONS
+            .lines()
+            .find(|line| line.contains("- install_extension:"))
+            .unwrap();
+        for text in [description, instructions] {
+            assert!(text.contains("enable=false"), "{text}");
+            assert!(text.contains("handles approval"), "{text}");
+            assert!(!text.contains("after user approval"), "{text}");
+        }
+    }
 
     /// `manage_extensions` must name its accepted values on the first line, and
     /// must not teach the verb that is not accepted.
