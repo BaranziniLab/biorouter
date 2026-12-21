@@ -2029,6 +2029,14 @@ const REGISTRY: &[Guard] = &[
                        read again",
             },
             Site {
+                file: "crates/biorouter/src/memory/digest.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`current`, the approved-memory digest for the model's MOIM: the \
+                       recipient's sampled capability must permit the source's current tier \
+                       before the draft can become a candidate. Plus its import",
+            },
+            Site {
                 file: VISIBILITY,
                 counts: c(3, 0, 1),
                 kind: SiteKind::Guard,
@@ -2220,8 +2228,8 @@ const REGISTRY: &[Guard] = &[
     Guard {
         ident: "assert_alt_provider_matches_session",
         defined_in: "crates/biorouter/src/privacy/alt_provider.rs",
-        decides: "Gate H's RATCHETING half: whether a provider named for a knowledge ingest may \
-                  differ in tier from the session whose content it will fold into a base",
+        decides: "Gate H's exact-tier check: whether an alternate provider may process a source \
+                  session for a knowledge ingest or a memory suggestion",
         status: Status::Wired,
         sites: &[
             Site {
@@ -2240,6 +2248,14 @@ const REGISTRY: &[Guard] = &[
                        choke point. If this row ever reads ZERO calls, that hole is open again \
                        and no behavioural test elsewhere will say so, because the sibling \
                        predicate is still correct for the two paths that keep it",
+            },
+            Site {
+                file: "crates/biorouter/src/memory/promote.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`admitted_source`, which uses the source session's current tier to \
+                       gate the memory suggestion provider before reading the transcript, \
+                       then rechecks admission before sending it and before using the reply",
             },
             Site {
                 file: "crates/biorouter/src/privacy/mod.rs",
@@ -3481,6 +3497,22 @@ const TURN_PROVIDER_HOLDERS: &[TurnProviderHolder] = &[
             ("persist_composite_provider_state", HandOff::Follow, ""),
             ("stream_response_from_provider", HandOff::Follow, ""),
             ("note_spawning_request", HandOff::Follow, ""),
+            (
+                "SpecialTokenPolicy::for_provider",
+                HandOff::Reader,
+                "selects output neutralization for the request model's chat template",
+            ),
+            (
+                "context_usage",
+                HandOff::Reader,
+                "measures the context meter using the request model's window and token calibration",
+            ),
+            (
+                "field provider",
+                HandOff::Carry,
+                "ContextActionContext carries the request model. The context-action field \
+                 census below follows it through the check before compaction",
+            ),
         ],
     },
     TurnProviderHolder {
@@ -3507,7 +3539,15 @@ const TURN_PROVIDER_HOLDERS: &[TurnProviderHolder] = &[
         file: "crates/biorouter/src/agents/reply_parts.rs",
         signature: "async fn prepare_model_tool_surface(",
         names: &["provider"],
-        hand_offs: &[("prepare_coding_agent_bridge_plan", HandOff::Follow, "")],
+        hand_offs: &[
+            ("prepare_coding_agent_bridge_plan", HandOff::Follow, ""),
+            (
+                "runs_on_this_machine",
+                HandOff::Reader,
+                "selects the prompt variant for offering the context tool. \
+                 context_tool_allowed independently checks the spawn clamp and Crew scope",
+            ),
+        ],
     },
     TurnProviderHolder {
         file: "crates/biorouter/src/agents/agent.rs",
@@ -3897,6 +3937,29 @@ fn the_turn_provider_census_catches_what_it_is_for() {
 #[test]
 fn the_turn_provider_never_decides_a_tier() {
     let tree = scan_tree();
+
+    // The name-based scanner intentionally ignores struct fields. Pin every use
+    // of the request provider carried by ContextActionContext, in dispatch order.
+    let actions: String = tree.production["crates/biorouter/src/agents/context_actions.rs"]
+        .iter()
+        .flat_map(|(_, line)| line.chars())
+        .filter(|ch| !ch.is_whitespace())
+        .collect();
+    let mut rest = actions.as_str();
+    for witness in [
+        "context.provider.get_model_config().context_limit()",
+        "context_usage(context.provider.as_ref(),",
+        "self.check_crew_before_request(id,context.provider,context.rebuilt_for_effort).await",
+        "compact_messages_with_notes(context.provider.as_ref(),",
+        "context.provider.get_name()",
+    ] {
+        let (before, after) = rest
+            .split_once(witness)
+            .unwrap_or_else(|| panic!("missing or reordered provider use: {witness}"));
+        assert!(!before.contains(".provider"), "unclassified context provider use before {witness}");
+        rest = after;
+    }
+    assert!(!rest.contains(".provider"), "unclassified context provider use");
     let holders: Vec<String> = TURN_PROVIDER_HOLDERS
         .iter()
         .map(|holder| {
@@ -5864,10 +5927,22 @@ fn tool_bridge_grants_and_issuance_have_no_extra_paths() {
             })
             .collect()
     };
+    // The constructor census counts both the shell builder's return type
+    // followed by its body and the constructor call inside.
+    assert!(
+        shell_builder.contains(")->BridgeGrant{"),
+        "the shell grant builder must account for one BridgeGrant reference in its signature"
+    );
     assert_eq!(
         count(&constructs),
-        BTreeMap::from([(AGENT, 1), (BRIDGE, 2), (DOOR, 1), (TURN, 1)]),
+        BTreeMap::from([(AGENT, 1), (BRIDGE, 2), (DOOR, 2), (TURN, 1)]),
         "unexpected BridgeGrant construction or reference (bridge.rs has the struct and impl)"
+    );
+    let shell_builder_ref = regex::Regex::new(r"\bbuild_grant\b").unwrap();
+    assert_eq!(
+        count(&shell_builder_ref),
+        BTreeMap::from([(DOOR, 2)]),
+        "only the shell issuer may reach the shell grant builder in production"
     );
     let internal_issuer = regex::Regex::new(r"\bissue_at_base\b").unwrap();
     assert_eq!(
