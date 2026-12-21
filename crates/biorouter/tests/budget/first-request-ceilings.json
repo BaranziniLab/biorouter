@@ -3,8 +3,8 @@
   "rosters": {
     "cli-default": {
       "macos": {
-        "total": 28351,
-        "system": 10002,
+        "total": 28328,
+        "system": 9979,
         "tools": 18349,
         "tool_count": 21,
         "blocks": {
@@ -26,7 +26,7 @@
           "capability developer": 50,
           "capability developer > Instructions": 598,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -115,8 +115,8 @@
         }
       },
       "linux": {
-        "total": 28350,
-        "system": 10001,
+        "total": 28327,
+        "system": 9978,
         "tools": 18349,
         "tool_count": 21,
         "blocks": {
@@ -138,7 +138,7 @@
           "capability developer": 50,
           "capability developer > Instructions": 597,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -227,8 +227,8 @@
         }
       },
       "windows": {
-        "total": 28305,
-        "system": 9956,
+        "total": 28282,
+        "system": 9933,
         "tools": 18349,
         "tool_count": 21,
         "blocks": {
@@ -250,7 +250,7 @@
           "capability developer": 50,
           "capability developer > Instructions": 552,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -341,9 +341,9 @@
     },
     "cli-code-execution-off": {
       "macos": {
-        "total": 47058,
-        "system": 9455,
-        "tools": 37603,
+        "total": 47015,
+        "system": 9432,
+        "tools": 37583,
         "tool_count": 82,
         "blocks": {
           "identity": 76,
@@ -362,7 +362,7 @@
           "capability developer": 44,
           "capability developer > Instructions": 598,
           "capability extensionmanager": 79,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 170,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -451,7 +451,7 @@
           "developer__shell_status": 482,
           "developer__text_editor": 682,
           "extensionmanager__delete_extension_package": 162,
-          "extensionmanager__install_extension": 210,
+          "extensionmanager__install_extension": 190,
           "extensionmanager__list_resources": 131,
           "extensionmanager__manage_extensions": 214,
           "extensionmanager__read_resource": 140,
@@ -509,9 +509,9 @@
         }
       },
       "linux": {
-        "total": 47057,
-        "system": 9454,
-        "tools": 37603,
+        "total": 47014,
+        "system": 9431,
+        "tools": 37583,
         "tool_count": 82,
         "blocks": {
           "identity": 76,
@@ -530,7 +530,7 @@
           "capability developer": 44,
           "capability developer > Instructions": 597,
           "capability extensionmanager": 79,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 170,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -619,7 +619,7 @@
           "developer__shell_status": 482,
           "developer__text_editor": 682,
           "extensionmanager__delete_extension_package": 162,
-          "extensionmanager__install_extension": 210,
+          "extensionmanager__install_extension": 190,
           "extensionmanager__list_resources": 131,
           "extensionmanager__manage_extensions": 214,
           "extensionmanager__read_resource": 140,
@@ -677,9 +677,9 @@
         }
       },
       "windows": {
-        "total": 47012,
-        "system": 9409,
-        "tools": 37603,
+        "total": 46969,
+        "system": 9386,
+        "tools": 37583,
         "tool_count": 82,
         "blocks": {
           "identity": 76,
@@ -698,7 +698,7 @@
           "capability developer": 44,
           "capability developer > Instructions": 552,
           "capability extensionmanager": 79,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 170,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -787,7 +787,7 @@
           "developer__shell_status": 482,
           "developer__text_editor": 682,
           "extensionmanager__delete_extension_package": 162,
-          "extensionmanager__install_extension": 210,
+          "extensionmanager__install_extension": 190,
           "extensionmanager__list_resources": 131,
           "extensionmanager__manage_extensions": 214,
           "extensionmanager__read_resource": 140,
@@ -847,8 +847,8 @@
     },
     "cli-small-local": {
       "macos": {
-        "total": 28806,
-        "system": 10614,
+        "total": 28783,
+        "system": 10591,
         "tools": 18192,
         "tool_count": 20,
         "blocks": {
@@ -870,7 +870,7 @@
           "capability developer": 50,
           "capability developer > Instructions": 598,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -978,8 +978,8 @@
         }
       },
       "linux": {
-        "total": 28805,
-        "system": 10613,
+        "total": 28782,
+        "system": 10590,
         "tools": 18192,
         "tool_count": 20,
         "blocks": {
@@ -1001,7 +1001,7 @@
           "capability developer": 50,
           "capability developer > Instructions": 597,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -1109,8 +1109,8 @@
         }
       },
       "windows": {
-        "total": 28760,
-        "system": 10568,
+        "total": 28737,
+        "system": 10545,
         "tools": 18192,
         "tool_count": 20,
         "blocks": {
@@ -1132,7 +1132,7 @@
           "capability developer": 50,
           "capability developer > Instructions": 552,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -1469,8 +1469,8 @@
     },
     "desktop": {
       "macos": {
-        "total": 39272,
-        "system": 13240,
+        "total": 39249,
+        "system": 13217,
         "tools": 26032,
         "tool_count": 60,
         "blocks": {
@@ -1498,7 +1498,7 @@
           "capability dictionary": 46,
           "capability dictionary > Instructions": 134,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -1634,8 +1634,8 @@
         }
       },
       "linux": {
-        "total": 39271,
-        "system": 13239,
+        "total": 39248,
+        "system": 13216,
         "tools": 26032,
         "tool_count": 60,
         "blocks": {
@@ -1663,7 +1663,7 @@
           "capability dictionary": 46,
           "capability dictionary > Instructions": 134,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -1799,8 +1799,8 @@
         }
       },
       "windows": {
-        "total": 39225,
-        "system": 13193,
+        "total": 39202,
+        "system": 13170,
         "tools": 26032,
         "tool_count": 60,
         "blocks": {
@@ -1828,7 +1828,7 @@
           "capability dictionary": 46,
           "capability dictionary > Instructions": 134,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -1966,8 +1966,8 @@
     },
     "desktop-copilot-not-allowed": {
       "macos": {
-        "total": 36100,
-        "system": 12737,
+        "total": 36077,
+        "system": 12714,
         "tools": 23363,
         "tool_count": 47,
         "blocks": {
@@ -1994,7 +1994,7 @@
           "capability dictionary": 46,
           "capability dictionary > Instructions": 134,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -2117,8 +2117,8 @@
         }
       },
       "linux": {
-        "total": 36099,
-        "system": 12736,
+        "total": 36076,
+        "system": 12713,
         "tools": 23363,
         "tool_count": 47,
         "blocks": {
@@ -2145,7 +2145,7 @@
           "capability dictionary": 46,
           "capability dictionary > Instructions": 134,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
@@ -2268,8 +2268,8 @@
         }
       },
       "windows": {
-        "total": 36053,
-        "system": 12690,
+        "total": 36030,
+        "system": 12667,
         "tools": 23363,
         "tool_count": 47,
         "blocks": {
@@ -2296,7 +2296,7 @@
           "capability dictionary": 46,
           "capability dictionary > Instructions": 134,
           "capability extensionmanager": 64,
-          "capability extensionmanager > Instructions": 612,
+          "capability extensionmanager > Instructions": 589,
           "capability knowledge": 140,
           "capability knowledge > Instructions": 1643,
           "capability memory": 20,
