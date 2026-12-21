@@ -43,6 +43,7 @@ async fn run_cli(root: &Path, binary: &Path, args: &[&str], agent_shell: bool) -
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", root)
+        .env("TMPDIR", root)
         .env("BIOROUTER_PATH_ROOT", root)
         .env("BIOROUTER_DISABLE_KEYRING", "true")
         .stdin(Stdio::null())
@@ -113,6 +114,7 @@ async fn crew_status_in_an_agents_shell_never_uses_the_key() {
     let captured = Arc::clone(&requests);
     let identity = Bytes::from(serde_json::to_vec(&descriptor.identity()).unwrap());
     let server = tokio::spawn(async move {
+        let mut clients = tokio::task::JoinSet::new();
         loop {
             let (stream, _) = listener.accept().await.unwrap();
             let captured = Arc::clone(&captured);
@@ -141,12 +143,12 @@ async fn crew_status_in_an_agents_shell_never_uses_the_key() {
                     Ok::<_, std::convert::Infallible>(response)
                 }
             });
-            // Discovery and authenticated requests use separate connections. This
-            // single-task fixture must finish one response before accepting the next.
-            let _ = http1::Builder::new()
-                .keep_alive(false)
-                .serve_connection(TokioIo::new(stream), service)
-                .await;
+            // Each client verifies identity over the same stream as its subsequent request.
+            clients.spawn(async move {
+                let _ = http1::Builder::new()
+                    .serve_connection(TokioIo::new(stream), service)
+                    .await;
+            });
         }
     });
 
