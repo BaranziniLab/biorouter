@@ -70,11 +70,26 @@ turn ended, show neither. The tool call's own row records that the prompt expire
 
 ## Direct requests in Completely Autonomous mode
 
-In eligible desktop chats, a new plain-text request for a single action can
-authorize that exact action once during its reply. This applies to [connecting
-to saved Crew and sending an exact Crew message](../crew/agents-and-chat-access.md#request-one-action-directly)
-and [first installs of verified BAAM packages](../extensions/installing-an-extension.md#from-a-chat).
-Normal privacy, sign-in and approval requirements still apply to other steps.
+In a desktop chat, a single plain-text instruction sent from the composer can
+authorize one matching action during that reply. You can use an existing chat.
+
+| Example request | What it covers |
+| --- | --- |
+| `Launch Crew` | Connect to your only verified saved connection. If you have several, name one, as in `Launch Crew chen-lab`. |
+| `Send "Plots are ready" to #methods on Crew chen-lab` | Send exactly those words to that channel on that connection. |
+| `Install biorouter-biomcp from BAAM` | Install a public first-party package for the first time if the listing and checksum match the bundled release. It stays disabled. |
+
+If the action changes or the request is ambiguous, the normal approval rules
+apply. [Crew access](../crew/agents-and-chat-access.md#request-one-action-directly)
+still requires sign-in and server trust. [BAAM installation](../extensions/installing-an-extension.md#from-a-chat)
+keeps enablement, updates and credentials separate.
+
+Auto also asks before recognized deletion commands remove a nonempty file or
+symlink directly in your home folder or under Desktop, Documents, Downloads,
+Pictures, Movies, Music or Projects, including their system-configured locations.
+It checks wildcard deletions there too.
+This check covers explicit paths that Biorouter can identify. It cannot predict
+every file a script might delete.
 
 ## What still asks, whatever your mode
 
