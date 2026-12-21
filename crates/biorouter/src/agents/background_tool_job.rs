@@ -380,14 +380,7 @@ pub(crate) async fn submit_with_fingerprint_and_turn(
         .context("Another process owns this store's background tool jobs")?;
     reconcile_with_lease(&manager, &store, &lease).await?;
     let admission = lease.admission.lock().await;
-    let key = serde_json::to_vec(&(
-        directory.to_string_lossy(),
-        session_id,
-        incarnation,
-        request_id,
-    ))?;
-    let digest = Sha256::digest(key);
-    let id = Uuid::from_bytes(digest[..16].try_into()?);
+    let id = job_id(&directory, session_id, incarnation, request_id)?;
     ensure!(
         !stop.is_cancelled(),
         "Background tool job was cancelled before submission"
@@ -438,6 +431,47 @@ pub(crate) async fn submit_with_fingerprint_and_turn(
         id,
         stop: stop.clone(),
     };
+    let (active, live) = register_live_job(directory, session_id, incarnation, id, tool_name, stop);
+    let worker_lease = Arc::clone(&lease);
+    tokio::spawn(async move {
+        let (_slot, _lease, _active, _live) = (slot, worker_lease, active, live);
+        if job.run(admitted).await.is_err() {
+            tracing::warn!(operation_id = %id, "Could not update background tool job");
+        } else {
+            cancel_on_drop.disarm();
+        }
+    });
+    drop(admission);
+    Ok(start_response(
+        session_id,
+        incarnation,
+        id,
+        tool_name,
+        JobState::Queued,
+        creating,
+    )
+    .await)
+}
+
+fn job_id(directory: &Path, session_id: &str, incarnation: i64, request_id: &str) -> Result<Uuid> {
+    let key = serde_json::to_vec(&(
+        directory.to_string_lossy(),
+        session_id,
+        incarnation,
+        request_id,
+    ))?;
+    let digest = Sha256::digest(key);
+    Ok(Uuid::from_bytes(digest[..16].try_into()?))
+}
+
+fn register_live_job(
+    directory: PathBuf,
+    session_id: &str,
+    incarnation: i64,
+    id: Uuid,
+    tool_name: &str,
+    stop: CancellationToken,
+) -> (ActiveWorkGuard, LiveGuard) {
     let cancellation_requested = Arc::new(AtomicBool::new(false));
     let active = ActiveWorkGuard::register(
         ActiveWorkKind::BackgroundTool,
@@ -464,26 +498,7 @@ pub(crate) async fn submit_with_fingerprint_and_turn(
             progress: None,
         },
     );
-    let live = LiveGuard(id);
-    let worker_lease = Arc::clone(&lease);
-    tokio::spawn(async move {
-        let (_slot, _lease, _active, _live) = (slot, worker_lease, active, live);
-        if job.run(admitted).await.is_err() {
-            tracing::warn!(operation_id = %id, "Could not update background tool job");
-        } else {
-            cancel_on_drop.disarm();
-        }
-    });
-    drop(admission);
-    Ok(start_response(
-        session_id,
-        incarnation,
-        id,
-        tool_name,
-        JobState::Queued,
-        creating,
-    )
-    .await)
+    (active, LiveGuard(id))
 }
 
 impl Job {

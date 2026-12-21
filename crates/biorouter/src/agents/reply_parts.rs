@@ -1349,6 +1349,74 @@ fn unrun_call_notice(names: &[String]) -> Message {
         .user_only()
 }
 
+async fn open_provider_stream(
+    provider: &dyn Provider,
+    system_prompt: &str,
+    messages: &[Message],
+    tools: &[Tool],
+    steering: Option<ProviderSteerReceiver>,
+    streaming: bool,
+    stream_open_start: std::time::Instant,
+) -> Result<MessageStream, ProviderError> {
+    // Capture errors during stream creation and return them as part of the stream
+    // so they can be handled by the existing error handling logic in the agent
+    // Marker semantics (deliberately explicit — the previous names were
+    // actively misleading, see the Stage 0 note in
+    // `docs/history/streaming-tool-call-ui-2026-07/tool-call-ui-latency-investigation.md` §4.4).
+    //
+    // `provider.stream()` returns as soon as the response *headers* arrive;
+    // token generation happens later, while the returned stream is polled.
+    // So the OPEN -> OPENED span is request-serialize + connect + TTFB
+    // ONLY, and is NOT comparable to the non-streaming pair below, which
+    // brackets an entire blocking generation. Three distinct spans:
+    //
+    //   OPEN      -> OPENED     : connect + TTFB
+    //   OPENED    -> EXHAUSTED  : generation (tokens streaming back)
+    //   OPEN      -> EXHAUSTED  : total
+    //
+    // The OPENED -> EXHAUSTED == generation identity holds ONLY on the
+    // streaming path. The non-streaming branch below funnels its single
+    // completed message through `stream_from_single_message` into the same
+    // `try_stream!`, so it also emits EXHAUSTED — but never an OPENED, and
+    // its EXHAUSTED total is the same span FULL_GENERATION_END already
+    // reported. Every marker therefore carries `streaming=<bool>` so a log
+    // that mixes both paths (which a single session does — see the
+    // investigation, §0) can be partitioned without inferring anything from
+    // line adjacency. Pair OPENED with EXHAUSTED only within streaming=true.
+    if streaming {
+        debug!(streaming, "WAITING_LLM_STREAM_OPEN");
+        let result = match steering {
+            Some(steering) => {
+                provider
+                    .stream_with_steering(system_prompt, messages, tools, steering)
+                    .await
+            }
+            None => provider.stream(system_prompt, messages, tools).await,
+        };
+        debug!(
+            streaming,
+            open_ms = stream_open_start.elapsed().as_millis() as u64,
+            "WAITING_LLM_STREAM_OPENED"
+        );
+        result
+    } else {
+        // Non-streaming: this pair brackets the FULL generation (request +
+        // connect + all tokens), unlike the streaming OPEN/OPENED pair.
+        debug!(streaming, "WAITING_LLM_FULL_GENERATION_START");
+        let complete_result = provider.complete(system_prompt, messages, tools).await;
+        debug!(
+            streaming,
+            total_ms = stream_open_start.elapsed().as_millis() as u64,
+            "WAITING_LLM_FULL_GENERATION_END"
+        );
+
+        match complete_result {
+            Ok((message, usage)) => Ok(stream_from_single_message(message, usage)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
 fn agent_facing_stream(
     mut stream: MessageStream,
     toolshim_interpreter: Option<OllamaInterpreter>,
@@ -1618,6 +1686,56 @@ impl Agent {
         }
     }
 
+    async fn prepare_extension_prompt(
+        &self,
+        session_id: &str,
+        prompt_tools: &[Tool],
+        tools: &[Tool],
+        bridge_replaces_tool_surface: bool,
+        code_execution_active: bool,
+    ) -> Result<(
+        Vec<crate::agents::extension::ExtensionInfo>,
+        Option<String>,
+        GuideSet,
+    )> {
+        // Prepare system prompt. The view's note names the enabled private
+        // extensions the privacy gates withheld from this public chat, so the
+        // model can tell the person why rather than call them "not loaded"
+        // (WP-22); it rides the system prompt for every provider, the
+        // coding-agent bridge's included.
+        let extensions_view = self.extension_manager.get_extensions_prompt_view().await;
+        let privacy_withheld_note = extensions_view.withheld_for_privacy;
+        let mut extensions_info = extensions_view.infos;
+        add_core_platform_capability(&mut extensions_info, prompt_tools);
+        attach_effective_tool_rosters(&mut extensions_info, prompt_tools, tools);
+        if bridge_replaces_tool_surface {
+            // A capability the bridge withholds on purpose says why, rather
+            // than reading as loaded with nothing to call.
+            crate::agents::agent::note_capabilities_withheld_from_the_bridge(&mut extensions_info);
+        }
+        let guides = GuideSet::extract(
+            &extensions_view.first_use_guide_keys,
+            &mut extensions_info,
+            !bridge_replaces_tool_surface,
+            code_execution_active,
+        );
+        if let Some(info) = extensions_info.iter().find(|info| {
+            info.classification == crate::agents::extension::ExtensionClassification::Capability
+                && info.name.eq_ignore_ascii_case("skills")
+                && !info.available_tools.is_empty()
+        }) {
+            let inventory =
+                crate::agents::skills_extension::session_skill_inventory_for_operations(
+                    self.config.session_manager.as_ref(),
+                    session_id,
+                    &info.available_tools,
+                )
+                .await?;
+            attach_skill_inventory(&mut extensions_info, &inventory);
+        }
+        Ok((extensions_info, privacy_withheld_note, guides))
+    }
+
     pub(super) async fn prepare_tools_and_prompt_for_provider(
         &self,
         session_id: &str,
@@ -1657,43 +1775,17 @@ impl Agent {
             None
         };
 
-        // Prepare system prompt. The view's note names the enabled private
-        // extensions the privacy gates withheld from this public chat, so the
-        // model can tell the person why rather than call them "not loaded"
-        // (WP-22); it rides the system prompt for every provider, the
-        // coding-agent bridge's included.
-        let extensions_view = self.extension_manager.get_extensions_prompt_view().await;
-        let privacy_withheld_note = extensions_view.withheld_for_privacy;
-        let mut extensions_info = extensions_view.infos;
         let prompt_tools = active_bridge_plan
             .map_or_else(|| effective_tools.as_slice(), |plan| plan.tools.as_slice());
-        add_core_platform_capability(&mut extensions_info, prompt_tools);
-        attach_effective_tool_rosters(&mut extensions_info, prompt_tools, &tools);
-        if active_bridge_plan.is_some() {
-            // A capability the bridge withholds on purpose says why, rather
-            // than reading as loaded with nothing to call.
-            crate::agents::agent::note_capabilities_withheld_from_the_bridge(&mut extensions_info);
-        }
-        let guides = GuideSet::extract(
-            &extensions_view.first_use_guide_keys,
-            &mut extensions_info,
-            active_bridge_plan.is_none(),
-            code_execution_active,
-        );
-        if let Some(info) = extensions_info.iter().find(|info| {
-            info.classification == crate::agents::extension::ExtensionClassification::Capability
-                && info.name.eq_ignore_ascii_case("skills")
-                && !info.available_tools.is_empty()
-        }) {
-            let inventory =
-                crate::agents::skills_extension::session_skill_inventory_for_operations(
-                    self.config.session_manager.as_ref(),
-                    session_id,
-                    &info.available_tools,
-                )
-                .await?;
-            attach_skill_inventory(&mut extensions_info, &inventory);
-        }
+        let (extensions_info, privacy_withheld_note, guides) = self
+            .prepare_extension_prompt(
+                session_id,
+                prompt_tools,
+                &tools,
+                bridge_replaces_tool_surface,
+                code_execution_active,
+            )
+            .await?;
 
         let model_config = provider.get_model_config();
 
@@ -1849,84 +1941,18 @@ impl Agent {
         let toolshim_tools = toolshim_tools.to_owned();
         let provider = provider.clone();
 
-        // Capture errors during stream creation and return them as part of the stream
-        // so they can be handled by the existing error handling logic in the agent
-        // Marker semantics (deliberately explicit — the previous names were
-        // actively misleading, see the Stage 0 note in
-        // `docs/history/streaming-tool-call-ui-2026-07/tool-call-ui-latency-investigation.md` §4.4).
-        //
-        // `provider.stream()` returns as soon as the response *headers* arrive;
-        // token generation happens later, while the returned stream is polled.
-        // So the OPEN -> OPENED span is request-serialize + connect + TTFB
-        // ONLY, and is NOT comparable to the non-streaming pair below, which
-        // brackets an entire blocking generation. Three distinct spans:
-        //
-        //   OPEN      -> OPENED     : connect + TTFB
-        //   OPENED    -> EXHAUSTED  : generation (tokens streaming back)
-        //   OPEN      -> EXHAUSTED  : total
-        //
-        // The OPENED -> EXHAUSTED == generation identity holds ONLY on the
-        // streaming path. The non-streaming branch below funnels its single
-        // completed message through `stream_from_single_message` into the same
-        // `try_stream!`, so it also emits EXHAUSTED — but never an OPENED, and
-        // its EXHAUSTED total is the same span FULL_GENERATION_END already
-        // reported. Every marker therefore carries `streaming=<bool>` so a log
-        // that mixes both paths (which a single session does — see the
-        // investigation, §0) can be partitioned without inferring anything from
-        // line adjacency. Pair OPENED with EXHAUSTED only within streaming=true.
         let streaming = provider.supports_streaming();
         let stream_open_start = std::time::Instant::now();
-        let stream_result = if streaming {
-            debug!(streaming, "WAITING_LLM_STREAM_OPEN");
-            let result = match steering {
-                Some(steering) => {
-                    provider
-                        .stream_with_steering(
-                            system_prompt.as_str(),
-                            messages_for_provider.messages(),
-                            &tools,
-                            steering,
-                        )
-                        .await
-                }
-                None => {
-                    provider
-                        .stream(
-                            system_prompt.as_str(),
-                            messages_for_provider.messages(),
-                            &tools,
-                        )
-                        .await
-                }
-            };
-            debug!(
-                streaming,
-                open_ms = stream_open_start.elapsed().as_millis() as u64,
-                "WAITING_LLM_STREAM_OPENED"
-            );
-            result
-        } else {
-            // Non-streaming: this pair brackets the FULL generation (request +
-            // connect + all tokens), unlike the streaming OPEN/OPENED pair.
-            debug!(streaming, "WAITING_LLM_FULL_GENERATION_START");
-            let complete_result = provider
-                .complete(
-                    system_prompt.as_str(),
-                    messages_for_provider.messages(),
-                    &tools,
-                )
-                .await;
-            debug!(
-                streaming,
-                total_ms = stream_open_start.elapsed().as_millis() as u64,
-                "WAITING_LLM_FULL_GENERATION_END"
-            );
-
-            match complete_result {
-                Ok((message, usage)) => Ok(stream_from_single_message(message, usage)),
-                Err(e) => Err(e),
-            }
-        };
+        let stream_result = open_provider_stream(
+            provider.as_ref(),
+            &system_prompt,
+            messages_for_provider.messages(),
+            &tools,
+            steering,
+            streaming,
+            stream_open_start,
+        )
+        .await;
 
         // If there was an error creating the stream, return a stream that yields that error
         let stream = match stream_result {

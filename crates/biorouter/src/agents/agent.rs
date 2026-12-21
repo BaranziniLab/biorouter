@@ -9971,7 +9971,7 @@ impl Agent {
     #[allow(clippy::too_many_arguments)]
     async fn inspect_and_gate_tool_requests(
         &self,
-        remaining_requests: &mut Vec<ToolRequest>,
+        remaining_requests: &mut [ToolRequest],
         admission_denials: Vec<InspectionResult>,
         conversation: &Conversation,
         biorouter_mode: BioRouterMode,
@@ -9985,53 +9985,14 @@ impl Agent {
         Vec<String>,
         Vec<(String, ToolStream)>,
     )> {
-        // Run all tool inspectors
         let mut inspection_results = self
-            .tool_inspection_manager
-            .inspect_tools(
+            .inspect_tools_with_hook_rewrites(
                 remaining_requests,
-                conversation.messages(),
+                conversation,
                 biorouter_mode,
                 session,
             )
             .await?;
-
-        // BR-19: apply any tool-input rewrite the PreToolUse hooks staged. The
-        // rewritten input has NOT been seen by the security/permission
-        // inspectors (they ran above, on the model's original arguments), so a
-        // rewrite must not be a hole around them: re-run every inspector except
-        // the hook one (re-running that would execute the user's hook commands
-        // twice and let a rewrite trigger another rewrite).
-        let rewrites = self.hooks_manager.take_tool_input_rewrites(&session.id);
-        if !rewrites.is_empty()
-            && crate::hooks::apply_tool_input_rewrites(remaining_requests, &rewrites) > 0
-        {
-            for request in remaining_requests
-                .iter()
-                .filter(|request| rewrites.contains_key(&request.id))
-            {
-                if let Ok(tool_call) = &request.tool_call {
-                    crate::permission::direct_request::revoke_for_attempt(
-                        &session.id,
-                        &tool_call.name,
-                    );
-                }
-            }
-            let mut revalidated = self
-                .tool_inspection_manager
-                .inspect_tools_excluding(
-                    &[crate::hooks::inspector::HOOK_INSPECTOR_NAME],
-                    remaining_requests,
-                    conversation.messages(),
-                    biorouter_mode,
-                    session,
-                )
-                .await?;
-            inspection_results.retain(|result| {
-                result.inspector_name == crate::hooks::inspector::HOOK_INSPECTOR_NAME
-            });
-            inspection_results.append(&mut revalidated);
-        }
 
         // #545: a bare tool name that matched no offered tool, or several, was
         // refused when the calls were first matched against the offered roster.
@@ -10132,6 +10093,91 @@ impl Agent {
         ))
     }
 
+    async fn inspect_tools_with_hook_rewrites(
+        &self,
+        requests: &mut [ToolRequest],
+        conversation: &Conversation,
+        biorouter_mode: BioRouterMode,
+        session: &Session,
+    ) -> Result<Vec<InspectionResult>> {
+        let mut inspection_results = self
+            .tool_inspection_manager
+            .inspect_tools(requests, conversation.messages(), biorouter_mode, session)
+            .await?;
+
+        // BR-19: apply any tool-input rewrite the PreToolUse hooks staged. The
+        // rewritten input has NOT been seen by the security/permission
+        // inspectors (they ran above, on the model's original arguments), so a
+        // rewrite must not be a hole around them: re-run every inspector except
+        // the hook one (re-running that would execute the user's hook commands
+        // twice and let a rewrite trigger another rewrite).
+        let rewrites = self.hooks_manager.take_tool_input_rewrites(&session.id);
+        if !rewrites.is_empty() && crate::hooks::apply_tool_input_rewrites(requests, &rewrites) > 0
+        {
+            for request in requests
+                .iter()
+                .filter(|request| rewrites.contains_key(&request.id))
+            {
+                if let Ok(tool_call) = &request.tool_call {
+                    crate::permission::direct_request::revoke_for_attempt(
+                        &session.id,
+                        &tool_call.name,
+                    );
+                }
+            }
+            let mut revalidated = self
+                .tool_inspection_manager
+                .inspect_tools_excluding(
+                    &[crate::hooks::inspector::HOOK_INSPECTOR_NAME],
+                    requests,
+                    conversation.messages(),
+                    biorouter_mode,
+                    session,
+                )
+                .await?;
+            inspection_results.retain(|result| {
+                result.inspector_name == crate::hooks::inspector::HOOK_INSPECTOR_NAME
+            });
+            inspection_results.append(&mut revalidated);
+        }
+        Ok(inspection_results)
+    }
+
+    fn tool_execution_audit(
+        original: Option<&CallToolRequestParams>,
+        executed: Option<&CallToolRequestParams>,
+    ) -> Option<Value> {
+        let (original, executed) = (original?, executed?);
+        let original = serde_json::to_value(original).ok();
+        let executed = serde_json::to_value(executed).ok();
+        (original != executed).then(|| {
+            serde_json::json!({
+                "providerAuthored": original,
+                "actuallyExecuted": executed,
+            })
+        })
+    }
+
+    fn attach_tool_execution_audit(output: &mut ToolResult<CallToolResult>, audit: Value) {
+        match output {
+            Ok(result) => {
+                let meta = result.meta.get_or_insert_with(rmcp::model::Meta::new);
+                meta.0.insert("biorouterToolExecution".to_string(), audit);
+            }
+            Err(error) => {
+                let mut data = match error.data.take() {
+                    Some(Value::Object(data)) => data,
+                    Some(data) => {
+                        serde_json::Map::from_iter([("providerErrorData".to_string(), data)])
+                    }
+                    None => serde_json::Map::new(),
+                };
+                data.insert("biorouterToolExecution".to_string(), audit);
+                error.data = Some(Value::Object(data));
+            }
+        }
+    }
+
     /// Integrate one completed tool result: validate it before persistence,
     /// classify a failure (BR-51), note extension-install failures, record it for
     /// PostToolUse hooks, and write it into the request's response slot.
@@ -10179,23 +10225,10 @@ impl Agent {
             Err(_) => true,
             Ok(result) => result.is_error == Some(true),
         };
-        let execution_audit = if let (Some(original), Some(executed)) = (
+        let execution_audit = Self::tool_execution_audit(
             request_to_original_tool_call.get(&request_id),
             request_to_executed_tool_call.get(&request_id),
-        ) {
-            let original = serde_json::to_value(original).ok();
-            let executed = serde_json::to_value(executed).ok();
-            if original != executed {
-                Some(serde_json::json!({
-                    "providerAuthored": original,
-                    "actuallyExecuted": executed,
-                }))
-            } else {
-                None
-            }
-        } else {
-            None
-        };
+        );
 
         // OP-P0-04: one projection turns the result into what the model reads.
         // It frames tool output as untrusted data before it re-enters the
@@ -10243,23 +10276,7 @@ impl Agent {
             }
         }
         if let Some(audit) = execution_audit {
-            match &mut output {
-                Ok(result) => {
-                    let meta = result.meta.get_or_insert_with(rmcp::model::Meta::new);
-                    meta.0.insert("biorouterToolExecution".to_string(), audit);
-                }
-                Err(error) => {
-                    let mut data = match error.data.take() {
-                        Some(Value::Object(data)) => data,
-                        Some(data) => {
-                            serde_json::Map::from_iter([("providerErrorData".to_string(), data)])
-                        }
-                        None => serde_json::Map::new(),
-                    };
-                    data.insert("biorouterToolExecution".to_string(), audit);
-                    error.data = Some(Value::Object(data));
-                }
-            }
+            Self::attach_tool_execution_audit(&mut output, audit);
         }
         if let Some(error) = &tool_error {
             debug!(
@@ -12328,65 +12345,15 @@ impl Agent {
             );
         }
         if tool_call.name == CONTEXT_TOOL_NAME {
-            if !collect_receipts || !self.context_tool_allowed(&session.id).await {
-                return (
+            return self
+                .dispatch_context_tool_call(
+                    tool_call,
                     request_id,
-                    Err(ErrorData::new(
-                        ErrorCode::INVALID_REQUEST,
-                        "Context is unavailable",
-                        None,
-                    )),
-                );
-            }
-            match super::reply_parts::take_background_option(&mut tool_call) {
-                Ok(false) if tool_call.task.is_none() => {}
-                Ok(_) => {
-                    return (
-                        request_id,
-                        Err(ErrorData::new(
-                            ErrorCode::INVALID_REQUEST,
-                            "Context requires a foreground call",
-                            None,
-                        )),
-                    )
-                }
-                Err(error) => return (request_id, Err(error)),
-            }
-            let result = ACTIVE_CONTEXT_BATCH
-                .try_with(|batch| {
-                    let batch = batch.as_ref().filter(|batch| {
-                        batch.session_id == session.id && batch.request_ids.contains(&request_id)
-                    })?;
-                    if is_token_cancelled(&cancellation_token) {
-                        return None;
-                    }
-                    let mut actions = batch.actions.lock().ok()?;
-                    let before = actions.len();
-                    let result = context_tool::dispatch(
-                        &batch.status,
-                        &mut actions,
-                        &request_id,
-                        tool_call.arguments.as_ref(),
-                    );
-                    if !batch.may_mutate && actions.len() > before {
-                        actions.truncate(before);
-                        return Some(CallToolResult::error(vec![rmcp::model::Content::text(
-                            "Context changes are unavailable during signed reasoning replay.",
-                        )]));
-                    }
-                    Some(result)
-                })
-                .ok()
-                .flatten()
-                .ok_or_else(|| {
-                    ErrorData::new(
-                        ErrorCode::INVALID_REQUEST,
-                        "Context is available only as a direct tool in the active model reply.",
-                        None,
-                    )
-                })
-                .map(|result| ToolCallResult::from(Ok(result)));
-            return (request_id, result);
+                    cancellation_token,
+                    session,
+                    collect_receipts,
+                )
+                .await;
         }
         match self.take_background_option(&mut tool_call, session).await {
             Ok(false) => {
@@ -12454,6 +12421,75 @@ impl Agent {
         .map(|receipt| ToolCallResult::from(Ok(receipt)))
         .map_err(|error| ErrorData::new(ErrorCode::INTERNAL_ERROR, error.to_string(), None));
         (request_id, started)
+    }
+
+    async fn dispatch_context_tool_call(
+        &self,
+        mut tool_call: CallToolRequestParams,
+        request_id: String,
+        cancellation_token: Option<CancellationToken>,
+        session: &Session,
+        collect_receipts: bool,
+    ) -> (String, Result<ToolCallResult, ErrorData>) {
+        if !collect_receipts || !self.context_tool_allowed(&session.id).await {
+            return (
+                request_id,
+                Err(ErrorData::new(
+                    ErrorCode::INVALID_REQUEST,
+                    "Context is unavailable",
+                    None,
+                )),
+            );
+        }
+        match super::reply_parts::take_background_option(&mut tool_call) {
+            Ok(false) if tool_call.task.is_none() => {}
+            Ok(_) => {
+                return (
+                    request_id,
+                    Err(ErrorData::new(
+                        ErrorCode::INVALID_REQUEST,
+                        "Context requires a foreground call",
+                        None,
+                    )),
+                )
+            }
+            Err(error) => return (request_id, Err(error)),
+        }
+        let result = ACTIVE_CONTEXT_BATCH
+            .try_with(|batch| {
+                let batch = batch.as_ref().filter(|batch| {
+                    batch.session_id == session.id && batch.request_ids.contains(&request_id)
+                })?;
+                if is_token_cancelled(&cancellation_token) {
+                    return None;
+                }
+                let mut actions = batch.actions.lock().ok()?;
+                let before = actions.len();
+                let result = context_tool::dispatch(
+                    &batch.status,
+                    &mut actions,
+                    &request_id,
+                    tool_call.arguments.as_ref(),
+                );
+                if !batch.may_mutate && actions.len() > before {
+                    actions.truncate(before);
+                    return Some(CallToolResult::error(vec![rmcp::model::Content::text(
+                        "Context changes are unavailable during signed reasoning replay.",
+                    )]));
+                }
+                Some(result)
+            })
+            .ok()
+            .flatten()
+            .ok_or_else(|| {
+                ErrorData::new(
+                    ErrorCode::INVALID_REQUEST,
+                    "Context is available only as a direct tool in the active model reply.",
+                    None,
+                )
+            })
+            .map(|result| ToolCallResult::from(Ok(result)));
+        (request_id, result)
     }
 
     async fn take_background_option(

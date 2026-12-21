@@ -929,6 +929,53 @@ impl BridgeGrant {
             .map(|(incarnation, _)| *incarnation);
         let background = prepare_background_request(&mut call, tool, background_incarnation)?;
         self.dispatcher.preflight(&self.session.id, &call).await?;
+        let mut call = self
+            .inspect_and_approve_call(&name, request_id, call)
+            .await?;
+        if !crate::agents::agent::is_spawn_tool_call(call.name.as_ref()) {
+            self.apply_vault(&mut call);
+        }
+
+        self.require_live_request()?;
+        if background_incarnation.is_some()
+            && call
+                .arguments
+                .as_ref()
+                .is_some_and(|args| args.contains_key(BACKGROUND_FIELD))
+        {
+            return Err("A tool rewrite cannot set the host background option".into());
+        }
+        if let Some((incarnation, request_id, fingerprint)) = background {
+            if call.name != name.as_str() {
+                return Err("A tool rewrite cannot change the target of a background job".into());
+            }
+            crate::agents::agent::check_background_hooks(&self.hooks, &self.session, &name).await?;
+            return self
+                .dispatcher
+                .dispatch_background(
+                    BridgeBackgroundRequest {
+                        session_id: &self.session.id,
+                        incarnation,
+                        request_id: &request_id,
+                        fingerprint: &fingerprint,
+                        capability: self.capability,
+                    },
+                    call,
+                    cancel,
+                )
+                .await;
+        }
+        self.dispatcher
+            .dispatch(&self.session.id, call, self.capability, cancel)
+            .await
+    }
+
+    async fn inspect_and_approve_call(
+        &self,
+        name: &str,
+        request_id: String,
+        call: CallToolRequestParams,
+    ) -> Result<CallToolRequestParams, String> {
         let mut requests = vec![ToolRequest {
             id: request_id,
             tool_call: Ok(call),
@@ -989,52 +1036,16 @@ impl BridgeGrant {
                         "`{name}` needs your approval for this call, and a shell command can't wait for one. Call it directly in the chat."
                     ));
                 }
-                self.await_approval(&name, &pending, &inspections).await?;
+                self.await_approval(name, &pending, &inspections).await?;
                 pending
             }
         };
-        let mut call = approved.tool_call.map_err(|e| {
+        approved.tool_call.map_err(|e| {
             format!(
                 "`{name}` was approved but is not a usable call: {}",
                 bridged_call_error_text(&e)
             )
-        })?;
-        if !crate::agents::agent::is_spawn_tool_call(call.name.as_ref()) {
-            self.apply_vault(&mut call);
-        }
-
-        self.require_live_request()?;
-        if background_incarnation.is_some()
-            && call
-                .arguments
-                .as_ref()
-                .is_some_and(|args| args.contains_key(BACKGROUND_FIELD))
-        {
-            return Err("A tool rewrite cannot set the host background option".into());
-        }
-        if let Some((incarnation, request_id, fingerprint)) = background {
-            if call.name != name.as_str() {
-                return Err("A tool rewrite cannot change the target of a background job".into());
-            }
-            crate::agents::agent::check_background_hooks(&self.hooks, &self.session, &name).await?;
-            return self
-                .dispatcher
-                .dispatch_background(
-                    BridgeBackgroundRequest {
-                        session_id: &self.session.id,
-                        incarnation,
-                        request_id: &request_id,
-                        fingerprint: &fingerprint,
-                        capability: self.capability,
-                    },
-                    call,
-                    cancel,
-                )
-                .await;
-        }
-        self.dispatcher
-            .dispatch(&self.session.id, call, self.capability, cancel)
-            .await
+        })
     }
 
     fn require_live_request(&self) -> Result<(), String> {

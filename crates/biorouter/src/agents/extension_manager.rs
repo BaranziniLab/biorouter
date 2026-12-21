@@ -196,6 +196,97 @@ pub enum ExtensionOrigin {
     SessionClient,
 }
 
+struct AdmittedToolCall {
+    prefixed_name: String,
+    client_name: String,
+    client: McpClientBox,
+    client_config: ExtensionConfig,
+    extension_origin: ExtensionOrigin,
+    trusted_bundled: bool,
+    tool_name: String,
+    computer_use: bool,
+    computer_permit: Option<crate::security::computer_use::ComputerUsePermit>,
+    browser_permit: Option<crate::security::browser_use::BrowserPermit>,
+    can_wait: bool,
+    file_admission: Option<crate::folder_access::FileAdmission>,
+    arguments: Option<rmcp::model::JsonObject>,
+    figure: Option<FigureCall>,
+}
+
+impl AdmittedToolCall {
+    fn dispatch_meta(
+        &mut self,
+        session_id: &str,
+        cap: crate::privacy::CallCapability,
+        progress_token: Option<String>,
+        tool_call: &CallToolRequestParams,
+    ) -> (McpMeta, bool) {
+        // Issue #56: built HERE, not inside the future below. `register_dispatch()`
+        // already runs on this side of the boundary, so it costs nothing — and it
+        // is what keeps the capability a value that was decided at admission
+        // rather than something re-derived on the far side of the dispatch
+        // semaphore, minutes later, against whatever provider is bound by then.
+        let mut meta = dispatch_meta(
+            session_id,
+            cap,
+            &self.client_name,
+            progress_token,
+            self.extension_origin,
+        );
+        let tool_door = if self.tool_name == "shell"
+            && is_foreground_shell(tool_call)
+            && is_bundled_developer(&self.client_config, self.trusted_bundled)
+        {
+            SHELL_TOOL_DOOR
+                .try_with(|(owner, url)| Arc::ptr_eq(owner, &self.client).then(|| url.clone()))
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
+        let diagnostics_enabled = apply_dispatch_admissions(
+            &mut meta,
+            &self.client_config,
+            self.computer_permit.as_ref(),
+            self.file_admission.as_ref(),
+            tool_door,
+        );
+        (meta.browser_permit, meta.can_ask) =
+            (self.browser_permit.take(), meta.can_ask && self.can_wait);
+        (meta, diagnostics_enabled)
+    }
+
+    fn direct_request_owner(
+        &self,
+        session_id: &str,
+        requested_name: &str,
+    ) -> Option<(crate::config::BioRouterMode, String)> {
+        // Verify the owner from the same admitted snapshot as the dispatched client.
+        DIRECT_REQUEST_LOOP_DISPATCH
+            .try_with(|mode| {
+                let owner = match requested_name {
+                    "crew__change" if self.tool_name == "change" => Some("crew"),
+                    "extensionmanager__install_extension" if self.tool_name == "install_extension" => {
+                        Some("extensionmanager")
+                    }
+                    _ => None,
+                };
+                if self.trusted_bundled
+                    && self.extension_origin != ExtensionOrigin::SessionClient
+                    && matches!(&self.client_config, ExtensionConfig::Platform { name, .. }
+                    if Some(name.as_str()) == owner && self.client_name == name.as_str())
+                {
+                    Some((*mode, session_id.to_owned()))
+                } else {
+                    crate::permission::direct_request::revoke_for_attempt(session_id, requested_name);
+                    None
+                }
+            })
+            .ok()
+            .flatten()
+    }
+}
+
 struct Extension {
     registration: uuid::Uuid,
     pub config: ExtensionConfig,
@@ -4926,55 +5017,7 @@ impl ExtensionManager {
         let client_futures = clients.into_iter().map(|(name, config, client, family, registration)| {
             let ext_name = name.clone();
             async move {
-                let per_ext = async {
-                    let cancel_token = CancellationToken::default();
-                    let mut tools = Vec::new();
-                    let client_guard = &*client;
-                    let mut client_tools = match client_guard
-                        .list_tools(None, cancel_token.clone())
-                        .await
-                    {
-                        Ok(t) => t,
-                        Err(e) => {
-                            warn!(extension = %ext_name, error = %e, "Failed to list tools");
-                            return vec![];
-                        }
-                    };
-
-                    loop {
-                        for tool in client_tools.tools {
-                            if config.is_tool_available(&tool.name) {
-                                tools.push(Tool {
-                                    name: format!("{}__{}", name, tool.name).into(),
-                                    description: tool.description,
-                                    input_schema: tool.input_schema,
-                                    annotations: tool.annotations,
-                                    output_schema: tool.output_schema,
-                                    icons: tool.icons,
-                                    title: tool.title,
-                                    meta: tool.meta,
-                                });
-                            }
-                        }
-
-                        if client_tools.next_cursor.is_none() {
-                            break;
-                        }
-
-                        client_tools = match client_guard
-                            .list_tools(client_tools.next_cursor, cancel_token.clone())
-                            .await
-                        {
-                            Ok(t) => t,
-                            Err(e) => {
-                                warn!(extension = %ext_name, error = %e, "Failed to list tools (pagination)");
-                                break;
-                            }
-                        };
-                    }
-
-                    tools
-                };
+                let per_ext = Self::fetch_extension_tools(&name, &config, &client);
 
                 // 10s cap per extension — a hanging MCP server (e.g. one waiting on a DB
                 // it can't reach) must not block tool listing for all other extensions.
@@ -5014,6 +5057,56 @@ impl ExtensionManager {
             keys,
             door_owners,
         })
+    }
+
+    async fn fetch_extension_tools(
+        name: &str,
+        config: &ExtensionConfig,
+        client: &McpClientBox,
+    ) -> Vec<Tool> {
+        let cancel_token = CancellationToken::default();
+        let mut tools = Vec::new();
+        let mut client_tools = match client.list_tools(None, cancel_token.clone()).await {
+            Ok(t) => t,
+            Err(e) => {
+                warn!(extension = %name, error = %e, "Failed to list tools");
+                return vec![];
+            }
+        };
+
+        loop {
+            for tool in client_tools.tools {
+                if config.is_tool_available(&tool.name) {
+                    tools.push(Tool {
+                        name: format!("{}__{}", name, tool.name).into(),
+                        description: tool.description,
+                        input_schema: tool.input_schema,
+                        annotations: tool.annotations,
+                        output_schema: tool.output_schema,
+                        icons: tool.icons,
+                        title: tool.title,
+                        meta: tool.meta,
+                    });
+                }
+            }
+
+            if client_tools.next_cursor.is_none() {
+                break;
+            }
+
+            client_tools = match client
+                .list_tools(client_tools.next_cursor, cancel_token.clone())
+                .await
+            {
+                Ok(t) => t,
+                Err(e) => {
+                    warn!(extension = %name, error = %e, "Failed to list tools (pagination)");
+                    break;
+                }
+            };
+        }
+
+        tools
     }
 
     /// Get the extension prompt including client instructions
@@ -6054,78 +6147,8 @@ impl ExtensionManager {
         cancellation_token: CancellationToken,
         collect_receipts: bool,
     ) -> Result<ToolCallResult> {
-        let (prefixed_name, crew) = self
-            .authorize_requested_tool(session_id, &tool_call)
-            .await?;
-        // Dispatch tool call based on the prefix naming convention. The client
-        // and the config that authorizes it come out of ONE snapshot — see
-        // `get_client_for_tool`.
-        let (
-            client_name,
-            client,
-            client_config,
-            ext_class,
-            extension_origin,
-            free_text,
-            trusted_bundled,
-        ) = self
-            .get_client_for_tool(&prefixed_name)
-            .await
-            .ok_or_else(|| unroutable_tool_error(&prefixed_name, tool_call.name.as_ref()))?;
-
-        // Unconditional: the config was resolved with the client, so there is no
-        // "the extension has gone" branch that could skip the check rather than
-        // fail it.
-        let tool_name = configured_tool_name(
-            &prefixed_name,
-            tool_call.name.as_ref(),
-            &client_name,
-            &client_config,
-        )?;
-
-        if crew.is_scoped_session(session_id).await {
-            anyhow::ensure!(matches!(&client_config, ExtensionConfig::Platform { name, .. } if name == "crew" || name == "todo"),
-                "Crew tools must resolve to the built-in scoped extension, not an external tool with a similar name.");
-        }
-        let computer_use = matches!(&client_config, ExtensionConfig::Builtin { name, .. } if name == "computercontroller");
-        let (computer_permit, browser_permit, can_wait) = self
-            .admit_agent_capabilities(
-                session_id,
-                &client_config,
-                &prefixed_name,
-                tool_call.arguments.as_ref(),
-                cap,
-                &cancellation_token,
-            )
-            .await?;
-
-        let scanned = ScannedCall::new(&tool_call, free_text);
-        self.authorize_dispatch_boundaries(session_id, &client_name, &ext_class, cap, scanned)
-            .await?;
-
-        let file_admission = self
-            .admit_file_access(
-                session_id,
-                &prefixed_name,
-                &tool_name,
-                &client_config,
-                &tool_call,
-                &cancellation_token,
-            )
-            .await?;
-
-        // Issue #56, O5's second trigger. See [`Self::ratchet_for_private_extension`],
-        // where the whole rationale lives; it is a separate function for
-        // `cross_affiliation_denial`'s reason verbatim — the repo's
-        // `clippy::too_many_lines` baseline caps this one — and it is still called
-        // from ABOVE `let fut = async move`, so it fires at admission.
-        if cap.enforced() && ext_class.tier.is_private() {
-            self.ratchet_for_private_extension(session_id, &client_name, &ext_class)
-                .await?;
-        }
-
-        let (arguments, figure) = self
-            .with_its_figure(session_id, cap, &client_config, &tool_name, &tool_call)
+        let mut admitted = self
+            .admit_resolved_tool_call(session_id, &tool_call, cap, &cancellation_token)
             .await?;
         // BR-54: on a shared (pooled) client this mints a per-dispatch progress
         // token and returns a receiver that gets ONLY this dispatch's
@@ -6136,70 +6159,32 @@ impl ExtensionManager {
         // still real work (it mints a progress token and installs a routing
         // entry) and keeps its own span.
         let (progress_token, notifications_receiver) =
-            register_dispatch_notifications(&client).await;
+            register_dispatch_notifications(&admitted.client).await;
         let session_id = session_id.to_string();
 
-        // Issue #56: built HERE, not inside the future below. `register_dispatch()`
-        // already runs on this side of the boundary, so it costs nothing — and it
-        // is what keeps the capability a value that was decided at admission
-        // rather than something re-derived on the far side of the dispatch
-        // semaphore, minutes later, against whatever provider is bound by then.
-        let mut meta = dispatch_meta(
-            &session_id,
-            cap,
-            &client_name,
-            progress_token,
-            extension_origin,
-        );
-        let tool_door = if tool_name == "shell"
-            && is_foreground_shell(&tool_call)
-            && is_bundled_developer(&client_config, trusted_bundled)
-        {
-            SHELL_TOOL_DOOR
-                .try_with(|(owner, url)| Arc::ptr_eq(owner, &client).then(|| url.clone()))
-                .ok()
-                .flatten()
-        } else {
-            None
-        };
-        let diagnostics_enabled = apply_dispatch_admissions(
-            &mut meta,
-            &client_config,
-            computer_permit.as_ref(),
-            file_admission.as_ref(),
-            tool_door,
-        );
-        (meta.browser_permit, meta.can_ask) = (browser_permit, meta.can_ask && can_wait);
+        let (meta, diagnostics_enabled) =
+            admitted.dispatch_meta(&session_id, cap, progress_token, &tool_call);
         // DR-33, design §2.6. Decided here, at admission, off the same sample.
-        let private_content =
-            self.private_content_probe(&client_name, &tool_name, arguments.as_ref(), cap);
-
-        // Verify the owner from the same admitted snapshot as the dispatched client.
-        let direct_request = DIRECT_REQUEST_LOOP_DISPATCH
-            .try_with(|mode| {
-                let owner = match tool_call.name.as_ref() {
-                    "crew__change" if tool_name == "change" => Some("crew"),
-                    "extensionmanager__install_extension" if tool_name == "install_extension" => {
-                        Some("extensionmanager")
-                    }
-                    _ => None,
-                };
-                if trusted_bundled
-                    && extension_origin != ExtensionOrigin::SessionClient
-                    && matches!(&client_config, ExtensionConfig::Platform { name, .. }
-                    if Some(name.as_str()) == owner && client_name == *name)
-                {
-                    Some((*mode, session_id.clone()))
-                } else {
-                    crate::permission::direct_request::revoke_for_attempt(
-                        &session_id,
-                        tool_call.name.as_ref(),
-                    );
-                    None
-                }
-            })
-            .ok()
-            .flatten();
+        let private_content = self.private_content_probe(
+            &admitted.client_name,
+            &admitted.tool_name,
+            admitted.arguments.as_ref(),
+            cap,
+        );
+        let direct_request = admitted.direct_request_owner(&session_id, tool_call.name.as_ref());
+        let AdmittedToolCall {
+            prefixed_name,
+            client,
+            client_config,
+            trusted_bundled,
+            tool_name,
+            computer_use,
+            computer_permit,
+            file_admission,
+            arguments,
+            figure,
+            ..
+        } = admitted;
         let slot = self.provider.clone();
         let figure_cancellation = cancellation_token.clone();
         let fut = async move {
@@ -6261,6 +6246,99 @@ impl ExtensionManager {
             );
         }
         Ok(call)
+    }
+
+    async fn admit_resolved_tool_call(
+        &self,
+        session_id: &str,
+        tool_call: &CallToolRequestParams,
+        cap: crate::privacy::CallCapability,
+        cancellation_token: &CancellationToken,
+    ) -> Result<AdmittedToolCall> {
+        let (prefixed_name, crew) = self.authorize_requested_tool(session_id, tool_call).await?;
+        // Dispatch tool call based on the prefix naming convention. The client
+        // and the config that authorizes it come out of ONE snapshot — see
+        // `get_client_for_tool`.
+        let (
+            client_name,
+            client,
+            client_config,
+            ext_class,
+            extension_origin,
+            free_text,
+            trusted_bundled,
+        ) = self
+            .get_client_for_tool(&prefixed_name)
+            .await
+            .ok_or_else(|| unroutable_tool_error(&prefixed_name, tool_call.name.as_ref()))?;
+
+        // Unconditional: the config was resolved with the client, so there is no
+        // "the extension has gone" branch that could skip the check rather than
+        // fail it.
+        let tool_name = configured_tool_name(
+            &prefixed_name,
+            tool_call.name.as_ref(),
+            &client_name,
+            &client_config,
+        )?;
+
+        if crew.is_scoped_session(session_id).await {
+            anyhow::ensure!(matches!(&client_config, ExtensionConfig::Platform { name, .. } if name == "crew" || name == "todo"),
+                "Crew tools must resolve to the built-in scoped extension, not an external tool with a similar name.");
+        }
+        let computer_use = matches!(&client_config, ExtensionConfig::Builtin { name, .. } if name == "computercontroller");
+        let (computer_permit, browser_permit, can_wait) = self
+            .admit_agent_capabilities(
+                session_id,
+                &client_config,
+                &prefixed_name,
+                tool_call.arguments.as_ref(),
+                cap,
+                cancellation_token,
+            )
+            .await?;
+
+        let scanned = ScannedCall::new(tool_call, free_text);
+        self.authorize_dispatch_boundaries(session_id, &client_name, &ext_class, cap, scanned)
+            .await?;
+
+        let file_admission = self
+            .admit_file_access(
+                session_id,
+                &prefixed_name,
+                &tool_name,
+                &client_config,
+                tool_call,
+                cancellation_token,
+            )
+            .await?;
+
+        // Issue #56, O5's second trigger. See [`Self::ratchet_for_private_extension`],
+        // where the rationale lives. This runs before building the dispatch future.
+        if cap.enforced() && ext_class.tier.is_private() {
+            self.ratchet_for_private_extension(session_id, &client_name, &ext_class)
+                .await?;
+        }
+
+        let (arguments, figure) = self
+            .with_its_figure(session_id, cap, &client_config, &tool_name, tool_call)
+            .await?;
+        Ok(AdmittedToolCall {
+            prefixed_name,
+            client_name,
+            client,
+            client_config,
+            extension_origin,
+            trusted_bundled,
+            tool_name,
+            computer_use,
+            computer_permit,
+            browser_permit,
+            can_wait,
+            file_admission,
+            arguments,
+            figure,
+        })
     }
 
     /// The call's arguments. One that names a figure of this chat also carries what that figure is

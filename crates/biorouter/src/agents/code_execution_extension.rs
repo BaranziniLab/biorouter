@@ -150,6 +150,18 @@ const BOA_RUNTIME_LIMIT_PANIC: &str =
     "The RuntimeLimit native error cannot be converted to an opaque type.";
 static INSTALL_JS_PANIC_HOOK: Once = Once::new();
 
+type ObservedSubCallOutcome = (
+    (
+        Result<String, ScriptFailure>,
+        &'static str,
+        Option<String>,
+        Vec<TodoTaskRecord>,
+        Option<OperationOutcome>,
+        bool,
+    ),
+    StatusReading,
+);
+
 type ToolCallRequest = (
     String,
     String,
@@ -4640,7 +4652,7 @@ impl CodeExecutionClient {
     /// [`Self::dispatch_sub_call`], plus what the result says about a job
     /// (for `wait_for`) and whether the poll pacing held the call. `pacing`
     /// is how a held call is reported (`tool_monitor::poll_pacing`).
-    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    #[allow(clippy::too_many_arguments)]
     async fn dispatch_sub_call_observed(
         session_id: &str,
         cap: crate::privacy::CallCapability,
@@ -4650,17 +4662,7 @@ impl CodeExecutionClient {
         collected_artifacts: &Arc<Mutex<CollectedArtifacts>>,
         cancellation_token: &CancellationToken,
         pacing: PacingMode,
-    ) -> (
-        (
-            Result<String, ScriptFailure>,
-            &'static str,
-            Option<String>,
-            Vec<TodoTaskRecord>,
-            Option<OperationOutcome>,
-            bool,
-        ),
-        StatusReading,
-    ) {
+    ) -> ObservedSubCallOutcome {
         // Issue #141, as DEFENCE IN DEPTH — not as the path the model takes.
         //
         // A script cannot name an arbitrary tool: every sandbox tool call comes
@@ -4723,39 +4725,14 @@ impl CodeExecutionClient {
             .await
             {
                 Ok(result) => {
-                    let (operation, reading) = Self::read_sub_call_status(tool_name, &result);
-                    if result.is_error != Some(true)
-                        && !cancellation_token.is_cancelled()
-                        && operation
-                            .as_ref()
-                            .is_none_or(|outcome| outcome.status == OperationStatus::Completed)
-                        && reading.activity != JobActivity::Active
-                    {
-                        collected_artifacts
-                            .lock()
-                            .await
-                            .successful_tools
-                            .insert(tool_name.to_string());
-                    }
-                    let (value, kind, user) =
-                        Self::completed_sub_call_outcome(tool_name, &result, collected_artifacts)
-                            .await;
-                    let todo_tasks = if value.is_ok() {
-                        todo_tasks_from_result(tool_name, arguments, &result)
-                    } else {
-                        Vec::new()
-                    };
-                    (
-                        (
-                            value,
-                            kind,
-                            user,
-                            todo_tasks,
-                            operation,
-                            Self::has_builtin_file_writer_provenance(&result),
-                        ),
-                        reading,
+                    Self::observe_completed_sub_call(
+                        tool_name,
+                        arguments,
+                        &result,
+                        collected_artifacts,
+                        cancellation_token,
                     )
+                    .await
                 }
                 Err(e) => {
                     let provenance = ErrorProvenance::from(classify_error_data(&e));
@@ -4787,6 +4764,47 @@ impl CodeExecutionClient {
                 StatusReading::default(),
             ),
         }
+    }
+
+    async fn observe_completed_sub_call(
+        tool_name: &str,
+        arguments: &str,
+        result: &CallToolResult,
+        collected_artifacts: &Arc<Mutex<CollectedArtifacts>>,
+        cancellation_token: &CancellationToken,
+    ) -> ObservedSubCallOutcome {
+        let (operation, reading) = Self::read_sub_call_status(tool_name, result);
+        if result.is_error != Some(true)
+            && !cancellation_token.is_cancelled()
+            && operation
+                .as_ref()
+                .is_none_or(|outcome| outcome.status == OperationStatus::Completed)
+            && reading.activity != JobActivity::Active
+        {
+            collected_artifacts
+                .lock()
+                .await
+                .successful_tools
+                .insert(tool_name.to_string());
+        }
+        let (value, kind, user) =
+            Self::completed_sub_call_outcome(tool_name, result, collected_artifacts).await;
+        let todo_tasks = if value.is_ok() {
+            todo_tasks_from_result(tool_name, arguments, result)
+        } else {
+            Vec::new()
+        };
+        (
+            (
+                value,
+                kind,
+                user,
+                todo_tasks,
+                operation,
+                Self::has_builtin_file_writer_provenance(result),
+            ),
+            reading,
+        )
     }
 
     fn read_sub_call_status(
@@ -5358,15 +5376,15 @@ impl CodeExecutionClient {
             let Some((tool_name, arguments, response_tx)) = next else {
                 break;
             };
+            let parts = watch::WatchRequestParts {
+                session_id: &session_id,
+                cap,
+                judge: judge.as_ref(),
+                extension_manager: extension_manager.as_ref(),
+                collected: &collected_artifacts,
+                turn: &cancellation_token,
+            };
             if tool_name == parallel::REQUEST {
-                let parts = watch::WatchRequestParts {
-                    session_id: &session_id,
-                    cap,
-                    judge: judge.as_ref(),
-                    extension_manager: extension_manager.as_ref(),
-                    collected: &collected_artifacts,
-                    turn: &cancellation_token,
-                };
                 let served = super::agent::boxed_off_frame(|| {
                     parallel_dispatch.serve(parts, &arguments, &mut tool_calls)
                 })
@@ -5383,14 +5401,6 @@ impl CodeExecutionClient {
             // dispatched. A Stop drops the response, which ends the script's
             // wait at once.
             if wait::is_host_request(&tool_name) {
-                let parts = watch::WatchRequestParts {
-                    session_id: &session_id,
-                    cap,
-                    judge: judge.as_ref(),
-                    extension_manager: extension_manager.as_ref(),
-                    collected: &collected_artifacts,
-                    turn: &cancellation_token,
-                };
                 let served = super::agent::boxed_off_frame(|| {
                     self.serve_host_request(
                         &tool_name,
@@ -5423,56 +5433,67 @@ impl CodeExecutionClient {
                 .await;
                 continue;
             }
-            let arguments = match Self::admit_sub_call(
-                &session_id,
-                cap,
-                judge.as_ref(),
-                &tool_name,
-                &arguments,
-                extension_manager.as_ref(),
-                &cancellation_token,
-            )
-            .await
-            {
-                Ok(admitted) => admitted,
-                Err(refusal) => {
-                    Self::refuse_sub_call(
-                        &collected_artifacts,
-                        &tool_name,
-                        &arguments,
-                        refusal.kind,
-                        refusal.user_note,
-                        refusal.error,
-                        response_tx,
-                    )
-                    .await;
-                    continue;
-                }
-            };
-            // A repeated status check of a running job is held before it
-            // runs (`tool_monitor::poll_pacing`). The hold does no work, so it
-            // hands back the script's dispatch permit, as `sleep()` does; this
-            // handler is spawned, so the handle is installed here rather than
-            // inherited from the `execute_code` body.
-            let permit = judge
-                .as_ref()
-                .and_then(|judge| judge.gate.parked_permit_handle());
-            let (result, _reading) = crate::agents::tool_dispatch_limits::with_parking_handle(
-                permit,
-                Self::dispatch_and_record(
-                    &session_id,
-                    cap,
+            Self::serve_sub_call(parts, (tool_name, arguments, response_tx)).await;
+        }
+    }
+
+    async fn serve_sub_call(parts: watch::WatchRequestParts<'_>, request: ToolCallRequest) {
+        let watch::WatchRequestParts {
+            session_id,
+            cap,
+            judge,
+            extension_manager,
+            collected,
+            turn,
+        } = parts;
+        let (tool_name, arguments, response_tx) = request;
+        let arguments = match Self::admit_sub_call(
+            session_id,
+            cap,
+            judge,
+            &tool_name,
+            &arguments,
+            extension_manager,
+            turn,
+        )
+        .await
+        {
+            Ok(admitted) => admitted,
+            Err(refusal) => {
+                Self::refuse_sub_call(
+                    collected,
                     &tool_name,
                     &arguments,
-                    extension_manager.as_ref(),
-                    &collected_artifacts,
-                    &cancellation_token,
-                    PacingMode::DelayQuietly,
-                ),
-            )
-            .await;
-            let _ = response_tx.send(result);
-        }
+                    refusal.kind,
+                    refusal.user_note,
+                    refusal.error,
+                    response_tx,
+                )
+                .await;
+                return;
+            }
+        };
+        // A repeated status check of a running job is held before it
+        // runs (`tool_monitor::poll_pacing`). The hold does no work, so it
+        // hands back the script's dispatch permit, as `sleep()` does; this
+        // handler is spawned, so the handle is installed here rather than
+        // inherited from the `execute_code` body.
+        let permit = judge.and_then(|judge| judge.gate.parked_permit_handle());
+        let (result, _reading) = crate::agents::tool_dispatch_limits::with_parking_handle(
+            permit,
+            Self::dispatch_and_record(
+                session_id,
+                cap,
+                &tool_name,
+                &arguments,
+                extension_manager,
+                collected,
+                turn,
+                PacingMode::DelayQuietly,
+            ),
+        )
+        .await;
+        let _ = response_tx.send(result);
     }
 
     /// The judge for the calls an `execute_code` script or a `wait_for` makes,
