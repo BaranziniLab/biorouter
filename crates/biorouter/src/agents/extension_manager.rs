@@ -266,7 +266,9 @@ impl AdmittedToolCall {
             .try_with(|mode| {
                 let owner = match requested_name {
                     "crew__change" if self.tool_name == "change" => Some("crew"),
-                    "extensionmanager__install_extension" if self.tool_name == "install_extension" => {
+                    "extensionmanager__install_extension"
+                        if self.tool_name == "install_extension" =>
+                    {
                         Some("extensionmanager")
                     }
                     _ => None,
@@ -278,7 +280,10 @@ impl AdmittedToolCall {
                 {
                     Some((*mode, session_id.to_owned()))
                 } else {
-                    crate::permission::direct_request::revoke_for_attempt(session_id, requested_name);
+                    crate::permission::direct_request::revoke_for_attempt(
+                        session_id,
+                        requested_name,
+                    );
                     None
                 }
             })
