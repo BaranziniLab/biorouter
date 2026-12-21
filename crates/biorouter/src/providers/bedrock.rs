@@ -599,7 +599,7 @@ impl Provider for BedrockProvider {
             .map(from_bedrock_usage)
             .unwrap_or_default();
 
-        let message = from_bedrock_message(&bedrock_message)?;
+        let message = from_bedrock_message(&bedrock_message, &finish_reason)?;
 
         log.write(
             &serde_json::to_value(&message).unwrap_or_default(),
@@ -1231,6 +1231,31 @@ mod tests {
                 .map(|response| ReplayEvent::new(HttpRequest::new(SdkBody::empty()), response))
                 .collect(),
         )
+    }
+
+    #[tokio::test]
+    async fn blocking_converse_length_cutoff_rejects_parseable_tool_calls() {
+        let client = issue_527_guard_replay(vec![issue_527_guard_response(
+            200,
+            None,
+            r#"{"output":{"message":{"role":"assistant","content":[{"text":"retained"},{"toolUse":{"toolUseId":"call","name":"lookup","input":{}}}]}},"stopReason":"max_tokens","usage":{"inputTokens":1,"outputTokens":2,"totalTokens":3},"metrics":{"latencyMs":0}}"#,
+        )]);
+        let (provider, _) = capturing_provider().await;
+        let provider = provider.with_http_client(client);
+        let (system, messages, tools) = issue_527_fixture();
+        let (answer, usage) = provider
+            .complete_with_model(&provider.model, &system, &messages, &tools)
+            .await
+            .unwrap();
+        assert_eq!(usage.finish_reason.as_deref(), Some("length"));
+        assert_eq!(usage.usage.output_tokens, Some(2));
+        assert_eq!(answer.as_concat_text(), "retained");
+        let request = answer.content[1].as_tool_request().unwrap();
+        assert_eq!(request.id, "call");
+        assert_eq!(
+            request.tool_call.as_ref().unwrap_err().data,
+            Some(serde_json::json!({"biorouterToolCallFailure":"incomplete_stream"}))
+        );
     }
 
     fn issue_527_guard_requests(

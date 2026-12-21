@@ -7,8 +7,7 @@ use crate::providers::formats::audience;
 use crate::providers::utils::{convert_image, ImageFormat};
 use anyhow::{anyhow, Result};
 use rmcp::model::{
-    object, AnnotateAble, CallToolRequestParams, ErrorCode, ErrorData, JsonObject, RawContent,
-    Role, Tool,
+    AnnotateAble, CallToolRequestParams, ErrorCode, ErrorData, JsonObject, RawContent, Role, Tool,
 };
 use rmcp::object as json_object;
 use serde_json::{json, Value};
@@ -42,13 +41,30 @@ const IS_ERROR_FIELD: &str = "is_error";
 const SIGNATURE_FIELD: &str = "signature";
 const DATA_FIELD: &str = "data";
 
+fn image_block(image: &rmcp::model::ImageContent) -> Value {
+    let mut block = convert_image(image, &ImageFormat::Anthropic);
+    if image.mime_type == "image/jpg" {
+        block["source"]["media_type"] = json!("image/jpeg");
+    }
+    block
+}
+
+fn tool_result_block(content: &rmcp::model::Content) -> Option<Value> {
+    match &content.raw {
+        RawContent::Image(image) => Some(image_block(&image.clone().no_annotation())),
+        _ => audience::flattened_text(content)
+            .filter(|text| !super::is_blank_text(text))
+            .map(|text| json!({ TYPE_FIELD: TEXT_TYPE, TEXT_TYPE: text })),
+    }
+}
+
 /// Convert internal Message format to Anthropic's API message specification
 #[allow(clippy::too_many_lines)]
 pub fn format_messages(messages: &[Message]) -> Vec<Value> {
     let mut anthropic_messages = Vec::new();
 
-    for message in messages.iter().filter(|m| m.is_agent_visible()) {
-        let google_native = has_google_native_replay_content(message);
+    for message in super::claude_images::anthropic(messages) {
+        let google_native = has_google_native_replay_content(&message);
         let role = match message.role {
             Role::User => USER_ROLE,
             Role::Assistant => ASSISTANT_ROLE,
@@ -94,24 +110,7 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
                             .any(|content| matches!(&content.raw, RawContent::Image(_)));
                         let tool_content = if carries_image {
                             Value::Array(
-                                visible
-                                    .iter()
-                                    .filter_map(|content| {
-                                        match &content.raw {
-                                        RawContent::Image(image) => Some(convert_image(
-                                            &image.clone().no_annotation(),
-                                            &ImageFormat::Anthropic,
-                                        )),
-                                        // A blank block is refused here too,
-                                        // so it is left out.
-                                        _ => audience::flattened_text(content)
-                                            .filter(|text| !super::is_blank_text(text))
-                                            .map(|text| {
-                                                json!({ TYPE_FIELD: TEXT_TYPE, TEXT_TYPE: text })
-                                            }),
-                                    }
-                                    })
-                                    .collect(),
+                                visible.into_iter().filter_map(tool_result_block).collect(),
                             )
                         } else {
                             Value::String(
@@ -164,7 +163,7 @@ pub fn format_messages(messages: &[Message]) -> Vec<Value> {
                     }));
                 }
                 MessageContent::Image(image) => {
-                    content.push(convert_image(image, &ImageFormat::Anthropic));
+                    content.push(image_block(image));
                 }
                 MessageContent::FrontendToolRequest(tool_request) => {
                     if let Ok(tool_call) = &tool_request.tool_call {
@@ -297,17 +296,8 @@ pub fn response_to_message(response: &Value) -> Result<Message> {
                     .and_then(|n| n.as_str())
                     .ok_or_else(|| anyhow!("Missing tool_use name"))?
                     .to_string();
-                let input = block
-                    .get(INPUT_FIELD)
-                    .ok_or_else(|| anyhow!("Missing tool_use input"))?;
-
-                let tool_call = CallToolRequestParams {
-                    task: None,
-                    name: name.into(),
-                    arguments: Some(object(input.clone())),
-                    meta: None,
-                };
-                message = message.with_tool_request(id, Ok(tool_call));
+                message = message
+                    .with_tool_request(id, checked_tool_call(name, block[INPUT_FIELD].clone()));
             }
             Some(THINKING_TYPE) => {
                 let thinking = block
@@ -332,7 +322,41 @@ pub fn response_to_message(response: &Value) -> Result<Message> {
         }
     }
 
+    let reason = response
+        .get("stop_reason")
+        .and_then(Value::as_str)
+        .map(map_stop_reason);
+    apply_blocking_tool_verdict(&mut message, reason.as_deref());
     Ok(message)
+}
+
+pub(super) fn apply_blocking_tool_verdict(message: &mut Message, reason: Option<&str>) {
+    if reason.is_some_and(crate::providers::errors::policy_finish) {
+        message
+            .content
+            .retain(|block| !matches!(block, MessageContent::ToolRequest(_)));
+    } else if !reason.is_some_and(confirms_tool_calls) {
+        message.content.iter_mut().for_each(reject_unconfirmed_tool);
+    }
+}
+
+pub(super) fn checked_tool_call(
+    name: String,
+    input: Value,
+) -> Result<CallToolRequestParams, ErrorData> {
+    let Value::Object(arguments) = input else {
+        return Err(ErrorData::new(
+            ErrorCode::INVALID_PARAMS,
+            "Tool arguments were not a JSON object. The call was not executed.",
+            Some(json!({"biorouterToolCallFailure":"invalid_arguments"})),
+        ));
+    };
+    Ok(CallToolRequestParams {
+        task: None,
+        name: name.into(),
+        arguments: Some(arguments),
+        meta: None,
+    })
 }
 
 /// Build a [`Usage`] from an Anthropic usage object, keeping fresh input and the
@@ -839,30 +863,9 @@ fn completed_tool_content(tool_id: String, name: String, args: &str) -> MessageC
             )
         })
     }
-    .and_then(|value| {
-        if value.is_object() {
-            Ok(value)
-        } else {
-            Err(ErrorData::new(
-                ErrorCode::INVALID_PARAMS,
-                "Tool arguments must be a JSON object; the call was not executed.",
-                Some(json!({"biorouterToolCallFailure":"invalid_arguments"})),
-            ))
-        }
-    });
+    .and_then(|input| checked_tool_call(name, input));
 
-    match parsed {
-        Ok(arguments) => MessageContent::tool_request(
-            tool_id,
-            Ok(CallToolRequestParams {
-                task: None,
-                name: name.into(),
-                arguments: Some(object(arguments)),
-                meta: None,
-            }),
-        ),
-        Err(error) => MessageContent::tool_request(tool_id, Err(error)),
-    }
+    MessageContent::tool_request(tool_id, parsed)
 }
 
 struct StreamingToolCall {
@@ -871,24 +874,24 @@ struct StreamingToolCall {
     args: String,
 }
 
-fn drain_incomplete_tool_contents(
-    active: &mut std::collections::HashMap<u64, StreamingToolCall>,
-    order: &std::collections::VecDeque<u64>,
-    completed: &mut std::collections::HashMap<u64, MessageContent>,
-) {
-    for index in order {
-        if let Some(tool_call) = active.remove(index) {
-            completed.insert(
-                *index,
-                MessageContent::tool_request(
-                    tool_call.tool_id,
-                    Err(ErrorData::new(
-                        ErrorCode::INTERNAL_ERROR,
-                        "Tool-call stream completion was not confirmed; the call was not executed. Emit a new, complete tool call.",
-                        Some(json!({"biorouterToolCallFailure":"incomplete_stream"})),
-                    )),
-                ),
-            );
+pub(super) fn confirms_tool_calls(reason: &str) -> bool {
+    matches!(reason, "tool_calls" | "stop" | "function_call")
+}
+
+fn incomplete_tool_error() -> ErrorData {
+    ErrorData::new(
+        ErrorCode::INTERNAL_ERROR,
+        "Tool-call stream completion was not confirmed. The call was not executed. Emit a new, complete tool call.",
+        Some(json!({"biorouterToolCallFailure":"incomplete_stream"})),
+    )
+}
+
+/// Both Claude transports close individual argument blocks before the
+/// provider reports its verdict. EOF alone cannot authorize a pending call.
+pub(super) fn reject_unconfirmed_tool(content: &mut MessageContent) {
+    if let MessageContent::ToolRequest(request) = content {
+        if request.tool_call.is_ok() {
+            request.tool_call = Err(incomplete_tool_error());
         }
     }
 }
@@ -906,6 +909,70 @@ fn take_ready_tool_contents(
         ready.push(content);
     }
     ready
+}
+
+/// An error after HTTP 200 has only Anthropic's event type to identify it.
+/// Relay the affected input, never the provider's text or echoed request.
+pub(crate) fn error_event(data: &Value) -> ProviderError {
+    use crate::providers::errors::{names_an_invalid_key, policy_payload};
+    use crate::providers::utils::check_context_length_exceeded;
+
+    if policy_payload(data) {
+        return ProviderError::RequestFailed(
+            "Anthropic blocked the request under its safety policy.".into(),
+        );
+    }
+    if let Some(error) = crate::providers::errors::account_error(data) {
+        return error;
+    }
+    let error = &data["error"];
+    let message = error["message"].as_str().unwrap_or_default();
+    match error["type"].as_str() {
+        Some("not_found_error") => {
+            ProviderError::RequestFailed("Anthropic resource not found.".into())
+        }
+        Some("rate_limit_error") => ProviderError::RateLimitExceeded {
+            details: "Anthropic reached the account's request or spend limit.".into(),
+            retry_delay: None,
+        },
+        Some("api_error" | "overloaded_error" | "timeout_error") => ProviderError::ServerError(
+            "Anthropic reported a temporary failure during generation.".into(),
+        ),
+        Some("invalid_request_error") if names_an_invalid_key(message) => {
+            ProviderError::Authentication("Anthropic rejected the API key.".into())
+        }
+        Some("request_too_large" | "context_length_exceeded") => {
+            ProviderError::ContextLengthExceeded(
+                "The request exceeds Anthropic's input limit.".into(),
+            )
+        }
+        Some("invalid_request_error") => {
+            if check_context_length_exceeded(message)
+                || error["code"].as_str() == Some("context_length_exceeded")
+            {
+                return ProviderError::ContextLengthExceeded(
+                    "The prompt exceeds Anthropic's context window.".into(),
+                );
+            }
+            let message = message.to_ascii_lowercase();
+            let field = if message.contains("image") {
+                "image data"
+            } else if message.contains("tools")
+                || message.contains("tool definition")
+                || message.contains("input_schema")
+            {
+                "tool definitions"
+            } else if message.contains("unsupported parameter") {
+                "an unsupported parameter"
+            } else {
+                "the supplied input"
+            };
+            ProviderError::RequestFailed(format!(
+                "Anthropic reported a bad request involving {field}."
+            ))
+        }
+        _ => ProviderError::generation_failed(),
+    }
 }
 
 /// Decode an Anthropic SSE stream, sampling the tool-call batching kill switch
@@ -972,6 +1039,7 @@ where
         let mut current_redacted: Option<String> = None;
         let mut final_usage: Option<crate::providers::base::ProviderUsage> = None;
         let mut message_id: Option<String> = None;
+        let mut tools_confirmed = false;
         // Throttle state for pending-tool-call arg updates. Anthropic sends one
         // `input_json_delta` per few tokens; emitting a notification per delta
         // would turn one tool call into hundreds of SSE frames for a UI that
@@ -997,10 +1065,14 @@ where
                 break;
             }
 
-            let event: StreamingEvent = serde_json::from_str(data_part)
-                .map_err(|error| anyhow!("Failed to parse Anthropic streaming event: {error}"))?;
+            let event: StreamingEvent = serde_json::from_str(data_part).map_err(|error| {
+                ProviderError::StreamDecode(format!(
+                    "Invalid Anthropic event at line {} column {}", error.line(), error.column()
+                ))
+            })?;
 
             match event.event_type.as_str() {
+                "error" => Err(error_event(&event.data))?,
                 "message_start" => {
                     // Message started, we can extract initial metadata and usage if needed
                     if let Some(message_data) = event.data.get("message") {
@@ -1034,6 +1106,7 @@ where
                             ) {
                                 if let Some(name) = content_block.get("name").and_then(|v| v.as_str()) {
                                     if seen_tool_indices.insert(index) {
+                                        tools_confirmed = false;
                                         tool_call_order.push_back(index);
                                         active_tool_calls.insert(index, StreamingToolCall {
                                             tool_id: id.to_string(),
@@ -1162,6 +1235,7 @@ where
                         .and_then(Value::as_u64)
                         .and_then(|index| active_tool_calls.remove(&index).map(|call| (index, call)))
                     {
+                        tools_confirmed = false;
                         completed_tool_contents.insert(
                             index,
                             completed_tool_content(
@@ -1170,56 +1244,10 @@ where
                                 &tool_call.args,
                             ),
                         );
-
-                        if !batch_tool_calls {
-                            for content in take_ready_tool_contents(
-                                &mut tool_call_order,
-                                &mut completed_tool_contents,
-                            ) {
-                                let mut message = Message::new(
-                                    Role::Assistant,
-                                    chrono::Utc::now().timestamp(),
-                                    vec![content],
-                                );
-                                message.id = message_id.clone();
-                                yield (Some(message), None, None);
-                            }
-                        }
                     }
                     continue;
                 }
                 "message_delta" => {
-                    drain_incomplete_tool_contents(
-                        &mut active_tool_calls,
-                        &tool_call_order,
-                        &mut completed_tool_contents,
-                    );
-                    let mut pending_tool_contents = take_ready_tool_contents(
-                        &mut tool_call_order,
-                        &mut completed_tool_contents,
-                    );
-                    if !batch_tool_calls {
-                        for content in pending_tool_contents.drain(..) {
-                            let mut message = Message::new(
-                                Role::Assistant,
-                                chrono::Utc::now().timestamp(),
-                                vec![content],
-                            );
-                            message.id = message_id.clone();
-                            yield (Some(message), None, None);
-                        }
-                    }
-                    // §6.2b: a message_delta closes the response, so every tool
-                    // block that will arrive already has. Flush the batch here and
-                    // yield it TOGETHER with this delta's usage snapshot below —
-                    // agent.rs reads (message, usage) in one match arm.
-                    let batched_tool_message = batch_tool_calls
-                        .then(|| flush_pending_tool_contents(&mut pending_tool_contents, &message_id))
-                        .flatten();
-
-                    // Message metadata delta (like stop_reason) and cumulative usage
-                    tracing::debug!("🔍 Anthropic message_delta event data: {}", serde_json::to_string_pretty(&event.data).unwrap_or_else(|_| format!("{:?}", event.data)));
-
                     // Anthropic reports why generation stopped in `delta.stop_reason`
                     // (e.g. "max_tokens", "end_turn", "tool_use"). Map it onto the
                     // OpenAI-style finish_reason so the agent loop can auto-continue a
@@ -1237,12 +1265,11 @@ where
                         tracing::debug!("🔍 Anthropic message_delta parsed usage: input_tokens={:?}, output_tokens={:?}, total_tokens={:?}",
                                 delta_usage.input_tokens, delta_usage.output_tokens, delta_usage.total_tokens);
 
-                        if let Some(existing_usage) = &final_usage {
-                            let model = existing_usage.model.clone();
+                        if let Some(existing_usage) = &mut final_usage {
                             let merged_usage = merge_streaming_usage(existing_usage.usage, delta_usage);
                             tracing::debug!("🔍 Anthropic MERGED usage: input_tokens={:?}, output_tokens={:?}, total_tokens={:?}",
                                     merged_usage.input_tokens, merged_usage.output_tokens, merged_usage.total_tokens);
-                            final_usage = Some(crate::providers::base::ProviderUsage::new(model, merged_usage));
+                            existing_usage.usage = merged_usage;
                         } else {
                             // No existing usage, just use delta usage
                             let model = event.data.get("model")
@@ -1261,6 +1288,7 @@ where
                     // message_delta usually carries stop_reason alongside usage, but
                     // surface it even if this delta had no usage field yet.
                     if let Some(reason) = finish_reason {
+                        tools_confirmed = confirms_tool_calls(&reason);
                         match final_usage.as_mut() {
                             Some(existing) => existing.finish_reason = Some(reason),
                             None => {
@@ -1283,13 +1311,13 @@ where
                     // nothing at all even though the full input and the partial
                     // output were billed. The agent keeps the LAST snapshot per
                     // turn, so re-yielding here cannot double count.
-                    //
-                    // §6.2b: carry the batched tool message on the same item so the
-                    // agent sees message + usage together.
                     if let Some(snapshot) = final_usage.clone() {
-                        yield (batched_tool_message, Some(snapshot), None);
-                    } else if batched_tool_message.is_some() {
-                        yield (batched_tool_message, None, None);
+                        let blocked = snapshot.finish_reason.as_deref()
+                            .is_some_and(crate::providers::errors::policy_finish);
+                        yield (None, Some(snapshot), None);
+                        if blocked {
+                            return;
+                        }
                     }
                     continue;
                 }
@@ -1326,15 +1354,21 @@ where
             }
         }
 
-        drain_incomplete_tool_contents(
-            &mut active_tool_calls,
-            &tool_call_order,
-            &mut completed_tool_contents,
-        );
+        // An error can arrive after a closed block or a usage delta. Keep
+        // tools provisional until the stream ends successfully in either mode.
+        for (index, call) in active_tool_calls {
+            completed_tool_contents.insert(
+                index,
+                MessageContent::tool_request(call.tool_id, Err(incomplete_tool_error())),
+            );
+        }
         let mut pending_tool_contents = take_ready_tool_contents(
             &mut tool_call_order,
             &mut completed_tool_contents,
         );
+        if !tools_confirmed {
+            pending_tool_contents.iter_mut().for_each(reject_unconfirmed_tool);
+        }
         if !batch_tool_calls {
             for content in pending_tool_contents.drain(..) {
                 let mut message = Message::new(
@@ -1347,10 +1381,6 @@ where
             }
         }
 
-        // §6.2b: a stream that ended WITHOUT a message_delta (e.g. straight to
-        // message_stop / [DONE], or truncated cleanly) still has its buffered tool
-        // blocks flushed here — otherwise a whole multi-tool turn would silently
-        // vanish. A no-op in the common path (message_delta already drained it).
         let batched_tool_message = batch_tool_calls
             .then(|| flush_pending_tool_contents(&mut pending_tool_contents, &message_id))
             .flatten();
@@ -2112,6 +2142,56 @@ mod tests {
     }
 
     #[test]
+    fn blocking_tool_calls_need_object_input_and_a_confirmed_stop() -> Result<()> {
+        let mut response = json!({
+            "content": [
+                {"type":"text", "text":"retained"},
+                {"type":"tool_use", "id":"call", "name":"lookup", "input":{"key":"x"}}
+            ]
+        });
+        for reason in [Value::Null, json!("max_tokens"), json!("unknown")] {
+            response["stop_reason"] = reason;
+            let message = response_to_message(&response)?;
+            assert_eq!(message.as_concat_text(), "retained");
+            let request = message.content[1].as_tool_request().unwrap();
+            assert_eq!(request.id, "call");
+            assert_eq!(
+                request.tool_call.as_ref().unwrap_err().data,
+                Some(json!({"biorouterToolCallFailure":"incomplete_stream"}))
+            );
+        }
+        response["stop_reason"] = json!("refusal");
+        let blocked = response_to_message(&response)?;
+        assert_eq!(blocked.as_concat_text(), "retained");
+        assert!(!blocked.is_tool_call());
+
+        response["stop_reason"] = json!("tool_use");
+        let confirmed = response_to_message(&response)?;
+        assert!(confirmed.content[1]
+            .as_tool_request()
+            .unwrap()
+            .tool_call
+            .is_ok());
+        for input in [json!([]), json!(null), json!("PRIVATE"), json!(0)] {
+            response["content"][1]["input"] = input;
+            let message = response_to_message(&response)?;
+            let error = message.content[1]
+                .as_tool_request()
+                .unwrap()
+                .tool_call
+                .as_ref()
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+            assert_eq!(
+                error.data,
+                Some(json!({"biorouterToolCallFailure":"invalid_arguments"}))
+            );
+            assert!(!error.message.contains("PRIVATE"));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn test_parse_thinking_response() -> Result<()> {
         let response = json!({
             "id": "msg_456",
@@ -2298,6 +2378,112 @@ mod tests {
         r#"data: {"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":20}}"#,
     ];
 
+    #[tokio::test]
+    async fn anthropic_error_events_are_typed_without_echoing_the_body() {
+        use crate::providers::errors::ProviderErrorKind;
+        use futures::StreamExt;
+
+        for (kind, message, expected) in [
+            (
+                "invalid_request_error",
+                "too many images",
+                ProviderErrorKind::InvalidRequest,
+            ),
+            (
+                "invalid_request_error",
+                "prompt is too long",
+                ProviderErrorKind::ContextLength,
+            ),
+            (
+                "authentication_error",
+                "unauthorized",
+                ProviderErrorKind::Auth,
+            ),
+            (
+                "rate_limit_error",
+                "too many requests",
+                ProviderErrorKind::RateLimit,
+            ),
+            ("overloaded_error", "overloaded", ProviderErrorKind::Server),
+            (
+                "api_error",
+                "blocked by safety policy",
+                ProviderErrorKind::Policy,
+            ),
+            (
+                "policy_violation",
+                "prompt is too long",
+                ProviderErrorKind::Policy,
+            ),
+            ("new_error_type", "unknown", ProviderErrorKind::Other),
+            (
+                "invalid_request_error",
+                "Your credit balance is too low",
+                ProviderErrorKind::Quota,
+            ),
+        ] {
+            let event = json!({
+                "type":"error", "request_id":"PRIVATE_METADATA",
+                "error":{"type":kind, "message":format!("{message} PRIVATE_TEXT")}
+            });
+            let lines = tokio_stream::iter([Ok(format!("data: {event}"))]);
+            let mut messages = std::pin::pin!(response_to_streaming_message_batching(lines, true));
+            let error = messages
+                .next()
+                .await
+                .unwrap()
+                .unwrap_err()
+                .downcast::<ProviderError>()
+                .unwrap();
+            assert_eq!(error.kind(), expected, "{kind}");
+            if kind == "new_error_type" {
+                assert!(crate::agents::mistakes::is_recoverable(&error));
+                assert!(!crate::providers::retry::should_retry(&error));
+            }
+            if expected == ProviderErrorKind::InvalidRequest {
+                assert!(error.to_string().contains("image data"));
+            }
+            assert!(!error.to_string().contains("PRIVATE"));
+            assert!(messages.next().await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn anthropic_error_events_discard_provisional_tools_even_after_a_usage_delta() {
+        use crate::providers::errors::ProviderErrorKind;
+        use futures::StreamExt;
+
+        for batch in [true, false] {
+            for prefix in [3, 4, 8] {
+                let mut lines = TWO_TOOL_USE_LINES[..prefix].to_vec();
+                lines.push(r#"data: {"type":"error","error":{"type":"policy_violation","message":"PRIVATE"}}"#);
+                lines.push("data: [DONE]");
+                let stream = tokio_stream::iter(lines.into_iter().map(|s| Ok(s.to_string())));
+                let mut messages =
+                    std::pin::pin!(response_to_streaming_message_batching(stream, batch));
+                let mut errors = 0;
+                while let Some(item) = messages.next().await {
+                    match item {
+                        Ok((message, _, _)) => {
+                            assert!(message.is_none(), "an errored call escaped")
+                        }
+                        Err(error) => {
+                            errors += 1;
+                            assert_eq!(
+                                error.downcast::<ProviderError>().unwrap().kind(),
+                                ProviderErrorKind::Policy
+                            );
+                        }
+                    }
+                }
+                assert_eq!(errors, 1);
+            }
+            let mut lines = TWO_TOOL_USE_LINES[..7].to_vec();
+            lines.push(r#"data: {"type":"message_delta","delta":{"stop_reason":"refusal"}}"#);
+            assert!(tool_request_message_shape(lines, batch).await.is_empty());
+        }
+    }
+
     /// §6.2b core gate: two `tool_use` blocks in one response must decode to
     /// **one** assistant message carrying **two** `ToolRequest`s — so the agent's
     /// `select_all` sees two futures and dispatches them in parallel. Before
@@ -2390,28 +2576,46 @@ mod tests {
         Ok(())
     }
 
-    /// §6.2b regression: a stream that ends after the final `content_block_stop`
-    /// with **no** `message_delta` (straight to `[DONE]`) must still flush its
-    /// batched tools via the after-loop flush — otherwise a whole multi-tool turn
-    /// would silently vanish.
-    ///
-    /// ⚠ It decodes two `tool_use` blocks, so it is batching-sensitive and states
-    /// its input, for the reason spelled out on
-    /// `test_streaming_batches_multiple_tool_uses_into_one_message`. Any future
-    /// test that decodes more than one tool block must do the same.
     #[tokio::test]
     async fn test_streaming_batches_tools_without_message_delta() -> Result<()> {
-        // Drop the trailing message_delta; end with [DONE] instead.
-        let mut lines: Vec<&'static str> = TWO_TOOL_USE_LINES[..7].to_vec();
-        lines.push(r#"data: [DONE]"#);
+        use futures::StreamExt;
 
-        let shape = tool_request_message_shape(lines, true).await;
-        assert_eq!(
-            shape,
-            vec![2],
-            "a stream ending without a message_delta must still deliver both tools \
-             batched into one message (after-loop flush)"
-        );
+        for batch in [true, false] {
+            for ending in [
+                None,
+                Some("data: [DONE]"),
+                Some(r#"data: {"type":"message_stop"}"#),
+                Some(r#"data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}"#),
+                Some(r#"data: {"type":"message_delta","delta":{"stop_reason":"unknown"}}"#),
+                Some(r#"data: {"type":"message_delta","delta":{},"usage":{"output_tokens":12}}"#),
+            ] {
+                let mut lines = TWO_TOOL_USE_LINES[..7].to_vec();
+                lines.extend(ending);
+                let stream = tokio_stream::iter(lines.into_iter().map(|s| Ok(s.to_string())));
+                let mut messages =
+                    std::pin::pin!(response_to_streaming_message_batching(stream, batch));
+                let mut ids = Vec::new();
+                let mut shape = Vec::new();
+                while let Some(item) = messages.next().await {
+                    let Some(message) = item?.0 else { continue };
+                    assert_eq!(message.id.as_deref(), Some("msg_batch"));
+                    shape.push(message.content.len());
+                    for block in message.content {
+                        let MessageContent::ToolRequest(request) = block else {
+                            panic!("unexpected block");
+                        };
+                        ids.push(request.id);
+                        let error = request.tool_call.unwrap_err();
+                        assert_eq!(
+                            error.data,
+                            Some(json!({"biorouterToolCallFailure":"incomplete_stream"}))
+                        );
+                    }
+                }
+                assert_eq!(ids, ["toolu_a", "toolu_b"]);
+                assert_eq!(shape, if batch { vec![2] } else { vec![1, 1] });
+            }
+        }
         Ok(())
     }
 
@@ -2487,8 +2691,7 @@ mod tests {
             }
         }
 
-        // (b) Exactly ONE authoritative ToolRequest, emitted at content_block_stop,
-        //     with the complete, correctly-parsed arguments.
+        // (b) Exactly one authoritative request carries the complete arguments.
         let tool_requests: Vec<_> = items
             .iter()
             .filter_map(|(m, _, _)| m.as_ref())
@@ -2900,7 +3103,12 @@ data: [DONE]
             Ok(rmcp::model::CallToolResult {
                 content: vec![
                     rmcp::model::Content::text("panel capture"),
-                    rmcp::model::Content::image("iVBORw0KGgo=", "image/png"),
+                    rmcp::model::Content::text("  \n"),
+                    rmcp::model::Content::image("not base64!", "image/png"),
+                    rmcp::model::Content::image(
+                        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==",
+                        "image/png",
+                    ),
                 ],
                 structured_content: None,
                 is_error: Some(false),
@@ -2912,9 +3120,11 @@ data: [DONE]
         let blocks = spec[0]["content"][0]["content"]
             .as_array()
             .expect("an image tool_result uses Anthropic content blocks");
-        assert_eq!(blocks[0]["type"], "text");
-        assert_eq!(blocks[1]["type"], "image");
-        assert_eq!(blocks[1]["source"]["media_type"], "image/png");
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0]["text"], "panel capture");
+        assert!(blocks[1]["text"].as_str().unwrap().contains("omitted"));
+        assert_eq!(blocks[2]["type"], "image");
+        assert_eq!(blocks[2]["source"]["media_type"], "image/png");
     }
 
     /// A `text_editor view` through the real Anthropic formatter.

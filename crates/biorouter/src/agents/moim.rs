@@ -236,7 +236,7 @@ pub fn render_full_block(sections: &[MoimSection]) -> String {
 /// True if `text` is (only) a MOIM `<info-msg>` block, ignoring surrounding
 /// whitespace. `collect_moim` emits the whole block as one text content item,
 /// so an exactly-matching item is an agent-injected MOIM, never user prose.
-fn is_moim_block(text: &str) -> bool {
+pub(super) fn is_moim_block(text: &str) -> bool {
     let trimmed = text.trim();
     trimmed.starts_with(MOIM_OPEN_TAG) && trimmed.ends_with(MOIM_CLOSE_TAG)
 }
@@ -362,7 +362,7 @@ fn with_preamble(moim: String) -> String {
 /// The head, not the tail, because [`cap_moim_block`] keeps the head: a
 /// reminder appended after a large workspace map would be the first thing the
 /// cap cut.
-fn with_reminder(moim: String, reminder: Option<&str>) -> String {
+pub(super) fn with_reminder(moim: String, reminder: Option<&str>) -> String {
     match reminder.map(str::trim).filter(|text| !text.is_empty()) {
         Some(reminder) => moim.replacen(MOIM_OPEN_TAG, &format!("{MOIM_OPEN_TAG}\n{reminder}"), 1),
         None => moim,

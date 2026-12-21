@@ -374,6 +374,24 @@ pub fn map_http_error_to_provider_error(
             .unwrap_or_else(|| payload.as_ref().map(|p| p.to_string()).unwrap_or_default())
     };
 
+    // Some APIs send the policy verdict only in the code. It must take
+    // precedence over a simultaneous length error and any retryable status.
+    if !status.is_success() && payload.as_ref().is_some_and(super::errors::policy_payload) {
+        return log_provider_failure(
+            status,
+            ProviderError::RequestFailed(
+                "The model blocked this request under its safety policy.".into(),
+            ),
+        );
+    }
+    if !matches!(
+        status,
+        StatusCode::OK | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+    ) {
+        if let Some(error) = payload.as_ref().and_then(super::errors::account_error) {
+            return log_provider_failure(status, error);
+        }
+    }
     let error = match status {
         StatusCode::OK => unreachable!("Should not call this function with OK status"),
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderError::Authentication(format!(
@@ -765,6 +783,34 @@ fn is_image_file(path: &Path) -> bool {
         }
     }
     false
+}
+
+/// Normalization can append hidden context while keeping the first row's
+/// metadata. Automatic context blocks can also stand alone under the user role.
+/// Check the origin before even probing a local file.
+pub(crate) fn implicit_image_path<'a>(
+    message: &crate::conversation::message::Message,
+    text: &'a str,
+) -> Option<&'a str> {
+    use crate::agents::extension_manager::MOIM_OPEN_TAG;
+    use crate::conversation::message::{MessageContent, ProvenanceKind};
+    use rmcp::model::Role;
+
+    if message.role != Role::User
+        || !message.is_user_visible()
+        || !message.is_agent_visible()
+        || message
+            .metadata
+            .provenance
+            .as_ref()
+            .is_some_and(|p| p.kind != ProvenanceKind::UserDirect)
+        || message.content.first().and_then(MessageContent::as_text) != Some(text)
+        || text.trim_start().starts_with(MOIM_OPEN_TAG)
+        || message.is_tool_response()
+    {
+        return None;
+    }
+    detect_image_path(text)
 }
 
 /// Detect if a string contains a path to an image file
@@ -1248,6 +1294,52 @@ pub fn json_escape_control_chars_in_string(s: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn account_verdicts_precede_generic_request_validation() {
+        use crate::providers::errors::ProviderErrorKind;
+        for (code, expected) in [
+            ("invalid_api_key", ProviderErrorKind::Auth),
+            ("insufficient_quota", ProviderErrorKind::Quota),
+        ] {
+            let error = map_http_error_to_provider_error(
+                StatusCode::BAD_REQUEST,
+                Some(
+                    json!({"error":{"code":code,"type":"invalid_request_error","message":"Request rejected"}}),
+                ),
+            );
+            assert_eq!(error.kind(), expected);
+            assert!(!crate::agents::mistakes::is_recoverable(&error));
+        }
+    }
+
+    #[test]
+    fn policy_verdicts_precede_both_transport_retries_and_context_repair() {
+        use crate::providers::errors::ProviderErrorKind;
+        for code in [
+            "safety",
+            "blocked",
+            "content_filter",
+            "policy_violation",
+            "guardrail_intervened",
+            "refusal",
+        ] {
+            for status in [StatusCode::BAD_REQUEST, StatusCode::SERVICE_UNAVAILABLE] {
+                let error = map_http_error_to_provider_error(
+                    status,
+                    Some(json!({
+                        "error": {"code":code, "message":"image.source context length exceeded"}
+                    })),
+                );
+                assert_eq!(error.kind(), ProviderErrorKind::Policy);
+                assert!(!crate::providers::retry::should_retry(&error));
+                assert!(!crate::agents::mistakes::is_recoverable(&error));
+            }
+        }
+        assert!(!crate::providers::errors::policy_rejection(
+            "content_filter_error"
+        ));
+    }
 
     #[tokio::test]
     async fn a_truncated_http_body_is_a_retryable_stream_failure() -> anyhow::Result<()> {
@@ -2716,6 +2808,69 @@ mod tests {
             std::fs::read_to_string(logs_dir.join("llm_request.1.jsonl")).unwrap(),
             "old\n"
         );
+    }
+
+    #[test]
+    fn implicit_image_paths_require_a_visible_direct_user_message() -> anyhow::Result<()> {
+        use crate::conversation::message::{Message, MessageProvenance, ProvenanceKind};
+        use crate::providers::formats::{ollama, openai};
+        use rmcp::model::CallToolResult;
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("synthetic.png");
+        std::fs::write(&path, b"\x89PNG\r\n\x1a\n")?;
+        let path = path.to_str().unwrap();
+        let text = format!("Look at {path}");
+        let user = Message::user().with_text(&text);
+        let stamped = |kind| {
+            user.clone().with_provenance(MessageProvenance {
+                kind,
+                from_session_id: None,
+                from_session_name: None,
+            })
+        };
+
+        for direct in [&user, &stamped(ProvenanceKind::UserDirect)] {
+            assert_eq!(implicit_image_path(direct, &text), Some(path));
+        }
+        for indirect in [
+            Message::assistant().with_text(&text),
+            user.clone().agent_only(),
+            user.clone().user_only(),
+            user.clone()
+                .with_tool_response("call", Ok(CallToolResult::success(vec![]))),
+            stamped(ProvenanceKind::AgentInjection),
+            stamped(ProvenanceKind::SpawnContext),
+            stamped(ProvenanceKind::HarnessRecovery),
+            stamped(ProvenanceKind::HarnessCompaction),
+            stamped(ProvenanceKind::HarnessReplay),
+        ] {
+            assert_eq!(implicit_image_path(&indirect, &text), None, "{indirect:?}");
+        }
+
+        let (merged, _) = crate::conversation::merge_consecutive_messages(vec![
+            Message::user().with_text("Show progress"),
+            user.clone().agent_only(),
+        ]);
+        let context = format!("<info-msg>\n{text}\n</info-msg>");
+        let standalone = Message::user().with_text(&context);
+        let with_context = user.clone().with_text(&context);
+        assert_eq!(implicit_image_path(&merged[0], &text), None);
+        assert_eq!(implicit_image_path(&standalone, &context), None);
+        assert_eq!(implicit_image_path(&with_context, &context), None);
+        assert_eq!(implicit_image_path(&with_context, &text), Some(path));
+
+        let messages = [stamped(ProvenanceKind::AgentInjection).with_image("YWJj", "image/png")];
+        let spec = openai::format_messages(&messages, &ImageFormat::OpenAi);
+        assert_eq!(spec[0]["content"].as_array().unwrap().len(), 2);
+        assert_eq!(spec[0]["content"][0]["text"], text);
+        assert_eq!(
+            spec[0]["content"][1]["image_url"]["url"],
+            "data:image/png;base64,YWJj"
+        );
+        let spec = ollama::format_messages(&messages, true, false);
+        assert_eq!(spec[0]["images"], json!(["YWJj"]));
+        Ok(())
     }
 
     #[test]

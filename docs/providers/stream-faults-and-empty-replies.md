@@ -3,10 +3,9 @@
 > **What this is.** How the OpenAI-compatible stream decoder classifies an error that arrives inside
 > a stream, what the agent does with an empty reply, and how OpenRouter's streamed
 > `reasoning_details` are stored and replayed.
-> **Status:** Current, written 2026-11-19 for issues #542 and #548 (Biorouter 1.94.6); the notice
-> for an empty reply a provider explains added 2026-12-16, and the notices for a thought alone and
-> for a reply cut off partway the same day.
-> **Audience:** maintainers of the OpenAI-compatible providers and the agent loop.
+> **Status:** Current. Covers issues #542 and #548, the December 16 notices for incomplete
+> replies and request recovery in the shared agent loop.
+> **Audience:** Maintainers of the OpenAI-compatible providers and the agent loop.
 
 A review of BioRouterBench 1.1.0 found two upstream faults that ended a Biorouter turn where Codex
 and Claude Code carried on: an error frame inside an OpenRouter stream ended the turn with
@@ -18,31 +17,56 @@ xAI, z.ai, the local servers and the custom OpenAI-format providers.
 
 ## An error inside a stream
 
-A chunk carrying an `error` object is classified from its structured fields only: the numeric
-`code`, the `type` and OpenRouter's `metadata.error_type`. The provider's message is never shown and
-never decides a retry, because it can echo the prompt. In this order:
+A chunk carrying an `error` object is classified from `code`, `type` and OpenRouter's
+`metadata.error_type`. The provider's message can echo the prompt. A safety verdict in that
+message can prevent a retry. The message is never shown or used to authorize a retry.
 
 | The frame says | Result |
 | --- | --- |
-| llama-server's `exceed_context_size_error` | Context length, with the two numbers it carries |
 | code 401 or 403, or `authentication`, `permission_denied` and similar | Authentication: not retried, credentials refreshed on the next turn |
 | code 402, or `payment_required`, `insufficient_quota` | Quota: not retried |
 | `content_filter`, `content_policy_violation`, `refusal` | The provider's content filter blocked the reply: not retried |
+| llama-server's `exceed_context_size_error` | Context length, with the two numbers it carries |
 | `context_length_exceeded` | Context length: compaction runs |
-| any other `type` (such as `invalid_request_error`), or another 4xx code | The withheld "Provider reported an error while streaming" error: not retried |
+| `invalid_request_error` or status 400, 415 or 422 | The agent can repair the input and ask the same model to continue |
+| Missing model or another hard 4xx status | The user needs to review the provider configuration |
+| Unfamiliar generation failure | The agent can continue with a safe explanation, without transport retries |
 | code 500 with type `server_error` | llama-server's server fault, unchanged (its "Compute error." and shared-cache sentences keep their meaning) |
 | code 408, 429 or 5xx, or a transient `error_type` (`server`, `timeout`, `provider_overloaded`, `provider_unavailable`, `rate_limit_exceeded`) | A temporary failure, retried once by the agent, named by its code |
 
 A choice with `finish_reason: "error"` beside an error object we do not otherwise recognise is a
 temporary failure too, provided the code is a number or absent and no `error_type` is given:
-OpenRouter's frames in the benchmark carried no string code and no type. A word we do not know as
-the code keeps the frame fatal. An error finish with no error object at all used to decode as a
+OpenRouter's frames in the benchmark carried no string code and no type. An error finish with no error object at all used to decode as a
 normal stop; it is now a temporary failure.
 
-The agent retries a temporary failure once (`BIOROUTER_PROVIDER_ERROR_RETRIES`, default 1). If text
-had already streamed, it stays in the conversation and the model is told to continue rather than
-start over; tool calls that already ran are never run again. A mid-stream 429 is retried at once,
-and a second 429 then arrives as an HTTP status, where the provider's own backoff handles it.
+## How the agent recovers a request
+
+The shared agent loop allows one recovery attempt by default. `BIOROUTER_PROVIDER_ERROR_RETRIES`
+sets the limit for consecutive failures. Only a completed provider response resets the counter.
+The normal turn, usage and cancellation limits still apply. Transport backoff and context-window
+compaction have separate limits.
+
+For a temporary failure before output, the next request carries a brief reason in its context.
+After partial output or completed tools, the model sees a continuation note. It can use the
+results, change its next step or ask for missing information. The harness never executes tools
+while rebuilding the request.
+
+An input rejection can make an identical retry fail before the model sees the new instructions.
+`agents/provider_recovery.rs` changes the outgoing request for the rest of the turn. It can omit
+rejected images, present previous tool calls as bounded text records, or withhold a rejected tool
+list. The model receives a description of the change. Only model-visible tool output is eligible,
+and file paths in a recovery record cannot load attachments. Saved images and tool records stay
+intact. The Claude formatters also check historical attachments on every call, including after a
+reload or compaction. An oversized screenshot can become a smaller preview or an omission notice.
+
+On Anthropic and Bedrock streams, closing a tool's argument block only confirms its arguments.
+The decoder waits for the provider to confirm a normal stop or tool use. If the stream
+ends first or hits the output limit, pending calls fail with `incomplete_stream`. The decoder
+keeps the text already received. A policy verdict discards the pending calls.
+
+Provider adapters should preserve typed errors and final usage. A safety verdict ends the turn
+and asks the user to review the request. Credentials, exhausted quotas and local permission
+failures also need operator action. Do not inject raw error bodies into model instructions.
 
 ## An empty reply
 

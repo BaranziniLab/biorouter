@@ -711,7 +711,7 @@ impl Provider for VersaBedrockProvider {
             .map(from_bedrock_usage)
             .unwrap_or_default();
 
-        let message = from_bedrock_message(&bedrock_message)?;
+        let message = from_bedrock_message(&bedrock_message, &finish_reason)?;
 
         log.write(
             &serde_json::to_value(&message).unwrap_or_default(),
@@ -1415,6 +1415,26 @@ mod tests {
                 .map(|response| ReplayEvent::new(HttpRequest::new(SdkBody::empty()), response))
                 .collect(),
         )
+    }
+
+    #[tokio::test]
+    async fn blocking_converse_guardrail_discards_tools_and_keeps_text_and_usage() {
+        let client = issue_527_guard_replay(vec![issue_527_guard_response(
+            200,
+            None,
+            r#"{"output":{"message":{"role":"assistant","content":[{"text":"retained"},{"toolUse":{"toolUseId":"call","name":"lookup","input":{}}}]}},"stopReason":"guardrail_intervened","usage":{"inputTokens":1,"outputTokens":2,"totalTokens":3},"metrics":{"latencyMs":0}}"#,
+        )]);
+        let (provider, _) = capturing_provider().await;
+        let provider = provider.with_http_client(client);
+        let (system, messages, tools) = issue_527_fixture();
+        let (answer, usage) = provider
+            .complete_with_model(&provider.model, &system, &messages, &tools)
+            .await
+            .unwrap();
+        assert_eq!(usage.finish_reason.as_deref(), Some("content_filter"));
+        assert_eq!(usage.usage.output_tokens, Some(2));
+        assert_eq!(answer.as_concat_text(), "retained");
+        assert!(!answer.is_tool_call());
     }
 
     fn issue_527_guard_requests(

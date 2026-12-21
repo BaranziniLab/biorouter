@@ -12,8 +12,8 @@ use super::api_client::{ApiClient, ApiResponse, AuthMethod};
 use super::base::{ConfigKey, MessageStream, ModelInfo, Provider, ProviderMetadata, ProviderUsage};
 use super::errors::ProviderError;
 use super::formats::anthropic::{
-    apply_thinking_block_binding, create_request, get_usage, response_to_message,
-    response_to_streaming_message, THINKING_BINDING_CONTROLS_BETA,
+    apply_thinking_block_binding, create_request, error_event, get_usage, map_stop_reason,
+    response_to_message, response_to_streaming_message, THINKING_BINDING_CONTROLS_BETA,
 };
 use super::utils::{get_model, handle_status_openai_compat, map_http_error_to_provider_error};
 use crate::config::declarative_providers::DeclarativeProviderConfig;
@@ -185,33 +185,19 @@ impl AnthropicProvider {
     }
 
     fn anthropic_api_call_result(response: ApiResponse) -> Result<Value, ProviderError> {
-        match response.status {
-            StatusCode::OK => response.payload.ok_or_else(|| {
-                ProviderError::RequestFailed("Response body is not valid JSON".to_string())
-            }),
-            _ => {
-                if response.status == StatusCode::BAD_REQUEST {
-                    if let Some(error_msg) = response
-                        .payload
-                        .as_ref()
-                        .and_then(|p| p.get("error"))
-                        .and_then(|e| e.get("message"))
-                        .and_then(|m| m.as_str())
-                    {
-                        let msg = error_msg.to_string();
-                        if msg.to_lowercase().contains("too long")
-                            || msg.to_lowercase().contains("too many")
-                        {
-                            return Err(ProviderError::ContextLengthExceeded(msg));
-                        }
-                    }
-                }
-                Err(map_http_error_to_provider_error(
-                    response.status,
-                    response.payload,
-                ))
-            }
+        if response.status != StatusCode::OK {
+            return Err(map_http_error_to_provider_error(
+                response.status,
+                response.payload,
+            ));
         }
+        let payload = response.payload.ok_or_else(|| {
+            ProviderError::RequestFailed("Response body is not valid JSON".to_string())
+        })?;
+        if payload.get("type").and_then(Value::as_str) == Some("error") {
+            return Err(error_event(&payload));
+        }
+        Ok(payload)
     }
 }
 
@@ -306,7 +292,11 @@ impl Provider for AnthropicProvider {
         let response_model = get_model(&json_response);
         let mut log = RequestLog::start(&self.model, &payload)?;
         log.write(&json_response, Some(&usage))?;
-        let provider_usage = ProviderUsage::new(response_model, usage);
+        let mut provider_usage = ProviderUsage::new(response_model, usage);
+        provider_usage.finish_reason = json_response
+            .get("stop_reason")
+            .and_then(Value::as_str)
+            .map(map_stop_reason);
         tracing::debug!(
             "🔍 Anthropic non-streaming returning ProviderUsage: {:?}",
             provider_usage
@@ -373,7 +363,11 @@ impl Provider for AnthropicProvider {
             let message_stream = response_to_streaming_message(framed);
             pin!(message_stream);
             while let Some(message) = futures::StreamExt::next(&mut message_stream).await {
-                let (message, usage, pending) = message.map_err(|e| ProviderError::RequestFailed(format!("Stream decode error: {}", e)))?;
+                let (message, usage, pending) = message.map_err(|error| {
+                    error.downcast::<ProviderError>().unwrap_or_else(|_| {
+                        ProviderError::StreamIncomplete("Anthropic's response stream was interrupted.".into())
+                    })
+                })?;
                 log.write(&message, usage.as_ref().map(|f| f.usage).as_ref())?;
                 yield (message, usage, pending);
             }
@@ -536,6 +530,84 @@ mod tests {
         let error = AnthropicProvider::anthropic_api_call_result(response).unwrap_err();
 
         assert!(matches!(error, ProviderError::ContextLengthExceeded(_)));
+    }
+
+    #[test]
+    fn anthropic_length_words_do_not_override_validation_or_policy() {
+        use crate::providers::errors::ProviderErrorKind;
+
+        for (status, kind, message, expected) in [
+            (
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                "Too many images",
+                ProviderErrorKind::InvalidRequest,
+            ),
+            (
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                "Tool name is too long",
+                ProviderErrorKind::InvalidRequest,
+            ),
+            (
+                StatusCode::BAD_REQUEST,
+                "policy_violation",
+                "Prompt is too long",
+                ProviderErrorKind::Policy,
+            ),
+            (
+                StatusCode::OK,
+                "policy_violation",
+                "Too many images",
+                ProviderErrorKind::Policy,
+            ),
+        ] {
+            let error = AnthropicProvider::anthropic_api_call_result(ApiResponse {
+                status,
+                payload: Some(json!({"type":"error", "error":{"type":kind, "message":message}})),
+            })
+            .unwrap_err();
+            assert_eq!(error.kind(), expected, "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn anthropic_stream_preserves_typed_provider_errors() {
+        use futures::StreamExt;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"authentication_error\",\"message\":\"PRIVATE_DATA\"}}\n\n",
+                "text/event-stream",
+            ))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let provider = AnthropicProvider {
+            api_client: ApiClient::new(
+                server.uri(),
+                AuthMethod::ApiKey {
+                    header_name: "x-api-key".into(),
+                    key: "synthetic".into(),
+                },
+            )
+            .unwrap(),
+            model: ModelConfig::new_or_fail(ANTHROPIC_DEFAULT_MODEL),
+            supports_streaming: true,
+            name: "anthropic".into(),
+        };
+        let mut stream = provider
+            .stream("system", &[Message::user().with_text("question")], &[])
+            .await
+            .unwrap();
+        let error = stream.next().await.unwrap().unwrap_err();
+        assert!(matches!(error, ProviderError::Authentication(_)));
+        assert!(!error.to_string().contains("PRIVATE_DATA"));
+        assert!(stream.next().await.is_none());
     }
 
     #[test]

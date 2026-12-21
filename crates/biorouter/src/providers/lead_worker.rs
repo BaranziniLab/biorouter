@@ -18,6 +18,7 @@ use super::provider_binding::{
     model_without_restore_marker as strip_restore_marker, ProviderRestoreBinding,
     RESTORE_CONFIG_KEY,
 };
+use crate::agents::can_retry_unchanged;
 use crate::conversation::message::{Message, MessageContent};
 use crate::model::ModelConfig;
 use crate::privacy::affiliation::ModelAffiliation;
@@ -785,6 +786,11 @@ impl Provider for LeadWorkerProvider {
         // accounting ledger does not attribute worker spend to the wrapper's
         // lead-provider get_name().
         let (mut final_result, serving_provider_name) = match result {
+            Err(error)
+                if Arc::ptr_eq(&provider, &self.lead_provider) || !can_retry_unchanged(&error) =>
+            {
+                return Err(error)
+            }
             Err(original_error) => {
                 tracing::warn!("Technical failure with {} provider, retrying with default model (lead provider)", provider_type);
 
@@ -797,6 +803,7 @@ impl Provider for LeadWorkerProvider {
                         );
                         (Ok(value), self.lead_provider.get_name().to_string())
                     }
+                    Err(error) if !can_retry_unchanged(&error) => return Err(error),
                     Err(_) => {
                         tracing::error!("❌ Default model (lead provider) also failed - returning original error");
                         (Err(original_error), selected_provider_name)
@@ -1125,6 +1132,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_worker_rejection_does_not_fall_back_to_the_lead() {
+        use crate::providers::errors::ProviderErrorKind;
+        let lead = Arc::new(MockProvider {
+            name: "lead".into(),
+            model_config: ModelConfig::new_or_fail("lead-model"),
+        });
+        let worker = Arc::new(MockFailureProvider {
+            name: "worker".into(),
+            model_config: ModelConfig::new_or_fail("worker-model"),
+            should_fail: true,
+        });
+        let provider = LeadWorkerProvider::new(lead, worker, Some(1));
+        provider.complete("system", &[], &[]).await.unwrap();
+        for (input, expected) in [
+            ("policy fixture", ProviderErrorKind::Policy),
+            ("credentials fixture", ProviderErrorKind::Auth),
+            ("validation fixture", ProviderErrorKind::InvalidRequest),
+            ("invalid image data", ProviderErrorKind::InvalidRequest),
+            ("invalid tool schema", ProviderErrorKind::Other),
+            ("unsupported content", ProviderErrorKind::Other),
+        ] {
+            let failure = provider.complete(input, &[], &[]).await.unwrap_err();
+            assert_eq!(failure.kind(), expected);
+        }
+    }
+
+    #[tokio::test]
     async fn test_technical_failure_retry() {
         let lead_provider = Arc::new(MockFailureProvider {
             name: "lead".to_string(),
@@ -1158,11 +1192,31 @@ mod tests {
         assert!(!provider.is_in_fallback_mode().await); // Not in fallback mode
 
         // Another turn - should still try worker first, then retry with lead
-        let result = provider.complete("system", &[], &[]).await;
+        let result = provider.complete("worker timeout fixture", &[], &[]).await;
         assert!(result.is_ok()); // Should succeed because lead provider is used as fallback
         assert_eq!(result.unwrap().1.model, "lead"); // Should be lead provider
         assert_eq!(provider.get_failure_count().await, 0); // Still no failure tracking
         assert!(!provider.is_in_fallback_mode().await); // Still not in fallback mode
+    }
+
+    #[tokio::test]
+    async fn a_lead_rejection_takes_precedence_over_the_worker_timeout() {
+        let child = |name: &str, should_fail| {
+            Arc::new(MockFailureProvider {
+                name: name.into(),
+                model_config: ModelConfig::new_or_fail(name),
+                should_fail,
+            })
+        };
+        let pair = LeadWorkerProvider::new(child("lead", false), child("worker", true), Some(1));
+        pair.complete("system", &[], &[]).await.unwrap();
+        let error = pair
+            .complete("lead rejection fixture", &[], &[])
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, ProviderError::RequestFailed(text) if text == "invalid image data")
+        );
     }
 
     #[tokio::test]
@@ -1231,10 +1285,33 @@ mod tests {
         async fn complete_with_model(
             &self,
             _model_config: &ModelConfig,
-            _system: &str,
+            system: &str,
             _messages: &[Message],
             _tools: &[Tool],
         ) -> Result<(Message, ProviderUsage), ProviderError> {
+            if system == "policy fixture" {
+                return Err(ProviderError::RequestFailed("safety policy".into()));
+            }
+            if system == "credentials fixture" {
+                return Err(ProviderError::Authentication("invalid key".into()));
+            }
+            if system == "validation fixture" {
+                return Err(ProviderError::RequestFailed("HTTP 400".into()));
+            }
+            if matches!(
+                system,
+                "invalid image data" | "invalid tool schema" | "unsupported content"
+            ) {
+                return Err(ProviderError::RequestFailed(system.into()));
+            }
+            if system == "lead rejection fixture" && !self.should_fail {
+                return Err(ProviderError::RequestFailed("invalid image data".into()));
+            }
+            if matches!(system, "worker timeout fixture" | "lead rejection fixture")
+                && self.should_fail
+            {
+                return Err(ProviderError::RequestFailed("connection timed out".into()));
+            }
             if self.should_fail {
                 Err(ProviderError::ExecutionError(
                     "Simulated failure".to_string(),

@@ -227,7 +227,7 @@ async fn anthropic_stream_boundary_malformed_event_fails_closed_without_echoing_
 #[tokio::test]
 async fn anthropic_stream_boundary_keeps_closed_call_and_rejects_later_open_call(
 ) -> anyhow::Result<()> {
-    let items = decode(vec![
+    let mut lines = vec![
         tool_start("toolu_closed", "developer__shell"),
         args_delta(r#"{"command":"printf closed"}"#),
         tool_stop(),
@@ -248,9 +248,24 @@ async fn anthropic_stream_boundary_keeps_closed_call_and_rejects_later_open_call
                 "partial_json": r#"{"command":"view""#
             }
         })),
-        "data: [DONE]".to_string(),
-    ])
-    .await?;
+        data(
+            json!({"type":"content_block_delta", "index": 2, "delta":{"type":"text_delta","text":"partial reply"}}),
+        ),
+    ];
+    let interrupted = decode(lines.clone()).await?;
+    assert!(interrupted.iter().any(|(message, _, _)| message
+        .as_ref()
+        .is_some_and(|m| m.as_concat_text() == "partial reply")));
+    let calls = requests(&interrupted);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].id, "toolu_closed");
+    assert_eq!(calls[1].id, "toolu_open");
+    for request in calls {
+        assert_failure(request, "incomplete_stream");
+    }
+
+    lines.push(message_delta());
+    let items = decode(lines).await?;
     let calls = requests(&items);
     assert_eq!(calls.len(), 2);
     assert!(calls

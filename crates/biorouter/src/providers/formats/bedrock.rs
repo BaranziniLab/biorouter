@@ -21,7 +21,7 @@ use rmcp::model::{
 use serde_json::{json, Value};
 
 use super::super::base::{tool_call_batching_enabled, Usage};
-use super::super::errors::ProviderError;
+use super::super::errors::{policy_code, policy_payload, policy_rejection, ProviderError};
 use super::audience;
 use crate::conversation::message::{Message, MessageContent};
 use crate::model::ModelConfig;
@@ -294,8 +294,32 @@ where
     }
 }
 
+// SDK "Unhandled" can lose a gateway's error code even when it
+// preserved the message. Check both before choosing any retry path.
+fn bedrock_policy_block<E: ProvideErrorMetadata>(error: &SdkError<E>) -> bool {
+    error.as_service_error().is_some_and(|e| {
+        e.code().is_some_and(policy_code) || e.message().is_some_and(policy_rejection)
+    }) || error
+        .raw_response()
+        .and_then(|r| r.body().bytes())
+        .is_some_and(|bytes| {
+            let prefix = &bytes[..bytes.len().min(4096)];
+            match serde_json::from_slice(prefix) {
+                Ok(body) => policy_payload(&body),
+                Err(_) => policy_rejection(&String::from_utf8_lossy(prefix)),
+            }
+        })
+}
+
+fn policy_error() -> ProviderError {
+    ProviderError::RequestFailed("Bedrock blocked the request under its safety policy.".into())
+}
+
 /// Whether a message is a refusal of the cache checkpoints themselves.
 fn names_a_cache_point_refusal(message: &str) -> bool {
+    if policy_rejection(message) {
+        return false;
+    }
     let reason = message
         .to_ascii_lowercase()
         .replace(['"', '\'', '`', '[', ']', ':'], " ")
@@ -336,7 +360,8 @@ where
     let Some(service_error) = error.as_service_error() else {
         return false;
     };
-    if error.raw_response().map(|r| r.status().as_u16()) != Some(400) {
+    if error.raw_response().map(|r| r.status().as_u16()) != Some(400) || bedrock_policy_block(error)
+    {
         return false;
     }
     let code = service_error.code();
@@ -638,33 +663,21 @@ pub fn to_bedrock_messages(
     model_name: &str,
     messages: &[Message],
 ) -> Result<Vec<bedrock::Message>> {
-    use super::anthropic::without_content_where;
-    let visible = messages.iter().filter(|m| m.is_agent_visible());
-    let history = if super::anthropic::uses_preserved_thinking(model_name) {
-        without_content_where(visible, |content| {
-            super::is_never_sent(content)
-                || matches!(
-                    content,
-                    MessageContent::Thinking(_) | MessageContent::RedactedThinking(_)
-                )
-        })
-    } else if super::anthropic::requires_signed_thinking(model_name)
-        && messages.iter().any(super::anthropic::has_unsigned_thinking)
-    {
-        without_content_where(visible, |content| {
-            super::is_never_sent(content)
-                || matches!(content, MessageContent::Thinking(thinking) if thinking.signature.is_empty())
-        })
-    } else if messages
+    let preserved = super::anthropic::uses_preserved_thinking(model_name);
+    let signed = super::anthropic::requires_signed_thinking(model_name);
+    let omit = |content: &MessageContent| match content {
+        MessageContent::Thinking(t) => preserved || (signed && t.signature.is_empty()),
+        MessageContent::RedactedThinking(_) => preserved,
+        _ => super::is_never_sent(content),
+    };
+    let stripped = messages
         .iter()
         .filter(|m| m.is_agent_visible())
-        .any(|m| m.content.iter().any(super::is_never_sent))
-    {
-        without_content_where(visible, super::is_never_sent)
-    } else {
-        return visible.map(to_bedrock_message).collect();
-    };
-    history.iter().map(to_bedrock_message).collect()
+        .any(|m| m.content.iter().any(omit))
+        .then(|| super::anthropic::without_content_where(messages, omit));
+    super::claude_images::bedrock(stripped.as_deref().unwrap_or(messages))
+        .map(|message| to_bedrock_message(&message))
+        .collect()
 }
 
 /// One message as Converse content. What no model reads and blank text
@@ -936,6 +949,21 @@ pub fn to_bedrock_json(value: &Value) -> Document {
     }
 }
 
+pub(super) fn document_name_and_format(uri: &str) -> Option<(&str, bedrock::DocumentFormat)> {
+    let filename = Path::new(uri)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(uri);
+
+    Some(match filename.split_once('.') {
+        Some((name, "txt")) => (name, bedrock::DocumentFormat::Txt),
+        Some((name, "csv")) => (name, bedrock::DocumentFormat::Csv),
+        Some((name, "md")) => (name, bedrock::DocumentFormat::Md),
+        Some((name, "html")) => (name, bedrock::DocumentFormat::Html),
+        _ => return None,
+    })
+}
+
 fn to_bedrock_document(
     tool_use_id: &str,
     content: &ResourceContents,
@@ -946,19 +974,8 @@ fn to_bedrock_document(
             bail!("Blob resource content is not supported by Bedrock provider yet")
         }
     };
-
-    let filename = Path::new(uri)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(uri);
-
-    // Return None if the file type is not supported
-    let (name, format) = match filename.split_once('.') {
-        Some((name, "txt")) => (name, bedrock::DocumentFormat::Txt),
-        Some((name, "csv")) => (name, bedrock::DocumentFormat::Csv),
-        Some((name, "md")) => (name, bedrock::DocumentFormat::Md),
-        Some((name, "html")) => (name, bedrock::DocumentFormat::Html),
-        _ => return Ok(None), // Not a supported document type
+    let Some((name, format)) = document_name_and_format(uri) else {
+        return Ok(None);
     };
 
     // Since we can't use the full path (due to character limit and also Bedrock does not accept `/` etc.),
@@ -976,7 +993,7 @@ fn to_bedrock_document(
     ))
 }
 
-pub fn from_bedrock_message(message: &bedrock::Message) -> Result<Message> {
+pub fn from_bedrock_message(message: &bedrock::Message, finish_reason: &str) -> Result<Message> {
     let role = from_bedrock_role(message.role())?;
     let content = message
         .content()
@@ -985,20 +1002,20 @@ pub fn from_bedrock_message(message: &bedrock::Message) -> Result<Message> {
         .collect::<Result<Vec<_>>>()?;
     let created = Utc::now().timestamp();
 
-    Ok(Message::new(role, created, content))
+    let mut message = Message::new(role, created, content);
+    super::anthropic::apply_blocking_tool_verdict(&mut message, Some(finish_reason));
+    Ok(message)
 }
 
-pub fn from_bedrock_content_block(block: &bedrock::ContentBlock) -> Result<MessageContent> {
+fn from_bedrock_content_block(block: &bedrock::ContentBlock) -> Result<MessageContent> {
     Ok(match block {
         bedrock::ContentBlock::Text(text) => MessageContent::text(text),
         bedrock::ContentBlock::ToolUse(tool_use) => MessageContent::tool_request(
             tool_use.tool_use_id.to_string(),
-            Ok(CallToolRequestParams {
-                task: None,
-                name: tool_use.name.clone().into(),
-                arguments: Some(object(from_bedrock_json(&tool_use.input.clone())?)),
-                meta: None,
-            }),
+            super::anthropic::checked_tool_call(
+                tool_use.name.clone(),
+                from_bedrock_json(&tool_use.input)?,
+            ),
         ),
         bedrock::ContentBlock::ToolResult(tool_res) => MessageContent::tool_response(
             tool_res.tool_use_id.to_string(),
@@ -1150,6 +1167,9 @@ pub fn bedrock_timeout_config(
 /// the (possibly proxied) endpoint phrases it. Amazon Bedrock itself says
 /// "Input is too long for requested model."; gateways in front of it rephrase.
 pub fn looks_like_context_overflow(text: &str) -> bool {
+    if policy_rejection(text) {
+        return false;
+    }
     let t = text.to_ascii_lowercase();
     t.contains("input is too long")
         || t.contains("too long for requested model")
@@ -1196,6 +1216,9 @@ pub fn looks_like_context_overflow(text: &str) -> bool {
 pub fn classify_bedrock_converse_error(err: SdkError<ConverseError>) -> ProviderError {
     // Capture the HTTP status + whether the body reads like an overflow BEFORE
     // consuming `err`. `raw_response()` is populated for ServiceError/ResponseError.
+    if bedrock_policy_block(&err) {
+        return policy_error();
+    }
     let status = err.raw_response().map(|r| r.status().as_u16());
     let body_says_overflow = err
         .raw_response()
@@ -1302,7 +1325,9 @@ fn classify_untyped_bedrock_error<E: ProvideErrorMetadata + std::fmt::Debug>(
 ) -> ProviderError {
     // If either the body or whatever metadata the SDK salvaged reads like an
     // overflow, treat it as a context-length problem so the agent can compact.
-    if body_says_overflow || looks_like_context_overflow(err.message().unwrap_or_default()) {
+    if !matches!(status, Some(401 | 402 | 403 | 404 | 429))
+        && (body_says_overflow || looks_like_context_overflow(err.message().unwrap_or_default()))
+    {
         return ProviderError::ContextLengthExceeded(format!(
             "Bedrock reported a context/token-window overflow. {detail}"
         ));
@@ -1318,6 +1343,9 @@ fn classify_untyped_bedrock_error<E: ProvideErrorMetadata + std::fmt::Debug>(
         )),
         Some(code @ (401 | 403)) => ProviderError::Authentication(format!(
             "Bedrock endpoint returned HTTP {code} (unauthorized). {detail}"
+        )),
+        Some(code @ (400 | 402 | 404 | 415 | 422)) => ProviderError::RequestFailed(format!(
+            "Bedrock endpoint returned HTTP {code}. {detail}"
         )),
         Some(408) => ProviderError::ServerError(format!(
             "Bedrock endpoint returned HTTP 408 (request timeout). This is usually transient. {detail}"
@@ -1350,6 +1378,9 @@ fn classify_untyped_bedrock_error<E: ProvideErrorMetadata + std::fmt::Debug>(
 /// verbatim (UCSF's MuleSoft proxy returns bodies the SDK cannot type, so we
 /// fall back to the raw HTTP status).
 pub fn classify_bedrock_converse_stream_error(err: SdkError<ConverseStreamError>) -> ProviderError {
+    if bedrock_policy_block(&err) {
+        return policy_error();
+    }
     let status = err.raw_response().map(|r| r.status().as_u16());
     let body_says_overflow = err
         .raw_response()
@@ -1479,6 +1510,11 @@ pub fn classify_bedrock_stream_event_error<R: std::fmt::Debug + Send + Sync + 's
         _ => {}
     }
 
+    if err.as_service_error().is_some_and(|e| {
+        e.code().is_some_and(policy_code) || e.message().is_some_and(policy_rejection)
+    }) {
+        return policy_error();
+    }
     let detail = format!(
         "Bedrock stream error: {}",
         safe_detail(&err, source_chain_message(&err))
@@ -1562,12 +1598,9 @@ struct ToolUseAccumulator {
 ///
 /// # Safety property (the important one)
 ///
-/// **A tool request is emitted exactly once, at `contentBlockStop`, with fully
-/// parsed arguments — never before.** Bedrock delivers a tool's `input` as a
-/// sequence of partial-JSON fragments; emitting early would hand the agent's
-/// dispatch path a *truncated* argument object, and for `shell` or `text_editor`
-/// executing truncated arguments is destructive. Accumulated fragments are only
-/// ever `push_str`ed until the block closes.
+/// `contentBlockStop` confirms a tool's arguments. The request stays
+/// provisional until `messageStop` supplies the provider's verdict. A
+/// truncated stream can report a failed call but must never dispatch it.
 ///
 /// # Block indices, not "the current block"
 ///
@@ -1599,16 +1632,8 @@ pub struct BedrockStreamDecoder {
     /// messages with one id in a single persist batch, which the session store
     /// rejects (`UNIQUE(session_id, msg_uid)`) — killing the whole turn.
     batch_tool_calls: bool,
-    /// Completed tool_use contents awaiting the batched flush, keyed by
-    /// `content_block_index`. Buffered in `contentBlockStop` ARRIVAL order and
-    /// sorted by index at flush time: the decoder supports interleaved blocks
-    /// (see "Block indices" above), so a later block can close first, and the
-    /// batched message must follow the response's canonical block order — not
-    /// stop order — for dispatch and persistence.
-    pending_tool_contents: Vec<(i32, MessageContent)>,
-    /// Completed non-tool blocks that could not yet be emitted because a lower
-    /// content-block index was still open. This is what preserves canonical
-    /// response order when the service interleaves block events.
+    /// Hold tools until the provider's verdict and any later blocks behind
+    /// them, so interleaved blocks retain their canonical response order.
     ordered_contents: BTreeMap<i32, Vec<MessageContent>>,
     closed_blocks: HashSet<i32>,
     next_content_index: i32,
@@ -1638,7 +1663,6 @@ impl BedrockStreamDecoder {
             saw_message_stop: false,
             message_id: uuid::Uuid::new_v4().to_string(),
             batch_tool_calls: tool_call_batching_enabled(),
-            pending_tool_contents: Vec::new(),
             ordered_contents: BTreeMap::new(),
             closed_blocks: HashSet::new(),
             next_content_index: 0,
@@ -1761,44 +1785,22 @@ impl BedrockStreamDecoder {
         &mut self,
         stop: &bedrock::ContentBlockStopEvent,
     ) -> Vec<BedrockStreamItem> {
-        let mut items = match self.tool_blocks.remove(&stop.content_block_index) {
-            Some(acc) => {
-                let content = self.finish_tool_content(acc);
-                if self.batch_tool_calls {
-                    // §6.2b: defer — flushed as ONE message at
-                    // `messageStop` (or `finish()`), so a multi-tool
-                    // turn dispatches in parallel and never persists
-                    // two assistant rows sharing this decoder's id.
-                    self.pending_tool_contents
-                        .push((stop.content_block_index, content));
-                    Vec::new()
-                } else {
-                    self.push_ordered_content(stop.content_block_index, content);
-                    Vec::new()
-                }
+        let index = stop.content_block_index;
+        if let Some(acc) = self.tool_blocks.remove(&index) {
+            self.push_ordered_content(index, self.finish_tool_content(acc));
+        } else if let Some(acc) = self.reasoning_blocks.remove(&index) {
+            for content in Self::finish_reasoning_content(acc) {
+                self.push_ordered_content(index, content);
             }
-            None => {
-                if let Some(acc) = self.reasoning_blocks.remove(&stop.content_block_index) {
-                    for content in Self::finish_reasoning_content(acc) {
-                        self.push_ordered_content(stop.content_block_index, content);
-                    }
-                }
-                Vec::new()
-            }
-        };
-        self.closed_blocks.insert(stop.content_block_index);
-        if !(self.batch_tool_calls
-            && self
-                .pending_tool_contents
-                .iter()
-                .any(|(index, _)| *index == stop.content_block_index))
-        {
-            items.extend(self.flush_ready_contents());
         }
-        items
+        self.closed_blocks.insert(index);
+        self.flush_ready_contents()
     }
 
     pub fn on_event(&mut self, event: &bedrock::ConverseStreamOutput) -> Vec<BedrockStreamItem> {
+        if self.saw_message_stop && !matches!(event, bedrock::ConverseStreamOutput::Metadata(_)) {
+            return Vec::new();
+        }
         match event {
             // Role announcement only; nothing to surface.
             bedrock::ConverseStreamOutput::MessageStart(_) => Vec::new(),
@@ -1831,12 +1833,22 @@ impl BedrockStreamDecoder {
             bedrock::ConverseStreamOutput::MessageStop(stop) => {
                 self.saw_message_stop = true;
                 self.finish_reason = Some(map_bedrock_stop_reason(&stop.stop_reason));
-                // §6.2b: a messageStop closes the response, so every tool block
-                // that will arrive already has. Flush the batch here, riding the
-                // SAME stream item as the usage snapshot — agent.rs reads
-                // (message, usage) in one match arm.
-                let message = self.flush_all_pending_contents();
-                vec![(message, Some(self.usage_snapshot()))]
+                let usage = self.usage_snapshot();
+                if self
+                    .finish_reason
+                    .as_deref()
+                    .is_some_and(crate::providers::errors::policy_finish)
+                {
+                    self.ordered_contents.clear();
+                    self.tool_blocks.clear();
+                    return vec![(None, Some(usage))];
+                }
+                let mut items = self.flush_all_pending_contents();
+                match items.last_mut() {
+                    Some((_, snapshot)) => *snapshot = Some(usage),
+                    None => items.push((None, Some(usage))),
+                }
+                items
             }
 
             bedrock::ConverseStreamOutput::Metadata(meta) => match meta.usage.as_ref() {
@@ -1851,18 +1863,6 @@ impl BedrockStreamDecoder {
         }
     }
 
-    /// §6.2b: drain buffered `tool_use` contents into a **single** assistant
-    /// message stamped with the shared `message_id`, or `None` when nothing is
-    /// buffered. One message carrying N `ToolRequest`s is what makes the
-    /// agent's `select_all` dispatch them in parallel — and what keeps one
-    /// response from persisting as several rows sharing one `msg_uid`
-    /// (issue #41). The drain empties the buffer, so a second flush is a no-op;
-    /// a batch is never delivered twice.
-    ///
-    /// Sorted by `content_block_index` before assembly: blocks are buffered in
-    /// stop-arrival order, and with interleaved blocks a later block can close
-    /// first. Request order is load-bearing downstream — Anthropic 400s a
-    /// tool-result batch whose order doesn't match the request order.
     fn push_ordered_content(&mut self, index: i32, content: MessageContent) {
         let contents = self.ordered_contents.entry(index).or_default();
         match (contents.last_mut(), content) {
@@ -1876,11 +1876,16 @@ impl BedrockStreamDecoder {
     fn flush_ready_contents(&mut self) -> Vec<BedrockStreamItem> {
         let mut items = Vec::new();
         while self.closed_blocks.contains(&self.next_content_index) {
-            if self.batch_tool_calls
-                && self
-                    .pending_tool_contents
-                    .iter()
-                    .any(|(index, _)| *index == self.next_content_index)
+            // A closed block confirms the arguments, not permission to
+            // execute. Even a serial call must wait for messageStop.
+            if self
+                .ordered_contents
+                .get(&self.next_content_index)
+                .is_some_and(|parts| {
+                    parts
+                        .iter()
+                        .any(|part| matches!(part, MessageContent::ToolRequest(_)))
+                })
             {
                 break;
             }
@@ -1898,21 +1903,49 @@ impl BedrockStreamDecoder {
         items
     }
 
-    fn flush_all_pending_contents(&mut self) -> Option<Message> {
-        for (index, content) in std::mem::take(&mut self.pending_tool_contents) {
-            self.push_ordered_content(index, content);
+    fn flush_all_pending_contents(&mut self) -> Vec<BedrockStreamItem> {
+        if !self
+            .finish_reason
+            .as_deref()
+            .is_some_and(super::anthropic::confirms_tool_calls)
+        {
+            self.ordered_contents
+                .values_mut()
+                .flatten()
+                .for_each(super::anthropic::reject_unconfirmed_tool);
         }
-        let contents = std::mem::take(&mut self.ordered_contents)
-            .into_values()
-            .flatten()
-            .collect::<Vec<_>>();
+        // Keep open blocks in the same index order as closed blocks and text.
+        for (index, acc) in std::mem::take(&mut self.tool_blocks) {
+            self.push_ordered_content(
+                index,
+                MessageContent::tool_request(
+                    acc.tool_use_id,
+                    Err(ErrorData::new(
+                        ErrorCode::INTERNAL_ERROR,
+                        format!(
+                            "The Bedrock response stream ended before completion of the tool block for `{}` \
+                             was confirmed, so the call was not made. Please retry.",
+                            acc.name
+                        ),
+                        Some(json!({"biorouterToolCallFailure":"incomplete_stream"})),
+                    )),
+                ),
+            );
+        }
         self.closed_blocks.clear();
-        if contents.is_empty() {
-            None
-        } else {
+        let blocks = std::mem::take(&mut self.ordered_contents);
+        if blocks.is_empty() {
+            return Vec::new();
+        }
+        let message = |contents| {
             let mut message = Message::new(Role::Assistant, Utc::now().timestamp(), contents);
             message.id = Some(self.message_id.clone());
-            Some(message)
+            (Some(message), None)
+        };
+        if self.batch_tool_calls {
+            vec![message(blocks.into_values().flatten().collect())]
+        } else {
+            blocks.into_values().map(message).collect()
         }
     }
 
@@ -1984,55 +2017,9 @@ impl BedrockStreamDecoder {
         }
     }
 
-    /// Flush state after the event stream ends.
-    ///
-    /// Any tool block still open never received its `contentBlockStop`, so its
-    /// completion is unconfirmed even if its JSON parses. It is a failed request —
-    /// never as a callable one — so the turn reports the truncation instead of
-    /// silently dropping it (or, far worse, executing half a command).
+    /// Preserve ordinary content, failed calls and any usage on truncation.
     pub fn finish(&mut self) -> Vec<BedrockStreamItem> {
-        let mut items: Vec<BedrockStreamItem> = Vec::new();
-
-        // §6.2b: a stream that ended WITHOUT a `messageStop` (truncated after
-        // its blocks closed) still has its buffered COMPLETE tool blocks
-        // flushed as one batched message — otherwise a whole multi-tool turn
-        // would silently vanish. A no-op in the common path (`messageStop`
-        // already drained the buffer).
-        if let Some(batched) = self.flush_all_pending_contents() {
-            items.push((Some(batched), None));
-        }
-
-        let mut pending: Vec<(i32, ToolUseAccumulator)> = self.tool_blocks.drain().collect();
-        pending.sort_by_key(|(index, _)| *index);
-
-        items.extend(pending.into_iter().map(|(index, acc)| {
-            tracing::warn!(
-                index,
-                tool = %acc.name,
-                argument_bytes = acc.input.len(),
-                arguments_are_json_object = serde_json::from_str::<serde_json::Value>(&acc.input)
-                    .is_ok_and(|value| value.is_object()),
-                "Bedrock stream ended before tool_use block completed; \
-                 surfacing it as a failed tool call because completion was not confirmed"
-            );
-            let content = MessageContent::tool_request(
-                acc.tool_use_id,
-                Err(ErrorData::new(
-                    ErrorCode::INTERNAL_ERROR,
-                    format!(
-                        "The Bedrock response stream ended before completion of the tool block for `{}` \
-                             was confirmed, so the call was not made. Please retry.",
-                        acc.name
-                    ),
-                    Some(json!({"biorouterToolCallFailure":"incomplete_stream"})),
-                )),
-            );
-            (Some(self.assistant_message(content)), None)
-        }));
-
-        // A truncated stream never reached `messageStop`/`metadata`, so no usage
-        // snapshot was emitted. Emit whatever we have so a cancelled or cut-off
-        // turn is still billed rather than recorded as free.
+        let mut items = self.flush_all_pending_contents();
         if !self.saw_message_stop && self.usage.is_some() {
             items.push((None, Some(self.usage_snapshot())));
         }
@@ -2647,6 +2634,57 @@ mod bedrock_stream_tests {
         assert_eq!(requests.len(), 2);
         assert_eq!(requests[0].0, "toolu_first");
         assert_eq!(requests[1].0, "toolu_second");
+        assert!(requests.iter().all(|(_, result)| result.is_err()));
+    }
+
+    #[test]
+    fn length_cutoff_keeps_usage_without_authorizing_a_closed_call() {
+        for batch in [true, false] {
+            let mut decoder = BedrockStreamDecoder::with_batching("m", batch);
+            let items = drain(
+                &mut decoder,
+                &[
+                    message_start(),
+                    tool_start(0, "call", "shell"),
+                    tool_delta(0, "{}"),
+                    block_stop(0),
+                    message_stop(StopReason::MaxTokens),
+                    metadata(11, 7, 18),
+                ],
+            );
+            let calls = tool_requests(&items);
+            assert_eq!(calls.len(), 1);
+            assert!(calls[0].1.is_err());
+            let usage = items.last().unwrap().1.as_ref().unwrap();
+            assert_eq!(usage.finish_reason.as_deref(), Some("length"));
+            assert_eq!(usage.usage.output_tokens, Some(7));
+            assert!(decoder.finish().is_empty());
+        }
+    }
+
+    #[test]
+    fn policy_stop_drops_provisional_tools_and_preserves_usage_in_both_modes() {
+        for batch in [true, false] {
+            for reason in [StopReason::GuardrailIntervened, StopReason::ContentFiltered] {
+                let mut decoder = BedrockStreamDecoder::with_batching("m", batch);
+                let items = drain(
+                    &mut decoder,
+                    &[
+                        message_start(),
+                        tool_start(0, "call", "shell"),
+                        tool_delta(0, "{}"),
+                        block_stop(0),
+                        message_stop(reason),
+                    ],
+                );
+                assert!(items.iter().all(|(m, _)| m.is_none()));
+                assert!(items
+                    .iter()
+                    .any(|(_, u)| u.as_ref().and_then(|u| u.finish_reason.as_deref())
+                        == Some("content_filter")));
+                assert!(decoder.finish().is_empty());
+            }
+        }
     }
 
     /// §6.2b kill switch: with batching OFF (`BIOROUTER_TOOL_CALL_BATCHING=0`
@@ -2693,37 +2731,53 @@ mod bedrock_stream_tests {
         );
     }
 
-    /// §6.2b regression: a stream that ends after its blocks closed but
-    /// WITHOUT a `messageStop` (cut off cleanly) must still deliver the
-    /// batched tools via `finish()` — otherwise a whole multi-tool turn would
-    /// silently vanish.
     #[test]
-    fn stream_ending_without_message_stop_still_flushes_batched_tools() {
-        let mut decoder = BedrockStreamDecoder::with_batching("m", true);
-        let during = drain(
-            &mut decoder,
-            &[
-                message_start(),
-                tool_start(0, "toolu_done", "shell"),
-                tool_delta(0, "{\"command\":\"pwd\"}"),
-                block_stop(0),
-                tool_start(1, "toolu_open", "text_editor"),
-                tool_delta(1, "{\"pa"),
-                // connection died here: no block_stop(1), no messageStop
-            ],
-        );
-        assert!(tool_requests(&during).is_empty());
+    fn stream_ending_without_message_stop_reports_open_and_closed_calls_in_order() {
+        for batch in [true, false] {
+            let mut decoder = BedrockStreamDecoder::with_batching("m", batch);
+            let during = drain(
+                &mut decoder,
+                &[
+                    message_start(),
+                    text_delta(0, "before"),
+                    block_stop(0),
+                    tool_start(1, "toolu_open", "text_editor"),
+                    tool_delta(1, r#"{"pa"#),
+                    tool_start(2, "toolu_done", "shell"),
+                    tool_delta(2, r#"{"command":"pwd"}"#),
+                    block_stop(2),
+                    text_delta(3, "after"),
+                    block_stop(3),
+                ],
+            );
+            assert_eq!(texts(&during), ["before"]);
+            assert!(tool_requests(&during).is_empty());
 
-        let flushed = decoder.finish();
-        assert!(decoder.was_truncated());
-        let requests = tool_requests(&flushed);
-        assert_eq!(requests.len(), 2, "completed AND truncated calls surface");
-        // The completed block is callable (flushed batch)…
-        assert_eq!(requests[0].0, "toolu_done");
-        assert!(requests[0].1.is_ok());
-        // …the truncated one is a failed request, never callable.
-        assert_eq!(requests[1].0, "toolu_open");
-        assert!(requests[1].1.is_err());
+            let flushed = decoder.finish();
+            assert!(decoder.was_truncated());
+            assert_eq!(texts(&flushed), ["after"]);
+            let messages = flushed
+                .iter()
+                .filter_map(|(m, _)| m.as_ref())
+                .collect::<Vec<_>>();
+            assert_eq!(messages.len(), if batch { 1 } else { 3 });
+            assert!(messages
+                .iter()
+                .all(|m| m.id == during[0].0.as_ref().unwrap().id));
+            let mut ids = Vec::new();
+            for block in messages.iter().flat_map(|m| &m.content) {
+                if let MessageContent::ToolRequest(request) = block {
+                    ids.push(request.id.as_str());
+                    let error = request.tool_call.as_ref().unwrap_err();
+                    assert_eq!(
+                        error.data,
+                        Some(json!({"biorouterToolCallFailure":"incomplete_stream"}))
+                    );
+                }
+            }
+            assert_eq!(ids, ["toolu_open", "toolu_done"]);
+            assert!(decoder.finish().is_empty());
+        }
     }
 
     #[test]
@@ -3494,6 +3548,63 @@ mod bedrock_error_tests {
     }
 
     #[test]
+    fn a_proxy_validation_error_goes_to_the_agent_without_transport_retries() {
+        for (status, expected) in [(400, true), (402, false), (404, false), (422, true)] {
+            let error = classify_bedrock_converse_error(proxy_unhandled(
+                status,
+                r#"{"message":"Rejected input"}"#,
+            ));
+            assert!(!should_retry(&error), "{error}");
+            assert_eq!(crate::agents::mistakes::is_recoverable(&error), expected);
+        }
+        let error = classify_bedrock_converse_error(proxy_unhandled(
+            400,
+            r#"{"message":"Guardrail intervened: context window exceeded"}"#,
+        ));
+        assert_eq!(
+            error.kind(),
+            crate::providers::errors::ProviderErrorKind::Policy
+        );
+    }
+
+    #[test]
+    fn a_gateway_account_error_is_not_a_context_window_overflow() {
+        use crate::providers::errors::ProviderErrorKind;
+        for (status, expected) in [
+            (401, ProviderErrorKind::Auth),
+            (402, ProviderErrorKind::Quota),
+            (403, ProviderErrorKind::Auth),
+            (404, ProviderErrorKind::ModelUnavailable),
+            (429, ProviderErrorKind::RateLimit),
+        ] {
+            let error = classify_bedrock_converse_error(proxy_unhandled(
+                status,
+                r#"{"message":"Token rate limit exceeded"}"#,
+            ));
+            assert_eq!(error.kind(), expected, "{status}");
+            assert!(!crate::agents::mistakes::is_recoverable(&error));
+        }
+    }
+
+    #[test]
+    fn a_gateway_policy_code_cannot_be_lost_behind_a_validation_message() {
+        for body in [
+            r#"{"code":"content_filter","message":"invalid image"}"#,
+            r#"{"error":{"code":"policy_violation"},"message":"too many tokens"}"#,
+            r#"{"error":{"type":"safety"},"message":"cachePoint is not supported for this model"}"#,
+        ] {
+            let err = proxy_unhandled(400, body);
+            assert!(!bedrock_cache_point_rejected(&err));
+            let mapped = classify_bedrock_converse_error(err);
+            assert_eq!(
+                mapped.kind(),
+                crate::providers::errors::ProviderErrorKind::Policy
+            );
+            assert!(!crate::agents::mistakes::is_recoverable(&mapped));
+        }
+    }
+
+    #[test]
     fn typed_validation_non_overflow_is_non_retryable_execution_error() {
         let inner = ConverseError::ValidationException(
             ValidationException::builder()
@@ -3507,6 +3618,7 @@ mod bedrock_error_tests {
         );
         // A malformed request cannot be fixed by retrying it verbatim.
         assert!(!should_retry(&err));
+        assert!(crate::agents::mistakes::is_recoverable(&err));
     }
 
     // ---- timeout config knob ----------------------------------------------
@@ -3741,6 +3853,35 @@ mod tests {
             .count()
     }
 
+    #[test]
+    fn image_recovery_runs_after_hidden_and_empty_turns_are_removed() {
+        let history = [
+            Message::user().with_text("first"),
+            Message::assistant()
+                .with_thinking("local", "")
+                .with_text("   "),
+            Message::user().with_text("private").user_only(),
+            Message::user().with_image("not base64!", "image/png"),
+            Message::assistant()
+                .with_thinking("signed", "sig")
+                .with_text("answer"),
+            Message::user().with_text("next"),
+        ];
+        let before = history.clone();
+        for (model, expected_thoughts) in [
+            ("us.anthropic.claude-opus-5-5", 0),
+            ("us.anthropic.claude-sonnet-4-6", 1),
+        ] {
+            let sent = to_bedrock_messages(model, &history).unwrap();
+            assert_eq!(sent.len(), 3, "{model}");
+            assert_eq!(sent[0].content().len(), 2);
+            assert_eq!(sent[0].content()[0].as_text().unwrap(), "first");
+            assert!(sent[0].content()[1].as_text().unwrap().contains("omitted"));
+            assert_eq!(reasoning_blocks(&sent), expected_thoughts);
+        }
+        assert_eq!(history, before);
+    }
+
     /// Claude on Bedrock never receives an UNSIGNED reasoning block — another
     /// provider's thinking, stored by a local model earlier in the chat — as
     /// `ReasoningText` without a signature, which Claude refuses. Its own
@@ -3848,6 +3989,47 @@ mod tests {
     }
 
     #[test]
+    fn blocking_bedrock_checks_the_stop_and_each_tool_object() {
+        let mut message = bedrock::Message::builder().role(bedrock::ConversationRole::Assistant);
+        for (id, input) in [
+            ("valid", json!({"value":1})),
+            ("array", json!([])),
+            ("string", json!("PRIVATE")),
+            ("null", json!(null)),
+        ] {
+            let tool = bedrock::ToolUseBlock::builder()
+                .tool_use_id(id)
+                .name("lookup")
+                .input(to_bedrock_json(&input))
+                .build()
+                .unwrap();
+            message = message.content(bedrock::ContentBlock::ToolUse(tool));
+        }
+        let message = message.build().unwrap();
+        for reason in ["unknown", "tool_calls"] {
+            let answer = from_bedrock_message(&message, reason).unwrap();
+            assert_eq!(answer.content.len(), 4);
+            let first = answer.content[0].as_tool_request().unwrap();
+            assert_eq!(first.id, "valid");
+            assert_eq!(first.tool_call.is_ok(), reason == "tool_calls");
+            for block in &answer.content[1..] {
+                let error = block
+                    .as_tool_request()
+                    .unwrap()
+                    .tool_call
+                    .as_ref()
+                    .unwrap_err();
+                assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+                assert_eq!(
+                    error.data,
+                    Some(json!({"biorouterToolCallFailure":"invalid_arguments"}))
+                );
+                assert!(!error.message.contains("PRIVATE"));
+            }
+        }
+    }
+
+    #[test]
     fn blocking_reasoning_text_signature_and_redaction_round_trip_losslessly() {
         let redacted_bytes = b"opaque\0bedrock";
         let bedrock_message = bedrock::Message::builder()
@@ -3870,7 +4052,7 @@ mod tests {
             .build()
             .unwrap();
 
-        let decoded = from_bedrock_message(&bedrock_message).unwrap();
+        let decoded = from_bedrock_message(&bedrock_message, "stop").unwrap();
         let replayed = to_bedrock_message(&decoded).unwrap();
         assert_eq!(replayed.content().len(), 3);
 
@@ -4368,7 +4550,7 @@ mod prompt_cache_tests {
             Message::user(),
             Message::user()
                 .with_text("image")
-                .with_image("aW1hZ2U=", "image/png"),
+                .with_image("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==", "image/png"),
         ];
         let parts = bedrock_request_parts(MODEL, "", &messages, &[], true).unwrap();
         assert!(parts.tool_config.is_none());

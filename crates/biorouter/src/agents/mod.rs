@@ -63,6 +63,8 @@ pub mod loop_phase;
 pub mod mcp_client;
 pub mod mcp_pool;
 pub mod mistakes;
+mod provider_recovery;
+pub(crate) use provider_recovery::can_retry_unchanged;
 // The `models` capability (Model setup).
 pub mod models_extension;
 pub mod moim;

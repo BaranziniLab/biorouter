@@ -1036,6 +1036,8 @@ dependencies = [
  "futures",
  "git2",
  "ignore",
+ "image 0.24.9",
+ "imagesize 0.14.0",
  "include_dir",
  "indexmap",
  "indoc",

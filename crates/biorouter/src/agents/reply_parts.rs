@@ -1083,6 +1083,15 @@ mod background_option_tests {
     }
 }
 
+pub(super) type PreparedReplyTools = (
+    Vec<Tool>,
+    Vec<Tool>,
+    String,
+    Option<crate::agents::agent::CodingAgentBridgePlan>,
+    GuideSet,
+    Arc<FamilyProjection>,
+);
+
 struct PreparedModelToolSurface {
     projection: Arc<FamilyProjection>,
     directly_callable_tools: Vec<Tool>,
@@ -1455,6 +1464,18 @@ fn agent_facing_stream(
                 }
             }
 
+            // A refusal ends generation, including toolshim interpretation.
+            // Only final accounting is allowed to follow a filter verdict.
+            if usage.as_ref().and_then(|u| u.finish_reason.as_deref()).is_some_and(crate::providers::errors::policy_finish) {
+                yield (None, usage, None);
+                while let Some(Ok((_, usage, _))) = stream.next().await {
+                    if usage.is_some() {
+                        yield (None, usage, None);
+                    }
+                }
+                return;
+            }
+
             // The toolshim only WATCHES while the reply streams; the text
             // still reaches the user token by token.
             if let (Some(message), Some(_)) = (message.as_ref(), toolshim_interpreter.as_ref()) {
@@ -1741,15 +1762,77 @@ impl Agent {
         session_id: &str,
         working_dir: &std::path::Path,
         provider: &Arc<dyn Provider>,
-    ) -> Result<(
-        Vec<Tool>,
-        Vec<Tool>,
-        String,
-        Option<crate::agents::agent::CodingAgentBridgePlan>,
-        GuideSet,
-        Arc<FamilyProjection>,
-    )> {
+    ) -> Result<PreparedReplyTools> {
         let surface = self.prepare_model_tool_surface(session_id, provider).await;
+        // Only actual turn preparation may replace shared execution policy.
+        // Read-only consumers such as the callable-count route must not change
+        // how an already-running turn grades or approves a tool call.
+        // Which of Model setup's and Settings' keys this surface holds through the
+        // capability's own client, so the permission inspector leaves their tools to the
+        // capability by identity and asks about a person's own same-named extension.
+        self.tool_risks.refresh_from_tools_held_by(
+            &surface.directly_callable_tools,
+            &surface.own_person_clients,
+        );
+        let model_config = provider.get_model_config();
+
+        // BR-3: pick the system-prompt variant for this provider/model so small
+        // local models get extra scaffolding while strong models stay lean.
+        // The instance's own answer to "does inference run on this machine",
+        // not its registry name: a declarative `ollama_compatible` provider
+        // registers under any name and must be prompted like `ollama` (OLL-20).
+        let runs_on_this_machine = crate::providers::utils::runs_on_this_machine(provider.as_ref());
+        let prompt_variant = crate::agents::prompt_manager::PromptVariant::select(
+            provider.get_name(),
+            &model_config.model_name,
+            runs_on_this_machine,
+        );
+
+        self.render_reply_tools(
+            session_id,
+            working_dir,
+            surface,
+            prompt_variant,
+            model_config.toolshim,
+        )
+        .await
+    }
+
+    /// An invalid roster can be repeated in the prompt, first-use guides and
+    /// toolshim schemas. Rebuild from an empty surface without changing shared
+    /// permission state or dropping the chat's privacy and scope instructions.
+    pub(super) async fn prepare_text_only_reply(
+        &self,
+        session_id: &str,
+        working_dir: &std::path::Path,
+    ) -> Result<PreparedReplyTools> {
+        self.render_reply_tools(
+            session_id,
+            working_dir,
+            PreparedModelToolSurface {
+                projection: Arc::new(FamilyProjection::new(&[], |_| false, false)),
+                directly_callable_tools: vec![],
+                available_tools: vec![],
+                bridge_plan: None,
+                bridge_replaces_tool_surface: false,
+                code_execution_active: false,
+                todo_sidecar_offered: false,
+                own_person_clients: vec![],
+            },
+            crate::agents::prompt_manager::PromptVariant::Default,
+            false,
+        )
+        .await
+    }
+
+    async fn render_reply_tools(
+        &self,
+        session_id: &str,
+        working_dir: &std::path::Path,
+        surface: PreparedModelToolSurface,
+        prompt_variant: crate::agents::prompt_manager::PromptVariant,
+        toolshim: bool,
+    ) -> Result<PreparedReplyTools> {
         let projection = surface.projection;
         let mut tools = surface.directly_callable_tools;
         let effective_tools = surface.available_tools;
@@ -1757,14 +1840,6 @@ impl Agent {
         let bridge_replaces_tool_surface = surface.bridge_replaces_tool_surface;
         let code_execution_active = surface.code_execution_active;
         let todo_sidecar_offered = surface.todo_sidecar_offered;
-        // Only actual turn preparation may replace shared execution policy.
-        // Read-only consumers such as the callable-count route must not change
-        // how an already-running turn grades or approves a tool call.
-        // Which of Model setup's and Settings' keys this surface holds through the
-        // capability's own client, so the permission inspector leaves their tools to the
-        // capability by identity and asks about a person's own same-named extension.
-        self.tool_risks
-            .refresh_from_tools_held_by(&tools, &surface.own_person_clients);
         let active_bridge_plan = if bridge_replaces_tool_surface {
             Some(
                 bridge_plan
@@ -1786,20 +1861,6 @@ impl Agent {
                 code_execution_active,
             )
             .await?;
-
-        let model_config = provider.get_model_config();
-
-        // BR-3: pick the system-prompt variant for this provider/model so small
-        // local models get extra scaffolding while strong models stay lean.
-        // The instance's own answer to "does inference run on this machine",
-        // not its registry name: a declarative `ollama_compatible` provider
-        // registers under any name and must be prompted like `ollama` (OLL-20).
-        let runs_on_this_machine = crate::providers::utils::runs_on_this_machine(provider.as_ref());
-        let prompt_variant = crate::agents::prompt_manager::PromptVariant::select(
-            provider.get_name(),
-            &model_config.model_name,
-            runs_on_this_machine,
-        );
 
         let is_subagent = matches!(
             self.config
@@ -1827,7 +1888,7 @@ impl Agent {
         let prompt_manager = self.prompt_manager.lock().await;
         let enable_subagents = match active_bridge_plan {
             Some(plan) => plan.delegation_available,
-            None => self.subagents_enabled(session_id).await,
+            None => !tools.is_empty() && self.subagents_enabled(session_id).await,
         };
         let crew_scoped = crate::crew::manager()?.is_scoped_session(session_id).await;
         let builder = prompt_manager
@@ -1835,7 +1896,11 @@ impl Agent {
             .with_extensions(extensions_info.into_iter())
             .with_tool_families(&projection)
             .with_privacy_withheld_note(privacy_withheld_note)
-            .with_frontend_instructions(self.frontend_instructions.lock().await.clone())
+            .with_frontend_instructions(if tools.is_empty() {
+                None
+            } else {
+                self.frontend_instructions.lock().await.clone()
+            })
             .with_code_execution_mode(code_execution_active)
             .with_checklist_enforcement(checklist_enforcement)
             .with_todo_sidecar(todo_sidecar_offered)
@@ -1858,10 +1923,8 @@ impl Agent {
             system_prompt.push_str(SUBAGENT_STEERING_INSTRUCTIONS);
         }
 
-        // Handle toolshim if enabled
         let mut toolshim_tools = vec![];
-        if model_config.toolshim {
-            // If tool interpretation is enabled, modify the system prompt
+        if toolshim && !tools.is_empty() {
             system_prompt = modify_system_prompt_for_tool_json(&system_prompt, projection.tools());
             toolshim_tools = std::mem::take(&mut tools);
         }
@@ -1913,7 +1976,7 @@ impl Agent {
         // missing Ollama or an unpulled interpreter model is: refused here, the
         // misconfiguration costs a sentence rather than a whole generation
         // regenerated and thrown away at the end.
-        let toolshim_interpreter = if config.toolshim {
+        let toolshim_interpreter = if !toolshim_tools.is_empty() {
             let ready = match OllamaInterpreter::for_model(&config) {
                 Ok(interpreter) => interpreter.ensure_ready().await.map(|()| interpreter),
                 Err(e) => Err(e),
@@ -2387,6 +2450,13 @@ mod tests {
             "Crew prompt leaked AGENTS.md: {crew_prompt}"
         );
 
+        let (tools, shim_tools, prompt, bridge, guides, projection) = agent
+            .prepare_text_only_reply(&crew_session.id, working_dir.path())
+            .await?;
+        assert!(!prompt.contains(&canary));
+        assert!(tools.is_empty() && shim_tools.is_empty() && projection.tools().is_empty());
+        assert!(bridge.is_none() && guides.is_empty());
+
         crate::crew::remove_test_scope(&manager, &crew_session.id).await;
         let (_tools, _toolshim_tools, ordinary_prompt, ..) = agent
             .prepare_tools_and_prompt_for_provider(
@@ -2399,6 +2469,10 @@ mod tests {
             ordinary_prompt.contains(&canary),
             "ordinary prompt lost AGENTS.md: {ordinary_prompt}"
         );
+        let (_, _, prompt, ..) = agent
+            .prepare_text_only_reply(&ordinary_session.id, working_dir.path())
+            .await?;
+        assert!(prompt.contains(&canary));
         Ok(())
     }
 
@@ -4509,7 +4583,7 @@ mod tests {
             calls: Arc::clone(&calls),
         });
         let mut stream = Agent::stream_response_from_provider(
-            provider,
+            Arc::clone(&provider),
             "system",
             &[Message::user().with_text("list the files")],
             Arc::new(FamilyProjection::new(&[shell_tool()], |_| false, false)),
@@ -4527,6 +4601,21 @@ mod tests {
             0,
             "the chat model must not be asked"
         );
+
+        // Recovery after a rejected roster cannot depend on an interpreter
+        // for tools the request no longer has.
+        let mut text_only = Agent::stream_response_from_provider(
+            provider,
+            "system",
+            &[Message::user().with_text("summarize the results")],
+            Arc::new(FamilyProjection::new(&[], |_| false, false)),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        assert!(text_only.next().await.unwrap().is_ok());
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     /// A streaming provider that plays back a fixed list of stream items.
