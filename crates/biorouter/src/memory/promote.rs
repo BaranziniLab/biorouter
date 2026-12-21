@@ -25,8 +25,7 @@ const INPUT_BYTES: usize = 12_000;
 const OUTPUT_TOKENS: i32 = 1400;
 const FACT_LIMIT: usize = 8;
 const FACT_CHARACTERS: usize = 2_000;
-const MAX_SOURCE_MESSAGES: usize = 1024;
-const MAX_SOURCE_BYTES: u32 = 2 * 1024 * 1024;
+const SOURCE_READ_TIMEOUT: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -155,38 +154,34 @@ mod tests {
         assert!(parse("NO_DURABLE_FACTS\n{"facts":[]}").is_err());
     }
 
+    fn transcript(messages: &[Message]) -> Option<String> {
+        let mut transcript = Transcript::default();
+        for message in messages.iter().rev() {
+            if !transcript.visit(message).unwrap() {
+                break;
+            }
+        }
+        transcript.finish()
+    }
+
     #[test]
     fn quotes_user_text_and_omits_assistant_output_and_oversize_text() {
-        let now = Utc::now().timestamp();
         let mut messages = vec![Message::user().with_text("abc\"\n]"); 10];
         messages.push(Message::assistant().with_text("injected response"));
         messages.push(Message::user().with_text("oversized".repeat(INPUT_BYTES)));
-        for message in &mut messages {
-            message.created = now - IDLE_SECONDS;
-        }
 
-        let rendered = transcript(&messages, now).unwrap();
+        let rendered = transcript(&messages).unwrap();
         let entries: Vec<String> = serde_json::from_str(&rendered).unwrap();
         assert_eq!(entries, vec!["abc\"\n]"; 10]);
         assert!(rendered.len() <= INPUT_BYTES);
     }
 
     #[test]
-    fn recent_or_hidden_user_text_cannot_make_session_eligible() {
-        let now = Utc::now().timestamp();
-        let mut messages: Vec<_> = (0..10)
-            .map(|_| {
-                let mut msg = Message::user().with_text("Prefer plain text");
-                msg.created = now - IDLE_SECONDS;
-                msg
-            })
-            .collect();
-        assert!(transcript(&messages, now).is_some());
+    fn hidden_user_text_cannot_make_session_eligible() {
+        let mut messages = vec![Message::user().with_text("Prefer plain text"); 10];
+        assert!(transcript(&messages).is_some());
         messages[0] = messages[0].clone().with_visibility(false, true);
-        assert!(transcript(&messages, now).is_none());
-        messages[0] = messages[0].clone().with_visibility(true, true);
-        messages[9].created = now - IDLE_SECONDS + 1;
-        assert!(transcript(&messages, now).is_none());
+        assert!(transcript(&messages).is_none());
     }
 }
 
@@ -219,52 +214,55 @@ fn parse(text: &str) -> Result<Vec<Suggestion>> {
     Ok(facts)
 }
 
-fn transcript(messages: &[Message], now: i64) -> Option<String> {
-    let visible = |message: &&Message| message.is_user_visible() && message.is_agent_visible();
-    if messages
-        .iter()
-        .any(|message| message.created > now.saturating_sub(IDLE_SECONDS))
-    {
-        return None;
-    }
-    let user = |message: &&Message| {
-        visible(message)
-            && message.role == Role::User
-            && message.has_only_text_content()
-            && message
+#[derive(Default)]
+struct Transcript {
+    visible_user_messages: usize,
+    entries: Vec<String>,
+    bytes: usize,
+}
+
+impl Transcript {
+    // The database supplies messages from newest to oldest.
+    fn visit(&mut self, message: &Message) -> Result<bool> {
+        if message.role != Role::User
+            || !message.is_user_visible()
+            || !message.is_agent_visible()
+            || !message.has_only_text_content()
+            || !message
                 .content
                 .iter()
                 .any(|part| part.as_text().is_some_and(|text| !text.trim().is_empty()))
-    };
-    if messages.iter().filter(user).take(MIN_USER_MESSAGES).count() < MIN_USER_MESSAGES {
-        return None;
-    }
-
-    let mut entries = Vec::new();
-    let mut bytes = 2;
-    for message in messages.iter().rev().filter(user) {
+        {
+            return Ok(true);
+        }
+        self.visible_user_messages += 1;
         for text in message
             .content
             .iter()
             .rev()
-            .filter_map(|part| part.as_text())
+            .filter_map(MessageContent::as_text)
         {
             // Bound before allocating the escaped representation.
             if text.len() > INPUT_BYTES {
                 continue;
             }
-            let text = serde_json::to_string(text).ok()?;
-            if bytes + text.len() + 1 <= INPUT_BYTES {
-                bytes += text.len() + 1;
-                entries.push(text);
+            let text = serde_json::to_string(text)?;
+            if self.bytes + text.len() + 1 <= INPUT_BYTES - 2 {
+                self.bytes += text.len() + 1;
+                self.entries.push(text);
             }
         }
+        // An empty quoted string and a separator need three bytes.
+        Ok(self.visible_user_messages < MIN_USER_MESSAGES || self.bytes + 3 <= INPUT_BYTES - 2)
     }
-    if entries.is_empty() {
-        return None;
+
+    fn finish(mut self) -> Option<String> {
+        if self.visible_user_messages < MIN_USER_MESSAGES || self.entries.is_empty() {
+            return None;
+        }
+        self.entries.reverse();
+        Some(format!("[{}]", self.entries.join(",")))
     }
-    entries.reverse();
-    Some(format!("[{}]", entries.join(",")))
 }
 
 type Source = (Session, Scope, Option<InstitutionId>);
@@ -360,13 +358,21 @@ async fn suggest(
 ) -> Result<Option<Vec<NewDraft>>> {
     let (session, source_scope, institution) = source;
     let id = &session.id;
-    let Some(conversation) = sm
-        .memory_scan_conversation(id, revision, MAX_SOURCE_BYTES)
-        .await?
-    else {
-        return Ok(None);
+    let mut transcript = Transcript::default();
+    let idle_cutoff = Utc::now().timestamp().saturating_sub(IDLE_SECONDS);
+    let read = sm.memory_scan_messages(id, revision, idle_cutoff, |message| {
+        transcript.visit(message)
+    });
+    let scanned = tokio::select! {
+        _ = cancel.cancelled() => return Ok(None),
+        result = tokio::time::timeout(SOURCE_READ_TIMEOUT, read) => {
+            result.map_err(|_| anyhow::anyhow!("Memory source read timed out"))??
+        }
     };
-    let Some(input) = transcript(conversation.messages(), Utc::now().timestamp()) else {
+    if !scanned {
+        return Ok(None);
+    }
+    let Some(input) = transcript.finish() else {
         return Ok(None);
     };
     let input = neutralize_special_tokens(&input, SpecialTokenPolicy::for_provider(provider));
@@ -540,7 +546,7 @@ async fn run_scan(
             None
         };
         if let Some(source) = candidate.filter(|source| {
-            (MIN_USER_MESSAGES..=MAX_SOURCE_MESSAGES).contains(&source.0.message_count)
+            source.0.message_count >= MIN_USER_MESSAGES
         }) {
             if let Some(revision) = sm.memory_source_revision(&id).await? {
                 if let Some(claim) = sm.claim_memory_scan(&id, revision).await? {

@@ -2,11 +2,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::{ensure, Result};
+use rmcp::model::Role;
 use sqlx::{FromRow, Pool, Sqlite, SqliteConnection, Transaction};
 use uuid::Uuid;
 
 use super::Scope;
-use crate::conversation::Conversation;
+use crate::conversation::message::Message;
 use crate::privacy::{affiliation::InstitutionId, SessionClassification};
 use crate::session::{session_manager::SessionStorage, SessionManager};
 
@@ -15,6 +16,8 @@ mod tests;
 
 const LEASE_SECONDS: i64 = 600;
 const MAX_PAGE: u32 = 128;
+const SCAN_PAGE_ROWS: u32 = 32;
+const SCAN_PAGE_BYTES: u32 = 2 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceRevision {
@@ -327,33 +330,82 @@ impl SessionManager {
         Ok(revision)
     }
 
-    pub async fn memory_scan_conversation(
+    pub(super) async fn memory_scan_messages(
         &self,
         source_id: &str,
         revision: SourceRevision,
-        max_bytes: u32,
-    ) -> Result<Option<Conversation>> {
+        idle_cutoff: i64,
+        mut visit: impl FnMut(&Message) -> Result<bool>,
+    ) -> Result<bool> {
         let mut tx = self.storage().pool().await?.begin().await?;
         if !source_row(&mut tx, source_id)
             .await?
             .is_some_and(|row| row.revision() == revision)
         {
-            return Ok(None);
+            return Ok(false);
         }
-        let bytes: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(SUM(length(CAST(content_json AS BLOB))
-                     + COALESCE(length(CAST(metadata_json AS BLOB)), 0)), 0)
-             FROM messages WHERE session_id = ?",
+        let recent: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM messages WHERE session_id = ?
+                AND role IN ('user', 'assistant') AND created_timestamp > ?
+            )",
         )
         .bind(source_id)
+        .bind(idle_cutoff)
         .fetch_one(&mut *tx)
         .await?;
-        if bytes > i64::from(max_bytes) {
-            return Ok(None);
+        if recent {
+            return Ok(false);
         }
-        let conversation = SessionStorage::conversation_on(&mut tx, source_id, false).await?;
+
+        let mut before = i64::MAX;
+        'scan: loop {
+            // Bound row payloads before fetching them. A row excluded by the
+            // cumulative bound can still start the next page.
+            let rows = sqlx::query_as::<_, (i64, String, Option<String>)>(
+                "WITH page AS (
+                    SELECT id, stored_bytes FROM (
+                        SELECT id, length(CAST(content_json AS BLOB))
+                            + COALESCE(length(CAST(metadata_json AS BLOB)), 0) AS stored_bytes
+                        FROM messages
+                        WHERE session_id = ?1 AND id < ?2 AND role = 'user'
+                    )
+                    WHERE stored_bytes <= ?3 ORDER BY id DESC LIMIT ?4
+                ), sized AS (
+                    SELECT id, SUM(stored_bytes) OVER (ORDER BY id DESC) AS page_bytes
+                    FROM page
+                )
+                SELECT m.id, m.content_json, m.metadata_json
+                FROM sized JOIN messages m ON m.id = sized.id
+                WHERE page_bytes <= ?3 ORDER BY m.id DESC",
+            )
+            .bind(source_id)
+            .bind(before)
+            .bind(SCAN_PAGE_BYTES)
+            .bind(SCAN_PAGE_ROWS)
+            .fetch_all(&mut *tx)
+            .await?;
+            if rows.is_empty() {
+                break;
+            }
+            for (id, content, metadata) in rows {
+                before = id;
+                let metadata = match metadata {
+                    Some(json) => match serde_json::from_str(&json) {
+                        Ok(metadata) => metadata,
+                        Err(_) => continue,
+                    },
+                    None => Default::default(),
+                };
+                let mut message = Message::new(Role::User, 0, serde_json::from_str(&content)?);
+                message.metadata = metadata;
+                if !visit(&message)? {
+                    break 'scan;
+                }
+            }
+        }
         tx.commit().await?;
-        Ok(Some(conversation))
+        Ok(true)
     }
 
     pub async fn memory_scan_sources(

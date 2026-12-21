@@ -2,23 +2,33 @@ biorouter::sandbox_this_test_binary!();
 
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
+use async_trait::async_trait;
 use biorouter::agents::extension::ExtensionConfig;
 use biorouter::config::extensions::{try_set_extension, ExtensionEntry};
 use biorouter::config::paths::Paths;
-use biorouter::conversation::message::Message;
+use biorouter::conversation::{message::Message, Conversation};
 use biorouter::knowledge::{
     affiliation::CallerAffiliation, caller::KbCaller, service::KnowledgeService,
 };
 use biorouter::memory::{
     actions::{approve, dismiss, revoke, source_current},
     review::{Draft, DraftState, NewDraft, ScanClaim},
-    Scope,
+    scan_and_draft, Scope, Trigger,
 };
+use biorouter::model::ModelConfig;
 use biorouter::privacy::{affiliation::InstitutionId, SessionClassification};
+use biorouter::providers::{
+    base::{Provider, ProviderMetadata, ProviderUsage, Usage},
+    errors::ProviderError,
+};
 use biorouter::session::{SessionManager, SessionType};
+use chrono::Utc;
+use rmcp::model::Tool;
 use sha2::{Digest, Sha256};
+use tokio_util::sync::CancellationToken;
 
 const KB_ID: &str = "approved-memories";
 const INSTITUTION: &str = "review-fixture-a";
@@ -90,6 +100,123 @@ fn page(draft: &Draft) -> String {
 
 fn page_body(fact: &str) -> String {
     format!("---\ntitle: Approved memory\ntype: note\n---\n\n{fact}\n")
+}
+
+#[derive(Default)]
+struct MemorySuggestProvider(Mutex<Vec<String>>);
+
+#[async_trait]
+impl Provider for MemorySuggestProvider {
+    fn metadata() -> ProviderMetadata {
+        ProviderMetadata::empty()
+    }
+
+    fn get_name(&self) -> &str {
+        "memory-suggestion-fixture"
+    }
+
+    fn get_model_config(&self) -> ModelConfig {
+        ModelConfig::new_or_fail("fixture-model")
+    }
+
+    async fn complete_with_model(
+        &self,
+        _model: &ModelConfig,
+        _system: &str,
+        messages: &[Message],
+        tools: &[Tool],
+    ) -> Result<(Message, ProviderUsage), ProviderError> {
+        assert!(tools.is_empty());
+        assert_eq!(messages.len(), 1);
+        self.0.lock().unwrap().push(messages[0].as_concat_text());
+        Ok((
+            Message::assistant()
+                .with_text(r#"{"facts":[{"fact":"Use fixture labels.","scope":"project"}]}"#),
+            ProviderUsage::new("fixture-model".into(), Usage::default()),
+        ))
+    }
+}
+
+async fn long_idle_source_drafts(working_dir: &Path, sessions: &Path) -> Result<()> {
+    let manager = SessionManager::new(sessions.to_owned());
+    let source_id = source(&manager, working_dir).await?;
+    let billing = manager
+        .create_session(
+            working_dir.to_owned(),
+            "Fixture scan".into(),
+            SessionType::Scheduled,
+        )
+        .await?;
+    let provider = Arc::new(MemorySuggestProvider::default());
+    let scan = || async {
+        manager.set_memory_scan_cursor(None).await?;
+        scan_and_draft(
+            &manager,
+            provider.clone(),
+            Trigger::Nightly {
+                session_id: billing.id.clone(),
+            },
+            CancellationToken::new(),
+        )
+        .await
+    };
+
+    let now = Utc::now().timestamp();
+    let old = now - 4 * 60 * 60;
+    let mut first = Message::user().with_text("First fixture request");
+    first.created = old;
+    let mut assistant = Message::assistant().with_text("assistant fixture ".repeat(128));
+    assistant.created = old;
+    let mut hidden_user = Message::user()
+        .with_text("Hidden fixture request")
+        .user_only();
+    hidden_user.created = old;
+    let mut recent = Message::assistant()
+        .with_text("Recent assistant output")
+        .agent_only();
+    recent.created = now;
+    let mut recent_users: Vec<_> = (1..10)
+        .map(|i| {
+            let mut message = Message::user().with_text(format!("Fixture request {i}"));
+            message.created = old;
+            message
+        })
+        .collect();
+
+    // The recent row is out of insertion order. The oldest user text is
+    // needed for eligibility and falls beyond the first page of user rows
+    // and the last 1024 stored rows.
+    let mut messages = vec![recent, first.clone()];
+    messages.extend(std::iter::repeat_n(assistant, 1024));
+    messages.extend(std::iter::repeat_n(hidden_user, 40));
+    messages.append(&mut recent_users);
+    manager
+        .replace_conversation(&source_id, &Conversation::new_unvalidated(messages.clone()))
+        .await?;
+    assert_eq!(scan().await?.drafted, 0);
+    assert!(provider.0.lock().unwrap().is_empty());
+
+    messages.remove(0);
+    messages[0] = first.clone().user_only();
+    manager
+        .replace_conversation(&source_id, &Conversation::new_unvalidated(messages.clone()))
+        .await?;
+    assert_eq!(scan().await?.drafted, 0);
+    assert!(provider.0.lock().unwrap().is_empty());
+
+    messages[0] = first;
+    manager
+        .replace_conversation(&source_id, &Conversation::new_unvalidated(messages))
+        .await?;
+    assert_eq!(scan().await?.drafted, 1);
+    let captured = provider.0.lock().unwrap();
+    assert_eq!(captured.len(), 1);
+    assert!(captured[0].len() <= 12_000);
+    let input: Vec<String> = serde_json::from_str(&captured[0])?;
+    assert_eq!(input.len(), 10);
+    assert_eq!(input[0], "First fixture request");
+    assert_eq!(input[9], "Fixture request 9");
+    Ok(())
 }
 
 #[tokio::test]
@@ -304,5 +431,6 @@ async fn reviewer_actions_keep_destinations_scoped_and_ratchet_knowledge_privacy
         .contains(PRIVATE_FACT));
     assert!(!public.can_reach(project_kb.root(), KB_ID));
     assert!(matching.can_reach(project_kb.root(), KB_ID));
+    long_idle_source_drafts(&project, &fixture.path().join("long-sessions")).await?;
     Ok(())
 }
