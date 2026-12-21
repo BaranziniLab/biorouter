@@ -17,7 +17,6 @@ use rmcp::model::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::borrow::Cow;
 use std::ops::Deref;
 
 /// Metadata key under which DeepSeek/Moonshot-style chain-of-thought
@@ -1168,6 +1167,69 @@ pub fn format_tools(tools: &[Tool]) -> anyhow::Result<Vec<Value>> {
     Ok(result)
 }
 
+fn checked_chat_tool_call(function: &Value) -> Result<CallToolRequestParams, ErrorData> {
+    let name = function["name"].as_str().unwrap_or_default();
+    if !is_valid_function_name(name) {
+        return Err(ErrorData::new(
+            ErrorCode::INVALID_REQUEST,
+            "The provided function name is invalid. Use letters, digits, underscores or hyphens.",
+            None,
+        ));
+    }
+    let input = match function.get("arguments") {
+        None => json!({}),
+        Some(Value::String(text)) if text.is_empty() => json!({}),
+        Some(Value::String(text)) => safely_parse_json(text).map_err(|_| {
+            ErrorData::new(
+                ErrorCode::INVALID_PARAMS,
+                "Could not interpret tool use parameters. The call was not executed.",
+                None,
+            )
+        })?,
+        Some(value) => value.clone(),
+    };
+    anthropic::checked_tool_call(name.to_owned(), input)
+}
+
+pub(super) fn append_chat_tool_calls(
+    choice: &Value,
+    content: &mut Vec<MessageContent>,
+) -> Result<(), ProviderError> {
+    if let Some(block) = content_filter_block_in_choice(choice) {
+        return Err(block);
+    }
+    // Some compatible hosts omit the finish reason. An explicit unsuccessful
+    // finish invalidates every call, even a fully parsed one with an ID.
+    if choice.get("finish_reason").is_some_and(|reason| {
+        !matches!(
+            reason.as_str(),
+            Some("stop" | "tool_calls" | "function_call")
+        )
+    }) {
+        return Ok(());
+    }
+    let message = &choice["message"];
+    let Some(calls) = message["tool_calls"].as_array() else {
+        return Ok(());
+    };
+    // Compatible hosts can omit IDs. Leave explicit duplicates for admission
+    // checks and preserve native and signed provider blocks for replay.
+    let plain_completion = (message["content"].is_null() || message["content"].is_string())
+        && message["reasoning_details"].is_null();
+    for call in calls {
+        let id = if plain_completion && call["id"].is_null() {
+            format!("call_{}", uuid::Uuid::new_v4().simple())
+        } else {
+            call["id"].as_str().unwrap_or_default().to_owned()
+        };
+        content.push(MessageContent::tool_request(
+            id,
+            checked_chat_tool_call(&call["function"]),
+        ));
+    }
+    Ok(())
+}
+
 /// Convert OpenAI's API response to internal Message format
 pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
     let Some(original) = response
@@ -1190,67 +1252,7 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
         }
     }
 
-    if let Some(tool_calls) = original.get("tool_calls") {
-        if let Some(tool_calls_array) = tool_calls.as_array() {
-            for tool_call in tool_calls_array {
-                let id = tool_call["id"].as_str().unwrap_or_default().to_string();
-                let function_name = tool_call["function"]["name"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-
-                // Get the raw arguments string from the LLM.
-                let arguments_str = tool_call["function"]["arguments"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-
-                // If arguments_str is empty, default to an empty JSON object string.
-                let arguments_str = if arguments_str.is_empty() {
-                    "{}".to_string()
-                } else {
-                    arguments_str
-                };
-
-                if !is_valid_function_name(&function_name) {
-                    let error = ErrorData {
-                        code: ErrorCode::INVALID_REQUEST,
-                        message: Cow::from(format!(
-                            "The provided function name '{}' had invalid characters, it must match this regex [a-zA-Z0-9_-]+",
-                            function_name
-                        )),
-                        data: None,
-                    };
-                    content.push(MessageContent::tool_request(id, Err(error)));
-                } else {
-                    match safely_parse_json(&arguments_str) {
-                        Ok(params) => {
-                            content.push(MessageContent::tool_request(
-                                id,
-                                Ok(CallToolRequestParams {
-                                    task: None,
-                                    name: function_name.into(),
-                                    arguments: Some(object(params)),
-                                    meta: None,
-                                }),
-                            ));
-                        }
-                        Err(e) => {
-                            let error = ErrorData {
-                                code: ErrorCode::INVALID_PARAMS,
-                                message: Cow::from(format!(
-                                    "Could not interpret tool use parameters for id {}: {}. Raw arguments: '{}'",
-                                    id, e, arguments_str
-                                )),
-                                data: None,
-                            };
-                            content.push(MessageContent::tool_request(id, Err(error)));
-                        }
-                    }
-                }
-            }
-        }
-    }
+    append_chat_tool_calls(&response["choices"][0], &mut content)?;
 
     // DeepSeek/Moonshot-style thinking: OpenAI-compatible hosts surface the
     // chain of thought as `message.reasoning_content`. Keep it on the tool

@@ -6,17 +6,12 @@ use crate::providers::formats::audience;
 use crate::providers::formats::google as gemini_schema;
 use crate::providers::formats::openai as openai_format;
 use crate::providers::utils::{
-    convert_image, implicit_image_path, is_valid_function_name, load_image_file, safely_parse_json,
-    sanitize_function_name, ImageFormat,
+    convert_image, implicit_image_path, load_image_file, sanitize_function_name, ImageFormat,
 };
 use anyhow::{anyhow, Error};
-use rmcp::model::{
-    object, AnnotateAble, CallToolRequestParams, Content, ErrorCode, ErrorData, RawContent,
-    ResourceContents, Role, Tool,
-};
+use rmcp::model::{AnnotateAble, Content, RawContent, ResourceContents, Role, Tool};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::borrow::Cow;
 
 #[derive(Serialize)]
 struct DatabricksMessage {
@@ -271,7 +266,6 @@ pub fn format_tools(tools: &[Tool], model_name: &str) -> anyhow::Result<Vec<Valu
 }
 
 /// Convert Databricks' API response to internal Message format
-#[allow(clippy::too_many_lines)]
 pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
     let original = &response["choices"][0]["message"];
     let mut content = Vec::new();
@@ -321,68 +315,7 @@ pub fn response_to_message(response: &Value) -> anyhow::Result<Message> {
         content.push(MessageContent::text(text));
     }
 
-    // Handle tool calls
-    if let Some(tool_calls) = original.get("tool_calls") {
-        if let Some(tool_calls_array) = tool_calls.as_array() {
-            for tool_call in tool_calls_array {
-                let id = tool_call["id"].as_str().unwrap_or_default().to_string();
-                let function_name = tool_call["function"]["name"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-
-                // Get the raw arguments string from the LLM.
-                let arguments_str = tool_call["function"]["arguments"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_string();
-
-                // If arguments_str is empty, default to an empty JSON object string.
-                let arguments_str = if arguments_str.is_empty() {
-                    "{}".to_string()
-                } else {
-                    arguments_str
-                };
-
-                if !is_valid_function_name(&function_name) {
-                    let error = ErrorData {
-                        code: ErrorCode::INVALID_REQUEST,
-                        message: Cow::from(format!(
-                            "The provided function name '{}' had invalid characters, it must match this regex [a-zA-Z0-9_-]+",
-                            function_name
-                        )),
-                        data: None,
-                    };
-                    content.push(MessageContent::tool_request(id, Err(error)));
-                } else {
-                    match safely_parse_json(&arguments_str) {
-                        Ok(params) => {
-                            content.push(MessageContent::tool_request(
-                                id,
-                                Ok(CallToolRequestParams {
-                                    task: None,
-                                    name: function_name.into(),
-                                    arguments: Some(object(params)),
-                                    meta: None,
-                                }),
-                            ));
-                        }
-                        Err(e) => {
-                            let error = ErrorData {
-                                code: ErrorCode::INVALID_PARAMS,
-                                message: Cow::from(format!(
-                                    "Could not interpret tool use parameters for id {}: {}. Raw arguments: '{}'",
-                                    id, e, arguments_str
-                                )),
-                                data: None,
-                            };
-                            content.push(MessageContent::tool_request(id, Err(error)));
-                        }
-                    }
-                }
-            }
-        }
-    }
+    openai_format::append_chat_tool_calls(&response["choices"][0], &mut content)?;
 
     Ok(Message::new(
         Role::Assistant,
@@ -753,7 +686,7 @@ pub fn create_request(
 mod tests {
     use super::*;
     use crate::conversation::message::Message;
-    use rmcp::model::CallToolResult;
+    use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, ErrorData};
     use rmcp::object;
     use serde_json::json;
 

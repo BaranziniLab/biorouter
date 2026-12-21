@@ -9,6 +9,18 @@ use crate::permission::permission_judge::PermissionCheckResult;
 use crate::privacy::CallCapability;
 use crate::session::Session;
 
+/// A provider's call IDs identify decisions and results within one batch only.
+pub(crate) fn duplicate_call_ids<'a>(
+    requests: impl Iterator<Item = &'a ToolRequest>,
+) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    requests
+        .map(|request| request.id.as_str())
+        .filter(|id| !seen.insert(*id))
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Result of inspecting a tool call
 #[derive(Debug, Clone)]
 pub struct InspectionResult {

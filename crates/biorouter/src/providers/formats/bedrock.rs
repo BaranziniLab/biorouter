@@ -1942,7 +1942,7 @@ impl BedrockStreamDecoder {
             message.id = Some(self.message_id.clone());
             (Some(message), None)
         };
-        if self.batch_tool_calls {
+        if super::anthropic::should_batch_tools(self.batch_tool_calls, blocks.values().flatten()) {
             vec![message(blocks.into_values().flatten().collect())]
         } else {
             blocks.into_values().map(message).collect()
@@ -2445,6 +2445,29 @@ mod bedrock_stream_tests {
     }
 
     // ---- multiple tool calls ------------------------------------------------
+
+    #[test]
+    fn duplicate_call_ids_stay_together_with_batching_off() {
+        let mut decoder = BedrockStreamDecoder::with_batching("m", false);
+        let early = drain(
+            &mut decoder,
+            &[
+                tool_start(0, "same", "first"),
+                block_stop(0),
+                tool_start(1, "same", "second"),
+                block_stop(1),
+            ],
+        );
+        assert!(early.is_empty());
+        let items = decoder.on_event(&message_stop(StopReason::ToolUse));
+        assert_eq!(items.len(), 1);
+        assert!(items[0].1.is_some());
+        let requests = tool_requests(&items);
+        assert_eq!(requests.len(), 2);
+        assert!(requests
+            .iter()
+            .all(|(id, result)| id == "same" && result.is_ok()));
+    }
 
     /// Two tool_use blocks in one response, with their deltas interleaved.
     /// Keying accumulators by `contentBlockIndex` is what makes this work.

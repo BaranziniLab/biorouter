@@ -147,7 +147,12 @@ impl PermissionInspector {
             .filter(|result| result.inspector_name == "permission")
             .collect();
 
+        let duplicates = crate::tool_inspection::duplicate_call_ids(remaining_requests.iter());
         for request in remaining_requests {
+            if duplicates.contains(&request.id) {
+                permission_check_result.denied.push(request.clone());
+                continue;
+            }
             // Find the permission decision for this request
             if let Some(permission_result) = permission_results
                 .iter()
@@ -711,6 +716,43 @@ mod person_tool_tests {
         match inspector.deterministic_verdict(name, &request(name), mode, Path::new("/"), risks) {
             Verdict::Decided(action, _) => action,
             Verdict::AskJudge => panic!("{name} went to the judge"),
+        }
+    }
+
+    #[tokio::test]
+    async fn duplicate_call_ids_do_not_share_permission_decisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let inspector = inspector(dir.path());
+        let search = "extensionmanager__search_marketplace_extensions";
+        let install = "extensionmanager__install_extension";
+        inspector
+            .permission_manager
+            .update_user_permission(search, PermissionLevel::AlwaysAllow);
+        inspector
+            .permission_manager
+            .update_user_permission(install, PermissionLevel::NeverAllow);
+        let session = crate::session::Session::default();
+        let mut separate = request(search);
+        separate.id = "independent".into();
+
+        for mode in [BioRouterMode::Auto, BioRouterMode::Approve] {
+            for (first, last) in [(search, install), (install, search)] {
+                let calls = [request(first), separate.clone(), request(last)];
+                let results = inspector
+                    .inspect(&calls, &[], mode, &session)
+                    .await
+                    .unwrap();
+                let decision = inspector.process_inspection_results(&calls, &results);
+                assert_eq!(decision.approved, [separate.clone()]);
+                assert!(decision.needs_approval.is_empty());
+                assert_eq!(decision.denied, [calls[0].clone(), calls[2].clone()]);
+            }
+
+            let next = [request(search)];
+            let results = inspector.inspect(&next, &[], mode, &session).await.unwrap();
+            let decision = inspector.process_inspection_results(&next, &results);
+            assert_eq!(decision.approved, next);
+            assert!(decision.denied.is_empty());
         }
     }
 

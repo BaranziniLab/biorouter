@@ -4347,6 +4347,94 @@ fn signed_stream_truncation_is_recoverable(response: &Message, staged: &Conversa
     }
 }
 
+enum DuplicateCalls {
+    Stop(TurnAbortCode, &'static str),
+    Removed { count: u32, retracted: Vec<String> },
+}
+
+/// Check before frontend dispatch and response-slot creation. Neither permission
+/// decisions nor tool results can be attributed safely to a repeated ID.
+fn reject_duplicate_calls(
+    response: &mut Message,
+    staged: &Conversation,
+    tools: &[Tool],
+    session_id: &str,
+    announced: &mut Vec<String>,
+    retried: &mut bool,
+) -> Option<DuplicateCalls> {
+    use super::reply_parts::{offered_tool_for_name, OfferedToolName};
+    use crate::permission::direct_request;
+
+    let duplicates = crate::tool_inspection::duplicate_call_ids(
+        response
+            .content
+            .iter()
+            .filter_map(MessageContent::as_tool_request),
+    );
+    if duplicates.is_empty() {
+        return None;
+    }
+    let native_prefix = response.id.as_ref().is_some_and(|id| {
+        staged
+            .iter()
+            .any(|message| message.id.as_ref() == Some(id) && has_native_replay_content(message))
+    });
+    if continues_signed_turn(response, staged)
+        || has_native_replay_content(response)
+        || native_prefix
+    {
+        direct_request::revoke();
+        return Some(DuplicateCalls::Stop(
+            TurnAbortCode::SignedReplayInvalidated,
+            "The model reused a tool call ID in a protected response. Biorouter stopped before running this batch. Retry from before this response.",
+        ));
+    }
+
+    let before = response.content.len();
+    response.content.retain(|part| {
+        let Some(request) = part.as_tool_request() else {
+            return true;
+        };
+        if !duplicates.contains(&request.id) {
+            return true;
+        }
+        if let Ok(call) = &request.tool_call {
+            let name = match offered_tool_for_name(tools, &call.name) {
+                OfferedToolName::Offered(tool) => tool.name.as_ref(),
+                _ => call.name.as_ref(),
+            };
+            direct_request::revoke_for_attempt(session_id, name);
+        }
+        false
+    });
+    // With no runnable peer the usual repetition guard never sees a call.
+    if !response.content.iter().any(|part| {
+        part.as_tool_request()
+            .is_some_and(|request| request.tool_call.is_ok())
+    }) && std::mem::replace(retried, true)
+    {
+        direct_request::revoke();
+        return Some(DuplicateCalls::Stop(
+            TurnAbortCode::ProviderFailure {
+                kind: crate::providers::errors::ProviderErrorKind::Server,
+            },
+            "The model repeated tool call IDs again. Biorouter stopped without running this batch.",
+        ));
+    }
+    let mut retracted = Vec::new();
+    announced.retain(|id| {
+        if duplicates.contains(id) {
+            retracted.push(id.clone());
+            return false;
+        }
+        true
+    });
+    Some(DuplicateCalls::Removed {
+        count: (before - response.content.len()) as u32,
+        retracted,
+    })
+}
+
 /// The ids of this signed turn's tool requests that have an executable
 /// counterpart and a response slot, in the provider-authored order the signed
 /// assistant block fixes.
@@ -17493,6 +17581,7 @@ impl Agent {
             // #542: corrective attempts spent on empty replies, for the whole
             // reply (see `MAX_EMPTY_REPLY_RETRIES`).
             let mut empty_reply_retries = 0u32;
+            let mut retried_duplicate_ids = false;
             // Reminders to collect delegated work sent this reply, and whether
             // they are spent and the next loop top hands that work to the turn's
             // end (see `MAX_SUPERVISION_REMINDERS`).
@@ -18706,8 +18795,7 @@ impl Agent {
                                 // `Message::assistant()` — used to hand the client
                                 // `id: null` while the store minted a uid nobody
                                 // was ever told.
-                                let response = named(response);
-                                mirrored_catalog.landed(&response);
+                                let mut response = named(response);
 
                                 // The mirror path (coding-agent providers). The
                                 // child ALREADY executed these calls — over the
@@ -18725,6 +18813,7 @@ impl Agent {
                                 // The predicate is deliberately "carries ANY
                                 // mirrored content"; see `coding_agent::mirror`.
                                 if mirror::contains_provider_executed(&response) {
+                                    mirrored_catalog.landed(&response);
                                     let refresh_catalog = mirrored_catalog.observe(&response);
                                     if refresh_catalog {
                                         // Vendor MCP catalogs can stay frozen inside a turn.
@@ -18753,6 +18842,45 @@ impl Agent {
                                     continue;
                                 }
 
+                                // #545: a toolshim offers its own copy of the roster.
+                                let offered = if tools.is_empty() { &toolshim_tools } else { &tools };
+                                match reject_duplicate_calls(
+                                    &mut response,
+                                    &messages_to_add,
+                                    offered,
+                                    &session.id,
+                                    &mut mirrored_catalog.announced,
+                                    &mut retried_duplicate_ids,
+                                ) {
+                                    Some(DuplicateCalls::Stop(code, notice)) => {
+                                        let retracted = mirrored_catalog.take_unlanded();
+                                        if !retracted.is_empty() {
+                                            yield AgentEvent::ToolCallsRetracted { ids: retracted };
+                                        }
+                                        signed_replay_invalidated_this_iteration |= matches!(code, TurnAbortCode::SignedReplayInvalidated);
+                                        let message = named(assistant_text(notice).user_only());
+                                        yield AgentEvent::Message(message.clone());
+                                        messages_to_add.push(message);
+                                        pending_turn_abort = Some((code, notice.to_owned()));
+                                        break;
+                                    }
+                                    Some(DuplicateCalls::Removed { count, retracted }) => {
+                                        if !retracted.is_empty() {
+                                            yield AgentEvent::ToolCallsRetracted { ids: retracted };
+                                        }
+                                        tool_calls_taken = tool_calls_taken.saturating_add(count);
+                                        no_tools_called = false;
+                                        messages_to_add.push(model_only_user_text_with_new_id(
+                                            "Calls with a repeated ID were not run. Use distinct IDs to retry only those calls.",
+                                        ));
+                                        if response.content.is_empty() {
+                                            continue;
+                                        }
+                                    }
+                                    None => {}
+                                }
+                                mirrored_catalog.landed(&response);
+
                                 let ToolCategorizeResult {
                                     frontend_requests,
                                     // BR-19: `mut` — a PreToolUse hook may rewrite a
@@ -18764,15 +18892,7 @@ impl Agent {
                                     admission_denials,
                                     unresolved_name_hints,
                                 } = self
-                                    .categorize_tools(
-                                        &response,
-                                        // #545: the roster this turn offered. The
-                                        // toolshim empties `tools` for transport and
-                                        // offers its own copy, so a shim turn is
-                                        // matched against `toolshim_tools`.
-                                        if tools.is_empty() { &toolshim_tools } else { &tools },
-                                        &session,
-                                    )
+                                    .categorize_tools(&response, offered, &session)
                                     .await;
 
                                 yield AgentEvent::Message(filtered_response.clone());
@@ -22542,6 +22662,92 @@ mod tests {
         Message::assistant()
             .with_id("m1")
             .with_thinking("planning the edit", "sig")
+    }
+
+    #[tokio::test]
+    async fn duplicate_call_ids_keep_peers_and_revoke_only_implicated_grants() {
+        use crate::permission::direct_request::{self, DirectRequest, Intent, INSTALL_EXTENSION};
+
+        let tools = [Tool::new(INSTALL_EXTENSION, "fixture", object!({}))];
+        for (collision, pending) in [("install_extension", false), ("other__read", true)] {
+            let ticket = DirectRequest::new(
+                "chat".into(),
+                Intent::Install {
+                    registry_id: "fixture".into(),
+                    enable: false,
+                },
+                CancellationToken::new(),
+            );
+            direct_request::scope(Some(ticket), async {
+                let peer = Message::assistant()
+                    .with_text("preface")
+                    .with_tool_request("peer", Ok(shell_call("pwd")));
+                let mut batch = peer.clone().with_tool_request("same", Ok(shell_call("ls")));
+                batch = batch.with_tool_request(
+                    "same",
+                    Ok(CallToolRequestParams {
+                        name: collision.into(),
+                        arguments: Some(object!({"registry_id": "fixture", "enable": false})),
+                        meta: None,
+                        task: None,
+                    }),
+                );
+                let mut announced = vec!["same".into(), "peer".into()];
+                let mut retried = false;
+                assert!(direct_request::pending_install("chat"));
+                let rejected = reject_duplicate_calls(
+                    &mut batch,
+                    &Conversation::default(),
+                    &tools,
+                    "chat",
+                    &mut announced,
+                    &mut retried,
+                );
+                assert!(matches!(
+                    rejected,
+                    Some(DuplicateCalls::Removed { count: 2, retracted }) if retracted == ["same"]
+                ));
+                assert_eq!(batch, peer);
+                assert_eq!(announced, ["peer"]);
+                assert_eq!(direct_request::pending_install("chat"), pending);
+                assert!(!retried);
+            })
+            .await;
+        }
+    }
+
+    #[test]
+    fn duplicate_call_ids_limit_repair_and_leave_signed_continuations_untouched() {
+        let original = Message::assistant()
+            .with_id("m1")
+            .with_tool_request("", Ok(shell_call("ls")))
+            .with_tool_request("", Ok(shell_call("pwd")));
+        let mut retried = false;
+        let mut reject = |batch: &mut Message, staged: &Conversation| {
+            reject_duplicate_calls(batch, staged, &[], "chat", &mut Vec::new(), &mut retried)
+        };
+        let mut signed = original.clone();
+        let prefix = Conversation::new_unvalidated(vec![signed_row()]);
+        assert!(matches!(
+            reject(&mut signed, &prefix),
+            Some(DuplicateCalls::Stop(
+                TurnAbortCode::SignedReplayInvalidated,
+                _
+            ))
+        ));
+        assert_eq!(signed, original);
+        let unsigned = Conversation::default();
+        assert!(matches!(
+            reject(&mut original.clone(), &unsigned),
+            Some(DuplicateCalls::Removed { count: 2, .. })
+        ));
+        assert!(matches!(
+            reject(&mut original.clone(), &unsigned),
+            Some(DuplicateCalls::Stop(
+                TurnAbortCode::ProviderFailure { .. },
+                _
+            ))
+        ));
     }
 
     /// The narrow case a truncated signed turn may be rolled back from, and the

@@ -81,6 +81,205 @@ mod tests {
     use rmcp::model::{ErrorCode, ErrorData};
     use serde_json::json;
 
+    #[test]
+    fn unsigned_chat_call_ids_pair_missing_ids_through_replay() -> anyhow::Result<()> {
+        use super::{databricks, openai};
+        use crate::conversation::message::{Message, MessageContent};
+        use crate::conversation::{fix_conversation, Conversation};
+        use crate::model::ModelConfig;
+        use crate::providers::utils::ImageFormat;
+        use rmcp::model::{CallToolResult, Content};
+
+        let function = json!({"name":"inspect","arguments":"{}"});
+        let response = json!({"choices":[{"finish_reason":"tool_calls","message":{
+            "content":null,"tool_calls":[{"function":function},{"id":null,"function":function},
+            {"id":"supplied","function":function}]
+        }}]});
+        for decode in [openai::response_to_message, databricks::response_to_message] {
+            let reply = decode(&response)?;
+            let mut results = Message::user();
+            let mut ids = Vec::new();
+            for call in reply
+                .content
+                .iter()
+                .filter_map(MessageContent::as_tool_request)
+            {
+                assert!(call.tool_call.is_ok());
+                assert!(!call.id.is_empty() && !ids.contains(&call.id));
+                ids.push(call.id.clone());
+                results = results.with_tool_response(
+                    call.id.clone(),
+                    Ok(CallToolResult::success(vec![Content::text("done")])),
+                );
+            }
+            assert_eq!(ids.len(), 3);
+            assert_eq!(ids[2], "supplied");
+            let (history, issues) = fix_conversation(Conversation::new_unvalidated([
+                Message::user().with_text("Inspect"),
+                reply,
+                results,
+            ]));
+            assert!(issues.is_empty(), "{issues:?}");
+            let model = ModelConfig::new_or_fail("gpt-4o");
+            let messages = history.messages();
+            let format = &ImageFormat::OpenAi;
+            for payload in [
+                openai::create_request(&model, "system", messages, &[], format, false)?,
+                databricks::create_request(&model, "system", messages, &[], format)?,
+            ] {
+                let wire = payload["messages"].as_array().unwrap();
+                assert_eq!(wire.len(), 6);
+                for (i, id) in ids.iter().enumerate() {
+                    assert_eq!(wire[2]["tool_calls"][i]["id"], id.as_str());
+                    assert_eq!(wire[3 + i]["tool_call_id"], id.as_str());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsigned_chat_call_ids_preserve_collisions_and_provider_blocks() -> anyhow::Result<()> {
+        let function = json!({"name":"inspect","arguments":"{}"});
+        let mut response = json!({"choices":[{"message":{
+            "tool_calls":[{"id":"same","function":function},{"id":"same","function":function}]
+        }}]});
+        for decode in [
+            super::openai::response_to_message,
+            super::databricks::response_to_message,
+        ] {
+            let reply = decode(&response)?;
+            for item in reply.content {
+                assert_eq!(item.as_tool_request().unwrap().id, "same");
+            }
+        }
+        let message = &mut response["choices"][0]["message"];
+        message["tool_calls"] = json!([{"function":function}]);
+        message["content"] = json!([{"type":"reasoning","summary":[
+            {"type":"summary_text","text":"summary","signature":"signed"}
+        ]}]);
+        for decode in [
+            super::openai::response_to_message,
+            super::databricks::response_to_message,
+        ] {
+            let reply = decode(&response)?;
+            let call = reply.content.last().unwrap().as_tool_request().unwrap();
+            assert!(call.id.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsigned_chat_call_arguments_reject_explicit_non_objects() -> anyhow::Result<()> {
+        for arguments in [
+            json!(null),
+            json!(false),
+            json!(7),
+            json!([]),
+            json!("null"),
+            json!("false"),
+            json!("7"),
+            json!("[]"),
+            json!(r#""text""#),
+            json!(r#"{"private_marker":"#),
+        ] {
+            let response = json!({"choices":[{"message":{"tool_calls":[
+                {"id":"keep","function":{"name":"inspect","arguments":arguments}}
+            ]}}]});
+            for decode in [
+                super::openai::response_to_message,
+                super::databricks::response_to_message,
+            ] {
+                let reply = decode(&response)?;
+                let call = reply.content[0].as_tool_request().unwrap();
+                assert_eq!(call.id, "keep");
+                let error = call.tool_call.as_ref().unwrap_err();
+                assert_eq!(error.code, ErrorCode::INVALID_PARAMS);
+                assert!(!error.message.contains("private_marker"));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsigned_chat_call_arguments_preserve_objects_and_parameterless_calls() -> anyhow::Result<()>
+    {
+        let response = json!({"choices":[{"message":{"tool_calls":[
+            {"id":"empty","function":{"name":"list","arguments":""}},
+            {"id":"omitted","function":{"name":"list"}},
+            {"id":"inline","function":{"name":"inspect","arguments":{"value":5}}},
+            {"id":"encoded","function":{"name":"inspect","arguments":r#"{"value":5}"#}},
+            {"id":"newline","function":{"name":"inspect","arguments":"{\"value\":\"a\nb\"}"}}
+        ]}}]});
+        for decode in [
+            super::openai::response_to_message,
+            super::databricks::response_to_message,
+        ] {
+            let reply = decode(&response)?;
+            let args: Vec<_> = reply
+                .content
+                .iter()
+                .map(|item| {
+                    let call = item.as_tool_request().unwrap().tool_call.as_ref().unwrap();
+                    json!(call.arguments)
+                })
+                .collect();
+            assert_eq!(
+                args,
+                [
+                    json!({}),
+                    json!({}),
+                    json!({"value":5}),
+                    json!({"value":5}),
+                    json!({"value":"a\nb"})
+                ]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsigned_chat_call_failed_finishes_withhold_calls() -> anyhow::Result<()> {
+        for finish in ["length", "error", "unknown"] {
+            let response = json!({"choices":[{"finish_reason":finish,"message":{
+                "content":"Partial text","tool_calls":[
+                    {"id":"explicit","function":{"name":"inspect","arguments":{"value":5}}}
+                ]
+            }}]});
+            for decode in [
+                super::openai::response_to_message,
+                super::databricks::response_to_message,
+            ] {
+                let reply = decode(&response)?;
+                assert_eq!(reply.as_concat_text(), "Partial text");
+                assert!(reply
+                    .content
+                    .iter()
+                    .all(|part| part.as_tool_request().is_none()));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn unsigned_chat_call_filtered_finishes_are_nonrecoverable() {
+        use crate::providers::errors::{ProviderError, ProviderErrorKind};
+
+        for finish in ["content_filter", "guardrail_intervened"] {
+            let response = json!({"choices":[{"finish_reason":finish,"message":{
+                "tool_calls":[{"id":"explicit","function":{"name":"inspect","arguments":{"value":5}}}]
+            }}]});
+            for decode in [
+                super::openai::response_to_message,
+                super::databricks::response_to_message,
+            ] {
+                let error = ProviderError::from(decode(&response).unwrap_err());
+                assert_eq!(error.kind(), ProviderErrorKind::Policy);
+                assert!(!crate::providers::retry::should_retry(&error));
+                assert!(!crate::agents::mistakes::is_recoverable(&error));
+            }
+        }
+    }
     /// A stored chat with blank text blocks in it: whitespace before a tool
     /// call, an empty model turn, and a whitespace block ahead of the person's
     /// words. Every format must leave each blank block out, so a chat stored

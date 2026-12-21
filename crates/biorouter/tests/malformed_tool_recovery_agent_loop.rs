@@ -23,6 +23,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 const RAW_SECRET: &str = "MALFORMED_CALL_RAW_SECRET_MUST_NOT_REPLAY";
+const DUPLICATE_FEEDBACK: &str = "Calls with a repeated ID were not run.";
 const INVALID_FEEDBACK: &str = "A tool call was not executed because its arguments were invalid. Emit a new tool call with valid JSON object arguments.";
 const INCOMPLETE_FEEDBACK: &str = "A tool call was not executed because its response stream did not complete. Emit a new, complete tool call; do not assume the earlier call ran.";
 const UNKNOWN_FEEDBACK: &str = "A tool call could not be accepted and was not executed. Emit a new tool call with complete, valid JSON object arguments.";
@@ -81,6 +82,19 @@ impl Provider for MalformedProvider {
         };
         let mut response = Message::assistant()
             .with_tool_request("failed-call", Err(ErrorData::new(code, RAW_SECRET, data)));
+        if self.failure_kind == Some("duplicate") {
+            let call = |name: &'static str| {
+                Ok(rmcp::model::CallToolRequestParams {
+                    name: name.into(),
+                    arguments: Some(rmcp::object!({"value": RAW_SECRET})),
+                    meta: None,
+                    task: None,
+                })
+            };
+            response = Message::assistant()
+                .with_tool_request("same", call("page__click"))
+                .with_tool_request("same", call("extensionmanager__install_extension"));
+        }
         if self.signed {
             response = response.with_thinking("signed reasoning", "signature");
         }
@@ -133,6 +147,23 @@ async fn check_recovery(failure_kind: Option<&'static str>, expected: &str, sign
         )
         .await
         .unwrap();
+    if failure_kind == Some("duplicate") {
+        agent
+            .add_extension(biorouter::agents::ExtensionConfig::Frontend {
+                name: "page".into(),
+                description: "fixture".into(),
+                tools: vec![Tool::new(
+                    "page__click",
+                    "fixture",
+                    rmcp::object!({"type": "object"}),
+                )],
+                instructions: None,
+                bundled: None,
+                available_tools: vec![],
+            })
+            .await
+            .unwrap();
+    }
     let provider = Arc::new(MalformedProvider {
         failure_kind,
         signed,
@@ -198,6 +229,17 @@ async fn check_recovery(failure_kind: Option<&'static str>, expected: &str, sign
         .unwrap()
         .conversation
         .unwrap();
+    if failure_kind == Some("duplicate") {
+        assert!(!stored
+            .iter()
+            .flat_map(|message| &message.content)
+            .any(|part| {
+                matches!(
+                    part,
+                    MessageContent::ToolRequest(_) | MessageContent::ToolResponse(_)
+                )
+            }));
+    }
     let calls = provider.calls.lock().unwrap();
     if signed {
         assert_eq!(
@@ -252,6 +294,16 @@ async fn check_recovery(failure_kind: Option<&'static str>, expected: &str, sign
     assert!(feedback[0].is_agent_visible());
     assert!(!feedback[0].is_user_visible());
     assert!(feedback[0].id.is_some());
+}
+
+#[tokio::test]
+async fn duplicate_call_ids_recover_without_dispatch_or_orphaned_replay() {
+    check_recovery(Some("duplicate"), DUPLICATE_FEEDBACK, false).await;
+}
+
+#[tokio::test]
+async fn duplicate_call_ids_stop_signed_replay_before_dispatch() {
+    check_recovery(Some("duplicate"), DUPLICATE_FEEDBACK, true).await;
 }
 
 #[tokio::test]

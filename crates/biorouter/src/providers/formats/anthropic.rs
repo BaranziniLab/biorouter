@@ -874,6 +874,19 @@ struct StreamingToolCall {
     args: String,
 }
 
+/// The agent checks for duplicate IDs before dispatch. Serializing a collision
+/// as separate messages would hide it from that check.
+pub(super) fn should_batch_tools<'a>(
+    enabled: bool,
+    contents: impl Iterator<Item = &'a MessageContent>,
+) -> bool {
+    enabled
+        || !crate::tool_inspection::duplicate_call_ids(
+            contents.filter_map(MessageContent::as_tool_request),
+        )
+        .is_empty()
+}
+
 pub(super) fn confirms_tool_calls(reason: &str) -> bool {
     matches!(reason, "tool_calls" | "stop" | "function_call")
 }
@@ -1369,6 +1382,7 @@ where
         if !tools_confirmed {
             pending_tool_contents.iter_mut().for_each(reject_unconfirmed_tool);
         }
+        let batch_tool_calls = should_batch_tools(batch_tool_calls, pending_tool_contents.iter());
         if !batch_tool_calls {
             for content in pending_tool_contents.drain(..) {
                 let mut message = Message::new(
@@ -2617,6 +2631,13 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn duplicate_call_ids_stay_together_with_batching_off() {
+        let mut lines = TWO_TOOL_USE_LINES.to_vec();
+        lines[4] = r#"data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_a","name":"developer__text_editor"}}"#;
+        assert_eq!(tool_request_message_shape(lines, false).await, [2]);
     }
 
     /// §6.2b kill switch: `BIOROUTER_TOOL_CALL_BATCHING=0` restores the pre-§6.2b
