@@ -564,99 +564,8 @@ async fn compact_messages_impl(
     });
 
     if let Some(split) = window_split {
-        let (prefix, kept) = messages.split_at(split);
-
-        // The summarizer never sees an honoured pin. Its text survives verbatim
-        // a few messages further down, so summarizing it as well would spend
-        // the window on the same content twice.
-        let to_summarize: Vec<Message> = prefix
-            .iter()
-            .enumerate()
-            .filter(|(idx, _)| !pins.is_honoured(*idx))
-            .map(|(_, msg)| msg.clone())
-            .collect();
-
-        let reasoning_free = crate::conversation::without_bedrock_reasoning(
-            &Conversation::new_unvalidated(to_summarize),
-        );
-        let (summary_message, summarization_usage) =
-            do_compact(provider, reasoning_free.messages(), notes).await?;
-
-        let mut final_messages: Vec<Message> = Vec::with_capacity(messages.len() + 4);
-
-        // Older prefix: keep in the transcript for the user, hide from the
-        // agent — EXCEPT an honoured pin, which stays exactly where it is, with
-        // its visibility and its marker untouched so the next compaction
-        // honours it too.
-        for (idx, msg) in prefix.iter().enumerate() {
-            if pins.is_honoured(idx) {
-                final_messages.push(msg.clone());
-            } else {
-                let updated_metadata = msg.metadata.clone().with_agent_invisible();
-                final_messages.push(msg.clone().with_metadata(updated_metadata));
-            }
-        }
-
-        // Summary of the older prefix (agent-only) + a continuation note.
-        let summary_msg = summary_message
-            .with_metadata(MessageMetadata::agent_only())
-            .with_harness_provenance(ProvenanceKind::HarnessCompaction);
-        let continuation_msg = Message::assistant()
-            .with_text(RECENT_WINDOW_CONTINUATION_TEXT)
-            .agent_only()
-            .with_harness_provenance(ProvenanceKind::HarnessCompaction);
-        let (merged_continuation, _issues) =
-            merge_consecutive_messages(vec![summary_msg, continuation_msg]);
-        final_messages.extend(merged_continuation);
-
-        // #51: a preservation marker the budget could not honour is announced
-        // to both audiences, in the transcript, right where it happened.
-        final_messages.extend(pins.eviction_notices());
-
-        // Recent turns: kept verbatim (visibility untouched).
-        for msg in kept {
-            final_messages.push(msg.clone());
-        }
-
-        return Ok((
-            Conversation::new_unvalidated(final_messages),
-            summarization_usage,
-        ));
+        return compact_recent_window(provider, messages, split, &pins, notes).await;
     }
-
-    let has_text_only = |msg: &Message| {
-        let has_text = msg
-            .content
-            .iter()
-            .any(|c| matches!(c, MessageContent::Text(_)));
-        let has_tool_content = msg.content.iter().any(|c| {
-            matches!(
-                c,
-                MessageContent::ToolRequest(_) | MessageContent::ToolResponse(_)
-            )
-        });
-        has_text && !has_tool_content
-    };
-
-    let extract_text = |msg: &Message| -> Option<String> {
-        let text_parts: Vec<String> = msg
-            .content
-            .iter()
-            .filter_map(|c| {
-                if let MessageContent::Text(text) = c {
-                    Some(text.text.clone())
-                } else {
-                    None
-                }
-            })
-            .collect();
-
-        if text_parts.is_empty() {
-            None
-        } else {
-            Some(text_parts.join("\n"))
-        }
-    };
 
     // #51: the whole point of the legacy path is that EVERY message is flipped
     // agent-invisible, so it is the path a preservation marker most needs to be
@@ -688,35 +597,8 @@ async fn compact_messages_impl(
         ));
     }
 
-    // Find and preserve the most recent user message for non-manual compacts.
-    // An honoured pin is skipped here: it already survives verbatim in place, so
-    // re-appending a fresh copy would duplicate it (and the copy would carry no
-    // marker, so the duplicate would then be summarized away next time).
-    //
-    // A previous replay can carry the latest prompt through another compaction.
-    // Other model-only rows are instructions from the harness, not prompts.
-    let (preserved_user_message, is_most_recent) = if !manual_compact {
-        let found_msg = messages.iter().enumerate().rev().find(|(idx, msg)| {
-            msg.is_agent_visible()
-                && match msg.metadata.provenance.as_ref().map(|stamp| stamp.kind) {
-                    Some(ProvenanceKind::HarnessReplay) => true,
-                    Some(kind) if kind.is_harness() => false,
-                    _ => msg.is_user_visible(),
-                }
-                && matches!(msg.role, rmcp::model::Role::User)
-                && has_text_only(msg)
-                && !pins.is_honoured(*idx)
-        });
-
-        if let Some((idx, msg)) = found_msg {
-            let is_last = idx == messages.len() - 1;
-            (Some(msg.clone()), is_last)
-        } else {
-            (None, false)
-        }
-    } else {
-        (None, false)
-    };
+    let (preserved_user_message, is_most_recent) =
+        recent_prompt_for_replay(messages, &pins, manual_compact);
 
     let reasoning_free = crate::conversation::without_bedrock_reasoning(
         &Conversation::new_unvalidated(messages_to_compact),
@@ -770,26 +652,164 @@ async fn compact_messages_impl(
     // drop a preserved message quietly.
     final_messages.extend(pins.eviction_notices());
 
-    if let Some(user_msg) = preserved_user_message {
-        if let Some(text) = extract_text(&user_msg) {
-            let mut stamp = user_msg.metadata.provenance.unwrap_or(MessageProvenance {
-                kind: ProvenanceKind::HarnessReplay,
-                from_session_id: None,
-                from_session_name: None,
-            });
-            stamp.kind = ProvenanceKind::HarnessReplay;
-            let preserved = Message::user()
-                .with_text(text)
-                .agent_only()
-                .with_provenance(stamp);
-            final_messages.push(preserved);
+    final_messages.extend(preserved_user_message.and_then(replay_compacted_prompt));
+
+    Ok((
+        Conversation::new_unvalidated(final_messages),
+        summarization_usage,
+    ))
+}
+
+async fn compact_recent_window(
+    provider: &dyn Provider,
+    messages: &[Message],
+    split: usize,
+    pins: &pins::PinSelection,
+    notes: Option<&str>,
+) -> Result<(Conversation, CompactionUsage)> {
+    let (prefix, kept) = messages.split_at(split);
+
+    // The summarizer never sees an honoured pin. Its text survives verbatim
+    // a few messages further down, so summarizing it as well would spend
+    // the window on the same content twice.
+    let to_summarize: Vec<Message> = prefix
+        .iter()
+        .enumerate()
+        .filter(|(idx, _)| !pins.is_honoured(*idx))
+        .map(|(_, msg)| msg.clone())
+        .collect();
+
+    let reasoning_free = crate::conversation::without_bedrock_reasoning(
+        &Conversation::new_unvalidated(to_summarize),
+    );
+    let (summary_message, summarization_usage) =
+        do_compact(provider, reasoning_free.messages(), notes).await?;
+
+    let mut final_messages: Vec<Message> = Vec::with_capacity(messages.len() + 4);
+
+    // Older prefix: keep in the transcript for the user, hide from the
+    // agent — EXCEPT an honoured pin, which stays exactly where it is, with
+    // its visibility and its marker untouched so the next compaction
+    // honours it too.
+    for (idx, msg) in prefix.iter().enumerate() {
+        if pins.is_honoured(idx) {
+            final_messages.push(msg.clone());
+        } else {
+            let updated_metadata = msg.metadata.clone().with_agent_invisible();
+            final_messages.push(msg.clone().with_metadata(updated_metadata));
         }
+    }
+
+    // Summary of the older prefix (agent-only) + a continuation note.
+    let summary_msg = summary_message
+        .with_metadata(MessageMetadata::agent_only())
+        .with_harness_provenance(ProvenanceKind::HarnessCompaction);
+    let continuation_msg = Message::assistant()
+        .with_text(RECENT_WINDOW_CONTINUATION_TEXT)
+        .agent_only()
+        .with_harness_provenance(ProvenanceKind::HarnessCompaction);
+    let (merged_continuation, _issues) =
+        merge_consecutive_messages(vec![summary_msg, continuation_msg]);
+    final_messages.extend(merged_continuation);
+
+    // #51: a preservation marker the budget could not honour is announced
+    // to both audiences, in the transcript, right where it happened.
+    final_messages.extend(pins.eviction_notices());
+
+    // Recent turns: kept verbatim (visibility untouched).
+    for msg in kept {
+        final_messages.push(msg.clone());
     }
 
     Ok((
         Conversation::new_unvalidated(final_messages),
         summarization_usage,
     ))
+}
+
+fn recent_prompt_for_replay(
+    messages: &[Message],
+    pins: &pins::PinSelection,
+    manual_compact: bool,
+) -> (Option<Message>, bool) {
+    let has_text_only = |msg: &Message| {
+        let has_text = msg
+            .content
+            .iter()
+            .any(|c| matches!(c, MessageContent::Text(_)));
+        let has_tool_content = msg.content.iter().any(|c| {
+            matches!(
+                c,
+                MessageContent::ToolRequest(_) | MessageContent::ToolResponse(_)
+            )
+        });
+        has_text && !has_tool_content
+    };
+
+    // Find and preserve the most recent user message for non-manual compacts.
+    // An honoured pin is skipped here: it already survives verbatim in place, so
+    // re-appending a fresh copy would duplicate it (and the copy would carry no
+    // marker, so the duplicate would then be summarized away next time).
+    //
+    // A previous replay can carry the latest prompt through another compaction.
+    // Other model-only rows are instructions from the harness, not prompts.
+    if !manual_compact {
+        let found_msg = messages.iter().enumerate().rev().find(|(idx, msg)| {
+            msg.is_agent_visible()
+                && match msg.metadata.provenance.as_ref().map(|stamp| stamp.kind) {
+                    Some(ProvenanceKind::HarnessReplay) => true,
+                    Some(kind) if kind.is_harness() => false,
+                    _ => msg.is_user_visible(),
+                }
+                && matches!(msg.role, rmcp::model::Role::User)
+                && has_text_only(msg)
+                && !pins.is_honoured(*idx)
+        });
+
+        if let Some((idx, msg)) = found_msg {
+            let is_last = idx == messages.len() - 1;
+            (Some(msg.clone()), is_last)
+        } else {
+            (None, false)
+        }
+    } else {
+        (None, false)
+    }
+}
+
+fn replay_compacted_prompt(user_msg: Message) -> Option<Message> {
+    let extract_text = |msg: &Message| -> Option<String> {
+        let text_parts: Vec<String> = msg
+            .content
+            .iter()
+            .filter_map(|c| {
+                if let MessageContent::Text(text) = c {
+                    Some(text.text.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        if text_parts.is_empty() {
+            None
+        } else {
+            Some(text_parts.join("\n"))
+        }
+    };
+
+    extract_text(&user_msg).map(|text| {
+        let mut stamp = user_msg.metadata.provenance.unwrap_or(MessageProvenance {
+            kind: ProvenanceKind::HarnessReplay,
+            from_session_id: None,
+            from_session_name: None,
+        });
+        stamp.kind = ProvenanceKind::HarnessReplay;
+        Message::user()
+            .with_text(text)
+            .agent_only()
+            .with_provenance(stamp)
+    })
 }
 
 /// BR-56: bytes per token for the compaction *trigger* estimate.

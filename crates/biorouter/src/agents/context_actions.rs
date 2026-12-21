@@ -81,65 +81,9 @@ impl Agent {
             {
                 break;
             }
-            let result =
-                match may_apply(context.offered, context.signed_replay, context.cancel_token) {
-                    Err(reason) => Err(reason),
-                    Ok(()) => match action {
-                        ContextAction::Compact { notes } => {
-                            if std::mem::replace(&mut compact_attempted, true) {
-                                Err("Only one compaction can run in each tool round.")
-                            } else {
-                                self.apply_requested_compaction(
-                                    &mut context,
-                                    notes.as_deref(),
-                                    &mut outcome,
-                                )
-                                .await
-                                .map(|()| "Compaction completed.".to_string())
-                            }
-                        }
-                        ContextAction::Pin { note } => {
-                            let mut updated = context
-                                .basis
-                                .raw_with_new_durable_messages(context.conversation);
-                            let id = uuid::Uuid::new_v4().to_string();
-                            let note = pinned_note(note, &id);
-                            updated.push(note);
-                            self.land_context_rewrite(&mut context, &updated, &mut outcome)
-                                .await
-                                .map(|()| format!("Pinned note {id}."))
-                        }
-                        ContextAction::Unpin { id } => {
-                            let raw = context
-                                .basis
-                                .raw_with_new_durable_messages(context.conversation);
-                            match unpin_note(
-                                &raw,
-                                &id,
-                                context.provider.get_model_config().context_limit(),
-                            ) {
-                                Ok(updated) => self
-                                    .land_context_rewrite(&mut context, &updated, &mut outcome)
-                                    .await
-                                    .map(|()| "Unpinned note.".to_string()),
-                                Err(reason) => Err(reason),
-                            }
-                        }
-                        ContextAction::Drop { result_id } => {
-                            crate::context_mgmt::elision::drop_result(
-                                &self.config.session_manager,
-                                &context.session_config.id,
-                                context.conversation,
-                                context.working_dir,
-                                context.can_read_saved_output,
-                                &result_id,
-                            )
-                            .await
-                            .map(|()| "Saved and elided the tool result.".to_string())
-                            .map_err(|_| "The tool result could not be elided.")
-                        }
-                    },
-                };
+            let result = self
+                .apply_context_action(action, &mut context, &mut outcome, &mut compact_attempted)
+                .await;
             let text = match result {
                 Ok(text) => text,
                 Err(reason) => {
@@ -185,6 +129,65 @@ impl Agent {
             }
         }
         outcome
+    }
+
+    async fn apply_context_action(
+        &self,
+        action: ContextAction,
+        context: &mut ContextActionContext<'_>,
+        outcome: &mut ContextActionOutcome,
+        compact_attempted: &mut bool,
+    ) -> Result<String, &'static str> {
+        may_apply(context.offered, context.signed_replay, context.cancel_token)?;
+        match action {
+            ContextAction::Compact { notes } => {
+                if std::mem::replace(compact_attempted, true) {
+                    Err("Only one compaction can run in each tool round.")
+                } else {
+                    self.apply_requested_compaction(context, notes.as_deref(), outcome)
+                        .await
+                        .map(|()| "Compaction completed.".to_string())
+                }
+            }
+            ContextAction::Pin { note } => {
+                let mut updated = context
+                    .basis
+                    .raw_with_new_durable_messages(context.conversation);
+                let id = uuid::Uuid::new_v4().to_string();
+                let note = pinned_note(note, &id);
+                updated.push(note);
+                self.land_context_rewrite(context, &updated, outcome)
+                    .await
+                    .map(|()| format!("Pinned note {id}."))
+            }
+            ContextAction::Unpin { id } => {
+                let raw = context
+                    .basis
+                    .raw_with_new_durable_messages(context.conversation);
+                match unpin_note(
+                    &raw,
+                    &id,
+                    context.provider.get_model_config().context_limit(),
+                ) {
+                    Ok(updated) => self
+                        .land_context_rewrite(context, &updated, outcome)
+                        .await
+                        .map(|()| "Unpinned note.".to_string()),
+                    Err(reason) => Err(reason),
+                }
+            }
+            ContextAction::Drop { result_id } => crate::context_mgmt::elision::drop_result(
+                &self.config.session_manager,
+                &context.session_config.id,
+                context.conversation,
+                context.working_dir,
+                context.can_read_saved_output,
+                &result_id,
+            )
+            .await
+            .map(|()| "Saved and elided the tool result.".to_string())
+            .map_err(|_| "The tool result could not be elided."),
+        }
     }
 
     async fn land_context_rewrite(
@@ -294,32 +297,8 @@ impl Agent {
             ),
         };
         if let Some(usage) = usages {
-            for request in usage.requests() {
-                self.record_budget_usage(context.budget, request).await;
-            }
-            let provider_name = context.provider.get_name();
-            if result.is_ok() {
-                if let Err(error) = crate::agents::reply_parts::apply_compaction_metrics(
-                    &self.config.session_manager,
-                    session_config,
-                    &usage,
-                    true,
-                    &crate::session::session_manager::compaction_event_key(),
-                    Some(provider_name.to_string()),
-                )
-                .await
-                {
-                    warn!("Could not record requested compaction usage for session {id}: {error}");
-                }
-            } else {
-                crate::context_mgmt::record_unapplied_compaction_usage(
-                    &self.config.session_manager,
-                    id,
-                    provider_name,
-                    &usage,
-                )
+            self.record_requested_compaction_usage(context, &usage, result.is_ok())
                 .await;
-            }
         }
         self.fire_compaction_hook(
             crate::hooks::HookEvent::PostCompact,
@@ -333,6 +312,42 @@ impl Agent {
         }
         outcome.compacted |= result.is_ok();
         result
+    }
+
+    async fn record_requested_compaction_usage(
+        &self,
+        context: &mut ContextActionContext<'_>,
+        usage: &crate::context_mgmt::CompactionUsage,
+        applied: bool,
+    ) {
+        let session_config = context.session_config;
+        let id = &session_config.id;
+        for request in usage.requests() {
+            self.record_budget_usage(context.budget, request).await;
+        }
+        let provider_name = context.provider.get_name();
+        if applied {
+            if let Err(error) = crate::agents::reply_parts::apply_compaction_metrics(
+                &self.config.session_manager,
+                session_config,
+                usage,
+                true,
+                &crate::session::session_manager::compaction_event_key(),
+                Some(provider_name.to_string()),
+            )
+            .await
+            {
+                warn!("Could not record requested compaction usage for session {id}: {error}");
+            }
+        } else {
+            crate::context_mgmt::record_unapplied_compaction_usage(
+                &self.config.session_manager,
+                id,
+                provider_name,
+                usage,
+            )
+            .await;
+        }
     }
 }
 

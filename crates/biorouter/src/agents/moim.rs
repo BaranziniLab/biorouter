@@ -1056,28 +1056,32 @@ async fn inject_anchored_moim_with_meter_at(
         return (conversation, false);
     };
     if changed {
-        let value = match state.to_value() {
-            Ok(value) => value,
-            Err(e) => {
-                tracing::warn!("MOIM anchors did not serialize ({e})");
-                return (fixed, true);
-            }
-        };
-        if let Err(e) = session_manager
-            .update_extension_state(
-                session_id,
-                MoimAnchors::EXTENSION_NAME,
-                MoimAnchors::VERSION,
-                move |_| Ok(value),
-            )
-            .await
-        {
-            // This request still carries the block; the next one, not
-            // knowing it, writes it again at its own tail.
-            tracing::warn!(session_id, "could not store MOIM anchors ({e})");
-        }
+        store_anchors(session_manager, session_id, &state).await;
     }
     (fixed, true)
+}
+
+async fn store_anchors(session_manager: &SessionManager, session_id: &str, state: &MoimAnchors) {
+    let value = match state.to_value() {
+        Ok(value) => value,
+        Err(e) => {
+            tracing::warn!("MOIM anchors did not serialize ({e})");
+            return;
+        }
+    };
+    if let Err(e) = session_manager
+        .update_extension_state(
+            session_id,
+            MoimAnchors::EXTENSION_NAME,
+            MoimAnchors::VERSION,
+            move |_| Ok(value),
+        )
+        .await
+    {
+        // This request still carries the block; the next one, not
+        // knowing it, writes it again at its own tail.
+        tracing::warn!(session_id, "could not store MOIM anchors ({e})");
+    }
 }
 
 #[cfg(test)]

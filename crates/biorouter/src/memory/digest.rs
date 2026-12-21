@@ -11,7 +11,7 @@ use crate::privacy::{
 };
 use crate::session::{session_manager::SessionType, SessionManager};
 
-use super::{approved, promote, Scope};
+use super::{approved, promote, review::Draft, Scope};
 
 const MAX_CANDIDATES: u32 = 32;
 const MAX_ENTRIES: usize = 8;
@@ -94,6 +94,57 @@ impl Rendering {
     }
 }
 
+type VisibleCandidate = (Draft, bool, BTreeSet<InstitutionId>);
+
+async fn read_visible_candidates(
+    candidates: Vec<Draft>,
+    session_id: &str,
+    cap: CallCapability,
+    cancel: Option<&CancellationToken>,
+) -> Option<Vec<VisibleCandidate>> {
+    let caller = kb_caller(cap);
+    let config_dir = Paths::config_dir();
+    let reader_id = session_id.to_owned();
+    let cancel_for_read = cancel.cloned();
+    tokio::task::spawn_blocking(move || {
+        candidates
+            .into_iter()
+            .filter_map(|draft| {
+                if cancel_for_read
+                    .as_ref()
+                    .is_some_and(CancellationToken::is_cancelled)
+                {
+                    return None;
+                }
+                let (private, owners) = approved::classification(
+                    &config_dir,
+                    &draft.scope,
+                    &draft.write_id,
+                    &draft.fact,
+                    &caller,
+                    &reader_id,
+                )
+                .ok()??;
+                if private && !cap.tier().is_private() {
+                    return None;
+                }
+                let mut owners: BTreeSet<_> = owners
+                    .iter()
+                    .map(|owner| InstitutionId::new(owner))
+                    .collect();
+                owners.extend(draft.institution);
+                if cap.enforced() && !owners_compatible(cap.affiliation(), &owners) {
+                    return None;
+                }
+                let private = private || draft.classification.is_private();
+                Some((draft, private, owners))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .ok()
+}
+
 pub(crate) async fn current(
     sm: &SessionManager,
     session_id: &str,
@@ -150,47 +201,7 @@ pub(crate) async fn current(
     if candidates.is_empty() {
         return None;
     }
-    let caller = kb_caller(cap);
-    let config_dir = Paths::config_dir();
-    let reader_id = session_id.to_owned();
-    let cancel_for_read = cancel.cloned();
-    let mut visible = tokio::task::spawn_blocking(move || {
-        candidates
-            .into_iter()
-            .filter_map(|draft| {
-                if cancel_for_read
-                    .as_ref()
-                    .is_some_and(CancellationToken::is_cancelled)
-                {
-                    return None;
-                }
-                let (private, owners) = approved::classification(
-                    &config_dir,
-                    &draft.scope,
-                    &draft.write_id,
-                    &draft.fact,
-                    &caller,
-                    &reader_id,
-                )
-                .ok()??;
-                if private && !cap.tier().is_private() {
-                    return None;
-                }
-                let mut owners: BTreeSet<_> = owners
-                    .iter()
-                    .map(|owner| InstitutionId::new(owner))
-                    .collect();
-                owners.extend(draft.institution);
-                if cap.enforced() && !owners_compatible(cap.affiliation(), &owners) {
-                    return None;
-                }
-                let private = private || draft.classification.is_private();
-                Some((draft, private, owners))
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .ok()?;
+    let mut visible = read_visible_candidates(candidates, session_id, cap, cancel).await?;
 
     visible.sort_by(|(a, _, _), (b, _, _)| {
         matches!(a.scope, Scope::User)
