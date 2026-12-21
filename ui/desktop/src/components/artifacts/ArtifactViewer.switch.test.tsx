@@ -169,7 +169,8 @@ describe('ArtifactViewer: switching tabs', () => {
       () => slow.promise
     );
     rerender(viewer(file('b.txt')));
-    await screen.findByRole('tab', { name: 'b.txt' });
+    // The tab changes in a layout effect. Yielding here can let the exit timer remove the layer.
+    expect(screen.getByRole('tab', { name: 'b.txt', selected: true })).toBeInTheDocument();
 
     // The old tab is still fading out beneath the new one…
     expect(document.querySelector('[data-preview-layer="outgoing"]')).not.toBeNull();
@@ -184,7 +185,10 @@ describe('ArtifactViewer: switching tabs', () => {
     await act(async () => {
       slow.resolve(textPreview('/work/b.txt'));
     });
-    await waitFor(() => expect(barCopyButtons()).toHaveLength(1));
+    await waitFor(() => {
+      expect(oldText.isConnected).toBe(false);
+      expect(barCopyButtons()).toHaveLength(1);
+    });
   });
 });
 

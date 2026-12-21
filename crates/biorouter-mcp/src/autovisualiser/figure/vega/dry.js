@@ -90,6 +90,34 @@
     }
   }
 
+  // Give the first and last observations room without separating points,
+  // intervals, event rules and ticks that share the same instant.
+  function insetTimeScales(spec) {
+    const panel = spec.facet ? spec.spec : spec;
+    if (!panel || spec.autosize || spec.config?.autosize || spec.config?.scale ||
+        spec.resolve?.scale || panel.resolve?.scale) return;
+    const layers = panel.layer || [panel];
+    if (!Array.isArray(layers)) return;
+    const marks = layers.map(({ mark }) => mark?.type || mark);
+    if (!marks.some((m) => ['point', 'circle', 'square', 'line'].includes(m)) ||
+        marks.some((m) => !['point', 'circle', 'square', 'line', 'rule', 'text', 'tick', 'area'].includes(m))) return;
+    const automatic = ({ field, type, scale = {}, aggregate, bin, timeUnit }) =>
+      type === 'temporal' && typeof field === 'string' && !aggregate && !bin && !timeUnit &&
+      scale && typeof scale === 'object' && Object.keys(scale).every((key) =>
+        key === 'type' && ['time', 'utc'].includes(scale.type));
+    const channels = panel.layer ? [panel, ...layers] : layers;
+    for (const [axis, span] of [['x', panel.width], ['y', panel.height]]) {
+      if (!Number.isFinite(span) || span < 48 || channels.some((layer) => layer.encoding?.[axis + '2'])) continue;
+      const bindings = channels.map((layer) => layer.encoding?.[axis]).filter(Boolean);
+      if (!bindings.length || !bindings.every(automatic)) continue;
+      const padding = Math.min(12, span / 8);
+      for (const binding of bindings) binding.scale = { ...binding.scale, padding };
+      if (axis === 'x' && spec.padding === undefined && spec.config?.padding === undefined) {
+        spec.padding = { left: 10, right: 10, top: 5, bottom: 5 };
+      }
+    }
+  }
+
   // Keep short categories upright only when every label fits its band.
   // For transformed data Vega-Lite chooses its usual axis layout.
   function shortCategories(spec) {
@@ -591,6 +619,7 @@
     if (!VEGA_SCHEMA.test(String((spec && spec.$schema) || ''))) {
       at.step = 'compile';
       if (preview) {
+        insetTimeScales(spec);
         shortCategories(spec);
         linePointInk(spec);
       }

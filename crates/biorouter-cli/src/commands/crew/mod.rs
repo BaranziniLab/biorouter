@@ -503,9 +503,9 @@ async fn execute(options: CrewOptions, sent: Arc<AtomicBool>) -> Result<()> {
     reply.print(api.format)
 }
 
-/// `biorouter crew` in an agent's own shell (owner ruling D5): reads keep working, and every
-/// command that changes Crew as the person is refused before anything is sent, with a sentence
-/// that points the agent to `crew__change`, where the person sees a card and allows it first.
+/// In an agent's shell, refuse changes before sending anything. Direct the agent to
+/// `crew__change` for actions a chat can perform, so Crew can check the person's request
+/// and ask for any required approval. Daemon-backed reads also need the saved key.
 ///
 /// An agent's shell is known by `BIOROUTER_TERMINAL` ([`needs_terminal::in_agent_shell`]),
 /// which `developer__shell` and the retry runner set on every command they run. Without it,
@@ -535,7 +535,7 @@ mod agent_shell {
     /// The JSON code of the refusal.
     const REFUSED: &str = "crew_agent_shell_refused";
     /// The refusal of a change a chat makes with `crew__change`. The action's name follows.
-    const USE_CREW_CHANGE: &str = "An agent's shell can't change Crew as you. Use crew__change in the chat, which asks the person first.";
+    const USE_CREW_CHANGE: &str = "An agent's shell can't change Crew as you. Use crew__change in the chat. Crew asks for approval when needed.";
     /// The refusal of a person-only control, which no chat offers.
     const ONLY_YOU: &str = "An agent's shell can't change Crew as you. Only you can do this, in the Crew view or with biorouter crew in your own terminal.";
 

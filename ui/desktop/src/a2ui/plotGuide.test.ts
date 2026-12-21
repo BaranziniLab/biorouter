@@ -739,10 +739,15 @@ describe('every example the plot guide gives', () => {
 });
 
 describe('interactive plot instructions', () => {
-  it('keeps the legacy plot example and data fields out of the default render_figure description', () => {
-    expect(RENDER_FIGURE).toContain('Use kind `plot` for interactive plots.');
-    expect(RENDER_FIGURE).not.toMatch(/plot\(\{/);
-    expect(RENDER_FIGURE).not.toMatch(/data is \{/);
+  it('defaults to inline Vega-Lite and keeps the interactive plot guide on demand', () => {
+    const describeFigure = text('text/describe-figure.md');
+    expect(RENDER_FIGURE).toMatch(/`vega-lite`[^.]*inline `data`/);
+    expect(RENDER_FIGURE).toMatch(/`plot`[^.]*interactiv(e|ity)\b/);
+    expect(RENDER_FIGURE).toContain('`describe_figure`');
+    expect(describeFigure).toContain('`plot`');
+    for (const description of [RENDER_FIGURE, describeFigure]) {
+      expect(description).not.toMatch(/\bplot\s*\(|\{|\b(script|controls)\b/);
+    }
   });
 
   it('names the plot data fields in the on-demand guide', () => {

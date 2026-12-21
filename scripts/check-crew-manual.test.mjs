@@ -1796,6 +1796,15 @@ test("account-sentences: the first pass's words, written from the design, are re
   );
 });
 
+test('Crew shell refusal and manual describe conditional approval in chat', () => {
+  const source = real.read('crates/biorouter-cli/src/commands/crew/mod.rs');
+  const refusal = rustStrConst(source || '', 'USE_CREW_CHANGE');
+  assert.match(refusal, /Use crew__change in the chat\. Crew asks for approval when needed\.$/);
+  for (const page of [AGENTS, COMMAND_LINE]) {
+    assert.ok(real.read(page)?.includes(refusal), page + ' must quote the Crew shell refusal');
+  }
+});
+
 test('account-sentences: the words the 2026-11 fix wave replaced are refused (account ownership)', () => {
   const TOOL_HOST = 'crates/biorouter-server/src/routes/crew_tools/mod.rs';
   const ONBOARDING_COPY = 'ui/desktop/src/components/crew/onboarding/copy.ts';
@@ -1803,12 +1812,23 @@ test('account-sentences: the words the 2026-11 fix wave replaced are refused (ac
   assertCaught(
     {
       [AGENTS]: swap(
-        '"It can then read what you see in chen-lab on lab.example.edu (messages, files, names and the context document), and every change still asks you first. Take this back in this chat\'s Crew bar, or with biorouter crew grants revoke 20260924_2 --reads."',
+        '"It can then read what you see in chen-lab on lab.example.edu (messages, files, names and the context document), and the chat asks when a change needs your approval. Take this back in this chat\'s Crew bar, or with biorouter crew grants revoke 20260924_2 --reads."',
         '"It can then read what you see in chen-lab on lab.example.edu: messages, files, names and the context document, until you take this back with biorouter crew grants revoke. It changes nothing; every change still asks you."'
       ),
     },
     'account-sentences',
     /agents-and-chat-access\.md quotes "It can then read what you see in chen-lab on lab\.example\.edu: messages/
+  );
+  // A matching direct request can authorize a change without a second prompt.
+  assertCaught(
+    {
+      [AGENTS]: swap(
+        'the chat asks when a change needs your approval',
+        'every change still asks you first'
+      ),
+    },
+    'account-sentences',
+    /agents-and-chat-access\.md quotes "It can then read .*every change still asks you first/
   );
   // The consent lasts, so its button is not "once".
   assertCaught(

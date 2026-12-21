@@ -75,6 +75,7 @@ docs/website/   the sources of the docs page: pages/*.html, shell.html, README.m
 # --check derives that line (filter_lines), so it is written nowhere by hand.
 RUST_READS='
 landing/registry.json                          compiled in: crates/biorouter/src/marketplace.rs and marketplace_credits.rs
+landing/catalog/baam-archive-digests.json      compiled in: crates/biorouter/src/marketplace.rs
 landing/credits.json                           compiled in: crates/biorouter/src/marketplace_credits.rs
 landing/scripts/fixtures/baseten-catalog.json  compiled in and read: providers/live_catalog.rs, tests/baseten_live_catalog.rs
 landing/scripts/build-provider-catalog.mjs     its bounds are read by a test in providers/live_catalog.rs
@@ -102,6 +103,7 @@ crates/biorouter/src/providers/coding_agent/mod.rs  docs/  **/*.md  no_living_do
 NAMED_NOT_READ='
 docs/website/pages/<page>.html  crates/biorouter/src/agents/bug_report/mod.rs       tells the model where a docs page lives
 docs/                           crates/biorouter/src/agents/skill_package/tests.rs  a folder inside a test package archive, which it walks, not the docs/ of this repository
+docs/                           crates/biorouter/src/security/sensitive_ops.rs       Projects/example/docs under a temporary home in the personal file deletion test
 website                         crates/biorouter/src/agents/panel_context.rs        the kind of a side panel tab, not a path
 '
 

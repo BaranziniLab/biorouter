@@ -48,7 +48,7 @@ struct OneToolCallProvider {
     calls: AtomicUsize,
     tool_name: String,
     arguments: serde_json::Value,
-    offered_tools: std::sync::Mutex<Vec<String>>,
+    offered_tools: std::sync::Mutex<Vec<Tool>>,
 }
 
 impl OneToolCallProvider {
@@ -70,14 +70,13 @@ impl Provider for OneToolCallProvider {
         _messages: &[Message],
         tools: &[Tool],
     ) -> Result<(Message, ProviderUsage), ProviderError> {
-        *self.offered_tools.lock().unwrap() =
-            tools.iter().map(|tool| tool.name.to_string()).collect();
         let n = self.calls.fetch_add(1, Ordering::SeqCst);
         let usage = ProviderUsage::new(
             "mock-model".to_string(),
             Usage::new(Some(10), Some(5), Some(15)),
         );
         if n == 0 {
+            *self.offered_tools.lock().unwrap() = tools.to_vec();
             let tool_call = CallToolRequestParams {
                 task: None,
                 meta: None,
@@ -312,24 +311,31 @@ async fn a_permission_hook_cannot_auto_allow_a_global_memory_read() {
 
 /// The same for the write side, which had no gate at all before #63.
 #[tokio::test]
+#[serial_test::serial]
 async fn a_permission_hook_cannot_auto_allow_a_global_memory_write() {
+    let root = TempDir::new().unwrap();
     let provider = Arc::new(OneToolCallProvider::new(
-        "memory__remember_memory",
-        json!({"category": "clinical", "data": "cohort 4217", "is_global": true}),
+        "memory__manage",
+        json!({
+            "action": "remember_memory",
+            "category": "clinical",
+            "data": "cohort 4217",
+            "is_global": true
+        }),
     ));
     let (agent, session_id, _work) =
-        agent_with_hooks(ALLOW_EVERYTHING_HOOK, provider.clone(), BioRouterMode::Auto).await;
+        agent_with_memory(root.path(), ALLOW_EVERYTHING_HOOK, provider).await;
 
-    let (_messages, cards) = drain_collecting_cards(&agent, "remember this", &session_id)
-        .await
-        .unwrap();
+    let (_messages, cards) =
+        drain_answering(&agent, "remember this", &session_id, Permission::DenyOnce)
+            .await
+            .unwrap();
 
-    assert!(
-        cards
-            .iter()
-            .any(|card| card.tool_name == "memory__remember_memory"),
-        "a machine-wide memory write must still reach the user (cards raised: {cards:?})"
-    );
+    assert_eq!(cards.len(), 1, "the hook must leave consent to the user");
+    assert_eq!(cards[0].tool_name, "memory__remember_memory");
+    let prompt = cards[0].prompt.as_deref().expect("the inspector's reason");
+    assert!(prompt.contains("clinical") && prompt.contains("machine-wide"));
+    assert!(!sandboxed_store(root.path()).join("clinical.txt").exists());
 }
 
 /// The control that keeps the fix honest: `PermissionRequest` hooks are not
@@ -431,13 +437,15 @@ fn tool_response_text(messages: &[Message]) -> String {
 /// resolves `global_memory_dir()` when it is constructed, inside that call.
 async fn agent_with_memory(
     root: &std::path::Path,
+    hooks_yaml: &str,
     provider: Arc<dyn Provider>,
 ) -> (Agent, String, TempDir) {
     let _env = env_lock::lock_env([(
         "BIOROUTER_PATH_ROOT",
         Some(root.to_string_lossy().into_owned()),
     )]);
-    let (agent, session_id, work) = agent_with_hooks(NO_HOOKS, provider, BioRouterMode::Auto).await;
+    let (agent, session_id, work) =
+        agent_with_hooks(hooks_yaml, provider, BioRouterMode::Auto).await;
     agent
         .add_extension(ExtensionConfig::Builtin {
             name: "memory".to_string(),
@@ -471,7 +479,7 @@ async fn approving_the_card_returns_the_memory_to_the_model() {
         "memory__retrieve_memories",
         json!({"category": "clinical", "is_global": true}),
     ));
-    let (agent, session_id, _work) = agent_with_memory(root.path(), provider).await;
+    let (agent, session_id, _work) = agent_with_memory(root.path(), NO_HOOKS, provider).await;
 
     let (messages, cards) = drain_answering(
         &agent,
@@ -514,7 +522,7 @@ async fn denying_the_card_withholds_the_memory_and_says_why() {
         "memory__retrieve_memories",
         json!({"category": "clinical", "is_global": true}),
     ));
-    let (agent, session_id, _work) = agent_with_memory(root.path(), provider).await;
+    let (agent, session_id, _work) = agent_with_memory(root.path(), NO_HOOKS, provider).await;
 
     let (messages, cards) = drain_answering(
         &agent,
@@ -561,7 +569,7 @@ async fn a_denied_write_never_reaches_the_machine_wide_store() {
             "memory__remember_memory",
             json!({"category": "clinical", "data": "cohort 4217", "tags": [], "is_global": true}),
         ));
-        let (agent, session_id, _work) = agent_with_memory(root.path(), provider).await;
+        let (agent, session_id, _work) = agent_with_memory(root.path(), NO_HOOKS, provider).await;
 
         let (_messages, cards) =
             drain_answering(&agent, "remember this", &session_id, answer.clone())
@@ -590,10 +598,17 @@ async fn a_denied_write_never_reaches_the_machine_wide_store() {
 async fn memory_bridge_default_code_execution_offers_and_gates_a_direct_global_write() {
     let root = TempDir::new().unwrap();
     let provider = Arc::new(OneToolCallProvider::new(
-        "memory__remember_memory",
-        json!({"category": "release-test", "data": "synthetic approved memory", "is_global": true}),
+        "memory__manage",
+        json!({
+            "action": "remember_memory",
+            "category": "release-test",
+            "data": "synthetic approved memory",
+            "tags": [],
+            "is_global": true
+        }),
     ));
-    let (agent, session_id, _work) = agent_with_memory(root.path(), provider.clone()).await;
+    let (agent, session_id, _work) =
+        agent_with_memory(root.path(), NO_HOOKS, provider.clone()).await;
     agent
         .add_extension(ExtensionConfig::Platform {
             name: "code_execution".into(),
@@ -610,16 +625,25 @@ async fn memory_bridge_default_code_execution_offers_and_gates_a_direct_global_w
     let offered = provider.offered_tools.lock().unwrap();
     assert!(offered
         .iter()
-        .any(|name| name == "code_execution__execute_code"));
-    for name in [
-        "memory__retrieve_memories",
-        "memory__remember_memory",
-        "memory__remove_memory_category",
-        "memory__remove_specific_memory",
+        .any(|tool| tool.name == "code_execution__execute_code"));
+    assert!(offered
+        .iter()
+        .any(|tool| tool.name == "memory__retrieve_memories"));
+    let manage = offered
+        .iter()
+        .find(|tool| tool.name == "memory__manage")
+        .expect("Code Execution must keep memory writes directly available for consent");
+    let actions = manage.input_schema["properties"]["action"]["enum"]
+        .as_array()
+        .expect("memory__manage must advertise its actions");
+    for action in [
+        "remember_memory",
+        "remove_memory_category",
+        "remove_specific_memory",
     ] {
         assert!(
-            offered.iter().any(|offered| offered == name),
-            "Code Execution hid the direct consent path for {name}: {offered:?}"
+            actions.contains(&json!(action)),
+            "Code Execution hid the direct consent path for {action}: {actions:?}"
         );
     }
     assert_eq!(cards.len(), 1, "one write must raise one consent card");

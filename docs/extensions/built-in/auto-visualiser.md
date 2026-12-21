@@ -94,32 +94,9 @@ Keep the block within 1 MiB, 256 messages and 32 surfaces. Each surface supports
 
 When someone asks to see a chart in chat, use `a2ui__render_figure` with `kind: "vega-lite"` and either a compact table or native Vega-Lite in `data`. A request for a file, specific library or application takes precedence. Use synthetic data only for a requested example and label it clearly.
 
-### A chart from one table
-
 Check the column names and several observations first. Count rows only if each row represents one unit you want to count. For example, add monthly visit counts for nonoverlapping periods to get total visits. Adding monthly percentages or cumulative counts can give a misleading result. Label the known units in every panel and verify any annotations against the source.
 
-List each observation once. Layers refer to the columns by name. Here the whiskers use the lower and upper bounds in each row and the points show the estimates.
-
-```json
-{
-  "kind": "vega-lite",
-  "data": {
-    "title": "Measured speed by run",
-    "subtitle": "Illustrative means and 95% confidence intervals",
-    "fields": ["run","mean","low","high"],
-    "rows": [["A",3,2,4],["B",5,3,7],["C",4,3,5]],
-    "labels": {"run":"Run","mean":"Speed (m/s)","low":"Speed (m/s)"},
-    "layers": [
-      {"mark":"rule","x":"run","y":"low","y2":"high"},
-      {"mark":"point","x":"run","y":"mean"}
-    ]
-  }
-}
-```
-
-The compact form checks field references, data types, interval order and grouping. It does not estimate uncertainty or infer sample size. Use `types` to mark numeric category identifiers as nominal or ordinal and ISO dates as temporal. Set `facet` to a field name for comparable panels. A text layer can use a column containing nulls to annotate only selected measurements. Use a native spec for transformations, specialized scales and other layouts.
-
-To revise a stored compact chart, send the same id with changed top-level settings. For example, `{"id":"fig-7k2m9q","data":{"reuse":true,"width":640}}` keeps the rows and existing layers. If you change `layers`, `labels` or `types`, send the whole list or map for that option. Changing the fields or observations requires a complete new specification. If the chart is too large to retain, supply it in full.
+Omit `id` when creating a chart. For the compact bindings and examples of both input formats, call `a2ui__describe_figure` with `{"kind":"vega-lite"}`.
 
 ### A native specification
 
@@ -139,13 +116,75 @@ To revise a stored compact chart, send the same id with changed top-level settin
 }
 ```
 
+### A chart from one table
+
+List each observation once. In this example, look for three points with vertical whiskers and a single label at 5 m/s on January 2. The null notes suppress only the other labels.
+
+```json
+{
+  "kind": "vega-lite",
+  "data": {
+    "title": "Measured speed by date",
+    "subtitle": "Illustrative means and 95% confidence intervals",
+    "fields": ["date","mean","low","high","note"],
+    "rows": [
+      ["2025-01-01",3,2,4,null],
+      ["2025-01-02",5,3,7,"Highest mean"],
+      ["2025-01-03",4,3,5,null]
+    ],
+    "types": {"date":"temporal"},
+    "labels": {"date":"Date (UTC)","mean":"Speed (m/s)","low":"Speed (m/s)"},
+    "layers": [
+      {"mark":"rule","x":"date","y":"low","y2":"high"},
+      {"mark":"point","x":"date","y":"mean"},
+      {"mark":"text","x":"date","y":"mean","text":"note"}
+    ]
+  }
+}
+```
+
+The compact form checks supplied bounds and grouping. It does not estimate uncertainty or infer sample size. Keep one value type per column. Numbers default to quantitative. Set `types` to mark numeric categories as nominal or ordinal. Temporal axes use UTC and accept ISO dates or RFC 3339 timestamps with a time zone. Use native Vega-Lite to specify how to handle missing measurements.
+
+For grouped bars, use one bar layer with a row per category and group. Bind `color` to the group. With discrete categories and groups, matching whiskers and points move with the bars. Each line or area needs at least two rows per combination of facet, color and dash. Use `facet` with a field name for comparable panels.
+
+### Mark an event separately
+
+A native specification can give a reference rule its own one-row table. Share only fields that every layer has. Here the rule and the line share the date axis. Keeping speed on the line lets the rule span the panel without inventing a speed for the calibration.
+
+```json
+{
+  "kind": "vega-lite",
+  "data": {
+    "title": {"text":"Measured speed by date","subtitle":"Illustrative means. The dashed line marks calibration."},
+    "data": {"values":[
+      {"date":"2025-01-01","mean":3},
+      {"date":"2025-01-02","mean":5},
+      {"date":"2025-01-03","mean":4}
+    ]},
+    "encoding": {
+      "x":{"field":"date","type":"temporal","title":"Date (UTC)","scale":{"type":"utc"},"axis":{"tickCount":"day","format":"%b %d, %Y"}}
+    },
+    "layer": [
+      {"data":{"values":[{"date":"2025-01-02"}]},"mark":{"type":"rule","strokeDash":[5,4]}},
+      {"mark":{"type":"line","point":true},"encoding":{"y":{"field":"mean","type":"quantitative","title":"Speed (m/s)"}}}
+    ]
+  }
+}
+```
+
+### Inspect and revise the preview
+
 Biorouter renders a static PNG offline using Vega-Lite 6.5.0 and Vega 6.4.3. Use `data.values` or named inline datasets. The renderer excludes external data, links and image marks. Large or complex charts can exceed the worker's limits. The result reports the figure id, dimensions and notice count, or an error with guidance on what to check.
 
 Call the tool directly when available. In Code Execution, the script can return just its own calculations. It does not have to print the figure receipt. After a successful render and script, Biorouter shows the figure in chat. On supported vision routes, the agent gets the figure ID and revision instructions with the fresh preview.
 
-The renderer uses Biorouter’s light plot surface, bundled typeface and default palette. Set the native background to black to select the dark plot surface. It checks nearby positions for labels that overlap a point, line, rule or other label. If there is too little room, the renderer retains the label and flags the overlap for review. Inspect the image before deciding to move a label. For a text mark, put `dx`, `dy` and `align` on `mark`. Vega-Lite ignores them in `encoding`. Use separate text layers for different offsets.
+The renderer uses Biorouter’s light plot surface, bundled typeface and default palette. Set the native background to black to select the dark plot surface. The renderer tries nearby positions for crowded annotations and can flag possible overlaps. Inspect the image even when there are no notices. Check that each label still points to the intended observation. For a text mark, put `dx`, `dy` and `align` on `mark`. Vega-Lite ignores them in `encoding`. Use separate text layers for different offsets.
 
-The supported vision-capable routes on the built-in Versa Azure endpoint receive at most one fresh PNG in the next model request. The supported Chat Completions API versions are `2025-01-01-preview` and `2024-10-21`. Supported Responses routes also carry the preview. Deployment overrides, tool bridges and tool shims fall back to text receipts for figure feedback, as do other providers. When the preview is visible, check it against the request and data. Check units, labels, spacing, overlap and clipping. Stop when the chart is correct. Fix outstanding issues in at most two revisions using the same `id`. Send the full spec for native charts. Explain any remaining issue and only claim visual inspection when you saw the preview.
+The supported vision-capable routes on the built-in Versa Azure endpoint receive at most one fresh PNG in the next model request. Only the last eligible preview in a batch is included. Render and review one figure at a time when each needs inspection. The supported Chat Completions API versions are `2025-01-01-preview` and `2024-10-21`. Supported Responses routes also carry the preview. Deployment overrides, tool bridges and tool shims fall back to text receipts for figure feedback, as do other providers. When the preview is visible, check it against the request and data. Check units, labels, spacing, overlap and clipping. Stop when the chart is correct. Explain any remaining issue and only claim visual inspection when you saw the preview.
+
+Revise one step at a time using the returned `id` in the same chat. Each figure allows two successful revisions per turn. A failed render leaves the previous chart in place. For native charts send the full revised spec in `data`.
+
+For a stored compact chart, `{"id":"fig-7k2m9q","data":{"reuse":true,"width":640}}` keeps the rows and existing layers. Substitute the actual id. Replace `layers`, `labels` or `types` in full when changing that option. Send the complete specification if you change fields or rows, or if the chart was too large to retain.
 
 ### On-demand figure guidance
 
@@ -197,7 +236,7 @@ Ask for the change in words, such as “make the text larger” or “black and 
 - **A look never breaks a figure.** What a figure cannot take is said in one line in the result, and the default stays in its place (`look.rs`). A color that would be hard to see on the light or dark ground is moved, in its own hue, until it reads, and the result says so. Two different colors given as `{"light": …, "dark": …}` are drawn as given in each mode, and the result says when one is hard to see (`paint_own` in `look/marks.rs`, `reach` in `look/color.rs`).
 - **Reports.** `a2ui__render_dashboard` takes a `look` for every figure in the report, and a figure's own look wins. To change one figure, the agent sends the report's `id` with `"panels": {"2": {"look": {…}}}`, naming the figure by the number the report prints; `2`, `panel 2`, `Figure 2` and `panel-2` all name figure 2 (`panel_number` in `tools_dashboard.rs`).
 - **Custom figures.** `a2ui__describe_figure` with a kind and `source: true` returns that kind's drawing script, to start a `custom` figure from. A custom figure's `input` can be `{"from": "fig-7k2m9q"}`, which draws from that figure's data in this chat. A custom script follows a look when it starts with `const look = V.useLook('custom')` and draws with `look.colors` and `look.style`. Without that call, the result names the settings the script does not follow (`unread` in `look.rs`, [`custom-guide.md`](../../../crates/biorouter-mcp/src/autovisualiser/figure/custom-guide.md)).
-- **Where a figure's data is kept.** A figure keeps its kind, data and own look in its result's `_meta`, which no model reads. A figure whose kept data would pass 512 KiB keeps none, and the agent then sends its data again with the look (`MAX_FIGURE_SOURCE` in `tools_dashboard.rs`). A custom figure's `input` has the same 512 KiB limit (`tools_custom.rs`).
+- **Where a figure's data is kept.** A figure keeps its kind, data and own look in its result's `_meta`, which no model reads. If the stored source would exceed 512 KiB, the agent must resend the data when revising the figure (`MAX_FIGURE_SOURCE` in `tools_dashboard.rs`). A custom figure's `input` has the same 512 KiB limit (`tools_custom.rs`).
 - **Text size.** A figure's words follow Biorouter's Text size setting (`frameDocument.ts`).
 
 ### Quick looks

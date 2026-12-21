@@ -23,6 +23,7 @@ on:
       - '!landing/**'
       - '!docs/website/**'
       - 'landing/registry.json'
+      - 'landing/catalog/baam-archive-digests.json'
       - 'landing/credits.json'
       - 'landing/scripts/fixtures/baseten-catalog.json'
       - 'landing/scripts/build-provider-catalog.mjs'

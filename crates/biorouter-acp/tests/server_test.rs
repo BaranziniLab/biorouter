@@ -624,11 +624,13 @@ fn test_acp_with_builtin_and_mcp() {
                 include_str!("./test_data/openai_builtin_search.txt"),
             ),
             (
-                r#"module_lookup[\"get_code\"]({}): string - Get the code"#.into(),
+                r#"module_lookup[\"get_code\"]({}): string | object - Get the code"#.into(),
                 include_str!("./test_data/openai_builtin_read_modules.txt"),
             ),
             (
-                r#"lookup[\"get_code\"]({}): string - Get the code"#.into(),
+                // The mock scans the full history. Anchor the read result so the earlier
+                // module_lookup search signature cannot satisfy this exchange.
+                r#"\n\nlookup[\"get_code\"]({}): string | object - Get the code"#.into(),
                 include_str!("./test_data/openai_builtin_execute.txt"),
             ),
             (

@@ -30,11 +30,13 @@ use wiremock::{Mock, MockServer, Request as MockRequest, Respond, ResponseTempla
 
 const USER_ACTION_KEY: &str = "cold-session-runtime-proof";
 const BOUND: Duration = Duration::from_secs(30);
+const TODO_FAMILY: &str = "todo__todo";
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct ModelCall {
     system: String,
     tools: Vec<String>,
+    todo_actions: Vec<Value>,
 }
 
 struct RosterProvider {
@@ -66,6 +68,13 @@ impl Provider for RosterProvider {
         self.calls.lock().unwrap().push(ModelCall {
             system: system.to_owned(),
             tools: tools.iter().map(|tool| tool.name.to_string()).collect(),
+            todo_actions: tools
+                .iter()
+                .find(|tool| tool.name == TODO_FAMILY)
+                .and_then(|tool| tool.input_schema.get("properties"))
+                .and_then(|props| props["action"]["enum"].as_array())
+                .cloned()
+                .unwrap_or_default(),
         });
         if tools.is_empty() {
             return Ok((
@@ -260,8 +269,9 @@ async fn a_cold_http_reply_can_call_the_saved_builtin_before_any_resume() {
         return;
     }
     let provider = RosterProvider::new(Some((
-        "todo__todo_write",
+        TODO_FAMILY,
         json!({
+            "action": "write",
             "content": "- [ ] Inspect saved runtime\n- [ ] Exercise the first turn\n- [ ] Verify the stored result"
         }),
     )));
@@ -270,11 +280,12 @@ async fn a_cold_http_reply_can_call_the_saved_builtin_before_any_resume() {
     let (status, body) = send(reply_app(&state), reply(&session.id, "cold-roster-builtin")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let calls = provider.calls();
+    let first = calls.first().expect("the cold reply reaches its provider");
     assert!(
-        calls
-            .first()
-            .is_some_and(|call| call.tools.iter().any(|name| name == "todo__todo_write")),
-        "first model call lost the saved checklist: {calls:?}"
+        first.todo_actions.contains(&json!("write")),
+        "first model call lost the saved checklist write action: {:?}, {:?}",
+        first.tools,
+        first.todo_actions
     );
     let stored = state
         .session_manager()
@@ -619,15 +630,19 @@ async fn cold_subagent_http_reply_keeps_its_delegated_tools() {
         .first()
         .expect("the restricted child reaches its provider");
     assert!(first.system.contains("COLD_CHILD_ONLY"));
-    assert!(
-        first.tools.iter().any(|name| name == "todo__todo_update"),
-        "{first:?}"
+    assert_eq!(
+        first.todo_actions,
+        [json!("update")],
+        "the cold child must see only its delegated checklist action"
     );
     assert!(
-        !first.tools.iter().any(|name| name == "todo__todo_write"
-            || name.starts_with("workspace__")
-            || name.starts_with("developer__")),
-        "a cold child gained tools outside its delegated profile: {first:?}"
+        first.tools.iter().all(|name| {
+            (!name.starts_with("todo__") || name == TODO_FAMILY)
+                && !name.starts_with("workspace__")
+                && !name.starts_with("developer__")
+        }),
+        "a cold child gained tools outside its delegated profile: {:?}",
+        first.tools
     );
     discard(&state, &session.id).await;
 }

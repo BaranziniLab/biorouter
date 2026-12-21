@@ -581,6 +581,99 @@ fn preview_labels_match_default_points_to_literal_lines_and_keep_styled_points()
     }
 }
 
+fn temporal_series(intervals: bool) -> Value {
+    let mut spec = json!({
+        "width":540, "height":310,
+        "config":{"axisX":{"labelFlush":false}, "point":{"filled":true,"size":71}},
+        "data":{"values":[
+            {"date":"2025-01-01","mean":3,"low":2,"high":4},
+            {"date":"2025-01-02","mean":5,"low":3,"high":7},
+            {"date":"2025-01-03","mean":4,"low":3,"high":5}
+        ]}
+    });
+    let date = json!({
+        "field":"date","type":"temporal","title":"Date (UTC)","scale":{"type":"utc"},
+        "axis":{"tickCount":"day","format":"%b %d, %Y"}
+    });
+    let mean = json!({"field":"mean","type":"quantitative","title":"Speed (m/s)"});
+    if intervals {
+        spec["layer"] = json!([
+            {"mark":"rule","encoding":{"x":date,
+                "y":{"field":"low","type":"quantitative","title":"Speed (m/s)"},
+                "y2":{"field":"high"}}},
+            {"mark":"point","encoding":{"x":date,"y":mean}}
+        ]);
+    } else {
+        spec["encoding"] = json!({"x":date});
+        spec["layer"] = json!([
+            {"data":{"values":[{"date":"2025-01-02"}]},"mark":{"type":"rule","strokeDash":[5,4]}},
+            {"mark":{"type":"line","point":true},"encoding":{"y":mean}}
+        ]);
+    }
+    spec
+}
+
+#[test]
+fn preview_labels_inset_temporal_observations_and_keep_date_ticks() {
+    for intervals in [true, false] {
+        let spec = temporal_series(intervals);
+        let preview = dry(&json!({"biorouter_preview_v1": true, "spec": spec})).unwrap();
+        assert_eq!(preview["drawn"], true, "{}", preview["problems"]);
+        assert!(preview["preview_png"].is_string());
+        let marks = &preview["marks"];
+        let points = marks["symbol"].as_array().unwrap();
+        let rules = marks["rule"].as_array().unwrap();
+        assert_eq!(points.len(), 3);
+        assert_eq!(rules.len(), if intervals { 3 } else { 1 });
+        let [left, _, right, _] = marks["rule:axis-domain"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(bounds)
+            .find(|[l, t, r, b]| r - l > b - t)
+            .unwrap();
+        assert!(
+            bounds(&points[0])[0] > left + 5.0,
+            "first point touches axis"
+        );
+        assert!(bounds(&points[2])[2] < right - 5.0, "last point at edge");
+        for (i, rule) in rules.iter().enumerate() {
+            let point = &points[if intervals { i } else { 1 }];
+            assert!((point_center(rule).0 - point_center(point).0).abs() < 0.2);
+        }
+        let ticks: Vec<_> = marks["text:axis-label"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|label| label[4].as_str().unwrap().contains("2025"))
+            .collect();
+        assert_eq!(ticks.len(), 3);
+        for (i, tick) in ticks.iter().enumerate() {
+            assert_eq!(tick[4], format!("Jan 0{}, 2025", i + 1));
+            assert!((point_center(tick).0 - point_center(&points[i]).0).abs() < 1.1);
+        }
+        let titles = preview["seen"]["titles"].as_array().unwrap();
+        assert!(titles.contains(&json!("Date (UTC)")));
+        assert!(titles.contains(&json!("Speed (m/s)")));
+    }
+}
+
+#[test]
+fn preview_labels_respect_explicit_temporal_scale_settings() {
+    let mut padded = temporal_series(true);
+    padded["layer"][0]["encoding"]["x"]["scale"]["padding"] = json!(0);
+    let mut domain = temporal_series(false);
+    domain["encoding"]["x"]["scale"]["domain"] = json!(["2025-01-01", "2025-01-03"]);
+    let mut config = temporal_series(false);
+    config["config"]["scale"] = json!({"continuousPadding": 4});
+    for spec in [padded, domain, config] {
+        let original = dry(&spec).unwrap();
+        let preview = dry(&json!({"biorouter_preview_v1": true, "spec": spec})).unwrap();
+        assert!(original["marks"]["symbol"].is_array());
+        assert_eq!(preview["marks"], original["marks"], "{spec}");
+    }
+}
+
 fn category_bars() -> Value {
     json!({
         "width": 180, "height": 100, "config": {"axis": {"labelFontSize": 14}},

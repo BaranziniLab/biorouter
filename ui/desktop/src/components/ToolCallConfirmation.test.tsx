@@ -162,7 +162,7 @@ describe('Crew’s person-tool cards (AO-12)', () => {
   const consent = {
     toolName: 'crew__read',
     prompt:
-      'Let this chat read acct-lab as you\nIt can then read what you see in acct-lab on leo.ucsf.edu: messages, files, names and the context document, until you take this back. It changes nothing; every change still asks you.',
+      "Let this chat read acct-lab as you\nIt can then read what you see in acct-lab on leo.ucsf.edu (messages, files, names and the context document), and the chat asks when a change needs your approval. Take this back in this chat's Crew bar, or with biorouter crew grants revoke 20260924_2 --reads.",
     arguments: {
       action: 'read as you',
       workspace: 'acct-lab',
@@ -207,11 +207,11 @@ describe('Crew’s person-tool cards (AO-12)', () => {
     const fact = screen.getByText(/^It can then read what you see in acct-lab on leo\.ucsf\.edu/);
     // Its own words, before the info icon (whose words reach it only as a description).
     expect(fact.firstChild?.textContent).toBe(
-      'It can then read what you see in acct-lab on leo.ucsf.edu: messages, files, names and the context document, until you take this back.'
+      'It can then read what you see in acct-lab on leo.ucsf.edu (messages, files, names and the context document), and the chat asks when a change needs your approval.'
     );
     // The rest is the info icon's, word for word.
     expect(screen.getByRole('button', { name: 'About this warning' })).toHaveAccessibleDescription(
-      'It changes nothing; every change still asks you.'
+      "Take this back in this chat's Crew bar, or with biorouter crew grants revoke 20260924_2 --reads."
     );
   });
 
