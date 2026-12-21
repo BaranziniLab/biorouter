@@ -726,7 +726,8 @@ const WORD_GUTTERS = 24;
 /** Each page at the panel's width, never above its own size, times the zoom. */
 export function fitWordPages(
   container: HTMLElement,
-  measuredWidth = container.clientWidth,
+  // Match ResizeObserver's fractional width on zoom and reset. clientWidth rounds it.
+  measuredWidth = Number.parseFloat(getComputedStyle(container).width) || container.clientWidth,
   percent = 100
 ) {
   const availableWidth = Math.max(0, measuredWidth - WORD_GUTTERS);

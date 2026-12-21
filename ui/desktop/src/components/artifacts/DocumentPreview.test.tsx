@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { GENERATED_THEMES, THEME_FAMILY_IDS } from '../../styles/themes.generated';
 import userEvent from '@testing-library/user-event';
-import DocumentPreview, { drawsWhole, prepareSpreadsheetHtml } from './DocumentPreview';
+import DocumentPreview, {
+  drawsWhole,
+  fitWordPages,
+  prepareSpreadsheetHtml,
+} from './DocumentPreview';
 import { PREVIEW_COPY } from './copy';
 import { pdfPageLocator } from './pdfLocator';
 import type { ArtifactDocumentFormat, ArtifactFilePreview } from './artifactTypes';
@@ -447,6 +451,22 @@ describe('DocumentPreview', () => {
     // and far below the gigapixel decode the cap exists to refuse.
     expect(maxImageSize).toBeGreaterThanOrEqual(35_000_000);
     expect(maxImageSize).toBeLessThanOrEqual(100_000_000);
+  });
+
+  it('fits Word pages to the same fractional width on resize, zoom and reset', async () => {
+    const container = document.createElement('div');
+    container.style.width = '360.5px';
+    Object.defineProperty(container, 'clientWidth', { value: 361 });
+    await renderDocx(new ArrayBuffer(0), container);
+    const page = container.querySelector<HTMLElement>('section.docx')!;
+    const fittedWidth = () => Number(page.dataset.previewScale) * 640;
+
+    fitWordPages(container, 360.5);
+    expect(fittedWidth()).toBe(336.5);
+    fitWordPages(container, undefined, 200);
+    expect(fittedWidth()).toBe(673);
+    fitWordPages(container);
+    expect(fittedWidth()).toBe(336.5);
   });
 
   it('renders Word documents as pages fitted to the preview width', async () => {
