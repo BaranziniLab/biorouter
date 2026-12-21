@@ -5692,7 +5692,21 @@ struct RunningTurn {
     /// The figures it drew, each with the id it answers to and the newest last
     /// (`agents::figure_source`).
     figures: Vec<(String, Value)>,
+    vega_revisions: HashMap<String, VegaRevisions>,
 }
+
+#[derive(Default)]
+struct VegaRevisions {
+    successful: u8,
+    pending: bool,
+}
+
+pub(super) struct VegaRevision {
+    turn: u64,
+    id: String,
+}
+
+pub(super) const VEGA_REVISIONS_PER_TURN: u8 = 2;
 
 /// The figures of one turn that can be changed again before their results are
 /// stored, at most. Each is bounded by its own source, 512 KiB.
@@ -5722,6 +5736,7 @@ impl TurnCeilings {
                 ceiling,
                 provider: None,
                 figures: Vec::new(),
+                vega_revisions: HashMap::new(),
             },
         );
         TurnCeilingHeld {
@@ -5755,6 +5770,71 @@ impl TurnCeilings {
         self.lock().get(session_id)?.provider.clone()
     }
 
+    pub(super) fn figure_turn_token(&self, session_id: &str) -> Option<u64> {
+        self.lock().get(session_id).map(|turn| turn.token)
+    }
+
+    pub(super) fn keep_initial_vega(
+        &self,
+        session_id: &str,
+        token: u64,
+        id: &str,
+        figure: &Value,
+    ) -> bool {
+        let mut by_session = self.lock();
+        let Some(turn) = by_session
+            .get_mut(session_id)
+            .filter(|turn| turn.token == token)
+        else {
+            return false;
+        };
+        Self::store_turn_figure(turn, id, figure);
+        true
+    }
+
+    pub(super) fn reserve_vega_revision(
+        &self,
+        session_id: &str,
+        id: &str,
+    ) -> Result<Option<VegaRevision>, &'static str> {
+        let mut by_session = self.lock();
+        let Some(turn) = by_session.get_mut(session_id) else {
+            return Ok(None);
+        };
+        let revision = turn.vega_revisions.entry(id.to_string()).or_default();
+        if revision.pending {
+            return Err("A revision of this figure is already running.");
+        }
+        if revision.successful == VEGA_REVISIONS_PER_TURN {
+            return Err("This figure has already had two revisions in this turn.");
+        }
+        revision.pending = true;
+        Ok(Some(VegaRevision {
+            turn: turn.token,
+            id: id.to_string(),
+        }))
+    }
+
+    pub(super) fn finish_vega_revision(
+        &self,
+        session_id: &str,
+        revision: VegaRevision,
+        figure: Option<&Value>,
+    ) -> Option<u8> {
+        let mut by_session = self.lock();
+        let turn = by_session.get_mut(session_id)?;
+        if turn.token != revision.turn {
+            return None;
+        }
+        let state = turn.vega_revisions.get_mut(&revision.id)?;
+        state.pending = false;
+        let figure = figure?;
+        state.successful += 1;
+        let remaining = VEGA_REVISIONS_PER_TURN - state.successful;
+        Self::store_turn_figure(turn, &revision.id, figure);
+        Some(remaining)
+    }
+
     /// Keep what the running turn drew under `id`, in place of an earlier
     /// version. `false` outside a turn: the result then goes to no chat.
     pub(super) fn keep_figure(&self, session_id: &str, id: &str, figure: &Value) -> bool {
@@ -5762,12 +5842,16 @@ impl TurnCeilings {
         let Some(turn) = by_session.get_mut(session_id) else {
             return false;
         };
+        Self::store_turn_figure(turn, id, figure);
+        true
+    }
+
+    fn store_turn_figure(turn: &mut RunningTurn, id: &str, figure: &Value) {
         turn.figures.retain(|(known, _)| known != id);
         if turn.figures.len() == MAX_TURN_FIGURES {
             turn.figures.remove(0);
         }
         turn.figures.push((id.to_string(), figure.clone()));
-        true
     }
 
     /// What the running turn drew under `id`.
@@ -16900,8 +16984,12 @@ impl Agent {
             // still the same logical action, including when that action already
             // occupies the final `max_turns` slot.
             let mut restart_steer_reissue = false;
+            let mut pending_figure_previews = None;
 
             loop {
+                if self.has_pending_user_direct_steer() {
+                    pending_figure_previews = None;
+                }
                 if is_token_cancelled(&cancel_token) {
                     // BR-67: a cancelled turn and a completed turn look identical
                     // in the logs otherwise.
@@ -17540,6 +17628,14 @@ impl Agent {
                     )
                     .await;
                 let bridge_url = bridge_lease.as_ref().map(|l| l.url().to_string());
+                let preview_batch = pending_figure_previews.take();
+                let provider_messages = super::figure_preview::for_batch_request(
+                    conversation_with_moim.messages(),
+                    preview_batch.as_deref(),
+                    bridge_url.is_none()
+                        && !iteration_provider.get_model_config().toolshim
+                        && iteration_provider.supports_figure_preview(),
+                );
                 let restart_steering = iteration_provider.supports_streaming()
                     && iteration_provider.supports_restart_steering();
                 let (mut live_steer_sender, live_steer_receiver) =
@@ -17588,7 +17684,7 @@ impl Agent {
                                 Self::stream_response_from_provider(
                                     iteration_provider,
                                     &system_prompt,
-                                    conversation_with_moim.messages(),
+                                    &provider_messages,
                                     &tools,
                                     &toolshim_tools,
                                     live_steer_receiver,
@@ -18663,7 +18759,7 @@ impl Agent {
                                 &detail,
                                 &system_prompt,
                                 &tools,
-                                conversation_with_moim.messages(),
+                                &provider_messages,
                             ) {
                                 warn!(
                                     provider = reply_provider.get_name(),
@@ -19202,7 +19298,7 @@ impl Agent {
 
                 // #41 / the uid adoption both live on
                 // `persist_iteration_messages`.
-                let messages_to_add = persist_iteration_messages(
+                let mut messages_to_add = persist_iteration_messages(
                     &session_manager,
                     &session_config.id,
                     messages_to_add,
@@ -19230,6 +19326,8 @@ impl Agent {
                     .filter_map(|part| part.as_tool_response())
                     .map(|response| response.id.clone())
                     .collect();
+                pending_figure_previews =
+                    super::figure_preview::stamp_batch(&mut messages_to_add);
                 fold_iteration_into_conversation(
                     &mut conversation,
                     &mut signed_replay_context,
@@ -20537,8 +20635,10 @@ impl Agent {
 
         tracing::info!("Calling provider to generate workflow content");
         let workflow_provider = self.provider().await?;
+        let provider_messages =
+            super::figure_preview::for_request(messages.messages(), &HashSet::new(), false);
         let (result, usage) = workflow_provider
-            .complete(&system_prompt, messages.messages(), &tools)
+            .complete(&system_prompt, &provider_messages, &tools)
             .await
             .map_err(|e| {
                 tracing::error!("Provider completion failed during workflow creation: {}", e);

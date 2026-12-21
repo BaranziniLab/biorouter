@@ -48,6 +48,7 @@ pub mod extension_manager_extension;
 // The looks a person picked for a chat's figures, and the figure a call names
 // by its id.
 pub mod figure_looks;
+pub(crate) mod figure_preview;
 mod figure_source;
 pub mod final_output_tool;
 pub mod goal;

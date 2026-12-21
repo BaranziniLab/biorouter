@@ -115,7 +115,7 @@ fn figure_kinds_match_the_local_renderer_including_composite_reports() {
     let expected: BTreeSet<_> = FigureKind::ALL
         .iter()
         .map(|kind| kind.slug())
-        .chain(["dashboard"])
+        .chain(["dashboard", FigureKind::VegaLite.slug()])
         .collect();
     assert_eq!(actual, expected);
 }

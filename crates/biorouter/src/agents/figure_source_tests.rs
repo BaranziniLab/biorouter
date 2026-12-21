@@ -722,3 +722,126 @@ async fn no_request_and_no_summary_carries_a_figures_source() {
     let [_, answered] = &messages;
     assert_eq!(answered.role, Role::User);
 }
+
+#[test]
+fn vega_revision_budget_counts_successes_and_serializes_same_id() {
+    let turns = TurnCeilings::default();
+    let turn = turns.open("chat", PUBLIC);
+    let pending = turns
+        .reserve_vega_revision("chat", "figure")
+        .unwrap()
+        .unwrap();
+    assert!(turns.reserve_vega_revision("chat", "figure").is_err());
+    let other = turns
+        .reserve_vega_revision("chat", "other")
+        .unwrap()
+        .unwrap();
+    turns.finish_vega_revision("chat", other, None);
+    turns.finish_vega_revision("chat", pending, None);
+
+    let artifact = json!({"id": "figure", "kind": "vega-lite"});
+    for remaining in [1, 0] {
+        let revision = turns
+            .reserve_vega_revision("chat", "figure")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            turns.finish_vega_revision("chat", revision, Some(&artifact)),
+            Some(remaining)
+        );
+    }
+    assert_eq!(turns.figure("chat", "figure"), Some(artifact.clone()));
+    assert!(turns.reserve_vega_revision("chat", "figure").is_err());
+
+    drop(turn);
+    let _next_turn = turns.open("chat", PUBLIC);
+    let revision = turns
+        .reserve_vega_revision("chat", "figure")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        turns.finish_vega_revision("chat", revision, Some(&artifact)),
+        Some(1)
+    );
+}
+
+#[test]
+fn stale_vega_completion_cannot_replace_a_new_turns_figure() {
+    let turns = TurnCeilings::default();
+    let old_turn = turns.open("chat", PUBLIC);
+    let old_revision = turns
+        .reserve_vega_revision("chat", "figure")
+        .unwrap()
+        .unwrap();
+    let _new_turn = turns.open("chat", PUBLIC);
+    drop(old_turn);
+    let new_revision = turns
+        .reserve_vega_revision("chat", "figure")
+        .unwrap()
+        .unwrap();
+    let artifact = json!({"id": "figure", "kind": "vega-lite"});
+    assert_eq!(
+        turns.finish_vega_revision("chat", old_revision, Some(&artifact)),
+        None
+    );
+    assert!(turns.reserve_vega_revision("chat", "figure").is_err());
+    assert!(turns.figure("chat", "figure").is_none());
+    assert_eq!(
+        turns.finish_vega_revision("chat", new_revision, Some(&artifact)),
+        Some(1)
+    );
+}
+
+#[tokio::test]
+async fn vega_id_requires_a_readable_same_chat_source() {
+    let chats = Chats::new().await;
+    let turns = chats.manager.turn_ceilings();
+    let _turn = turns.open(&chats.chat, PUBLIC);
+    assert!(turns.keep_figure(
+        &chats.chat,
+        "mine",
+        &json!({"id": "mine", "kind": "vega-lite", "source": {"kind": "vega-lite"}})
+    ));
+    let other = another_chat(&chats.sessions).await;
+    let spec = json!({
+        "kind": "vega-lite",
+        "id": "mine",
+        "data": {"mark": "point"},
+        (FIGURE_SOURCE): {"kind": "vega-lite", "data": {"forged": true}},
+    });
+    let config = ExtensionConfig::Builtin {
+        name: "a2ui".into(),
+        description: String::new(),
+        display_name: None,
+        timeout: None,
+        bundled: None,
+        available_tools: Vec::new(),
+    };
+    chats
+        .sessions
+        .update(&chats.chat)
+        .raise_privacy(SessionClassification::Private, "turn:versa_azure")
+        .apply()
+        .await
+        .unwrap();
+    for (session, cap, found) in [
+        (chats.chat.as_str(), PRIVATE, true),
+        (chats.chat.as_str(), PUBLIC, false),
+        (other.as_str(), PRIVATE, false),
+    ] {
+        let mut arguments = spec.as_object().cloned();
+        let result = FigureCall::prepare(
+            turns,
+            &chats.sessions,
+            session,
+            cap,
+            &config,
+            "render_figure",
+            &mut arguments,
+        )
+        .await;
+        assert_eq!(result.is_ok(), found);
+        let stored = arguments.unwrap().shift_remove(FIGURE_SOURCE);
+        assert_eq!(stored, found.then(|| json!({"kind": "vega-lite"})));
+    }
+}

@@ -2643,7 +2643,7 @@ mod tests {
 
     /// Tool Routing's figure bullet, as rendered, or `None` when the prompt has none.
     fn figure_bullet(prompt: &str) -> Option<&str> {
-        let start = prompt.find("- A figure, chart or plot the person asks to see")?;
+        let start = prompt.find("- Draw requested static charts")?;
         let end = "or an application.";
         let rest = prompt.get(start..)?;
         let length = rest.find(end)? + end.len();
@@ -2724,9 +2724,6 @@ mod tests {
         let counter = crate::token_counter::create_token_counter()
             .await
             .expect("the tokenizer");
-        let yields = "The default yields to any explicit request from the person, a skill or a \
-            workflow for a file, a language, a library or an application.";
-
         let scripted = prompt_with(
             vec![
                 partly_direct("a2ui", &A2UI_TOOLS, &["present_surface"]),
@@ -2735,27 +2732,29 @@ mod tests {
             true,
         );
         let bullet = figure_bullet(&scripted).expect("the Code Execution form");
-        assert_eq!(
-            one_line(bullet),
-            format!(
-                "- A figure, chart or plot the person asks to see goes in your answer: by default \
-                 draw it with `render_figure`, kind `plot`, imported from \"a2ui\" in \
-                 `code_execution__execute_code`; with data in a file, read it and draw in that \
-                 same script, passing a summary when it is large. {yields}"
-            )
-        );
+        for part in [
+            "`render_figure`",
+            "`vega-lite`",
+            "imported from \"a2ui\"",
+            "`code_execution__execute_code`",
+            "inline spec in `data`",
+            "same script",
+        ] {
+            assert!(one_line(bullet).contains(part), "{part}: {bullet}");
+        }
         let tokens = counter.count_tokens(bullet);
         assert!(tokens <= 100, "the Code Execution form is {tokens} tokens");
 
         let direct = prompt_with(vec![capability_with_tools("a2ui", &A2UI_TOOLS)], false);
         let bullet = figure_bullet(&direct).expect("the direct form");
-        assert_eq!(
-            one_line(bullet),
-            format!(
-                "- A figure, chart or plot the person asks to see goes in your answer: by default \
-                 draw it with `a2ui__render_figure`, kind `plot`. {yields}"
-            )
-        );
+        for part in [
+            "`a2ui__render_figure`",
+            "`vega-lite`",
+            "inline spec in `data`",
+        ] {
+            assert!(one_line(bullet).contains(part), "{part}: {bullet}");
+        }
+        assert!(!bullet.contains("execute_code"), "{bullet}");
         let tokens = counter.count_tokens(bullet);
         assert!(tokens <= 100, "the direct form is {tokens} tokens");
 
@@ -2767,6 +2766,21 @@ mod tests {
         );
         for named in ["a file", "a language", "a library", "a skill", "a workflow"] {
             assert!(bullet.contains(named), "{named}: {bullet}");
+        }
+
+        for prompt in [&scripted, &direct] {
+            for preloaded in [
+                "Ready-made kinds",
+                "`kaplan_meier`",
+                "`sankey`",
+                "plot guide",
+                ".draw((pen)",
+            ] {
+                assert!(
+                    !prompt.contains(preloaded),
+                    "default system prompt preloads {preloaded}"
+                );
+            }
         }
 
         // The name the roster spells is the one the bullet calls.

@@ -664,6 +664,7 @@
         "kind": {
           "type": "string",
           "enum": [
+            "vega-lite",
             "plot",
             "chart",
             "histogram",

@@ -692,8 +692,8 @@ async fn the_drawing_of_a_kind_is_a_custom_figure() {
 }
 
 /// Every turn pays for these words.
-#[test]
-fn the_look_param_fits_in_140_tokens() {
+#[tokio::test]
+async fn the_look_param_fits_in_140_tokens() {
     let tokens = tiktoken_rs::o200k_base().unwrap();
     let count = |text: &str| tokens.encode_ordinary(text).len();
     let router = A2uiRouter::new();
@@ -702,7 +702,18 @@ fn the_look_param_fits_in_140_tokens() {
     let look = figure.input_schema["properties"]["look"]["description"]
         .as_str()
         .unwrap();
-    assert!(look.contains(r#"[{"marks": "TP53", "size": "larger", "label": true}]"#));
+    let rule = r#"[{"marks": "TP53", "size": "larger", "label": true}]"#;
+    assert!(!look.contains(rule));
+    assert!(look.contains("describe_figure"));
+    let described_look = router
+        .describe_figure(Parameters(DescribeFigureParams {
+            kind: Some(FigureKind::Volcano),
+            look: true,
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+    assert!(result_text(&described_look).contains(rule));
     assert!(count(look) <= 140, "{} tokens", count(look));
 
     let prompt = count(&router.instructions);

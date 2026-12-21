@@ -1105,6 +1105,8 @@ pub async fn check_if_compaction_needed(
         return Ok(false);
     };
 
+    let messages = crate::agents::figure_preview::for_request(messages, &Default::default(), false);
+    let messages = messages.as_ref();
     let trusted = trusted_reported_tokens(session, messages, cold_path_context);
 
     // o200k under-counts non-OpenAI tokenizers, so inflate the raw estimate by a

@@ -4,7 +4,7 @@
 //   {drawn, receipt, problems, marks, counts, seen}
 // Text is measured with the font width table through vega.textMetrics.width, the one hook Vega exports for it.
 //
-// A plain script that evaluates to a function of the font width table, which returns {start(specText), take()}:
+// A plain script that evaluates to a function of the font width table, which returns {start(specText, preview), take()}:
 // start begins the figure, the host runs promise jobs and timers until none is left, and take returns the answer as
 // JSON text. start runs the figure's first pass itself rather than queueing it: Boa 0.21 panics when a loop limit
 // ends a promise job (it cannot make the limit a rejection), so the work that most often reaches the limit (data
@@ -22,6 +22,8 @@
   const MARKS_UP_TO = 5000;
   const TEXTS_UP_TO = 500;
   const PROBLEMS_UP_TO = 20;
+  const PREVIEW_ITEMS_UP_TO = 4000;
+  const PREVIEW_SVG_CHARS_UP_TO = 512 * 1024;
   const clip = (value, most) => {
     const s = String(value);
     return s.length > most ? s.slice(0, most - 1) + '…' : s;
@@ -164,7 +166,23 @@
     Array.isArray(marks) &&
     marks.some((m) => (Array.isArray(m.transform) && m.transform.some((t) => t && t.type === 'label')) || usesLabels(m.marks));
 
-  async function draw(specText, at) {
+  async function previewSvg(view, scene) {
+    let items = 0;
+    for (const key of Object.keys(scene.counts)) {
+      // An SVG image renderer may ask its loader to resolve a URL.
+      if (key === 'image' || key.startsWith('image:')) return;
+      items += scene.counts[key];
+    }
+    if (items > PREVIEW_ITEMS_UP_TO) return;
+    try {
+      const svg = await view.toSVG();
+      if (typeof svg === 'string' && svg.length <= PREVIEW_SVG_CHARS_UP_TO) return svg;
+    } catch {
+      // SVG export is optional. Keep the receipt from the original draw.
+    }
+  }
+
+  async function draw(specText, preview, at) {
     const problems = [];
     const note = (level, kind) => (...said) => {
       if (problems.length < PROBLEMS_UP_TO) {
@@ -191,8 +209,20 @@
     await view.runAsync();
     at.step = 'read';
     const scene = readScene(view);
-    view.finalize();
-    return answerOf(scene, problems);
+    if (!preview) {
+      view.finalize();
+      return answerOf(scene, problems);
+    }
+    const answer = answerOf(scene, problems.slice());
+    try {
+      if (answer.drawn) {
+        const svg = await previewSvg(view, scene);
+        if (svg) answer.preview_svg = svg;
+      }
+      return answer;
+    } finally {
+      view.finalize();
+    }
   }
 
   // A failure thrown at `step`. An engine's own error (a TypeError, a RangeError) words its message in the engine's
@@ -205,10 +235,10 @@
   }
 
   let result = null;
-  function start(specText) {
+  function start(specText, preview = false) {
     result = null;
     const at = { step: 'read' };
-    draw(specText, at).then(
+    draw(specText, preview, at).then(
       (answer) => { result = answer; },
       (e) => { result = failed(at.step, e); },
     );

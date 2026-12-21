@@ -9,6 +9,7 @@ const tool =
 
 // These are the existing local artwork addresses emitted by the figure tools.
 const dashboardAddress = /^ui:\/\/dashboard\/[a-z0-9-]{1,60}$/;
+const vegaLiteAddress = /^ui:\/\/vega-lite\/(?=[a-z0-9-]{1,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const figureAddress =
   /^ui:\/\/(?:(?:line|scatter|bar|radar|donut|histogram|bubble|area|gauge|volcano|manhattan|heatmap|sunburst|dendrogram|boxplot|wordcloud|kaplanmeier|forest)\/chart|(?:chord|mermaid|sankey)\/diagram|(?:map|treemap)\/visualization|network\/graph|calendar\/heatmap|choropleth\/map|custom\/view)$/;
 
@@ -47,7 +48,8 @@ export function selectToolSurface(name: string, resources: EmbeddedResource[]) {
           ({ resource: item }) =>
             item.mimeType === 'text/html' &&
             typeof item.uri === 'string' &&
-            cardAddress.test(item.uri) &&
+            (cardAddress.test(item.uri) ||
+              (match[1] === 'render_figure' && vegaLiteAddress.test(item.uri))) &&
             'blob' in item &&
             typeof item.blob === 'string' &&
             !('text' in item)

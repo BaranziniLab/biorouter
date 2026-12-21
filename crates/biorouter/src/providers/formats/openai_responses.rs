@@ -1,3 +1,4 @@
+use super::openai::TOOL_IMAGE_PLACEHOLDER;
 use crate::conversation::message::{Message, MessageContent, ToolRequest, ToolResponse};
 use crate::model::ModelConfig;
 use crate::providers::base::{ProviderUsage, Usage};
@@ -513,11 +514,6 @@ fn function_call_item(request: &ToolRequest) -> Option<Value> {
     }))
 }
 
-/// Said in a tool's output where it returned an image, which follows as a user
-/// item — the wording `formats::openai::format_messages` has always used.
-const TOOL_IMAGE_PLACEHOLDER: &str =
-    "This tool result included an image that is uploaded in the next message.";
-
 /// The one `function_call_output` a tool response owes its call. Each image the
 /// tool addressed to the model is replaced by [`TOOL_IMAGE_PLACEHOLDER`] and
 /// pushed onto `images` as an `input_image`, for the caller to send in a user
@@ -593,6 +589,7 @@ fn function_call_output_item(response: &ToolResponse, images: &mut Vec<Value>) -
 /// images they returned) and any text it carries was written after the tool
 /// ran, so it comes last. Tool images never sit between a call and its output.
 fn add_conversation_items(input_items: &mut Vec<Value>, messages: &[Message]) {
+    let mut pending_tool_images = Vec::new();
     for message in messages.iter().filter(|m| m.is_agent_visible()) {
         let mut text = role_item(message);
         let mut calls = Vec::new();
@@ -611,18 +608,29 @@ fn add_conversation_items(input_items: &mut Vec<Value>, messages: &[Message]) {
             }
         }
 
+        if !calls.is_empty() || (message.role == Role::Assistant && text.is_some()) {
+            append_tool_images(input_items, &mut pending_tool_images);
+        }
         if message.role == Role::Assistant {
             input_items.extend(text.take());
         }
         input_items.extend(calls);
         input_items.extend(outputs);
-        if !tool_images.is_empty() {
-            input_items.push(json!({
-                "role": "user",
-                "content": tool_images
-            }));
+        pending_tool_images.append(&mut tool_images);
+        if text.is_some() {
+            append_tool_images(input_items, &mut pending_tool_images);
         }
         input_items.extend(text);
+    }
+    append_tool_images(input_items, &mut pending_tool_images);
+}
+
+fn append_tool_images(input_items: &mut Vec<Value>, tool_images: &mut Vec<Value>) {
+    if !tool_images.is_empty() {
+        input_items.push(json!({
+            "role": "user",
+            "content": std::mem::take(tool_images)
+        }));
     }
 }
 

@@ -56,7 +56,7 @@ describe('A2UI 1.0 wire format and catalog', () => {
     });
   });
 
-  it('describes a custom view and takes its card', () => {
+  it('pairs generated figures with only their local chart addresses', () => {
     const component = { component: 'Figure', kind: 'custom', summary: 'Two linked charts.' };
     expect(resolveComponent(view(component), 'root')).toMatchObject(component);
     const resource = (value: object) => ({ type: 'resource' as const, resource: value as never });
@@ -70,6 +70,19 @@ describe('A2UI 1.0 wire format and catalog', () => {
       selectToolSurface('a2ui__render_figure', [surface, page(uri)])?.figure;
     expect(figure('ui://custom/view')).toEqual(page('ui://custom/view'));
     expect(figure('ui://custom/other')).toBeUndefined();
+    const chart = 'ui://vega-lite/fig-a1b2c3';
+    expect(figure(chart)).toEqual(page(chart));
+    expect(figure('ui://vega-lite/series1')).toEqual(page('ui://vega-lite/series1'));
+    for (const id of ['', '-x', 'x-', 'x--y', 'A', 'x/y', '../x', 'x?q', 'x#y', 'a'.repeat(41)]) {
+      expect(figure('ui://vega-lite/' + id)).toBeUndefined();
+    }
+    expect(
+      selectToolSurface('a2ui__render_dashboard', [surface, page(chart)])?.figure
+    ).toBeUndefined();
+    expect(selectToolSurface('other__render_figure', [surface, page(chart)])).toBeNull();
+    expect(
+      selectToolSurface('a2ui__render_figure', [surface, page(chart), page(chart)])?.figure
+    ).toBeUndefined();
   });
 
   it('supports inline, JSON Lines, and messages split within one list', () => {

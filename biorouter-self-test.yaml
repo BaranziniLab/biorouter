@@ -619,7 +619,15 @@ prompt: |
      Record observations by client and fixture in {{ workspace_dir }}/phase2_a2ui.md.
 
   ### Academic Figure Presentation
-  Check all 34 figure kinds through `a2ui__describe_figure`. Use `a2ui__render_figure` and
+  Check the first model request has no catalog of charts, templates or examples. Ask for
+  a single example with `a2ui__describe_figure` and confirm it returns only that kind.
+  Draw an inline Vega-Lite spec with close labels and known synthetic values. On a supported
+  vision route, check that the next model request includes the exact rendered PNG. Require
+  the agent to spot overlapping labels, then fix them in one or two same-ID revisions. Inspect
+  the final pixels for label spacing, legibility, and fidelity to the original values. Confirm
+  one final card, the prior good chart after a failed edit, and no stale image on the next turn.
+  Check a text-only route gets a receipt without preview pixels or a claim of visual inspection.
+  Exercise the legacy kinds on demand. Use `a2ui__render_figure` and
   `a2ui__render_dashboard` with the fictional queue comparison. In a cold offline renderer,
   verify the A2UI Figure summary and one sandboxed HTML artifact for each result. Confirm
   local libraries and map layers work without downloads, including with the retired

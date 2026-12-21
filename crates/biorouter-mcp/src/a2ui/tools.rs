@@ -51,7 +51,7 @@ const NO_ANSWER: &str = "No answer yet. The question stays open. Finish what you
 /// Added to an unknown component's refusal, so a model that reached for a figure finds the figure
 /// tool instead of leaving A2UI. The model's own name for the component is never repeated.
 const FIGURE_ROUTE: &str =
-    "For a figure, call `render_figure` with kind `plot`; `describe_catalog` lists the components.";
+    "Chart: `render_figure` with `vega-lite`. Components: `describe_catalog`.";
 
 #[derive(Clone)]
 pub struct A2uiRouter {

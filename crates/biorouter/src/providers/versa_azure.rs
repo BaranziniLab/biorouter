@@ -909,6 +909,21 @@ impl Provider for VersaAzureProvider {
         &self.name
     }
 
+    fn supports_figure_preview(&self) -> bool {
+        let model = &self.model.model_name;
+        !self.model.toolshim
+            && !self.uses_tool_bridge()
+            && self.deployment_override.is_none()
+            && self.resolved_endpoint.trim_end_matches('/') == VERSA_AZURE_ENDPOINT
+            && deployment_for_model(model).is_some()
+            && versa_azure_model_supports_vision(model)
+            && (Route::for_model(model) == Route::Responses
+                || matches!(
+                    self.api_version.as_str(),
+                    VERSA_AZURE_API_VERSION | "2024-10-21"
+                ))
+    }
+
     fn computer_use_destination(&self) -> Option<String> {
         super::base::computer_use_destination_origin(&self.resolved_endpoint)
     }
@@ -1204,6 +1219,122 @@ mod tests {
             name: "versa_azure".to_string(),
             resolved_endpoint: VERSA_AZURE_ENDPOINT.to_string(),
             credential_source: VersaAzureCredentialSource::ApiKey,
+        }
+    }
+
+    #[test]
+    fn figure_preview_capability_requires_a_known_serving_binding() {
+        let mut provider = test_provider();
+        for model in [CHAT_COMPLETIONS_MODEL, VERSA_AZURE_DEFAULT_MODEL] {
+            provider.model = ModelConfig::new_or_fail(model);
+            let binding: &dyn Provider = &provider;
+            assert!(binding.supports_figure_preview(), "{model}");
+        }
+
+        provider.model.toolshim = true;
+        assert!(!provider.supports_figure_preview());
+        provider.model.toolshim = false;
+
+        provider.deployment_override = Some("uncatalogued-deployment".to_owned());
+        assert!(!provider.supports_figure_preview());
+        provider.deployment_override = None;
+
+        provider.resolved_endpoint = "https://other.example/general".to_owned();
+        assert!(!provider.supports_figure_preview());
+        provider.resolved_endpoint = VERSA_AZURE_ENDPOINT.to_owned();
+
+        provider.model = ModelConfig::new_or_fail("gpt-5-unknown-deployment");
+        assert!(!provider.supports_figure_preview());
+
+        provider.model = ModelConfig::new_or_fail(CHAT_COMPLETIONS_MODEL);
+        provider.api_version = "2024-10-21".to_owned();
+        assert!(provider.supports_figure_preview());
+        provider.api_version = "2020-01-01".to_owned();
+        assert!(!provider.supports_figure_preview());
+    }
+
+    #[test]
+    fn figure_preview_appears_only_after_all_tool_replies_on_both_azure_routes() {
+        use rmcp::model::{CallToolRequestParams, CallToolResult, Content, ResourceContents, Role};
+
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ1sAAAAASUVORK5CYII=";
+        let question = Message::user().with_text("draw a chart");
+        let request = |name: &str| {
+            Ok(CallToolRequestParams {
+                task: None,
+                name: name.to_owned().into(),
+                arguments: None,
+                meta: None,
+            })
+        };
+        let calls = Message::assistant()
+            .with_tool_request("figure-call", request("render_figure"))
+            .with_tool_request("other-call", request("other_tool"));
+        let answer = |id: &str, content: Vec<Content>| {
+            Message::user().with_tool_response(
+                id,
+                Ok(CallToolResult {
+                    content,
+                    structured_content: None,
+                    is_error: Some(false),
+                    meta: None,
+                }),
+            )
+        };
+        let result = answer(
+            "figure-call",
+            vec![
+                Content::resource(ResourceContents::TextResourceContents {
+                    uri: "ui://figure/1".to_owned(),
+                    mime_type: Some("text/html".to_owned()),
+                    text: "<html>private-card-markup</html>".to_owned(),
+                    meta: None,
+                })
+                .with_audience(vec![Role::User]),
+                Content::text("figure-1 receipt"),
+                Content::image(PNG, "image/png").with_audience(vec![Role::Assistant]),
+                Content::image("private-user-image", "image/png").with_audience(vec![Role::User]),
+            ],
+        );
+        let other = answer("other-call", vec![Content::text("other receipt")]);
+        let messages = [question.clone(), calls, result, other];
+        let data_url = format!("data:image/png;base64,{PNG}");
+        for (model, responses) in [
+            (CHAT_COMPLETIONS_MODEL, false),
+            ("gpt-5.6-sol-2026-07-09", true),
+        ] {
+            let mut provider = test_provider();
+            provider.model = ModelConfig::new_or_fail(model);
+            let first = provider
+                .build_stream_request("", std::slice::from_ref(&question), &[])
+                .unwrap();
+            assert!(!first.payload.to_string().contains("data:image"));
+
+            let next = provider.build_stream_request("", &messages, &[]).unwrap();
+            let serialized = next.payload.to_string();
+            assert!(!serialized.contains("private-card-markup"));
+            assert!(!serialized.contains("private-user-image"));
+            assert_eq!(serialized.matches(&data_url).count(), 1);
+            let items = next.payload[if responses { "input" } else { "messages" }]
+                .as_array()
+                .unwrap();
+            let id = if responses { "call_id" } else { "tool_call_id" };
+            let outputs = &items[items.len() - 3..];
+            assert_eq!(outputs[0][id], "figure-call");
+            assert_eq!(outputs[1][id], "other-call");
+            assert_eq!(outputs[2]["role"], "user");
+            let receipt = if responses { "output" } else { "content" };
+            assert!(outputs[0][receipt]
+                .as_str()
+                .unwrap()
+                .contains("figure-1 receipt"));
+            let image = &outputs[2]["content"][0];
+            let encoded = if responses {
+                &image["image_url"]
+            } else {
+                &image["image_url"]["url"]
+            };
+            assert_eq!(encoded.as_str(), Some(data_url.as_str()));
         }
     }
 

@@ -490,13 +490,12 @@ async fn academic_chart_defaults_preserve_labels_styles_and_script_escaping() {
 fn academic_figure_guidance_is_part_of_the_capability_prompt() {
     let router = AutoVisualiserRouter::new();
     for guidance in [
-        "The defaults are right for scientific work",
-        "A number axis carries a title with its unit",
-        "never the data again",
-        "Start bars at zero",
-        "never red with green",
+        "scientific defaults",
+        "units on numeric axes",
+        "zero baseline for bars",
+        "avoid red with green",
         "never invent them",
-        "do not claim you looked at it unless you did",
+        "claim visual inspection only when you saw the image",
     ] {
         assert!(router.instructions.contains(guidance), "{guidance}");
     }

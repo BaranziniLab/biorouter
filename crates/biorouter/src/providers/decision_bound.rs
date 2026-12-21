@@ -183,6 +183,10 @@ impl Provider for DecisionBoundProvider {
         self.inner.uses_tool_bridge()
     }
 
+    fn supports_figure_preview(&self) -> bool {
+        self.inner.supports_figure_preview()
+    }
+
     fn uses_tool_bridge_for_tool_surface(&self) -> bool {
         self.inner.uses_tool_bridge_for_tool_surface()
     }

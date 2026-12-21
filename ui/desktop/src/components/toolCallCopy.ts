@@ -460,6 +460,7 @@ export const FIGURE_NAMES: Readonly<Record<string, string>> = {
   sunburst: 'sunburst',
   timeline: 'timeline',
   treemap: 'treemap',
+  'vega-lite': 'Vega-Lite figure',
   volcano: 'volcano plot',
   wordcloud: 'word cloud',
 };

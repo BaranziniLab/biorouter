@@ -17,11 +17,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use biorouter_mcp::a2ui::tools::ARTIFACT_META;
-use biorouter_mcp::autovisualiser::{named_figure, FIGURE_SOURCE};
-use rmcp::model::{CallToolResult, ErrorCode, ErrorData, JsonObject};
+use biorouter_mcp::autovisualiser::{named_figure, requests_vega_lite, FIGURE_SOURCE};
+use rmcp::model::{CallToolResult, Content, ErrorCode, ErrorData, JsonObject, Role};
 use serde_json::Value;
 
-use super::agent::TurnCeilings;
+use super::agent::{TurnCeilings, VegaRevision, VEGA_REVISIONS_PER_TURN};
 use super::code_execution_extension::{names_figures, resource_meta};
 use super::extension::ExtensionConfig;
 use super::figure_looks::{self, QuickLook};
@@ -31,6 +31,7 @@ use crate::privacy::CallCapability;
 use crate::providers::coding_agent::mirror::{request_execution, response_execution, Execution};
 use crate::session::SessionManager;
 
+const VEGA_LITE: &str = "vega-lite";
 const CODE_EXECUTION: &str = "code_execution__execute_code";
 
 /// What each result says of the figures it holds: `{id, kind, title, source}`.
@@ -77,6 +78,10 @@ pub(super) struct FigureCall {
     session_id: String,
     /// The figure whose chosen looks this call makes part of its own, and which they are.
     chosen: Option<(String, Vec<QuickLook>)>,
+    vega_lite: bool,
+    revision: Option<VegaRevision>,
+    vega_id: Option<String>,
+    initial_turn: Option<u64>,
 }
 
 impl FigureCall {
@@ -100,6 +105,10 @@ impl FigureCall {
             sessions: Arc::clone(sessions),
             session_id: session_id.to_owned(),
             chosen: None,
+            vega_lite: false,
+            revision: None,
+            vega_id: None,
+            initial_turn: None,
         };
         let Some(arguments) = arguments else {
             return Ok(Some(call));
@@ -107,16 +116,43 @@ impl FigureCall {
         // Only this step says what a figure already is.
         arguments.shift_remove(FIGURE_SOURCE);
         let changes = named_figure(tool, arguments);
+        let wants_vega = tool == "render_figure" && requests_vega_lite(arguments);
+        let mut figures = match changes.as_deref() {
+            Some(id) => call.find(&[id], cap).await,
+            None => HashMap::new(),
+        };
+        let revises_vega = changes
+            .as_deref()
+            .and_then(|id| figures.get(id))
+            .is_some_and(|figure| figure["kind"] == VEGA_LITE);
+        if wants_vega || revises_vega {
+            if tool != "render_figure" {
+                return Err(figure_error(
+                    "Revise a Vega-Lite figure with render_figure.",
+                ));
+            }
+            call.vega_lite = true;
+            if let Some(id) = changes {
+                let prior = figures.remove(&id);
+                call.prepare_vega_revision(arguments, id, prior)?;
+            } else {
+                call.initial_turn = turns.figure_turn_token(session_id);
+            }
+            return Ok(Some(call));
+        }
+
         let mut inputs = Vec::new();
         for (key, value) in arguments.iter_mut() {
             borrowed_inputs(key, value, &mut inputs);
         }
-        let mut wanted: Vec<&str> = inputs.iter().map(|borrow| borrow.id.as_str()).collect();
-        wanted.extend(changes.as_deref());
-        if wanted.is_empty() {
-            return Ok(Some(call));
+        let wanted: Vec<&str> = inputs
+            .iter()
+            .map(|borrow| borrow.id.as_str())
+            .filter(|id| !figures.contains_key(*id))
+            .collect();
+        if !wanted.is_empty() {
+            figures.extend(call.find(&wanted, cap).await);
         }
-        let mut figures = call.find(&wanted, cap).await;
 
         // The server's 512 KiB check on what a figure keeps reads the call after this, with the data put in.
         for Borrow { id, into, field } in inputs {
@@ -166,6 +202,36 @@ impl FigureCall {
         Ok(Some(call))
     }
 
+    fn prepare_vega_revision(
+        &mut self,
+        arguments: &mut JsonObject,
+        id: String,
+        prior: Option<Value>,
+    ) -> Result<(), ErrorData> {
+        let mut figure = prior
+            .filter(|figure| figure["kind"] == VEGA_LITE)
+            .ok_or_else(|| figure_error("No Vega-Lite figure with that id in this chat."))?;
+        self.revision = self
+            .turns
+            .reserve_vega_revision(&self.session_id, &id)
+            .map_err(figure_error)?;
+        if let Some(newest) = self.turns.figure(&self.session_id, &id) {
+            if newest["kind"] == VEGA_LITE {
+                figure = newest;
+            }
+        }
+        self.vega_id = Some(id);
+
+        let source = figure["source"].take();
+        let source = if source.is_object() {
+            source
+        } else {
+            serde_json::json!({"kind": VEGA_LITE})
+        };
+        arguments.insert(FIGURE_SOURCE.into(), source);
+        Ok(())
+    }
+
     /// The figures of these ids, each as it is now. What the running turn drew comes first: a script or a coding
     /// agent can change a figure before the result that drew it is stored.
     async fn find(&self, ids: &[&str], cap: CallCapability) -> HashMap<String, Value> {
@@ -199,13 +265,19 @@ impl FigureCall {
 
     /// The call is back. A figure it drew for the running turn is what its id names from here on, and it now has
     /// the looks that were chosen for the one before it.
-    pub(super) async fn finish(call: Option<Self>, result: &CallToolResult) {
-        let Some(call) = call else { return };
+    pub(super) async fn finish(call: Option<Self>, result: &mut CallToolResult, cancelled: bool) {
+        let Some(mut call) = call else { return };
+        if call.vega_lite {
+            if !cancelled {
+                call.finish_vega(result);
+            }
+            return;
+        }
         let mut drawn = false;
         for (id, figure) in figures_of(result) {
             drawn |= call.turns.keep_figure(&call.session_id, id, figure);
         }
-        let Some((id, taken)) = call.chosen.filter(|_| drawn) else {
+        let Some((id, taken)) = call.chosen.take().filter(|_| drawn) else {
             return;
         };
         let off = figure_looks::take_off(&call.sessions, &call.session_id, &id, &taken).await;
@@ -214,6 +286,55 @@ impl FigureCall {
             tracing::warn!("could not take a figure's chosen looks off: {error}");
         }
     }
+    fn finish_vega(&mut self, result: &mut CallToolResult) {
+        let Some((id, figure)) = figures_of(result).find(|(id, figure)| {
+            figure["kind"] == VEGA_LITE
+                && self.vega_id.as_deref().is_none_or(|wanted| wanted == *id)
+        }) else {
+            return;
+        };
+        let remaining = match self.revision.take() {
+            Some(revision) => {
+                self.turns
+                    .finish_vega_revision(&self.session_id, revision, Some(figure))
+            }
+            None => self
+                .initial_turn
+                .filter(|token| {
+                    self.turns
+                        .keep_initial_vega(&self.session_id, *token, id, figure)
+                })
+                .map(|_| VEGA_REVISIONS_PER_TURN),
+        };
+        if let Some(remaining) = remaining {
+            if let Some(receipt) = result
+                .structured_content
+                .as_mut()
+                .and_then(Value::as_object_mut)
+            {
+                receipt.insert("revision_remaining".into(), remaining.into());
+            }
+            result.content.push(
+                Content::text(format!(
+                    "Remaining same-ID revisions this turn: {remaining}."
+                ))
+                .with_audience(vec![Role::Assistant]),
+            );
+        }
+    }
+}
+
+impl Drop for FigureCall {
+    fn drop(&mut self) {
+        if let Some(revision) = self.revision.take() {
+            self.turns
+                .finish_vega_revision(&self.session_id, revision, None);
+        }
+    }
+}
+
+fn figure_error(message: &'static str) -> ErrorData {
+    ErrorData::new(ErrorCode::INVALID_PARAMS, message, None)
 }
 
 /// A `{"from": "<id>"}` in a call, and what the data of that figure goes into.

@@ -1337,6 +1337,28 @@ fn seal_file_preview_source(
     }
 }
 
+fn seal_figure_preview_source(
+    result: &mut rmcp::model::CallToolResult,
+    config: &ExtensionConfig,
+    tool: &str,
+) {
+    let trusted = match (config, tool) {
+        // Only the native Vega renderer writes the marker. It resolves revisions
+        // and aliases before drawing, so the raw arguments cannot identify it.
+        (ExtensionConfig::Builtin { name, .. }, "render_figure") => {
+            crate::config::extensions::builtin_name(name) == "a2ui"
+        }
+        // The host has already checked provenance on each nested result.
+        (ExtensionConfig::Platform { name, .. }, "execute_code") => name == "code_execution",
+        _ => false,
+    };
+    if !trusted {
+        for content in &mut result.content {
+            super::code_execution_extension::strip_figure_preview_marker(content);
+        }
+    }
+}
+
 fn seal_file_diagnostics(
     result: &mut rmcp::model::CallToolResult,
     trusted_owner: bool,
@@ -5946,6 +5968,7 @@ impl ExtensionManager {
             self.private_content_probe(&client_name, &tool_name, arguments.as_ref(), cap);
 
         let slot = self.provider.clone();
+        let figure_cancellation = cancellation_token.clone();
         let fut = async move {
             let _file_authority = file_admission;
             tracing::debug!(%tool_name, %session_id, "dispatch_tool_call: calling the tool");
@@ -5969,6 +5992,7 @@ impl ExtensionManager {
             )
             .await?;
             seal_file_preview_source(&mut result, &client_config, &tool_name);
+            seal_figure_preview_source(&mut result, &client_config, &tool_name);
             seal_file_diagnostics(
                 &mut result,
                 diagnostics_enabled,
@@ -5979,7 +6003,7 @@ impl ExtensionManager {
             // Before the result is returned: a read of private content this
             // process cannot record is one it must not hand over.
             PrivateContentRead::ratchet_probed(private_content, &session_id, &result).await?;
-            FigureCall::finish(figure, &result).await;
+            FigureCall::finish(figure, &mut result, figure_cancellation.is_cancelled()).await;
             Ok(result)
         };
 
@@ -15647,6 +15671,154 @@ mod diagnostic_receipt_tests {
         );
         result.meta = Some(meta);
         result
+    }
+
+    #[test]
+    fn figure_preview_marker_requires_the_resolved_builtin_or_script_host() {
+        use crate::agents::code_execution_extension::FIGURE_PREVIEW_META;
+        use rmcp::model::{Meta, RawContent, Role};
+
+        let builtin = ExtensionConfig::Builtin {
+            name: "a2ui".into(),
+            display_name: None,
+            description: String::new(),
+            timeout: None,
+            bundled: None,
+            available_tools: Vec::new(),
+        };
+        let impostor = ExtensionConfig::stdio("a2ui", "example", "untrusted", 30_u64);
+        let script = ExtensionConfig::Platform {
+            name: "code_execution".into(),
+            description: String::new(),
+            bundled: None,
+            available_tools: Vec::new(),
+        };
+        for (config, tool, trusted) in [
+            (&builtin, "render_figure", true),
+            (&builtin, "render_dashboard", false),
+            (&impostor, "render_figure", false),
+            (&script, "execute_code", true),
+        ] {
+            let mut preview =
+                Content::image("cGl4ZWxz", "image/png").with_audience(vec![Role::Assistant]);
+            let RawContent::Image(image) = &mut preview.raw else {
+                unreachable!()
+            };
+            image.meta = Some(Meta(
+                [(FIGURE_PREVIEW_META.into(), Value::Bool(true))]
+                    .into_iter()
+                    .collect(),
+            ));
+            let mut result = rmcp::model::CallToolResult::success(vec![preview]);
+            seal_figure_preview_source(&mut result, config, tool);
+            let RawContent::Image(image) = &result.content[0].raw else {
+                panic!("stripping trust metadata must keep the image");
+            };
+            assert_eq!(
+                image
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.get(FIGURE_PREVIEW_META)),
+                trusted.then_some(&Value::Bool(true)),
+                "{tool} with {config:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn revised_and_aliased_vega_results_stay_scoped_to_an_eligible_request() {
+        use crate::conversation::message::{Message, MessageContent};
+        use biorouter_mcp::autovisualiser::plot_runner;
+        use rmcp::handler::server::wrapper::Parameters;
+        use rmcp::model::{CallToolResult, RawContent, Role};
+        use serde_json::json;
+
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQzV0AAAHtATPvmSLDAAAAAElFTkSuQmCC";
+        let runner: Arc<plot_runner::Runner> = Arc::new(|_| {
+            Some(Ok(
+                json!({"drawn": true, "receipt": "Drawn.", "preview_png": PNG}).to_string(),
+            ))
+        });
+        let builtin = ExtensionConfig::Builtin {
+            name: "a2ui".into(),
+            display_name: None,
+            description: String::new(),
+            timeout: None,
+            bundled: None,
+            available_tools: Vec::new(),
+        };
+        let spec = json!({"mark": "point", "data": {"values": [{"x": 1}]}});
+        plot_runner::scoped_vega(Some(runner), async {
+            for arguments in [
+                json!({"id": "existing", "stored": {"kind": "vega-lite", "data": spec}}),
+                json!({"kind": "Vega-Lite", "data": spec}),
+                json!({"params": {"kind": "vega-lite", "data": spec}}),
+            ] {
+                let router = biorouter_mcp::A2uiRouter::new();
+                let mut result = router
+                    .render_figure(Parameters(
+                        serde_json::from_value(arguments.clone()).unwrap(),
+                    ))
+                    .await
+                    .unwrap();
+                assert_ne!(result.is_error, Some(true));
+                seal_figure_preview_source(&mut result, &builtin, "render_figure");
+                result.content.push(Content::image("b3RoZXI=", "image/png"));
+                let request = Message::new(
+                    Role::Assistant,
+                    0,
+                    vec![MessageContent::tool_request(
+                        "chart",
+                        Ok(CallToolRequestParams {
+                            name: "a2ui__render_figure".into(),
+                            arguments: arguments.as_object().cloned(),
+                            meta: None,
+                            task: None,
+                        }),
+                    )],
+                );
+                let mut response = Message::new(
+                    Role::User,
+                    0,
+                    vec![MessageContent::tool_response("chart", Ok(result))],
+                );
+                response.id = Some("chart-result".into());
+                let conversation = [request, response];
+                let latest = HashSet::from(["chart-result".to_owned()]);
+                for (eligible, image_support, show_preview) in [
+                    (&latest, true, true),
+                    (&latest, false, false),
+                    (&HashSet::new(), true, false),
+                ] {
+                    let projected = super::super::figure_preview::for_request(
+                        &conversation,
+                        eligible,
+                        image_support,
+                    );
+                    let result: &CallToolResult = projected[1].content[0]
+                        .as_tool_response()
+                        .unwrap()
+                        .tool_result
+                        .as_ref()
+                        .unwrap();
+                    let images: Vec<_> = result
+                        .content
+                        .iter()
+                        .filter_map(|content| match &content.raw {
+                            RawContent::Image(image) => Some(image.data.as_str()),
+                            _ => None,
+                        })
+                        .collect();
+                    let expected = if show_preview {
+                        vec![PNG, "b3RoZXI="]
+                    } else {
+                        vec!["b3RoZXI="]
+                    };
+                    assert_eq!(images, expected, "arguments: {arguments}");
+                }
+            }
+        })
+        .await;
     }
 
     #[test]

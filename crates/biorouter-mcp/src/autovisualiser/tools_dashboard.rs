@@ -49,9 +49,7 @@ const MAX_PROSE_LEN: usize = 8_000;
 pub struct DashboardFigure {
     /// `render_figure` — the one tool that draws a figure.
     pub tool: String,
-    /// Exactly the arguments `render_figure` takes: a `kind` plus that kind's
-    /// payload as `data`, e.g. `{"kind": "volcano", "data": {...}}`. Call
-    /// `describe_figure` with a kind for its exact `data` schema.
+    /// A legacy figure kind and its payload as data. Call describe_figure for that kind's schema.
     pub params: Value,
 }
 
@@ -544,11 +542,18 @@ fn figure_id(given: Option<&str>) -> String {
 pub fn named_figure(tool: &str, args: &serde_json::Map<String, Value>) -> Option<String> {
     let args = Value::Object(args.clone());
     let id = if tool == RENDER_FIGURE {
-        render_figure_call(args, FigureVocabulary::RenderFigure).ok()?.id?
+        render_figure_call(args, FigureVocabulary::RenderFigure)
+            .ok()?
+            .id?
     } else {
         id_text(normalize_dashboard_args(args).get_mut("id")?.take())?
     };
     Some(slug(&id, 40)).filter(|id| !id.is_empty())
+}
+
+pub fn requests_vega_lite(args: &serde_json::Map<String, Value>) -> bool {
+    render_figure_call(Value::Object(args.clone()), FigureVocabulary::RenderFigure)
+        .is_ok_and(|call| call.kind == Some(FigureKind::VegaLite))
 }
 
 /// The title and caption given with a figure's `data`, whatever the kind. A
@@ -655,7 +660,14 @@ impl FigureCall {
     fn new(name: &str, args: Value, vocab: FigureVocabulary) -> Result<Self, ErrorData> {
         if name == RENDER_FIGURE {
             let call = render_figure_call(args, vocab)?;
-            let kind = call.kind.ok_or_else(|| invalid(missing_kind_error(vocab)))?;
+            let kind = call
+                .kind
+                .ok_or_else(|| invalid(missing_kind_error(vocab)))?;
+            if kind == FigureKind::VegaLite {
+                return Err(invalid(
+                    "Draw a Vega-Lite specification with a direct render_figure call.",
+                ));
+            }
             return Ok(Self {
                 tool: kind.tool_name().to_owned(),
                 args: figure_arguments(call.data.unwrap_or_else(|| json!({}))),
@@ -1314,8 +1326,7 @@ pub async fn render_standalone_figure(tool: &str, args: Value) -> Result<String,
 /// check, and would only check for the pairs someone remembered to list.
 macro_rules! figure_kinds {
     ($($variant:ident => ($slug:literal, $tool:literal)),+ $(,)?) => {
-        /// Which figure to draw. Enumerated in the schema, so a model cannot
-        /// invent a kind and a wrong guess is refused before any work happens.
+        /// Which figure to draw.
         //
         // ⚠ `Deserialize` is HAND-WRITTEN, below this macro. The derive accepted
         // the 33 slugs and nothing else, so a model that answered with a chart
@@ -1325,12 +1336,11 @@ macro_rules! figure_kinds {
         // "unknown variant" text, which names neither `describe_figure` nor a
         // kind it could have used instead.
         //
-        // `Serialize` and `JsonSchema` keep the derive, so the schema the model
-        // is SHOWN is still the strict enum of canonical slugs. The leniency is
-        // what this accepts, never what it advertises.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
         #[derive(rmcp::schemars::JsonSchema)]
         pub enum FigureKind {
+            #[serde(rename = "vega-lite")]
+            VegaLite,
             $(
                 #[serde(rename = $slug)]
                 $variant,
@@ -1338,18 +1348,18 @@ macro_rules! figure_kinds {
         }
 
         impl FigureKind {
-            /// Every kind, for the guards and for `describe_figure`'s catalog.
+            /// Legacy kinds backed by a per-kind tool declaration.
             pub const ALL: &'static [FigureKind] = &[$(FigureKind::$variant),+];
 
             /// The value the model passes as `kind`.
             pub fn slug(self) -> &'static str {
-                match self { $(FigureKind::$variant => $slug),+ }
+                match self { FigureKind::VegaLite => "vega-lite", $(FigureKind::$variant => $slug),+ }
             }
 
             /// The underlying tool whose schema, description and implementation
             /// this kind is.
             pub fn tool_name(self) -> &'static str {
-                match self { $(FigureKind::$variant => $tool),+ }
+                match self { FigureKind::VegaLite => "render_vega_lite", $(FigureKind::$variant => $tool),+ }
             }
         }
     };
@@ -1396,11 +1406,8 @@ figure_kinds! {
 impl FigureKind {
     /// Resolve a figure name however a model spelled it.
     ///
-    /// The advertised schema names one spelling per kind, but a model does not
-    /// always answer with it — and through the `code_execution` sandbox it never
-    /// sees the enum at all, only `kind: FigureKind` in a one-line signature.
-    /// Every rung below is a spelling the model was handed somewhere: the slug
-    /// is in the schema, the tool name is in `describe_figure`'s `guidance`
+    /// Every rung below is a spelling the model can discover: the slug
+    /// is in the catalog, the tool name is in `describe_figure`'s `guidance`
     /// (it is the underlying tool's own description), and `bar`/`line`/
     /// `scatter`/`pie` are the words the server instructions use to say what
     /// `chart` and `donut` are FOR.
@@ -1412,6 +1419,9 @@ impl FigureKind {
         // Folds case, spaces, dashes and a missing `render_` prefix into the
         // dispatch table's own spelling — including `chart` → `show_chart`.
         let tool = normalize_tool_name(raw);
+        if tool == Self::VegaLite.tool_name() {
+            return Some(Self::VegaLite);
+        }
         if let Some(kind) = Self::ALL.iter().copied().find(|k| k.tool_name() == tool) {
             return Some(kind);
         }
@@ -1604,7 +1614,9 @@ fn render_figure_call(
     };
 
     // Taken off first: whatever is left on the object can become the payload.
-    let mut id = map.remove("id").and_then(id_text);
+    let given_id = map.remove("id");
+    let mut named = given_id.is_some();
+    let mut id = given_id.and_then(id_text);
     let stored = map.remove(FIGURE_SOURCE);
     let mut look = take_look(&mut map);
 
@@ -1625,7 +1637,9 @@ fn render_figure_call(
             })
         {
             map = inner;
-            id = map.remove("id").and_then(id_text).or(id);
+            let given_id = map.remove("id");
+            named |= given_id.is_some();
+            id = given_id.and_then(id_text).or(id);
             look = take_look(&mut map).or(look);
         }
     }
@@ -1637,13 +1651,24 @@ fn render_figure_call(
             return Err(invalid(missing_kind_error(vocab)));
         }
         let data = map.remove("data");
-        return Ok(RenderFigureParams { id, kind: None, data, look, stored });
+        return Ok(RenderFigureParams {
+            id,
+            kind: None,
+            data,
+            look,
+            stored,
+        });
     };
     let kind: FigureKind = serde_json::from_value(raw_kind.clone()).map_err(|_| {
         invalid(format!(
             "Unknown figure kind {raw_kind}. Call describe_figure for the list of kinds."
         ))
     })?;
+    if kind == FigureKind::VegaLite && named && id.is_none() {
+        return Err(invalid(
+            "Use the id of an existing Vega-Lite figure to revise it.",
+        ));
+    }
 
     // An explicit payload key wins; otherwise whatever is left on the object IS
     // the payload, which is how a model that wrote `{"kind": "chart", "type":
@@ -1793,9 +1818,9 @@ pub struct RenderFigureParams {
     /// Only to change a figure already in this chat: its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Which figure to draw.
+    /// Figure kind, for example "vega-lite".
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "FigureKind")]
+    #[schemars(with = "String")]
     pub kind: Option<FigureKind>,
     /// The figure's payload. Its shape depends on `kind` — call
     /// `describe_figure` with that kind for the exact schema and a worked
@@ -1803,7 +1828,8 @@ pub struct RenderFigureParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Value")]
     pub data: Option<Value>,
-    /// An object of what differs from the default: {"text": "larger", "only": {"top": 2}} (the rest gray). Also width, height ("x1.2", "85mm"), palette, legend, grid, labels, shapes, font, preset, x, y. rules, later wins: [{"marks": "TP53", "size": "larger", "label": true}]; marks: a name, group, "points" or {"where": "p < 0.01", "top": 10}; also color, shape, width, opacity, dash, hidden. All words: describe_figure look: true.
+    /// Legacy appearance controls. See describe_figure with that kind and look: true.
+    /// For Vega-Lite, set appearance within the specification.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(with = "serde_json::Map<String, Value>")]
     pub look: Option<Value>,
@@ -1893,6 +1919,7 @@ fn look_words(kind: Option<FigureKind>) -> String {
         }
         // A plot's marks are the kit's ten types, the same under every main mark (`plot.point`, `plot.bar` ...).
         Some(FigureKind::Plot) => look::reference("plot.point").replacen("plot.point", "plot", 1),
+        Some(FigureKind::VegaLite) => "Set appearance in the Vega-Lite specification, then send it as data with the same figure id.".to_string(),
         Some(kind) => look::reference(kind.slug()),
         None => look::reference_any(),
     }
@@ -1902,6 +1929,9 @@ fn look_words(kind: Option<FigureKind>) -> String {
 fn drawing(kind: FigureKind) -> Value {
     use FigureKind::*;
     let (template, libraries): (&str, &[&str]) = match kind {
+        VegaLite => {
+            return json!({"kind": kind.slug(), "usage": "The drawing is the inline Vega-Lite specification."})
+        }
         Chart => (include_str!("templates/chart_template.html"), &[]),
         Histogram => (include_str!("templates/histogram_template.html"), &[]),
         Boxplot => (include_str!("templates/boxplot_template.html"), &[]),
@@ -1983,9 +2013,9 @@ fn drawing(kind: FigureKind) -> Value {
 /// Parameters for `describe_figure`.
 #[derive(Debug, Default, Serialize, rmcp::schemars::JsonSchema)]
 pub struct DescribeFigureParams {
-    /// A single kind to describe in full. Omit for the one-line catalog of
-    /// every kind.
+    /// A single kind, for example "vega-lite". Omit for the legacy catalog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
     pub kind: Option<FigureKind>,
     /// true: the look words for this kind (its marks, fields and every setting).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2048,17 +2078,73 @@ impl A2uiRouter {
         &self,
         Parameters(params): Parameters<RenderFigureParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let RenderFigureParams { id, kind, data, look, stored } = params;
+        let RenderFigureParams {
+            id,
+            kind,
+            data,
+            look,
+            stored,
+        } = params;
         let named = id.is_some();
+        let usable_id = id.as_deref().is_some_and(|id| !slug(id, 40).is_empty());
         let id = figure_id(id.as_deref());
         // What the figure already is, when the caller has found it.
         let mut stored = stored.filter(Value::is_object).unwrap_or_default();
         let before = serde_json::from_value::<FigureKind>(stored["kind"].take()).ok();
+        if before == Some(FigureKind::VegaLite)
+            && kind.is_some_and(|kind| kind != FigureKind::VegaLite)
+        {
+            return Err(invalid(
+                "To revise a Vega-Lite figure, send its Vega-Lite specification with the same id.",
+            ));
+        }
+        if kind.or(before) == Some(FigureKind::VegaLite) {
+            if named && (!usable_id || before != Some(FigureKind::VegaLite)) {
+                return Err(invalid(format!(
+                    "No figure {id} in this chat to revise as Vega-Lite."
+                )));
+            }
+            if look.is_some() {
+                return Err(invalid("For Vega-Lite appearance changes, edit the specification and send it as data with the same id."));
+            }
+            let data = data
+                .or_else(|| stored.get_mut("data").map(Value::take))
+                .filter(Value::is_object)
+                .ok_or_else(|| {
+                    invalid("Send the full inline Vega-Lite specification as a data object.")
+                })?;
+            let title = match &data["title"] {
+                Value::String(title) => Some(title.as_str()),
+                Value::Object(title) => title.get("text").and_then(Value::as_str),
+                _ => None,
+            };
+            let result = tools_vega_lite::render_vega_lite(&data, Some(&id), title).await;
+            if result.is_error == Some(true) {
+                return Ok(result);
+            }
+            let source = figure_source("vega-lite", data.clone(), None)
+                .or_else(|| Some(json!({"kind": "vega-lite"})));
+            return attach_figure(
+                result,
+                "vega-lite",
+                title,
+                "Static Vega-Lite figure".to_owned(),
+                &id,
+                "",
+                source,
+            );
+        }
         let same = kind.is_none() || kind == before;
         let missing = || invalid(format!("No figure {id} in this chat; send kind and data."));
         let redrawn = data.is_none() && named;
-        let data = data.or_else(|| same.then(|| stored.get_mut("data").map(Value::take)).flatten());
-        let (Some(kind), Some(data)) = (kind.or(before), data.or_else(|| (!named).then(|| json!({})))) else {
+        let data = data.or_else(|| {
+            same.then(|| stored.get_mut("data").map(Value::take))
+                .flatten()
+        });
+        let (Some(kind), Some(data)) = (
+            kind.or(before),
+            data.or_else(|| (!named).then(|| json!({}))),
+        ) else {
             return Err(missing());
         };
         // A figure of another kind starts from the default look.
@@ -2112,14 +2198,30 @@ impl A2uiRouter {
                 ),
                 None => "To change how it looks, send kind and data again with the look.".to_owned(),
             };
-            let line = if said.is_empty() { said.clone() } else { format!("\n{said}") };
-            let crowded = look.crowded.as_ref().map(|c| format!("\n{c}")).unwrap_or_default();
+            let line = if said.is_empty() {
+                said.clone()
+            } else {
+                format!("\n{said}")
+            };
+            let crowded = look
+                .crowded
+                .as_ref()
+                .map(|c| format!("\n{c}"))
+                .unwrap_or_default();
             *receipt = rmcp::model::Content::text(format!(
                 "Figure {id} is in the answer. {change} Do not draw it again to show or confirm it.{own}{line}{crowded}"
             ))
             .with_audience(vec![rmcp::model::Role::Assistant]);
         }
-        attach_figure(result, kind.slug(), text.title.as_deref(), summary, &id, &said, source)
+        attach_figure(
+            result,
+            kind.slug(),
+            text.title.as_deref(),
+            summary,
+            &id,
+            &said,
+            source,
+        )
     }
 
     // The per-kind schema and worked example, read off the real tool; for `plot`, the plot guide. Its
@@ -2148,19 +2250,37 @@ impl A2uiRouter {
             return Ok(CallToolResult::success(vec![rmcp::model::Content::text(
                 serde_json::to_string_pretty(&json!({
                     "kinds": catalog,
-                    "usage": "render_figure({ kind, data }). Call describe_figure with one kind \
-                              for its schema and a worked example.",
+                    "usage": "Use render_figure with kind vega-lite and an inline specification, or call \
+                              describe_figure with one legacy kind for its own schema and example.",
                 }))
                 .unwrap_or_default(),
             )]));
         };
 
+        if kind == FigureKind::VegaLite {
+            return Ok(text(json!({
+                "kind": "vega-lite",
+                "usage": "Pass an inline Vega-Lite specification as data. Use inline rows and set appearance in the specification. To revise, send the complete specification with the same id.",
+                "example": {
+                    "kind": "vega-lite",
+                    "data": {
+                        "data": {"values": [{"group": "A", "value": 4}, {"group": "B", "value": 6}]},
+                        "mark": "bar",
+                        "encoding": {"x": {"field": "group", "type": "nominal"}, "y": {"field": "value", "type": "quantitative"}}
+                    }
+                }
+            }).to_string()));
+        }
         if params.source {
             return Ok(text(drawing(kind).to_string()));
         }
         // The plot's words, as plain text: a JSON string would escape them for 50 more tokens (4.4).
         if kind == FigureKind::Plot {
-            return Ok(text(include_str!("figure/text/plot-guide.md").trim_end().to_owned()));
+            return Ok(text(
+                include_str!("figure/text/plot-guide.md")
+                    .trim_end()
+                    .to_owned(),
+            ));
         }
 
         // Read the REAL declaration rather than a second copy of it. The 34

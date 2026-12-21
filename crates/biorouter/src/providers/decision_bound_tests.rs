@@ -37,6 +37,9 @@ impl Provider for Plain {
     fn get_model_config(&self) -> ModelConfig {
         ModelConfig::new_or_fail("gpt-5.5")
     }
+    fn supports_figure_preview(&self) -> bool {
+        self.name == "versa_azure"
+    }
     fn supports_streaming(&self) -> bool {
         true
     }
@@ -91,6 +94,22 @@ fn public_axes_lower_a_private_model_and_say_why() {
     assert!(bound.supports_streaming());
     let unwrapped = unwrap_decision_bound(Arc::clone(&bound));
     assert!(Arc::ptr_eq(&unwrapped, &inner));
+}
+
+#[test]
+fn a_decision_binding_preserves_the_serving_providers_figure_capability() {
+    let preview = versa();
+    let text_only: Arc<dyn Provider> = Arc::new(Plain {
+        name: "text-only",
+        tier: ProviderTier::Private,
+        affiliation: None,
+    });
+    for (serving, expected) in [(preview, true), (text_only, false)] {
+        assert_eq!(serving.supports_figure_preview(), expected);
+        let bound = DecisionBoundProvider::bind(serving, DecisionAxes::public_for_test(joey()));
+        assert!(bound.decision_bound_inner().is_some());
+        assert_eq!(bound.supports_figure_preview(), expected);
+    }
 }
 
 #[test]

@@ -3629,6 +3629,32 @@ fn without_figure_name(content: &Content) -> Cow<'_, Content> {
     Cow::Owned(content)
 }
 
+pub(super) const FIGURE_PREVIEW_META: &str = "io.biorouter/figure-preview";
+
+pub(super) fn strip_figure_preview_marker(content: &mut Content) {
+    if let RawContent::Image(image) = &mut content.raw {
+        if let Some(meta) = image.meta.as_mut() {
+            meta.0.remove(FIGURE_PREVIEW_META);
+        }
+    }
+}
+
+fn without_figure_preview(content: &Content) -> Cow<'_, Content> {
+    let RawContent::Image(image) = &content.raw else {
+        return Cow::Borrowed(content);
+    };
+    if !image
+        .meta
+        .as_ref()
+        .is_some_and(|meta| meta.0.contains_key(FIGURE_PREVIEW_META))
+    {
+        return Cow::Borrowed(content);
+    }
+    let mut content = content.clone();
+    strip_figure_preview_marker(&mut content);
+    Cow::Owned(content)
+}
+
 fn app_paths_from_meta(meta: Option<&rmcp::model::Meta>) -> Vec<String> {
     let Some(meta) = meta else {
         return Vec::new();
@@ -4313,6 +4339,16 @@ impl CodeExecutionClient {
     ) -> (Result<String, ScriptFailure>, &'static str, Option<String>) {
         let is_error = result.is_error.unwrap_or(false);
         let provenance = classify_call_result(result).map(ErrorProvenance::from);
+        let names_figures = names_figures(tool_name);
+        let vega_preview = names_figures
+            && tool_name.ends_with("__render_figure")
+            && !is_error
+            && result
+                .structured_content
+                .as_ref()
+                .and_then(|receipt| receipt.get("uri"))
+                .and_then(Value::as_str)
+                .is_some_and(|uri| uri.starts_with("ui://vega-lite/"));
         // Images and renderable resources must remain MCP content: converting
         // them to a JS string loses the pixels the model needs for visual QA.
         // Keep their original audience annotations, just as direct calls do.
@@ -4327,14 +4363,22 @@ impl CodeExecutionClient {
             for path in app_paths_from_meta(result.meta.as_ref()) {
                 collected.push_app_path(path);
             }
-            if names_figures(tool_name) && !is_error {
+            if names_figures && !is_error {
                 collected.push_figure_look(result.structured_content.as_ref());
             }
             for resource in resources {
-                let resource = if names_figures(tool_name) {
-                    Cow::Borrowed(resource)
-                } else {
-                    without_figure_name(resource)
+                let resource = match &resource.raw {
+                    RawContent::Image(image)
+                        if !(vega_preview
+                            && image.mime_type == "image/png"
+                            && resource.audience().is_some_and(|audience| {
+                                audience.as_slice() == [Role::Assistant]
+                            })) =>
+                    {
+                        without_figure_preview(resource)
+                    }
+                    RawContent::Resource(_) if !names_figures => without_figure_name(resource),
+                    _ => Cow::Borrowed(resource),
                 };
                 if collected.push_artifact(&resource) {
                     collected_any = true;
@@ -6863,6 +6907,64 @@ mod tests {
         );
         let both = serde_json::json!([larger, refused]).to_string();
         assert_eq!(collected.figure_looks_note(&both), None);
+    }
+
+    #[tokio::test]
+    async fn nested_vega_previews_keep_the_page_receipt_and_assistant_pixels() {
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQzV0AAAHtATPvmSLDAAAAAElFTkSuQmCC";
+        let uri = "ui://vega-lite/example";
+        let page = Content::resource(ResourceContents::TextResourceContents {
+            uri: uri.to_owned(),
+            mime_type: Some("text/html".to_owned()),
+            text: format!("<img src=\"data:image/png;base64,{PNG}\">"),
+            meta: None,
+        })
+        .with_audience(vec![Role::User]);
+        let mut preview = Content::image(PNG, "image/png").with_audience(vec![Role::Assistant]);
+        let RawContent::Image(image) = &mut preview.raw else {
+            unreachable!()
+        };
+        image.meta = Some(rmcp::model::Meta(
+            [("io.biorouter/figure-preview".into(), Value::Bool(true))]
+                .into_iter()
+                .collect(),
+        ));
+        let receipt = serde_json::json!({"status": "created", "uri": uri, "id": "example"});
+        let mut result = CallToolResult::success(vec![page, Content::text("Drawn."), preview]);
+        result.structured_content = Some(receipt.clone());
+
+        for (tool, keeps_marker) in [
+            ("a2ui__render_figure", true),
+            ("autovisualiser__render_figure", true),
+            ("custom__render_figure", false),
+            ("a2ui__render_dashboard", false),
+        ] {
+            let collected = Mutex::new(CollectedArtifacts::default());
+            let (value, _, _) =
+                CodeExecutionClient::completed_sub_call_outcome(tool, &result, &collected).await;
+            let value = value.unwrap();
+            assert!(!value.contains(PNG));
+            assert_eq!(serde_json::from_str::<Value>(&value).unwrap(), receipt);
+            let collected = collected.lock().await;
+            assert_eq!(collected.content.len(), 2);
+            assert_eq!(collected.content[0].audience(), Some(&vec![Role::User]));
+            assert_eq!(
+                collected.content[1].audience(),
+                Some(&vec![Role::Assistant])
+            );
+            let RawContent::Image(image) = &collected.content[1].raw else {
+                panic!("the preview should remain image content")
+            };
+            assert_eq!(image.data, PNG);
+            assert_eq!(
+                image
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.get("io.biorouter/figure-preview")),
+                keeps_marker.then_some(&Value::Bool(true)),
+                "{tool}"
+            );
+        }
     }
 
     #[tokio::test]

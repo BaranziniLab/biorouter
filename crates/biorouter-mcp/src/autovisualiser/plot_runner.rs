@@ -15,6 +15,8 @@
 
 use std::sync::{Arc, OnceLock};
 
+use base64::{engine::general_purpose::STANDARD, Engine};
+use image::{codecs::png::PngDecoder, ImageDecoder};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -166,6 +168,11 @@ const MAX_MESSAGE: usize = 300;
 const SEEN_UP_TO: usize = 500;
 const MAX_WORD: usize = 200;
 
+const MAX_PREVIEW_BYTES: usize = 384 * 1024;
+const MAX_PREVIEW_BASE64: usize = MAX_PREVIEW_BYTES / 3 * 4;
+const MAX_PREVIEW_WIDTH: u32 = 900;
+const MAX_PREVIEW_HEIGHT: u32 = 800;
+
 /// One thing the dry run of a spec found: an `error` means nothing was drawn, a `check` is worth a look, a
 /// `fixed` was put right.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -193,10 +200,16 @@ pub struct VegaAnswer {
     pub counts: Value,
     /// `{texts, titles}`: the words the figure shows, and which of them are axis, legend and figure titles.
     pub seen: Value,
+    /// An opt-in, validated, static PNG as standard base64.
+    pub preview_png: Option<String>,
 }
 
 impl VegaAnswer {
     fn read(text: &str) -> Result<Self, String> {
+        Self::read_with_preview(text, false)
+    }
+
+    fn read_with_preview(text: &str, include_preview: bool) -> Result<Self, String> {
         #[derive(Deserialize)]
         struct Raw {
             #[serde(default)]
@@ -210,6 +223,8 @@ impl VegaAnswer {
             counts: Option<Value>,
             #[serde(default)]
             seen: Option<Value>,
+            #[serde(default)]
+            preview_png: Option<Value>,
         }
         let raw: Raw = serde_json::from_str(text).map_err(|_| STOPPED.to_owned())?;
         let receipt = cut(&raw.receipt, MAX_RECEIPT);
@@ -257,15 +272,78 @@ impl VegaAnswer {
                 .unwrap_or_default()
         };
         let seen = json!({ "texts": list("texts"), "titles": list("titles") });
+        let drawn = raw.drawn && !receipt.starts_with(NOT_DRAWN);
+        let preview_png = match raw.preview_png {
+            Some(Value::String(encoded)) if include_preview && drawn && valid_preview(&encoded) => {
+                Some(encoded)
+            }
+            _ => None,
+        };
         Ok(Self {
-            drawn: raw.drawn && !receipt.starts_with(NOT_DRAWN),
+            drawn,
             receipt,
             problems,
             marks,
             counts,
             seen,
+            preview_png,
         })
     }
+}
+
+fn valid_preview(encoded: &str) -> bool {
+    if encoded.len() > MAX_PREVIEW_BASE64 {
+        return false;
+    }
+    let Ok(bytes) = STANDARD.decode(encoded) else {
+        return false;
+    };
+    if bytes.len() > MAX_PREVIEW_BYTES || !static_png(&bytes) {
+        return false;
+    }
+    let mut limits = image::io::Limits::default();
+    limits.max_image_width = Some(MAX_PREVIEW_WIDTH);
+    limits.max_image_height = Some(MAX_PREVIEW_HEIGHT);
+    limits.max_alloc = Some(8 * 1024 * 1024);
+    let Ok(decoder) = PngDecoder::with_limits(bytes.as_slice(), limits) else {
+        return false;
+    };
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 {
+        return false;
+    }
+    // The dimension limits bound the decoded buffer even for 16-bit RGBA.
+    let mut pixels = vec![0; decoder.total_bytes() as usize];
+    decoder.read_image(&mut pixels).is_ok()
+}
+
+fn static_png(bytes: &[u8]) -> bool {
+    let Some(mut chunks) = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n") else {
+        return false;
+    };
+    if !chunks.starts_with(b"\0\0\0\rIHDR") {
+        return false;
+    }
+    chunks = match chunks.get(25..) {
+        Some(rest) => rest,
+        None => return false,
+    };
+    let mut image_data = false;
+    while let Some(header) = chunks.get(..8) {
+        let length = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let Some(next) = length.checked_add(12).and_then(|end| chunks.get(end..)) else {
+            return false;
+        };
+        match &header[4..8] {
+            b"IDAT" => image_data = true,
+            b"IEND" => return image_data && chunks == b"\0\0\0\0IEND\xaeB`\x82",
+            // The preview producer emits a static image without metadata.
+            b"PLTE" | b"tRNS" if !image_data => {}
+            _ => return false,
+        }
+        chunks = next;
+    }
+    false
 }
 
 /// `text` cut to `most` characters, marked when cut.
@@ -286,6 +364,22 @@ pub async fn run_vega(spec: &Value) -> Option<Result<VegaAnswer, String>> {
         .unwrap_or_else(|_| VEGA_RUNNER.get().cloned())?;
     match ran(runner, spec.to_string()).await? {
         Ok(answer) => Some(VegaAnswer::read(&answer)),
+        Err(sentence) => Some(Err(sentence)),
+    }
+}
+
+/// Run the same worker with a request for an inline plot preview.
+pub async fn run_vega_preview(spec: &Value) -> Option<Result<VegaAnswer, String>> {
+    let runner = VEGA_SCOPED
+        .try_with(Option::clone)
+        .unwrap_or_else(|_| VEGA_RUNNER.get().cloned())?;
+    let request = json!({"biorouter_preview_v1": true, "spec": spec}).to_string();
+    match ran(runner, request).await? {
+        Ok(answer) => Some(
+            tokio::task::spawn_blocking(move || VegaAnswer::read_with_preview(&answer, true))
+                .await
+                .unwrap_or_else(|_| Err(STOPPED.to_owned())),
+        ),
         Err(sentence) => Some(Err(sentence)),
     }
 }
@@ -371,6 +465,96 @@ mod tests {
         .unwrap();
         assert!(!failed.drawn, "a failed receipt never counts as drawn");
         assert_eq!(VegaAnswer::read("[]"), Err(STOPPED.to_owned()));
+    }
+
+    fn test_png(width: u32, height: u32) -> Vec<u8> {
+        use image::ImageEncoder;
+        let mut bytes = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut bytes)
+            .write_image(
+                &vec![0; (width * height) as usize],
+                width,
+                height,
+                image::ColorType::L8,
+            )
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn vega_preview_drops_invalid_images_without_losing_the_receipt() {
+        let png = test_png(2, 2);
+        let mut trailing = png.clone();
+        trailing.push(0);
+        let mut damaged = png.clone();
+        damaged[42] ^= 0xff;
+        for preview in [
+            json!("/tmp/figure.png"),
+            json!({"path": "figure.png"}),
+            json!("eA=="),
+            json!(STANDARD.encode(&png[..24])),
+            json!(STANDARD.encode(trailing)),
+            json!(STANDARD.encode(damaged)),
+            json!(STANDARD.encode(test_png(901, 1))),
+            json!(STANDARD.encode(test_png(1, 801))),
+            json!(STANDARD.encode(vec![0; MAX_PREVIEW_BYTES + 1])),
+        ] {
+            let answer = VegaAnswer::read_with_preview(
+                &json!({"drawn": true, "receipt": "Drawn.", "preview_png": preview}).to_string(),
+                true,
+            )
+            .unwrap();
+            assert_eq!(answer.receipt, "Drawn.");
+            assert!(answer.preview_png.is_none());
+        }
+        let failed = VegaAnswer::read_with_preview(
+            &json!({
+                "drawn": true,
+                "receipt": NOT_DRAWN,
+                "preview_png": STANDARD.encode(png)
+            })
+            .to_string(),
+            true,
+        )
+        .unwrap();
+        assert!(!failed.drawn);
+        assert!(failed.preview_png.is_none());
+    }
+
+    #[tokio::test]
+    async fn vega_preview_is_requested_only_on_the_opt_in_path() {
+        let spec = json!({"mark": "point"});
+        let preview = STANDARD.encode(test_png(900, 800));
+        let runner: Arc<Runner> = Arc::new({
+            let preview = preview.clone();
+            let spec = spec.clone();
+            move |input| {
+                let input: Value = serde_json::from_str(input).unwrap();
+                let receipt = if input == spec {
+                    "legacy"
+                } else {
+                    assert_eq!(input, json!({"biorouter_preview_v1": true, "spec": spec}));
+                    "preview"
+                };
+                Some(Ok(json!({
+                    "drawn": true,
+                    "receipt": receipt,
+                    "preview_png": preview
+                })
+                .to_string()))
+            }
+        });
+        let (legacy, opt_in) = scoped_vega(Some(runner), async {
+            (run_vega(&spec).await, run_vega_preview(&spec).await)
+        })
+        .await;
+        let legacy = legacy.unwrap().unwrap();
+        assert_eq!(legacy.receipt, "legacy");
+        assert!(legacy.preview_png.is_none());
+        let opt_in = opt_in.unwrap().unwrap();
+        assert_eq!(opt_in.receipt, "preview");
+        assert_eq!(opt_in.preview_png.as_deref(), Some(preview.as_str()));
+        assert!(scoped_vega(None, run_vega_preview(&spec)).await.is_none());
     }
 
     /// The dry run's own failure receipt opens with the sentence this crate reads as not drawn.

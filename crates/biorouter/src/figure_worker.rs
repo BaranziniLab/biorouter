@@ -46,6 +46,8 @@ use boa_engine::{
 };
 use serde_json::{json, Value};
 
+mod figure_preview;
+
 use crate::agents::code_execution_extension::{
     SandboxHooks, MAX_JS_RECURSION, MAX_JS_STACK, TO_FIXED,
 };
@@ -103,6 +105,7 @@ pub const MEMORY_LIMIT: u64 = 768 * 1024 * 1024;
 pub const MAX_ANSWER: usize = 1024 * 1024;
 /// The longest input: a plot's whole stored source is at most 512 KiB.
 const MAX_INPUT: usize = 2 * 1024 * 1024;
+const MAX_PREVIEW_SVG: usize = 512 * 1024;
 /// The look's mark list holds at most this many items a type (the kit's own `MARKS_UP_TO`).
 const MARKS_UP_TO: usize = 5_000;
 /// The worker's own thread: Windows pins the main thread at 1 MiB, and Boa calls through Rust for callbacks.
@@ -649,7 +652,14 @@ fn on_worker_stack(
         .unwrap_or_else(|_| Err(plot_runner::STOPPED.to_owned()))
 }
 
-fn dry_vega_here(spec: &str) -> Result<String, String> {
+fn dry_vega_here(input: &str) -> Result<String, String> {
+    let preview_spec = serde_json::from_str::<Value>(input)
+        .ok()
+        .filter(|request| request["biorouter_preview_v1"] == true)
+        .and_then(|mut request| request.as_object_mut()?.remove("spec"))
+        .map(|spec| spec.to_string());
+    let spec = preview_spec.as_deref().unwrap_or(input);
+    let preview = preview_spec.is_some();
     let ended = |error: JsError| {
         limit_sentence(&error)
             .unwrap_or(plot_runner::STOPPED)
@@ -672,7 +682,7 @@ fn dry_vega_here(spec: &str) -> Result<String, String> {
     start
         .call(
             &JsValue::undefined(),
-            &[JsString::from(spec).into()],
+            &[JsString::from(spec).into(), JsValue::from(preview)],
             &mut ctx,
         )
         .and_then(|_| drain(&mut ctx))
@@ -682,7 +692,18 @@ fn dry_vega_here(spec: &str) -> Result<String, String> {
         .and_then(|text| text.to_string(&mut ctx))
         .map_err(ended)?
         .to_std_string_escaped();
-    answer(serde_json::from_str(&text).map_err(stopped)?)
+    let mut out: Value = serde_json::from_str(&text).map_err(stopped)?;
+    if let Some(Value::String(svg)) = out
+        .as_object_mut()
+        .and_then(|out| out.remove("preview_svg"))
+    {
+        if preview && svg.len() <= MAX_PREVIEW_SVG {
+            if let Some(png) = figure_preview::rasterize(&svg) {
+                out["preview_png"] = Value::String(png);
+            }
+        }
+    }
+    answer(out)
 }
 
 /// A context for the vega role: the plot role's sandbox and limits, then, in order, the number formats, what Boa
@@ -782,10 +803,17 @@ fn limit_sentence(error: &JsError) -> Option<&'static str> {
 }
 
 /// The answer as text the parent will read: at most [`MAX_ANSWER`] bytes. The mark list gives way first, then
-/// the problems, which the receipt says again.
+/// the problems, which the receipt says again. The optional preview gives way before either.
 fn answer(mut out: Value) -> Result<String, String> {
     let mut keep = MARKS_UP_TO;
     let mut text = out.to_string();
+    if text.len() > MAX_ANSWER
+        && out
+            .as_object_mut()
+            .is_some_and(|out| out.remove("preview_png").is_some())
+    {
+        text = out.to_string();
+    }
     while text.len() > MAX_ANSWER && keep > 0 {
         keep /= 2;
         if let Some(Value::Object(marks)) = out.get_mut("marks") {
@@ -1278,6 +1306,44 @@ mod tests {
         ctx.eval(Source::from_bytes(plot_runner::VEGA_SHIMS))
             .unwrap();
         ctx
+    }
+
+    #[test]
+    fn vega_preview_adds_a_png_to_the_existing_drawing_answer() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+        let spec = json!({
+            "width": 120,
+            "height": 80,
+            "data": {"values": [{"x": "A", "y": 2}, {"x": "B", "y": 3}]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "x", "type": "nominal"},
+                "y": {"field": "y", "type": "quantitative"}
+            }
+        });
+        let legacy: Value = serde_json::from_str(&dry_vega(&spec.to_string()).unwrap()).unwrap();
+        let request = json!({"biorouter_preview_v1": true, "spec": spec});
+        let mut with_preview: Value =
+            serde_json::from_str(&dry_vega(&request.to_string()).unwrap()).unwrap();
+        assert_eq!(legacy["drawn"], true);
+        let png = with_preview
+            .as_object_mut()
+            .unwrap()
+            .remove("preview_png")
+            .unwrap();
+        let png = STANDARD.decode(png.as_str().unwrap()).unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(png.windows(4).any(|chunk| chunk == b"IDAT"));
+        assert_eq!(with_preview, legacy);
+    }
+
+    #[test]
+    fn a_preview_does_not_reduce_the_existing_receipt() {
+        let mut out = json!({"drawn": true, "receipt": "Drawn: one point.", "problems": []});
+        let legacy = answer(out.clone()).unwrap();
+        out["preview_png"] = Value::String("x".repeat(MAX_ANSWER));
+        assert_eq!(answer(out).unwrap(), legacy);
     }
 
     #[test]

@@ -999,6 +999,12 @@ pub trait Provider: Send + Sync {
         crate::providers::coding_agent::bridge::provider_uses_bridge(self.get_name())
     }
 
+    /// Whether this serving binding accepts a tool-result figure preview as
+    /// model input. Bindings without a verified image-capable route omit it.
+    fn supports_figure_preview(&self) -> bool {
+        false
+    }
+
     /// Whether the provider selected for this completion must have its ordinary
     /// request-tool surface replaced by the coding-agent bridge roster.
     /// Composite providers may still return `true` from [`Self::uses_tool_bridge`]

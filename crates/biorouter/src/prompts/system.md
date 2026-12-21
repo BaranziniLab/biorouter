@@ -137,7 +137,7 @@ Prefer the simplest tool that does the job; reach for a specialized capability o
 - Use a specialized capability or extension (visualization, knowledge base, the Biorouter Browser, data query, …) when the task is
   squarely in its domain, not as a wrapper around a basic file or shell operation.
 {% if answer_figures_available %}
-- A figure, chart or plot the person asks to see goes in your answer: by default draw it with {% if answer_figures_direct %}`{{answer_figures_module}}__render_figure`, kind `plot`.{% else %}`render_figure`, kind `plot`, imported from "{{answer_figures_module}}" in `code_execution__execute_code`; with data in a file, read it and draw in that same script, passing a summary when it is large.{% endif %} The default yields to any explicit request from the person, a skill or a workflow for a file, a language, a library or an application.
+- Draw requested static charts in the answer with {% if answer_figures_direct %}`{{answer_figures_module}}__render_figure`, kind `vega-lite` and an inline spec in `data`.{% else %}`render_figure`, kind `vega-lite`, imported from "{{answer_figures_module}}" in `code_execution__execute_code`, with an inline spec in `data`. Read file data in the same script and summarize it if large.{% endif %} The default yields to any explicit request from the person, a skill or a workflow for a file, a language, a library or an application.
 {% endif %}
 - Common misroutes to avoid: using code for a one-step operation that already has an effective specialized tool, or
   using a catalog search tool to answer a general research question.

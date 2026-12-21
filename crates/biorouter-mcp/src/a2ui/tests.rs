@@ -509,26 +509,23 @@ async fn present_over_mcp(express: &str) -> Result<rmcp::model::CallToolResult, 
 
 #[tokio::test]
 async fn an_unknown_component_points_to_the_figure_tool_without_repeating_its_name() {
-    const POINTER: &str =
-        "For a figure, call `render_figure` with kind `plot`; `describe_catalog` lists the components.";
+    let tokens = tiktoken_rs::o200k_base().unwrap();
     for source in [
         r#"root = Zebra(title="x")"#,
         r#"root = Column([Zebra("x")])"#,
     ] {
         let said = present_over_mcp(source).await.unwrap_err();
-        assert_eq!(
-            said,
-            format!("{} {POINTER}", express::UNKNOWN_COMPONENT),
+        let pointer = said.strip_prefix(express::UNKNOWN_COMPONENT).unwrap();
+        for expected in ["`render_figure`", "`vega-lite`", "`describe_catalog`"] {
+            assert!(pointer.contains(expected), "{source}: {said}");
+        }
+        assert!(
+            !said.contains("Zebra") && !pointer.contains("kind `plot`"),
             "{source}"
         );
-        assert!(!said.contains("Zebra"), "{source}");
+        let added = tokens.encode_ordinary(pointer).len();
+        assert!(added <= 23, "the pointer costs {added} tokens");
     }
-    // One sentence more, held to its measured cost: 23 tokens in o200k.
-    let added = tiktoken_rs::o200k_base()
-        .unwrap()
-        .encode_ordinary(&format!(" {POINTER}"))
-        .len();
-    assert!(added <= 23, "the pointer costs {added} tokens");
 
     // Every other refusal stays as it was, and so does a block in prose.
     for source in [r#"root = Text("#, r#"root = Text(text="a", nope=1)"#] {

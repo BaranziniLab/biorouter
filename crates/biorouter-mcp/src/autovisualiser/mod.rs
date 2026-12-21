@@ -1190,6 +1190,9 @@ include!("tools_extra.rs");
 include!("tools_custom.rs");
 include!("tools_plot.rs");
 include!("tools_dashboard.rs");
+mod tools_vega_lite;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_vega_lite;
