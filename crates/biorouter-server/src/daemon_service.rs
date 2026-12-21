@@ -39,7 +39,7 @@ fn dev_executable_identity() -> Option<HeaderValue> {
     // Only unpackaged desktop launches request this metadata. Capture it once so
     // later replacements at the same path cannot change the running instance's identity.
     let requested = std::env::var("BIOROUTER_DEV_EXECUTABLE_IDENTITY").ok()?;
-    let executable = std::process::current_exe().ok()?.canonicalize().ok()?;
+    let executable = std::env::current_exe().ok()?.canonicalize().ok()?;
     let metadata = if cfg!(target_os = "linux") {
         std::fs::metadata("/proc/self/exe").ok()?
     } else {
