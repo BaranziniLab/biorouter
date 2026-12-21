@@ -1830,8 +1830,8 @@ impl AgentDrafterServer {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub fn with_root(root: PathBuf) -> Self {
-        let instructions = formatdoc! {r#"
+    fn short_instructions() -> String {
+        formatdoc! {r#"
             Application Drafter builds interactive **Biorouter applications** for the
             user: TypeScript front-ends wired to a real Biorouter agent. Say
             "application" to the user; "app" below and in the tool names is the short
@@ -1867,14 +1867,6 @@ impl AgentDrafterServer {
             extension. Call `list_platform_catalog` before configuration and preserve
             the catalog's classification in user-facing explanations.
 
-            Project layout (kept consistent):
-            - `index.html`: the UI shell you author.
-            - `src/main.ts`: your app logic (TypeScript), `import`ing `./sdk`.
-            - `src/sdk.ts`: the Biorouter App SDK (provided), which opens the agent
-              WebSocket, streams markdown, handles multimodal (image) input, and can
-              auto-mount a chat panel into any element with `data-br-chat`.
-            - `dist/app.js`: the esbuild bundle (produced by `build_app`).
-
             ARCHETYPES FIRST, and the #1 rule: do NOT make every app a chat box.
             `create_app` seeds a starter **archetype** (pass `archetype`, or one
             is inferred from the title/description). Each non-chat archetype ships
@@ -1889,19 +1881,6 @@ impl AgentDrafterServer {
               actions (the avatar / scene / simulation shape).
             - `chat`:       today's chat card; pick it ONLY for a pure
               assistant/Q&A. `chat` is one option among six, never the default.
-            One compact exemplar per archetype (the starter files are the full
-            version, so read/extend them rather than rewriting from scratch):
-              // explorer: agent centers a node; the inspector is bound to it.
-              br.actions.register("focus_node", (a) => br.state.set("/selection", a));
-              // dashboard: agent writes a KPI tile; the bound grid re-renders it.
-              br.actions.register("set_metric", (m) => br.state.set("/metrics/"+m.key, m));
-              // workbench: agent opens a row into the bound detail panel.
-              br.actions.register("open_row", (r) => br.state.set("/detail", r));
-              // wizard: submit sends a typed turn carrying the collected form.
-              submit.onclick = () => br.call("submit", {{ name, goal }});
-              // canvas: agent moves the avatar; the scene redraws from /scene.
-              br.actions.register("move_avatar", (a) => world.move(a.direction, a.steps));
-              // chat: the default, where createApp() auto-mounts a [data-br-chat] panel.
 
             DECLARE THE SURFACE. An app's contract is `manifest.surface` (seed it
             in `create_app`, or edit the seeded one). Registrations in `main.ts`
@@ -2009,35 +1988,6 @@ impl AgentDrafterServer {
               when allowed, and expose behavior/skill/extension choices as normal
               controls that are folded into the prompt or workflow.
 
-            Driving the agent from `src/main.ts`:
-              import {{ createApp }} from "./sdk";
-              const br = createApp({{ autoChat: false }});   // false → build your OWN UI
-              const r = await br.call("act", {{ arg: 1 }});   // typed turn + structured result
-              await br.run("...prompt...", '#out');            // stream markdown+visuals into a result element
-              const text = await br.ask("...");               // collect full reply as a string
-              await br.prompt("...", {{ images: [{{ mimeType, data }}] }}); // multimodal
-              br.actions.register("verb", (args) => {{ /* agent-called */ }}); // app_call handler
-              br.signals.emit("event", payload);              // notify a subscribed agent
-              br.on("message", (e) => {{ if (e.type === "message") {{}} }}); // low-level stream
-
-            CONTROL PALETTE. The starter archetypes already wire a custom UI; when
-            you add or replace controls, use the themed, Biorouter-native ones and
-            wire them to `br.call(...)` / `br.run(...)`, in a mix that fits the task:
-            - buttons / button grids: `br-btn`, `br-grid`
-            - dropdowns: `<select class="br-select">`
-            - sliders: `<input type="range" class="br-slider">` (+ `br-slider-val`)
-            - toggles: `<label class="br-switch"><input type="checkbox"><span class="br-switch__track"></span></label>`
-            - checkboxes/radios: `br-check`; selectable chips/tags: `br-chips`/`br-chip`
-            - tabs: `br-tabs`/`br-tab`; cards: `br-card`; layout: `br-grid`/`br-row`
-            - drag & drop: `br-dropzone` (drop files/text) and `br-draglist`/`br-dragitem` (reorder)
-            - region/map pick: `br-mapgrid`/`br-region` (clickable cells; no external map lib)
-            - results: a `<div class="br-output" data-placeholder="…">` target for `br.run`
-            On `change`/`click`/`drop`: prefer a typed `br.call(action, args)` or
-            an emitted signal built from the control state; fall back to
-            `br.run(...)` only for a genuine natural-language ask. Each app should
-            look and interact differently from the others, and the archetypes make
-            that the default, not an afterthought.
-
             Typical workflow:
             1. `create_app` (title, description, `archetype`, optional html/files,
               system_prompt,
@@ -2130,12 +2080,6 @@ impl AgentDrafterServer {
               result is their answers, so the agent branches on them mid-turn.
             - `ui_describe`: list the regions/ids/panels the page actually has.
 
-            To let the agent fill parts of YOUR markup, mark them:
-              <section data-br-region="results"></section>
-            and it can target `@region:results`. Panels need no region: the SDK
-            always provides a dock. From the app side, `br.ui.onCommand(fn)` and
-            `br.ui.onState(fn)` observe what the agent does.
-
             Design apps around this. A good agentic app's system_prompt says WHEN
             to reach for a `ui_*` tool ("after ranking the genes, call ui_chart
             with the top 10; highlight @region:cohort while you explain it"),
@@ -2196,7 +2140,79 @@ impl AgentDrafterServer {
                keep declarations and registrations in lockstep when you extend them.
             Always `build_app` after editing `src/`, address the harness findings,
             and verify via `launch_app` before `export_app`.
-        "#};
+        "#}
+    }
+
+    fn usage_guide() -> String {
+        formatdoc! {r#"
+            Project layout (kept consistent):
+            - `index.html`: the UI shell you author.
+            - `src/main.ts`: your app logic (TypeScript), `import`ing `./sdk`.
+            - `src/sdk.ts`: the Biorouter App SDK (provided), which opens the agent
+              WebSocket, streams markdown, handles multimodal (image) input, and can
+              auto-mount a chat panel into any element with `data-br-chat`.
+            - `dist/app.js`: the esbuild bundle (produced by `build_app`).
+
+            One compact exemplar per archetype (the starter files are the full
+            version, so read/extend them rather than rewriting from scratch):
+              // explorer: agent centers a node; the inspector is bound to it.
+              br.actions.register("focus_node", (a) => br.state.set("/selection", a));
+              // dashboard: agent writes a KPI tile; the bound grid re-renders it.
+              br.actions.register("set_metric", (m) => br.state.set("/metrics/"+m.key, m));
+              // workbench: agent opens a row into the bound detail panel.
+              br.actions.register("open_row", (r) => br.state.set("/detail", r));
+              // wizard: submit sends a typed turn carrying the collected form.
+              submit.onclick = () => br.call("submit", {{ name, goal }});
+              // canvas: agent moves the avatar; the scene redraws from /scene.
+              br.actions.register("move_avatar", (a) => world.move(a.direction, a.steps));
+              // chat: createApp() auto-mounts a [data-br-chat] panel.
+
+            Driving the agent from `src/main.ts`:
+              import {{ createApp }} from "./sdk";
+              const br = createApp({{ autoChat: false }});   // false → build your OWN UI
+              const r = await br.call("act", {{ arg: 1 }});   // typed turn + structured result
+              await br.run("...prompt...", '#out');            // stream markdown+visuals into a result element
+              const text = await br.ask("...");               // collect full reply as a string
+              await br.prompt("...", {{ images: [{{ mimeType, data }}] }}); // multimodal
+              br.actions.register("verb", (args) => {{ /* agent-called */ }}); // app_call handler
+              br.signals.emit("event", payload);              // notify a subscribed agent
+              br.on("message", (e) => {{ if (e.type === "message") {{}} }}); // low-level stream
+
+            CONTROL PALETTE. The starter archetypes already wire a custom UI; when
+            you add or replace controls, use the themed, Biorouter-native ones and
+            wire them to `br.call(...)` / `br.run(...)`, in a mix that fits the task:
+            - buttons / button grids: `br-btn`, `br-grid`
+            - dropdowns: `<select class="br-select">`
+            - sliders: `<input type="range" class="br-slider">` (+ `br-slider-val`)
+            - toggles: `<label class="br-switch"><input type="checkbox"><span class="br-switch__track"></span></label>`
+            - checkboxes/radios: `br-check`; selectable chips/tags: `br-chips`/`br-chip`
+            - tabs: `br-tabs`/`br-tab`; cards: `br-card`; layout: `br-grid`/`br-row`
+            - drag & drop: `br-dropzone` (drop files/text) and `br-draglist`/`br-dragitem` (reorder)
+            - region/map pick: `br-mapgrid`/`br-region` (clickable cells; no external map lib)
+            - results: a `<div class="br-output" data-placeholder="…">` target for `br.run`
+            On `change`/`click`/`drop`: prefer a typed `br.call(action, args)` or
+            an emitted signal built from the control state; fall back to
+            `br.run(...)` only for a genuine natural-language ask. Each app should
+            look and interact differently from the others, and the archetypes make
+            that the default, not an afterthought.
+
+            To let the agent fill parts of YOUR markup, mark them:
+              <section data-br-region="results"></section>
+            and it can target `@region:results`. Panels need no region: the SDK
+            always provides a dock. From the app side, `br.ui.onCommand(fn)` and
+            `br.ui.onState(fn)` observe what the agent does.
+        "#}
+    }
+
+    pub fn with_root(root: PathBuf) -> Self {
+        let short = Self::short_instructions();
+        let guide = Self::usage_guide();
+        let instructions = [
+            short.trim_end(),
+            crate::DETAILED_USAGE_GUIDE_SEPARATOR,
+            guide.trim_end(),
+        ]
+        .concat();
         Self {
             tool_router: Self::tool_router(),
             instructions,
@@ -3594,12 +3610,20 @@ mod tests {
     }
 
     #[test]
+    fn instructions_defer_recoverable_usage_details() {
+        let full = server().1.get_info().instructions.unwrap();
+        let (short, guide) = full
+            .split_once(crate::DETAILED_USAGE_GUIDE_SEPARATOR)
+            .expect("standalone instructions include both sections");
+        assert!(short.contains("BUILD HARNESS / guardrails:"));
+        assert!(!short.contains("br.actions.register(\"focus_node\""));
+        assert!(guide.contains("br.actions.register(\"focus_node\""));
+        assert!(!guide.contains(crate::DETAILED_USAGE_GUIDE_SEPARATOR));
+    }
+
+    #[test]
     fn instructions_distinguish_local_controls_from_observable_agent_work() {
-        let (_dir, server) = server();
-        let instructions = server
-            .get_info()
-            .instructions
-            .expect("Application Drafter must advertise authoring instructions");
+        let instructions = AgentDrafterServer::short_instructions();
         let normalized = instructions
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -3632,11 +3656,7 @@ mod tests {
             not an application: draw it in the answer with the figure tools. Build an application \
             only when they ask for one, or when it needs its own agent, saved data or several \
             screens.";
-        let (_dir, server) = server();
-        let instructions = server
-            .get_info()
-            .instructions
-            .expect("Application Drafter must advertise authoring instructions");
+        let instructions = AgentDrafterServer::short_instructions();
         let normalized = instructions
             .split_whitespace()
             .collect::<Vec<_>>()

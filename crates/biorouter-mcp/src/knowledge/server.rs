@@ -670,13 +670,22 @@ async fn lock_transaction_slot_waiting(
     })
 }
 
+fn knowledge_instructions() -> String {
+    [
+        include_str!("instructions.md").trim_end(),
+        crate::DETAILED_USAGE_GUIDE_SEPARATOR,
+        include_str!("usage-guide.md").trim_end(),
+    ]
+    .concat()
+}
+
 #[tool_router(router = tool_router)]
 impl KnowledgeServer {
     pub fn new() -> Result<Self> {
         Ok(Self {
             tool_router: Self::tool_router(),
             service: KnowledgeService::new_default()?,
-            instructions: include_str!("instructions.md").to_string(),
+            instructions: knowledge_instructions(),
             transactions: KnowledgeTransactionCoordinator::default(),
         })
     }
@@ -2513,6 +2522,30 @@ mod tests {
     // twenty tests that are about tiers and paths (DR-19).
     use crate::knowledge::page_fixtures::valid_page;
     use std::path::{Path, PathBuf};
+
+    #[test]
+    fn instructions_defer_recoverable_usage_details() {
+        let full = knowledge_instructions();
+        let (short, guide) = full
+            .split_once(crate::DETAILED_USAGE_GUIDE_SEPARATOR)
+            .expect("standalone instructions include both sections");
+        for requirement in [
+            "platform__ingest_source",
+            "Use OKF for general knowledge and BioOKF for biomedical knowledge or BioOKF exchange",
+            "ask if the subject is ambiguous",
+            "fixed for the life of the base, with no conversion",
+            "Run `kb_lint` after batch edits and before export or sharing",
+            "Do not hand-roll ingestion",
+            "Always run the",
+            "There is no undo",
+            "Do not silently restore Soul",
+        ] {
+            assert!(short.contains(requirement), "missing: {requirement}");
+        }
+        assert!(!short.contains("Open Knowledge Format v0.2"));
+        assert!(guide.contains("Open Knowledge Format v0.2"));
+        assert!(!guide.contains(crate::DETAILED_USAGE_GUIDE_SEPARATOR));
+    }
 
     /// The knowledge instructions must teach the agent to consult the built-in
     /// Soul KB for personal context and that a hidden KB (which Soul may be) is

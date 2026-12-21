@@ -101,10 +101,13 @@ pub enum Support {
 /// A builtin's answer to [`Support`], decided by the builtin itself.
 pub type MachineSupportFn = fn() -> futures::future::BoxFuture<'static, Support>;
 
+pub const DETAILED_USAGE_GUIDE_SEPARATOR: &str = "\n\n## Detailed usage guide\n\n";
+
 pub struct BuiltinDef {
     pub name: &'static str,
     pub spawn_server: SpawnServerFn,
     pub machine_supported: MachineSupportFn,
+    pub first_use_guide: bool,
 }
 
 /// The answer of every builtin that works wherever Biorouter runs.
@@ -151,7 +154,10 @@ macro_rules! builtin {
     ($name:ident, $server_ty:ty) => {
         builtin!($name, $server_ty, always_supported)
     };
-    ($name:ident, $server_ty:ty, $machine_supported:path) => {{
+    ($name:ident, $server_ty:ty, $machine_supported:path) => {
+        builtin!($name, $server_ty, $machine_supported, false)
+    };
+    ($name:ident, $server_ty:ty, $machine_supported:path, $first_use_guide:expr) => {{
         fn spawn(
             r: tokio::io::DuplexStream,
             w: tokio::io::DuplexStream,
@@ -165,6 +171,7 @@ macro_rules! builtin {
                 name: stringify!($name),
                 spawn_server: spawn,
                 machine_supported: $machine_supported,
+                first_use_guide: $first_use_guide,
             },
         )
     }};
@@ -177,6 +184,7 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
             BuiltinDef {
                 name: "developer",
                 machine_supported: always_supported,
+                first_use_guide: false,
                 // Not built via `builtin!`: the developer server runs shell
                 // commands, so it honors the session working directory.
                 spawn_server: {
@@ -206,6 +214,7 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
             BuiltinDef {
                 name: "webdocuments",
                 machine_supported: always_supported,
+                first_use_guide: false,
                 spawn_server: |reader, writer, _| {
                     spawn_and_serve(
                         "webdocuments",
@@ -220,6 +229,7 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
             BuiltinDef {
                 name: "memory",
                 machine_supported: always_supported,
+                first_use_guide: false,
                 // Not built via `builtin!`: `MemoryServer::new()` fails closed on
                 // machine-wide memory (issue #63 review, finding 3), because the
                 // same server is also served standalone over stdio by
@@ -241,12 +251,13 @@ pub static BUILTIN_EXTENSIONS: Lazy<HashMap<&'static str, BuiltinDef>> = Lazy::n
                 },
             },
         ),
-        builtin!(agent_drafter, AgentDrafterServer),
+        builtin!(agent_drafter, AgentDrafterServer, always_supported, true),
         (
             "knowledge",
             BuiltinDef {
                 name: "knowledge",
                 machine_supported: always_supported,
+                first_use_guide: true,
                 spawn_server: {
                     fn spawn(
                         r: tokio::io::DuplexStream,

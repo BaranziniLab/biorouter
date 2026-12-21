@@ -2715,6 +2715,70 @@ fn check_enable_allowed_impl(
     Ok(entry.config)
 }
 
+const EXTENSION_MANAGER_SHORT_INSTRUCTIONS: &str = indoc! {r#"
+    Extension Management
+
+    Use these tools to discover installed extensions, attach and detach them, search the
+    trusted BAAM marketplace, install a package from it, permanently delete an installed
+    package, and review resources.
+
+    Available tools:
+    - search_available_extensions: List installed extensions and their exact names, including any that are installed but not attached to this chat
+    - manage_extensions: enable or disable an installed extension (`action` is `enable` or `disable`, never `attach`/`detach`)
+    - search_marketplace_extensions: Search trusted BAAM entries; omit the query to browse everything visible to this model
+    - install_extension: Install an exact trusted registry id after user approval
+    - delete_extension_package: Permanently delete one or several validated marketplace packages after one user approval
+    - remove_extension: Permanently remove one or several installed extensions by installed name, marketplace or not
+    - update_coding_agent_cli: Update the Codex or Claude Code CLI with its own updater after user approval, when a newer model is missing from its list
+    - list_resources/read_resource: Resource tools, when they are advertised for the current session
+
+    When you lack the tools needed to complete a task, use search_available_extensions first
+    to discover what extensions can help.
+
+    Use manage_extensions with the exact installed name returned by
+    search_available_extensions, not a marketplace title or registry id. If absent,
+    use search_marketplace_extensions and install_extension; do not retry guessed names.
+    A bundled skill or package files alone do not mean an extension is configured.
+    Built-in and platform capabilities are managed separately and this tool refuses them.
+    A successful change applies immediately in the current turn. Its response names the
+    exact availableTools or removedTools; call an available tool directly by that name,
+    and never call a removed tool unless the extension is attached again.
+    Install only when the extension is absent. An install result with state attached names
+    immediately callable availableTools; state installed means attach it before use.
+    Never provide a download URL or install
+    one by running shell commands, and NEVER ask the user to type an API key,
+    password or token into the chat — install_extension opens Biorouter's own
+    approval and credential dialogs, and a credential in a chat message cannot configure anything.
+    Package deletion preserves shared credentials.
+    Use remove_extension to uninstall anything that did not come from the marketplace — a
+    sideloaded .brxt or an MCP server configured by hand — naming it by its exact installed
+    name; delete_extension_package cannot name one at all, and neither tool is a reason to
+    edit config.yaml or the provenance store yourself. It removes the configuration entry,
+    the package directory and its bundled skills, detaches the extension from this chat,
+    clears it from the saved rosters of other chats so reopening one does not relaunch it,
+    and preserves shared credentials. Another chat already running keeps the extension
+    loaded until it is reopened.
+    Use list_resources and read_resource only when they appear in the current tool catalog;
+    they are omitted when no loaded extension supports resources.
+    "#};
+
+const EXTENSION_MANAGER_USAGE_GUIDE: &str = indoc! {r#"
+    delete_extension_package validates the entire bounded batch before removing any package
+    and reports each result. To browse the marketplace, call search_marketplace_extensions
+    with `{}`. To enable an installed extension, call manage_extensions with
+    `{"action":"enable","extension_name":"<exact installed name>"}`, substituting the
+    name returned by search_available_extensions.
+    "#};
+
+fn extension_manager_instructions() -> String {
+    [
+        EXTENSION_MANAGER_SHORT_INSTRUCTIONS.trim_end(),
+        biorouter_mcp::DETAILED_USAGE_GUIDE_SEPARATOR,
+        EXTENSION_MANAGER_USAGE_GUIDE.trim_end(),
+    ]
+    .concat()
+}
+
 impl ExtensionManagerClient {
     pub fn new(context: PlatformExtensionContext) -> Result<Self> {
         let info = InitializeResult {
@@ -2737,55 +2801,7 @@ impl ExtensionManagerClient {
                 icons: None,
                 website_url: None,
             },
-            instructions: Some(indoc! {r#"
-                Extension Management
-
-                Use these tools to discover installed extensions, attach and detach them, search the
-                trusted BAAM marketplace, install a package from it, permanently delete an installed
-                package, and review resources.
-
-                Available tools:
-                - search_available_extensions: List installed extensions and their exact names, including any that are installed but not attached to this chat
-                - manage_extensions: enable or disable an installed extension (`action` is `enable` or `disable`, never `attach`/`detach`)
-                - search_marketplace_extensions: Search trusted BAAM entries; omit the query to browse everything visible to this model
-                - install_extension: Install an exact trusted registry id after user approval
-                - delete_extension_package: Permanently delete one or several validated marketplace packages after one user approval
-                - remove_extension: Permanently remove one or several installed extensions by installed name, marketplace or not
-                - update_coding_agent_cli: Update the Codex or Claude Code CLI with its own updater after user approval, when a newer model is missing from its list
-                - list_resources/read_resource: Resource tools, when they are advertised for the current session
-
-                When you lack the tools needed to complete a task, use search_available_extensions first
-                to discover what extensions can help.
-
-                Use manage_extensions with the exact installed name returned by
-                search_available_extensions, not a marketplace title or registry id. If absent,
-                use search_marketplace_extensions and install_extension; do not retry guessed names.
-                A bundled skill or package files alone do not mean an extension is configured.
-                Built-in and platform capabilities are managed separately and this tool refuses them.
-                A successful change applies immediately in the current turn. Its response names the
-                exact availableTools or removedTools; call an available tool directly by that name,
-                and never call a removed tool unless the extension is attached again.
-                Use search_marketplace_extensions (omit query to browse) to obtain an exact registry
-                id, then install_extension when the extension is not installed at all. An install
-                result with state attached also names
-                immediately callable availableTools; state installed means attach it before use.
-                Never provide a download URL or install
-                one by running shell commands, and NEVER ask the user to type an API key,
-                password or token into the chat — install_extension opens Biorouter's own
-                approval and credential dialogs, and a credential in a chat message cannot configure anything.
-                delete_extension_package validates the entire bounded batch before removing any package,
-                reports each result, and deliberately preserves shared credentials.
-                Use remove_extension to uninstall anything that did not come from the marketplace — a
-                sideloaded .brxt or an MCP server configured by hand — naming it by its exact installed
-                name; delete_extension_package cannot name one at all, and neither tool is a reason to
-                edit config.yaml or the provenance store yourself. It removes the configuration entry,
-                the package directory and its bundled skills, detaches the extension from this chat,
-                clears it from the saved rosters of other chats so reopening one does not relaunch it,
-                and preserves shared credentials. Another chat already running keeps the extension
-                loaded until it is reopened.
-                Use list_resources and read_resource only when they appear in the current tool catalog;
-                they are omitted when no loaded extension supports resources.
-            "#}.to_string()),
+            instructions: Some(extension_manager_instructions()),
         };
 
         Ok(Self { info, context })
@@ -4390,9 +4406,20 @@ mod argument_visibility_tests {
     /// …and the server instructions must not contradict the tool description.
     /// They are a second copy of the same claim in the same system prompt.
     #[test]
+    fn instructions_defer_recoverable_usage_details() {
+        let full = super::extension_manager_instructions();
+        let (short, guide) = full
+            .split_once(biorouter_mcp::DETAILED_USAGE_GUIDE_SEPARATOR)
+            .expect("standalone instructions include both sections");
+        assert!(short.contains("immediately callable availableTools"));
+        assert!(!short.contains("validates the entire bounded batch"));
+        assert!(guide.contains("validates the entire bounded batch"));
+        assert!(!guide.contains(biorouter_mcp::DETAILED_USAGE_GUIDE_SEPARATOR));
+    }
+
+    #[test]
     fn the_server_instructions_do_not_teach_the_rejected_verb() {
-        let source = include_str!("extension_manager_extension.rs");
-        let line = source
+        let line = super::EXTENSION_MANAGER_SHORT_INSTRUCTIONS
             .lines()
             .find(|line| line.contains("- manage_extensions:"))
             .expect("the instruction bullet must exist");
@@ -4866,10 +4893,7 @@ mod tests {
                 "{resource_tool} must not be advertised without resource support"
             );
         }
-        let instructions = client
-            .get_info()
-            .and_then(|info| info.instructions.as_deref())
-            .expect("Extension Manager instructions");
+        let instructions = EXTENSION_MANAGER_SHORT_INSTRUCTIONS;
         assert!(instructions.contains("only when they appear in the current tool catalog"));
         assert!(instructions.contains("omitted when no loaded extension supports resources"));
         assert!(instructions.contains("immediately callable availableTools"));

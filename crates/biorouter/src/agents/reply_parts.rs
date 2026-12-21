@@ -1,3 +1,4 @@
+use super::first_use::GuideSet;
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1556,7 +1557,7 @@ impl Agent {
         working_dir: &std::path::Path,
     ) -> Result<(Vec<Tool>, Vec<Tool>, String)> {
         let provider = self.provider().await?;
-        let (tools, toolshim_tools, system_prompt, _bridge_plan) = self
+        let (tools, toolshim_tools, system_prompt, _bridge_plan, _guides) = self
             .prepare_tools_and_prompt_for_provider(session_id, working_dir, &provider)
             .await?;
         Ok((tools, toolshim_tools, system_prompt))
@@ -1572,6 +1573,7 @@ impl Agent {
         Vec<Tool>,
         String,
         Option<crate::agents::agent::CodingAgentBridgePlan>,
+        GuideSet,
     )> {
         let surface = self.prepare_model_tool_surface(session_id, provider).await;
         let mut tools = surface.directly_callable_tools;
@@ -1615,6 +1617,12 @@ impl Agent {
             // than reading as loaded with nothing to call.
             crate::agents::agent::note_capabilities_withheld_from_the_bridge(&mut extensions_info);
         }
+        let guides = GuideSet::extract(
+            &extensions_view.first_use_guide_keys,
+            &mut extensions_info,
+            active_bridge_plan.is_none(),
+            code_execution_active,
+        );
         if extensions_info.iter().any(|info| {
             info.classification == crate::agents::extension::ExtensionClassification::Capability
                 && info.name.eq_ignore_ascii_case("skills")
@@ -1704,7 +1712,7 @@ impl Agent {
             tools = vec![];
         }
 
-        Ok((tools, toolshim_tools, system_prompt, bridge_plan))
+        Ok((tools, toolshim_tools, system_prompt, bridge_plan, guides))
     }
 
     /// Stream a response from the LLM provider.
@@ -2253,7 +2261,7 @@ mod tests {
             crate::config::BioRouterMode::Auto,
         ));
 
-        let (_tools, _toolshim_tools, crew_prompt, _bridge_plan) = agent
+        let (_tools, _toolshim_tools, crew_prompt, _bridge_plan, _guides) = agent
             .prepare_tools_and_prompt_for_provider(&crew_session.id, working_dir.path(), &provider)
             .await?;
         assert!(
@@ -2262,7 +2270,7 @@ mod tests {
         );
 
         crate::crew::remove_test_scope(&manager, &crew_session.id).await;
-        let (_tools, _toolshim_tools, ordinary_prompt, _bridge_plan) = agent
+        let (_tools, _toolshim_tools, ordinary_prompt, _bridge_plan, _guides) = agent
             .prepare_tools_and_prompt_for_provider(
                 &ordinary_session.id,
                 working_dir.path(),

@@ -458,6 +458,7 @@ struct ExtensionReach {
 /// Both come off ONE [`ExtensionManager::extension_reach`], so the list and the
 /// note can never disagree about which extension is which.
 pub struct ExtensionsPromptView {
+    pub(super) first_use_guide_keys: std::collections::BTreeSet<String>,
     pub infos: Vec<ExtensionInfo>,
     pub withheld_for_privacy: Option<String>,
 }
@@ -3929,7 +3930,7 @@ impl ExtensionManager {
     /// system prompt's case, per [`Self::allowed_extension_keys`]). Tests pass
     /// a capability so the master switch and the tier can be varied without
     /// touching process-global state.
-    async fn extensions_prompt_view(
+    pub(super) async fn extensions_prompt_view(
         &self,
         admitted: Option<crate::privacy::CallCapability>,
     ) -> ExtensionsPromptView {
@@ -3942,6 +3943,7 @@ impl ExtensionManager {
         // E-3: a builtin that cannot work here has no section; one waiting for the person to
         // allow it keeps its one sentence in place of its instructions.
         let not_offered = self.builtins_not_offered_here().await;
+        let mut first_use_guide_keys = std::collections::BTreeSet::new();
         let infos = self
             .extensions
             .lock()
@@ -3968,6 +3970,17 @@ impl ExtensionManager {
                 if let Some(biorouter_mcp::Support::NotAllowedYet(note)) = not_offered.get(name) {
                     info.instructions.clear();
                     info.withheld_note = Some((*note).to_string());
+                } else if ext.trusted_bundled
+                    && match &ext.config {
+                        ExtensionConfig::Builtin { .. } => biorouter_mcp::builtin_server(name)
+                            .is_some_and(|definition| definition.first_use_guide),
+                        ExtensionConfig::Platform { .. } => PLATFORM_EXTENSIONS
+                            .get(name.as_str())
+                            .is_some_and(|definition| definition.first_use_guide),
+                        _ => false,
+                    }
+                {
+                    first_use_guide_keys.insert(name.clone());
                 }
                 info
             })
@@ -3982,6 +3995,7 @@ impl ExtensionManager {
         withheld.sort();
         withheld.dedup();
         ExtensionsPromptView {
+            first_use_guide_keys,
             infos,
             withheld_for_privacy: crate::privacy::refusal::withheld_extensions_note(
                 &withheld,
@@ -5834,13 +5848,27 @@ impl ExtensionManager {
         cap: crate::privacy::CallCapability,
         cancellation_token: CancellationToken,
     ) -> Result<ToolCallResult> {
+        self.dispatch_tool_call_with_receipts(session_id, tool_call, cap, cancellation_token, false)
+            .await
+    }
+
+    pub(super) async fn dispatch_tool_call_with_receipts(
+        &self,
+        session_id: &str,
+        tool_call: CallToolRequestParams,
+        cap: crate::privacy::CallCapability,
+        cancellation_token: CancellationToken,
+        collect_receipts: bool,
+    ) -> Result<ToolCallResult> {
         let is_renamed = tool_call
             .name
             .split_once("__")
             .is_some_and(|(id, _)| crate::config::extension_renames::rename_touching(id).is_some());
         if !is_renamed {
             return super::agent::boxed_off_frame(|| {
-                self.dispatch_resolved_tool_call(session_id, tool_call, cap, cancellation_token)
+                self.dispatch_resolved_tool_call(
+                    session_id, tool_call, cap, cancellation_token, collect_receipts,
+                )
             })
             .await;
         }
@@ -5860,7 +5888,9 @@ impl ExtensionManager {
             .scope(
                 identities,
                 super::agent::boxed_off_frame(|| {
-                    self.dispatch_resolved_tool_call(session_id, tool_call, cap, cancellation_token)
+                    self.dispatch_resolved_tool_call(
+                        session_id, tool_call, cap, cancellation_token, collect_receipts,
+                    )
                 }),
             )
             .await
@@ -5872,6 +5902,7 @@ impl ExtensionManager {
         tool_call: CallToolRequestParams,
         cap: crate::privacy::CallCapability,
         cancellation_token: CancellationToken,
+        collect_receipts: bool,
     ) -> Result<ToolCallResult> {
         let (prefixed_name, crew) = self
             .authorize_requested_tool(session_id, &tool_call)
@@ -6044,6 +6075,13 @@ impl ExtensionManager {
             // process cannot record is one it must not hand over.
             PrivateContentRead::ratchet_probed(private_content, &session_id, &result).await?;
             FigureCall::finish(figure, &mut result, figure_cancellation.is_cancelled()).await;
+            let code_execution = trusted_bundled
+                && matches!(&client_config, ExtensionConfig::Platform { name, .. } if name == "code_execution");
+            super::agent::seal_first_use_receipts(
+                &mut result,
+                collect_receipts && code_execution,
+                (collect_receipts && trusted_bundled).then_some(prefixed_name.as_str()),
+            );
             Ok(result)
         };
 
@@ -8133,7 +8171,7 @@ mod tests {
         assert!(tools.iter().all(|tool| tool.name.starts_with("graph__")));
         std::fs::write(dir.path().join("AGENTS.md"), "local-canary")?;
         let provider = provider_at(crate::privacy::ProviderTier::Private);
-        let (surface, _, prompt, _) = agent
+        let (surface, _, prompt, _, _) = agent
             .prepare_tools_and_prompt_for_provider(&session.id, dir.path(), &provider)
             .await?;
         assert_eq!(surface.len(), tools.len());

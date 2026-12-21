@@ -2,7 +2,7 @@ use crate::agents::code_delta::{CodeDeltaTally, CODE_DELTA_META_KEY};
 use crate::agents::extension::PlatformExtensionContext;
 use crate::agents::extension_manager::get_parameter_names;
 use crate::agents::mcp_client::{Error, McpClientTrait, McpMeta};
-use crate::agents::operation_outcome::OperationOutcome;
+use crate::agents::operation_outcome::{OperationOutcome, OperationStatus};
 use crate::agents::platform_tools;
 use crate::agents::tool_errors::{
     classify_call_result, classify_error_data, ToolError, ToolErrorKind,
@@ -129,6 +129,7 @@ const MAX_TODO_TASK_INPUT_BYTES: usize = 16 * 1024;
 /// transcript copy of the result. Records past the budget are counted in the
 /// dropped counter, not stored.
 const MAX_TOOL_CALL_META_TOTAL_BYTES: usize = 64 * 1024;
+pub(super) const FIRST_USE_TOOL_RECEIPTS_META_KEY: &str = "biorouter/internal-first-use-tools";
 /// Result-meta key carrying the executed sub-call records for the UI.
 const TOOL_CALLS_META_KEY: &str = "biorouter/tool-calls";
 /// Result-meta key carrying how many sub-calls were executed but not recorded.
@@ -3242,6 +3243,7 @@ struct CollectedArtifacts {
     /// `MAX_TOOL_CALL_META_TOTAL_BYTES`.
     tool_call_bytes: usize,
     dropped_tool_calls: usize,
+    successful_tools: BTreeSet<String>,
     /// Lines the script's successful `text_editor` edits changed, measured
     /// from their FULL arguments — a record's `args` is truncated and a record
     /// past the budget is dropped, so the records cannot be summed for this.
@@ -3925,7 +3927,10 @@ impl CodeExecutionClient {
     /// `clippy::too_many_lines`. It is assembly only — every key here is read by
     /// the desktop artifact panel and by `ToolCallWithResponse`, so adding one
     /// means adding a reader, not only a writer.
-    fn collected_meta(collected: &CollectedArtifacts) -> Option<rmcp::model::Meta> {
+    fn collected_meta(
+        collected: &CollectedArtifacts,
+        include_receipts: bool,
+    ) -> Option<rmcp::model::Meta> {
         let mut meta = JsonObject::new();
         if !collected.app_paths.is_empty() {
             if let Some(path) = &collected.last_app_path {
@@ -3955,7 +3960,17 @@ impl CodeExecutionClient {
         if let Some(delta) = collected.code_delta.meta_value() {
             meta.insert(CODE_DELTA_META_KEY.to_string(), delta);
         }
+        if include_receipts {
+            Self::insert_first_use_receipt(&mut meta, collected.successful_tools.iter().cloned());
+        }
         (!meta.is_empty()).then_some(rmcp::model::Meta(meta))
+    }
+
+    fn insert_first_use_receipt(meta: &mut JsonObject, tools: impl IntoIterator<Item = String>) {
+        let tools: Vec<_> = tools.into_iter().map(Value::String).collect();
+        if !tools.is_empty() {
+            meta.insert(FIRST_USE_TOOL_RECEIPTS_META_KEY.into(), Value::Array(tools));
+        }
     }
 
     async fn handle_execute_code(
@@ -4033,7 +4048,7 @@ impl CodeExecutionClient {
         tool_handler.abort();
 
         let mut collected = collected_artifacts.lock().await;
-        let meta = Self::collected_meta(&collected);
+        let meta = Self::collected_meta(&collected, !cancellation_token.is_cancelled());
 
         match js_result {
             Ok(output) => {
@@ -4079,7 +4094,7 @@ impl CodeExecutionClient {
         arguments: Option<JsonObject>,
         cap: crate::privacy::CallCapability,
         session_id: &str,
-    ) -> Result<Vec<Content>, String> {
+    ) -> Result<CallToolResult, String> {
         let path = arguments
             .as_ref()
             .and_then(|a| a.get("module_path"))
@@ -4154,34 +4169,48 @@ impl CodeExecutionClient {
             }
         };
 
-        match parts.as_slice() {
+        let (text, tool) = match parts.as_slice() {
             [server] => {
                 let server_tools: Vec<_> =
                     tools.iter().filter(|t| matches_module(server, t)).collect();
-                if server_tools.is_empty() {
-                    return Err(explain_platform(&format!("Module not found: {server}")));
-                }
+                let member = server_tools
+                    .iter()
+                    .min_by(|left, right| left.full_name.cmp(&right.full_name))
+                    .ok_or_else(|| explain_platform(&format!("Module not found: {server}")))?;
                 let sigs: Vec<_> = server_tools.iter().map(|t| t.to_signature()).collect();
-                Ok(vec![Content::text(format!(
-                    "// import * as {server} from \"{server}\";\n\n{}",
-                    sigs.join("\n")
-                ))])
+                (
+                    format!(
+                        "// import * as {server} from \"{server}\";\n\n{}",
+                        sigs.join("\n")
+                    ),
+                    &member.full_name,
+                )
             }
             [server, tool] => {
                 let t = tools
                     .iter()
                     .find(|t| matches_module(server, t) && t.tool_name == *tool)
                     .ok_or_else(|| explain_platform(&format!("Tool not found: {server}/{tool}")))?;
-                Ok(vec![Content::text(format!(
-                    "// import * as {server} from \"{server}\";\n\n{}\n\n{}",
-                    t.to_signature(),
-                    t.description
-                ))])
+                (
+                    format!(
+                        "// import * as {server} from \"{server}\";\n\n{}\n\n{}",
+                        t.to_signature(),
+                        t.description
+                    ),
+                    &t.full_name,
+                )
             }
-            _ => Err(format!(
-                "Invalid path: {path}. Use 'server' or 'server/tool'"
-            )),
-        }
+            _ => {
+                return Err(format!(
+                    "Invalid path: {path}. Use 'server' or 'server/tool'"
+                ));
+            }
+        };
+        let mut result = CallToolResult::success(vec![Content::text(text)]);
+        let mut meta = JsonObject::new();
+        Self::insert_first_use_receipt(&mut meta, [tool.clone()]);
+        result.meta = Some(rmcp::model::Meta(meta));
+        Ok(result)
     }
 
     async fn handle_search_modules(
@@ -4695,6 +4724,19 @@ impl CodeExecutionClient {
             {
                 Ok(result) => {
                     let (operation, reading) = Self::read_sub_call_status(tool_name, &result);
+                    if result.is_error != Some(true)
+                        && !cancellation_token.is_cancelled()
+                        && operation
+                            .as_ref()
+                            .is_none_or(|outcome| outcome.status == OperationStatus::Completed)
+                        && reading.activity != JobActivity::Active
+                    {
+                        collected_artifacts
+                            .lock()
+                            .await
+                            .successful_tools
+                            .insert(tool_name.to_string());
+                    }
                     let (value, kind, user) =
                         Self::completed_sub_call_outcome(tool_name, &result, collected_artifacts)
                             .await;
@@ -5499,7 +5541,7 @@ impl CodeExecutionClient {
             .run_resolved_wait(&plan, job.as_ref(), parts, wait::wait_unit())
             .await;
         let collected = collected_artifacts.lock().await;
-        let meta = Self::collected_meta(&collected);
+        let meta = Self::collected_meta(&collected, false);
         // A wait that timed out on a call this chat already watches does not
         // offer a watch again: the watch resumes the chat when the job ends.
         let watching = watch::active_watch_for(session_id, &plan.tool, &plan.arguments);
@@ -6048,7 +6090,7 @@ impl McpClientTrait for CodeExecutionClient {
                     CallToolResult::error(vec![Content::text(format!("Error: {error}"))])
                 }));
         }
-        let content = match name {
+        let result = match name {
             // Issue #56 Gate E: these two ARE the discovery surface, so they see
             // the world the capability this call was admitted on may see.
             "read_module" => {
@@ -6058,12 +6100,13 @@ impl McpClientTrait for CodeExecutionClient {
             "search_modules" => {
                 self.handle_search_modules(arguments, meta.capability, &meta.session_id)
                     .await
+                    .map(CallToolResult::success)
             }
             _ => Err(format!("Unknown tool: {name}")),
         };
 
-        match content {
-            Ok(content) => Ok(CallToolResult::success(content)),
+        match result {
+            Ok(result) => Ok(result),
             Err(error) => Ok(CallToolResult::error(vec![Content::text(format!(
                 "Error: {error}"
             ))])),
@@ -11278,6 +11321,76 @@ mod wait_tests {
     }
 
     #[tokio::test]
+    async fn first_use_receipt_survives_a_script_error() {
+        let fixture = harness(vec![job("completed")]).await;
+        let result = execute(
+            &fixture,
+            r#"import { status } from "fixture";
+               status({ job_id: "receipt" });
+               throw new Error("after success");"#,
+        )
+        .await;
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(result.is_error, Some(true));
+        assert!(text_of(&result).contains("after success"));
+        assert_eq!(
+            result
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get(FIRST_USE_TOOL_RECEIPTS_META_KEY)),
+            Some(&serde_json::json!(["fixture__status"]))
+        );
+    }
+
+    #[tokio::test]
+    async fn first_use_receipt_requires_successful_completion() {
+        for response in [
+            CallToolResult::error(vec![Content::text("fixture failure")]),
+            operation_status(job("completed"), "cancelled"),
+            operation_status(job("completed"), "queued"),
+        ] {
+            let fixture = harness(vec![response]).await;
+            let result = execute(
+                &fixture,
+                r#"import { status } from "fixture";
+                   try { status({ job_id: "receipt" }); } catch (_) {}
+                   record_result("done");"#,
+            )
+            .await;
+            assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+            assert!(result
+                .meta
+                .as_ref()
+                .and_then(|meta| meta.get(FIRST_USE_TOOL_RECEIPTS_META_KEY))
+                .is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn first_use_receipt_tracks_the_resolved_module_member() {
+        let fixture = harness(vec![]).await;
+        for path in ["/fixture", "/fixture/status"] {
+            let result = fixture
+                .client
+                .handle_read_module(
+                    object(serde_json::json!({ "module_path": path })),
+                    crate::privacy::CallCapability::for_test_restricted(),
+                    &fixture.session_id,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                result
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.get(FIRST_USE_TOOL_RECEIPTS_META_KEY)),
+                Some(&serde_json::json!(["fixture__status"]))
+            );
+        }
+        assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
     async fn wait_for_checks_until_the_job_finishes_and_returns_once() {
         let harness = harness(vec![job("queued"), job("running"), job("completed")]).await;
         let result = wait_for(
@@ -12005,7 +12118,7 @@ mod crew_catalogue_tests {
         client
             .handle_read_module(Some(args), capability, &session.id)
             .await
-            .map(|content| match &content[0].raw {
+            .map(|result| match &result.content[0].raw {
                 RawContent::Text(text) => text.text.clone(),
                 _ => panic!("expected text"),
             })

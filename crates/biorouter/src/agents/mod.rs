@@ -1,4 +1,6 @@
 pub(crate) mod agent;
+pub(crate) mod first_use;
+pub(crate) mod guide_projection;
 // BR-71 Task 36b: approval routing for agent-created sessions — the relay, the
 // single policy point for the two delegation bounds, and the escalation walk.
 pub mod approval_relay;

@@ -437,7 +437,7 @@ impl Agent {
                             reason = reason.as_deref().unwrap_or(""),
                             "PermissionRequest hook auto-approved tool call"
                         );
-                        let (req_id, tool_result) = self.dispatch_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session).await;
+                        let (req_id, tool_result) = self.dispatch_model_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session, true).await;
                         let mut futures = tool_futures.lock().await;
                         futures.push((req_id, match tool_result {
                             Ok(result) => tool_stream(
@@ -794,7 +794,7 @@ impl Agent {
                     // An install admission is carried on this dispatch's own result
                     // the moment it returns, and on nothing else: a refused dispatch
                     // drops it, and the result ends it.
-                    let dispatch = self.dispatch_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session);
+                    let dispatch = self.dispatch_model_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session, true);
                     let (req_id, tool_result) = if matches!(session_approval, SessionApproval::Ineligible) {
                         dispatch.await
                     } else {

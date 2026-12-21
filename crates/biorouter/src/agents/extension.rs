@@ -54,6 +54,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             todo_extension::EXTENSION_NAME,
             PlatformExtensionDef {
                 name: todo_extension::EXTENSION_NAME,
+                first_use_guide: false,
                 description:
                     "Keep a running checklist through a multi-step task, so Biorouter tracks \
                      what is done and what is left",
@@ -66,6 +67,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             "chatrecall",
             PlatformExtensionDef {
                 name: chatrecall_extension::EXTENSION_NAME,
+                first_use_guide: false,
                 description:
                     "Search your earlier chats and load a summary of one, so work you already \
                      did can be picked up here",
@@ -80,6 +82,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             "workspace",
             PlatformExtensionDef {
                 name: workspace_extension::EXTENSION_NAME,
+                first_use_guide: false,
                 description:
                     "Operate the Biorouter workspace: list, open and read conversations, send \
                      prompts, change tool sets, and run subagents in visible tabs",
@@ -106,6 +109,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             "extensionmanager",
             PlatformExtensionDef {
                 name: extension_manager_extension::EXTENSION_NAME,
+                first_use_guide: true,
                 // ⚠ A FRESH-INSTALL-ONLY fix. `inject_platform_extensions`
                 // takes the configured entry when one exists, so a
                 // `config.yaml` that already carries an `extensionmanager`
@@ -127,6 +131,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             skills_extension::EXTENSION_NAME,
             PlatformExtensionDef {
                 name: skills_extension::EXTENSION_NAME,
+                first_use_guide: false,
                 description: "Search the skills installed on this machine and load the one that \
                               matches the task in hand",
                 default_enabled: true,
@@ -138,6 +143,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             code_execution_extension::EXTENSION_NAME,
             PlatformExtensionDef {
                 name: code_execution_extension::EXTENSION_NAME,
+                first_use_guide: false,
                 description: "Execute JavaScript code in a sandboxed environment",
                 default_enabled: true,
                 client_factory: |ctx| {
@@ -150,6 +156,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             decisions_extension::EXTENSION_NAME,
             PlatformExtensionDef {
                 name: decisions_extension::EXTENSION_NAME,
+                first_use_guide: false,
                 description:
                     "Ask fast decision models typed questions (yes or no, a choice, a score) \
                      about many pieces of text at once, and get probabilities back",
@@ -167,6 +174,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             crate::dictation::activation::EXTENSION_KEY,
             PlatformExtensionDef {
                 name: dictionary_extension::EXTENSION_NAME,
+                first_use_guide: false,
                 description: "Suggest dictionary words from chats and add the terms you ask for",
                 // Default ON (owner, 2026-11-19, replacing DD-51's off). This fills only an
                 // absent entry (`config::extensions::inject_platform_extensions`), so a
@@ -182,6 +190,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             crate::security::browser_use::EXTENSION_KEY,
             PlatformExtensionDef {
                 name: browser_extension::EXTENSION_NAME,
+                first_use_guide: false,
                 description: "Browse and use websites in Biorouter's own browser. You allow it \
                               from the chat, and Stop stays above the composer.",
                 // On by default, like Biorouter Copilot (BB-09). Being on offers the tools;
@@ -195,6 +204,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
 
         map.insert("crew", PlatformExtensionDef {
             name: crate::agents::crew_extension::EXTENSION_NAME,
+            first_use_guide: false,
             description: "Use saved Crew connections and human-approved channel context and agent posting",
             default_enabled: true,
             client_factory: |ctx| Box::new(crate::agents::crew_extension::CrewClient::new(ctx)),
@@ -211,6 +221,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             models_extension::EXTENSION_NAME,
             PlatformExtensionDef {
                 name: models_extension::EXTENSION_NAME,
+                first_use_guide: false,
                 description:
                     "Set up providers and models from a chat, each change on your approval",
                 default_enabled: true,
@@ -221,6 +232,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
             settings_extension::EXTENSION_NAME,
             PlatformExtensionDef {
                 name: settings_extension::EXTENSION_NAME,
+                first_use_guide: false,
                 description: "Change Biorouter's own settings from a chat when you ask",
                 default_enabled: true,
                 client_factory: |ctx| Box::new(settings_extension::SettingsClient::new(ctx)),
@@ -256,6 +268,7 @@ pub struct PlatformExtensionContext {
 
 #[derive(Debug, Clone)]
 pub struct PlatformExtensionDef {
+    pub first_use_guide: bool,
     pub name: &'static str,
     pub description: &'static str,
     pub default_enabled: bool,

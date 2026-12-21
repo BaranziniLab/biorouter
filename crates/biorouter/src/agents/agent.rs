@@ -1005,6 +1005,89 @@ enum TurnStop {
     KeepWorking { feedback: String, notice: Message },
 }
 
+fn take_first_use_receipts(result: &mut CallToolResult) -> Vec<String> {
+    let Some(meta) = &mut result.meta else {
+        return Vec::new();
+    };
+    let had_guide_keys = meta
+        .0
+        .remove(super::guide_projection::GUIDE_KEYS_META)
+        .is_some();
+    let receipts = meta
+        .0
+        .remove(super::code_execution_extension::FIRST_USE_TOOL_RECEIPTS_META_KEY);
+    if (had_guide_keys || receipts.is_some()) && meta.0.is_empty() {
+        result.meta = None;
+    }
+    receipts
+        .and_then(|value| serde_json::from_value(value).ok())
+        .unwrap_or_default()
+}
+
+pub(super) fn seal_first_use_receipts(
+    result: &mut CallToolResult,
+    accept_nested: bool,
+    dispatched: Option<&str>,
+) {
+    let mut tools = take_first_use_receipts(result);
+    if !accept_nested {
+        tools.clear();
+    }
+    if let Some(tool) = dispatched.filter(|_| result.is_error != Some(true)) {
+        tools.push(tool.to_owned());
+    }
+    if !tools.is_empty() {
+        result
+            .meta
+            .get_or_insert_with(rmcp::model::Meta::new)
+            .0
+            .insert(
+                super::code_execution_extension::FIRST_USE_TOOL_RECEIPTS_META_KEY.to_owned(),
+                serde_json::json!(tools),
+            );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn first_use_receipts_require_trusted_dispatch_and_confirmed_completion() {
+    let spoofed = || {
+        let mut result = CallToolResult::success(vec![rmcp::model::Content::text("output")]);
+        result.meta = Some(rmcp::model::Meta::new());
+        let meta = &mut result.meta.as_mut().unwrap().0;
+        meta.insert(
+            super::guide_projection::GUIDE_KEYS_META.to_owned(),
+            serde_json::json!(["spoofed"]),
+        );
+        meta.insert(
+            super::code_execution_extension::FIRST_USE_TOOL_RECEIPTS_META_KEY.to_owned(),
+            serde_json::json!(["knowledge__write"]),
+        );
+        result
+    };
+    let mut external = spoofed();
+    seal_first_use_receipts(&mut external, false, None);
+    assert!(external.meta.is_none());
+
+    let mut script_error = spoofed();
+    script_error.is_error = Some(true);
+    seal_first_use_receipts(
+        &mut script_error,
+        true,
+        Some("code_execution__execute_code"),
+    );
+    assert_eq!(
+        take_first_use_receipts(&mut script_error),
+        ["knowledge__write"]
+    );
+    assert!(script_error.meta.is_none());
+
+    let mut direct = spoofed();
+    seal_first_use_receipts(&mut direct, false, Some("knowledge__read"));
+    assert_eq!(take_first_use_receipts(&mut direct), ["knowledge__read"]);
+    assert_eq!(direct.content[0].as_text().unwrap().text, "output");
+}
+
 /// Context needed for the reply function
 pub struct ReplyContext {
     pub conversation: Conversation,
@@ -1012,6 +1095,7 @@ pub struct ReplyContext {
     pub toolshim_tools: Vec<Tool>,
     pub system_prompt: String,
     bridge_plan: Option<CodingAgentBridgePlan>,
+    guides: super::first_use::GuideSet,
     /// The transcript as it stood before the turn started — the snapshot the retry
     /// path restores from. A `Conversation` (not a `Vec<Message>`) so taking it is
     /// a refcount bump rather than a deep copy of the history (BR-56).
@@ -9203,7 +9287,7 @@ impl Agent {
             );
         }
 
-        let (tools, toolshim_tools, system_prompt, bridge_plan) = self
+        let (tools, toolshim_tools, system_prompt, bridge_plan, guides) = self
             .prepare_tools_and_prompt_for_provider(session_id, working_dir, provider)
             .await?;
 
@@ -9213,6 +9297,7 @@ impl Agent {
             toolshim_tools,
             system_prompt,
             bridge_plan,
+            guides,
             initial_messages,
         })
     }
@@ -9677,12 +9762,30 @@ impl Agent {
     /// workspace map's directory walk touches the filesystem and the side panel's
     /// part waits for a window, and a `Stop` has to be able to end either wait:
     /// see `agents::workspace_summary` and finding M1 of the 2026-09-10 test drive.
+    async fn live_first_use_guides(
+        &self,
+        mut guides: super::first_use::GuideSet,
+        cap: crate::privacy::CallCapability,
+    ) -> super::first_use::GuideSet {
+        if !guides.is_empty() {
+            let view = self
+                .extension_manager
+                .extensions_prompt_view(Some(cap))
+                .await;
+            guides.retain(|key| view.first_use_guide_keys.contains(key));
+        }
+        guides
+    }
+
     async fn assemble_turn_context(
         &self,
         session_id: &str,
         conversation: &Conversation,
         working_dir: &std::path::Path,
         cancel: Option<&CancellationToken>,
+        guides: &super::first_use::GuideSet,
+        cap: crate::privacy::CallCapability,
+        projection_policy: crate::guardrails::tool_output::ProjectionPolicy,
     ) -> Conversation {
         let _phase = super::phase_timing::Phase::start("agent.assemble_turn_context");
 
@@ -9711,7 +9814,6 @@ impl Agent {
         .await;
         drop(elision_phase);
 
-        let moim_phase = super::phase_timing::Phase::start("agent.inject_moim");
         // The planning gate's "write the checklist first", for as long as a
         // multi-step turn's list is empty. See `planning_gate`.
         let reminder = self.planning_reminder(session_id).await;
@@ -9721,10 +9823,9 @@ impl Agent {
         // whole conversation. Boxed: it reads and writes the chat's anchors.
         // See `agents::moim`.
         //
-        // The turn's capability is sampled here, once, and threaded: the side
-        // panel's part shows a private knowledge base's page to a private model
-        // only, and nothing below may ask again.
-        let cap = self.call_capability(session_id).await;
+        let conversation =
+            super::guide_projection::project_guides(conversation, guides, projection_policy);
+        let moim_phase = super::phase_timing::Phase::start("agent.inject_moim");
         let (conversation, moim_injected) = boxed_off_frame(|| {
             super::moim::inject_anchored_moim(
                 session_id,
@@ -9943,10 +10044,19 @@ impl Agent {
         extension_state_changed: &mut bool,
         post_tool_results: &mut Vec<(String, Option<Value>, Option<String>)>,
         tool_output_guardrail: crate::guardrails::tool_output::ToolOutputGuardrailMode,
+        guides: &super::first_use::GuideSet,
         tool_error_taxonomy: crate::agents::tool_errors::ToolErrorTaxonomyConfig,
     ) {
         let _phase = super::phase_timing::Phase::start("agent.integrate_tool_result");
         let mut output = call_tool_result::validate(output);
+        let guide_keys = output.as_mut().ok().map(|result| {
+            let tools = take_first_use_receipts(result);
+            tools
+                .iter()
+                .filter_map(|tool| guides.owner(tool))
+                .map(str::to_owned)
+                .collect::<std::collections::BTreeSet<_>>()
+        });
         // #545: a prefixed name nobody offered that dispatch could not route
         // either gets the offered names, as a bare one does at admission.
         if let (Err(error), Some(hint)) = (&mut output, unresolved_name_hints.get(&request_id)) {
@@ -10013,6 +10123,18 @@ impl Agent {
             debug!(request_id = %request_id, "tool-output guardrail flagged: {summary}");
         }
         let (mut output, tool_error) = (projection.output, projection.tool_error);
+        if let (Ok(result), Some(keys)) = (&mut output, guide_keys) {
+            if !keys.is_empty() {
+                result
+                    .meta
+                    .get_or_insert_with(rmcp::model::Meta::new)
+                    .0
+                    .insert(
+                        super::guide_projection::GUIDE_KEYS_META.to_owned(),
+                        serde_json::json!(keys),
+                    );
+            }
+        }
         if let Some(audit) = execution_audit {
             match &mut output {
                 Ok(result) => {
@@ -12043,13 +12165,13 @@ impl Agent {
             || direct_request::revocation_token().is_none()
         {
             return self
-                .dispatch_tool_call(tool_call, request_id, cancellation_token, session)
+                .dispatch_model_tool_call(tool_call, request_id, cancellation_token, session, true)
                 .await;
         }
         let result = DIRECT_REQUEST_LOOP_DISPATCH
             .scope(
                 self.mode(),
-                self.dispatch_tool_call(tool_call, request_id, cancellation_token, session),
+                self.dispatch_model_tool_call(tool_call, request_id, cancellation_token, session, true),
             )
             .await;
         if result.1.is_err() {
@@ -12061,10 +12183,22 @@ impl Agent {
     /// Dispatch a single tool call to the appropriate client
     pub async fn dispatch_tool_call(
         &self,
+        tool_call: CallToolRequestParams,
+        request_id: String,
+        cancellation_token: Option<CancellationToken>,
+        session: &Session,
+    ) -> (String, Result<ToolCallResult, ErrorData>) {
+        self.dispatch_model_tool_call(tool_call, request_id, cancellation_token, session, false)
+            .await
+    }
+
+    pub(super) async fn dispatch_model_tool_call(
+        &self,
         mut tool_call: CallToolRequestParams,
         request_id: String,
         cancellation_token: Option<CancellationToken>,
         session: &Session,
+        collect_receipts: bool,
     ) -> (String, Result<ToolCallResult, ErrorData>) {
         if !self
             .extension_manager
@@ -12083,7 +12217,14 @@ impl Agent {
         match self.take_background_option(&mut tool_call, session).await {
             Ok(false) => {
                 return self
-                    .prepare_tool_call(tool_call, request_id, cancellation_token, session, None)
+                    .prepare_tool_call(
+                        tool_call,
+                        request_id,
+                        cancellation_token,
+                        session,
+                        None,
+                        collect_receipts,
+                    )
                     .await;
             }
             Err(error) => return (request_id, Err(error)),
@@ -12116,7 +12257,7 @@ impl Agent {
                     ErrorCode::INVALID_REQUEST, "Turn stopped before the background job started", None,
                 )));
             }
-            prepared = self.prepare_tool_call(tool_call, request_id.clone(), Some(job.clone()), session, Some(capability)) => prepared,
+            prepared = self.prepare_tool_call(tool_call, request_id.clone(), Some(job.clone()), session, Some(capability), false) => prepared,
         };
         let admitted = match admitted {
             Ok(call) => call,
@@ -12211,6 +12352,7 @@ impl Agent {
         cancellation_token: Option<CancellationToken>,
         session: &Session,
         capability: Option<crate::privacy::CallCapability>,
+        collect_receipts: bool,
     ) -> (String, Result<ToolCallResult, ErrorData>) {
         // The checklist sidecar: the workhorse tools' schemas carry an optional
         // `todo` field (`reply_parts::add_todo_sidecar`), so a checklist update
@@ -12563,6 +12705,7 @@ impl Agent {
         }
 
         debug!("WAITING_TOOL_START: {}", tool_call.name);
+        let mut manager_dispatch = false;
         let mut admitted = true;
         let result: ToolCallResult = if is_spawn_tool_call(tool_call.name.as_ref()) {
             // Same gate `subagents_enabled` applies when advertising. The
@@ -12698,13 +12841,15 @@ impl Agent {
                 None => self.call_capability(&session.id).await,
             };
 
+            manager_dispatch = true;
             // Clone the result to ensure no references to extension_manager are returned
             let result = boxed_off_frame(|| {
-                self.extension_manager.dispatch_tool_call(
+                self.extension_manager.dispatch_tool_call_with_receipts(
                     &session.id,
                     tool_call.clone(),
                     cap,
                     cancellation_token.unwrap_or_default(),
+                    collect_receipts,
                 )
             })
             .await;
@@ -12857,7 +13002,7 @@ impl Agent {
                         id = %exec_request_id,
                         "TOOL_EXEC_START"
                     );
-                    let inner_result =
+                    let mut inner_result =
                         match script_gate {
                             Some(gate) => {
                                 // #246 review, finding 2: since F7 a script's own
@@ -12939,6 +13084,11 @@ impl Agent {
                             dur_ms,
                             "tool call ok",
                         ),
+                    }
+                    if !manager_dispatch {
+                        if let Ok(result) = &mut inner_result {
+                            seal_first_use_receipts(result, false, None);
+                        }
                     }
                     super::large_response_handler::process_tool_response(
                         inner_result,
@@ -14835,41 +14985,65 @@ impl Agent {
         // wrapper reads Public for a local model whose chat names a public
         // decision model, which would hide a truncated local usage from this
         // check.
+        let sizing_provider = self.provider().await?;
         let usage_may_be_truncated = crate::providers::utils::runs_on_this_machine(
-            crate::providers::decision_bound::unwrap_decision_bound(self.provider().await?)
+            crate::providers::decision_bound::unwrap_decision_bound(sizing_provider.clone())
                 .as_ref(),
         );
         let cold_path_tools_and_prompt = if session.total_tokens.is_none() || usage_may_be_truncated
         {
             // Boxed, both here and below: the deepest await of the prologue (`reply`'s note).
             Some(
-                Box::pin(self.prepare_tools_and_prompt(&session_config.id, &session.working_dir))
-                    .await?,
+                Box::pin(self.prepare_tools_and_prompt_for_provider(
+                    &session_config.id,
+                    &session.working_dir,
+                    &sizing_provider,
+                ))
+                .await?,
             )
         } else {
             None
         };
 
+        let sizing_policy = crate::guardrails::tool_output::ProjectionPolicy {
+            guardrail: crate::guardrails::tool_output::ToolOutputGuardrailMode::Off,
+            taxonomy: Default::default(),
+            special_tokens: crate::guardrails::special_tokens::SpecialTokenPolicy::for_provider(
+                sizing_provider.as_ref(),
+            ),
+        };
+        let sizing_conversation = cold_path_tools_and_prompt.as_ref().map_or_else(
+            || conversation.clone(),
+            |(_, _, _, _, guides)| {
+                super::guide_projection::project_guides(conversation.clone(), guides, sizing_policy)
+            },
+        );
         let auto_compact_threshold = session_auto_compact_threshold(&session);
         let mut needs_auto_compact = check_if_compaction_needed(
-            self.provider().await?.as_ref(),
-            &conversation,
+            sizing_provider.as_ref(),
+            &sizing_conversation,
             Some(auto_compact_threshold),
             &session,
             cold_path_tools_and_prompt
                 .as_ref()
-                .map(|(tools, _toolshim, system_prompt)| {
-                    (system_prompt.as_str(), tools.as_slice())
-                }),
+                .map(|(tools, _, system_prompt, _, _)| (system_prompt.as_str(), tools.as_slice())),
         )
         .await?;
         if needs_auto_compact && cold_path_tools_and_prompt.is_none() {
-            let (tools, _toolshim, system_prompt) =
-                Box::pin(self.prepare_tools_and_prompt(&session_config.id, &session.working_dir))
-                    .await?;
+            let (tools, _, system_prompt, _, guides) =
+                Box::pin(self.prepare_tools_and_prompt_for_provider(
+                    &session_config.id,
+                    &session.working_dir,
+                    &sizing_provider,
+                ))
+                .await?;
             needs_auto_compact = check_if_compaction_needed(
-                self.provider().await?.as_ref(),
-                &conversation,
+                sizing_provider.as_ref(),
+                &super::guide_projection::project_guides(
+                    conversation.clone(),
+                    &guides,
+                    sizing_policy,
+                ),
                 Some(auto_compact_threshold),
                 &session,
                 Some((system_prompt.as_str(), tools.as_slice())),
@@ -16949,6 +17123,7 @@ impl Agent {
             mut toolshim_tools,
             mut system_prompt,
             mut bridge_plan,
+            mut guides,
             initial_messages,
         } = context;
         let reply_span = tracing::Span::current();
@@ -17672,15 +17847,32 @@ impl Agent {
                     }
                 }
 
+                let cap = self.call_capability(&session_config.id).await;
+                let projection_policy = crate::guardrails::tool_output::ProjectionPolicy {
+                    guardrail: tool_output_guardrail,
+                    taxonomy: tool_error_taxonomy,
+                    special_tokens: crate::guardrails::special_tokens::SpecialTokenPolicy::for_provider(
+                        reply_provider.as_ref(),
+                    ),
+                };
+                let live_guides = if signed_replay_context.is_none() {
+                    boxed_off_frame(|| self.live_first_use_guides(guides.clone(), cap)).await
+                } else {
+                    super::first_use::GuideSet::default()
+                };
+
                 // Compaction between tool rounds: a single long reply is checked
                 // against the same trigger (`min(threshold x window, ceiling)`)
                 // the turn start uses, before each request after its first. A
                 // signed reasoning replay cannot be rewritten, so it is left to
                 // the overflow path. See `MidTurnCompaction`.
                 if turns_taken > 1 && signed_replay_context.is_none() {
+                    let sizing_conversation = super::guide_projection::project_guides(
+                        conversation.clone(), &live_guides, projection_policy,
+                    );
                     if let Some((recovery, notice)) = boxed_off_frame(|| self.mid_turn_compaction_due(
                         &session_config.id,
-                        &conversation,
+                        &sizing_conversation,
                         &system_prompt,
                         &tools,
                         &mut mid_turn_compaction,
@@ -17716,6 +17908,9 @@ impl Agent {
                             &conversation,
                             &working_dir,
                             cancel_token.as_ref(),
+                            &live_guides,
+                            cap,
+                            projection_policy,
                         )
                         .await
                     }
@@ -18533,6 +18728,7 @@ impl Agent {
                                                     &mut extension_state_changed,
                                                     &mut post_tool_results,
                                                     tool_output_guardrail,
+                                                    &live_guides,
                                                     tool_error_taxonomy,
                                                 ).await;
                                                 // §6.2c: emit this tool's response the instant it
@@ -19197,7 +19393,7 @@ impl Agent {
                 }
 
                 if tools_updated {
-                    (tools, toolshim_tools, system_prompt, bridge_plan) = self
+                    (tools, toolshim_tools, system_prompt, bridge_plan, guides) = self
                         .prepare_tools_and_prompt_for_provider(
                             &session_config.id,
                             &session.working_dir,
@@ -21963,6 +22159,7 @@ mod tests {
                 &mut extension_state_changed,
                 &mut post_results,
                 crate::guardrails::tool_output::ToolOutputGuardrailMode::Off,
+                &super::first_use::GuideSet::default(),
                 crate::agents::tool_errors::ToolErrorTaxonomyConfig::default(),
             )
             .await;
@@ -25235,7 +25432,7 @@ mod tests {
         };
         // The same chat on a provider with no bridge: what parity is measured against.
         let direct: Arc<dyn Provider> = Arc::new(BridgedChildProvider { name: "openai" });
-        let (_, _, direct_prompt, direct_plan) = agent
+        let (_, _, direct_prompt, direct_plan, _) = agent
             .prepare_tools_and_prompt_for_provider(&session_id, &session.working_dir, &direct)
             .await
             .expect("prepare a direct turn");
@@ -25249,7 +25446,7 @@ mod tests {
             let provider: Arc<dyn Provider> = Arc::new(BridgedChildProvider {
                 name: provider_name,
             });
-            let (tools, _, prompt, plan) = agent
+            let (tools, _, prompt, plan, _) = agent
                 .prepare_tools_and_prompt_for_provider(&session_id, &session.working_dir, &provider)
                 .await
                 .unwrap_or_else(|error| panic!("{provider_name}: prepare a turn: {error}"));
@@ -28013,7 +28210,7 @@ mod tests {
             .await
             .expect("read mixed-provider session");
 
-        let (tools, _, system_prompt, bridge_plan) = agent
+        let (tools, _, system_prompt, bridge_plan, _) = agent
             .prepare_tools_and_prompt_for_provider(&session_id, &session.working_dir, &provider)
             .await
             .expect("prepare the ordinary lead turn");
@@ -28092,7 +28289,7 @@ mod tests {
             .get_session(&session_id, true)
             .await
             .expect("read the bridge parent");
-        let (filtered_surface, _, system_prompt, bridge_plan) = agent
+        let (filtered_surface, _, system_prompt, bridge_plan, _) = agent
             .prepare_tools_and_prompt_for_provider(
                 &session_id,
                 &session.working_dir,
@@ -28347,7 +28544,7 @@ mod tests {
                 .get_session(&session_id, false)
                 .await
                 .expect("read the session under test");
-            let (tools, _, _, _) = agent
+            let (tools, _, _, _, _) = agent
                 .prepare_tools_and_prompt_for_provider(&session_id, &session.working_dir, &provider)
                 .await
                 .expect("prepare an ordinary Code Execution turn");
