@@ -4,11 +4,23 @@
 > **Status:** Current (1.94.6, issues [#539](https://github.com/BaranziniLab/biorouter/issues/539) and [#544](https://github.com/BaranziniLab/biorouter/issues/544)).
 > **Audience:** end users who script the CLI, and developers working on the prompt (`crates/biorouter/src/agents/prompt_manager.rs`).
 
-Biorouter's stock system prompt (`crates/biorouter/src/prompts/system.md`) tells the model which
-tools it has this turn, how to use each one, how to carry a task through and verify it, what the
-frame around every tool result means, and the safety rules. There are three ways to put your own
-text in front of the model. Two of them add to the stock prompt. The third stands in for it, and
-since 1.94.6 it keeps a small core of Biorouter's own text after yours unless you ask it not to.
+Biorouter builds its stock system prompt from a shared core and model-specific guidance. Use
+`--system` or workflow instructions to append your own text, or provide a prompt file to
+supply your own base. A prompt file keeps the shared core in `compose` mode, which is the
+default. Set `replace` to supply the full base yourself.
+
+## Stock prompt variants
+
+All stock variants start with `system.md`, which includes `system_core.md`. The default variant
+uses that base on its own. The guided variant adds `system_guided.md` with more detailed
+planning, verification and tool-use guidance. Biorouter selects it for Flash model IDs,
+Baseten GLM model IDs and local models identified as large. The small-local variant adds
+both the guided overlay and `system_small_local.md`. The local model selection treats names
+containing `large` or declaring at least 24 billion parameters as large.
+
+Set `BIOROUTER_SYSTEM_PROMPT_VARIANT` to `default`, `guided` or `small_local` to pin the choice
+for a session. The chosen variant also affects tool availability. For example, the context
+tool requires the default variant and is subject to the chat's tool eligibility rules.
 
 ## Adding text to the stock prompt
 
@@ -41,38 +53,25 @@ safety rules.
 
 ### What the core keeps
 
-The core is `crates/biorouter/src/prompts/system_core.md`. It holds:
+The core is `crates/biorouter/src/prompts/system_core.md`. Both the stock prompt and
+composed prompt files use it. It includes `system_tool_state.md` for the effective tool roster
+and capability instructions, along with rules on completing and verifying tasks, tool
+schemas, waiting for pending work, untrusted tool output, guardrail notices and safety.
 
-- the tool state for this turn, shared word for word with the stock prompt
-  (`system_tool_state.md`): each enabled capability and loaded extension, its effective tool
-  roster and its own instructions, under one rule to call or claim only the tools a section's
-  `Tools:` line lists; where Biorouter Copilot has no tool this turn, it also carries one
-  sentence telling the model never to read or drive the screen, windows or apps through the
-  shell or a script
-  ([The shell rule without Copilot](../extensions/built-in/computer-controller.md#the-shell-rule-without-copilot));
-- the task rules: carry a task through to completion, read before editing, do not fabricate
-  paths, APIs or results, and verify before reporting a task complete;
-- one waiting line for each waiting tool on the roster (`shell_status`,
-  `code_execution__wait_for`), and none when neither is offered;
-- what the `<tool-output untrusted="true">` frame and the `[BIOROUTER GUARDRAIL]` line mean;
-- the safety rules: no secrets, no destructive or irreversible commands unless asked, no
-  fabricated facts, figures or citations.
-
-It leaves out the identity paragraph, the date, the checklist rules, the ambiguity and
-delegation rules, the batching and data-handling advice, tool routing, response formatting and
-the desktop control section. Put any of those you want in your file. Each capability's own
-instructions still arrive through the tool state, so the checklist tools, for example, still
-explain themselves.
+The stock base adds the Biorouter identity and date, task planning and checklists, ambiguity
+and delegation guidance, tool routing and response formatting. When you compose a prompt
+file, you can supply your own guidance in these areas. Capability instructions still arrive
+through the core.
 
 ### Developer guidance follows the roster
 
-The Developer capability's own instructions describe all of its tools. When a session offers
-only some of them (for example `available_tools: [shell]` in `config.yaml`), the core replaces
+The Developer capability's own instructions describe all of its tools. When a composed prompt offers
+only some of them (for example `available_tools: [shell]` in `config.yaml`), Biorouter replaces
 that text with a sentence for each tool on the roster, followed by the environment facts the
 capability reported: the operating system, the working directory, the shell, the container
 flag and, inside a git repository, the version control block. So a `shell`-only session is never
 told to prefer `text_editor` or to wait with `shell_status`. A session with the whole Developer
-roster keeps the capability's text unchanged. The stock prompt is not narrowed this way.
+roster keeps the capability's text unchanged.
 
 ### When the file does not render
 
@@ -85,8 +84,8 @@ all that remains, as before.
 
 - Subagents always replace: their prompt (`subagent_system.md`) already carries its own frame
   rules and never gains the core.
-- On a small local model the small-model overlay follows the core in `compose` mode, as it
-  follows the stock prompt. A `replace` file stays complete as written and gets no overlay.
+- In `compose` mode, the small-local variant adds its small-model overlay after the core.
+  The guided overlay is reserved for stock prompts. A `replace` file supplies its own base.
 - Tool descriptions travel separately from the system prompt, so neither mode changes them.
 
 ## What a non-interactive run is told

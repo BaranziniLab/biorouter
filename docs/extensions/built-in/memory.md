@@ -39,7 +39,7 @@ Later, you can ask:
 
 BioRouter recalls everything you have saved, as long as you instruct it to remember. This makes results more consistent across sessions.
 
-BioRouter loads all saved memories at the start of a session and includes them in every prompt sent to the LLM. For large or detailed instructions, store them in files and instruct BioRouter to reference those files:
+With Memory enabled, BioRouter can include up to 2,000 tokens of visible local memories in its prompt. You can ask it to search for a specific fact. Reading a global category still requires your approval. For longer instructions, save a file and ask BioRouter to refer to it.
 
 > _Remember that if I ask for help writing JavaScript, I want you to refer to "/path/to/javascript_notes.txt" and follow the instructions in that file._
 
@@ -61,7 +61,7 @@ BioRouter itself cannot take that shortcut on the global store. Reading, changin
 - The `/agent/call_tool` API is refused for the same reason.
 - BioRouter's memory server run on its own — `biorouter mcp memory`, for another MCP client outside the app — serves the project-local store only. Nothing there can ask you, so nothing there reaches the machine-wide store.
 
-With Code Execution enabled, the four built-in memory tools remain available as direct calls so their approvals can be shown separately. A global-memory approval applies to that call; a later write asks again. Coding agents using Biorouter's tool bridge follow the same consent requirement.
+With Code Execution enabled, the built-in memory operations remain available as direct calls so their approvals can be shown separately. A global-memory approval applies to that call; a later write asks again. Coding agents using Biorouter's tool bridge follow the same consent requirement.
 
 The project-local store is unaffected by all of this: it lives under the directory you opened, so it never crosses into another session.
 
@@ -104,7 +104,7 @@ Deleting is precise and it is final, in both directions.
 | Tool | Description |
 |------|-------------|
 | `remember_memory` | Store a memory in a category, with optional tags, in the local or global scope |
-| `retrieve_memories` | Read back stored memories |
+| `retrieve_memories` | Read stored memories or supply a `query` to find visible entries by category or text, ignoring case |
 | `remove_memory_category` | Delete an entire category of memories |
 | `remove_specific_memory` | Delete one stored memory, named in full |
 
@@ -125,13 +125,23 @@ BioRouter recognizes certain words as signals to store, retrieve or remove memor
 
 ## Knowledge and memory
 
-The Memory capability is best for short, durable facts and preferences that should ride along in every prompt. For larger bodies of structured knowledge — ingested documents, cross-referenced pages, a browsable graph — BioRouter's Knowledge feature is the better fit, and it stores its content separately under `~/.config/biorouter/knowledge/`. See [knowledge ingestion formats](../../knowledge-base/ingestion-format-roadmap.md) for what Knowledge can absorb.
+The Memory capability is best for short, durable facts and preferences that you use frequently. For larger bodies of structured knowledge — ingested documents, cross-referenced pages, a browsable graph — BioRouter's Knowledge feature is the better fit, and it stores its content separately under `~/.config/biorouter/knowledge/`. See [knowledge ingestion formats](../../knowledge-base/ingestion-format-roadmap.md) for what Knowledge can absorb.
+
+## Review suggested memories
+
+In the desktop app, open **Settings → Advanced → Memory → Review suggested memories**. Each suggestion shows its proposed fact, source chat, scope, destination, and privacy details when available. Choose **Approve** to make the fact available to eligible future chats or **Dismiss** to discard it. Use **Refresh suggestions** to reload the list.
+
+The first turn of an eligible new chat can start a background scan of earlier chats. The built-in **Daily Meditation** schedule runs the same scan at 3:00 AM by default. Open **Scheduler → Daily Meditation** to pause it or choose **Run now**. The built-in schedule previously updated Soul automatically. It now prepares suggestions that require your approval. Custom workflows keep their own instructions.
+
+Suggestions require the **Knowledge** capability. Choose the default in **Settings → Advanced → New chats start with**. Existing chats use their own capability selection. [Chat Recall](chat-recall.md) has a separate capability setting. Each scan examines up to 16 source chats. Eligible chats have been idle for at least three hours and contain at least ten visible user text messages. A scan can send the selected model up to 12,000 bytes of recent user text from one eligible chat. It can propose up to eight facts totaling at most 2,000 characters. Scheduled chats and active chats are skipped.
+
+Approved pages live in the `review-knowledge` ledger under the Biorouter configuration directory. **Project Knowledge** is tied to the source project folder. **Approved preferences** can be recalled across eligible projects. Recall checks both the source and destination privacy classifications. Private facts require an eligible private chat, and institution-bound facts require a compatible model affiliation.
+
+Choose **Revoke** before deleting the source chat to remove an approved page. Deleting the chat clears its review entries and blocks future recall. It can leave the approved page on disk in the isolated Knowledge store. Editing a message or changing the chat's privacy settings can also make a suggestion unavailable. Revocation stops future recall of that approval. Earlier revisions, chat history and exported copies can remain.
 
 ## Example usage
 
 This example makes BioRouter a knowledgeable research assistant by teaching it your lab's data-analysis standards. BioRouter stores the standards and recalls them when needed, so you do not have to repeat your project's requirements on every new task.
-
-> **Tip.** If you frequently work with analysis standards or other structured knowledge, BioRouter may offer to save them to memory for you when it detects a pattern in your workflow.
 
 To follow along, either open a new session in BioRouter Desktop, or start one from a terminal:
 

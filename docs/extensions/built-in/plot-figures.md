@@ -1,10 +1,8 @@
 # Plot figures
 
-> **What this is.** The reference for `render_figure` with kind `plot`: a figure drawn from a table with a short script of layers. It lists the fields, the words a script can use, the limits, and the sentences a call is answered with.
-> **Status:** Current. The vendored figure libraries and the figure worker's `vega` role were added on 2026-12-17; no figure kind uses them yet.
-> **Audience:** Agent and skill authors, and contributors who change the plot kit, its checks, its page or the figure libraries.
+> **Audience** Agent and skill authors who need interactive plot controls.
 
-A plot is the figure to draw first. The call carries a table and a script that names layers: points, lines, bars, error bars and the rest. Before any page is made, Biorouter runs the script once in a separate process and tells the model what it drew. The page then draws the same figure in the answer, and it opens in the side panel like any other figure. The other kinds are ready-made figures, examples and not a limit. They are listed in [Interactive answers with A2UI](auto-visualiser.md#visualization-types).
+Use [Vega-Lite](auto-visualiser.md#visualization-types) for static figures in chat. Use `render_figure` with kind `plot` when the figure needs controls such as sliders or playback frames. Give it a table and a script or declarative layers. Biorouter runs the plot in a separate process and returns a receipt before the page draws it. Call `describe_figure` with kind `plot` for the tool's guide.
 
 Every example on this page is a case in `crates/biorouter-mcp/src/autovisualiser/figure/plot-cases.json`, the file the Rust and JavaScript tests share, and each one draws.
 
@@ -400,7 +398,7 @@ The figure worker has a second role beside `plot`: `<exe> __br-figure-worker veg
 
 Its answer is read as untrusted text (`VegaAnswer`, `crates/biorouter-mcp/src/autovisualiser/plot_runner.rs:183`): whether anything drew; a one-line receipt such as `Drawn in 400 by 300 px: 24 symbols; 2 axes, 1 title.`; at most 20 problems of at most 300 characters each, each with a level (`error` when nothing was drawn, `fixed` when it was put right, `check` when it is worth a look) and the step that found it; the box of each visible mark; and the words the figure shows. A run stopped by a limit gets the same sentences as a plot.
 
-In this build no figure kind calls the vega role (`run_vega`, `plot_runner.rs:283`, has no caller outside tests). It is held to Node instead: `scripts/figure-vega-reference.mjs` draws every case of `figure/vega/engine-cases.json` in Node with the same files in the same order and writes `engine-cases.node.json`, and `crates/biorouter/tests/vega_dry_run.rs` requires the worker's answers to equal Node's, field by field. Its `--check` mode runs in CI's `guards` (`rust.yml:325`) and fails when a case, a shim, `dry.js` or a library changed and the reference was not written again.
+The `vega-lite` figure kind uses this worker through `run_vega_preview` to produce a PNG. The dry-run reference uses Node. `scripts/figure-vega-reference.mjs` draws every case of `figure/vega/engine-cases.json` in Node with the same files in the same order and writes `engine-cases.node.json`, and `crates/biorouter/tests/vega_dry_run.rs` requires the worker's answers to equal Node's, field by field. Its `--check` mode runs in CI's `guards` (`rust.yml:325`) and fails when a case, a shim, `dry.js` or a library changed and the reference was not written again.
 
 ## In each client
 

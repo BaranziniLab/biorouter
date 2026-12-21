@@ -92,15 +92,33 @@ Keep the block within 1 MiB, 256 messages and 32 surfaces. Each surface supports
 
 ## Visualization types
 
-**Where a figure goes.** A figure, chart or plot a person asks to see is drawn in the answer by default, with `a2ui__render_figure`. The system prompt says so only in a turn that can reach that tool, directly or from a Code Execution script ([`system.md`](../../../crates/biorouter/src/prompts/system.md), `answer_figures` in [`prompt_manager.rs`](../../../crates/biorouter/src/agents/prompt_manager.rs)). The default yields to an explicit request from the person, a skill or a workflow for a file, a language, a library or an application, and then the agent makes what was asked for. Application Drafter's instructions say a figure to see in the chat is not an application ([`agent_drafter/mod.rs`](../../../crates/biorouter-mcp/src/agent_drafter/mod.rs)). With no data given, the A2UI instructions ask for plausible example data and a subtitle that says so ([`instructions.md`](../../../crates/biorouter-mcp/src/autovisualiser/figure/text/instructions.md)).
-
-For a full figure, call `a2ui__describe_figure` with a kind for its schema and example. Pass that kind and its data to `a2ui__render_figure`. For example, a bar chart takes the following arguments.
+When someone asks to see a chart in chat, use `a2ui__render_figure` with `kind: "vega-lite"` and a native Vega-Lite spec in `data`. Compose the marks, encodings, transforms and panels that fit the question. A request for a file, specific library or application takes precedence. If no data is supplied, label example data as such.
 
 ```json
-{"kind":"chart","data":{"type":"bar","labels":["North","South"],"datasets":[{"label":"Available desks","data":[4,7]}]}}
+{
+  "kind": "vega-lite",
+  "data": {
+    "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+    "title": "Available desks by floor",
+    "data": {"values": [{"floor": "North", "desks": 4}, {"floor": "South", "desks": 7}]},
+    "mark": "bar",
+    "encoding": {
+      "x": {"field": "floor", "type": "nominal", "title": "Floor", "axis": {"labelAngle": 0}},
+      "y": {"field": "desks", "type": "quantitative", "title": "Available desks", "scale": {"zero": true}}
+    }
+  }
+}
 ```
 
-Use `a2ui__render_dashboard` for a report with multiple panels. The built-in renderer packages all figure libraries locally and supplies the offline artifact alongside its A2UI description. A model-authored Figure can describe a result but cannot inject an HTML viewer. Draw most plots with [kind `plot`](plot-figures.md): your table and a short script of layers, such as `plot({x: "dose", y: "viability"}).points()`, checked before the page is made. The other kinds are ready-made figures, examples and not a limit. The 34 kinds are listed below.
+Biorouter renders a static PNG offline using Vega-Lite 6.5.0 and Vega 6.4.3. Use `data.values` or named inline datasets. The renderer excludes external data, links and image marks. Large or complex charts can exceed the worker's limits. The result reports the figure id, dimensions and notice count, or an error with guidance on what to check.
+
+When the tool is exposed directly, call it directly. When it is exposed through Code Execution, call it from the script. The script receives a structured receipt, and Biorouter forwards the figure and preview as separate tool output when the script succeeds.
+
+The supported vision-capable routes on the built-in Versa Azure endpoint receive at most one fresh PNG in the next model request. The supported Chat Completions API versions are `2025-01-01-preview` and `2024-10-21`. Supported Responses routes also carry the preview. Deployment overrides, tool bridges and tool shims fall back to text receipts for figure feedback, as do other providers. When the preview is visible, check it against the request and data. Check units, labels, spacing, overlap and clipping. Stop when the chart is correct. Fix outstanding issues in at most two revisions, sending the same `id` and complete revised spec in `data` each time. Explain any remaining issue and only claim visual inspection when you saw the preview.
+
+### On-demand figure guidance
+
+Use `a2ui__describe_figure` with a specific kind when you need its example or schema. Omitting the kind lists the older options. The 32 specialized kinds are available as on-demand guidance or for compatible older workflows. Use [`plot`](plot-figures.md) for controls such as sliders and playback frames, and reserve `custom` HTML for views the chart tools cannot draw. Use `a2ui__render_dashboard` for a report with multiple panels.
 
 | Figure family | Kind |
 | --- | --- |
@@ -135,7 +153,7 @@ While the page draws, a view that draws nothing, axes that hold no mark, and mar
 
 ## Changing how a figure looks
 
-Ask for the change in words, such as “make the text larger” or “black and white for print”. Every figure in a chat has an id, which its result gives the agent. To change only how it looks, the agent calls `a2ui__render_figure` with that `id` and a `look`, and sends no data: Biorouter finds the figure in this chat and draws it again ([`figure_source.rs`](../../../crates/biorouter/src/agents/figure_source.rs), `render_figure` in [`tools_dashboard.rs`](../../../crates/biorouter-mcp/src/autovisualiser/tools_dashboard.rs)). To change its data, the agent sends `kind` and `data` with the id.
+Ask for the change in words, such as “make the text larger” or “black and white for print”. A figure created with `render_figure` has an id in its result. For Vega-Lite, edit the appearance in the specification and send the complete spec with the same id. For an older kind, the agent calls `a2ui__render_figure` with that `id` and a `look`, to redraw it with the existing data from this chat ([`figure_source.rs`](../../../crates/biorouter/src/agents/figure_source.rs), `render_figure` in [`tools_dashboard.rs`](../../../crates/biorouter-mcp/src/autovisualiser/tools_dashboard.rs)). To change its data, the agent sends `kind` and `data` with the id.
 
 ```json
 {"id": "fig-7k2m9q", "look": {"preset": "print", "rules": [{"marks": "TP53", "size": "larger", "label": true}]}}

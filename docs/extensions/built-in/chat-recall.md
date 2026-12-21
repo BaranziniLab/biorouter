@@ -8,11 +8,11 @@ The Chat Recall capability lets BioRouter search across your saved session histo
 
 Search runs entirely against session history stored on your own machine, under `~/.config/biorouter/sessions/` (a SQLite database). Nothing is sent to a remote search service, and sessions from other machines or other users are not visible.
 
-Chat Recall is on by default for new chats. Saved settings and each chat's capability selection still apply.
+Saved settings and each chat's capability selection apply. Chat Recall can search chat history independently of [suggested memory review](memory.md#review-suggested-memories).
 
 ## Configuration
 
-To change the default for new chats, use the Chat Recall switch under **Capabilities** in desktop settings. In the terminal, run `biorouter configure`, choose **Toggle Extensions**, and switch `chatrecall` on or off.
+To change the default for new chats, use the Chat Recall switch under **Settings → Advanced → New chats start with**. In the terminal, run `biorouter configure`, choose **Toggle Extensions**, and switch `chatrecall` on or off.
 
 ## Available tool
 
