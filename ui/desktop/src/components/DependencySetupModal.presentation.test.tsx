@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import type { DependencyEvent, DependencyInfo } from '../utils/dependencyChecker';
+import * as dictation from './dictation/dictationSession';
 import DependencySetupModal, { DEPENDENCY_COPY, splitInstallNote } from './DependencySetupModal';
 
 type CliStatus = Awaited<ReturnType<typeof window.electron.cliStatus>>;
@@ -57,6 +58,58 @@ async function show(deps: DependencyInfo[]) {
   await act(async () => emit({ type: 'check-results', deps }));
   return screen.findByRole('dialog');
 }
+
+describe('DependencySetupModal startup dismissal', () => {
+  const rust = dep('rustc', { required: false });
+
+  beforeEach(() => {
+    cliStatus = {
+      bundled: '/app/biorouter',
+      onPath: false,
+      pathLocation: null,
+      bundledVersion: '1.92.1',
+      pathVersion: null,
+      needsUpdate: false,
+      brokenOnPath: false,
+    } as CliStatus;
+  });
+
+  it('keeps a late optional result dismissed across navigation but allows a manual check', async () => {
+    const view = render(<DependencySetupModal />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    await act(async () => emit({ type: 'check-results', deps: [rust] }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    view.unmount();
+    render(<DependencySetupModal />);
+    await act(async () => emit({ type: 'check-results', deps: [rust] }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await act(async () => emit({ type: 'check-results', deps: [rust], manual: true }));
+    expect(screen.getByText('rustc')).toBeVisible();
+    expect(screen.queryByText('Biorouter CLI')).toBeNull();
+    expect(window.electron.installCli).not.toHaveBeenCalled();
+    expect(window.electron.installDependency).not.toHaveBeenCalled();
+  });
+
+  it('keeps a required result pending while dictating and respects dismissal when it opens', async () => {
+    const view = render(<DependencySetupModal />);
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss' });
+    const running = vi.spyOn(dictation, 'isDictationRunning').mockReturnValue(true);
+    try {
+      await act(async () => emit({ type: 'check-results', deps: [rust, dep('git')] }));
+      expect(screen.queryByText('git')).toBeNull();
+      fireEvent.click(dismiss);
+      expect(screen.queryByRole('dialog')).toBeNull();
+    } finally {
+      running.mockRestore();
+    }
+    view.rerender(<DependencySetupModal />);
+    expect(await screen.findByText('git')).toBeVisible();
+    expect(screen.queryByText('rustc')).toBeNull();
+    expect(screen.queryByText('Biorouter CLI')).toBeNull();
+  });
+});
 
 describe('DependencySetupModal: one coral button (principle 7)', () => {
   it('makes "Install all" the one primary and every row Install secondary', async () => {

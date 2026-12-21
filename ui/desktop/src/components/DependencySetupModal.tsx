@@ -165,12 +165,10 @@ const cliNeedsAttention = (s: CliStatus | null): boolean =>
 const cliDismissKey = (s: CliStatus): string =>
   `cli-update-dismissed:${s.pathVersion ?? 'none'}->${s.bundledVersion ?? 'unknown'}`;
 
+const startupDismissed = () => sessionStorage.getItem('cli-install-dismissed') === '1';
+
 function canPromptForCli(s: CliStatus): boolean {
-  return (
-    cliNeedsAttention(s) &&
-    !sessionStorage.getItem('cli-install-dismissed') &&
-    !localStorage.getItem(cliDismissKey(s))
-  );
+  return cliNeedsAttention(s) && !startupDismissed() && !localStorage.getItem(cliDismissKey(s));
 }
 
 function missingDependencyRows(deps: DependencyInfo[]): DepState[] {
@@ -231,8 +229,12 @@ export default function DependencySetupModal() {
     if (dictating || isDictationRunning()) return;
     if (pendingDeps) {
       setPendingDeps(null);
-      if (pendingDeps.length > 0) {
-        setDeps(pendingDeps);
+      // The startup probe may finish after Dismiss, or wait here while the person dictates.
+      const rows = startupDismissed()
+        ? pendingDeps.filter(({ info }) => info.required !== false)
+        : pendingDeps;
+      if (rows.length > 0) {
+        setDeps(rows);
         setVisible(true);
       }
     }
@@ -552,6 +554,8 @@ export default function DependencySetupModal() {
     if (cli && cliIsUpdate) localStorage.setItem(cliDismissKey(cli), '1');
     invalidateCliRequest();
     setPendingCli(null);
+    setCli(null);
+    setDeps([]);
     setVisible(false);
   };
 
