@@ -51,7 +51,9 @@ async fn run_cli(root: &Path, binary: &Path, args: &[&str], agent_shell: bool) -
     if agent_shell {
         command.env("BIOROUTER_TERMINAL", "1");
     }
-    tokio::time::timeout(Duration::from_secs(15), command.output())
+    // Give the control room for a cold launch while keeping the 15 s limit after connection.
+    let deadline = Duration::from_secs(if agent_shell { 15 } else { 60 });
+    tokio::time::timeout(deadline, command.output())
         .await
         .unwrap_or_else(|_| panic!("CLI timed out for {args:?} with agent_shell={agent_shell}"))
         .expect("CLI should run")
@@ -113,10 +115,13 @@ async fn crew_status_in_an_agents_shell_never_uses_the_key() {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let captured = Arc::clone(&requests);
     let identity = Bytes::from(serde_json::to_vec(&descriptor.identity()).unwrap());
+    let connected = Arc::new(tokio::sync::Notify::new());
+    let first_connection = Arc::clone(&connected);
     let server = tokio::spawn(async move {
         let mut clients = tokio::task::JoinSet::new();
         loop {
             let (stream, _) = listener.accept().await.unwrap();
+            first_connection.notify_one();
             let captured = Arc::clone(&captured);
             let identity = identity.clone();
             let service = service_fn(move |request: Request<Incoming>| {
@@ -157,8 +162,14 @@ async fn crew_status_in_an_agents_shell_never_uses_the_key() {
         Path::new(CLI),
         &["crew", "--no-start", "status"],
         false,
-    )
-    .await;
+    );
+    tokio::pin!(control);
+    let control = tokio::select! {
+        output = &mut control => output,
+        () = connected.notified() => tokio::time::timeout(Duration::from_secs(15), control)
+            .await
+            .expect("Crew status timed out after connecting to the fixture"),
+    };
     assert!(
         control.status.success(),
         "unmarked Crew status should reach the synthetic daemon: {}",
