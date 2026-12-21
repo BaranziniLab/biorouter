@@ -22,7 +22,7 @@ paper trail behind a feature (design specs, implementation plans, review records
 
 | Document | What it covers |
 | -------- | -------------- |
-| [v1.96.1](v1.96.1.md) | Draws figures and tables in the answer, opens files, folders, websites and figures in one side panel, and lets the agent ask with real controls and wait for the answer. Adds plots from your own table, figure looks, error bars and numbers at risk, new keys and menu letters, makers' own icons, skill bundles from plugin folders and links, a usage and cost report for any period, and a notice when a reply comes back empty. |
+| [v1.96.1](v1.96.1.md) | Adds scientific chart review on supported Versa Azure connections, approval for suggested memories, one-time Crew and BAAM requests, and tools for longer tasks. Includes a tabbed side panel, interactive questions, skill bundles, package icons and a usage report. |
 | [v1.96.0](v1.96.0.md) | Introduces interactive answers with A2UI Express, the redesigned desktop and website, and project groups for ACP chats. Includes upgrade guidance for saved figures and ACP clients. |
 | [v1.94.6](v1.94.6.md) | Fixes the gaps a BioRouterBench review found in shell commands, unattended runs, custom system prompts and the secret guard, keeps `biorouter serve`'s access token out of logs, and adds a built-in browser the agent can drive with permission, fn key dictation on macOS, a simpler Dictionary page and a narrower window, and moves Biorouter Copilot onto agent-desktop. |
 | [v1.94.5](v1.94.5.md) | Adds dictation, enforced monthly budgets, compact panes, account-aware model choices and reliability fixes across browser access, CLI, workflows and extensions. |
