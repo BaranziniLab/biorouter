@@ -1832,20 +1832,41 @@ impl AgentDrafterServer {
     #[allow(clippy::too_many_lines)]
     fn short_instructions() -> String {
         formatdoc! {r#"
-            Application Drafter builds interactive **Biorouter applications** for the
-            user: TypeScript front-ends wired to a real Biorouter agent. Say
-            "application" to the user; "app" below and in the tool names is the short
-            form of the same thing. Think "Claude artifacts", but each app embeds a
-            genuine Biorouter backend: when the
-            user sends a message, Biorouter runs the full agent loop (the app's own
-            model, enabled capabilities, installed extensions, skills, and knowledge base) and streams the answer back
-            into the app. The GUI presents a clickable preview and the CLI prints
-            a browser URL; apps are NOT shown in a chat iframe. A figure, chart or
-            plot the person wants to see in this chat is not an application: draw
-            it in the answer with the figure tools. Build an application only when
-            they ask for one, or when it needs its own agent, saved data or several
-            screens.
+            Application Drafter builds Biorouter applications. The GUI shows a
+            clickable preview and the CLI prints a browser URL; apps are NOT shown
+            in a chat iframe. A figure, chart or plot the person wants to see in
+            this chat is not an application: draw it in the answer with the figure
+            tools. Build an application only when they ask for one, or when it needs
+            its own agent, saved data or several screens.
 
+            Use `list_apps` / `read_app` to inspect an existing application and
+            `update_app` / `configure_app` to edit it. Set `replace: true` only
+            when the user asks to replace the application and its workspace data.
+
+            For a new application, call `create_app` with its title, description
+            and kind. Use `static` for a standalone interactive page
+            (`index.html`), or `agentic` (default) for a live Biorouter agent
+            with a TypeScript UI (`src/main.ts`). Pick the agentic archetype that
+            fits the brief: `explorer` for networks, `dashboard` for metrics,
+            `workbench` for data review, `wizard` for staged forms, `canvas` for
+            a custom draw surface, and `chat` only for a pure assistant/Q&A.
+            Start with the seeded files and typed surface, then adapt them to the
+            user's design. If supplying custom files up front, declare their
+            matching actions, signals, components and state schema in `surface`.
+
+            For agentic apps, preserve requested behavior, model and
+            `model.settings`, workflow, data access and approvals. With no model
+            override, the app inherits the configured provider/model. Call
+            `list_platform_catalog` before naming any capability, extension, skill
+            or knowledge base. Use catalog IDs and its capability vs. extension
+            classifications. Leave missing IDs unset and record unmet needs through
+            `configure_app` with `requires`. Grant only the access the task needs
+            and treat agent-provided content as untrusted.
+        "#}
+    }
+
+    fn usage_guide() -> String {
+        formatdoc! {r#"
             Two kinds:
             - "agentic" (default): a UI plus a live Biorouter agent + chat. Use this
               for assistants, dashboards that reason over results, search tools, etc.
@@ -2140,11 +2161,7 @@ impl AgentDrafterServer {
                keep declarations and registrations in lockstep when you extend them.
             Always `build_app` after editing `src/`, address the harness findings,
             and verify via `launch_app` before `export_app`.
-        "#}
-    }
 
-    fn usage_guide() -> String {
-        formatdoc! {r#"
             Project layout (kept consistent):
             - `index.html`: the UI shell you author.
             - `src/main.ts`: your app logic (TypeScript), `import`ing `./sdk`.
@@ -3615,15 +3632,52 @@ mod tests {
         let (short, guide) = full
             .split_once(crate::DETAILED_USAGE_GUIDE_SEPARATOR)
             .expect("standalone instructions include both sections");
-        assert!(short.contains("BUILD HARNESS / guardrails:"));
-        assert!(!short.contains("br.actions.register(\"focus_node\""));
-        assert!(guide.contains("br.actions.register(\"focus_node\""));
+        for requirement in [
+            "create_app",
+            "agentic",
+            "static",
+            "explorer",
+            "dashboard",
+            "workbench",
+            "wizard",
+            "canvas",
+            "chat",
+            "surface",
+            "model.settings",
+            "list_platform_catalog",
+            "requires",
+            "replace: true",
+            "list_apps",
+            "read_app",
+        ] {
+            assert!(
+                short.contains(requirement),
+                "missing first-call guidance: {requirement}"
+            );
+        }
+        for detail in [
+            "BUILD HARNESS / guardrails:",
+            "THE DYNAVIS RULE.",
+            "THEME TOKENS.",
+            "br.actions.register(\"focus_node\"",
+        ] {
+            assert!(!short.contains(detail), "loaded before first use: {detail}");
+            assert!(guide.contains(detail), "missing from usage guide: {detail}");
+        }
+        let tokens = tiktoken_rs::o200k_base()
+            .unwrap()
+            .encode_ordinary(short)
+            .len();
+        assert!(
+            tokens <= 550,
+            "the pre-call instructions are {tokens} tokens"
+        );
         assert!(!guide.contains(crate::DETAILED_USAGE_GUIDE_SEPARATOR));
     }
 
     #[test]
     fn instructions_distinguish_local_controls_from_observable_agent_work() {
-        let instructions = AgentDrafterServer::short_instructions();
+        let instructions = AgentDrafterServer::usage_guide();
         let normalized = instructions
             .split_whitespace()
             .collect::<Vec<_>>()
