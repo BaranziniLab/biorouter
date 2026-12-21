@@ -125,6 +125,7 @@ sysinfo = "0.32.1"
 # Decodes the embedded figure libraries once per process (autovisualiser/figure_libraries.rs).
 # Already locked, and already in the shipped binaries, through reqwest's `brotli` feature.
 brotli-decompressor = "5.0.0"
+tiktoken-rs = "0.6.0"
 
 [build-dependencies]
 # Compresses the vendored figure libraries a binary embeds (build.rs). Already locked through
@@ -140,8 +141,6 @@ colored = "2"
 serial_test = { workspace = true }
 wiremock = { workspace = true }
 env-lock = { workspace = true }
-# Counts what the figure tools cost in every turn. The version `biorouter` uses.
-tiktoken-rs = "0.6.0"
 # `test_tracing`'s before-main registration in this crate's own test binary.
 ctor = "0.2"
 
