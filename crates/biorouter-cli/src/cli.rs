@@ -2903,6 +2903,12 @@ enum Command {
         command: DictionaryCommand,
     },
 
+    /// Call a chat's tools from its shell.
+    Tool {
+        #[command(subcommand)]
+        command: crate::commands::tool::ToolCommand,
+    },
+
     /// Manage personal knowledge bases (ingest, lint, query)
     #[command(about = "Manage personal knowledge bases", visible_alias = "kb")]
     Knowledge {
@@ -3214,6 +3220,7 @@ fn get_command_name(command: &Option<Command>) -> &'static str {
         Some(Command::Dictionary { .. }) => "dictionary",
         Some(Command::Decide(_)) => "decide",
         Some(Command::Knowledge { .. }) => "knowledge",
+        Some(Command::Tool { .. }) => "tool",
         Some(Command::Extension { .. }) => "extension",
         Some(Command::Skill { .. }) => "skill",
         Some(Command::Icon { .. }) => "icon",
@@ -4954,6 +4961,7 @@ async fn dispatch(command: Option<Command>) -> anyhow::Result<()> {
         Some(command @ Command::Transcribe { .. }) => handle_transcribe_command(command).await,
         Some(Command::Dictionary { command }) => handle_dictionary_subcommand(command).await,
         Some(Command::Knowledge { command }) => handle_knowledge_subcommand(command).await,
+        Some(Command::Tool { command }) => crate::commands::tool::handle(command).await,
         Some(Command::Extension { command }) => handle_extension_subcommand(command).await,
         Some(Command::Skill { command }) => handle_skill_subcommand(command).await,
         Some(Command::Icon { command }) => handle_icon_subcommand(command),

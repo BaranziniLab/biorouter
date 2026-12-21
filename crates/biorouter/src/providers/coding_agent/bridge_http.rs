@@ -62,14 +62,8 @@ async fn handle(Path(nonce): Path<String>, Json(message): Json<Value>) -> impl I
     }
     let id = id.unwrap_or(Value::Null);
 
-    let Some(grant) = bridge::lookup(&nonce) else {
-        // Deliberately indistinguishable from any other unusable nonce, and
-        // deliberately not logged with the path: this is the credential.
-        return rpc_error(
-            id,
-            -32001,
-            "this tool bridge is no longer active; its turn has finished",
-        );
+    let Some(grant) = bridge::lookup(&nonce).filter(|grant| !grant.is_revoked_door()) else {
+        return inactive_bridge(id);
     };
 
     match method.as_str() {
@@ -141,7 +135,11 @@ async fn call_tool(
     // the same reason it applies to the parent model; `call_for_child` is the
     // bridge's half of that funnel, and the copy it keeps for the transcript is
     // framed too, so a coding agent's transcript matches every other provider's.
-    match grant.call_for_child(call, child_call_id).await {
+    let outcome = grant.call_for_child(call, child_call_id).await;
+    if grant.is_revoked_door() {
+        return inactive_bridge(id);
+    }
+    match outcome {
         Ok(result) => rpc_ok(
             id,
             serde_json::to_value(result).unwrap_or_else(|e| {
@@ -159,6 +157,15 @@ async fn call_tool(
             json!({ "content": [{ "type": "text", "text": reason }], "isError": true }),
         ),
     }
+}
+
+fn inactive_bridge(id: Value) -> axum::response::Response {
+    // Keep unusable nonces indistinguishable and never log the credential.
+    rpc_error(
+        id,
+        -32001,
+        "this tool bridge is no longer active; its turn has finished",
+    )
 }
 
 fn rpc_ok(id: Value, result: Value) -> axum::response::Response {

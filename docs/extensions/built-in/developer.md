@@ -207,6 +207,27 @@ Set a foreground call’s budget with `timeout_secs` (an integer from 1 to 270).
 
 > **Stop reaps the whole tree.** Pressing Stop, cancelling the turn, or hitting the budget terminates the command's process group, so anything the command itself spawned goes with it. This holds for a command the model runs directly and for one it runs from inside a [Code Execution](code-execution.md) script.
 
+## Calling a chat's tools from its shell
+
+In a chat served by a local Biorouter daemon, a foreground shell command can use
+[`biorouter tool`](../../cli/command-reference.md#tool-list--show--call) to call
+tools available to that chat. Use `biorouter tool list` to see the exact names,
+`biorouter tool show NAME` for the input schema, and `biorouter tool call NAME`
+to invoke a tool. Pass a JSON object with `--args`, `--args-file`, or stdin.
+
+The list can include knowledge, Web & Documents, Chat Recall, and enabled
+extension tools. The chat's tool policy and privacy limits apply. Call a tool
+directly in the chat if it needs approval, folder access, or an answer. Shell
+calls run one at a time with a 270-second budget within the foreground
+command's lifetime. Background jobs and daemons bound to a non-loopback
+address offer no shell tool access.
+
+The shell command's output is part of the chat. Individual calls have no
+separate transcript or usage entry, and the chat's repeated-call limit does
+not apply. Another program on the same computer with debugger access to the
+shell process can use its tool access for as long as the foreground command
+is active.
+
 ## Configuring access controls
 
 By default, BioRouter can run system commands with your user privileges and edit any accessible file **without your approval**. This is because BioRouter runs in Autonomous permission mode by default and has access to the Developer capability's shell and file editing tools. While this configuration lets BioRouter work quickly and independently, there is potential for unexpected outcomes. Understanding the available access control features helps you configure BioRouter to match your comfort level and specific needs.

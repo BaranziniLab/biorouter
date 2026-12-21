@@ -276,6 +276,10 @@ pub const DAEMON_NOT_RUNNING_CODE: &str = "crew_daemon_not_running";
 pub const DAEMON_NEEDS_RESTART: &str = "The running Biorouter daemon was started by an older version of Biorouter, so this command cannot use it. Run biorouter crew daemon stop, then run this command again.";
 /// The JSON code beside [`DAEMON_NEEDS_RESTART`].
 pub const DAEMON_NEEDS_RESTART_CODE: &str = "crew_daemon_needs_restart";
+/// The shared daemon's saved approval key is available from a person's terminal.
+pub const AGENT_SHELL_NO_KEY: &str = "An agent's shell can't use your Biorouter approval key, so this command can't reach the shared daemon from here. Run it in your own terminal. In a chat, Crew is crew__read and crew__change.";
+/// The JSON code beside [`AGENT_SHELL_NO_KEY`].
+pub const AGENT_SHELL_NO_KEY_CODE: &str = "crew_agent_shell_no_approval_key";
 /// How long a reader waits for the starter of a just published daemon to save its key.
 #[cfg(unix)]
 const KEY_FILE_GRACE: Duration = Duration::from_secs(5);
@@ -481,6 +485,7 @@ impl CrewClient {
     /// A client for the running daemon `descriptor`, with its saved key, when that key exists
     /// and the daemon accepts it; `None` when this command cannot use the daemon.
     async fn with_saved_key(descriptor: Descriptor) -> Result<Option<Self>> {
+        needs_terminal::require(!needs_terminal::in_agent_shell(), AGENT_SHELL_NO_KEY)?;
         #[cfg(not(unix))]
         {
             let _ = descriptor;
@@ -1567,6 +1572,7 @@ async fn request(
 /// runtime record, so every later launcher connects without asking anything. When another
 /// launcher started a daemon at the same moment and won the profile, connect to that one.
 async fn start_daemon() -> Result<CrewClient> {
+    needs_terminal::require(!needs_terminal::in_agent_shell(), AGENT_SHELL_NO_KEY)?;
     #[cfg(not(unix))]
     {
         bail!("Shared Crew daemon IPC is unavailable on this platform");

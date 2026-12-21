@@ -5743,3 +5743,140 @@ fn model_checks_build_providers_in_one_place() {
         "a provider is constructed under model_setup/ outside `build_for_check`: {offenders:?}"
     );
 }
+
+/// Only the chat bridge, workflow bridge and foreground shell door may mint a
+/// lease. Each carries the capability already decided by its calling path.
+#[test]
+fn tool_bridge_grants_and_issuance_have_no_extra_paths() {
+    const AGENT: &str = "crates/biorouter/src/agents/agent.rs";
+    const TURN: &str = "crates/biorouter/src/providers/tool_turn.rs";
+    const DOOR: &str = "crates/biorouter/src/agents/tool_door.rs";
+    const BRIDGE: &str = "crates/biorouter/src/providers/coding_agent/bridge.rs";
+
+    let tree = scan_tree();
+    let compact = |src: &str| {
+        src.chars()
+            .filter(|ch| !ch.is_whitespace())
+            .collect::<String>()
+            .replace(",)", ")")
+    };
+    let rows = [
+        (
+            AGENT,
+            "async fn create_coding_agent_bridge_lease(",
+            "async fn create_coding_agent_bridge_lease(",
+            "BridgeGrant::new(session.clone(),self.config.biorouter_mode.handle(),Arc::new(dispatch),Arc::clone(&self.tool_inspection_manager),capability,",
+            "coding_agent_bridge::issue(grant)",
+        ),
+        (
+            TURN,
+            "async fn run_bridged(",
+            "async fn run_bridged(",
+            "BridgeGrant::new(self.session.clone(),self.mode,Arc::clone(&self.dispatcher),Arc::clone(&self.inspections),self.capability,",
+            "bridge::issue(grant)",
+        ),
+        (
+            DOOR,
+            "async fn build_grant(",
+            "async fn issue_for_shell(",
+            "BridgeGrant::door(session.clone(),mode,Arc::new(dispatcher),inspections,cap,",
+            "bridge::issue(grant)",
+        ),
+    ];
+    for (file, build, issue, constructor, issuance) in rows {
+        assert!(
+            compact(&function_text(&tree, file, build)).contains(constructor),
+            "{file}: `{build}` must pass its inherited capability into the grant"
+        );
+        assert!(
+            compact(&function_text(&tree, file, issue)).contains(issuance),
+            "{file}: `{issue}` must issue the grant it just built"
+        );
+    }
+
+    let chat = compact(&function_text(&tree, AGENT, "async fn issue_tool_bridge("));
+    assert!(
+        chat.contains("self.create_coding_agent_bridge_lease(session,dispatch,plan.capability,"),
+        "the chat bridge must carry its plan's sampled capability"
+    );
+
+    let shell = compact(&function_text(&tree, AGENT, "async fn issue_shell_tool_door("));
+    assert!(
+        shell.contains("tool_door::issue_for_shell(session,cap,self.config.biorouter_mode.handle(),"),
+        "the shell bridge must carry the admitted capability and live mode handle"
+    );
+
+    let leaf = compact(&function_text(
+        &tree,
+        AGENT,
+        "async fn dispatch_tool_call_after_sidecar(",
+    ));
+    assert!(
+        leaf.contains("self.issue_shell_tool_door(session,cap,&cancel)"),
+        "the leaf must forward the same capability it uses to dispatch the shell"
+    );
+    let shell_issuance = compact(&function_text(&tree, DOOR, "async fn issue_for_shell("));
+    assert!(
+        shell_issuance.contains("letgrant=build_grant(session,cap,mode,cancel,manager,"),
+        "the shell issuer must forward the leaf's capability to the builder"
+    );
+    let shell_builder = compact(&function_text(&tree, DOOR, "async fn build_grant("));
+    assert!(
+        shell_builder.contains("roster(manager,&session.id,cap,frontend_tool_names,clamp)"),
+        "Gate E must use the same capability as the grant"
+    );
+    let door_dispatch = compact(&function_text(&tree, DOOR, "async fn dispatch("));
+    assert!(
+        door_dispatch.contains("self.manager.dispatch_tool_call(session_id,call,capability,cancel)"),
+        "Gate C must use the capability carried by the grant"
+    );
+
+    let door_constructor = compact(&function_text(&tree, BRIDGE, "fn door("));
+    assert!(
+        door_constructor.contains(
+            "Self::new(session,mode,dispatcher,inspections,capability,tools,Conversation::empty(),"
+        ),
+        "the Door constructor must preserve its inherited capability"
+    );
+
+    // Count references as well as calls, so aliasing a constructor or the
+    // issuer cannot create a new path outside the three rows.
+    let constructs = regex::Regex::new(r"\bBridgeGrant\s*(?:::|\{|\bas\b|=)").unwrap();
+    let issues = regex::Regex::new(r"\bissue\s*(?:\(|\bas\b|[,}])|::\s*issue\s*;").unwrap();
+    let count = |pattern: &regex::Regex| -> BTreeMap<&str, usize> {
+        tree.production
+            .iter()
+            .filter_map(|(file, lines)| {
+                let text = lines
+                    .iter()
+                    .map(|(_, line)| line.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let hits = pattern.find_iter(&text).count();
+                (hits != 0).then_some((file.as_str(), hits))
+            })
+            .collect()
+    };
+    assert_eq!(
+        count(&constructs),
+        BTreeMap::from([(AGENT, 1), (BRIDGE, 2), (DOOR, 1), (TURN, 1)]),
+        "unexpected BridgeGrant construction or reference (bridge.rs has the struct and impl)"
+    );
+    let internal_issuer = regex::Regex::new(r"\bissue_at_base\b").unwrap();
+    assert_eq!(
+        count(&internal_issuer),
+        BTreeMap::from([(BRIDGE, 2)]),
+        "only bridge::issue may reach the bridge registry's insertion path"
+    );
+    let shell_issuer = regex::Regex::new(r"\bissue_for_shell\b").unwrap();
+    assert_eq!(
+        count(&shell_issuer),
+        BTreeMap::from([(AGENT, 1), (DOOR, 1)]),
+        "only the agent's shell dispatch may reach tool_door::issue_for_shell"
+    );
+    assert_eq!(
+        count(&issues),
+        BTreeMap::from([(AGENT, 1), (BRIDGE, 1), (DOOR, 1), (TURN, 1)]),
+        "unexpected bridge issuer reference (bridge.rs has the issuer definition)"
+    );
+}

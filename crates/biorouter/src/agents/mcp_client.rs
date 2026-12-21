@@ -493,7 +493,7 @@ impl AskingServer {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct McpMeta {
     pub session_id: String,
     /// Whether a question this call raises can reach a person and be answered inside it, or a host
@@ -557,6 +557,8 @@ pub struct McpMeta {
     /// other extension, and for a browser call that was not admitted, which the
     /// browser therefore refuses.
     pub browser_permit: Option<crate::security::browser_use::BrowserPermit>,
+    /// Lease URL admitted only for a foreground call to the built-in developer shell.
+    pub tool_door: Option<String>,
 }
 
 /// The `_meta` key every tools/call carries, naming the running Biorouter's version, so a server
@@ -589,6 +591,7 @@ impl McpMeta {
             capability_affiliation: None,
             workspace_child_scope_only: false,
             browser_permit: None,
+            tool_door: None,
         }
     }
 
@@ -627,13 +630,17 @@ impl McpMeta {
     pub(crate) fn inject_into_extensions(&self, extensions: Extensions) -> Extensions {
         let mut extensions = inject_session_id_into_extensions(extensions, &self.session_id);
         // On every call, to every server, in the SAME `_meta` object the session id rides in.
-        // It sets this one key and touches no other, so a key the caller set survives; a host
-        // version already present is replaced, so a stale one never reaches the server.
+        // Replace any host version already present so a stale one never reaches the server.
         let mut meta = extensions.get::<Meta>().cloned().unwrap_or_default();
         meta.0.insert(
             HOST_VERSION_META_KEY.to_string(),
             serde_json::Value::String(host_version()),
         );
+        let door_key = biorouter_mcp::developer::rmcp_developer::TOOL_DOOR_META_KEY;
+        meta.0.remove(door_key);
+        if let Some(url) = &self.tool_door {
+            meta.0.insert(door_key.into(), Value::String(url.clone()));
+        }
         extensions.insert(meta);
         if self.post_edit_diagnostics {
             let mut meta = extensions.get::<Meta>().cloned().unwrap_or_default();
@@ -2757,6 +2764,28 @@ mod tests {
         assert_eq!(
             m.get_progress_token(),
             Some(ProgressToken(NumberOrString::String("tok-xyz".into())))
+        );
+    }
+
+    #[test]
+    fn tool_door_meta_requires_an_admitted_value() {
+        let mut meta = McpMeta::new("sess-1", CallCapability::for_test_restricted());
+        let mut extensions = Extensions::default();
+        let mut existing = Meta::new();
+        existing.0.insert("biorouter-tool-door".into(), "synthetic-stale-door".into());
+        extensions.insert(existing);
+        let ext = meta.inject_into_extensions(extensions);
+        assert!(!ext.get::<Meta>().unwrap().0.contains_key("biorouter-tool-door"));
+
+        meta.tool_door = Some("synthetic-current-door".into());
+        let ext = meta.inject_into_extensions(ext);
+        assert_eq!(
+            ext.get::<Meta>()
+                .unwrap()
+                .0
+                .get("biorouter-tool-door")
+                .and_then(Value::as_str),
+            Some("synthetic-current-door")
         );
     }
 

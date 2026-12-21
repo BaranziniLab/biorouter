@@ -368,6 +368,7 @@ fn object_needs_original_base(object: &rmcp::model::JsonObject) -> bool {
 /// is called from inside the agent's own stack and cannot hold a reference to it,
 /// and a grant that outlived its turn would be a capability with no owner.
 pub struct BridgeGrant {
+    kind: BridgeKind,
     session: Session,
     /// The approval mode, live: the agent's own cell, so a mode change made
     /// while the child's turn runs (`Agent::set_mode`) reaches its next call.
@@ -593,6 +594,13 @@ pub async fn with_call_budget_for_test<F: std::future::Future>(
     BRIDGED_CALL_BUDGET.scope(budget, f).await
 }
 
+const DOOR_CALL_BUDGET: Duration = Duration::from_secs(270);
+
+enum BridgeKind {
+    CodingAgent,
+    Door(tokio::sync::Mutex<()>),
+}
+
 impl BridgeGrant {
     /// Eleven arguments, and grouping them would make this worse rather than
     /// tidier.
@@ -621,6 +629,7 @@ impl BridgeGrant {
         tool_risks: Arc<ToolRiskRegistry>,
     ) -> Self {
         Self {
+            kind: BridgeKind::CodingAgent,
             session,
             mode: mode.into(),
             dispatcher,
@@ -639,6 +648,49 @@ impl BridgeGrant {
             recorded: Mutex::new(HashMap::new()),
             tool_output_guardrail: ToolOutputGuardrailMode::from_config(),
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn door(
+        session: Session,
+        mode: impl Into<ModeHandle>,
+        dispatcher: Arc<dyn BridgeToolDispatch>,
+        inspections: Arc<ToolInspectionManager>,
+        capability: CallCapability,
+        tools: Vec<Tool>,
+        cancel: CancellationToken,
+        hooks: Arc<crate::hooks::HooksManager>,
+        tool_risks: Arc<ToolRiskRegistry>,
+    ) -> Self {
+        let mut grant = Self::new(
+            session,
+            mode,
+            dispatcher,
+            inspections,
+            capability,
+            tools,
+            Conversation::empty(),
+            Some(cancel),
+            hooks,
+            None,
+            tool_risks,
+        );
+        grant.kind = BridgeKind::Door(tokio::sync::Mutex::new(()));
+        grant.nobody_to_ask = true;
+        grant.native_client = None;
+        grant
+    }
+
+    fn is_door(&self) -> bool {
+        matches!(self.kind, BridgeKind::Door(_))
+    }
+
+    pub(crate) fn is_revoked_door(&self) -> bool {
+        self.is_door()
+            && self
+                .cancel
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
     }
 
     pub(crate) fn with_background_jobs(mut self, incarnation: i64, tools: HashSet<String>) -> Self {
@@ -701,15 +753,40 @@ impl BridgeGrant {
     /// PreToolUse hooks and still staged whatever they returned.
     pub async fn call(&self, call: CallToolRequestParams) -> Result<CallToolResult, String> {
         let request_id = uuid::Uuid::new_v4().to_string();
-        // #110: publish the transport's budget for the duration of the call, so
-        // a tool that waits can clamp to it instead of running past the child's
-        // deadline and losing its partial answer to an abandoned request.
+        let budget = if self.is_door() {
+            DOOR_CALL_BUDGET
+        } else {
+            child_tool_call_budget()
+        };
+        let cancel = self.dispatch_cancel_token();
+        let run = async {
+            match &self.kind {
+                BridgeKind::CodingAgent => {
+                    self.dispatch_one(request_id.clone(), call, cancel).await
+                }
+                BridgeKind::Door(gate) => {
+                    let dispatch = async {
+                        let _single_flight = gate.lock().await;
+                        let call_cancel = cancel.child_token();
+                        let _cancel_on_exit = call_cancel.clone().drop_guard();
+                        self.dispatch_one(request_id.clone(), call, call_cancel)
+                            .await
+                    };
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            Err("This chat tool call ended.".into())
+                        }
+                        outcome = tokio::time::timeout(budget, dispatch) => {
+                            outcome.unwrap_or_else(|_| Err("The chat tool call timed out.".into()))
+                        }
+                    }
+                }
+            }
+        };
         let run = crate::native_client::scope(
             self.native_client.clone(),
-            BRIDGED_CALL_BUDGET.scope(
-                child_tool_call_budget(),
-                self.dispatch_one(request_id.clone(), call),
-            ),
+            BRIDGED_CALL_BUDGET.scope(budget, run),
         );
         let outcome = if self.nobody_to_ask {
             crate::user_surface::without_human_surface(run).await
@@ -770,6 +847,7 @@ impl BridgeGrant {
         child_call_id: Option<String>,
     ) -> Result<CallToolResult, String> {
         let name = call.name.to_string();
+        let child_call_id = child_call_id.filter(|_| !self.is_door());
         // D3: a person tool's host keys each change on the call's id, and the child's own id
         // is the one it sends again when it retries, so a retried change is made once.
         let result = crate::agents::crew_extension::with_bridged_call_id(
@@ -834,10 +912,14 @@ impl BridgeGrant {
         &self,
         request_id: String,
         mut call: CallToolRequestParams,
+        cancel: CancellationToken,
     ) -> Result<CallToolResult, String> {
         self.require_live_request()?;
         let name = call.name.to_string();
         let tool = self.tools.iter().find(|tool| tool.name.as_ref() == name).ok_or_else(|| {
+            if self.is_door() {
+                return format!("`{name}` isn't available to biorouter tool in this chat. Run biorouter tool list to see what is.");
+            }
             format!("`{name}` is not granted to this coding-agent turn. Only tools returned by this bridge's tools/list response may be called.")
         })?;
         let background_incarnation = self
@@ -880,6 +962,9 @@ impl BridgeGrant {
             .ok_or_else(|| format!("no permission decision was reached for `{name}`"))?;
 
         if !decision.denied.is_empty() {
+            if self.is_door() {
+                return Err(format!("`{name}` was refused by Biorouter's tool policy."));
+            }
             return Err(format!("`{name}` was denied by Biorouter's tool policy."));
         }
         // What runs is what was APPROVED, taken out of the verdict rather than
@@ -899,6 +984,11 @@ impl BridgeGrant {
                 let Some(pending) = decision.needs_approval.into_iter().next() else {
                     return Err(format!("`{name}` was not approved."));
                 };
+                if self.is_door() {
+                    return Err(format!(
+                        "`{name}` needs your approval for this call, and a shell command can't wait for one. Call it directly in the chat."
+                    ));
+                }
                 self.await_approval(&name, &pending, &inspections).await?;
                 pending
             }
@@ -938,17 +1028,12 @@ impl BridgeGrant {
                         capability: self.capability,
                     },
                     call,
-                    self.dispatch_cancel_token(),
+                    cancel,
                 )
                 .await;
         }
         self.dispatcher
-            .dispatch(
-                &self.session.id,
-                call,
-                self.capability,
-                self.dispatch_cancel_token(),
-            )
+            .dispatch(&self.session.id, call, self.capability, cancel)
             .await
     }
 
@@ -1398,7 +1483,34 @@ pub fn issue(grant: BridgeGrant) -> Option<BridgeLease> {
     issue_at_base(grant, &base_url()?)
 }
 
+fn loopback_door_base(base: &str) -> Option<url::Url> {
+    let url = url::Url::parse(base).ok()?;
+    let loopback = match url.host() {
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(url::Host::Domain(name)) => name == "localhost",
+        None => false,
+    };
+    (loopback
+        && url.scheme() == "http"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none())
+    .then_some(url)
+}
+
 fn issue_at_base(mut grant: BridgeGrant, base: &str) -> Option<BridgeLease> {
+    let door_base = if grant.is_door() {
+        if grant.tools.is_empty() || grant.is_revoked_door() {
+            return None;
+        }
+        Some(loopback_door_base(base)?)
+    } else {
+        None
+    };
+    let base = door_base.as_ref().map_or(base, url::Url::as_str);
     let cancel = grant
         .cancel
         .as_ref()
@@ -1612,6 +1724,364 @@ pub fn active_bridge_url() -> Option<String> {
 mod tests {
     use super::*;
     use crate::guardrails::tool_output::guard_tool_result;
+
+    mod tool_door_relay {
+        use super::*;
+        use crate::providers::coding_agent::bridge_http::LoopbackBridge;
+        use serde_json::{Value, json};
+
+        const DENIED: &str = "fixture__denied";
+        const ALLOWED: &str = "fixture__allowed";
+        const PRIVATE: &str = "ucsfomopagent__data_sources";
+
+        fn relay_grant(
+            policy: &str,
+            dispatcher: Arc<dyn BridgeToolDispatch>,
+            roster: &[&str],
+        ) -> BridgeGrant {
+            let managed =
+                crate::managed::ManagedPolicy::from_file(serde_yaml::from_str(policy).unwrap());
+            let mut inspections = ToolInspectionManager::new();
+            inspections.add_inspector(Box::new(
+                crate::permission::permission_inspector::PermissionInspector::new(
+                    Arc::new(ToolRiskRegistry::new()),
+                    Arc::new(crate::config::permission::PermissionManager::new(
+                        std::env::temp_dir()
+                            .join(format!("br-door-policy-{}", uuid::Uuid::new_v4())),
+                    )),
+                    Arc::new(managed),
+                    Arc::new(tokio::sync::Mutex::new(None)),
+                ),
+            ));
+            BridgeGrant::door(
+                session_named(&format!("tool-door-red-{}", uuid::Uuid::new_v4())),
+                BioRouterMode::Auto,
+                dispatcher,
+                Arc::new(inspections),
+                test_capability(),
+                roster
+                    .iter()
+                    .map(|name| {
+                        Tool::new(
+                            (*name).to_owned(),
+                            "relay fixture",
+                            Arc::new(serde_json::Map::new()),
+                        )
+                    })
+                    .collect(),
+                CancellationToken::new(),
+                no_hooks(),
+                Arc::new(ToolRiskRegistry::new()),
+            )
+        }
+
+        struct Relay {
+            _server: LoopbackBridge,
+            lease: BridgeLease,
+            client: reqwest::Client,
+        }
+
+        impl Relay {
+            async fn start(grant: BridgeGrant) -> Self {
+                let server = LoopbackBridge::start_for_test().await.unwrap();
+                let lease = issue_at_base_for_test(grant, server.base_url());
+                let client = reqwest::Client::builder()
+                    .no_proxy()
+                    .timeout(Duration::from_secs(3))
+                    .build()
+                    .unwrap();
+                Self {
+                    _server: server,
+                    lease,
+                    client,
+                }
+            }
+
+            async fn request(&self, method: &str, params: Value) -> Value {
+                let reply: Value = self
+                    .client
+                    .post(self.lease.url())
+                    .json(&json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .error_for_status()
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                assert_eq!(reply["id"], 1);
+                assert!(reply.get("error").is_none(), "{reply}");
+                reply["result"].clone()
+            }
+
+            async fn call(&self, name: &str) -> Value {
+                self.request("tools/call", json!({"name": name, "arguments": {}}))
+                    .await
+            }
+        }
+
+        fn refusal(result: &Value) -> &str {
+            assert_eq!(result["isError"], true, "{result}");
+            result["content"][0]["text"].as_str().unwrap()
+        }
+
+        #[tokio::test]
+        async fn terminal_relay_enforces_managed_deny_before_dispatch() {
+            let dispatcher = Arc::new(RecordingBridgeDispatch::default());
+            let grant = relay_grant(
+                "permissions:\n  deny: [fixture__denied]\n  allow: [fixture__allowed]\n",
+                dispatcher.clone(),
+                &[DENIED, ALLOWED],
+            );
+            let relay = Relay::start(grant).await;
+            let listing = relay.request("tools/list", json!({})).await;
+            assert!(
+                listing["tools"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|tool| tool["name"] == DENIED)
+            );
+
+            let denied = relay.call(DENIED).await;
+            assert!(dispatcher.calls.lock().unwrap().is_empty());
+            assert_eq!(
+                refusal(&denied),
+                "`fixture__denied` was refused by Biorouter's tool policy."
+            );
+
+            let allowed = relay.call(ALLOWED).await;
+            assert_ne!(allowed["isError"], true, "{allowed}");
+            let calls = dispatcher.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].name, ALLOWED);
+        }
+
+        #[tokio::test]
+        async fn terminal_relay_returns_approval_refusal_without_parking() {
+            let dispatcher = Arc::new(RecordingBridgeDispatch::default());
+            let grant = relay_grant(
+                "permissions:\n  ask: [fixture__denied]\n",
+                dispatcher.clone(),
+                &[DENIED],
+            );
+            let session_id = grant.session.id.clone();
+            let relay = Relay::start(grant).await;
+            let result = relay.call(DENIED).await;
+            assert!(dispatcher.calls.lock().unwrap().is_empty());
+            assert!(!PendingUserActions::global().has_pending_in_session(&session_id));
+            assert!(
+                crate::action_required_manager::ActionRequiredManager::global()
+                    .drain_requests(&session_id)
+                    .is_empty()
+            );
+            assert_eq!(
+                refusal(&result),
+                "`fixture__denied` needs your approval for this call, and a shell command can't wait for one. Call it directly in the chat."
+            );
+        }
+
+        #[tokio::test]
+        async fn terminal_relay_does_not_distinguish_hidden_and_missing_tools() {
+            const MISSING: &str = "fixture__nonexistent";
+            let dispatcher = Arc::new(RecordingBridgeDispatch::default());
+            let grant = relay_grant(
+                "permissions:\n  allow: [fixture__allowed]\n",
+                dispatcher.clone(),
+                &[ALLOWED],
+            );
+            let relay = Relay::start(grant).await;
+            let listed = relay.request("tools/list", json!({})).await;
+            let tools = listed["tools"].as_array().unwrap();
+            assert_eq!(tools.len(), 1);
+            assert_eq!(tools[0]["name"], ALLOWED);
+
+            for name in [PRIVATE, MISSING] {
+                let result = relay.call(name).await;
+                assert_eq!(
+                    refusal(&result),
+                    format!(
+                        "`{name}` isn't available to biorouter tool in this chat. Run biorouter tool list to see what is."
+                    )
+                );
+            }
+            assert!(dispatcher.calls.lock().unwrap().is_empty());
+        }
+
+        #[tokio::test]
+        async fn terminal_relay_preserves_manager_privacy_when_a_roster_is_too_broad() {
+            use crate::privacy::ProviderTier::{Private, Public};
+
+            let scratch = tempfile::tempdir().unwrap();
+            let manager = Arc::new(ExtensionManager::new_without_provider(
+                scratch.path().to_path_buf(),
+            ));
+            let session = manager
+                .get_context()
+                .session_manager
+                .create_session(
+                    scratch.path().to_path_buf(),
+                    "relay gate c".into(),
+                    crate::session::SessionType::User,
+                )
+                .await
+                .unwrap();
+            manager
+                .add_inprocess_server(
+                    "ucsfomopagent",
+                    biorouter_mcp::datasql::server::DataSqlServer::new(
+                        std::collections::HashMap::new(),
+                    ),
+                )
+                .await
+                .unwrap();
+            // An intentionally overbroad fixture isolates the downstream privacy
+            // gate from catalogue filtering. The managed allow removes the policy
+            // inspector as another possible cause of the refusal.
+            let mut grant = relay_grant(
+                "permissions:\n  allow: [ucsfomopagent__data_sources]\n",
+                manager,
+                &[PRIVATE],
+            );
+            grant.session = session;
+            let relay = Relay::start(grant).await;
+            let result = relay.call(PRIVATE).await;
+            let expected =
+                crate::privacy::refusal::privacy_refusal("ucsfomopagent", Private, Public)
+                    .unwrap()
+                    .message;
+            assert!(refusal(&result).contains(expected.as_ref()), "{result}");
+        }
+
+        #[tokio::test]
+        async fn terminal_relay_never_records_a_child_call_id() {
+            let relay = Relay::start(relay_grant(
+                "permissions:\n  allow: [fixture__allowed]\n",
+                Arc::new(RecordingBridgeDispatch::default()),
+                &[ALLOWED],
+            ))
+            .await;
+            let result = relay
+                .request(
+                    "tools/call",
+                    json!({"name": ALLOWED, "_meta": {"claudecode/toolUseId": "relay_call"}}),
+                )
+                .await;
+            assert_ne!(result["isError"], true, "{result}");
+            assert!(take_recorded_result(relay.lease.url(), "relay_call").is_none());
+        }
+
+        struct SlowRelayDispatch {
+            in_flight: std::sync::atomic::AtomicUsize,
+            delay: Duration,
+        }
+
+        #[async_trait::async_trait]
+        impl BridgeToolDispatch for SlowRelayDispatch {
+            async fn dispatch(
+                &self,
+                _: &str,
+                _: CallToolRequestParams,
+                _: CallCapability,
+                _: CancellationToken,
+            ) -> Result<CallToolResult, String> {
+                use std::sync::atomic::Ordering::SeqCst;
+                assert_eq!(self.in_flight.fetch_add(1, SeqCst), 0);
+                tokio::time::sleep(self.delay).await;
+                assert_eq!(self.in_flight.fetch_sub(1, SeqCst), 1);
+                Ok(CallToolResult::success(vec![]))
+            }
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn terminal_relay_serializes_dispatches() {
+            let grant = relay_grant(
+                "permissions:\n  allow: [fixture__allowed]\n",
+                Arc::new(SlowRelayDispatch {
+                    in_flight: 0.into(),
+                    delay: Duration::from_secs(1),
+                }),
+                &[ALLOWED],
+            );
+            let call = CallToolRequestParams {
+                name: ALLOWED.into(),
+                arguments: None,
+                meta: None,
+                task: None,
+            };
+            let (first, second) = tokio::join!(grant.call(call.clone()), grant.call(call));
+            first.unwrap();
+            second.unwrap();
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn terminal_relay_enforces_the_dispatch_budget() {
+            let grant = relay_grant(
+                "permissions:\n  allow: [fixture__allowed]\n",
+                Arc::new(SlowRelayDispatch {
+                    in_flight: 0.into(),
+                    delay: Duration::from_secs(271),
+                }),
+                &[ALLOWED],
+            );
+            let start = tokio::time::Instant::now();
+            let result = grant
+                .call(CallToolRequestParams {
+                    name: ALLOWED.into(),
+                    arguments: None,
+                    meta: None,
+                    task: None,
+                })
+                .await;
+            assert_eq!(result.unwrap_err(), "The chat tool call timed out.");
+            assert_eq!(start.elapsed(), Duration::from_secs(270));
+        }
+
+        #[tokio::test]
+        async fn terminal_relay_rejects_requests_after_cancellation_and_lease_drop() {
+            let grant = relay_grant(
+                "permissions:\n  allow: [fixture__allowed]\n",
+                Arc::new(RecordingBridgeDispatch::default()),
+                &[ALLOWED],
+            );
+            let parent = grant.dispatch_cancel_token();
+            let Relay {
+                _server,
+                lease,
+                client,
+            } = Relay::start(grant).await;
+            let url = lease.url().to_owned();
+            parent.cancel();
+            for revoke in [None, Some(lease)] {
+                drop(revoke);
+                let reply: Value = client
+                    .post(&url)
+                    .json(&json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}))
+                    .send()
+                    .await
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+                assert_eq!(reply["error"]["code"], -32001);
+            }
+        }
+
+        #[test]
+        fn terminal_relay_requires_a_loopback_base() {
+            let door = || {
+                relay_grant(
+                    "permissions:\n  allow: [fixture__allowed]\n",
+                    Arc::new(RecordingBridgeDispatch::default()),
+                    &[ALLOWED],
+                )
+            };
+            assert!(issue_at_base(door(), "http://[::1]:12345").is_some());
+            assert!(issue_at_base(door(), "http://0.0.0.0:12345").is_none());
+            assert!(issue_at_base(door(), "http://127.0.0.1:12345/?x=1").is_none());
+        }
+    }
 
     #[test]
     fn native_background_schema_preserves_foreground_resource_and_accepts_receipts() {

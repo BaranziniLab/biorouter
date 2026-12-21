@@ -12347,6 +12347,28 @@ impl Agent {
         Ok(true)
     }
 
+    async fn issue_shell_tool_door(
+        &self,
+        session: &Session,
+        cap: crate::privacy::CallCapability,
+        cancel: &CancellationToken,
+    ) -> Option<coding_agent_bridge::BridgeLease> {
+        let frontend_tool_names = self.frontend_tools.lock().await.keys().cloned().collect();
+        super::tool_door::issue_for_shell(
+            session,
+            cap,
+            self.config.biorouter_mode.handle(),
+            cancel,
+            &self.extension_manager,
+            Arc::clone(&self.tool_inspection_manager),
+            &frontend_tool_names,
+            self.spawn_tool_clamp().map(Arc::as_ref),
+            Arc::clone(&self.hooks_manager),
+            Arc::clone(&self.tool_risks),
+        )
+        .await
+    }
+
     async fn prepare_tool_call(
         &self,
         mut tool_call: CallToolRequestParams,
@@ -12844,17 +12866,43 @@ impl Agent {
             };
 
             manager_dispatch = true;
-            // Clone the result to ensure no references to extension_manager are returned
-            let result = boxed_off_frame(|| {
+            let cancel = cancellation_token.unwrap_or_default();
+            let door = if super::extension_manager::is_foreground_shell(&tool_call) {
+                if let Some(owner) = self.extension_manager.shell_tool_door_owner().await {
+                    self.issue_shell_tool_door(session, cap, &cancel)
+                        .await
+                        .map(|lease| (owner, lease))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let dispatch = boxed_off_frame(|| {
                 self.extension_manager.dispatch_tool_call_with_receipts(
                     &session.id,
                     tool_call.clone(),
                     cap,
-                    cancellation_token.unwrap_or_default(),
+                    cancel,
                     collect_receipts,
                 )
-            })
-            .await;
+            });
+            let result = match door {
+                Some((owner, lease)) => {
+                    let result = super::extension_manager::SHELL_TOOL_DOOR
+                        .scope((owner, lease.url().to_owned()), dispatch)
+                        .await;
+                    result.map(|mut result| {
+                        let inner = result.result;
+                        result.result = Box::new(Box::pin(async move {
+                            let _lease = lease;
+                            inner.await
+                        }));
+                        result
+                    })
+                }
+                None => dispatch.await,
+            };
             result.unwrap_or_else(|e| {
                 if super::extension_manager::DIRECT_REQUEST_LOOP_DISPATCH
                     .try_with(|_| ())
@@ -35015,10 +35063,8 @@ mod gate_c_dispatch_tests {
     //! `ExtensionManager::dispatch_tool_call` must surface the refusal to
     //! whoever asked, in the caller's own error surface.
     //!
-    //! FOUR paths converge on that function and only ONE of them carries a
-    //! `ToolInspector` — which is why Gate C is a branch inside the manager
-    //! rather than an inspector, and why one agent-loop test would not have
-    //! caught an inspector-shaped implementation. Three are exercised here:
+    //! Five paths rely on the manager's privacy boundary. The terminal door
+    //! also applies it to discovery before a tool can enter its bridge roster.
     //!
     //! | # | path | exercised by |
     //! |---|---|---|
@@ -35026,6 +35072,7 @@ mod gate_c_dispatch_tests {
     //! | 2 | `POST /agent/call_tool` | `call_private_tool_as_the_http_route_does` |
     //! | 3 | the `execute_code` JS bridge | `code_execution_extension::gate_c_bridge_tests` |
     //! | 4 | `Agent::call_prefetch_tool`, which runs BEFORE the turn | `call_private_tool_via_call_prefetch_tool` |
+    //! | 5 | the terminal tool door | `call_private_tool_via_the_tool_door` |
     //!
     //! Path 3 lives beside its own function because `dispatch_sub_call` is
     //! private to `code_execution_extension` and Rust does not let a sibling
@@ -35228,6 +35275,64 @@ mod gate_c_dispatch_tests {
             .await
             .expect_err("the prefetch is a dispatch like any other");
         err.to_string()
+    }
+
+    async fn grant_for_test(
+        agent: &Agent,
+        session: &Session,
+        cap: crate::privacy::CallCapability,
+        clamp: Option<&crate::agents::subagent_presets::ToolClamp>,
+    ) -> coding_agent_bridge::BridgeGrant {
+        super::super::tool_door::build_grant(
+            session,
+            cap,
+            agent.config.biorouter_mode.handle(),
+            &CancellationToken::new(),
+            &agent.extension_manager,
+            Arc::clone(&agent.tool_inspection_manager),
+            &HashSet::new(),
+            clamp,
+            Arc::clone(&agent.hooks_manager),
+            Arc::clone(&agent.tool_risks),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn call_private_tool_via_the_tool_door() {
+        const UNKNOWN: &str = "missing_extension__missing_tool";
+        let (_dir, agent, session) = agent_with_the_private_extension(public_provider()).await;
+        let private = crate::privacy::CallCapability::for_test(ProviderTier::Private, true);
+        let private_door = grant_for_test(&agent, &session, private, None).await;
+        assert!(private_door.tools().iter().any(|tool| tool.name == PRIVATE_TOOL));
+
+        let door = grant_for_test(&agent, &session, agent.call_capability(&session.id).await, None)
+            .await;
+        assert!(door.tools().iter().all(|tool| tool.name != PRIVATE_TOOL));
+        let hidden = door.call_for_child(call(PRIVATE_TOOL), None).await.unwrap_err();
+        let unknown = door.call_for_child(call(UNKNOWN), None).await.unwrap_err();
+        assert_eq!(hidden.replace(PRIVATE_TOOL, UNKNOWN), unknown);
+        assert_eq!(
+            hidden,
+            format!("`{PRIVATE_TOOL}` isn't available to biorouter tool in this chat. Run biorouter tool list to see what is.")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_clamped_tool_door_refuses_a_tool_outside_the_subagent_roster() {
+        use crate::agents::subagent_presets::{SpawnPreset, ToolClamp};
+
+        let (_dir, agent, session) = agent_with_the_private_extension(public_provider()).await;
+        let cap = crate::privacy::CallCapability::for_test(ProviderTier::Private, true);
+        let unclamped = grant_for_test(&agent, &session, cap, None).await;
+        assert!(unclamped.tools().iter().any(|tool| tool.name == PRIVATE_TOOL));
+        let clamp = ToolClamp::for_preset(SpawnPreset::NoTools, unclamped.tools(), &[]);
+        let door = grant_for_test(&agent, &session, cap, Some(&clamp)).await;
+        assert!(door.tools().iter().all(|tool| tool.name != PRIVATE_TOOL));
+        assert_eq!(
+            door.call_for_child(call(PRIVATE_TOOL), None).await.unwrap_err(),
+            format!("`{PRIVATE_TOOL}` isn't available to biorouter tool in this chat. Run biorouter tool list to see what is.")
+        );
     }
 
     #[tokio::test]

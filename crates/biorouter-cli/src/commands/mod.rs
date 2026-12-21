@@ -37,6 +37,7 @@ pub mod shared_conversation;
 pub mod skill;
 pub mod supervision_stop;
 pub mod term;
+pub(crate) mod tool;
 pub mod transcribe;
 pub mod usage;
 pub mod web;

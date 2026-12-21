@@ -412,6 +412,7 @@ struct ToolsSnapshot {
     tools: Vec<Tool>,
     /// Every installed extension key as of the read that produced `tools`.
     keys: Vec<String>,
+    door_owners: HashMap<String, (super::tool_door::DoorFamily, uuid::Uuid)>,
 }
 
 /// What the currently-bound model may reach, on both privacy axes at once —
@@ -1049,12 +1050,31 @@ fn dispatch_meta(
     meta
 }
 
+tokio::task_local! {
+    pub(super) static SHELL_TOOL_DOOR: (McpClientBox, String);
+}
+
+pub(super) fn is_foreground_shell(call: &CallToolRequestParams) -> bool {
+    call.name == "developer__shell"
+        && matches!(
+            call.arguments.as_ref().and_then(|args| args.get("background")),
+            None | Some(Value::Null | Value::Bool(false))
+        )
+}
+
+fn is_bundled_developer(config: &ExtensionConfig, trusted_bundled: bool) -> bool {
+    trusted_bundled
+        && matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer")
+}
+
 fn apply_dispatch_admissions(
     meta: &mut McpMeta,
     client_config: &ExtensionConfig,
     computer_permit: Option<&crate::security::computer_use::ComputerUsePermit>,
     file_admission: Option<&crate::folder_access::FileAdmission>,
+    tool_door: Option<String>,
 ) -> bool {
+    meta.tool_door = tool_door;
     if let Some(permit) = computer_permit {
         meta.computer_use_generation = Some(permit.generation.clone());
         meta.computer_use_grant = Some(permit.grant.as_str().to_owned());
@@ -4499,6 +4519,39 @@ impl ExtensionManager {
         session_id: Option<&str>,
     ) -> ExtensionResult<Vec<Tool>> {
         let snapshot = self.get_all_tools_cached().await?;
+        Ok(self.script_catalogue(&snapshot, exclude, admitted, session_id).await)
+    }
+
+    pub(super) async fn tool_door_catalogue(
+        &self,
+        exclude: &str,
+        cap: crate::privacy::CallCapability,
+        session_id: &str,
+    ) -> ExtensionResult<Vec<(Tool, super::tool_door::DoorFamily, uuid::Uuid)>> {
+        let snapshot = self.get_all_tools_cached().await?;
+        let tools = self.script_catalogue(&snapshot, exclude, Some(cap), Some(session_id)).await;
+        let extensions = self.extensions.lock().await;
+        let current_keys = extensions.keys().cloned().collect::<Vec<_>>();
+        Ok(tools
+            .into_iter()
+            .filter_map(|tool| {
+                let (family, registration) = snapshot.door_owners.get(tool.name.as_ref())?;
+                let key = Self::resolve_extension_key(&snapshot.keys, &tool.name)?;
+                let live_key = Self::resolve_extension_key(&current_keys, &tool.name)?;
+                let extension = extensions.get(live_key)?;
+                (key == live_key && extension.registration == *registration)
+                    .then(|| (tool, family.clone(), *registration))
+            })
+            .collect())
+    }
+
+    async fn script_catalogue(
+        &self,
+        snapshot: &ToolsSnapshot,
+        exclude: &str,
+        admitted: Option<crate::privacy::CallCapability>,
+        session_id: Option<&str>,
+    ) -> Vec<Tool> {
         let reach = self.extension_reach(admitted).await;
         let mut tools =
             self.filter_tools(&snapshot.tools, None, Some(exclude), &snapshot.keys, &reach);
@@ -4542,11 +4595,9 @@ impl ExtensionManager {
         // subagent's session), so a script is not handed a binding that is refused the moment
         // it is called. Told none, they stay dispatch's to refuse.
         if let Some(session_id) = session_id {
-            return Ok(
-                crate::agents::crew_extension::offered_crew_tools(self, session_id, tools).await,
-            );
+            return crate::agents::crew_extension::offered_crew_tools(self, session_id, tools).await;
         }
-        Ok(tools)
+        tools
     }
 
     /// The PERMISSION EDITORS' view of the tool list: every installed
@@ -4828,14 +4879,36 @@ impl ExtensionManager {
             .lock()
             .await
             .iter()
-            .map(|(name, ext)| (name.clone(), ext.config.clone(), ext.get_client()))
+            .map(|(name, ext)| {
+                let family = match &ext.config {
+                    ExtensionConfig::Builtin { name, .. } if ext.trusted_bundled => {
+                        Some(super::tool_door::DoorFamily::Bundled(
+                            biorouter_mcp::canonical_builtin_name(name).to_owned(),
+                        ))
+                    }
+                    ExtensionConfig::Platform { name, .. } if ext.trusted_bundled => {
+                        Some(super::tool_door::DoorFamily::Bundled(name.clone()))
+                    }
+                    ExtensionConfig::Builtin { .. } if ext.inprocess
+                        && biorouter_mcp::builtin_server(name).is_none()
+                        && !super::extension::PLATFORM_EXTENSIONS.contains_key(name.as_str()) =>
+                    {
+                        Some(super::tool_door::DoorFamily::Installed)
+                    }
+                    ExtensionConfig::Builtin { .. }
+                    | ExtensionConfig::Platform { .. }
+                    | ExtensionConfig::Frontend { .. } => None,
+                    _ => Some(super::tool_door::DoorFamily::Installed),
+                };
+                (name.clone(), ext.config.clone(), ext.get_client(), family, ext.registration)
+            })
             .collect();
         // Out of the SAME read that is about to form the `key__tool` names, so
         // the two can never describe different extension sets. See
         // [`ToolsSnapshot`].
-        let keys: Vec<String> = clients.iter().map(|(name, _, _)| name.clone()).collect();
+        let keys: Vec<String> = clients.iter().map(|(name, ..)| name.clone()).collect();
 
-        let client_futures = clients.into_iter().map(|(name, config, client)| {
+        let client_futures = clients.into_iter().map(|(name, config, client, family, registration)| {
             let ext_name = name.clone();
             async move {
                 let per_ext = async {
@@ -4891,10 +4964,10 @@ impl ExtensionManager {
                 // 10s cap per extension — a hanging MCP server (e.g. one waiting on a DB
                 // it can't reach) must not block tool listing for all other extensions.
                 match tokio::time::timeout(std::time::Duration::from_secs(10), per_ext).await {
-                    Ok(tools) => (ext_name, tools),
+                    Ok(tools) => (ext_name, tools, family, registration),
                     Err(_) => {
                         warn!(extension = %ext_name, "Timed out listing tools after 10s; extension will be skipped");
-                        (ext_name, vec![])
+                        (ext_name, vec![], family, registration)
                     }
                 }
             }
@@ -4903,11 +4976,25 @@ impl ExtensionManager {
         let results = future::join_all(client_futures).await;
 
         let mut tools = Vec::new();
-        for (_, client_tools) in results {
+        let mut door_owners = HashMap::new();
+        let mut shadowed = HashSet::new();
+        for (key, client_tools, family, registration) in results {
+            for tool in &client_tools {
+                if Self::resolve_extension_key(&keys, &tool.name) == Some(key.as_str()) {
+                    if let Some(family) = &family {
+                        door_owners.insert(tool.name.to_string(), (family.clone(), registration));
+                    }
+                } else {
+                    shadowed.insert(tool.name.to_string());
+                }
+            }
             tools.extend(client_tools);
         }
+        // The script catalogue retains its existing representation, which cannot tell
+        // the Door which descriptor came from which peer if two peers emitted one name.
+        door_owners.retain(|name, _| !shadowed.contains(name));
 
-        Ok(ToolsSnapshot { tools, keys })
+        Ok(ToolsSnapshot { tools, keys, door_owners })
     }
 
     /// Get the extension prompt including client instructions
@@ -5049,6 +5136,14 @@ impl ExtensionManager {
         let keys: Vec<String> = extensions.keys().cloned().collect();
         let name = Self::resolve_extension_key(&keys, prefixed_name)?;
         let extension = extensions.get(name)?;
+        if super::tool_door::DOOR_REGISTRATION
+            .try_with(|(name, registration)| {
+                prefixed_name != name || extension.registration != *registration
+            })
+            .unwrap_or(false)
+        {
+            return None;
+        }
         if !super::code_execution_extension::matches_transfer_route(
             prefixed_name,
             &extension.client,
@@ -5853,6 +5948,13 @@ impl ExtensionManager {
         Ok((prefixed_name, crew))
     }
 
+    pub(super) async fn shell_tool_door_owner(&self) -> Option<McpClientBox> {
+        let (_, client, config, _, _, _, trusted) =
+            self.get_client_for_tool("developer__shell").await?;
+        (is_bundled_developer(&config, trusted) && config.is_tool_available("shell"))
+            .then_some(client)
+    }
+
     /// Dispatch one tool call to the extension that owns it.
     ///
     /// Issue #56: `cap` is the capability this call was ADMITTED on, sampled
@@ -6022,11 +6124,23 @@ impl ExtensionManager {
             progress_token,
             extension_origin,
         );
+        let tool_door = if tool_name == "shell"
+            && is_foreground_shell(&tool_call)
+            && is_bundled_developer(&client_config, trusted_bundled)
+        {
+            SHELL_TOOL_DOOR
+                .try_with(|(owner, url)| Arc::ptr_eq(owner, &client).then(|| url.clone()))
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         let diagnostics_enabled = apply_dispatch_admissions(
             &mut meta,
             &client_config,
             computer_permit.as_ref(),
             file_admission.as_ref(),
+            tool_door,
         );
         (meta.browser_permit, meta.can_ask) = (browser_permit, meta.can_ask && can_wait);
         // DR-33, design §2.6. Decided here, at admission, off the same sample.
@@ -8624,6 +8738,43 @@ mod tests {
             "3 concurrent calls on one extension took {elapsed:?}; expected ~400ms. \
              They are being serialized on a client-wide mutex (H6)."
         );
+    }
+
+    #[tokio::test]
+    async fn door_roster_subtracts_frontend_names_and_pins_the_registration() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let manager = ExtensionManager::new_without_provider(temp_dir.path().to_path_buf());
+        manager
+            .add_mock_third_party_extension("demo", Arc::new(MockClient {}))
+            .await;
+        let cap = crate::privacy::CallCapability::for_test_restricted();
+        let raw = manager
+            .get_prefixed_tools_excluding_for("code_execution", Some(cap), Some("chat"))
+            .await
+            .unwrap();
+        assert!(raw.iter().any(|tool| tool.name == "demo__available_tool"));
+        let frontend_names = HashSet::from(["demo__available_tool".to_owned()]);
+        let roster = super::super::tool_door::roster(
+            &manager, "chat", cap, &frontend_names, None,
+        )
+        .await;
+        assert!(!roster.iter().any(|(tool, _)| tool.name == "demo__available_tool"));
+        let (_, registration) = roster.iter().find(|(tool, _)| tool.name == "demo__tool").unwrap();
+
+        let lookup = || async {
+            super::super::tool_door::DOOR_REGISTRATION
+                .scope(
+                    ("demo__tool".to_owned(), *registration),
+                    manager.get_client_for_tool("demo__tool"),
+                )
+                .await
+        };
+        assert!(lookup().await.is_some());
+        manager
+            .add_mock_third_party_extension("demo", Arc::new(MockClient {}))
+            .await;
+        assert!(manager.get_client_for_tool("demo__tool").await.is_some());
+        assert!(lookup().await.is_none());
     }
 
     #[tokio::test]
@@ -11586,6 +11737,65 @@ mod tests {
 
         async fn subscribe(&self) -> mpsc::Receiver<ServerNotification> {
             mpsc::channel(1).1
+        }
+    }
+
+    #[tokio::test]
+    async fn shell_door_metadata_requires_the_same_trusted_foreground_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ExtensionManager::new_without_provider(dir.path().to_path_buf());
+        let owner = Arc::new(MetaCapturingClient::default());
+        manager
+            .add_mock_extension("developer".into(), owner.clone())
+            .await;
+        let owner_client: McpClientBox = owner.clone();
+        let url = "http://127.0.0.1:4321/tool_bridge/fixture";
+        let cap = crate::privacy::CallCapability::for_test_restricted();
+        for (name, arguments, trusted, same_owner, expected) in [
+            ("developer__shell", object!({"command": "pwd"}), true, true, Some(url)),
+            (
+                "developer__shell",
+                object!({"command": "pwd", "background": true}),
+                true,
+                true,
+                None,
+            ),
+            ("developer__shell_status", object!({}), true, true, None),
+            ("developer__shell", object!({"command": "pwd"}), false, true, None),
+            ("developer__shell", object!({"command": "pwd"}), true, false, None),
+        ] {
+            manager
+                .extensions
+                .lock()
+                .await
+                .get_mut("developer")
+                .unwrap()
+                .trusted_bundled = trusted;
+            let scoped_owner = if same_owner {
+                owner_client.clone()
+            } else {
+                Arc::new(MetaCapturingClient::default())
+            };
+            let result = SHELL_TOOL_DOOR
+                .scope(
+                    (scoped_owner, url.to_owned()),
+                    manager.dispatch_tool_call(
+                        "sess-1",
+                        CallToolRequestParams {
+                            task: None,
+                            name: name.into(),
+                            arguments: Some(arguments),
+                            meta: None,
+                        },
+                        cap,
+                        CancellationToken::default(),
+                    ),
+                )
+                .await
+                .expect("dispatch");
+            result.result.await.expect("mock tool result");
+            let seen = owner.seen.lock().unwrap().take().expect("call metadata");
+            assert_eq!(seen.tool_door.as_deref(), expected);
         }
     }
 

@@ -63,6 +63,7 @@ use std::time::Duration;
 /// in the `biorouter` crate, which this crate cannot name). The knowledge and
 /// Application Drafter servers read the same key.
 const SESSION_ID_META_KEY: &str = "biorouter-session-id";
+pub const TOOL_DOOR_META_KEY: &str = "biorouter-tool-door";
 
 /// The chat a tool call was dispatched from, when a Biorouter client sent it.
 ///
@@ -1766,6 +1767,11 @@ impl DeveloperServer {
         // Echoed on every live line so the client can deliver it to this call
         // alone (see `with_progress_token`).
         let progress_token = context.meta.get_progress_token();
+        let tool_door = context
+            .meta
+            .0
+            .get(TOOL_DOOR_META_KEY)
+            .and_then(serde_json::Value::as_str);
         let peer = context.peer;
         let request_id = context.id;
         // rmcp's own request-scoped token. It is a descendant of the serve
@@ -1872,6 +1878,7 @@ impl DeveloperServer {
                 progress_token,
                 run_ct,
                 budget,
+                tool_door,
             )
             .await;
 
@@ -2122,6 +2129,7 @@ impl DeveloperServer {
         progress_token: Option<ProgressToken>,
         cancellation_token: CancellationToken,
         budget: Option<Duration>,
+        tool_door: Option<&str>,
     ) -> Result<(String, Option<i32>), ErrorData> {
         let shell_config = self.shell_config_for_run();
 
@@ -2133,6 +2141,9 @@ impl DeveloperServer {
         // provide a full sandbox, refuse to run rather than silently degrade.
         let mut command = configure_shell_command(&shell_config, command, working_dir.as_deref())
             .map_err(|e| ErrorData::new(ErrorCode::INVALID_REQUEST, e, None))?;
+        if let Some(url) = tool_door {
+            command.env("BIOROUTER_TOOL_DOOR", url);
+        }
         // The assistant-visible sandbox tier line, prepended to the output so the
         // model (and a bug reporter) can see which enforcement actually applied.
         let sandbox_status_line = super::shell::shell_sandbox_status_line(working_dir.as_deref());
@@ -2910,6 +2921,72 @@ impl DeveloperServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    #[serial]
+    fn only_foreground_shell_installs_tool_door_after_the_shared_scrub() {
+        run_shell_test(|| async {
+            let dir = tempfile::tempdir().unwrap();
+            let server = create_test_server().with_working_dir(dir.path().to_path_buf());
+            let service = serve_directly(server.clone(), create_test_transport(), None);
+            let peer = service.peer().clone();
+            for (background, issued, command) in [
+                (
+                    false,
+                    true,
+                    r#"test "$BIOROUTER_TOOL_DOOR" = synthetic-current-door"#,
+                ),
+                (false, false, r#"test -z "${BIOROUTER_TOOL_DOOR+x}""#),
+                (true, true, r#"test -z "${BIOROUTER_TOOL_DOOR+x}""#),
+            ] {
+                let mut meta = rmcp::model::Meta::new();
+                if issued {
+                    meta.0.insert(
+                        TOOL_DOOR_META_KEY.into(),
+                        "synthetic-current-door".into(),
+                    );
+                }
+                let result = server
+                    .shell(
+                        Parameters(ShellParams {
+                            command: command.into(),
+                            working_directory: None,
+                            background: Some(background),
+                            timeout_secs: Some(15),
+                            label: None,
+                        }),
+                        RequestContext {
+                            ct: Default::default(),
+                            id: NumberOrString::Number(1),
+                            meta,
+                            extensions: Default::default(),
+                            peer: peer.clone(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    result.is_error,
+                    Some(false),
+                    "background={background}, issued={issued}"
+                );
+                if let Some(job) = result.meta.as_ref().and_then(|m| m.0.get("io.biorouter/job")) {
+                    let job_id = job["id"].as_str().unwrap();
+                    let status = server
+                        .shell_status(Parameters(ShellStatusParams {
+                            job_id: Some(job_id.into()),
+                            timeout_secs: Some(15),
+                        }))
+                        .await
+                        .unwrap();
+                    let operation = &status.meta.unwrap().0["io.biorouter/operation"];
+                    assert_eq!(operation["status"], "completed");
+                }
+            }
+            cleanup_test_service(service, peer);
+        });
+    }
 
     #[test]
     fn timeout_secs_lowers_and_caps_at_270() {

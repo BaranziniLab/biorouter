@@ -1776,6 +1776,7 @@ mod tests {
                 "--test-threads=1",
             ])
             .env("BIOROUTER_SERVER__SECRET_KEY", canary)
+            .env("BIOROUTER_TOOL_DOOR", "synthetic-inherited-door")
             .env("BR_TEST_CANARY", canary)
             .env("BIOROUTER_PORT", "54321")
             .env("SPOKEAGENT_PASSCODE", "extension-credential-ok")
@@ -1804,6 +1805,10 @@ mod tests {
         const CANARY: &str = "canary-daemon-secret-9f3a";
         let child_env = run_leak_probe("leak_probe_prints_shell_child_env", CANARY);
 
+        assert!(
+            !child_env.contains("BIOROUTER_TOOL_DOOR"),
+            "an inherited tool door reached a shell without an issued lease"
+        );
         assert!(
             !child_env.contains(CANARY),
             "issue #57: the daemon's auth secret reached the shell child, so any \

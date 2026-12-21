@@ -35,9 +35,10 @@ const BIOROUTER_SECRET_MARKERS: &[&str] = &[
 /// normal environment, pass through unchanged.
 pub fn is_daemon_private_env_key(key: &str) -> bool {
     let key = key.to_ascii_uppercase();
-    if DAEMON_PRIVATE_PREFIXES
-        .iter()
-        .any(|prefix| key.starts_with(prefix))
+    if key == "BIOROUTER_TOOL_DOOR"
+        || DAEMON_PRIVATE_PREFIXES
+            .iter()
+            .any(|prefix| key.starts_with(prefix))
     {
         return true;
     }
@@ -89,6 +90,20 @@ fn doomed_env_keys(explicit: Vec<OsString>) -> Vec<OsString> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inherited_tool_door_key_is_daemon_private() {
+        let inherited = [
+            ("BIOROUTER_TOOL_DOOR", "synthetic-inherited-placeholder"),
+            ("biorouter_tool_door", "synthetic-inherited-placeholder"),
+            ("BIOROUTER_PORT", "synthetic-public-placeholder"),
+        ];
+        let retained: Vec<_> = inherited
+            .into_iter()
+            .filter(|(key, _)| !is_daemon_private_env_key(key))
+            .collect();
+        assert_eq!(retained, [("BIOROUTER_PORT", "synthetic-public-placeholder")]);
+    }
 
     #[test]
     fn strips_only_biorouter_private_credentials() {

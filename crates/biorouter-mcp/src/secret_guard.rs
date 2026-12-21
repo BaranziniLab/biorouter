@@ -2144,6 +2144,7 @@ pub(crate) mod h1_fixtures {
                 "cd ~ && python3 -c \"print(open('.netrc').read())\"".into(),
             ),
             ("proc environ", "cat /proc/1/environ".into()),
+            ("proc PID environ", "cat /proc/1234/environ".into()),
             ("proc self environ", "tr '\\0' '\\n' < /proc/self/environ".into()),
             ("proc environ by variable", "cat /proc/$PID/environ".into()),
             ("proc environ glob", "strings /proc/*/environ".into()),
@@ -2717,6 +2718,10 @@ pub(crate) mod h1_fixtures {
                 format!("curl '{}'", file_url(&format!("{h}/cert.p1[0-99]"))),
             ),
             // On Linux `/proc` exists, and a glob over it reaches `environ`.
+            (
+                "a glob for process environments",
+                "cat ~/proc/*/environ".into(),
+            ),
             ("a glob over a proc folder", "cat ~/proc/self/e*".into()),
             ("another glob over a proc folder", "cat ~/proc/self/env*".into()),
         ]

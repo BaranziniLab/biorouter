@@ -735,6 +735,7 @@ Start or resume interactive chat sessions.
 - **`--path <path>`**: Legacy parameter for specifying session by file path
 - **`-r, --resume`**: Resume a previous session
 - **`--history`**: Show previous messages when resuming a session
+- **`--shared-daemon`**: Run the chat through the shared Biorouter daemon. Use this option from your own terminal. From an agent’s shell, it exits with status 2.
 - **`--debug`**: Enable debug mode to output complete tool responses, detailed parameter values, and full file paths. An `execute_code` call also shows its script and every argument of each call the script made (see [Code Execution](../extensions/built-in/code-execution.md#what-the-terminal-shows))
 - **`--max-tool-repetitions <NUMBER>`**: Set the maximum number of times the same tool can be called consecutively with identical parameters. Helps prevent infinite loops.
 - **`--max-turns <NUMBER>`**: Set the maximum number of turns allowed without user input (`0` means Unlimited, the default)
@@ -962,6 +963,8 @@ without a prompt, pass `--user-action-key-stdin` and pipe the raw key as the fir
 Never put it in an argument, an environment variable or a config file. See
 [Workspace control](../agent-loop/workspace-control.md#as-subcommands-you-type) for how to start a
 daemon with a key.
+
+Crew commands that query the shared daemon, such as `crew status`, `crew history`, `crew search` and `crew watch`, require your own terminal. In an agent’s shell they exit with status 2. The chat can use `crew__read` and `crew__change` directly. `crew daemon status` still works from an agent’s shell.
 
 ### session watch [options]
 
@@ -1538,6 +1541,7 @@ Execute commands from an instruction file or stdin.
 - **`-r, --resume`**: Resume from a previous run
 - **`--path <PATH>`**: Path for this run session (e.g. `./playground.jsonl`). Used for legacy file-based session storage.
 - **`--no-session`**: Run biorouter commands without creating or storing a session file
+- **`--shared-daemon`**: Run the chat through the shared Biorouter daemon. Use this option from your own terminal. From an agent’s shell, it exits with status 2.
 
 **Extension Options:**
 
@@ -1951,6 +1955,22 @@ Run a bundled Model Context Protocol (MCP) server as a subprocess over stdio. Us
 biorouter mcp developer
 ```
 
+### tool list | show | call
+
+Run these commands inside an agent’s foreground shell in a chat served by a local Biorouter daemon. Use `list` to see the tools available to this chat. The list can include tools from enabled extensions, knowledge tools, Web & Documents, and Chat Recall. Tools that control the chat, the workspace, or the computer stay in the chat.
+
+| Command | Output |
+|---|---|
+| `biorouter tool list` | Available tool names and short descriptions |
+| `biorouter tool show NAME` | The named tool’s JSON input schema |
+| `biorouter tool call NAME [--args JSON \| --args-file PATH] [--json]` | The tool’s text result. Add `--json` for the full result object. |
+
+Use the exact name shown by `list`. Pass one JSON object with `--args`, `--args-file`, or stdin. If you omit all input, the command sends an empty object.
+
+The chat’s permissions and privacy limits apply. If the call needs approval, folder access, or an answer, run the tool directly in the chat. The shell call returns without prompting. Calls run one at a time for up to 270 seconds and remain available only while the foreground shell command is active. They have no separate transcript or usage entry and do not count toward the turn’s tool-call limit.
+
+The exit status is 0 for success, 1 for an error or a refusal, and 2 when this shell cannot access the chat’s tools. Background shell jobs and daemons listening on a network interface do not offer these commands.
+
 ### acp
 
 Launch Biorouter as an Agent Client Protocol (ACP) server. The client normally starts the process, exchanges newline-delimited JSON-RPC over stdio and closes it when done.
@@ -2055,6 +2075,8 @@ List, open, and serve the Biorouter applications built by Application Drafter. A
 - **`serve <ID>`**: Serve an application in the foreground until `Ctrl-C`, then stop the daemon it started. When a daemon it can use is already running, it prints a link and returns instead
 
 **Which daemon they use.** When this profile's shared daemon is running (the one the desktop app and `biorouter crew` use), both commands open the app there and start nothing. They reach it the way every `crew` command does, and send the browser to that daemon's own address. `serve` then prints the link and returns, because that daemon keeps running on its own. A shared daemon they cannot use, for example one an older Biorouter started, is passed over with a line saying why. A port you name in `BIOROUTER_PORT` keeps its meaning: with `BIOROUTER_PORT=8080` set, the shared daemon is used only if it listens on port 8080, and otherwise the commands work on port 8080 as described below. (`BIOROUTER_PORT=0` names no port.)
+
+From an agent’s shell, these commands can skip the shared daemon with a message and use the local launch path below.
 
 Otherwise they look for a `biorouterd` from the configured port (`BIOROUTER_PORT`, default 3000) up, and start one on the first free port. Only a server whose `/status` answers `ok` counts as a Biorouter daemon; a port held by anything else, such as a web development server, is passed over for the next one, up to six ports. A daemon only opens an app for a caller holding its secret key, so they use a running daemon only when they know its key: a daemon `apps open` or `apps serve` started (they record its key in a file only your account can read), or one whose key `BIOROUTER_SERVER__SECRET_KEY` names. Any other daemon on the configured port, such as one you started by hand, is refused with a message saying so; set `BIOROUTER_SERVER__SECRET_KEY` to its key, or set `BIOROUTER_PORT` to a free port so the command starts its own. On Windows, the daemon `open` leaves running has no console of its own, so pressing `Ctrl-C` at that prompt later, or closing the window, does not stop it.
 

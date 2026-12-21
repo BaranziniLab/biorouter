@@ -1815,11 +1815,11 @@ order, and `normalize()` permits `_`, so extensions keyed `a` and `a__b` make `a
 It mostly fails closed via the `strip_prefix("__")` error, but "mostly fails closed" is not an
 argument for a security boundary.
 
-Three call paths converge on this function and only one passes an inspector — which is exactly why
-Gate C is not an inspector: the agent loop; `POST /agent/call_tool`; and the `execute_code` JS
-bridge (`code_execution_extension.rs:1815`, dispatching inner calls straight to the manager with
-the extension name as a first-class value — no static-analysis fudge needed, unlike
-`SensitiveOpsInspector`).
+Five call paths use Gate C: the agent loop, `POST /agent/call_tool`, the
+`execute_code` JavaScript bridge, the coding-agent bridge, and the foreground
+shell's `biorouter tool call`. The shell uses its calling chat's current
+capability to select the offered tools, and dispatch checks the resolved
+extension's tier again.
 
 **Gate C's siblings.** `dispatch_tool_call` is a complete choke point for *tool calls*, not for
 *reaching an MCP server*. Each takes the same one-line check: `read_resource` (`:1116`) and
@@ -1869,6 +1869,8 @@ three §1 names — and each row is exact:
 | Call a private tool from the agent loop | Gate C |
 | Call a private tool from `POST /agent/call_tool`, skipping every inspector | Gate C |
 | Call a private tool from inside `execute_code`'s sandbox | Gate C |
+| Call a private tool through the coding-agent bridge | Gate C |
+| Call a private tool from the foreground shell with `biorouter tool call` | Gate C |
 | Read a private server's **resources** or **prompts** instead of calling a tool | Gate C's siblings |
 | Learn a private server's schemas without calling it | Gate E |
 | Recall private chat text | Gate D + the LOAD-mode check |

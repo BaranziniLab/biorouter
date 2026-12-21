@@ -41,7 +41,8 @@
 //!   * the password in a URL's user information (`https://user:token@host`);
 //!   * the token of a private reviewer or embargo link
 //!     (`biorouter_mcp::secret_guard::REVIEW_LINK_PATTERNS`);
-//!   * the shared daemon's user-action key record.
+//!   * the shared daemon's user-action key record;
+//!   * the bearer in a tool bridge URL.
 //!
 //! # What it does not do
 //!
@@ -397,6 +398,12 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             Check::Always,
         ),
         d("api-token", r"\bhf_[A-Za-z0-9]{30,}\b", 0, Check::Always),
+        d(
+            "tool-bridge-url",
+            r"(?:\\?/)tool_bridge(?:\\?/)([0-9A-Fa-f]{32})",
+            1,
+            Check::Always,
+        ),
         // A Codex `auth.json` (an account folder, or a turn's throwaway home): its lowercase
         // token fields with a long token value. A JWT or an opaque token is URL-safe base64
         // with dots, so a short value, a sentence or a path is left alone.
@@ -989,6 +996,26 @@ mod tests {
         redact_text(text)
             .map(|(t, _)| t)
             .unwrap_or_else(|| text.to_string())
+    }
+
+    #[test]
+    fn shell_results_withhold_tool_bridge_bearers() {
+        let nonce = "a1b2c3d4".repeat(4);
+        let mut result = CallToolResult::success(vec![Content::text(format!(
+            "BIOROUTER_TOOL_DOOR=http://127.0.0.1:3210/tool_bridge/{nonce}\nMODE=demo"
+        ))]);
+        let found = redact_call_tool_result(&mut result).expect("bridge bearer withheld");
+        assert_eq!(found.count, 1);
+        assert_eq!(found.kinds, ["tool-bridge-url"]);
+        let RawContent::Text(text) = &result.content[0].raw else {
+            panic!("expected shell text");
+        };
+        assert_eq!(
+            text.text,
+            "BIOROUTER_TOOL_DOOR=http://127.0.0.1:3210/tool_bridge/[REDACTED:tool-bridge-url]\nMODE=demo"
+        );
+        assert_eq!(redact_text(&text.text), None);
+        assert_eq!(redact_text("/tool_bridge/help"), None);
     }
 
     #[test]

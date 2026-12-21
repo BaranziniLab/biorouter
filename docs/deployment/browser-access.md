@@ -310,6 +310,9 @@ location /user/a/biorouter/ {
 }
 ```
 
+Keep `/tool_bridge/` on the local daemon. Exclude it from the reverse proxy, including when
+Biorouter is served under a path prefix.
+
 The page warns once per browser origin before its first microphone recording. The permission
 covers every page at that origin, including Biorouter applications and notebook outputs. Choose a grant
 for one visit unless you trust every page there. Chromium applies Biorouter's app-page microphone

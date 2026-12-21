@@ -420,8 +420,8 @@ fn safe_lines(text: &str) -> String {
 }
 
 async fn execute(options: CrewOptions, sent: Arc<AtomicBool>) -> Result<()> {
-    // D5, before anything else, so nothing is read from stdin, started or sent: an agent's
-    // own shell reads Crew but never changes it as the person ([`agent_shell`]).
+    // D5 refuses changes before the command reads stdin or contacts the daemon.
+    // Daemon access also checks whether the caller can use the saved approval key.
     agent_shell::refuse(&options.command, needs_terminal::in_agent_shell())?;
     // Before any prompt: nothing here can work without the shared daemon's Unix socket.
     crate::daemon_client::require_supported_platform(cfg!(unix))?;
@@ -542,8 +542,8 @@ mod agent_shell {
     /// What a command does as the person.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     enum AsYou {
-        /// Reads, or changes nothing in Crew. `daemon start` only starts what every read
-        /// starts by itself.
+        /// Reads, or changes nothing in Crew. Access to the saved key is checked
+        /// separately when the command needs the shared daemon.
         Reads,
         /// A change a chat makes with `crew__change`, under this action.
         Changes(&'static str),
@@ -1219,6 +1219,13 @@ fn error_code(error: &anyhow::Error) -> Option<String> {
                 .chain()
                 .find_map(|cause| cause.downcast_ref::<Usage>())
                 .map(|usage| usage.code.to_owned())
+        })
+        .or_else(|| {
+            error
+                .chain()
+                .filter_map(|cause| cause.downcast_ref::<NeedsTerminal>())
+                .any(|refusal| refusal.to_string() == crate::daemon_client::AGENT_SHELL_NO_KEY)
+                .then(|| crate::daemon_client::AGENT_SHELL_NO_KEY_CODE.to_owned())
         })
         .or_else(|| {
             error
