@@ -20,6 +20,11 @@ pub(super) async fn render_vega_lite(
     .iter()
     .any(|key| fields.contains_key(*key))
     {
+        if fields.contains_key("id") && fields.contains_key("spec") {
+            return refusal(
+                r#"Pass the previous figure's id at the top-level: render_figure({kind:"vega-lite",id:previousId,data:spec}). Put the complete revised spec directly in data."#,
+            );
+        }
         return refusal(
             "Send a Vega-Lite spec with a mark or a composition such as layer or facet.",
         );
@@ -68,8 +73,9 @@ pub(super) async fn render_vega_lite(
 </head><body><img src="data:image/png;base64,{png}" alt="{title}" width="{width}" height="{height}"></body></html>"#
     );
     let problems = answer.problems.len();
+    let placement = placement_hint(&spec);
     let label = format!(
-        "Figure {id} is in the answer ({width} × {height} px, {problems} renderer notices). If the preview is visible, check the requested data and labels, spacing, clipping and overlap. Revise only if needed, using the same id and the revised inline spec."
+        r#"Figure {id} ({width} × {height} px). If shown, check the preview for accuracy, clipping and overlap.{placement} Only if needed and revisions remain, use render_figure({{kind:"vega-lite",id:"{id}",data:spec}}) with the complete revised spec."#
     );
 
     // Preview pixels must not be written by the legacy debug dump.
@@ -104,6 +110,45 @@ pub(super) async fn render_vega_lite(
     }
     result.content.push(preview);
     result
+}
+
+fn placement_hint(spec: &Value) -> &'static str {
+    if ignored_text_placement(spec, false) {
+        " Vega-Lite ignores dx, dy or align in encoding. Put offsets on the text mark, using separate layers or leader lines for individual labels."
+    } else {
+        ""
+    }
+}
+
+fn ignored_text_placement(spec: &Value, inherited: bool) -> bool {
+    let misplaced = inherited
+        || spec
+            .get("encoding")
+            .and_then(Value::as_object)
+            .is_some_and(|encoding| {
+                ["dx", "dy", "align"]
+                    .iter()
+                    .any(|key| encoding.contains_key(*key))
+            });
+    let text = spec.get("mark").is_some_and(|mark| {
+        mark.as_str()
+            .or_else(|| mark.get("type").and_then(Value::as_str))
+            == Some("text")
+    });
+    (misplaced && text)
+        || spec
+            .get("spec")
+            .is_some_and(|child| ignored_text_placement(child, false))
+        || ["layer", "concat", "hconcat", "vconcat"].iter().any(|key| {
+            let shared = *key == "layer" && misplaced;
+            spec.get(*key)
+                .and_then(Value::as_array)
+                .is_some_and(|panels| {
+                    panels
+                        .iter()
+                        .any(|child| ignored_text_placement(child, shared))
+                })
+        })
 }
 
 fn rendered_title<'a>(spec: &'a Value, marks: &Value) -> Option<&'a str> {
@@ -328,6 +373,63 @@ mod tests {
             }
         })
         .await;
+    }
+
+    #[test]
+    fn vega_revision_flags_placement_inherited_only_by_text_layers() {
+        let mut chart = json!({
+            "encoding":{"dy":{"value":8}},
+            "layer":[{"mark":"point"}, {"layer":[{"mark":{"type":"text"}}]}]
+        });
+        assert!(ignored_text_placement(&chart, false));
+        chart["layer"][1]["layer"][0]["mark"] = json!("circle");
+        assert!(!ignored_text_placement(&chart, false));
+    }
+
+    #[tokio::test]
+    async fn vega_revision_receipt_gives_the_call_shape_and_only_relevant_offset_advice() {
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&[40, 60, 80], 1, 1, image::ColorType::Rgb8)
+            .unwrap();
+        let preview = STANDARD.encode(png);
+        let runner: Arc<Runner> = Arc::new(move |_| {
+            Some(Ok(json!({
+                "drawn": true, "receipt": "PRIVATE-RECEIPT", "preview_png": preview,
+                "problems": [{"level":"warning", "kind":"compile", "message":"PRIVATE-FIELD"}]
+            })
+            .to_string()))
+        });
+        scoped_vega(Some(runner), async {
+            let bad = json!({"mark":"text","encoding":{"dy":{"field":"PRIVATE-FIELD"}}});
+            for (spec, ignored) in [
+                (json!({"mark":"point","encoding":{"dx":{"value":2}}}), false),
+                (json!({"mark":{"type":"text"},"encoding":{"align":{"field":"side"}}}), true),
+                (json!({"layer":[bad.clone()]}), true),
+                (json!({"facet":{"field":"group"}, "spec":{"vconcat":[bad.clone()]}}), true),
+                (json!({"mark":{"type":"text","dx":10,"align":"right"}, "data":{"values":[bad]}}), false),
+            ] {
+                let answer = render_vega_lite(&spec, Some("fig-test"), None).await;
+                let receipt = answer.structured_content.unwrap();
+                let summary = receipt["summary"].as_str().unwrap();
+                assert!(summary.contains(r#"render_figure({kind:"vega-lite",id:"fig-test",data:spec})"#), "{summary}");
+                assert_eq!(summary.contains("text mark"), ignored, "{summary}");
+                assert!(!summary.contains("PRIVATE"));
+                assert_eq!(answer.content[1].as_text().unwrap().text, summary);
+            }
+        }).await;
+    }
+
+    #[tokio::test]
+    async fn vega_revision_rejects_wrapped_spec_without_treating_its_id_as_authority() {
+        let runner: Arc<Runner> = Arc::new(|_| panic!("invalid wrapper reached renderer"));
+        let spec = json!({"id":"PRIVATE-ID","spec":{"mark":"point"}});
+        let answer = scoped_vega(Some(runner), render_vega_lite(&spec, None, None)).await;
+        assert_eq!(answer.is_error, Some(true));
+        let text = &answer.content[0].as_text().unwrap().text;
+        assert!(text.contains("top-level"), "{text}");
+        assert!(text.contains("data:spec"), "{text}");
+        assert!(!text.contains("PRIVATE-ID"), "{text}");
     }
 
     #[tokio::test]
