@@ -288,7 +288,7 @@ function LocalSurface({
           {...answers}
           send={(words, answer) => answers.send(words, answer, asks.ask)}
           changed={enter}
-          confirmSuggestions={asks.confirmSuggestions}
+          confirmSuggestions
         />
       );
     if (asks?.hidden.has(id)) return null;

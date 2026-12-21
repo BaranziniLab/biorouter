@@ -405,6 +405,12 @@ describe.skipIf(!browser)('an answer that asks', () => {
       await show(name);
       expect(await page.locator('.br-ask').count(), name).toBe(1);
       expect(await page.getByRole('button', { name: 'Send' }).count(), name).toBe(1);
+      if (name === 'older') {
+        const send = page.getByRole('button', { name: 'Send' });
+        expect(await send.isDisabled()).toBe(true);
+        await page.getByRole('button', { name: 'Confirm suggested values' }).click();
+        expect(await send.isEnabled()).toBe(true);
+      }
     }
     // Two short answers are buttons, in a stored decision too.
     await show('decision');

@@ -18,6 +18,48 @@ const field = create({ component: 'TextField', label: 'Series', value: 'Blue' })
 const fence = (source: string) => '```a2ui\n' + source + '\n```\n';
 
 describe('A2UIAnswer', () => {
+  it('shows a verbatim standalone question once when the card is complete', () => {
+    const heading = 'Keep the original counts?';
+    const prose = `The backup is available.\r\n\r\n${heading}\r\n\r\n`;
+    const body = `<a2ui>\nroot = Question("${heading}", ["Keep", "Replace"])\n`;
+    const draw = (text: string) => <A2UIAnswer text={text} renderText={renderText} />;
+    const { container, rerender } = render(draw(prose + body));
+    expect(container.textContent).toContain(heading);
+    rerender(draw(prose + body + '</a2ui>'));
+    expect(container.textContent).toContain('The backup is available.');
+    expect(container.textContent?.split(heading)).toHaveLength(2);
+    expect(screen.getByText(heading)).toHaveClass('br-ask-title');
+    rerender(draw(heading + '\n' + body + '</a2ui>'));
+    expect(container.textContent?.split(heading)).toHaveLength(2);
+    expect(screen.getByText(heading)).toHaveClass('br-ask-title');
+  });
+
+  it.each([
+    'Open https://example.org?',
+    'Contact a@example.org?',
+    'Use $$x^2$$?',
+    'A &amp; B?',
+    'Area (m&sup2;)?',
+  ])('preserves a matching paragraph with Markdown formatting (%s)', (heading) => {
+    const view = `<a2ui>\nroot = Question("${heading}", ["Yes", "No"])\n</a2ui>`;
+    const renderMarkdown = vi.fn(renderText);
+    render(<A2UIAnswer text={heading + '\n' + view} renderText={renderMarkdown} />);
+    expect(renderMarkdown.mock.calls[0][0]).toBe(heading + '\n');
+  });
+
+  it.each([
+    'Before proceeding, keep the original counts?',
+    'Check the backup first.\nKeep the original counts?',
+    '    Keep the original counts?',
+    '**Keep the original counts?**',
+  ])('preserves distinct or formatted prose before a question (%s)', (words) => {
+    const view =
+      '<a2ui>\nroot = Question("Keep the original counts?", ["Keep", "Replace"])\n</a2ui>';
+    const renderMarkdown = vi.fn(renderText);
+    render(<A2UIAnswer text={words + '\n' + view} renderText={renderMarkdown} />);
+    expect(renderMarkdown.mock.calls[0][0]).toBe(words + '\n');
+  });
+
   it('preserves prose, isolates fences with repeated IDs and never folds across them', () => {
     const update = JSON.stringify({
       version: VERSION,

@@ -228,6 +228,25 @@ describe('answering a question the turn ended with', () => {
 
 describe('answering a prose form with model suggestions', () => {
   it.each([
+    ['older', 'root = TextField("Cohort", "July")', 'Cohort: July'],
+    [
+      'mixed',
+      'root = Column([cohort, plot])\ncohort = TextField("Cohort", "July")\nplot = Form("Plot settings", [{name:"size", label:"Size", type:"number", value:7}])',
+      'Cohort: July\nSize: 7',
+    ],
+  ])('requires confirmation for suggestions in a %s surface', async (_, source, expected) => {
+    const asked = row('settings', 'assistant', text(`<a2ui>\n${source}\n</a2ui>`));
+    render(draw([START, asked], { of: asked }));
+    expect(screen.getByDisplayValue('July')).toBeVisible();
+    expect(send()).toBeDisabled();
+    fireEvent.keyDown(screen.getByDisplayValue('July'), { key: 'Enter', ctrlKey: true });
+    expect(chat.sent()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm suggested values' }));
+    await act(async () => void fireEvent.click(send()));
+    expect(chat.sent()).toEqual([expected]);
+  });
+
+  it.each([
     { type: 'text', value: 'July cohort' },
     { type: 'choice', value: 'Bars', options: ['Bars', 'Points'] },
     { type: 'number', value: 7 },

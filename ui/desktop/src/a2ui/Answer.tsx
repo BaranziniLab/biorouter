@@ -5,6 +5,7 @@ import { AskStateContext } from './askPane';
 import { byteLength, MAX_BYTES, record } from './data';
 import { A2UIError, foldMessages, MAX_MESSAGES, MAX_SURFACES, parseMessages } from './engine';
 import { compileExpress } from './express';
+import { plainText } from './plainText';
 import type { Prompt, Surface } from './protocol';
 import { SurfaceView } from './SurfaceView';
 import './a2ui.css';
@@ -143,6 +144,23 @@ interface AnswerProps {
   onOpenArtifact?: (artifact: ArtifactSource) => void;
 }
 
+// Keep the card's accessible heading. Only omit a matching plain paragraph once its
+// complete, valid card is available, leaving the stored message and part keys intact.
+function proseBefore(markdown: string, next: Part | undefined): string {
+  if (!next || !('view' in next) || !next.closed || next.view.surfaces.length !== 1)
+    return markdown;
+  const root = next.view.surfaces[0].components.get('root');
+  if (root?.component !== 'Question' || typeof root.question !== 'string') return markdown;
+  const question = root.question;
+  if (/\$\$|@|:\/\/|www\.|&(?:#\w+|[a-z][a-z0-9]*);/i.test(question)) return markdown;
+  if (question !== plainText(question) || !/^\p{L}[^`*_[\]<>\\~]*$/u.test(question))
+    return markdown;
+  const body = markdown.trimEnd();
+  if (!body.endsWith(question)) return markdown;
+  const prefix = body.slice(0, -question.length);
+  return !prefix || /\r?\n[ \t]*\r?\n$/.test(prefix) ? prefix : markdown;
+}
+
 export function A2UIAnswer({
   text,
   renderText,
@@ -158,8 +176,10 @@ export function A2UIAnswer({
       {parts.map((part, i) => {
         const key = String(i);
         let content: ReactNode;
-        if ('markdown' in part) content = renderText(part.markdown, key);
-        else if (!part.closed && !streaming)
+        if ('markdown' in part) {
+          const prose = proseBefore(part.markdown, parts[i + 1]);
+          content = prose ? renderText(prose, key) : null;
+        } else if (!part.closed && !streaming)
           content = fallback('This view was cut off before it finished.');
         else if (!part.closed && (part.view.error || !part.view.surfaces.length))
           content = fallback('Receiving view…');
