@@ -8203,7 +8203,7 @@ impl Agent {
                         .provider
                         .clone()
                         .unwrap_or_else(|| provider.get_name().to_string()),
-                    usage: *usage,
+                    usage: usage.clone(),
                 },
             );
         }
@@ -12592,6 +12592,7 @@ impl Agent {
                 cancellation_token,
                 session,
                 capability,
+                collect_receipts,
             )
         })
         .await;
@@ -12655,6 +12656,7 @@ impl Agent {
         cancellation_token: Option<CancellationToken>,
         session: &Session,
         capability: Option<crate::privacy::CallCapability>,
+        collect_receipts: bool,
     ) -> (String, Result<ToolCallResult, ErrorData>) {
         // J-P03: a preset child's fixed tools, asked before every branch below,
         // because the platform tools have no other roster check: a roster is

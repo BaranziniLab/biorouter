@@ -1889,7 +1889,7 @@ impl CodeExecutionClient {
                 ))
             })
         };
-        let meta = Self::collected_meta(&*collected.lock().await);
+        let meta = Self::collected_meta(&*collected.lock().await, false);
         let mut result = match started {
             Ok(started) => started_result(
                 params.tool.as_deref().unwrap_or_default().trim(),

@@ -79,20 +79,22 @@ pub struct ApprovalClaim {
 
 pub(crate) async fn ensure_schema(pool: &Pool<Sqlite>) -> Result<()> {
     let mut tx = pool.begin().await?;
-    sqlx::raw_sql(
+    for statement in [
         r#"
         CREATE TABLE IF NOT EXISTS memory_review_cursor (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             source_id TEXT
-        );
-        INSERT OR IGNORE INTO memory_review_cursor(singleton) VALUES (1);
-
+        )
+        "#,
+        "INSERT OR IGNORE INTO memory_review_cursor(singleton) VALUES (1)",
+        r#"
         CREATE TABLE IF NOT EXISTS memory_source_versions (
             source_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
             generation INTEGER NOT NULL,
             destructive_generation INTEGER NOT NULL
-        );
-
+        )
+        "#,
+        r#"
         CREATE TABLE IF NOT EXISTS memory_scan_claims (
             source_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
             incarnation INTEGER NOT NULL,
@@ -100,8 +102,9 @@ pub(crate) async fn ensure_schema(pool: &Pool<Sqlite>) -> Result<()> {
             token TEXT NOT NULL,
             expires_at INTEGER,
             completed INTEGER NOT NULL DEFAULT 0
-        );
-
+        )
+        "#,
+        r#"
         CREATE TABLE IF NOT EXISTS memory_review_drafts (
             id TEXT PRIMARY KEY,
             source_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -119,16 +122,18 @@ pub(crate) async fn ensure_schema(pool: &Pool<Sqlite>) -> Result<()> {
             write_id TEXT NOT NULL UNIQUE,
             approval_token TEXT,
             approval_expires_at INTEGER
-        );
-        CREATE INDEX IF NOT EXISTS memory_review_by_source ON memory_review_drafts(source_id);
-        CREATE INDEX IF NOT EXISTS memory_review_by_scope ON memory_review_drafts(state, project, id);
-
+        )
+        "#,
+        "CREATE INDEX IF NOT EXISTS memory_review_by_source ON memory_review_drafts(source_id)",
+        "CREATE INDEX IF NOT EXISTS memory_review_by_scope ON memory_review_drafts(state, project, id)",
+        r#"
         CREATE TRIGGER IF NOT EXISTS memory_revision_append AFTER INSERT ON messages
         BEGIN
             UPDATE memory_source_versions SET generation = generation + 1
             WHERE source_id = NEW.session_id;
-        END;
-
+        END
+        "#,
+        r#"
         CREATE TRIGGER IF NOT EXISTS memory_revision_edit
         AFTER UPDATE OF role, content_json, metadata_json, created_timestamp, msg_uid ON messages
         WHEN OLD.role IS NOT NEW.role OR OLD.content_json IS NOT NEW.content_json
@@ -138,15 +143,17 @@ pub(crate) async fn ensure_schema(pool: &Pool<Sqlite>) -> Result<()> {
             UPDATE memory_source_versions SET generation = generation + 1,
                 destructive_generation = destructive_generation + 1
             WHERE source_id = NEW.session_id;
-        END;
-
+        END
+        "#,
+        r#"
         CREATE TRIGGER IF NOT EXISTS memory_revision_delete AFTER DELETE ON messages
         BEGIN
             UPDATE memory_source_versions SET generation = generation + 1,
                 destructive_generation = destructive_generation + 1
             WHERE source_id = OLD.session_id;
-        END;
-
+        END
+        "#,
+        r#"
         CREATE TRIGGER IF NOT EXISTS memory_revision_authority
         AFTER UPDATE OF working_dir, session_type, schedule_id, privacy_tier, session_affiliations, acp_origin ON sessions
         WHEN OLD.working_dir IS NOT NEW.working_dir OR OLD.session_type IS NOT NEW.session_type
@@ -156,11 +163,11 @@ pub(crate) async fn ensure_schema(pool: &Pool<Sqlite>) -> Result<()> {
             UPDATE memory_source_versions SET generation = generation + 1,
                 destructive_generation = destructive_generation + 1
             WHERE source_id = NEW.id;
-        END;
+        END
         "#,
-    )
-    .execute(&mut *tx)
-    .await?;
+    ] {
+        sqlx::query(statement).execute(&mut *tx).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
