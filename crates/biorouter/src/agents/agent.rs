@@ -18212,6 +18212,11 @@ impl Agent {
                     )
                     .await;
                 let bridge_url = bridge_lease.as_ref().map(|l| l.url().to_string());
+                let conversation_with_moim = if signed_replay_context.is_some() {
+                    conversation_with_moim
+                } else {
+                    conversation_with_moim.frame_context_pin_edges()
+                };
                 let preview_batch = pending_figure_previews.take();
                 let provider_messages = super::figure_preview::for_batch_request(
                     conversation_with_moim.messages(),
@@ -21335,6 +21340,7 @@ impl Agent {
 
         tracing::info!("Calling provider to generate workflow content");
         let workflow_provider = self.provider().await?;
+        let messages = messages.frame_context_pin_edges();
         let provider_messages =
             super::figure_preview::for_request(messages.messages(), &HashSet::new(), false);
         let (result, usage) = workflow_provider

@@ -1,4 +1,4 @@
-use crate::conversation::message::{Message, MessageContent, MessageMetadata};
+use crate::conversation::message::{Message, MessageContent, MessageMetadata, ProvenanceKind};
 use rmcp::model::{Role, TextContent};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -242,6 +242,33 @@ impl Conversation {
         self.filtered_messages(|meta| meta.user_visible)
     }
 
+    /// Frame pinned assistant notes at the visible edges of a provider request.
+    pub(crate) fn frame_context_pin_edges(mut self) -> Self {
+        let mut visible = self.iter().filter(|message| message.is_agent_visible());
+        let leading_pin = visible
+            .clone()
+            .next()
+            .is_some_and(|message| message.context_pin_id().is_some());
+        let trailing_pin = visible
+            .next_back()
+            .is_some_and(|message| message.context_pin_id().is_some());
+
+        let frame = |text| {
+            Message::user()
+                .with_text(text)
+                .agent_only()
+                .with_harness_provenance(ProvenanceKind::HarnessCompaction)
+        };
+        if leading_pin {
+            self.messages_mut()
+                .insert(0, frame("Earlier pinned assistant context follows."));
+        }
+        if trailing_pin {
+            self.push(frame("End of pinned assistant context."));
+        }
+        self
+    }
+
     fn validate(self) -> Result<Self, InvalidConversation> {
         let (_messages, issues) = fix_messages(self.0.as_ref().clone());
         if !issues.is_empty() {
@@ -323,8 +350,8 @@ pub(crate) fn reassemble(slots: Vec<MessageSlot>, fixed_visible: Vec<Message>) -
         .collect()
 }
 
-/// Fix a conversation that we're about to send to an LLM. So the last and first
-/// messages should always be from the user.
+/// Normalize a conversation for a model request. Host context pins at the
+/// visible edges get user-role framing on the separate provider copy.
 pub fn fix_conversation(conversation: Conversation) -> (Conversation, Vec<String>) {
     let (slots, agent_visible_messages) = split_slots(conversation.into_messages());
     let (fixed_visible, issues) = fix_messages(agent_visible_messages);
@@ -737,18 +764,19 @@ pub fn effective_role(message: &Message) -> String {
 fn fix_lead_trail(mut messages: Vec<Message>) -> (Vec<Message>, Vec<String>) {
     let mut issues = Vec::new();
 
-    if let Some(first) = messages.first() {
-        if first.role == Role::Assistant && !preserves_provider_parts(first) {
-            messages.remove(0);
-            issues.push("Removed leading assistant message".to_string());
-        }
+    let can_trim = |message: &Message| {
+        message.role == Role::Assistant
+            && message.context_pin_id().is_none()
+            && !preserves_provider_parts(message)
+    };
+    if messages.first().is_some_and(can_trim) {
+        messages.remove(0);
+        issues.push("Removed leading assistant message".to_string());
     }
 
-    if let Some(last) = messages.last() {
-        if last.role == Role::Assistant && !preserves_provider_parts(last) {
-            messages.pop();
-            issues.push("Removed trailing assistant message".to_string());
-        }
+    if messages.last().is_some_and(can_trim) {
+        messages.pop();
+        issues.push("Removed trailing assistant message".to_string());
     }
 
     (messages, issues)
@@ -806,6 +834,27 @@ mod tests {
     use crate::conversation::{debug_conversation_fix, fix_conversation, Conversation};
     use rmcp::model::{CallToolRequestParams, CallToolResult, Role};
     use rmcp::object;
+
+    #[test]
+    fn provider_edge_frames_keep_pin_text_in_the_assistant_role() {
+        let note = Message::assistant()
+            .with_text("Keep the existing scale")
+            .with_context_pin_id("host-note".to_string());
+        let hidden = Message::user()
+            .with_text("Archived question")
+            .with_visibility(true, false);
+        let history = Conversation::new_unvalidated(vec![hidden.clone(), note.clone()]);
+
+        let request = history.clone().frame_context_pin_edges();
+        let visible = request.agent_visible_messages();
+        assert_eq!(visible.len(), 3);
+        assert_eq!(visible[0].role, Role::User);
+        assert!(!visible[0].is_user_visible());
+        assert_eq!(visible[1], note);
+        assert_eq!(visible[2].role, Role::User);
+        assert!(!visible[2].is_user_visible());
+        assert_eq!(history.messages().as_slice(), &[hidden, note]);
+    }
 
     #[test]
     fn conversation_openapi_schema_is_a_message_array() {

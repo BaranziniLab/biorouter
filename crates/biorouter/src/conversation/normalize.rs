@@ -291,6 +291,7 @@ fn message_fingerprint(message: &Message) -> u64 {
     message.metadata.agent_visible.hash(&mut hasher);
     message.metadata.user_visible.hash(&mut hasher);
     message.metadata.pinned.hash(&mut hasher);
+    message.metadata.context_pin_id.hash(&mut hasher);
     message.metadata.provenance.hash(&mut hasher);
     message.content.len().hash(&mut hasher);
 
