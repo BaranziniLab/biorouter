@@ -358,6 +358,33 @@ mod tests {
     }
 
     #[test]
+    fn compaction_prefix_keeps_host_pin_in_reply_normalizers() {
+        let note = pinned_note("Use the existing scale".to_string(), "host-note");
+        let history = Conversation::new_unvalidated(vec![
+            Message::user()
+                .with_text("Earlier question")
+                .with_visibility(true, false),
+            note.clone(),
+            Message::user()
+                .with_text("Summary of the earlier exchange")
+                .agent_only()
+                .with_harness_provenance(ProvenanceKind::HarnessCompaction),
+            Message::user().with_text("Keep going"),
+        ]);
+
+        let full = crate::conversation::fix_conversation(history.clone()).0;
+        let incremental = crate::conversation::SharedNormalizer::default()
+            .normalize(history)
+            .0;
+        for normalized in [full, incremental] {
+            assert_eq!(
+                normalized.iter().find(|message| message.is_agent_visible()),
+                Some(&note)
+            );
+        }
+    }
+
+    #[test]
     fn revocation_and_cancellation_block_later_operations() {
         let cancel = CancellationToken::new();
         assert!(may_apply(true, false, Some(&cancel)).is_ok());
