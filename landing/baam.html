@@ -90,7 +90,7 @@
         <input type="text" id="baam-search" placeholder="Search extensions" oninput="runFilter()" aria-label="Search the marketplace" autocomplete="off" spellcheck="false">
       </label>
       <div class="baam-tabs" role="tablist" aria-label="Marketplace shelves">
-        <button class="baam-tab active" type="button" id="tab-extensions" data-shelf="extensions" role="tab" aria-selected="true" aria-controls="extensions-section">Extensions <span class="tab-count" id="tab-count-extensions">28</span></button>
+        <button class="baam-tab active" type="button" id="tab-extensions" data-shelf="extensions" role="tab" aria-selected="true" aria-controls="extensions-section">Extensions <span class="tab-count" id="tab-count-extensions">29</span></button>
         <button class="baam-tab" type="button" id="tab-skills" data-shelf="skills" role="tab" aria-selected="false" aria-controls="skills-section" tabindex="-1">Skills <span class="tab-count" id="tab-count-skills">187</span></button>
         <button class="baam-tab" type="button" id="tab-workflows" data-shelf="workflows" role="tab" aria-selected="false" aria-controls="workflows-section" tabindex="-1">Workflows <span class="tab-count" id="tab-count-workflows">1</span></button>
       </div>
@@ -116,14 +116,14 @@
       </div>
 
       <div class="ext-adapters-wrap" id="ext-adapters-wrap" hidden>
-        <div class="group-head" id="ext-adapters-head"><h2>Integrations</h2> <span class="n" id="count-adapters">19</span><p>MCP adapters for lab, data and compute services</p></div>
+        <div class="group-head" id="ext-adapters-head"><h2>Integrations</h2> <span class="n" id="count-adapters">20</span><p>MCP adapters for lab, data and compute services</p></div>
         <div class="ext-grid" id="ext-adapters" hidden></div>
-        <button class="show-more-btn" type="button" id="ext-adapters-toggle" aria-controls="ext-adapters" aria-expanded="false"><span class="lbl">Show all 19 integrations</span><svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
+        <button class="show-more-btn" type="button" id="ext-adapters-toggle" aria-controls="ext-adapters" aria-expanded="false"><span class="lbl">Show all 20 integrations</span><svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></button>
       </div>
 
       <!-- No-JS view and the registry's source of truth. baam.js empties it once registry.json renders. -->
       <div class="ext-grid" id="extensions-grid">
-      <div class="group-head"><h2>All extensions</h2><span class="n">28</span></div>
+      <div class="group-head"><h2>All extensions</h2><span class="n">29</span></div>
 
       <!-- UCSF Clinical Data Warehouse -->
       <div class="ext-card" data-license="Apache-2.0" data-privacy="private" data-registry-id="cdw" data-extension-name="cdw" data-affiliation="ucsf">
@@ -763,6 +763,29 @@
         <div class="ext-footer">
           <div class="ext-tags"><span class="tag public" data-privacy-badge>Public</span><span class="tag">MCP</span><span class="tag">Web Research</span><span class="tag">Search</span><span class="tag">Sources</span><span class="tag">Apache-2.0</span></div>
           <a href="https://github.com/BaranziniLab/biorouter-scientific-web-research/releases/download/v0.2.4/scientificwebresearchagent.brxt" class="brxt-chip">
+            <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            .brxt
+          </a>
+        </div>
+      </div>
+
+      <!-- RBAi Scholar -->
+      <div class="ext-card" data-license="Apache-2.0" data-registry-id="rbaischolar">
+        <div class="ext-card-header">
+          <div class="icon-tile" aria-hidden="true"><svg class="glyph" viewBox="0 0 16 16"><path d="M10.26 2.927a.667 .667 0 0 0 1.12-.316 1.667 1.667 0 1 1 2.009 2.01 .667 .667 0 0 0-.316 1.12l1.122 1.121a1.609 1.609 0 0 1 0 2.276L13.073 10.26a.667 .667 0 0 1-1.12-.316 1.667 1.667 0 1 0-2.009 2.01 .667 .667 0 0 1 .316 1.12l-1.122 1.121a1.609 1.609 0 0 1-2.276 0L5.74 13.073a.667 .667 0 0 0-1.12 .316 1.667 1.667 0 1 1-2.009-2.01 .667 .667 0 0 0 .316-1.12l-1.122-1.121a1.609 1.609 0 0 1 0-2.276L2.927 5.74a.667 .667 0 0 1 1.12 .316 1.667 1.667 0 1 0 2.009-2.01 .667 .667 0 0 1-.316-1.12l1.122-1.121a1.609 1.609 0 0 1 2.276 0z"/></svg></div>
+          <div class="ext-meta">
+            <h3>RBAi Scholar</h3>
+            <div class="ext-org">The Dream Lab Innovations · BRXT · v0.1.0</div>
+          </div>
+          <a href="https://github.com/Insightwithhari/biorouter-rbai-scholar" target="_blank" class="ext-gh-link" title="View on GitHub">
+            <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 2C6.48 2 2 6.48 2 12c0 4.42 2.87 8.17 6.84 9.49.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02A9.56 9.56 0 0 1 12 6.8c.85 0 1.71.11 2.51.33 1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10.01 10.01 0 0 0 22 12c0-5.52-4.48-10-10-10z"/></svg>
+          </a>
+        </div>
+        <p class="ext-desc">Search more than 24 million biomedical journal abstracts by meaning, by exact terms or both, look up papers by PubMed ID or DOI, find similar papers, and list a paper's references and citing papers. Your key goes only to scholar.thedreamlabinnovations.com, and a free key gives 20 searches a day. Tools: <code>scholar_status</code>, <code>scholar_search</code>, <code>scholar_papers</code>, <code>scholar_similar</code>, <code>scholar_references</code>, <code>scholar_citing</code>.</p>
+        <p class="item-credit">Bridges to RBAi Scholar by The Dream Lab Innovations; extension by the Baranzini Lab.</p>
+        <div class="ext-footer">
+          <div class="ext-tags"><span class="tag public" data-privacy-badge>Public</span><span class="tag mcp">MCP</span><span class="tag">RBAi Scholar</span><span class="tag">Semantic Search</span><span class="tag">Citations</span><span class="tag">Apache-2.0</span></div>
+          <a href="https://github.com/Insightwithhari/biorouter-rbai-scholar/releases/download/v0.1.0/rbaischolar.brxt" class="brxt-chip">
             <svg class="icon icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7,10 12,15 17,10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             .brxt
           </a>
