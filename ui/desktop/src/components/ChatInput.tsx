@@ -3972,7 +3972,7 @@ export default function ChatInput({
               else if (!continued.current) continued.current = askPane?.send(label) ?? false;
             }}
             skip={
-              chipsAsk?.waiting && chipsAsk.skip
+              chipsAsk?.skip
                 ? () => {
                     focusField();
                     chipsAsk.skip?.();

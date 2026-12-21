@@ -97,6 +97,7 @@ export function choiceLook(
 interface ChoiceProps extends FieldProps<Picked | Picked[]> {
   /** In a form, short closed choices are segments and long ones a list. */
   compact?: boolean;
+  keepGenericChoices?: boolean;
   labelledBy?: string;
 }
 
@@ -108,14 +109,26 @@ export function ChoiceField({
   id,
   describedBy,
   compact = false,
+  keepGenericChoices = false,
   labelledBy,
 }: ChoiceProps) {
   const name = useId();
   const many = field.many === true;
-  const choices = choicesOf(field);
   const picked = chosen(value);
   const labels = picked.filter((item) => typeof item === 'string');
   const other = picked.find(isOther);
+  const defaults = chosen(field.value);
+  const choices = choicesOf(field).filter(({ label, note, value: optionValue, color, sketch }) => {
+    if (!compact || field.closed || keepGenericChoices) return true;
+    const generic = /^(other|something else)$/i.test(label);
+    return (
+      !generic ||
+      !!(note || color || sketch) ||
+      optionValue !== undefined ||
+      labels.includes(label) ||
+      defaults.includes(label)
+    );
+  });
   // Kept while another row is chosen, so coming back finds the words again.
   const kept = useRef('');
   // Only a person's own act moves focus into the box; a box drawn with its words does not take it.

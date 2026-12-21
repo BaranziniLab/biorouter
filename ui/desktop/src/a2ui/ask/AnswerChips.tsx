@@ -42,7 +42,7 @@ export function AnswerChips({
 }: {
   options: string[];
   choose(label: string): void;
-  /** The agent waits: the person may pass. */
+  /** The person may pass without selecting an answer. */
   skip?(): void;
   /** Escape, Down or a letter: back to the field the answers stand above. */
   leave?(): void;

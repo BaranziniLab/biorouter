@@ -350,7 +350,7 @@ export function PanelTabStrip({
                     }}
                     // The path is the tooltip (`title`), and the app's tooltip layer
                     // would copy a `title` into the aria-label of a control that has
-                    // none, naming every tab by its full path. The name is the file.
+                    // none, naming every tab by its full path.
                     aria-label={tabName(tab)}
                     title={tab.hover}
                     data-tooltip-one-line=""
@@ -375,7 +375,7 @@ export function PanelTabStrip({
                   <button
                     type="button"
                     onClick={() => closeTab(tab.id)}
-                    aria-label={PREVIEW_COPY.closeTab(tab.name)}
+                    aria-label={PREVIEW_COPY.closeTab(qualifiedTabName(tab))}
                     title={PREVIEW_COPY.close}
                     className={TAB_CLOSE_CLASS}
                   >
@@ -429,8 +429,12 @@ const tabKeys = () =>
     .filter(Boolean)
     .join(' ') || undefined;
 
+const qualifiedTabName = (tab: StripTab) => (tab.folder ? `${tab.name}, ${tab.folder}` : tab.name);
+
 const tabName = (tab: StripTab) =>
-  tab.hidden ? `${tab.name}, ${PREVIEW_COPY.hiddenFromAgent.toLowerCase()}` : tab.name;
+  tab.hidden
+    ? `${qualifiedTabName(tab)}, ${PREVIEW_COPY.hiddenFromAgent.toLowerCase()}`
+    : qualifiedTabName(tab);
 
 /** Every tab by name, when the strip hides some. From eight tabs it opens with a filter. */
 function AllTabsMenu({

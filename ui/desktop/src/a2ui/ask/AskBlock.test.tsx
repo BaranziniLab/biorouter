@@ -406,6 +406,16 @@ describe('short answers', () => {
     await vi.waitFor(() => expect(host.current()).toBeUndefined());
   });
 
+  it('dismisses a short question from the composer without choosing an answer', async () => {
+    const host = createAskHost(() => true);
+    const { words } = draw(SHORT, { host });
+    await vi.waitFor(() => expect(host.current()).toBeDefined());
+    await act(async () => host.current()?.skip?.());
+    await vi.waitFor(() => expect(host.current()).toBeUndefined());
+    expect(words()).toEqual([]);
+    expect(screen.getByText('Which stage?')).toBeVisible();
+  });
+
   it('are under the question when the composer is in use', async () => {
     const host = createAskHost(() => false);
     draw(SHORT, { host, state: 'waiting', skip: async () => {} });

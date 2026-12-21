@@ -496,8 +496,18 @@ type ExistingDaemon =
   | { kind: 'usable'; key: string }
   /** Nothing answers on its socket: the descriptor is left over from a daemon that is gone. */
   | { kind: 'gone' }
-  /** It answers, but this app cannot use it, and replaces it. */
+  /** It answers, but this app cannot use it. */
   | { kind: 'unusable'; why: string };
+
+function executableIdentityAt(binary: string): string | undefined {
+  try {
+    const executable = fs.realpathSync(binary);
+    const stat = fs.statSync(executable, { bigint: true });
+    return sha256Hex([executable, stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs].join('\0'));
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Whether the running daemon `runtime` describes can be used: it answers as that instance, it
@@ -506,12 +516,22 @@ type ExistingDaemon =
  * and one from another version would keep running old code after an update.
  */
 async function inspectExistingDaemon(app: App, runtime: DaemonRuntime): Promise<ExistingDaemon> {
+  let executableIdentity: string | undefined;
   try {
-    await verifyDaemonRuntime(runtime);
+    executableIdentity = await verifyDaemonRuntime(runtime);
   } catch (error) {
     if (daemonLossOf(error) === 'gone') return { kind: 'gone' };
     throw error;
   }
+  if (
+    !app.isPackaged &&
+    (!executableIdentity ||
+      executableIdentity !== executableIdentityAt(getBiorouterdBinaryPath(app)))
+  )
+    return {
+      kind: 'unusable',
+      why: 'it is running a different development build',
+    };
   if (!runtime.user_action_installed)
     return { kind: 'unusable', why: 'it was started without a user-action key' };
   const appVersion = typeof app.getVersion === 'function' ? biorouterVersion(app) : undefined;
@@ -547,7 +567,8 @@ async function inspectExistingDaemon(app: App, runtime: DaemonRuntime): Promise<
  */
 async function startOrAttachBiorouterd(
   options: StartBiorouterdOptions,
-  reattach?: Reattach
+  reattach?: Reattach,
+  privateDevDaemon = false
 ): Promise<BiorouterdResult> {
   const { app, serverSecret, userActionKey, dir: inputDir, env = {}, externalBiorouterd } = options;
   const isWindows = process.platform === 'win32';
@@ -565,7 +586,7 @@ async function startOrAttachBiorouterd(
     return connectToExternalBackend(dir, externalBackendUrlFromEnv(process.env));
   }
 
-  const sharedRuntime = !isWindows && isSharedDaemonEnabled();
+  const sharedRuntime = !isWindows && !privateDevDaemon && isSharedDaemonEnabled();
   if (reattach && !sharedRuntime)
     throw new Error('Only a shared background service can be reconnected.');
   if (isWindows && process.env.BIOROUTER_SHARED_DAEMON !== undefined && isSharedDaemonEnabled())
@@ -599,6 +620,10 @@ async function startOrAttachBiorouterd(
       if (found.kind === 'usable')
         return attachSharedDaemon(options, existing, dir, found.key, reattach);
       if (found.kind === 'unusable') {
+        if (!app.isPackaged) {
+          if (reattach) throw new Error('Restart the development app to use its current build.');
+          return startOrAttachBiorouterd(options, undefined, true);
+        }
         log.warn(
           `Replacing the running background service (process ${existing.pid}) because ${found.why}.`
         );
@@ -615,6 +640,9 @@ async function startOrAttachBiorouterd(
   let biorouterdPath = getBiorouterdBinaryPath(app);
 
   const resolvedBiorouterdPath = path.resolve(biorouterdPath);
+
+  const launchExecutableIdentity =
+    sharedRuntime && !app.isPackaged ? executableIdentityAt(resolvedBiorouterdPath) : undefined;
 
   const port = await findAvailablePort();
   // Bounded ring of the most recent stderr lines. Without a cap this array
@@ -666,7 +694,14 @@ async function startOrAttachBiorouterd(
     // withholds the tools there: no Electron main process exists to host a page.
     BIOROUTER_DESKTOP_BROWSER: '1',
     ...env,
-    ...(sharedRuntime ? { BIOROUTER_SHARED_DAEMON: '1' } : {}),
+    ...(sharedRuntime
+      ? {
+          BIOROUTER_SHARED_DAEMON: '1',
+          BIOROUTER_DEV_EXECUTABLE_IDENTITY: launchExecutableIdentity,
+        }
+      : privateDevDaemon
+        ? { BIOROUTER_SHARED_DAEMON: '0' }
+        : {}),
   } as BiorouterProcessEnv;
 
   const processEnv: BiorouterProcessEnv = {
@@ -808,7 +843,12 @@ async function startOrAttachBiorouterd(
       while (Date.now() < deadline) {
         const runtime = discoverDaemonRuntime();
         if (runtime && runtime.pid === biorouterdProcess.pid) {
-          await verifyDaemonRuntime(runtime);
+          const executableIdentity = await verifyDaemonRuntime(runtime);
+          if (
+            !app.isPackaged &&
+            (!executableIdentity || executableIdentity !== launchExecutableIdentity)
+          )
+            throw new Error('The development build changed during startup. Restart the app.');
           writeUserActionKey(runtime, newDaemonProof);
           wroteKeyFor = runtime;
           return await attachSharedDaemon(
@@ -836,6 +876,11 @@ async function startOrAttachBiorouterd(
             const found = await inspectExistingDaemon(app, winner);
             if (found.kind === 'usable')
               return await attachSharedDaemon(options, winner, dir, found.key, reattach);
+            if (found.kind === 'unusable' && !app.isPackaged) {
+              if (!reattach && biorouterdProcess.exitCode !== null)
+                return startOrAttachBiorouterd(options, undefined, true);
+              throw new Error('Restart the development app to use its current build.');
+            }
           }
           if (biorouterdProcess.pid === undefined)
             throw sharedDaemonStartupError(

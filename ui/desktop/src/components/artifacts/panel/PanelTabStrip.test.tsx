@@ -56,6 +56,9 @@ describe('the tabs', () => {
     open(file('/work/genes.csv'), 'genes.csv');
     await show();
     expect(names()).toEqual(['notes.mda', 'notes.mdb', 'genes.csv']);
+    expect(tab('notes.md, a')).toHaveAttribute('title', '/work/a/notes.md');
+    expect(tab('notes.md, b')).toHaveAttribute('title', '/work/b/notes.md');
+    expect(screen.getByRole('button', { name: PREVIEW_COPY.closeTab('notes.md, b') })).toBeVisible();
     expect(tab('genes.csv')).toHaveAttribute('aria-selected', 'true');
   });
 

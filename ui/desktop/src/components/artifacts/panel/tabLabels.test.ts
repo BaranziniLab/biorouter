@@ -24,6 +24,14 @@ describe('tabFolders', () => {
     expect([...folders.values()]).toEqual(['one/src', 'two/src']);
   });
 
+  it('labels a file in the root when another folder has the same name', () => {
+    const folders = tabFolders([tab('a', '/notes.md'), tab('b', '/work/notes.md')]);
+    expect([...folders]).toEqual([
+      ['a', '/'],
+      ['b', 'work'],
+    ]);
+  });
+
   it('says nothing for one file open twice, or for a page with the same title', () => {
     expect(tabFolders([tab('a', '/p/x.R'), tab('b', '/p/x.R')]).size).toBe(0);
     expect(

@@ -53,11 +53,6 @@ export const EXTENSION_ROW_COPY = {
   emptyDescription: 'Browse the marketplace or add one you already have.',
   noMatchTitle: 'No matching extensions',
   noMatchDescription: 'Try a different name or description.',
-
-  /** The one-shot suggestion after Workspace Control is turned on. */
-  chatrecallToastTitle: 'Workspace Control enabled',
-  chatrecallToastMessage:
-    'Turn on Chat Recall in Settings, Chat, Capabilities to search past chats too.',
 } as const;
 
 /** The configure and add dialog. */

@@ -60,7 +60,6 @@ export const EXEMPT_STORE_KEYS: Readonly<Record<string, string>> = {
   'cli-install-dismissed': NOTICE,
   'biorouter:update-modal-dismissed-version': NOTICE,
   'biorouter-privacy-first-run-notice-ack': `${NOTICE}: elsewhere.privacy_notice points at it`,
-  'biorouter.workspace.chatrecallSuggestionSeen': NOTICE,
   'biorouter:announced-extension-notices': NOTICE,
   'biorouter:dictation-shared-origin-v1': NOTICE,
   'biorouter:fn-alt-notice-shown': NOTICE,

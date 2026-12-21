@@ -95,8 +95,8 @@ export interface PageNoticesProps {
 
 /**
  * The row above a page (panel.md 8.5). One at a time, in this order: the agent is using the page;
- * find; what the page did (an error, a note, a download, the Chrome offer); the line that asks for
- * a site. None of them takes the keyboard, except find, which the person opened.
+ * find; what the page did (an error, a note, a download); the line that asks for a site; the
+ * Chrome offer. None of them takes the keyboard, except find, which the person opened.
  */
 export function PageNotices(props: PageNoticesProps): ReactNode {
   const { tab, viewId, url, state, working, findRequest, sessionId } = props;
@@ -184,9 +184,9 @@ export function PageNotices(props: PageNoticesProps): ReactNode {
     );
   }
 
-  if (props.offerImport) {
-    return <ChromeImportOffer onImport={props.onImport} onNotNow={props.onOfferAnswered} />;
-  }
+  const importOffer = props.offerImport ? (
+    <ChromeImportOffer onImport={props.onImport} onNotNow={props.onOfferAnswered} />
+  ) : null;
 
   // The answer is main's; these are only the cases where there is nothing to ask.
   const site = state?.site;
@@ -198,7 +198,7 @@ export function PageNotices(props: PageNoticesProps): ReactNode {
     tab.hidden ||
     tab.openedBy === 'agent'
   ) {
-    return null;
+    return importOffer;
   }
   return (
     <SiteRow
@@ -208,6 +208,7 @@ export function PageNotices(props: PageNoticesProps): ReactNode {
       viewId={viewId}
       site={site}
       sessionId={sessionId}
+      fallback={importOffer}
     />
   );
 }
@@ -415,12 +416,14 @@ function SiteRow({
   viewId,
   site,
   sessionId,
+  fallback,
 }: {
   panelKey: PanelKey;
   tabId: string;
   viewId: string;
   site: string;
   sessionId?: string;
+  fallback: ReactNode;
 }) {
   const model = useAgentModel(panelKey, sessionId);
   const line = `${panelKey} ${model.provider ?? ''} ${site}`;
@@ -430,7 +433,7 @@ function SiteRow({
     if (model.isPublic) announced.add(line);
   }, [line, model.isPublic]);
 
-  if (!model.isPublic) return null;
+  if (!model.isPublic) return fallback;
   return (
     <Row
       testId="page-site-ask"

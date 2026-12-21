@@ -200,7 +200,10 @@ function validateEndpoint(runtime: DaemonRuntime): void {
   }
 }
 
-async function authenticatedAgent(runtime: DaemonRuntime): Promise<http.Agent> {
+async function authenticatedAgent(
+  runtime: DaemonRuntime,
+  onVerified?: (executableIdentity: string | undefined) => void
+): Promise<http.Agent> {
   validateEndpoint(runtime);
   const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   let connected = false;
@@ -258,6 +261,8 @@ async function authenticatedAgent(runtime: DaemonRuntime): Promise<http.Agent> {
               reject(new DaemonIdentityChangedError());
               return;
             }
+            const executableIdentity = response.headers['x-biorouter-dev-executable-identity'];
+            onVerified?.(typeof executableIdentity === 'string' ? executableIdentity : undefined);
             resolve();
           });
         }
@@ -275,9 +280,13 @@ async function authenticatedAgent(runtime: DaemonRuntime): Promise<http.Agent> {
   }
 }
 
-export async function verifyDaemonRuntime(runtime: DaemonRuntime): Promise<void> {
-  const agent = await authenticatedAgent(runtime);
+export async function verifyDaemonRuntime(runtime: DaemonRuntime): Promise<string | undefined> {
+  let executableIdentity: string | undefined;
+  const agent = await authenticatedAgent(runtime, (identity) => {
+    executableIdentity = identity;
+  });
   agent.destroy();
+  return executableIdentity;
 }
 
 /**

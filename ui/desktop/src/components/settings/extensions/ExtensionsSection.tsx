@@ -4,21 +4,16 @@ import kebabCase from 'lodash/kebabCase';
 import { useConfig, FixedExtensionEntry } from '../../ConfigContext';
 import ExtensionList from './subcomponents/ExtensionList';
 import ExtensionModal from './modal/ExtensionModal';
-import { createExtensionConfig, ExtensionFormData, extensionToFormData, nameToKey } from './utils';
+import { createExtensionConfig, ExtensionFormData, extensionToFormData } from './utils';
 
 import { activateExtensionDefault, deleteExtension, toggleExtensionDefault } from './index';
 import { ExtensionWriteRefused, extensionWriteRefusal } from './extensionWriteRefusal';
 import { isCapabilityExtension } from '../capabilities/capabilities';
-import {
-  CHATRECALL_KEY,
-  markChatrecallSuggestionSeen,
-  shouldSuggestChatrecall,
-} from './chatrecallSuggestion';
 import { toastService } from '../../../toasts';
 import type { ExtensionConfig, ProviderTier } from '../../../api/types.gen';
 import { catalogFreshnessLine, loadRegistry, type RegistryLoad } from '../../baam/registry';
 import { extensionCredit, useMarketplaceCredits } from '../../baam/credits';
-import { EXTENSION_MODAL_COPY, EXTENSION_ROW_COPY } from './copy';
+import { EXTENSION_MODAL_COPY } from './copy';
 import { EXTENSIONS_COPY } from '../../extensions/copy';
 
 /**
@@ -180,39 +175,6 @@ export function useManagedExtensions({
     });
 
     await fetchExtensions();
-
-    if (
-      shouldSuggestChatrecall(
-        { name: extensionConfig.name, nowEnabled: !extensionConfig.enabled },
-        {
-          // Keyed, not name-matched: the entry the daemon sends is called
-          // "Chat Recall", so `e.name === 'chatrecall'` never matched and this
-          // read `false` even with chatrecall already on — which would have
-          // suggested it to someone who has it.
-          chatrecallEnabled:
-            extensionsList.find((e) => nameToKey(e.name) === CHATRECALL_KEY)?.enabled ?? false,
-        }
-      )
-    ) {
-      // Show first, THEN burn the one-shot. `toastService.success` returns early
-      // when the singleton is in silent mode (`toasts.tsx`, `if (this.silent) return;`),
-      // and `silent` is sticky once set — `handleError`'s options flow into
-      // `configure()`. Burning the flag first would spend decision 14's single
-      // suggestion on a toast the user never saw.
-      toastService.success(
-        {
-          title: EXTENSION_ROW_COPY.chatrecallToastTitle,
-          msg: EXTENSION_ROW_COPY.chatrecallToastMessage,
-        },
-        // No auto-close: this is a once-per-install prompt whose flag is burned
-        // as soon as it is shown, so the shared 3s default would let decision
-        // 14's only suggestion expire long before its message can be read. It
-        // stays until the user dismisses it. (A toggle raises no toast of its
-        // own any more: the switch is the confirmation, owner decision 6.9.)
-        { autoClose: false }
-      );
-      markChatrecallSuggestionSeen();
-    }
 
     return true;
   };

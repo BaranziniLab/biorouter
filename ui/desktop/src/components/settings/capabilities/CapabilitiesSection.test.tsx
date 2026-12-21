@@ -51,7 +51,7 @@ describe('CapabilitiesSection', () => {
     expect(screen.getByRole('switch', { name: 'Code Execution' })).toBeChecked();
     expect(screen.getByRole('switch', { name: 'Biorouter Copilot' })).toBeChecked();
     expect(screen.queryByRole('switch', { name: 'Application Drafter' })).toBeNull();
-    expect(screen.getByRole('switch', { name: 'Chat Recall' })).not.toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Chat Recall' })).toBeChecked();
     expect(screen.queryByRole('switch', { name: 'Crew' })).toBeNull();
     expect(screen.queryByRole('switch', { name: 'Decisions' })).toBeNull();
     expect(screen.getByRole('switch', { name: 'Settings' })).toBeChecked();
@@ -216,7 +216,9 @@ describe('CapabilitiesSection', () => {
     ];
     render(<CapabilitiesSection />);
 
-    fireEvent.click(screen.getByRole('switch', { name: 'Chat Recall' }));
+    const recall = screen.getByRole('switch', { name: 'Chat Recall' });
+    expect(recall).not.toBeChecked();
+    fireEvent.click(recall);
 
     await waitFor(() =>
       expect(mocks.toggleExtensionDefault).toHaveBeenCalledWith(

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -64,26 +64,9 @@ vi.mock('../../../toasts', () => ({
 // DEFAULT export — `ExtensionsSection.tsx` is `export default function
 // ExtensionsSection(...)`; there is no named export, so `import { ExtensionsSection }`
 // is `undefined` and React throws "type is invalid" at render.
+import * as capabilities from '../capabilities/capabilities';
 import ExtensionsSection from './ExtensionsSection';
 
-// `ExtensionItem` names its Radix switch by the row's title (`aria-labelledby`), and
-// `getFriendlyTitle` for a `platform` entry named `Workspace` is 'Workspace Control' (the
-// platform names in `extensionDisplayName.ts` state it), the name the daemon and the
-// Capabilities list use. The section never renders that row, which the tests below pin.
-
-/**
- * ⚠ These fixtures use the names the DAEMON sends, not the config keys.
- * `PlatformExtensionDef.name` is the extension's `EXTENSION_NAME` constant —
- * `"Workspace"` and `"Chat Recall"` (`crates/biorouter/src/agents/extension.rs`
- * + `workspace_extension.rs:44` / `chatrecall_extension.rs:14`) — which is what
- * `useConfig().extensionsList` carries. Verified off the live React props in
- * the dev GUI during Task 31's pass.
- *
- * They used to read `'workspace'` / `'chatrecall'`, and that is exactly why the
- * whole of decision 14 shipped inert: this suite was green while a real click
- * on the real switch suggested nothing, because neither the `name === 'workspace'`
- * arm nor the `find(e => e.name === 'chatrecall')` lookup could ever match.
- */
 const workspaceEntry = (enabled: boolean) => ({
   type: 'platform',
   name: 'Workspace',
@@ -97,27 +80,6 @@ const chatrecallEntry = (enabled: boolean) => ({
   enabled,
 });
 
-/**
- * ⚠ **The chatrecall-suggestion suite was retired here, not weakened** (#76).
- *
- * Decision 14's prompt fired when the user turned Workspace Control ON **from
- * the Extensions tab**. Workspace is now a built-in capability: it is filtered
- * out of this surface entirely (`ExtensionsSection.tsx` drops anything
- * `isCapabilityExtension`), and it ships enabled. So the trigger this suite
- * drove — `findByRole('switch', { name: 'Toggle Workspace extension' })` —
- * cannot exist here, and every test in it was asserting against a control that
- * no longer renders.
- *
- * What replaces it is the assertion that matters now: Workspace must NOT appear
- * on this screen. That is the actual requirement, and it is the one that would
- * regress if someone removed the capability key.
- *
- * ⚠ The suggestion itself still needs a home. Its toast lives in
- * `ExtensionsSection.tsx` on a branch that is now unreachable, and re-homing it
- * on the Capabilities toggle is tracked on #76 — it is a product question
- * (a default-on capability arguably has nothing to suggest at enable time)
- * rather than a mechanical move, so it is not being decided by a test edit.
- */
 describe('ExtensionsSection — Workspace is a capability, not an extension', () => {
   it('does not render Workspace among the toggleable extensions', async () => {
     mocks.extensionsList = [workspaceEntry(true), chatrecallEntry(false)];
@@ -132,6 +94,38 @@ describe('ExtensionsSection — Workspace is a capability, not an extension', ()
     // depend on which spelling a future title uses.
     expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
     expect(screen.queryByText('Workspace Control')).not.toBeInTheDocument();
+  });
+
+  it('keeps Chat Recall off when a legacy Workspace extension switch is enabled', async () => {
+    const workspace = workspaceEntry(false);
+    const recall = chatrecallEntry(false);
+    mocks.extensionsList = [workspace, recall];
+    mocks.toggleExtensionDefault.mockClear();
+    mocks.success.mockClear();
+    localStorage.removeItem('biorouter.workspace.chatrecallSuggestionSeen');
+
+    // Expose the former extension switch to exercise the toggle handler.
+    const isCapabilityExtension = capabilities.isCapabilityExtension;
+    const capabilityFilter = vi
+      .spyOn(capabilities, 'isCapabilityExtension')
+      .mockImplementation((entry) => entry.name !== workspace.name && isCapabilityExtension(entry));
+    try {
+      render(<ExtensionsSection />);
+      const control = await screen.findByRole('switch', { name: /Workspace/i });
+      await act(async () => {
+        fireEvent.click(control);
+      });
+
+      expect(mocks.toggleExtensionDefault).toHaveBeenCalledExactlyOnceWith({
+        toggle: 'toggleOn',
+        extensionConfig: workspace,
+        addToConfig: mocks.addExtension,
+      });
+      expect(mocks.success).not.toHaveBeenCalled();
+    } finally {
+      capabilityFilter.mockRestore();
+      localStorage.removeItem('biorouter.workspace.chatrecallSuggestionSeen');
+    }
   });
 });
 

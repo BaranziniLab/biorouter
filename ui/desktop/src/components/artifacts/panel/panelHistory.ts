@@ -218,9 +218,9 @@ export function forwardIn(panel: ChatPanel, tabId: string): ChatPanel {
 
 /**
  * 3.5. Opening from the chat (a card, a link, a summary row) or for the agent: the tab whose
- * current entry is the same place is brought forward; else an empty tab is filled (the one named by
- * `into`, or the one in front); else a new tab at the end. A person's tab with content is never
- * filled for the agent, and a hidden tab is never matched for it.
+ * current entry is the same place is brought forward unless `into` names an empty tab. Otherwise
+ * fill the named tab or the empty tab in front when eligible, or append a new tab. A person's tab
+ * with content is never filled for the agent, and a hidden tab is never matched for it.
  */
 export function openPlaceIn(
   panel: ChatPanel,
@@ -236,7 +236,8 @@ export function openPlaceIn(
       ? panel.activeTabId
       : tabId;
 
-  if (!how.newTab) {
+  const target = how.into ? findTab(panel, how.into) : how.newTab ? null : activeTabOf(panel);
+  if (!how.newTab && !(how.into && isStartTab(target))) {
     const match = panel.tabs.find((tab) => {
       const entry = currentEntry(tab);
       if (!entry || entry.place.kind === 'start' || placeKey(entry.place) !== key) return false;
@@ -256,7 +257,6 @@ export function openPlaceIn(
 
   const fillable = (tab: PanelTab | null) =>
     !!tab && (isStartTab(tab) || (by === 'agent' && tab.openedBy === 'agent'));
-  const target = how.into ? findTab(panel, how.into) : how.newTab ? null : activeTabOf(panel);
   if (target && fillable(target) && (how.into || isStartTab(target))) {
     const filled = navigateTab(target, place, title, ids, by);
     const tab: PanelTab = {

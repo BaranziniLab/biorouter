@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest';
 import type { ToolRequestMessageContent, ToolResponseMessageContent } from '../types/message';
 import { ToolCallRows } from './ToolCallRows';
 import ToolCallWithResponse from './ToolCallWithResponse';
-import { TOOL_ROW_COPY } from './toolCallCopy';
+
+const SITE_ACCESS_REQUIRED = 'Site access was required';
 
 /** What the agent is told, written by the side panel's tools and by the browser's. */
 const SENTENCE =
@@ -53,23 +54,51 @@ describe('a call on a site the person has not allowed yet', () => {
   it.each([
     ['in a live chat', true],
     ['after a reload', false],
-  ])('waits for them, and did not fail: %s', (_, live) => {
+  ])('records the site access refusal: %s', (_, live) => {
     for (const [name, text] of [
       ['workspace__workspace_read_panel', SENTENCE],
       ['browser__browser_snapshot', BROWSER],
       ['mcp__biorouter__browser__browser_snapshot', BROWSER],
     ]) {
       const { container, unmount } = render(row(name, answer(text), live));
-      const head = screen.getByRole('button', { name: new RegExp(TOOL_ROW_COPY.waitingForSite) });
+      const head = screen.getByRole('button', { name: new RegExp(SITE_ACCESS_REQUIRED) });
       expect(head.closest('[data-tone]')?.getAttribute('data-tone')).not.toBe('danger');
       expect(glyph(container)).not.toMatch(FAILED);
       expect(container).not.toHaveTextContent(/fail/i);
-      expect(screen.getByLabelText('Tool status: waiting')).toBeInTheDocument();
+      expect(screen.getByLabelText('Tool status: site access required')).toBeInTheDocument();
       fireEvent.click(head);
-      expect(screen.getByText('Press Allow above the page in the side panel.')).toBeInTheDocument();
+      expect(container).not.toHaveTextContent('Press Allow above the page');
+      expect(container).not.toHaveTextContent('Waiting for you to allow this site');
       expect(screen.queryByRole('alert')).not.toBeInTheDocument();
       unmount();
     }
+  });
+
+  it('keeps the recorded refusal when chat becomes idle and an unrelated turn starts', () => {
+    const response = answer(SENTENCE);
+    const name = 'workspace__workspace_read_panel';
+    const transcript = (active: boolean, laterTurn = false) => (
+      <>
+        {row(name, response, active)}
+        {laterTurn &&
+          row(
+            'developer__shell',
+            answer('done', false, 'other'),
+            active,
+            request('developer__shell', { command: 'ls' }, 'other')
+          )}
+      </>
+    );
+    const { rerender } = render(transcript(true));
+    const head = screen.getByRole('button', { name: new RegExp(SITE_ACCESS_REQUIRED) });
+    fireEvent.click(head);
+    rerender(transcript(false));
+    expect(screen.getByLabelText('Tool status: site access required')).toBeInTheDocument();
+    rerender(transcript(true, true));
+    expect(screen.getAllByText(SITE_ACCESS_REQUIRED)).toHaveLength(1);
+    expect(screen.getByText(/did not have permission to read this site/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Tool status: waiting')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Press Allow above the page/)).not.toBeInTheDocument();
   });
 
   it('is told apart from every other refusal, and from another tool’s words', () => {
@@ -83,7 +112,7 @@ describe('a call on a site the person has not allowed yet', () => {
       ['acme__read_page', SENTENCE],
     ]) {
       const { container, unmount } = render(row(name, answer(text), false));
-      expect(container).not.toHaveTextContent(TOOL_ROW_COPY.waitingForSite);
+      expect(container).not.toHaveTextContent(SITE_ACCESS_REQUIRED);
       expect(glyph(container)).toMatch(FAILED);
       unmount();
     }
@@ -115,7 +144,7 @@ describe('a call on a site the person has not allowed yet', () => {
     );
     expect(
       [...container.querySelectorAll('.br-transcript-row-label')].map((label) => label.textContent)
-    ).toEqual(['Explored', TOOL_ROW_COPY.waitingForSite, 'Explored']);
+    ).toEqual(['Explored', SITE_ACCESS_REQUIRED, 'Explored']);
   });
 
   it('says so among the calls a script made', () => {
@@ -138,7 +167,7 @@ describe('a call on a site the person has not allowed yet', () => {
     );
     fireEvent.click(container.querySelector('button.br-transcript-row-head')!);
     const [waiting, other] = [...container.querySelectorAll('.br-transcript-row')].slice(1);
-    expect(waiting).toHaveTextContent(TOOL_ROW_COPY.waitingForSite);
+    expect(waiting).toHaveTextContent(SITE_ACCESS_REQUIRED);
     expect(glyph(waiting)).not.toMatch(FAILED);
     expect(other).toHaveTextContent('Failed to run ls');
     expect(glyph(other)).toMatch(FAILED);

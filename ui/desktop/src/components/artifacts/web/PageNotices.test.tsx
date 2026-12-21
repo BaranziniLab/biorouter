@@ -212,7 +212,7 @@ afterEach(() => {
 });
 
 describe('one row at a time, in order', () => {
-  it('draws the agent, find, what the page did, the offer, then the line for the site', async () => {
+  it('draws the agent, find, what the page did, the line for the site, then the offer', async () => {
     installBrowser();
     const { props } = page();
     const all = { working: true, findRequest: 1, offerImport: true };
@@ -239,14 +239,11 @@ describe('one row at a time, in order', () => {
     expect(rows()).toEqual(['embedded-browser-download']);
 
     rerender(<PageNotices {...props(closed)} />);
-    expect(rows()).toEqual(['chrome-import-offer']);
-
-    rerender(<PageNotices {...props()} />);
     await settled();
     expect(rows()).toEqual(['page-site-ask']);
 
-    rerender(<PageNotices {...props({ state: stateAt(URL_A, { answer: 'yes' }) })} />);
-    expect(rows()).toEqual([]);
+    rerender(<PageNotices {...props({ ...closed, state: stateAt(URL_A, { answer: 'yes' }) })} />);
+    expect(rows()).toEqual(['chrome-import-offer']);
     await act(async () => {});
   });
 
@@ -411,7 +408,16 @@ describe('the rows', () => {
     const { props } = page();
     const onImport = vi.fn();
     const onOfferAnswered = vi.fn();
-    render(<PageNotices {...props({ offerImport: true, onImport, onOfferAnswered })} />);
+    render(
+      <PageNotices
+        {...props({
+          offerImport: true,
+          state: stateAt(URL_A, { answer: 'yes' }),
+          onImport,
+          onOfferAnswered,
+        })}
+      />
+    );
     expect(screen.getByRole('status')).toHaveTextContent(CHROME_IMPORT_COPY.offerTitle);
     await userEvent.click(screen.getByTestId('chrome-import-offer-import'));
     expect(onImport).toHaveBeenCalled();
@@ -421,6 +427,46 @@ describe('the rows', () => {
 });
 
 describe('Let the agent read this site?', () => {
+  it('keeps the site actions above the import offer and allows dismissing a notice after Allow', async () => {
+    const browser = installBrowser();
+    const { props, viewId, tab } = page();
+    const { rerender } = render(<PageNotices {...props({ offerImport: true })} />);
+    const allow = await screen.findByRole('button', { name: COPY.allow });
+    expect(screen.getByRole('button', { name: COPY.hide })).toBeInTheDocument();
+    expect(screen.queryByTestId('chrome-import-offer')).toBeNull();
+
+    await userEvent.click(allow);
+    expect(browser.answerSite.mock.calls).toEqual([[viewId, 'ucsf.edu', 'yes', model.provider]]);
+    expect(tab().hidden).toBe(false);
+
+    rerender(
+      <PageNotices
+        {...props({
+          offerImport: true,
+          state: stateAt(URL_A, { answer: 'yes', notice: everything.notice }),
+        })}
+      />
+    );
+    expect(screen.queryByRole('button', { name: COPY.allow })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: COPY.dismiss }));
+    expect(browser.dismissNotice).toHaveBeenCalledWith(viewId);
+    expect(browser.answerSite).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <PageNotices {...props({ offerImport: true, state: stateAt(URL_A, { answer: 'yes' }) })} />
+    );
+    expect(rows()).toEqual(['chrome-import-offer']);
+  });
+
+  it('keeps the import offer visible when the model does not need a site answer', async () => {
+    installBrowser();
+    model.provider = 'versa_azure';
+    const { props } = page();
+    render(<PageNotices {...props({ offerImport: true })} />);
+    await settled();
+    expect(rows()).toEqual(['chrome-import-offer']);
+  });
+
   it('names the site and the provider, and Allow answers for that site only', async () => {
     const browser = installBrowser();
     const { props, viewId, tab } = page();

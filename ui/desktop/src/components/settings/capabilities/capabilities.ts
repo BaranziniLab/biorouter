@@ -129,7 +129,7 @@ export const CAPABILITIES: CapabilityMeta[] = [
     key: 'chatrecall',
     label: 'Chat Recall',
     description: 'Search past chats and load their summaries for context.',
-    defaultEnabled: false,
+    defaultEnabled: true,
   },
   {
     /*

@@ -1,5 +1,5 @@
 use axum::{
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode},
     routing::{get, post},
     Json, Router,
 };
@@ -10,9 +10,11 @@ use std::sync::{LazyLock, OnceLock};
 use tokio_util::sync::CancellationToken;
 
 static IDENTITY: OnceLock<Identity> = OnceLock::new();
+static DEV_EXECUTABLE_IDENTITY: OnceLock<Option<HeaderValue>> = OnceLock::new();
 static STOP: LazyLock<CancellationToken> = LazyLock::new(CancellationToken::new);
 
 pub fn install(identity: Identity) -> anyhow::Result<()> {
+    DEV_EXECUTABLE_IDENTITY.get_or_init(dev_executable_identity);
     IDENTITY
         .set(identity)
         .map_err(|_| anyhow::anyhow!("Daemon identity already installed"))
@@ -29,12 +31,49 @@ pub fn instance_matches(headers: &HeaderMap) -> bool {
     }
 }
 
-async fn identity() -> Result<Json<Identity>, StatusCode> {
-    IDENTITY
-        .get()
-        .cloned()
-        .map(Json)
-        .ok_or(StatusCode::NOT_FOUND)
+#[cfg(unix)]
+fn dev_executable_identity() -> Option<HeaderValue> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::MetadataExt;
+
+    // Only unpackaged desktop launches request this metadata. Capture it once so
+    // later replacements at the same path cannot change the running instance's identity.
+    let requested = std::env::var("BIOROUTER_DEV_EXECUTABLE_IDENTITY").ok()?;
+    let executable = std::process::current_exe().ok()?.canonicalize().ok()?;
+    let metadata = if cfg!(target_os = "linux") {
+        std::fs::metadata("/proc/self/exe").ok()?
+    } else {
+        executable.metadata().ok()?
+    };
+    let nanos =
+        |seconds: i64, fraction: i64| i128::from(seconds) * 1_000_000_000 + i128::from(fraction);
+    let fields = format!(
+        "{}\0{}\0{}\0{}\0{}",
+        executable.to_str()?,
+        metadata.dev(),
+        metadata.ino(),
+        nanos(metadata.mtime(), metadata.mtime_nsec()),
+        nanos(metadata.ctime(), metadata.ctime_nsec())
+    );
+    let current = hex::encode(Sha256::digest(fields));
+    if current != requested {
+        return None;
+    }
+    HeaderValue::from_str(&current).ok()
+}
+
+#[cfg(not(unix))]
+fn dev_executable_identity() -> Option<HeaderValue> {
+    None
+}
+
+async fn identity() -> Result<(HeaderMap, Json<Identity>), StatusCode> {
+    let identity = IDENTITY.get().cloned().ok_or(StatusCode::NOT_FOUND)?;
+    let mut headers = HeaderMap::new();
+    if let Some(Some(executable)) = DEV_EXECUTABLE_IDENTITY.get() {
+        headers.insert("x-biorouter-dev-executable-identity", executable.clone());
+    }
+    Ok((headers, Json(identity)))
 }
 
 #[derive(Deserialize)]

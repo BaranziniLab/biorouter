@@ -897,6 +897,34 @@ describe('showing something in the panel', () => {
     expect(panelStore.get(KEY).open).toBe(true);
   });
 
+  it('fills an explicitly named empty tab even when the file is already open', async () => {
+    text('/w/a.md', 'a');
+    const existing = openFile('/w/a.md');
+    const original = panelStore.get(KEY).tabs[0];
+    const start = openStart();
+    const reply = await show({ ...path('/w/a.md'), into: start });
+    expect(reply).toMatchObject({ ok: true, tab: start, fronted: true });
+    expect(reply).not.toHaveProperty('already_open');
+    expect(panelStore.get(KEY).tabs).toMatchObject([
+      original,
+      { id: start, openedBy: 'agent', entries: [{ place: { kind: 'file', path: '/w/a.md' } }] },
+    ]);
+    expect(await show(path('/w/a.md'))).toMatchObject({ tab: existing, already_open: true });
+  });
+
+  it('keeps an explicitly named empty tab while the person types, even with the file open', async () => {
+    text('/w/a.md', 'a');
+    openFile('/w/a.md');
+    const start = openStart();
+    const original = panelStore.get(KEY);
+    registerPanelAccess('s1', accessor({ busy: () => true }));
+    expect(await show({ ...path('/w/a.md'), into: start })).toMatchObject({
+      ok: false,
+      error_kind: 'person_tab',
+    });
+    expect(panelStore.get(KEY)).toEqual(original);
+  });
+
   it('leaves an empty tab alone while the person types in it', async () => {
     text('/w/a.md', 'a');
     const start = openStart();

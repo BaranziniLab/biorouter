@@ -14,9 +14,10 @@ import { Button } from '../../components/ui/button';
 import { ChevronDown } from '../../components/icons/app-icons';
 import { InfoTip } from '../../components/ui/info-tip';
 import { apiKeyShapeIn, KEY_PASTE_COPY } from '../../utils/apiKeyShape';
-import { answerWords } from './answerWords';
+import { record } from '../data';
+import { answerWords, fieldWords } from './answerWords';
 import { AnswerChips } from './AnswerChips';
-import { choicesOf, isChips, shownFields, startAnswer, tableOf } from './ask';
+import { choicesOf, isChips, shownFields, startAnswer, startValue, tableOf } from './ask';
 import type { AskHost } from './askHost';
 import { isPastRange, problems, tooLong } from './check';
 import { FileField } from './FileField';
@@ -45,19 +46,31 @@ export interface AskBlockProps {
   send(text: string, answer: Answer): boolean | Promise<boolean>;
   /** Puts the words in the composer instead. */
   draft?(text: string): void;
-  /** The agent waits: go on without an answer. */
+  /** Release a waiting request without an answer. */
   skip?(): Promise<void>;
   /** A closed ask that was passed over (`wasSkipped`). */
   skipped?: boolean;
+  confirmSuggestions?: boolean;
   /** Hears of each edit first. `false` refuses it, and the field keeps the value it had. */
   changed?(name: string, value: unknown): boolean;
 }
 
 /** One block that asks: a question, up to three, or a form. One Send, whatever is in it. */
 export function AskBlock(props: AskBlockProps) {
-  if (props.state === 'closed') return <ClosedAsk ask={props.ask} skipped={props.skipped} />;
   // Another ask is another answer: nothing filled in may carry over.
-  return <OpenBlock key={props.ask.key} {...props} state={props.state} />;
+  return <DismissibleAsk key={props.ask.key} {...props} />;
+}
+
+function DismissibleAsk(props: AskBlockProps) {
+  const [dismissed, setDismissed] = useState(false);
+  if (props.state === 'closed' || dismissed)
+    return <ClosedAsk ask={props.ask} skipped={props.skipped} />;
+  return (
+    <OpenBlock
+      {...props}
+      skip={props.state === 'open' ? async () => setDismissed(true) : props.skip}
+    />
+  );
 }
 
 const askedWords = (ask: Ask) => ask.title ?? ask.fields[0]?.label ?? '';
@@ -116,9 +129,8 @@ const copyOf = (ask: Ask) =>
     .join('\n');
 
 /**
- * After the answer, or where nothing can be answered: the words stay, the controls go, and one quiet
- * line says what there was to choose. Nothing is marked as chosen, so nothing here can be wrong; the
- * answer is the person's own message below.
+ * A transcript card keeps the question and its original options. The transcript may have moved on
+ * for several reasons, so only a recorded skip is labeled.
  */
 function ClosedAsk({ ask, skipped }: { ask: Ask; skipped?: boolean }) {
   return (
@@ -162,9 +174,19 @@ function firstControl(field: Element | undefined): HTMLElement | undefined {
   );
 }
 
-function OpenBlock({ ask, state, host, send, draft, skip, changed }: AskBlockProps) {
+function OpenBlock({
+  ask,
+  state,
+  host,
+  send,
+  draft,
+  skip,
+  changed,
+  confirmSuggestions,
+}: AskBlockProps) {
   const base = useId();
   const root = useRef<HTMLDivElement>(null);
+  const [confirmed, setConfirmed] = useState<ReadonlySet<string>>(new Set());
   const [answer, setAnswer] = useState<Answer>(() => startAnswer(ask));
   // A problem is said once the person left the field or tried to send, not while they type. One that
   // more typing or picking cannot mend is said at once.
@@ -177,7 +199,16 @@ function OpenBlock({ ask, state, host, send, draft, skip, changed }: AskBlockPro
   const wrong = useMemo(() => problems(ask, answer), [ask, answer]);
   const long = useMemo(() => tooLong(ask, answer), [ask, answer]);
   const fields = shownFields(ask, answer);
-  const ready = Object.keys(wrong).length === 0;
+  const pending = confirmSuggestions
+    ? fields.filter(
+        (field) =>
+          !confirmed.has(field.name) &&
+          fieldWords(field, startValue(field)) &&
+          fieldWords(field, answer.values[field.name])
+      )
+    : [];
+  const needsConfirmation = pending.length > 0;
+  const ready = Object.keys(wrong).length === 0 && !needsConfirmation;
   const canSend = state === 'open' || state === 'waiting';
   const waiting = state === 'waiting';
   const chips = useMemo(() => isChips(ask), [ask]);
@@ -202,7 +233,7 @@ function OpenBlock({ ask, state, host, send, draft, skip, changed }: AskBlockPro
   }, []);
 
   const submit = (anyway = false) => {
-    if (!canSend) return;
+    if (!canSend || needsConfirmation) return;
     if (!ready) {
       setTried(true);
       const first = fields.find(({ name }) => wrong[name]);
@@ -238,7 +269,7 @@ function OpenBlock({ ask, state, host, send, draft, skip, changed }: AskBlockPro
   const choose = useCallback((label: string) => latest.current.choose(label), []);
   const pass = useCallback(() => latest.current.skip(), []);
 
-  const canSkip = waiting && !!skip;
+  const canSkip = canSend && !!skip;
   const asks = canSend && (chips || waiting);
   // The host decides where the answers go just after this commit, and they are drawn once it has.
   const [placed, setPlaced] = useState(!host);
@@ -384,11 +415,17 @@ function OpenBlock({ ask, state, host, send, draft, skip, changed }: AskBlockPro
             helpFirst={question}
             labelledBy={titled ? titleId : undefined}
             compact={!question}
+            keepGenericChoices={ask.fields.some(
+              ({ when }) => record(when) && when.name === field.name
+            )}
             problem={show ? problem : undefined}
             value={answer.values[field.name]}
             change={(value) => {
               if (changed?.(field.name, value) === false) return;
               setKeyFrom(null);
+              // Editing one part of a collection can leave other suggested parts in the answer.
+              if (!Array.isArray(startValue(field)))
+                setConfirmed((was) => new Set([...was, field.name]));
               setAnswer((was) => {
                 const values = { ...was.values };
                 if (value === undefined) delete values[field.name];
@@ -427,9 +464,20 @@ function OpenBlock({ ask, state, host, send, draft, skip, changed }: AskBlockPro
               ? `${COPY.send} ${rows} ${rows === 1 ? 'row' : 'rows'}`
               : COPY.send}
         </Button>
-        {state === 'soon' ? (
-          <p className="br-ask-note">{COPY.soon}</p>
-        ) : canSkip ? (
+        {canSend && needsConfirmation && (
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={busy}
+            onClick={() =>
+              setConfirmed((was) => new Set([...was, ...pending.map(({ name }) => name)]))
+            }
+          >
+            Confirm suggested values
+          </Button>
+        )}
+        {state === 'soon' && <p className="br-ask-note">{COPY.soon}</p>}
+        {canSkip && (
           <Button
             type="button"
             variant="ghost"
@@ -439,19 +487,17 @@ function OpenBlock({ ask, state, host, send, draft, skip, changed }: AskBlockPro
           >
             {COPY.skip}
           </Button>
-        ) : (
-          draft &&
-          !waiting && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="br-ask-quiet"
-              disabled={!words || busy}
-              onClick={() => draft(words)}
-            >
-              {COPY.edit}
-            </Button>
-          )
+        )}
+        {canSend && !waiting && draft && (
+          <Button
+            type="button"
+            variant="ghost"
+            className="br-ask-quiet"
+            disabled={!words || needsConfirmation || busy}
+            onClick={() => draft(words)}
+          >
+            {COPY.edit}
+          </Button>
         )}
       </div>
       {status}
@@ -475,6 +521,7 @@ function Field({
   helpFirst,
   labelledBy,
   compact,
+  keepGenericChoices,
 }: {
   field: AskField;
   value: unknown;
@@ -490,6 +537,7 @@ function Field({
   helpFirst: boolean;
   labelledBy?: string;
   compact: boolean;
+  keepGenericChoices: boolean;
 }) {
   const help = typeof field.help === 'string' ? field.help : undefined;
   const line = problem ?? (helpFirst ? undefined : help);
@@ -511,7 +559,13 @@ function Field({
     case 'choice':
       group = true;
       control = (
-        <ChoiceField {...common} value={value as string} compact={compact} labelledBy={name} />
+        <ChoiceField
+          {...common}
+          value={value as string}
+          compact={compact}
+          labelledBy={name}
+          keepGenericChoices={keepGenericChoices}
+        />
       );
       break;
     case 'number':

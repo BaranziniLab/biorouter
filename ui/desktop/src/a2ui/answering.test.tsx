@@ -29,6 +29,13 @@ const said = (id: string, words: string) => row(id, 'user', text(words));
 const ask = (question: string, options: string, id = 'asked') =>
   row(id, 'assistant', text(`<a2ui>\nroot = Question("${question}", [${options}])\n</a2ui>`));
 
+const form = (field: Record<string, unknown>) =>
+  row(
+    'form',
+    'assistant',
+    text(`<a2ui>\nroot = Form("Plot settings", [${JSON.stringify(field)}])\n</a2ui>`)
+  );
+
 const START = said('start', 'Clean up the counts.');
 const ASKED = ask('Delete the old counts?', '"Delete them", "Only the copies"');
 
@@ -71,6 +78,32 @@ describe('answering a question the turn ended with', () => {
     expect(isOpen()).toBe(false);
     expect(screen.getByText('Delete the old counts?')).toBeVisible();
     expect(screen.getByText('Delete them, Only the copies')).toBeVisible();
+  });
+
+  it('skips a prose question without handing an answer to the chat or a tool', async () => {
+    const messages = [START, ASKED];
+    const view = render(draw(messages));
+    expect(isOpen()).toBe(true);
+    const skip = screen.getByRole('button', { name: 'Skip' });
+    expect(skip).toBeEnabled();
+    await act(async () => void fireEvent.click(skip));
+
+    view.rerender(draw(messages));
+    expect(isOpen()).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    expect(screen.getByText('Delete the old counts?')).toBeVisible();
+    expect(chat.parts.prompt).not.toHaveBeenCalled();
+    expect(chat.parts.draft).not.toHaveBeenCalled();
+    expect(chat.parts.steer).not.toHaveBeenCalled();
+    expect(chat.parts.answerWaiting).not.toHaveBeenCalled();
+  });
+
+  it('shows a neutral card when reloaded after unrelated typed text', () => {
+    render(draw([START, ASKED, said('typed', 'Show the audit log first.')]));
+    expect(isOpen()).toBe(false);
+    expect(screen.getByText('Delete them, Only the copies')).toBeVisible();
+    expect(screen.queryByText(/^(Answered|Skipped)$/)).toBeNull();
+    expect(chat.sent()).toEqual([]);
   });
 
   it('sends once for two fast presses', async () => {
@@ -190,6 +223,52 @@ describe('answering a question the turn ended with', () => {
   it('closes when the turn was stopped', () => {
     render(draw([START, ASKED, row('stop', 'assistant', text(TURN_STOPPED_NOTICE))]));
     expect(isOpen()).toBe(false);
+  });
+});
+
+describe('answering a prose form with model suggestions', () => {
+  it.each([
+    { type: 'text', value: 'July cohort' },
+    { type: 'choice', value: 'Bars', options: ['Bars', 'Points'] },
+    { type: 'number', value: 7 },
+    { type: 'boolean', value: false },
+  ])('does not send an untouched $type suggestion', async (suggestion) => {
+    const asked = form({ name: 'setting', label: 'Setting', required: true, ...suggestion });
+    render(draw([START, asked], { of: asked }));
+    const settings = screen.getByRole('group', { name: 'Plot settings' });
+
+    expect(send()).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(send());
+      fireEvent.keyDown(settings, { key: 'Enter', ctrlKey: true });
+    });
+    expect(chat.parts.prompt).not.toHaveBeenCalled();
+  });
+
+  it('lets the person explicitly accept the displayed suggestion', async () => {
+    const asked = form({ name: 'run', label: 'Run name', type: 'text', value: 'July cohort' });
+    render(draw([START, asked], { of: asked }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm suggested values' }));
+    await act(async () => void fireEvent.click(send()));
+    expect(chat.sent()).toEqual(['Run name: July cohort']);
+  });
+
+  it('sends the person’s replacement for a model suggestion', async () => {
+    const asked = form({
+      name: 'run',
+      label: 'Run name',
+      type: 'text',
+      required: true,
+      value: 'July cohort',
+    });
+    render(draw([START, asked], { of: asked }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Run name' }), {
+      target: { value: 'August cohort' },
+    });
+
+    expect(send()).toBeEnabled();
+    await act(async () => void fireEvent.click(send()));
+    expect(chat.sent()).toEqual(['Run name: August cohort']);
   });
 });
 

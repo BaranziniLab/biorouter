@@ -2,6 +2,7 @@
 import type { App } from 'electron';
 import { EventEmitter } from 'node:events';
 import type { PathLike, Stats } from 'node:fs';
+import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -44,7 +45,13 @@ vi.mock('node:fs', async (importOriginal) => {
     isBiorouterdPath(value) ? true : actual.existsSync(value);
   const statSync = (value: PathLike): Stats =>
     isBiorouterdPath(value) ? ({ isFile: () => true } as unknown as Stats) : actual.statSync(value);
-  const mocked = { ...actual, existsSync, statSync };
+  const realpathSync = (value: PathLike) =>
+    isBiorouterdPath(value) ? value.toString() : actual.realpathSync(value);
+  const devStatSync = (value: PathLike, options?: { bigint?: boolean }) =>
+    isBiorouterdPath(value) && options?.bigint
+      ? { dev: 1n, ino: 2n, mtimeNs: 3n, ctimeNs: 4n }
+      : statSync(value);
+  const mocked = { ...actual, existsSync, statSync: devStatSync, realpathSync };
   return { ...mocked, default: mocked };
 });
 
@@ -113,9 +120,9 @@ const fresh = {
   api_secret: 'daemon-secret-fresh-123456',
 };
 
-const makeApp = () =>
+const makeApp = (isPackaged = true) =>
   ({
-    isPackaged: false,
+    isPackaged,
     getVersion: () => APP_VERSION,
     on: vi.fn(),
     once: vi.fn(),
@@ -140,6 +147,10 @@ class FakeChild extends EventEmitter {
     this.pid = pid;
   }
 }
+
+const devPath = path.resolve(process.cwd(), '..', '..', 'target', 'debug', 'biorouterd');
+const executableIdentity = (executable: string, mtime: bigint) =>
+  createHash('sha256').update([executable, 1n, 2n, mtime, 4n].join('\0')).digest('hex');
 
 const makeChild = (pid: number | undefined) => new FakeChild(pid);
 
@@ -192,6 +203,7 @@ const expectReplaced = async (reason: RegExp) => {
 
 describe('shared daemon attachment without an approval secret', () => {
   beforeEach(() => {
+    vi.stubGlobal('process', Object.create(process, { resourcesPath: { value: process.cwd() } }));
     for (const mock of [
       mocks.spawn,
       mocks.discover,
@@ -201,6 +213,9 @@ describe('shared daemon attachment without an approval secret', () => {
       mocks.prompt,
     ])
       mock.mockReset();
+    vi.stubEnv('BIOROUTER_SHARED_DAEMON', '1');
+    vi.stubEnv('BIOROUTER_EXTERNAL_BACKEND', '');
+    vi.stubEnv('BIOROUTER_DEV_PROFILE_ROOT', '');
     mocks.verify.mockReset().mockResolvedValue(undefined);
     mocks.daemonVersion.mockReset().mockResolvedValue(APP_VERSION);
     mocks.readKey.mockReset().mockResolvedValue(SAVED);
@@ -216,6 +231,7 @@ describe('shared daemon attachment without an approval secret', () => {
     // Whatever happened, nobody was asked for a secret.
     expect(mocks.prompt).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   it('first launch: mints a key, sends only its digest, saves the key and detaches without killing the daemon', async () => {
@@ -273,6 +289,45 @@ describe('shared daemon attachment without an approval secret', () => {
     expect(mocks.spawn).not.toHaveBeenCalled();
     expect(mocks.stop).not.toHaveBeenCalled();
     expect(mocks.writeKey).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a different executable path', executableIdentity('/another/biorouterd', 3n)],
+    ['a replaced executable at the same path', executableIdentity(devPath, 5n)],
+    ['an older daemon without executable metadata', undefined],
+  ])(
+    'starts a private daemon when a same-version shared daemon reports %s',
+    async (_label, identity) => {
+      mocks.discover.mockReturnValue(runtime);
+      mocks.verify.mockResolvedValue(identity);
+      mocks.spawn.mockReturnValue(makeChild(fresh.pid));
+      successfulFetch();
+
+      const result = await start(makeApp(false));
+      expect(result.sharedDaemon).toBeUndefined();
+      expect(mocks.spawn).toHaveBeenCalledWith(
+        devPath,
+        expect.any(Array),
+        expect.objectContaining({
+          detached: false,
+          env: expect.objectContaining({ BIOROUTER_SHARED_DAEMON: '0' }),
+        })
+      );
+      expect(mocks.stop).not.toHaveBeenCalled();
+      expect(mocks.createProxy).not.toHaveBeenCalled();
+    }
+  );
+
+  it('attaches a dev app to a same-version daemon running the same executable', async () => {
+    mocks.discover.mockReturnValue(runtime);
+    mocks.verify.mockResolvedValue(executableIdentity(devPath, 3n));
+    successfulProxy();
+    successfulFetch();
+
+    const result = await start(makeApp(false));
+    expect(result.sharedDaemon).toBeDefined();
+    expect(mocks.spawn).not.toHaveBeenCalled();
+    expect(mocks.stop).not.toHaveBeenCalled();
   });
 
   it('replaces a daemon with no saved key (one an earlier Biorouter started with a typed secret)', async () => {

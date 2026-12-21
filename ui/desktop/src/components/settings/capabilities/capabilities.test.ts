@@ -22,7 +22,7 @@ const expectedDefaults = {
   memory: true,
   knowledge: true,
   agent_drafter: true,
-  chatrecall: false,
+  chatrecall: true,
   dictionary: true,
   workspace: true,
   crew: true,

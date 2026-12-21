@@ -332,7 +332,7 @@ export function stepActionPhrase(step: string): string {
  * "Stopped: X".
  */
 export function toolRowLabel(summary: string, state: ToolRowState): string {
-  if (state === 'site') return TOOL_ROW_COPY.waitingForSite;
+  if (state === 'site') return TOOL_ROW_COPY.siteAccessRequired;
   const match = /^([A-Z][a-z]+)\b(.*)$/s.exec(summary);
   const forms = match ? VERB_FORMS[match[1]] : undefined;
   if (match && forms) {
@@ -374,9 +374,9 @@ export const TOOL_ROW_COPY = {
   liveLogs: 'Live logs',
   progress: 'Progress',
   error: 'Tool call failed',
-  // A page the person has not allowed this chat's model to read yet.
-  waitingForSite: 'Waiting for you to allow this site',
-  allowSite: 'Press Allow above the page in the side panel.',
+  siteAccessRequired: 'Site access was required',
+  siteAccessStatus: 'Tool status: site access required',
+  siteAccessDetail: 'The model did not have permission to read this site when the tool ran.',
   executedCalls: (count: number) => `Executed calls (${count})`,
   recordedCalls: (recorded: number, total: number) =>
     `Recorded calls (${recorded} of ${total} executed)`,

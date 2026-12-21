@@ -116,7 +116,7 @@ class FakeChild extends EventEmitter {
 
 const makeApp = () =>
   ({
-    isPackaged: false,
+    isPackaged: true,
     getVersion: () => '1.92.1',
     on: vi.fn(),
     once: vi.fn(),
@@ -164,6 +164,7 @@ async function attachToA() {
 
 describe('reconnecting a shared attachment (R-1)', () => {
   beforeEach(() => {
+    vi.stubGlobal('process', Object.create(process, { resourcesPath: { value: process.cwd() } }));
     mocks.spawn.mockReset();
     mocks.discover.mockReset();
     mocks.verify.mockReset().mockResolvedValue(undefined);

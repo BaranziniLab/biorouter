@@ -40,8 +40,7 @@ export function tabFolders(tabs: readonly LabelledTab[]): Map<string, string> {
       ) {
         depth += 1;
       }
-      const folder = end();
-      if (folder) folders.set(tab.id, folder);
+      folders.set(tab.id, end() || (tab.path?.startsWith('/') ? '/' : '.'));
     }
   }
   return folders;

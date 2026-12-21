@@ -493,8 +493,8 @@ function getToolResultError(toolResult: unknown): string | null {
 const SITE_NOT_ALLOWED =
   /^(?:Biorouter Browser could not do that: )?The person has not allowed this site for this chat's model yet\./;
 
-/** Whether a call only waits for the person to press Allow: nothing failed. */
-function waitsForSite(toolName: string, error: string | null | undefined): boolean {
+/** A completed refusal records the access at call time. */
+function wasBlockedBySiteAccess(toolName: string, error: string | null | undefined): boolean {
   return (
     !!error &&
     ['workspace', 'browser'].includes(parseToolName(toolName).extension) &&
@@ -2397,12 +2397,12 @@ function ToolCallView({
   // "Stopped running ls"), so the row needs no suffix. The one exception is a
   // real progress message from a tool that is still working: issue #72's shell
   // heartbeat is how a quiet, slow command tells a person it is not hung.
-  const siteToAllow = waitsForSite(toolCall.name, toolError);
+  const siteAccessRequired = wasBlockedBySiteAccess(toolCall.name, toolError);
   const rowState: ToolRowState =
     loadingStatus === 'loading'
       ? 'running'
       : loadingStatus === 'error'
-        ? siteToAllow
+        ? siteAccessRequired
           ? 'site'
           : 'failed'
         : loadingStatus === 'interrupted'
@@ -2571,8 +2571,8 @@ function ToolCallView({
 
       {toolError && (
         <div className="flex min-w-0 flex-col gap-2">
-          {siteToAllow ? (
-            <p className="text-supporting text-text-muted">{TOOL_ROW_COPY.allowSite}</p>
+          {siteAccessRequired ? (
+            <p className="text-supporting text-text-muted">{TOOL_ROW_COPY.siteAccessDetail}</p>
           ) : (
             <ToolFailureNotice title={TOOL_ROW_COPY.error} message={toolError} />
           )}
@@ -2649,7 +2649,9 @@ function ToolCallView({
       statusLabel={
         operationError && !toolError
           ? 'Operation failed; status lookup completed'
-          : TOOL_ROW_COPY.statusLabel(siteToAllow ? 'waiting' : toolCallStatus)
+          : siteAccessRequired
+            ? TOOL_ROW_COPY.siteAccessStatus
+            : TOOL_ROW_COPY.statusLabel(toolCallStatus)
       }
       open={isOpen}
       onOpenChange={setOpenChoice}
@@ -2941,8 +2943,9 @@ function ExecutedCallsView({ calls, dropped }: { calls: ExecutedToolCall[]; drop
 
 function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
   const operationError = operationFailureText(call.operation ?? null);
-  const siteToAllow = call.status === 'error' && waitsForSite(call.tool, call.error);
-  const rowState = siteToAllow ? 'site' : call.status === 'error' ? 'failed' : 'done';
+  const siteAccessRequired =
+    call.status === 'error' && wasBlockedBySiteAccess(call.tool, call.error);
+  const rowState = siteAccessRequired ? 'site' : call.status === 'error' ? 'failed' : 'done';
   const parsedArgs = parsedCallArguments(call.args);
   const taskSummary = call.todoTasks
     ? summarizeTodoBatch(parsedArgs ?? {}, call.todoTasks)
@@ -2976,9 +2979,9 @@ function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
         statusLabel={
           operationError && call.status === 'ok'
             ? 'Operation failed; status lookup completed'
-            : TOOL_ROW_COPY.statusLabel(
-                siteToAllow ? 'waiting' : call.status === 'error' ? 'error' : 'success'
-              )
+            : siteAccessRequired
+              ? TOOL_ROW_COPY.siteAccessStatus
+              : TOOL_ROW_COPY.statusLabel(call.status === 'error' ? 'error' : 'success')
         }
       />
       <div className="flex min-w-0 flex-col gap-2 pl-6">
@@ -2996,8 +2999,8 @@ function ExecutedCallRow({ call }: { call: ExecutedToolCall }) {
         ) : (
           <div className="text-supporting text-text-muted">{TOOL_ROW_COPY.noArguments}</div>
         )}
-        {siteToAllow ? (
-          <p className="text-supporting text-text-muted">{TOOL_ROW_COPY.allowSite}</p>
+        {siteAccessRequired ? (
+          <p className="text-supporting text-text-muted">{TOOL_ROW_COPY.siteAccessDetail}</p>
         ) : (
           call.error && <ToolFailureNotice message={call.error} />
         )}

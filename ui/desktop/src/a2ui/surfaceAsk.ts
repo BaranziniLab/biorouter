@@ -19,6 +19,7 @@ const FORMS = new Set(['Form', 'ParameterForm']);
 /** What a view asks, as the one block it is drawn as. */
 export interface SurfaceAsk {
   ask: Ask;
+  confirmSuggestions: boolean;
   /** The part the block stands at: the last that asks, so the words before it are read first. */
   at: string;
   /** The parts that draw nothing of their own: the rest that ask, and the boxes that held only them. */
@@ -86,7 +87,10 @@ export function surfaceAsk(nodes: Map<string, Component>): SurfaceAsk | undefine
   const root = nodes.get('root');
   const parts = root ? inOrder(root, nodes).filter((part) => ASKING.has(part.component)) : [];
   if (!root || !parts.length) return undefined;
-  const ask = parts.every(({ component }) => component === 'Question' || component === 'Form')
+  const confirmSuggestions = parts.every(
+    ({ component }) => component === 'Question' || component === 'Form'
+  );
+  const ask = confirmSuggestions
     ? askFromSurface(root, nodes)
     : olderAsk(parts);
   if (!ask) return undefined;
@@ -105,6 +109,7 @@ export function surfaceAsk(nodes: Map<string, Component>): SurfaceAsk | undefine
   draws('root');
   return {
     ask,
+    confirmSuggestions,
     at,
     hidden,
     inputs: new Map(

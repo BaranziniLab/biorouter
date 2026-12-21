@@ -794,15 +794,17 @@ async function openFor(frame: OpenFrame, seen: Seen): Promise<Answer> {
   const panel = panelStore.get(key);
   const front = panel.open ? activeTabOf(panel) : null;
 
-  // Already open: brought forward. A tab the person hid is neither used nor mentioned.
-  const open = panel.tabs.find((tab) => {
-    const entry = currentEntry(tab);
-    return !tab.hidden && !!entry && placeKey(entry.place) === placeKey(place);
-  });
+  const requested = frame.into ? tabOf(key, frame.into) : null;
+  const open = isStartTab(requested)
+    ? undefined
+    : panel.tabs.find((tab) => {
+        const entry = currentEntry(tab);
+        return !tab.hidden && !!entry && placeKey(entry.place) === placeKey(place);
+      });
 
   let into: PanelTab | null = null;
   if (!open && frame.into) {
-    into = tabOf(key, frame.into);
+    into = requested;
     if (!into) return noSuchTab(frame.into);
     if (into.hidden) return hiddenTab(into.id);
     const taken = into.id === front?.id && personIsIn(seen);
