@@ -247,7 +247,7 @@ impl Transcript {
                 continue;
             }
             let text = serde_json::to_string(text)?;
-            if self.bytes + text.len() + 1 <= INPUT_BYTES - 2 {
+            if self.bytes + text.len() < INPUT_BYTES - 2 {
                 self.bytes += text.len() + 1;
                 self.entries.push(text);
             }

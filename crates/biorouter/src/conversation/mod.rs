@@ -315,7 +315,7 @@ pub(crate) enum MessageSlot {
     /// Index into the *input* agent-visible message list.
     Visible(usize),
     /// Non-visible messages pass through unchanged.
-    NonVisible(Message),
+    NonVisible(Box<Message>),
 }
 
 /// Split a message list into its shadow map and the agent-visible messages the
@@ -328,7 +328,7 @@ pub(crate) fn split_slots(messages: Vec<Message>) -> (Vec<MessageSlot>, Vec<Mess
             slots.push(MessageSlot::Visible(agent_visible.len()));
             agent_visible.push(message);
         } else {
-            slots.push(MessageSlot::NonVisible(message));
+            slots.push(MessageSlot::NonVisible(Box::new(message)));
         }
     }
     (slots, agent_visible)
@@ -345,7 +345,7 @@ pub(crate) fn reassemble(slots: Vec<MessageSlot>, fixed_visible: Vec<Message>) -
             // Slot indices are unique, so taking (rather than cloning) is
             // equivalent — and never copies a message body.
             MessageSlot::Visible(idx) => fixed.get_mut(idx).and_then(Option::take),
-            MessageSlot::NonVisible(msg) => Some(msg),
+            MessageSlot::NonVisible(msg) => Some(*msg),
         })
         .collect()
 }

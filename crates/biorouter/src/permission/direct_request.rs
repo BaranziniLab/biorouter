@@ -317,11 +317,12 @@ mod tests {
         })
         .await;
 
-        let late = scope(Some(request()), async {
-            carry("chat", CREW, BioRouterMode::Auto, check())
+        let mut late = None;
+        scope(Some(request()), async {
+            late = Some(carry("chat", CREW, BioRouterMode::Auto, check()));
         })
         .await;
-        assert!(!late.await);
+        assert!(!late.unwrap().await);
 
         let mut expired = request();
         Arc::get_mut(&mut expired.0).unwrap().expires_at = Instant::now();

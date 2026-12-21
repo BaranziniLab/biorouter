@@ -1808,7 +1808,7 @@ async fn do_compact(
             let mut utf8 = [0; 4];
             let encoded = serde_json::Value::String(scalar.encode_utf8(&mut utf8).to_owned())
                 .to_string();
-            let escaped = &encoded[1..encoded.len() - 1];
+            let escaped = encoded.strip_prefix('"')?.strip_suffix('"')?;
             if quoted.len() - 1 + escaped.len() > available {
                 break;
             }

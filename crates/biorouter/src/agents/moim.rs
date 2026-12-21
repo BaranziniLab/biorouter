@@ -140,7 +140,7 @@ pub fn context_meter(used: usize, limit: usize, trigger: Option<usize>) -> MoimS
         "Context limit unknown.".to_string()
     } else {
         let used_percent = (used.min(limit) as u128 * 10 / limit as u128) * 10;
-        let limit_label = if limit % 1_000 == 0 {
+        let limit_label = if limit.is_multiple_of(1_000) {
             format!("{}k", limit / 1_000)
         } else {
             limit.to_string()

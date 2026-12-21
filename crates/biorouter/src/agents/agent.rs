@@ -1006,7 +1006,10 @@ enum TurnStop {
     /// transcript is decided per notice by [`Agent::decide_turn_stop`] — see
     /// [`Agent::durable_notice`] — and the generator that yields them should not
     /// have to know which kind it is holding.
-    KeepWorking { feedback: String, notice: Message },
+    KeepWorking {
+        feedback: String,
+        notice: Box<Message>,
+    },
 }
 
 fn take_first_use_receipts(result: &mut CallToolResult) -> Vec<String> {
@@ -5398,7 +5401,7 @@ impl LiveAcks {
 /// What landing one live acknowledgement did.
 pub(super) enum LiveAckLanding {
     /// Acknowledged, stored, and removed from the queue: yield it.
-    Delivered(Message),
+    Delivered(Box<Message>),
     /// The provider refused live steering; the steer is back in the queue.
     Disabled,
     /// The steer was already settled or reverted.
@@ -8593,7 +8596,7 @@ impl Agent {
                     "steer_consumed"
                 );
                 self.settle_live_ack_phase();
-                Ok(LiveAckLanding::Delivered(message))
+                Ok(LiveAckLanding::Delivered(Box::new(message)))
             }
             Ok(Err(error)) => {
                 warn!(
@@ -17053,7 +17056,7 @@ impl Agent {
                 crate::agents::planning_gate::ChecklistStop::Block { feedback, notice } => {
                     return TurnStop::KeepWorking {
                         feedback,
-                        notice: self.durable_notice(session_id, notice).await,
+                        notice: Box::new(self.durable_notice(session_id, notice).await),
                     };
                 }
                 crate::agents::planning_gate::ChecklistStop::GiveUp { notice } => {
@@ -17122,7 +17125,7 @@ impl Agent {
                     .await;
                 TurnStop::KeepWorking {
                     feedback,
-                    notice: inline_notice_user_only(notice),
+                    notice: Box::new(inline_notice_user_only(notice)),
                 }
             }
         }
@@ -18491,6 +18494,7 @@ impl Agent {
                         ProviderWake::AckReady(seq, acknowledgement) => {
                             match boxed_off_frame(|| self.land_live_ack(seq, acknowledgement, &session_config.id)).await? {
                                 LiveAckLanding::Delivered(message) => {
+                                    let message = *message;
                                     if signed_replay_context.take().is_some() {
                                         conversation = crate::conversation::without_bedrock_reasoning(
                                             &conversation,
@@ -18827,7 +18831,7 @@ impl Agent {
                                                 session_id: session_config.id.clone(),
                                                 request_ids,
                                                 status: ContextStatus {
-                                                    usage: usage.clone(),
+                                                    usage: *usage,
                                                     results,
                                                     pin_ids: context_tool::context_pin_ids(&conversation, usage.limit),
                                                 },
@@ -19698,6 +19702,7 @@ impl Agent {
                     if let LiveAckLanding::Delivered(message) =
                         boxed_off_frame(|| self.land_live_ack(seq, acknowledgement, &session_config.id)).await?
                     {
+                        let message = *message;
                         conversation.push(message.clone());
                         yield AgentEvent::Message(message);
                     }
@@ -20468,7 +20473,7 @@ impl Agent {
                                 yield published;
                             }
                             conversation.push(feedback);
-                            yield AgentEvent::Message(notice);
+                            yield AgentEvent::Message(*notice);
                             // Keep looping: the model sees the feedback next turn.
                             // After a goal gives up it is cleared, so the next stop
                             // proceeds once the agent delivers its wrap-up.

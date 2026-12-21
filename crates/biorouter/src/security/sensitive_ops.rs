@@ -963,16 +963,16 @@ fn personal_file_deletion_reason(
             .any(|name| name.eq_ignore_ascii_case(folder))
     });
 
-    if !(glob && candidate == home)
-        && !in_standard_location
-        && !session
+    let in_personal_location = (glob && candidate == home)
+        || in_standard_location
+        || session
             .redirected_personal_dirs
             .get_or_init(|| os_personal_directory_prefixes(env, &home))
             .iter()
             .any(|dir| {
                 candidate.starts_with(dir) || (glob && dir.strip_suffix('/') == Some(candidate))
-            })
-    {
+            });
+    if !in_personal_location {
         return None;
     }
 

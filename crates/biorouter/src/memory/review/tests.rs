@@ -49,7 +49,7 @@ async fn the_same_revision_has_one_producer_and_pending_stays_private() {
     let claim = claims.next().unwrap();
     assert!(claims.next().is_none());
     assert!(sm
-        .publish_memory_scan(&claim, &[draft.clone()])
+        .publish_memory_scan(&claim, std::slice::from_ref(&draft))
         .await
         .unwrap());
     assert!(sm.claim_memory_scan(&id, revision).await.unwrap().is_none());
