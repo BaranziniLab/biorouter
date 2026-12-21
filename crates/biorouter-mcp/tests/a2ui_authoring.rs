@@ -85,6 +85,13 @@ fn guide_matches_the_shipped_catalog_and_figure_dispatcher() {
     let (_, example) = figures.split_once("```json\n").unwrap();
     let (body, _) = example.split_once("\n```").unwrap();
     let params: RenderFigureParams = serde_json::from_str(body).unwrap();
-    assert_eq!(params.kind, Some(FigureKind::Chart));
-    assert_eq!(params.data.unwrap()["datasets"][0]["data"][1], 7);
+    assert_eq!(params.kind, Some(FigureKind::VegaLite));
+    let spec = params.data.unwrap();
+    assert_eq!(spec["mark"], "bar");
+    assert_eq!(spec["encoding"]["x"]["field"], "floor");
+    assert_eq!(spec["encoding"]["y"]["field"], "desks");
+    assert_eq!(
+        spec["data"]["values"],
+        serde_json::json!([{"floor": "North", "desks": 4}, {"floor": "South", "desks": 7}])
+    );
 }
