@@ -491,7 +491,10 @@ fn academic_figure_guidance_is_part_of_the_capability_prompt() {
     let router = AutoVisualiserRouter::new();
     for guidance in [
         "scientific defaults",
-        "units on numeric axes",
+        "inspect headers and sample rows",
+        "For totals, sum only additive amounts across disjoint groups",
+        "Count rows only when each represents one requested unit",
+        "known units on numeric axes in each panel",
         "zero baseline for bars",
         "avoid red with green",
         "never invent them",
