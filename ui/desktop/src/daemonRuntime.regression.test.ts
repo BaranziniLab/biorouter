@@ -350,7 +350,8 @@ describe.sequential('shared daemon runtime and pinned Unix proxy', () => {
           'X-Biorouter-Composer-Submit': '1',
         },
       });
-    const lastMarker = () => current.upstreamRequests[current.upstreamRequests.length - 1]?.composerSubmit;
+    const lastMarker = () =>
+      current.upstreamRequests[current.upstreamRequests.length - 1]?.composerSubmit;
     try {
       await request('POST', '/reply', 'desktop-proof');
       expect(lastMarker()).toBe('1');

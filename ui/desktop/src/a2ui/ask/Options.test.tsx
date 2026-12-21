@@ -5,10 +5,7 @@ import { AskBlock, type AskBlockProps } from './AskBlock';
 import { cleanField } from './ask';
 import type { Ask } from './types';
 
-function draw(
-  options: unknown[],
-  { many = false, closed = false, whenOther = false } = {}
-) {
+function draw(options: unknown[], { many = false, closed = false, whenOther = false } = {}) {
   const ask: Ask = {
     key: 'export',
     kind: 'form',

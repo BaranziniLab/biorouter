@@ -1720,7 +1720,8 @@ const electronAPI: ElectronAPI = {
     return () => ipcRenderer.removeListener('extension-update-event', listener);
   },
   listMemoryReview: (cursor) => ipcRenderer.invoke('memory-review:list', cursor),
-  actOnMemoryReview: (action, id, scope) => ipcRenderer.invoke('memory-review:act', action, id, scope),
+  actOnMemoryReview: (action, id, scope) =>
+    ipcRenderer.invoke('memory-review:act', action, id, scope),
   extensionUpdateInventory: () => ipcRenderer.invoke('extension-update:inventory'),
   checkExtensionUpdates: () => ipcRenderer.invoke('extension-update:check'),
   applyExtensionUpdates: (keys) => ipcRenderer.invoke('extension-update:apply', keys),

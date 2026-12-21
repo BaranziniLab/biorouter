@@ -90,9 +90,7 @@ export function surfaceAsk(nodes: Map<string, Component>): SurfaceAsk | undefine
   const confirmSuggestions = parts.every(
     ({ component }) => component === 'Question' || component === 'Form'
   );
-  const ask = confirmSuggestions
-    ? askFromSurface(root, nodes)
-    : olderAsk(parts);
+  const ask = confirmSuggestions ? askFromSurface(root, nodes) : olderAsk(parts);
   if (!ask) return undefined;
 
   const at = parts[parts.length - 1].id;

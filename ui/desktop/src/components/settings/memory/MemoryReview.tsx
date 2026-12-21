@@ -31,7 +31,10 @@ function ReviewList() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [actionError, setActionError] = useState<string>();
-  const [pending, setPending] = useState<{ action: MemoryReviewAction; draft: MemoryReviewDraft }>();
+  const [pending, setPending] = useState<{
+    action: MemoryReviewAction;
+    draft: MemoryReviewDraft;
+  }>();
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
   const generation = useRef(0);
@@ -101,9 +104,21 @@ function ReviewList() {
           Refresh suggestions
         </Button>
       </div>
-      {actionError && <Note tone="danger" role="status">{actionError}</Note>}
-      {loadError && <Note tone="danger" role="status">Could not load memories.</Note>}
-      {loading && <p role="status" className="text-secondary text-text-muted">Loading memories…</p>}
+      {actionError && (
+        <Note tone="danger" role="status">
+          {actionError}
+        </Note>
+      )}
+      {loadError && (
+        <Note tone="danger" role="status">
+          Could not load memories.
+        </Note>
+      )}
+      {loading && (
+        <p role="status" className="text-secondary text-text-muted">
+          Loading memories…
+        </p>
+      )}
       {!loading && !loadError && drafts.length === 0 && !cursor && (
         <p className="text-secondary text-text-muted">No suggested or approved memories.</p>
       )}
@@ -131,7 +146,12 @@ function ReviewList() {
       </ul>
       {cursor && (
         <div>
-          <Button variant="secondary" size="sm" disabled={loading || submitting} onClick={() => void load(cursor)}>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={loading || submitting}
+            onClick={() => void load(cursor)}
+          >
             Load more memories
           </Button>
         </div>
@@ -157,15 +177,40 @@ function ReviewList() {
 function ReviewDetails({ draft }: { draft: MemoryReviewDraft }) {
   return (
     <div className="min-w-0 [overflow-wrap:anywhere]">
-      <p className="whitespace-pre-wrap text-secondary text-text-default">{draft.fact ?? 'Source details are unavailable.'}</p>
+      <p className="whitespace-pre-wrap text-secondary text-text-default">
+        {draft.fact ?? 'Source details are unavailable.'}
+      </p>
       <dl className="mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-supporting text-text-muted">
-        <dt>Status</dt><dd>{draft.state === 'pending' ? 'Suggested' : 'Approved'}</dd>
-        {draft.sourceId && <><dt>Source chat</dt><dd>{draft.sourceId}</dd></>}
-        <dt>Destination</dt><dd>{draft.destination}</dd>
-        <dt>Scope</dt><dd>{draft.scope === 'project' ? 'This project' : 'Across projects'}</dd>
-        {draft.projectDirectory && <><dt>Project folder</dt><dd>{draft.projectDirectory}</dd></>}
-        {draft.classification && <><dt>Privacy classification</dt><dd>{draft.classification}</dd></>}
-        {draft.institution && <><dt>Institution</dt><dd>{draft.institution}</dd></>}
+        <dt>Status</dt>
+        <dd>{draft.state === 'pending' ? 'Suggested' : 'Approved'}</dd>
+        {draft.sourceId && (
+          <>
+            <dt>Source chat</dt>
+            <dd>{draft.sourceId}</dd>
+          </>
+        )}
+        <dt>Destination</dt>
+        <dd>{draft.destination}</dd>
+        <dt>Scope</dt>
+        <dd>{draft.scope === 'project' ? 'This project' : 'Across projects'}</dd>
+        {draft.projectDirectory && (
+          <>
+            <dt>Project folder</dt>
+            <dd>{draft.projectDirectory}</dd>
+          </>
+        )}
+        {draft.classification && (
+          <>
+            <dt>Privacy classification</dt>
+            <dd>{draft.classification}</dd>
+          </>
+        )}
+        {draft.institution && (
+          <>
+            <dt>Institution</dt>
+            <dd>{draft.institution}</dd>
+          </>
+        )}
       </dl>
     </div>
   );

@@ -18,7 +18,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('MemoryReview', () => {
   it('shows the exact proposal and its audience before acting on the bound version', async () => {
-    const list = vi.fn().mockResolvedValueOnce({ drafts: [draft] }).mockResolvedValue({ drafts: [] });
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ drafts: [draft] })
+      .mockResolvedValue({ drafts: [] });
     const act = vi.fn().mockResolvedValue(204);
     vi.stubGlobal('electron', { listMemoryReview: list, actOnMemoryReview: act });
 
@@ -36,13 +39,16 @@ describe('MemoryReview', () => {
     expect(within(dialog).getByText(draft.fact)).toBeInTheDocument();
     expect(act).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Approve' }));
-    await waitFor(() => expect(act).toHaveBeenCalledExactlyOnceWith('approve', draft.id, draft.scope));
+    await waitFor(() =>
+      expect(act).toHaveBeenCalledExactlyOnceWith('approve', draft.id, draft.scope)
+    );
     await waitFor(() => expect(proposal).not.toBeInTheDocument());
   });
 
   it('loads later pages and offers revoke for an approved memory', async () => {
     const approved = { ...draft, state: 'accepted' };
-    const list = vi.fn()
+    const list = vi
+      .fn()
       .mockResolvedValueOnce({ drafts: [], nextCursor: 'next' })
       .mockResolvedValueOnce({ drafts: [approved] })
       .mockResolvedValueOnce({ drafts: [] });
@@ -56,7 +62,9 @@ describe('MemoryReview', () => {
     expect(list).toHaveBeenNthCalledWith(2, 'next');
     expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke' }));
-    await waitFor(() => expect(act).toHaveBeenCalledExactlyOnceWith('revoke', draft.id, draft.scope));
+    await waitFor(() =>
+      expect(act).toHaveBeenCalledExactlyOnceWith('revoke', draft.id, draft.scope)
+    );
     await waitFor(() => expect(screen.queryByText(draft.fact)).not.toBeInTheDocument());
   });
 
@@ -67,7 +75,10 @@ describe('MemoryReview', () => {
       destination: draft.destination,
       state: 'accepted',
     };
-    const list = vi.fn().mockResolvedValueOnce({ drafts: [redacted] }).mockResolvedValue({ drafts: [] });
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ drafts: [redacted] })
+      .mockResolvedValue({ drafts: [] });
     const act = vi.fn().mockResolvedValue(204);
     vi.stubGlobal('electron', { listMemoryReview: list, actOnMemoryReview: act });
 
@@ -79,11 +90,16 @@ describe('MemoryReview', () => {
     expect(within(dialog).queryByText('Source chat')).not.toBeInTheDocument();
     expect(within(dialog).queryByText('Privacy classification')).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Revoke' }));
-    await waitFor(() => expect(act).toHaveBeenCalledExactlyOnceWith('revoke', draft.id, draft.scope));
+    await waitFor(() =>
+      expect(act).toHaveBeenCalledExactlyOnceWith('revoke', draft.id, draft.scope)
+    );
   });
 
   it('clears a stale proposal and requires another review', async () => {
-    const list = vi.fn().mockResolvedValueOnce({ drafts: [draft] }).mockResolvedValue({ drafts: [] });
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ drafts: [draft] })
+      .mockResolvedValue({ drafts: [] });
     const act = vi.fn().mockResolvedValue(409);
     vi.stubGlobal('electron', { listMemoryReview: list, actOnMemoryReview: act });
 
