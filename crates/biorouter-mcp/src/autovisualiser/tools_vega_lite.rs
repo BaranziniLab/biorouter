@@ -146,8 +146,8 @@ impl Placement {
             Self::Clear => "",
             Self::Labels => " Check whether labels overlap. If so, separate them.",
             Self::Point => " Check whether a label covers a point. If so, offset the text mark.",
-            Self::VerticalRule => " Check whether a vertical rule crosses a label. If so, move the label to the other side with mark.align and mark.dx.",
-            Self::HorizontalRule => " Check whether a horizontal rule crosses a label. If so, move the label to the other side with mark.baseline and mark.dy.",
+            Self::VerticalRule => " A vertical rule crosses a label's bounds. Inspect the intersection. Unless intentional, move the label to the other side with mark.align and mark.dx.",
+            Self::HorizontalRule => " A horizontal rule crosses a label's bounds. Inspect the intersection. Unless intentional, move the label to the other side with mark.baseline and mark.dy.",
         }
     }
 
@@ -216,6 +216,21 @@ fn placement_hint(marks: &Value) -> Placement {
     if labels.is_empty() {
         return Placement::Clear;
     }
+    // Prefer an actionable crossing over a less specific warning about nearby labels.
+    // The scenegraph records guides under role-qualified keys such as rule:axis-grid.
+    let rules: Vec<_> = visible_boxes(&marks["rule"])
+        .map(|(bounds, _)| bounds)
+        .collect();
+    for &([l, t, r, b], _) in &labels {
+        for &[x1, y1, x2, y2] in &rules {
+            if crosses_label([x1, y1, x2, y2], [l, t, r, b]) {
+                return Placement::VerticalRule;
+            }
+            if crosses_label([y1, x1, y2, x2], [t, l, b, r]) {
+                return Placement::HorizontalRule;
+            }
+        }
+    }
     let points: Vec<_> = visible_boxes(&marks["symbol"])
         .map(|(bounds, _)| bounds)
         .collect();
@@ -236,20 +251,6 @@ fn placement_hint(marks: &Value) -> Placement {
                 && y < b - 1.0
         }) {
             return Placement::Point;
-        }
-    }
-    // The scenegraph records guides under role-qualified keys such as rule:axis-grid.
-    let rules: Vec<_> = visible_boxes(&marks["rule"])
-        .map(|(bounds, _)| bounds)
-        .collect();
-    for &([l, t, r, b], _) in &labels {
-        for &[x1, y1, x2, y2] in &rules {
-            if crosses_label([x1, y1, x2, y2], [l, t, r, b]) {
-                return Placement::VerticalRule;
-            }
-            if crosses_label([y1, x1, y2, x2], [t, l, b, r]) {
-                return Placement::HorizontalRule;
-            }
         }
     }
     Placement::Clear
@@ -651,16 +652,25 @@ mod tests {
             let marks = json!({"text": [label], "rule": [rule]});
             assert_eq!(
                 placement_hint(&marks).advice(),
-                " Check whether a vertical rule crosses a label. If so, move the label to the other side with mark.align and mark.dx."
+                " A vertical rule crosses a label's bounds. Inspect the intersection. Unless intentional, move the label to the other side with mark.align and mark.dx."
             );
         }
         for rule in [json!([0, 18, 40, 22]), json!([15, 19.5, 25, 20.5])] {
             let marks = json!({"text": [label], "rule": [rule]});
             assert_eq!(
                 placement_hint(&marks).advice(),
-                " Check whether a horizontal rule crosses a label. If so, move the label to the other side with mark.baseline and mark.dy."
+                " A horizontal rule crosses a label's bounds. Inspect the intersection. Unless intentional, move the label to the other side with mark.baseline and mark.dy."
             );
         }
+    }
+
+    #[test]
+    fn vega_revision_rule_crossings_remain_actionable_near_crowded_labels() {
+        let marks = json!({
+            "text": [[40, 5, 140, 17, "event"], [0, 14, 60, 26, "peak"]],
+            "rule": [[33, 0, 35, 100]],
+        });
+        assert!(matches!(placement_hint(&marks), Placement::VerticalRule));
     }
 
     #[test]
