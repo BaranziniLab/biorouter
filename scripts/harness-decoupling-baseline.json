@@ -134,11 +134,6 @@
     },
     {
       "file": "crates/biorouter-mcp/src/agent_drafter/mod.rs",
-      "name": "frontenddesign",
-      "count": 1
-    },
-    {
-      "file": "crates/biorouter-mcp/src/agent_drafter/mod.rs",
       "name": "scientificresearch",
       "count": 2
     },

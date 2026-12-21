@@ -92,9 +92,8 @@ rather than a hand-rolled chart. Reserve the lighter `ui_chart` /
 THEME PACK. Choose a `theme` pack that fits the domain instead of
 shipping the default light theme everywhere: `biorouter` (default),
 `clinical`, `lab-notebook`, `terminal`, `journal`, `midnight` (each
-with its own native light or dark palette). Compose within the pack's
-tokens; for distinctive, non-generic layouts within the token system,
-consult the **frontend-design** skill.
+with its own native light or dark palette). Use the pack's tokens for
+color, spacing and typography.
 
 DESIGN CONTRACT. The user's requested product design is the source of
 truth. Do not force a pre-designed app pattern, dashboard structure, or
