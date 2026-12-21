@@ -4,11 +4,11 @@
 > **Status:** Current. Added on 2026-12-17 (`e4b00b994`); ceilings for macOS, Linux and Windows since `f9ac83fe6`; the sixth roster, `desktop-copilot-not-allowed`, since `84af75815`.
 > **Audience:** anyone who changes the system prompt, a capability's instructions, a tool description or what a chat is offered by default, and maintainers of `.github/workflows/rust.yml`.
 
-Every chat sends its model the same opening: the system prompt and the schema of every tool it may call. That opening is paid for on every turn that is not cached, and it is what a small local model has to read before it can do anything. The first-request budget is a set of tests that capture that opening for six rosters, count it, and fail when any part of it changes size, so a sentence or a tool cannot be added without someone deciding to add it.
+The first-request budget measures the system text and tool schemas sent to the model in six configurations. These tests guard against changes in size, down to individual sections and tools. User messages, later tool results and image bytes are outside this count. The shell guidance has its own budget.
 
 ## What is measured
 
-Three test binaries run the real code paths and record each roster's first request: the CLI and desktop binaries at a fake model on loopback (`FakeModel`, `crates/biorouter/tests/budget_support/mod.rs:743`), the subagent binary in a provider inside the test process that records the child's request (`RecordingProvider`, `crates/biorouter/tests/first_request_budget_subagent.rs:61`):
+Three test binaries capture the system and tool portions of real first requests. The CLI and desktop connect to a loopback model (`FakeModel` in `crates/biorouter/tests/budget_support/mod.rs`). The subagent uses an in-process `RecordingProvider` in `crates/biorouter/tests/first_request_budget_subagent.rs`.
 
 | Roster | Test | What it runs |
 | --- | --- | --- |
@@ -52,30 +52,32 @@ The table of every block and tool, measured beside its ceiling, always prints (p
 
 `crates/biorouter/tests/budget/first-request-ceilings.json` holds one section per roster and OS family (`macos`, `linux`, `windows`), each with `total`, `system`, `tools`, `tool_count`, `blocks` and `per_tool`, and the `shell_guidance` table, one ceiling per kind of shell. Ceilings are kept per OS family because Developer's instructions name the operating system and differ on Windows (no Unix command list). `the_ceilings_file_is_consistent` (`first_request_budget_checks.rs:350`) holds each section's tools to their sum and the total to system plus tools, and `every_roster_has_ceilings_for_each_os_its_tests_run_on` (`first_request_budget_checks.rs:425`) fails on any machine when a roster lacks a section for one of the three families.
 
-The ceilings, in o200k tokens. The `desktop-copilot-not-allowed` sections were measured on macOS; the Linux and Windows ones are the `desktop` sections less the same Copilot entries (`capability computercontroller` 99 to 41, its `Instructions` block, the system prompt's Biorouter Copilot section and the 13 `computercontroller__*` tools), and dispatched run 50313503625, at `99cb6cdbf`, passed with them on all three operating systems. Since then the four rosters without a Copilot tool moved on Linux and Windows by the amounts measured on macOS: +71 at `b4d72cd4a` (dispatched run 50347152039, at `2363a9dd8`, passed on all three), -26 at `6c183cff8`, and -77 for `cli-small-local` alone at `a1e6e6e45`, when the small-local overlay lost its Copilot line. Then `cli-code-execution-off` alone grew by 19 on all three, in its `a2ui__describe_catalog` tool (105 to 124), when that tool's description began to say what a name not in the list gets: measured on macOS, and the same on Linux and Windows because the text names no operating system.
+The table uses o200k tokens. We measured all six configurations on macOS. Linux and Windows values are projections based on the established platform differences. The corresponding CI jobs must verify them independently.
+
+The default request includes brief figure routing. The model can ask for a specific example when it needs one. The list of figure kinds, the 32 optional examples and rendered chart previews stay out of the opening request. A supported vision model receives a fresh preview on the request after rendering. Earlier previews stay out of later requests. Application authoring details also arrive on first use.
 
 | Roster | OS | Total | System | Tools | Tool count |
 | --- | --- | --- | --- | --- | --- |
-| `cli-default` | macOS | 40,182 | 17,182 | 23,000 | 40 |
-| `cli-default` | Linux | 40,181 | 17,181 | 23,000 | 40 |
-| `cli-default` | Windows | 40,136 | 17,136 | 23,000 | 40 |
-| `cli-small-local` | macOS | 40,525 | 17,525 | 23,000 | 40 |
-| `cli-small-local` | Linux | 40,524 | 17,524 | 23,000 | 40 |
-| `cli-small-local` | Windows | 40,479 | 17,479 | 23,000 | 40 |
-| `cli-code-execution-off` | macOS | 57,433 | 16,477 | 40,956 | 96 |
-| `cli-code-execution-off` | Linux | 57,432 | 16,476 | 40,956 | 96 |
-| `cli-code-execution-off` | Windows | 57,387 | 16,431 | 40,956 | 96 |
-| `desktop` | macOS | 52,575 | 21,224 | 31,351 | 79 |
-| `desktop` | Linux | 52,574 | 21,223 | 31,351 | 79 |
-| `desktop` | Windows | 52,528 | 21,177 | 31,351 | 79 |
-| `desktop-copilot-not-allowed` | macOS | 48,661 | 19,979 | 28,682 | 66 |
-| `desktop-copilot-not-allowed` | Linux | 48,660 | 19,978 | 28,682 | 66 |
-| `desktop-copilot-not-allowed` | Windows | 48,614 | 19,932 | 28,682 | 66 |
-| `subagent` | all three | 17,873 | 2,316 | 15,557 | 41 |
+| `cli-default` | macOS | 28,351 | 10,002 | 18,349 | 21 |
+| `cli-default` | Linux | 28,350 | 10,001 | 18,349 | 21 |
+| `cli-default` | Windows | 28,305 | 9,956 | 18,349 | 21 |
+| `cli-small-local` | macOS | 28,806 | 10,614 | 18,192 | 20 |
+| `cli-small-local` | Linux | 28,805 | 10,613 | 18,192 | 20 |
+| `cli-small-local` | Windows | 28,760 | 10,568 | 18,192 | 20 |
+| `cli-code-execution-off` | macOS | 47,058 | 9,455 | 37,603 | 82 |
+| `cli-code-execution-off` | Linux | 47,057 | 9,454 | 37,603 | 82 |
+| `cli-code-execution-off` | Windows | 47,012 | 9,409 | 37,603 | 82 |
+| `desktop` | macOS | 39,272 | 13,240 | 26,032 | 60 |
+| `desktop` | Linux | 39,271 | 13,239 | 26,032 | 60 |
+| `desktop` | Windows | 39,225 | 13,193 | 26,032 | 60 |
+| `desktop-copilot-not-allowed` | macOS | 36,100 | 12,737 | 23,363 | 47 |
+| `desktop-copilot-not-allowed` | Linux | 36,099 | 12,736 | 23,363 | 47 |
+| `desktop-copilot-not-allowed` | Windows | 36,053 | 12,690 | 23,363 | 47 |
+| `subagent` | all three | 15,536 | 2,324 | 13,212 | 32 |
 
-Where Biorouter Copilot offers no tool (the three CLI rosters and `desktop-copilot-not-allowed`), the `tool state` block is 123 tokens against 78 in `desktop`: the header carries one more sentence, which tells the model never to read or drive the screen, its windows or apps through the shell or a script (`crates/biorouter/src/prompts/system_tool_state.md:9`). Those 45 tokens were measured on macOS; the Linux and Windows sections move by the same amount, because the sentence names no operating system.
+The small-local variant intentionally omits the `context` tool. It keeps extra instructions for finding project guidance and handling large outputs. The CLI and the desktop without a Copilot grant carry the guidance for an unavailable Biorouter Copilot. On an authorized desktop, browser instructions depend on the effective tool list. Code Execution changes which tools are available directly. Tool families combine related operations after permission filtering.
 
-Linux is one token below macOS in each roster that carries Developer's full text, because the operating system's name, "linux", is one token fewer. Windows differs only in the Developer instructions block (552 against 598) and, for the two desktop rosters, one token in the models block. The tools and the tool counts are the same on the three operating systems.
+The Linux projection subtracts one token for the operating system name where the full Developer instructions appear. The Windows projection uses 552 Developer tokens compared with 598 on macOS and subtracts one token from the Models block on both desktop configurations. Each projection preserves the measured tools and their counts.
 
 The shell text ceilings are 119 for a Posix shell, 116 for another Unix shell, 195 for PowerShell 7, 208 for Windows PowerShell 5.1 and 170 for cmd.
 
