@@ -1662,9 +1662,7 @@ pub(super) fn connect(ctx: &Ctx) -> BoxFuture<'_, Result<Value>> {
         let crew = ctx.crew()?;
         let connection = ctx.connection().await?;
         let server = Ctx::server_label(&connection).await;
-        let intent = ctx
-            .text("connection")
-            .and_then(|_| super::direct_request::connect_intent(&connection));
+        let intent = super::direct_request::connect_intent(&connection);
         let direct = ctx
             .approve_direct(
                 Card::at(&connection.name, &server, |here| {

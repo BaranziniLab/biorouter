@@ -515,7 +515,7 @@ pub(super) fn send_message(ctx: &Ctx) -> BoxFuture<'_, Result<Value>> {
         let intent = if let Some(line) = warning {
             card = card.line(line);
             None
-        } else if files.is_empty() && references.is_empty() && ctx.text("connection").is_some() {
+        } else if files.is_empty() && references.is_empty() {
             super::direct_request::resolved_send_intent(
                 &place.connection,
                 &place.snapshot,

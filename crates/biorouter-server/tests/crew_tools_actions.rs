@@ -3731,6 +3731,23 @@ fn admitted_crew_request_connects_and_posts_only_the_exact_literal() {
         assert!(connected.cards.is_empty());
         assert_eq!(connected.ok()["connection_id"], connection.id.as_str());
 
+        // A sole saved workspace is resolved at admission and again at dispatch.
+        // The model need not invent a connection argument to use that binding.
+        assert_eq!(crew().list().await.len(), 1);
+        crew().disconnect(&connection.id).await.unwrap();
+        let reconnect = call_with_intent(
+            &session,
+            public(),
+            PersonTool::Change,
+            "connect",
+            json!({}),
+            &[],
+            bind_direct_request(Intent::parse("Launch Crew").unwrap()).await,
+        )
+        .await;
+        assert!(reconnect.cards.is_empty());
+        assert_eq!(reconnect.ok()["connection_id"], connection.id.as_str());
+
         let crossing_chat = private_chat("crossing direct crew request").await;
         direct_agent(&crossing_chat).await;
         let crossing = call_with_intent(
@@ -3780,6 +3797,19 @@ fn admitted_crew_request_connects_and_posts_only_the_exact_literal() {
                 assert_eq!(frame["params"]["body"], text);
             }
         }
+        let unqualified = call_with_intent(
+            &session,
+            public(),
+            PersonTool::Change,
+            "send",
+            json!({"channel": "#general", "text": "ready"}),
+            &[],
+            bind_direct_request(Intent::parse("send “ready” to #general on Crew").unwrap()).await,
+        )
+        .await;
+        assert!(unqualified.cards.is_empty());
+        assert_eq!(unqualified.ok()["message_id"], "m-new");
+
         let attachment = local_folder("direct-request").join("example.txt");
         fs::write(&attachment, "fixture").unwrap();
         let posts = sent(HOST, "message.post").len();
