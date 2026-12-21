@@ -9317,17 +9317,29 @@ mod install_retry_wiring_tests {
         let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
         let daemon = daemon(&sessions, dir.path());
         let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
-        let catalog = MarketplaceCatalogLoad::embedded_for_test().catalog;
-        let entry = catalog
-            .resolve_extension_for_install("idc", ProviderTier::Public)
-            .unwrap();
+        let mut loaded = MarketplaceCatalogLoad::embedded_for_test();
+        loaded.source = crate::marketplace::MarketplaceCatalogSource::Live;
+        let (entry, pin) = loaded
+            .catalog
+            .browse_extensions(ProviderTier::Public)
+            .into_iter()
+            .filter(|entry| !entry.advertises_name)
+            .find_map(|entry| {
+                loaded
+                    .catalog
+                    .resolve_extension_for_install(&entry.registry_id, ProviderTier::Public)
+                    .ok()?;
+                loaded.direct_install_pin(entry).map(|pin| (entry, pin))
+            })
+            .expect("an installable bundled row has a manifest pin");
+        let registry_id = entry.registry_id.clone();
         let url = entry.download_url.to_string();
         let archive = dir.path().join("substituted.brxt");
-        local_bundles::write_bundle(&archive, "idcagent", "substituted");
+        local_bundles::write_bundle(&archive, &pin.name, "substituted");
         let bundles = LocalBundles::default();
         bundles.serve(&url, &archive);
         let client = Arc::new(daemon.client);
-        let catalog = Arc::new(catalog);
+        let catalog = Arc::new(loaded.catalog);
 
         // Omitted enable follows the install-only request. Explicit enablement
         // is a different operation and stays behind proof-backed confirmation.
@@ -9336,19 +9348,20 @@ mod install_retry_wiring_tests {
             let request = DirectRequest::new(
                 chat.clone(),
                 Intent::Install {
-                    registry_id: "idc".to_owned(),
+                    registry_id: registry_id.clone(),
                     enable: false,
                 },
                 cancel.clone(),
             );
             let client = client.clone();
             let catalog = catalog.clone();
+            let handler_registry_id = registry_id.clone();
             let handler_chat = chat.clone();
             let handler_bundles = bundles.clone();
             let handler_cancel = cancel.clone();
             let result = direct_request::scope(Some(request), async {
                 let handler = async move {
-                    let mut arguments = serde_json::json!({ "registry_id": "idc" });
+                    let mut arguments = serde_json::json!({ "registry_id": handler_registry_id });
                     if let Some(enable) = enable {
                         arguments["enable"] = Value::Bool(enable);
                     }

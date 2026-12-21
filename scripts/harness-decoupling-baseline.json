@@ -223,11 +223,6 @@
       "count": 1
     },
     {
-      "file": "crates/biorouter-mcp/src/knowledge/instructions.md",
-      "name": "literature",
-      "count": 1
-    },
-    {
       "file": "crates/biorouter-mcp/src/knowledge/schema_biookf.md",
       "name": "literature",
       "count": 1
@@ -245,7 +240,7 @@
     {
       "file": "crates/biorouter-mcp/src/knowledge/server.rs",
       "name": "literature",
-      "count": 3
+      "count": 2
     },
     {
       "file": "crates/biorouter-mcp/src/memory/mod.rs",

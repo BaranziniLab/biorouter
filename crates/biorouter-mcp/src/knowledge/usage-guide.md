@@ -39,7 +39,7 @@ base is also a valid OKF base.
 - **BioOKF** — OKF v0.2 plus the BioOKF v0.5 profile: a controlled vocabulary of 28
   entity types and 35 relationship predicates, where every asserted relationship carries
   provenance (how the claim is known, what produced it, and which source page it came
-  from). Use it for biomedical literature, curated biology, clinical or genomic
+  from). Use it for biomedical papers, curated biology, clinical or genomic
   knowledge, and for anything meant to be exchanged with another institution or another
   BioOKF tool.
 

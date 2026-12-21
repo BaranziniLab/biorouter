@@ -21,7 +21,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "landing/registry.json"
-PINS = ROOT / "crates/biorouter/src/extension_install/baam-archive-digests.json"
+PINS = ROOT / "landing/catalog/baam-archive-digests.json"
 DOWNLOAD = re.compile(
     r"https://github\.com/(BaranziniLab/[A-Za-z0-9][A-Za-z0-9.-]{0,99})"
     r"/releases/download/([A-Za-z0-9][A-Za-z0-9.+_-]{0,127})"

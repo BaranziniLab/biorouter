@@ -722,7 +722,10 @@ impl MarketplaceCatalogLoad {
         static BUNDLED: LazyLock<Option<MarketplaceCatalog>> =
             LazyLock::new(|| MarketplaceCatalog::from_bytes(EMBEDDED_REGISTRY).ok());
         static PINS: LazyLock<Option<BTreeMap<String, DirectInstallPin>>> = LazyLock::new(|| {
-            serde_json::from_str(include_str!("extension_install/baam-archive-digests.json")).ok()
+            serde_json::from_str(include_str!(
+                "../../../landing/catalog/baam-archive-digests.json"
+            ))
+            .ok()
         });
 
         if self.is_stale()
@@ -1000,24 +1003,46 @@ mod tests {
     #[test]
     fn direct_install_requires_an_exact_bundled_public_row_and_live_source() {
         let mut loaded = MarketplaceCatalogLoad::embedded_for_test();
-        let entry = loaded.catalog.extensions["idc"].clone();
-        assert_eq!(loaded.direct_install_pin(&entry), None);
-
         loaded.source = MarketplaceCatalogSource::Live;
-        assert_eq!(loaded.direct_install_pin(&entry).unwrap().name, "idcagent");
+        let entry = loaded
+            .catalog
+            .extensions
+            .values()
+            .find(|entry| !entry.advertises_name && loaded.direct_install_pin(entry).is_some())
+            .expect("a bundled release without a registry name has a manifest pin")
+            .clone();
+        let pin = loaded.direct_install_pin(&entry).unwrap();
+        assert!(!pin.name.is_empty());
 
-        let row = loaded.catalog.extensions.get_mut("idc").unwrap();
+        loaded.source = MarketplaceCatalogSource::Embedded;
+        assert_eq!(loaded.direct_install_pin(&entry), None);
+        loaded.source = MarketplaceCatalogSource::Live;
+
+        let private = loaded
+            .catalog
+            .extensions
+            .values()
+            .find(|entry| entry.privacy.is_private())
+            .expect("the bundled registry has a private row");
+        assert_eq!(loaded.direct_install_pin(private), None);
+        let unpinned = loaded
+            .catalog
+            .extensions
+            .values()
+            .find(|entry| {
+                entry.privacy == ProviderTier::Public && loaded.direct_install_pin(entry).is_none()
+            })
+            .expect("the bundled registry has a public row without an eligible pin");
+        assert_eq!(loaded.direct_install_pin(unpinned), None);
+
+        let row = loaded
+            .catalog
+            .extensions
+            .get_mut(&entry.registry_id)
+            .unwrap();
         row.description.push_str(" Changed.");
         assert_eq!(
-            loaded.direct_install_pin(&loaded.catalog.extensions["idc"]),
-            None
-        );
-        assert_eq!(
-            loaded.direct_install_pin(&loaded.catalog.extensions["cdw"]),
-            None
-        );
-        assert_eq!(
-            loaded.direct_install_pin(&loaded.catalog.extensions["biorouter-codegraph"]),
+            loaded.direct_install_pin(&loaded.catalog.extensions[&entry.registry_id]),
             None
         );
     }

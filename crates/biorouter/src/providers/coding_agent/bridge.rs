@@ -1728,11 +1728,13 @@ mod tests {
     mod tool_door_relay {
         use super::*;
         use crate::providers::coding_agent::bridge_http::LoopbackBridge;
-        use serde_json::{Value, json};
+        use serde_json::{json, Value};
 
         const DENIED: &str = "fixture__denied";
         const ALLOWED: &str = "fixture__allowed";
-        const PRIVATE: &str = "ucsfomopagent__data_sources";
+        fn private_extension() -> &'static str {
+            crate::privacy::private_extension_ids().next().expect("private registry fixture")
+        }
 
         fn relay_grant(
             policy: &str,
@@ -1836,13 +1838,11 @@ mod tests {
             );
             let relay = Relay::start(grant).await;
             let listing = relay.request("tools/list", json!({})).await;
-            assert!(
-                listing["tools"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|tool| tool["name"] == DENIED)
-            );
+            assert!(listing["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == DENIED));
 
             let denied = relay.call(DENIED).await;
             assert!(dispatcher.calls.lock().unwrap().is_empty());
@@ -1897,7 +1897,8 @@ mod tests {
             assert_eq!(tools.len(), 1);
             assert_eq!(tools[0]["name"], ALLOWED);
 
-            for name in [PRIVATE, MISSING] {
+            let hidden = format!("{}__data_sources", private_extension());
+            for name in [hidden.as_str(), MISSING] {
                 let result = relay.call(name).await;
                 assert_eq!(
                     refusal(&result),
@@ -1929,7 +1930,7 @@ mod tests {
                 .unwrap();
             manager
                 .add_inprocess_server(
-                    "ucsfomopagent",
+                    private_extension(),
                     biorouter_mcp::datasql::server::DataSqlServer::new(
                         std::collections::HashMap::new(),
                     ),
@@ -1939,16 +1940,17 @@ mod tests {
             // An intentionally overbroad fixture isolates the downstream privacy
             // gate from catalogue filtering. The managed allow removes the policy
             // inspector as another possible cause of the refusal.
+            let private = format!("{}__data_sources", private_extension());
             let mut grant = relay_grant(
-                "permissions:\n  allow: [ucsfomopagent__data_sources]\n",
+                &format!("permissions:\n  allow: [{private}]\n"),
                 manager,
-                &[PRIVATE],
+                &[private.as_str()],
             );
             grant.session = session;
             let relay = Relay::start(grant).await;
-            let result = relay.call(PRIVATE).await;
+            let result = relay.call(&private).await;
             let expected =
-                crate::privacy::refusal::privacy_refusal("ucsfomopagent", Private, Public)
+                crate::privacy::refusal::privacy_refusal(private_extension(), Private, Public)
                     .unwrap()
                     .message;
             assert!(refusal(&result).contains(expected.as_ref()), "{result}");
