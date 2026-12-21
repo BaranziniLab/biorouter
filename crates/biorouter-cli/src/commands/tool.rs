@@ -111,7 +111,7 @@ impl Door {
     }
 
     async fn exchange(&self, method: &'static str, params: Value) -> Result<Value> {
-        let stream = tokio::net::TcpStream::connect(self.address).await?;
+        let stream = biorouter::net::connect_non_inheritable(self.address).await?;
         let (mut sender, connection) =
             http1::handshake(hyper_util::rt::TokioIo::new(stream)).await?;
         let _connection = AbortOnDropHandle::new(tokio::spawn(connection));
