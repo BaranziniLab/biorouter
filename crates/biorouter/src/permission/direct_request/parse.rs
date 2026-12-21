@@ -71,6 +71,107 @@ mod tests {
     }
 
     #[test]
+    fn parses_polite_direct_requests() {
+        assert!(
+            Intent::parse("Can you please launch Crew?")
+                == Some(Intent::Connect {
+                    connection: String::new(),
+                })
+        );
+        assert!(
+            Intent::parse("Could you connect to Crew lab?")
+                == Some(Intent::Connect {
+                    connection: "lab".into(),
+                })
+        );
+        assert!(
+            Intent::parse("Can you send “ready” to #general on Crew?")
+                == Some(Intent::Send {
+                    connection: String::new(),
+                    channel: "general".into(),
+                    text: "ready".into(),
+                })
+        );
+        for text in [
+            "Please install the BAAM extension Fixture-1.",
+            "Can you please install the BAAM extension Fixture-1?",
+        ] {
+            assert!(
+                Intent::parse(text)
+                    == Some(Intent::Install {
+                        registry_id: "Fixture-1".into(),
+                        enable: false,
+                    }),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn parses_target_first_crew_sends_with_literal_payloads() {
+        for text in [
+            "Send a Crew message to #general saying “ready”",
+            "Send a message to #general on Crew saying “ready”",
+            "Could you send a Crew message to #general saying “ready”?",
+        ] {
+            assert!(
+                Intent::parse(text)
+                    == Some(Intent::Send {
+                        connection: String::new(),
+                        channel: "general".into(),
+                        text: "ready".into(),
+                    }),
+                "{text:?}"
+            );
+        }
+        assert!(
+            Intent::parse(
+                "Please send a message to #Lab_Team on Crew Lab-1 saying “  ✓, ready?  ”."
+            ) == Some(Intent::Send {
+                connection: "Lab-1".into(),
+                channel: "Lab_Team".into(),
+                text: "  ✓, ready?  ".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_questions_and_additional_actions_outside_the_direct_request() {
+        for text in [
+            "Can you tell me how to launch Crew?",
+            "Do you know how to launch Crew?",
+            "Could you not launch Crew?",
+            "Can you launch Crew if it is ready?",
+            "Could you connect to Crew lab and send a message?",
+            "Can you launch Crew Lab.One?",
+            "Can you launch Crew??",
+            "Can you launch Crew.?",
+            "Can you launch Crew?.",
+            "Launch Crew?",
+            "Can you launch Crew? Then install a BAAM extension.",
+            "They asked: Can you please launch Crew?",
+            "Could you install the extension Fixture-1?",
+            "Can you install the BAAM extension Fixture-1 and open it?",
+            "Can you install the BAAM extension Fixture-1 to see what it does?",
+            "Can you send “ready” to #general on Crew and attach the file?",
+            "Send a message to #general saying “ready”",
+            "Send a message to #general on another service saying “ready”",
+            "Send a Crew message to #general on Crew saying “ready”",
+            "Send a Crew message to general saying “ready”",
+            "Send a Crew message to #general,#lab saying “ready”",
+            "Send a Crew message to #general saying ready",
+            "Send a Crew message to #general saying “  ”",
+            "Send a Crew message to #general saying “ready\nset”",
+            "Send a Crew message to #general saying “ready\"",
+            "Send a Crew message to #general saying “ready” if connected",
+            "Send a Crew message to #general saying “ready” and attach the file",
+            "Send a Crew message to #general saying “ready” and “set”",
+        ] {
+            assert!(Intent::parse(text).is_none(), "{text:?}");
+        }
+    }
+
+    #[test]
     fn rejects_incidental_or_ambiguous_requests() {
         for text in [
             "launch the app",
@@ -111,7 +212,13 @@ impl Intent {
             return None;
         }
         let text = text.trim_matches(' ');
-        let text = text.strip_suffix('.').unwrap_or(text);
+        let polite_request = after_word(text, "can")
+            .or_else(|| after_word(text, "could"))
+            .and_then(|text| after_word(text, "you"));
+        let text = match polite_request {
+            Some(request) => request.strip_suffix(['.', '?']).unwrap_or(request),
+            None => text.strip_suffix('.').unwrap_or(text),
+        };
         let text = after_word(text, "please").unwrap_or(text);
 
         if let Some(target) = after_word(text, "connect")
@@ -124,26 +231,7 @@ impl Intent {
         }
 
         if let Some(message) = after_word(text, "send") {
-            let closing = match message.chars().next()? {
-                '“' => '”',
-                '‘' => '’',
-                '"' => '"',
-                '\'' => '\'',
-                _ => return None,
-            };
-            let opening = message.chars().next()?;
-            let (body, target) = message[opening.len_utf8()..].split_once(closing)?;
-            if body.trim().is_empty() {
-                return None;
-            }
-            let target = after_word(target.strip_prefix(' ')?.trim_start_matches(' '), "to")?;
-            let (channel, target) = target.strip_prefix('#')?.split_once(' ')?;
-            let target = after_word(target.trim_start_matches(' '), "on")?;
-            return Some(Self::Send {
-                connection: crew_connection(target)?,
-                channel: identifier(channel)?.to_owned(),
-                text: body.to_owned(),
-            });
+            return send_request(message);
         }
 
         let package = after_word(text, "install")?;
@@ -179,6 +267,59 @@ impl Intent {
             enable,
         })
     }
+}
+
+fn send_request(message: &str) -> Option<Intent> {
+    let (connection, channel, body) = if let Some((body, target)) = quoted_body(message) {
+        let (channel, target) = channel_target(target.strip_prefix(' ')?.trim_start_matches(' '))?;
+        (crew_connection(after_word(target, "on")?)?, channel, body)
+    } else {
+        let message = after_word(message, "a")?;
+        let crew_prefix = after_word(message, "Crew");
+        let (channel, target) =
+            channel_target(after_word(crew_prefix.unwrap_or(message), "message")?)?;
+
+        let quote_start = target.find(['“', '‘', '"', '\''])?;
+        let (target, quoted) = target.split_at(quote_start);
+        let target = target.strip_suffix(' ')?.trim_end_matches(' ');
+        let (body, "") = quoted_body(quoted)? else {
+            return None;
+        };
+
+        let connection = if crew_prefix.is_some() {
+            target.eq_ignore_ascii_case("saying").then(String::new)?
+        } else {
+            let (crew, cue) = after_word(target, "on")?.rsplit_once(' ')?;
+            if !cue.eq_ignore_ascii_case("saying") {
+                return None;
+            }
+            crew_connection(crew.trim_end_matches(' '))?
+        };
+        (connection, channel, body)
+    };
+
+    Some(Intent::Send {
+        connection,
+        channel: channel.to_owned(),
+        text: body.to_owned(),
+    })
+}
+
+fn quoted_body(text: &str) -> Option<(&str, &str)> {
+    let opening = text.chars().next()?;
+    let closing = match opening {
+        '“' => '”',
+        '‘' => '’',
+        '"' | '\'' => opening,
+        _ => return None,
+    };
+    let (body, rest) = text[opening.len_utf8()..].split_once(closing)?;
+    (!body.trim().is_empty()).then_some((body, rest))
+}
+
+fn channel_target(text: &str) -> Option<(&str, &str)> {
+    let (channel, target) = after_word(text, "to")?.strip_prefix('#')?.split_once(' ')?;
+    Some((identifier(channel)?, target.trim_start_matches(' ')))
 }
 
 fn after_word<'a>(text: &'a str, expected: &str) -> Option<&'a str> {
