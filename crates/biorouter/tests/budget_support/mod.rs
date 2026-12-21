@@ -284,9 +284,12 @@ const TOOL_STATE: &str = "# Current Tool State";
 const ENABLED: &str = "# Enabled Capabilities";
 const LOADED: &str = "# Loaded Extensions";
 /// The template's own text after the last capability (`system_tool_state.md`).
-const CAPABILITY_NOTES: [&str; 2] = [
+const CAPABILITY_NOTES: [&str; 5] = [
     "When the user asks about Biorouter or how to use one of its features",
-    "When a request may depend on durable knowledge",
+    "Use memory for preferences.",
+    "Use a knowledge base for facts and documents.",
+    "Use Chat Recall to find past conversations.",
+    "Pin working notes for this chat with `context`.",
 ];
 /// The template's own text after the last extension.
 const EXTENSION_MANAGER_LIST: [&str; 2] = [

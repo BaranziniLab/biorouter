@@ -140,6 +140,33 @@ fn the_template_splits_into_named_blocks() {
     );
 }
 
+#[test]
+fn capability_notes_do_not_belong_to_the_last_capability_without_skill_load() {
+    for notes in [
+        "Use memory for preferences. Use a knowledge base for facts and documents.",
+        "Use a knowledge base for facts and documents.",
+        "Use Chat Recall to find past conversations.",
+        "Pin working notes for this chat with `context`.",
+    ] {
+        let prompt = PROMPT.replace(
+            "When the user asks about Biorouter or how to use one of its features, load the skill.",
+            notes,
+        );
+        let blocks = split_blocks(&prompt);
+        let instructions = blocks
+            .iter()
+            .find(|block| block.name == "capability beta > Instructions")
+            .unwrap();
+        assert!(!instructions.text.contains(notes));
+
+        let capability_notes = blocks
+            .iter()
+            .find(|block| block.name == "capability notes")
+            .unwrap();
+        assert_eq!(capability_notes.text.trim(), notes);
+    }
+}
+
 #[tokio::test]
 async fn an_unchanged_prompt_matches_its_own_ceiling() {
     let base = measured(PROMPT).await;
