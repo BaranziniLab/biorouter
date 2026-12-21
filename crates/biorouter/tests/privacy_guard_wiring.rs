@@ -2037,6 +2037,14 @@ const REGISTRY: &[Guard] = &[
                        before the draft can become a candidate. Plus its import",
             },
             Site {
+                file: "crates/biorouter/src/memory/promote.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`draft_tier_allowed` prevents automatic drafting from sending a \
+                       stored private transcript to a public provider even when the \
+                       alternate-provider gate is disabled",
+            },
+            Site {
                 file: VISIBILITY,
                 counts: c(3, 0, 1),
                 kind: SiteKind::Guard,

@@ -13,6 +13,7 @@ use super::{ScanCounts, Scope, Trigger};
 use crate::conversation::message::{Message, MessageContent};
 use crate::guardrails::special_tokens::{neutralize_special_tokens, SpecialTokenPolicy};
 use crate::privacy::affiliation::{owners_compatible, InstitutionId};
+use crate::privacy::{ProviderTier, SessionClassification};
 use crate::providers::base::{Provider, ProviderUsage};
 use crate::session::session_manager::side_usage::{record_with, SideCall};
 use crate::session::session_manager::{Session, SessionManager, SessionType};
@@ -183,6 +184,69 @@ mod tests {
         messages[0] = messages[0].clone().with_visibility(false, true);
         assert!(transcript(&messages).is_none());
     }
+
+    #[test]
+    fn automatic_drafting_keeps_private_sources_off_public_providers_even_with_tiers_off() {
+        use SessionClassification::{Private, Public};
+
+        // With the global switch off the alternate-provider gate admits every pair.
+        assert!(!draft_tier_allowed(ProviderTier::Public, Private, true));
+        assert!(draft_tier_allowed(ProviderTier::Private, Private, true));
+        assert!(draft_tier_allowed(ProviderTier::Public, Public, true));
+        assert!(draft_tier_allowed(ProviderTier::Private, Public, true));
+        assert!(!draft_tier_allowed(ProviderTier::Private, Public, false));
+    }
+
+    #[test]
+    fn only_direct_user_words_count_toward_or_appear_in_memory_drafts() {
+        use crate::conversation::message::{MessageProvenance, ProvenanceKind};
+
+        let stamped = |kind, text: &str| {
+            Message::user()
+                .with_text(text)
+                .with_provenance(MessageProvenance {
+                    kind,
+                    from_session_id: None,
+                    from_session_name: None,
+                })
+        };
+        let mut messages = vec![Message::user().with_text("legacy"); MIN_USER_MESSAGES - 1];
+        messages.extend([
+            stamped(ProvenanceKind::AgentInjection, "injection"),
+            stamped(ProvenanceKind::SpawnContext, "spawn"),
+            stamped(ProvenanceKind::HarnessRecovery, "recovery"),
+            stamped(ProvenanceKind::HarnessCompaction, "summary"),
+            stamped(ProvenanceKind::HarnessReplay, "replay"),
+            stamped(ProvenanceKind::UserDirect, "hidden").user_only(),
+        ]);
+        assert!(transcript(&messages).is_none());
+        messages.push(stamped(ProvenanceKind::UserDirect, "direct"));
+        let entries: Vec<String> = serde_json::from_str(&transcript(&messages).unwrap()).unwrap();
+        let mut expected = vec!["legacy"; MIN_USER_MESSAGES - 1];
+        expected.push("direct");
+        assert_eq!(entries, expected);
+    }
+
+    #[test]
+    fn quoted_image_paths_remain_text_in_memory_requests() -> Result<()> {
+        use crate::providers::formats::{ollama, openai};
+        use crate::providers::utils::ImageFormat;
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("synthetic.png");
+        std::fs::write(&path, b"\x89PNG\r\n\x1a\n")?;
+        let path = path.to_str().unwrap().replace('\\', "/");
+        let mut messages = vec![Message::user().with_text("legacy"); MIN_USER_MESSAGES - 1];
+        messages.push(Message::user().with_text(format!("Refer to {path} later")));
+        let input = transcript(&messages).unwrap();
+        let request = [memory_request(&input, SpecialTokenPolicy::Preserve)?];
+        let spec = openai::format_messages(&request, &ImageFormat::OpenAi);
+        assert_eq!(spec[0]["content"], input);
+        let spec = ollama::format_messages(&request, true, false);
+        assert_eq!(spec[0]["content"], input);
+        assert!(spec[0].get("images").is_none());
+        Ok(())
+    }
 }
 
 fn parse(text: &str) -> Result<Vec<Suggestion>> {
@@ -224,10 +288,8 @@ struct Transcript {
 impl Transcript {
     // The database supplies messages from newest to oldest.
     fn visit(&mut self, message: &Message) -> Result<bool> {
-        if message.role != Role::User
-            || !message.is_user_visible()
+        if !crate::dictation::extractor::person_wrote(message)
             || !message.is_agent_visible()
-            || !message.has_only_text_content()
             || !message
                 .content
                 .iter()
@@ -296,6 +358,16 @@ fn active(id: &str) -> bool {
     crate::workspace_services::get().is_some_and(|services| services.is_turn_active(id))
 }
 
+fn draft_tier_allowed(
+    provider: ProviderTier,
+    classification: SessionClassification,
+    alternate_provider_allowed: bool,
+) -> bool {
+    // Background drafting must respect the stored chat's privacy even when
+    // the alternate-provider gate has been disabled for interactive work.
+    alternate_provider_allowed && crate::privacy::visible_to(provider, classification)
+}
+
 async fn admitted_source(
     sm: &SessionManager,
     provider: &dyn Provider,
@@ -307,15 +379,19 @@ async fn admitted_source(
     let Some(source) = source_metadata(sm, id).await? else {
         return Ok(None);
     };
-    if crate::privacy::assert_alt_provider_matches_session(
+    let alternate_provider_allowed = crate::privacy::assert_alt_provider_matches_session(
         "Memory suggestions",
         provider,
         source.0.privacy_tier,
         "BIOROUTER_PROVIDER",
     )
-    .is_err()
-        || (crate::privacy::privacy_tiers_enabled()
-            && !owners_compatible(provider.affiliation(), &source.2.into_iter().collect()))
+    .is_ok();
+    if !draft_tier_allowed(
+        provider.tier(),
+        source.0.privacy_tier,
+        alternate_provider_allowed,
+    ) || (crate::privacy::privacy_tiers_enabled()
+        && !owners_compatible(provider.affiliation(), &source.2.into_iter().collect()))
     {
         return Ok(None);
     }
@@ -348,6 +424,13 @@ async fn accounted_reply(
     Ok((!cancel.is_cancelled()).then_some(reply))
 }
 
+fn memory_request(input: &str, policy: SpecialTokenPolicy) -> Result<Message> {
+    let input = neutralize_special_tokens(input, policy);
+    ensure!(input.len() <= INPUT_BYTES, "Memory transcript too large");
+    // Quoted paths from an earlier chat must never authorize a fresh image upload.
+    Ok(Message::user().with_text(input.into_owned()).agent_only())
+}
+
 async fn suggest(
     sm: &SessionManager,
     provider: &dyn Provider,
@@ -375,9 +458,10 @@ async fn suggest(
     let Some(input) = transcript.finish() else {
         return Ok(None);
     };
-    let input = neutralize_special_tokens(&input, SpecialTokenPolicy::for_provider(provider));
-    ensure!(input.len() <= INPUT_BYTES, "Memory transcript too large");
-    let messages = [Message::user().with_text(input.into_owned())];
+    let messages = [memory_request(
+        &input,
+        SpecialTokenPolicy::for_provider(provider),
+    )?];
     let limits = crate::config::UsageLimits::load();
     for session_id in [id.as_str(), billing_id] {
         let check = crate::agents::usage_limit::check_next(sm, session_id, &limits, || {

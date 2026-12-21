@@ -7,7 +7,7 @@ use crate::agents::{extension_manager::raise_reader_privacy, knowledge_tool::kb_
 use crate::config::paths::Paths;
 use crate::privacy::{
     affiliation::{owners_compatible, InstitutionId},
-    visible_to, CallCapability,
+    visible_to, CallCapability, SessionClassification,
 };
 use crate::session::{session_manager::SessionType, SessionManager};
 
@@ -20,6 +20,18 @@ const MAX_CHARS: usize = 2_000;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_memory_requires_a_private_recipient_or_a_privacy_raise() {
+        use SessionClassification::{Private, Public};
+
+        let mut rendering = Rendering::default();
+        assert!(!rendering.push_for_recipient("withheld", true, Public, false));
+        assert!(rendering.text.is_empty());
+        assert!(rendering.push_for_recipient("plain", false, Public, false));
+        assert!(rendering.push_for_recipient("already private", true, Private, false));
+        assert!(rendering.push_for_recipient("raise before delivery", true, Public, true));
+    }
 
     #[test]
     fn display_escapes_delimiters_and_removes_line_controls() {
@@ -75,6 +87,16 @@ struct Rendering {
 }
 
 impl Rendering {
+    fn push_for_recipient(
+        &mut self,
+        fact: &str,
+        private: bool,
+        recipient: SessionClassification,
+        can_raise: bool,
+    ) -> bool {
+        (!private || recipient.is_private() || can_raise) && self.push(fact)
+    }
+
     fn push(&mut self, fact: &str) -> bool {
         if self.seen.len() == MAX_ENTRIES || fact.chars().take(MAX_CHARS + 1).count() > MAX_CHARS {
             return false;
@@ -212,7 +234,12 @@ pub(crate) async fn current(
     let mut private = false;
     let mut owners = BTreeSet::new();
     for (draft, draft_private, draft_owners) in visible {
-        if rendering.push(&draft.fact) {
+        if rendering.push_for_recipient(
+            &draft.fact,
+            draft_private,
+            recipient.privacy_tier,
+            cap.enforced(),
+        ) {
             private |= draft_private;
             owners.extend(draft_owners);
         }
