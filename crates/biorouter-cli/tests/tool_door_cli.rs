@@ -288,6 +288,22 @@ async fn call_without_input_sends_an_empty_object() {
 }
 
 #[tokio::test]
+async fn tool_call_leaves_project_history_untouched() {
+    let scratch = tempfile::tempdir().unwrap();
+    let data = scratch.path().join("data");
+    std::fs::create_dir(&data).unwrap();
+    let projects = data.join("projects.json");
+    let original = r#"{"projects":{}}"#;
+    std::fs::write(&projects, original).unwrap();
+
+    let door = Door::start(Reply::Success).await;
+    let output = run_tool(scratch.path(), Some(&door.url), &["call", TOOL], None).await;
+    assert_exit(&output, 0);
+    door.assert_request("tools/call");
+    assert_eq!(std::fs::read_to_string(&projects).unwrap(), original);
+}
+
+#[tokio::test]
 async fn call_rejects_non_object_arguments_before_contacting_the_door() {
     let scratch = tempfile::tempdir().unwrap();
     let door = Door::start(Reply::Success).await;
