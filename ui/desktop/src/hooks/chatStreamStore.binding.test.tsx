@@ -121,6 +121,25 @@ beforeEach(() => {
   });
 });
 
+it('marks only a fresh direct composer reply', async () => {
+  const sid = `composer-submit-${++sessionSeq}`;
+  mocks.resumeAgent.mockResolvedValue({ data: { session: boundSession(sid) } });
+  mocks.reply.mockImplementation(async () => ({ stream: streamOf(finishFrame) }));
+  const controller = new ChatStreamRegistry().getController(sid);
+
+  await expect(controller.handleSubmit('Connect to hpc', [], true)).resolves.toBe(true);
+  await expect(controller.handleSubmit('Follow up')).resolves.toBe(true);
+  await expect(controller.handleSubmit('', [], true)).resolves.toBe(true);
+
+  const headers = mocks.reply.mock.calls.map(([options]) => new Headers(options.headers));
+  expect(headers.map((header) => header.get('x-biorouter-composer-submit'))).toEqual([
+    '1',
+    null,
+    null,
+  ]);
+  expect(headers[0].get('X-User-Action')).toBe(USER_ACTION_KEY);
+});
+
 describe('a model switch reaches the row this store holds', () => {
   it('patches the provider, the model and the window it was bound with', async () => {
     const sid = `bind-switch-${++sessionSeq}`;

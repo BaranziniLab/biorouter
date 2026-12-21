@@ -511,10 +511,22 @@ pub(super) fn send_message(ctx: &Ctx) -> BoxFuture<'_, Result<Value>> {
             private_write(ctx, &place).await?
         };
         let mut card = message_card(&place, &channel, &text, &files, &references, private);
-        if let Some(line) = crossing(ctx, &place, public_safe(&place, &channel.id)).await {
+        let warning = crossing(ctx, &place, public_safe(&place, &channel.id)).await;
+        let intent = if let Some(line) = warning {
             card = card.line(line);
-        }
-        ctx.approve(card).await?;
+            None
+        } else if files.is_empty() && references.is_empty() && ctx.text("connection").is_some() {
+            super::direct_request::resolved_send_intent(
+                &place.connection,
+                &place.snapshot,
+                &typed,
+                &channel.id,
+                &text,
+            )
+        } else {
+            None
+        };
+        let direct = ctx.approve_direct(card, &place.connection, intent).await?;
         // One idempotency key per step, in order: each upload, each reference, the post.
         let (uploads, referenced) = (files.len(), references.len());
         let message = Message {
@@ -530,7 +542,13 @@ pub(super) fn send_message(ctx: &Ctx) -> BoxFuture<'_, Result<Value>> {
         };
         if files.is_empty() {
             let crew = ctx.crew()?;
-            return message.post(&crew, &[]).await;
+            return message
+                .post(
+                    &crew,
+                    &[],
+                    direct.then_some((&place.connection, &ctx.call.cancel)),
+                )
+                .await;
         }
         share_and_post(ctx, message, files).await
     })
@@ -551,7 +569,15 @@ struct Message {
 impl Message {
     /// Create the references, then post the message with `blob_ids` and them, as one post.
     /// Answers the post's IDs.
-    async fn post(&self, crew: &CrewManager, blob_ids: &[String]) -> Result<Value> {
+    async fn post(
+        &self,
+        crew: &CrewManager,
+        blob_ids: &[String],
+        bound: Option<(
+            &biorouter::crew::Connection,
+            &tokio_util::sync::CancellationToken,
+        )>,
+    ) -> Result<Value> {
         let mut reference_ids = Vec::with_capacity(self.references.len());
         for (file, key) in self.references.iter().zip(&self.reference_keys) {
             let created = crew
@@ -575,14 +601,14 @@ impl Message {
             self.private,
         );
         params["idempotency_key"] = json!(self.post_key);
-        let result = crew
-            .human_request(
-                &self.connection_id,
-                "message.post",
-                params,
-                Some(self.post_key.clone()),
-            )
-            .await?;
+        let request_id = Some(self.post_key.clone());
+        let result = if let Some((connection, cancel)) = bound {
+            crew.post_message_bound(connection, params, request_id, cancel)
+                .await?
+        } else {
+            crew.human_request(&self.connection_id, "message.post", params, request_id)
+                .await?
+        };
         let mut answer = in_channel(posted(&result), &self.connection_id, &self.channel_id);
         if !reference_ids.is_empty() {
             answer["reference_ids"] = json!(reference_ids);
@@ -703,7 +729,7 @@ async fn share_and_post(ctx: &Ctx, message: Message, files: Vec<Outgoing>) -> Re
     ctx.follow(progress, async move {
         let blob_ids = uploaded(&transfers, &transfer_ids, &names, &watched).await?;
         watched.set("stage", "post");
-        let mut answer = message.post(&crew, &blob_ids).await?;
+        let mut answer = message.post(&crew, &blob_ids, None).await?;
         let shared: Vec<Value> = names
             .iter()
             .zip(&blob_ids)

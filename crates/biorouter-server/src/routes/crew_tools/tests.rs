@@ -145,7 +145,7 @@ fn the_consent_card_says_what_it_allows_and_where_to_take_it_back() {
         "{body}"
     );
     assert!(
-        sentences[0].contains("every change still asks you"),
+        sentences[0].contains("the chat asks when a change needs your approval"),
         "{body}"
     );
     assert!(sentences[1].contains("this chat's Crew bar"), "{body}");
@@ -748,6 +748,55 @@ fn saved(name: &str, ssh_target: &str) -> Connection {
         "status": "connected", "last_error": null, "device_id": "11", "public_key": "22",
     }))
     .expect("a saved connection")
+}
+
+#[test]
+fn a_direct_crew_request_pins_the_account_workspace_and_message() {
+    use super::direct_request::{
+        bind_saved_intent, connect_intent, resolved_send_intent, send_intent,
+    };
+    use biorouter::permission::direct_request::Intent;
+
+    let mut original = saved("lab", "alice@leo");
+    original.workspace_public_key =
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a".into();
+    let channel = "96a79cfc-578d-4f5a-b032-3b533453fc7c";
+    let send = |channel: &str| Intent::Send {
+        connection: "lab".to_owned(),
+        channel: channel.to_owned(),
+        text: " ready ".to_owned(),
+    };
+    let bound = bind_saved_intent(send(channel), std::slice::from_ref(&original));
+    assert!(bound.is_some());
+    assert!(bound == send_intent(&original, channel, " ready "));
+    assert!(bound != send_intent(&original, channel, "ready"));
+    assert!(bound != send_intent(&original, "ed02edec-e0da-4b35-a38f-a5dd1f1f11a8", " ready "));
+    let named = bind_saved_intent(send("general"), std::slice::from_ref(&original));
+    assert!(named.is_some());
+    let mut snapshot = json!({
+        "workspace": {"id": original.workspace_id},
+        "channels": [{"id": channel, "name": "general"}],
+        "totals": {"channels": 1},
+    });
+    assert!(named == resolved_send_intent(&original, &snapshot, "#general", channel, " ready "));
+    assert!(resolved_send_intent(&original, &snapshot, "#General", channel, " ready ").is_none());
+    snapshot["channels"].as_array_mut().unwrap().push(json!({
+        "id": "ed02edec-e0da-4b35-a38f-a5dd1f1f11a8",
+        "name": "general",
+    }));
+    snapshot["totals"]["channels"] = json!(2);
+    assert!(resolved_send_intent(&original, &snapshot, "#general", channel, " ready ").is_none());
+
+    let mut changed = original.clone();
+    changed.status = "disconnected".to_owned();
+    changed.last_error = Some("connection dropped".to_owned());
+    assert!(connect_intent(&original) == connect_intent(&changed));
+    changed.ssh_target = "bob@leo".to_owned();
+    assert!(connect_intent(&original) != connect_intent(&changed));
+    assert!(bound != send_intent(&changed, channel, " ready "));
+    changed.name = original.name.clone();
+    changed.id = "other-id".to_owned();
+    assert!(bind_saved_intent(send(channel), &[original, changed]).is_none());
 }
 
 /// Opening a workspace this computer already saved under another login says so on its card

@@ -4152,7 +4152,8 @@ class ChatStreamController {
     newMessage: Message,
     currentMessages: Message[],
     updateMessageList: boolean,
-    reasoningEffort: ReasoningEffort = getReasoningEffort(sessionReasoningScope(this.sessionId))
+    reasoningEffort: ReasoningEffort = getReasoningEffort(sessionReasoningScope(this.sessionId)),
+    directComposerSubmit = false
   ): Promise<void> => {
     this.ownershipReleased = false;
     // BR-71 — a user-driven turn converts an observer tab into a driver.
@@ -4267,6 +4268,18 @@ class ChatStreamController {
       // id that never existed, and painted "connection closed" over the
       // person's message.
       let refusedStatus: number | null = null;
+      const headers = withCardEndings(await this.sessionHeaders());
+      if (
+        directComposerSubmit &&
+        updateMessageList &&
+        !continuationLease &&
+        !queuedInitializingChildMessage &&
+        headers['X-User-Action'] &&
+        newMessage.content.length === 1 &&
+        newMessage.content[0]?.type === 'text'
+      ) {
+        headers['x-biorouter-composer-submit'] = '1';
+      }
       const { stream } = await reply({
         // Issue #56 Task 58 / #47: `/reply` runs an agent turn, with tools, in
         // whatever session the body names, and `session_id` is a request
@@ -4275,7 +4288,7 @@ class ChatStreamController {
         // the user's surface, so every call it makes is a user act; the model
         // reaching this route over HTTP is precisely the caller the header
         // separates out.
-        headers: withCardEndings(await this.sessionHeaders()),
+        headers,
         body: {
           session_id: this.sessionId,
           user_message: newMessage,
@@ -4452,7 +4465,8 @@ class ChatStreamController {
    */
   handleSubmit = async (
     userMessage: string,
-    attachments: UserAttachment[] = []
+    attachments: UserAttachment[] = [],
+    directComposerSubmit = false
   ): Promise<boolean> => {
     // R3-01: bail synchronously on a re-entrant submit (double-click) so the
     // second call never reaches the async prep that appends a duplicate user
@@ -4517,7 +4531,13 @@ class ChatStreamController {
         ? [...this.messagesRef, newMessage]
         : [...this.messagesRef];
       this.submitRefused = false;
-      await this.submitPreparedMessage(newMessage, currentMessages, hasNewMessage, reasoningEffort);
+      await this.submitPreparedMessage(
+        newMessage,
+        currentMessages,
+        hasNewMessage,
+        reasoningEffort,
+        directComposerSubmit && attachments.length === 0
+      );
       if (this.submitRefused) {
         // D8: refused before admission — nothing ran, the row was taken back,
         // and the caller keeps the words.

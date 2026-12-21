@@ -1,3 +1,4 @@
+pub mod direct_request;
 pub mod managed_inspector;
 pub mod permission_confirmation;
 pub mod permission_inspector;

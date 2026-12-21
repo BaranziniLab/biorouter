@@ -857,6 +857,7 @@ export async function createDaemonProxy(
     };
     delete headers.origin;
     delete headers['x-user-action'];
+    delete headers['x-biorouter-composer-submit'];
     delete headers[NATIVE_CLIENT_HEADER];
     headers[NATIVE_CLIENT_HEADER] = 'unavailable';
     if (
@@ -865,6 +866,13 @@ export async function createDaemonProxy(
       matches(request.headers['x-user-action'], desktopProof)
     ) {
       headers['x-user-action'] = current.daemonProof;
+      if (
+        request.method === 'POST' &&
+        request.url === '/reply' &&
+        request.headers['x-biorouter-composer-submit'] === '1'
+      ) {
+        headers['x-biorouter-composer-submit'] = '1';
+      }
       headers[NATIVE_CLIENT_HEADER] = current.nativeClient?.live
         ? current.nativeClient.id
         : 'unavailable';

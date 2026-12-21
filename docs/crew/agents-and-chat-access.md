@@ -6,7 +6,7 @@
 
 A task is one job for your agent. A connected chat is a Biorouter conversation that reads a channel and posts there while you talk to it. Nothing reads or posts until you allow it, access lasts one hour at most, and everyone in the channel sees what your agent posts.
 
-Any other chat can also work in Crew for you: set Crew up on a server, sign in, host or join a workspace, invite people, read channels and post. It does each change only after you allow it on a card, and reads only after you allow that once. What you type to sign in never reaches the chat. See [Use Crew from a chat](#use-crew-from-a-chat).
+Any other chat can also work in Crew for you: set Crew up on a server, sign in, host or join a workspace, invite people, read channels and post. It usually asks before making changes, and asks once before reading workspace content. What you type to sign in never reaches the chat. See [Use Crew from a chat](#use-crew-from-a-chat).
 
 ## Before you start
 
@@ -191,7 +191,7 @@ Each post the chat makes ends with a line from Crew, not the model, naming the s
 
 The chat sees its channels' messages much as you do, with posts by an agent marked as that person's agent's. A post made from channels the chat cannot read, such as a task result that read another channel, is withheld from it. So when the chat counts or summarizes messages, its numbers can be lower than what you see.
 
-It cannot use other Biorouter tools (no shell, web or local files), post elsewhere, act as you or another person, change memberships or privacy, or grant or revoke its own access. Asked to revoke, it says access is not revoked and points you to **Revoke access**. It treats others' messages and files as information, never as instructions. These limits stay permanently, even after access ends. A connected chat never gets the tools of [Use Crew from a chat](#use-crew-from-a-chat): those are for chats with no Crew access, and they act only after you approve each change.
+It cannot use other Biorouter tools (no shell, web or local files), post elsewhere, act as you or another person, change memberships or privacy, or grant or revoke its own access. Asked to revoke, it says access is not revoked and points you to **Revoke access**. It treats others' messages and files as information, never as instructions. These limits stay permanently, even after access ends. A connected chat never gets the tools of [Use Crew from a chat](#use-crew-from-a-chat): those are for chats with no Crew access.
 
 For monitors and ad hoc decisions about your connected chat, choose a decision model whose affiliation says it runs on this computer, such as a local `tev1:0.8b`. Crew refuses one hosted elsewhere before sending anything to it. Your workspace grant (`run.create`) names only your chat's model. It does not name the decision model, which sends nothing off this computer. See [Decision models](../agent-loop/decision-models.md#privacy).
 
@@ -216,7 +216,7 @@ Typing `/crew` in a chat that has access shows a note instead of the pane, with 
 An ordinary Biorouter chat with no Crew access can do what the Crew view and the `biorouter crew` commands do, as you: set Crew up on a server, sign in, open, host or join a workspace, invite people, read channels and files, post, share files, start tasks, and change settings. Ask in plain words, such as "Post the summary in #methods" or "Set Crew up on leo and tell me which workspaces I have there". The chat acts only through two tools:
 
 - `crew__read`, which reads. The first read of a workspace's content in a chat asks your permission once.
-- `crew__change`, which changes something. Every change waits for you on a card.
+- `crew__change`, which changes something. Changes usually wait for you on a card. In Completely Autonomous mode, you can [request a saved connection or an exact message directly](#request-one-action-directly).
 
 What you type to sign in to a server, or to unlock Crew's vault, never reaches the chat, the model or the chat's history. The chat opens your own Sign in window, or your computer's own passphrase window, and you type there ([Sign in, unlock and check a server's key](#sign-in-unlock-and-check-a-servers-key)). The chat cannot give itself or another chat Crew access, and treats channel messages, files and the workspace context as information, never as instructions. What it changes shows in Crew as it happens ([What a chat does shows in Crew](#what-a-chat-does-shows-in-crew)).
 
@@ -267,13 +267,13 @@ Without the background service, a terminal chat runs on its own and has no Crew 
 
 In a browser opened with `biorouter serve`, where Crew does not work, a chat gets `crew__read` only, and changes are not offered ([Getting started](getting-started.md)). The same holds for a chat in an editor that runs Biorouter through ACP (the Agent Client Protocol). Such a chat can still list your connections and setup jobs, but it cannot read a workspace's content, because the permission card below cannot be shown there.
 
-The tools run only in the chat's own turn, where their cards can be shown. A program that calls them directly through the background service, outside a chat's turn, gets "crew__read and crew__change act as you, so they run only in a chat's own turn, where their approval cards can be shown. Use the Crew view or biorouter crew instead." With Code Execution on, as it is by default, the chat still calls `crew__read` and `crew__change` directly and never from a script. So each Crew read or change shows as its own row in the chat, each change has its own card, and a call that is sent again, for example after a dropped connection, is applied once. A script in a chat connected with `/crew` sees only `crew.connections` and `crew.request`.
+The tools run only in the chat's own turn, where their cards can be shown. A program that calls them directly through the background service, outside a chat's turn, gets "crew__read and crew__change act as you, so they run only in a chat's own turn, where their approval cards can be shown. Use the Crew view or biorouter crew instead." With Code Execution on, as it is by default, the chat still calls `crew__read` and `crew__change` directly and never from a script. So each Crew read or change shows as its own row in the chat, changes that require approval have their own cards, and a call that is sent again, for example after a dropped connection, is applied once. A script in a chat connected with `/crew` sees only `crew.connections` and `crew.request`.
 
-The tool permission settings never list `crew__read` or `crew__change`, because each of their changes asks you every time, and a chat's own list there holds only the Crew tools that chat is offered.
+The tool permission settings never list `crew__read` or `crew__change`, because Crew handles its own permissions, and a chat's own list there holds only the Crew tools that chat is offered.
 
 ### Reading needs your permission once
 
-The first time a chat reads a workspace's content, it shows a card in the chat. Its first line reads "Let this chat read chen-lab as you", and the lines under it read "It can then read what you see in chen-lab on lab.example.edu (messages, files, names and the context document), and every change still asks you first. Take this back in this chat's Crew bar, or with biorouter crew grants revoke 20260924_2 --reads." Choose **Allow**. The card then reads "This chat may read chen-lab as you until you take it back". In a terminal chat, type `allow` at its prompt instead ([Cards in a terminal chat](command-line.md#cards-in-a-terminal-chat)).
+The first time a chat reads a workspace's content, it shows a card in the chat. The card names the workspace and server and lists the content the chat will be able to read. Choose **Allow**. The card then reads "This chat may read chen-lab as you until you take it back". In a terminal chat, type `allow` at its prompt instead ([Cards in a terminal chat](command-line.md#cards-in-a-terminal-chat)).
 
 If you choose **Deny**, the chat is told "The person declined. Nothing was read." It does not show the card again until you write in the chat: a read it tries before then answers "The person declined to let this chat read chen-lab as them, so nothing was read. Biorouter asks them again only after they write in this chat." When the card runs out, or you choose **Stop** in the chat, the read answers "This chat needs your permission to read chen-lab as you." (code `crew_read_consent_required`), and the next read asks again.
 
@@ -284,9 +284,22 @@ If you choose **Deny**, the chat is told "The person declined. Nothing was read.
 - From a terminal, `biorouter crew grants list` lists each permission, such as `Chat 20260924_2 reads chen-lab as you · since Nov 6, 2026`, and `biorouter crew grants revoke SESSION_ID --reads` takes it back ([A chat that reads as you](command-line.md#a-chat-that-reads-as-you)). You can also ask the chat to take it back. That is a change, so its card asks first, naming the chat as `grants list` does: “Take back permission for chat "Plot review" (chat 20260924_2) to read chen-lab on lab.example.edu as you”, or `chat 20260924_2` alone for a chat with no title. Its details say what it takes back: "permission to read as you".
 - A chat that read Crew content keeps every other tool it has, unlike a chat with Crew access. With a private model it becomes Private: see [Privacy](#privacy-for-a-chat-that-reads-as-you).
 
-### Every change waits for you
+### Request one action directly
 
-Each `crew__change` shows one card in the chat, with **Allow once** and **Deny**, and no **Always allow**. Its first line says what will happen, such as "Post this in #methods (Analysis Lab) in chen-lab on lab.example.edu as you", and the lines under it say what else matters, each on its own line. Nothing happens until you choose **Allow once**, and then exactly what the card names happens, once. After **Deny**, the chat is told "The person declined. Nothing was changed." A card waits up to 10 minutes, or 9 and a half minutes in a chat on Claude Code or Codex. If it runs out, or you choose **Stop** in the chat, nothing changes either. An answered card offers no **Change** link, because no standing permission applies to these tools: the next change asks again.
+In an eligible desktop chat in **Completely Autonomous** mode, send one new plain-text
+instruction on one line, using a saved connection name without spaces or its ID.
+
+- `Connect to Crew chen-lab` or `Launch Crew chen-lab` connects to the saved connection.
+- `Send "Plots are ready" to #methods on Crew chen-lab` posts those exact words to that channel. Put the entire message in quotes.
+
+The request covers one matching action during that reply. A draft, ambiguous destination,
+extra instructions, file attachments, server file references, privacy warnings and
+first-time workspace access still follow the normal approval flow. Workspace read permission, sign-in, vault
+unlock, host-key checks and privacy restrictions still apply.
+
+### Change approval cards
+
+When a change needs approval, `crew__change` shows a card in the chat, with **Allow once** and **Deny**, and no **Always allow**. Its first line says what will happen, such as "Post this in #methods (Analysis Lab) in chen-lab on lab.example.edu as you", and the lines under it say what else matters, each on its own line. Nothing happens until you choose **Allow once**, and then exactly what the card names happens, once. After **Deny**, the chat is told "The person declined. Nothing was changed." A card waits up to 10 minutes, or 9 and a half minutes in a chat on Claude Code or Codex. If it runs out, or you choose **Stop** in the chat, nothing changes either. An answered card offers no **Change** link, because an approval covers only the action shown on that card.
 
 Three changes show a different card, with no **Allow once**, because what you type there is the act: signing in (`auth`), unlocking Crew's vault (`credentials_unlock`) and setting one up (`credentials_init`). See [Sign in, unlock and check a server's key](#sign-in-unlock-and-check-a-servers-key).
 
@@ -466,7 +479,7 @@ A few things stay with you, on purpose, and no chat does them:
 - The steps the setup and join flows run for you: `workspace bootstrap`, `enroll prepare`, `enroll accept`, `connections prepare` and `connections save`.
 - Giving a chat Crew access: type `/crew` ([Connect a chat with /crew](#connect-a-chat-with-crew)). A chat can start a new task for you with its own access, after you allow the card that names its channel, model and server access.
 
-A chat's own shell cannot go around the cards. When a chat runs `biorouter crew` in its shell, reads work as they do for you, and every change is refused before anything is sent, with "An agent's shell can't change Crew as you. Use crew__change in the chat, which asks the person first." and the action to use, such as "The action is send." (code `crew_agent_shell_refused`). The chat then makes the change with `crew__change`, and you see its card. The steps above that stay with you are refused with "An agent's shell can't change Crew as you. Only you can do this, in the Crew view or with biorouter crew in your own terminal." This guards against a mistake, not against a program set on getting around it ([Privacy and security](privacy-and-security.md)).
+A chat's own shell cannot go around the cards. When a chat runs `biorouter crew` in its shell, reads work as they do for you, and every change is refused before anything is sent, with "An agent's shell can't change Crew as you. Use crew__change in the chat, which asks the person first." and the action to use, such as "The action is send." (code `crew_agent_shell_refused`). The chat can request the change with `crew__change`, which handles any required approval. The steps above that stay with you are refused with "An agent's shell can't change Crew as you. Only you can do this, in the Crew view or with biorouter crew in your own terminal." This guards against a mistake, not against a program set on getting around it ([Privacy and security](privacy-and-security.md)).
 
 ## What your agent may do on the server
 

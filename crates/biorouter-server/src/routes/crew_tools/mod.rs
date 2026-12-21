@@ -35,6 +35,7 @@
 
 mod catalog;
 mod channels;
+mod direct_request;
 mod hostkey;
 mod messages;
 mod more;
@@ -51,6 +52,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+use biorouter::config::BioRouterMode;
 use biorouter::conversation::message::CrewStepRequest;
 use biorouter::conversation::tool_preview::{ToolPreview, ToolPreviewLine, ToolPreviewLineKind};
 use biorouter::crew::refusal::{self as crew_refusal};
@@ -63,6 +65,7 @@ use biorouter::pending_user_action::{
     user_proof_available, PendingUserAction, PendingUserActions, ToolApprovalRequest,
     UserActionOutcome, UserActionRequest,
 };
+use biorouter::permission::direct_request::{matches as matches_request, revoke, take, Intent};
 use biorouter::permission::tool_risk::ToolRisk;
 use biorouter::privacy::affiliation::InstitutionId;
 use biorouter::privacy::visibility::appears_in_list;
@@ -74,6 +77,8 @@ use tokio_util::sync::CancellationToken;
 use crate::state::AppState;
 
 pub(crate) use catalog::Action;
+#[doc(hidden)]
+pub use direct_request::bind_direct_request;
 
 /// An action: given the call, its answer.
 pub(crate) type Run = for<'a> fn(&'a Ctx) -> BoxFuture<'a, Result<Value>>;
@@ -704,7 +709,7 @@ async fn person_messages(state: &AppState, session: &str) -> Option<usize> {
 /// the chat may then read and that changes still ask, and where the person takes it back.
 pub(crate) fn consent_prompt(workspace: &str, server: &str, session: &str) -> String {
     format!(
-        "Let this chat read {workspace} as you\nIt can then read what you see in {workspace} on {server} (messages, files, names and the context document), and every change still asks you first. Take this back in this chat's Crew bar, or with biorouter crew grants revoke {session} --reads."
+        "Let this chat read {workspace} as you\nIt can then read what you see in {workspace} on {server} (messages, files, names and the context document), and the chat asks when a change needs your approval. Take this back in this chat's Crew bar, or with biorouter crew grants revoke {session} --reads."
     )
 }
 
@@ -1336,11 +1341,37 @@ impl Ctx {
     /// payload shown whole. Answers only once they allowed it and the chat still has no Crew
     /// grant; every other outcome is a refusal saying nothing was changed.
     pub(crate) async fn approve(&self, card: Card) -> Result<()> {
+        self.approve_change(card, None).await.map(|_| ())
+    }
+
+    pub(super) async fn approve_direct(
+        &self,
+        card: Card,
+        connection: &Connection,
+        actual: Option<Intent>,
+    ) -> Result<bool> {
+        self.approve_change(card, actual.as_ref().map(|actual| (connection, actual)))
+            .await
+    }
+
+    async fn approve_change(
+        &self,
+        card: Card,
+        direct: Option<(&Connection, &Intent)>,
+    ) -> Result<bool> {
         // A change that needs a locked vault asks for it first, so its approval is asked once.
         vault::before_approval(self).await?;
         if !user_proof_available() {
             return Err(said(None, NO_PROOF));
         }
+        if let Some((connection, actual)) =
+            direct.filter(|(_, actual)| matches_request(&self.call.session_id, actual))
+        {
+            if self.try_approve_direct(connection, actual).await? {
+                return Ok(true);
+            }
+        }
+        revoke();
         let mut arguments = Map::new();
         arguments.insert("action".into(), json!(self.action.name));
         arguments.extend(card.payload);
@@ -1360,17 +1391,45 @@ impl Ctx {
             if self.call.cancel.is_cancelled() {
                 return Err(not_approved(&UserActionOutcome::Cancelled));
             }
-            return self.call.ensure_still_ungranted().await;
+            self.call.ensure_still_ungranted().await?;
+            return Ok(false);
         }
         let outcome = self.park(ToolRisk::High, prompt, arguments, preview).await;
         match outcome {
             UserActionOutcome::Approved { .. } if !self.call.cancel.is_cancelled() => {
                 self.call.ensure_still_ungranted().await?;
                 remember_allowed(shown, Instant::now());
-                Ok(())
+                Ok(false)
             }
             other => Err(not_approved(&other)),
         }
+    }
+
+    async fn try_approve_direct(&self, connection: &Connection, actual: &Intent) -> Result<bool> {
+        if CALL_APPROVAL
+            .try_with(|memo| memo.borrow().retrying)
+            .unwrap_or(false)
+            || within_call(APPROVAL_TTL).is_zero()
+        {
+            return Ok(false);
+        }
+        let Some(agent) = self.state.peek_agent(&self.call.session_id).await else {
+            return Ok(false);
+        };
+        if agent.mode() != BioRouterMode::Auto {
+            return Ok(false);
+        }
+        if !direct_request::connection_unchanged(connection).await {
+            return Err(said(
+                None,
+                "The saved Crew connection changed. Review it and try again.",
+            ));
+        }
+        self.call.ensure_still_ungranted().await?;
+        if self.call.cancel.is_cancelled() {
+            return Err(not_approved(&UserActionOutcome::Cancelled));
+        }
+        Ok(agent.mode() == BioRouterMode::Auto && take(&self.call.session_id, actual))
     }
 
     /// Park a Crew step card in this chat (the owner's D1 ruling): a sign-in, the vault or a

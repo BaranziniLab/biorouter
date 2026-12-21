@@ -401,13 +401,11 @@ impl PermissionInspector {
             );
         }
 
-        // AO-12: Crew's two person tools ask the person themselves. Every `crew__change`
-        // parks its own proof-backed card, and a `crew__read` that returns workspace content
-        // parks the read consent, so a second, generic card here would make one change ask
-        // twice. Model setup's and Settings' read and change tools are the same kind
-        // (`person_tools`): each change that needs asking parks its own proof-backed card, and
-        // a Settings change the person's instruction is enough for (decision O-3) applies
-        // without one. A user's own `NeverAllow` still stands.
+        // Crew handles consent at dispatch. A matching single-use desktop request
+        // can authorize a narrow Auto action. Other changes still require a card,
+        // and reading workspace content requires separate consent. Avoid adding a
+        // second generic card. Model setup and Settings follow the same pattern.
+        // A user's own NeverAllow still stands.
         //
         // By IDENTITY, never by name, Crew included: only where this turn's surface holds the
         // key through the capability's own platform client (recorded by the agent's turn

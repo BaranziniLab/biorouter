@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::places::local_path;
-use super::signin::{self, connect_or_sign_in, SignIn, SignInGate};
+use super::signin::{self, connect_or_sign_in, connect_or_sign_in_bound, SignIn, SignInGate};
 use super::{catalog, job_answer, job_target, remember_job_target, said, Card, Ctx, Progress};
 use crate::routes::crew::connection_view;
 use crate::routes::crew_authentication::InvitationSummary;
@@ -1662,20 +1662,27 @@ pub(super) fn connect(ctx: &Ctx) -> BoxFuture<'_, Result<Value>> {
         let crew = ctx.crew()?;
         let connection = ctx.connection().await?;
         let server = Ctx::server_label(&connection).await;
-        ctx.approve(
-            Card::at(&connection.name, &server, |here| {
-                format!("Connect to {here} as you")
-            })
-            .show("connection", connection.name.clone()),
-        )
-        .await?;
+        let intent = ctx
+            .text("connection")
+            .and_then(|_| super::direct_request::connect_intent(&connection));
+        let direct = ctx
+            .approve_direct(
+                Card::at(&connection.name, &server, |here| {
+                    format!("Connect to {here} as you")
+                })
+                .show("connection", connection.name.clone()),
+                &connection,
+                intent,
+            )
+            .await?;
         let id = connection.id.clone();
         let progress = Progress::default();
         progress.set("connection_id", id.clone());
         progress.set("stage", "connect");
         let gate = SignInGate::of(ctx, &progress);
         ctx.follow(progress, async move {
-            let connected = connect_or_sign_in(&gate, &crew, &id).await?;
+            let connected =
+                connect_or_sign_in_bound(&gate, &crew, &id, direct.then_some(&connection)).await?;
             let view = serde_json::to_value(connection_view(&connected).await?)?;
             Ok(with_connection_id(view, &id))
         })

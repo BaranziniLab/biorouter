@@ -58,7 +58,7 @@ The desktop updater runs on its own, at start and from **Check for Extension and
 - **What the daemon does.** `/headless/brxt/upload-update` refuses an update whose bundle ships no `uv.lock` over a pinned install unless the request carries `acceptUnpinned: true`, before it writes anything. An older updater that never sends it gets the refusal as an update failure, with the sentence "The update was not applied and nothing was changed...".
 - **After acceptance.** The install is unpinned, so a later release that still ships no lock updates in the background as before, with the notice saying so. A release that ships its lock pins the install again, and the next one that drops it is held again.
 
-An install the person starts (the desktop's file installer, the marketplace, `biorouter extension install`, the agent's install tool after its approval) is not held: the person is present, and the result says the packages were resolved.
+An install the person starts (the desktop's file installer, the marketplace, `biorouter extension install`, the agent's install tool after authorization) is not held: the person is present, and the result says the packages were resolved.
 
 The config entry keeps the shape every install has always written, `uv run --directory <dir> <entry_point>`. `--frozen` is added only to the process Biorouter starts, so the privacy classifier, removal, renames and the settings page read the entry as before, and every extension installed before this change is covered without a migration.
 
@@ -206,9 +206,19 @@ Already-configured keys are listed **by name** and never read back to pre-fill a
 
 The agent calls `install_extension` with an exact trusted BAAM registry id.
 BioRouter resolves the download URL itself, validates the model's eligibility and
-asks for approval of that exact package descriptor. It never accepts an
+usually asks for approval of that exact package descriptor. It never accepts an
 agent-supplied download URL or shells out to install. Credentials are entered in
 BioRouter's own dialog; the agent receives key names and status, never values.
+
+In an eligible desktop chat in **Completely Autonomous** mode, send a single
+plain-text request such as `Install BAAM extension biorouter-biomcp`, using the
+exact registry ID. The request can authorize a first install of a public,
+first-party package whose live BAAM listing matches the listing bundled with
+Biorouter and whose archive matches the built-in checksum. This installs the
+extension disabled and leaves optional settings unset. Update, replacement,
+enablement, credential setup and releases without a matching checksum follow
+the usual approval flow. The request covers one matching install during that
+reply.
 
 A public-model chat cannot install a private connector through this tool: it is
 refused before approval or download, independently of the diagnostic privacy

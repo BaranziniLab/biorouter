@@ -82,6 +82,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex as StdMutex},
 };
 use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
 pub use transport::{SshFailure, SshFailureKind};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq, utoipa::ToSchema)]
@@ -3606,12 +3607,35 @@ impl CrewManager {
     /// it), the account's devices are read once (AO-10), so a computer that was offline when
     /// a device was added reports it as soon as it connects.
     pub async fn connect(&self, id: &str) -> Result<Connection> {
+        self.connect_checked(id, None).await
+    }
+
+    /// Connect only through the descriptor that the direct request authorized.
+    pub async fn connect_bound(
+        &self,
+        expected: &Connection,
+        cancel: &CancellationToken,
+    ) -> Result<Connection> {
+        self.connect_checked(&expected.id, Some((expected, cancel)))
+            .await
+    }
+
+    async fn connect_checked(
+        &self,
+        id: &str,
+        bound: Option<(&Connection, &CancellationToken)>,
+    ) -> Result<Connection> {
         let connected = {
             let _lifecycle = self.connection_guard(id).await?;
             authentication::ensure_connect_available(id)?;
-            let connected = self.connect_locked(id).await;
-            if let Err(error) = &connected {
-                self.connect_failed(id, error).await;
+            if bound.is_some() {
+                self.refresh_registry().await;
+            }
+            let connected = self.connect_locked_checked(id, bound).await;
+            if bound.is_none() {
+                if let Err(error) = &connected {
+                    self.connect_failed(id, error).await;
+                }
             }
             connected?
         };
@@ -3619,12 +3643,37 @@ impl CrewManager {
         Ok(connected)
     }
     pub(super) async fn connect_locked(&self, id: &str) -> Result<Connection> {
+        self.connect_locked_checked(id, None).await
+    }
+
+    fn require_bound_connection(
+        &self,
+        connection: &Connection,
+        bound: Option<(&Connection, &CancellationToken)>,
+    ) -> Result<()> {
+        if let Some((expected, cancel)) = bound {
+            ensure!(!cancel.is_cancelled(), "The Crew request was cancelled");
+            ensure!(
+                !self.is_unreadable()
+                    && connection_binding(connection)? == connection_binding(expected)?,
+                "The saved Crew connection changed. Review it and try again."
+            );
+        }
+        Ok(())
+    }
+
+    async fn connect_locked_checked(
+        &self,
+        id: &str,
+        bound: Option<(&Connection, &CancellationToken)>,
+    ) -> Result<Connection> {
         // Its host deleted the workspace, whose server has stopped for good: a dial, a person's
         // or the daemon's own, could only learn that again (L6, L7).
         if self.workspace_deleted(id) {
             return Err(self.workspace_deleted_refusal(id).await.into());
         }
         let c = self.connection(id).await?;
+        self.require_bound_connection(&c, bound)?;
         let mut transport = transport::Transport::connect(&c, &self.control_path(id)?).await?;
         let challenge_nonce = hello_nonce();
         let hello = match transport
@@ -4151,17 +4200,57 @@ impl CrewManager {
         self.signed_request_via(SignedDoor::Account, id, "auth.account", params, None)
             .await
     }
+    /// Post one approved message to the workspace and account pinned by the direct request.
+    pub async fn post_message_bound(
+        &self,
+        expected: &Connection,
+        params: Value,
+        request_id: Option<String>,
+        cancel: &CancellationToken,
+    ) -> Result<Value> {
+        self.signed_request_checked(
+            SignedDoor::Generic,
+            &expected.id,
+            "message.post",
+            params,
+            request_id,
+            Some((expected, cancel)),
+        )
+        .await
+    }
+
     async fn signed_request_via(
+        &self,
+        door: SignedDoor,
+        id: &str,
+        method: &str,
+        params: Value,
+        request_id: Option<String>,
+    ) -> Result<Value> {
+        self.signed_request_checked(door, id, method, params, request_id, None)
+            .await
+    }
+
+    async fn signed_request_checked(
         &self,
         door: SignedDoor,
         id: &str,
         method: &str,
         mut params: Value,
         request_id: Option<String>,
+        bound: Option<(&Connection, &CancellationToken)>,
     ) -> Result<Value> {
         check_door(door, method)?;
         ensure!(params.is_object(), "Crew params must be an object");
+        let lifecycle = if bound.is_some() {
+            let guard = self.connection_guard(id).await?;
+            self.refresh_registry().await;
+            Some(guard)
+        } else {
+            None
+        };
         let c = self.connection(id).await?;
+        self.require_bound_connection(&c, bound)?;
         if method == "run.create" {
             // The daemon's own check that the connection's mode did not move since admission,
             // which judged the person's expectation ([`Self::checked_run_admission`]).
@@ -4222,7 +4311,14 @@ impl CrewManager {
         }
         // A bridge that ended, or sat idle long enough for the broker to drop it, is checked
         // (and dialled again without a prompt) before anything is written to it.
-        let transport = match self.live_transport(id).await {
+        let transport = if bound.is_some() {
+            // The lifecycle guard pins the published bridge. Redialling takes
+            // that guard itself and may reopen a connection after it changes.
+            self.transport(id).await
+        } else {
+            self.live_transport(id).await
+        };
+        let transport = match transport {
             Ok(transport) => transport,
             Err(error) => {
                 let workspace = self.workspace_label(id).await;
@@ -4236,11 +4332,16 @@ impl CrewManager {
             }
         };
         let mut locked = transport.lock().await;
+        if bound.is_some() {
+            let current = self.connection(id).await?;
+            self.require_bound_connection(&current, bound)?;
+        }
         let result = self
-            .signed_exchange(&mut locked, &c, method, params, request_id, &signer)
+            .signed_exchange_checked(&mut locked, &c, method, params, request_id, &signer, bound)
             .await;
         let usable = locked.is_usable();
         drop(locked);
+        drop(lifecycle);
         if !usable {
             self.retire_broken_bridge(id, &transport, method, &result)
                 .await?;
@@ -4332,6 +4433,21 @@ impl CrewManager {
         request_id: Option<String>,
         signer: &SigningKey,
     ) -> Result<Value> {
+        self.signed_exchange_checked(t, c, method, params, request_id, signer, None)
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn signed_exchange_checked(
+        &self,
+        t: &mut transport::Transport,
+        c: &Connection,
+        method: &str,
+        params: Value,
+        request_id: Option<String>,
+        signer: &SigningKey,
+        bound: Option<(&Connection, &CancellationToken)>,
+    ) -> Result<Value> {
         let id = &c.id;
         let fresh = self.connection(id).await?;
         ensure!(
@@ -4375,6 +4491,9 @@ impl CrewManager {
         let nonce = challenge["nonce"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("Missing authentication challenge"))?;
+        if bound.is_some() {
+            self.refresh_registry().await;
+        }
         let fresh = self.connection(id).await?;
         ensure!(
             fresh.policy_epoch == c.policy_epoch
@@ -4382,6 +4501,7 @@ impl CrewManager {
                 && fresh.institution_id == c.institution_id,
             "Crew connection policy changed during authentication; review and retry"
         );
+        self.require_bound_connection(&fresh, bound)?;
         let bytes = serde_json::to_vec(&json!([
             c.workspace_id,
             challenge["uid"],
@@ -11754,6 +11874,36 @@ done
         assert!(wrong_nonce
             .downcast_ref::<WorkspaceIdentityError>()
             .is_some());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn bound_crew_effects_refuse_an_account_change_before_transport() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let root = fixture_root("bound-crew-account-change");
+        let connection_id = "17171717-1717-4717-8717-171717171717";
+        let (connection, scope, device_key) = signed_fixture_connection(connection_id);
+        let log = write_answering_ssh(&root, &connection.workspace_id, &[]);
+        let _env = isolated_crew_env(&root);
+        let manager = signed_fixture_manager(&root, &connection, &scope, &device_key, true).await;
+        let mut expected = connection.clone();
+        expected.ssh_target = "other-account@crew.example".to_owned();
+        let cancel = CancellationToken::new();
+
+        let connect = manager.connect_bound(&expected, &cancel).await.unwrap_err();
+        let post = manager
+            .post_message_bound(&expected, json!({}), None, &cancel)
+            .await
+            .unwrap_err();
+        for refusal in [connect, post] {
+            assert_eq!(
+                refusal.to_string(),
+                "The saved Crew connection changed. Review it and try again."
+            );
+        }
+        assert!(fs::read_to_string(log).unwrap_or_default().is_empty());
     }
 
     #[cfg(unix)]

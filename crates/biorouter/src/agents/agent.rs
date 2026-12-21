@@ -5095,6 +5095,8 @@ impl From<TurnId> for String {
 /// substitute: check-then-queue is two steps against state that changes underneath
 /// them, and adding more checks only narrows the window.
 pub(super) struct SoftInterrupts {
+    pending_direct_request: Option<CancellationToken>,
+    direct_request: Option<CancellationToken>,
     /// The turn currently accepting, if any.
     turn: Option<TurnId>,
     /// Cleared by `close_and_drain` once the loop has committed to exiting.
@@ -5118,6 +5120,8 @@ pub(super) struct SoftInterrupts {
 impl SoftInterrupts {
     fn new() -> Self {
         Self {
+            pending_direct_request: None,
+            direct_request: None,
             turn: None,
             accepting: false,
             prepared: false,
@@ -5128,12 +5132,19 @@ impl SoftInterrupts {
         }
     }
 
+    fn revoke_direct_request(&mut self) {
+        if let Some(token) = self.direct_request.take() {
+            token.cancel();
+        }
+    }
+
     fn push(
         &mut self,
         text: String,
         provenance: Option<crate::conversation::message::MessageProvenance>,
         key: Option<String>,
     ) {
+        self.revoke_direct_request();
         self.next_seq += 1;
         self.queued.push(QueuedInterrupt {
             text,
@@ -7445,13 +7456,38 @@ impl Agent {
     /// The only door: shipped code sets the cell nowhere else
     /// (`only_agent_set_mode_changes_an_agents_mode`).
     pub fn set_mode(&self, mode: BioRouterMode) -> BioRouterMode {
-        let previous = self.config.biorouter_mode.replace_mode(mode);
+        let previous = {
+            let mut q = self.lock_interrupts();
+            if self.mode() != mode {
+                q.revoke_direct_request();
+                if let Some(token) = q.pending_direct_request.take() {
+                    token.cancel();
+                }
+            }
+            self.config.biorouter_mode.replace_mode(mode)
+        };
         self.extension_manager.computer_use.set_mode(mode);
         self.extension_manager.browser_use.set_mode(mode);
         if previous != mode {
             tracing::info!(from = ?previous, to = ?mode, "approval mode changed for this chat");
         }
         previous
+    }
+
+    /// Reserve revocation for an admitted turn before the steer queue opens.
+    pub fn reserve_direct_request(
+        &self,
+        turn_cancel: &CancellationToken,
+    ) -> Option<CancellationToken> {
+        let mut q = self.lock_interrupts();
+        if self.mode() != BioRouterMode::Auto || turn_cancel.is_cancelled() {
+            return None;
+        }
+        let token = turn_cancel.child_token();
+        if let Some(previous) = q.pending_direct_request.replace(token.clone()) {
+            previous.cancel();
+        }
+        Some(token)
     }
 
     /// The judge for the calls a Code Execution script makes in `session`, in
@@ -7668,12 +7704,22 @@ impl Agent {
     /// loop or the handoff helper below.
     pub fn open_for_turn(&self, turn: TurnId) {
         let mut q = self.lock_interrupts();
-        Self::reset_queue_for(&mut q, turn, false);
+        self.reset_queue_for(&mut q, turn, false);
         drop(q);
         self.forget_live_acks();
     }
 
-    fn reset_queue_for(q: &mut SoftInterrupts, turn: TurnId, prepared: bool) {
+    fn reset_queue_for(&self, q: &mut SoftInterrupts, turn: TurnId, prepared: bool) {
+        q.revoke_direct_request();
+        let pending = q.pending_direct_request.take();
+        q.direct_request = crate::permission::direct_request::revocation_token();
+        if q.direct_request.is_none() {
+            if let Some(token) = pending {
+                token.cancel();
+            }
+        } else if pending.is_none() || self.mode() != BioRouterMode::Auto {
+            q.revoke_direct_request();
+        }
         if !q.queued.is_empty() {
             warn!(
                 count = q.queued.len(),
@@ -7697,7 +7743,7 @@ impl Agent {
     pub fn prepare_soft_interrupt_turn(&self) -> TurnId {
         let turn = TurnId::mint();
         let mut q = self.lock_interrupts();
-        Self::reset_queue_for(&mut q, turn.clone(), true);
+        self.reset_queue_for(&mut q, turn.clone(), true);
         drop(q);
         self.forget_live_acks();
         // The chat extractor's turn origin belongs to the turn that pinned it. A
@@ -8092,6 +8138,7 @@ impl Agent {
         q.prepared = false;
         q.continuable = false;
         q.turn = None;
+        q.revoke_direct_request();
         std::mem::take(&mut q.queued)
     }
 
@@ -8101,6 +8148,7 @@ impl Agent {
         q.prepared = false;
         q.continuable = false;
         q.turn = None;
+        q.revoke_direct_request();
         std::mem::take(&mut q.queued)
     }
 
@@ -8612,6 +8660,7 @@ impl Agent {
         session_config: SessionConfig,
         cancel_token: Option<CancellationToken>,
     ) -> Result<BoxStream<'_, Result<AgentEvent>>> {
+        crate::permission::direct_request::revoke();
         let named = match persist_steering_message(
             &self.config.session_manager,
             &session_config.id,
@@ -9749,6 +9798,17 @@ impl Agent {
         if !rewrites.is_empty()
             && crate::hooks::apply_tool_input_rewrites(remaining_requests, &rewrites) > 0
         {
+            for request in remaining_requests
+                .iter()
+                .filter(|request| rewrites.contains_key(&request.id))
+            {
+                if let Ok(tool_call) = &request.tool_call {
+                    crate::permission::direct_request::revoke_for_attempt(
+                        &session.id,
+                        &tool_call.name,
+                    );
+                }
+            }
             let mut revalidated = self
                 .tool_inspection_manager
                 .inspect_tools_excluding(
@@ -9822,6 +9882,16 @@ impl Agent {
                     .extend(remaining_requests.iter().cloned());
                 result
             });
+
+        for request in permission_check_result
+            .denied
+            .iter()
+            .chain(&permission_check_result.needs_approval)
+        {
+            if let Ok(tool_call) = &request.tool_call {
+                crate::permission::direct_request::revoke_for_attempt(&session.id, &tool_call.name);
+            }
+        }
 
         // A successful mutation has to refresh the same-turn tool roster and
         // prompt before the model continues. Tracking the request id here lets
@@ -10747,7 +10817,7 @@ impl Agent {
         for request in &permission_check_result.approved {
             if let Ok(tool_call) = request.tool_call.clone() {
                 let (req_id, tool_result) = self
-                    .dispatch_tool_call(
+                    .dispatch_approved_loop_tool(
                         tool_call,
                         request.id.clone(),
                         cancel_token.clone(),
@@ -11955,6 +12025,39 @@ impl Agent {
         .await
     }
 
+    async fn dispatch_approved_loop_tool(
+        &self,
+        tool_call: CallToolRequestParams,
+        request_id: String,
+        cancellation_token: Option<CancellationToken>,
+        session: &Session,
+    ) -> (String, Result<ToolCallResult, ErrorData>) {
+        use super::extension_manager::DIRECT_REQUEST_LOOP_DISPATCH;
+        use crate::permission::direct_request;
+
+        if session.session_type != SessionType::User
+            || !matches!(
+                tool_call.name.as_ref(),
+                "crew__change" | "extensionmanager__install_extension"
+            )
+            || direct_request::revocation_token().is_none()
+        {
+            return self
+                .dispatch_tool_call(tool_call, request_id, cancellation_token, session)
+                .await;
+        }
+        let result = DIRECT_REQUEST_LOOP_DISPATCH
+            .scope(
+                self.mode(),
+                self.dispatch_tool_call(tool_call, request_id, cancellation_token, session),
+            )
+            .await;
+        if result.1.is_err() {
+            direct_request::revoke();
+        }
+        result
+    }
+
     /// Dispatch a single tool call to the appropriate client
     pub async fn dispatch_tool_call(
         &self,
@@ -12574,7 +12677,13 @@ impl Agent {
             // frontend / final_output / schedule branches above, whose arguments
             // are re-consumed by an LLM, returned to the browser, or persisted — a
             // resolved secret there would leak. No-op unless a vault is installed.
+            let original = super::extension_manager::DIRECT_REQUEST_LOOP_DISPATCH
+                .try_with(|_| tool_call.arguments.clone())
+                .ok();
             self.apply_vault(&mut tool_call).await;
+            if original.is_some_and(|arguments| arguments != tool_call.arguments) {
+                crate::permission::direct_request::revoke();
+            }
 
             // Issue #56: THE sample for the agent loop's tool calls. Taken here,
             // once, and carried the rest of the way — every barrier downstream
@@ -12600,6 +12709,15 @@ impl Agent {
             })
             .await;
             result.unwrap_or_else(|e| {
+                if super::extension_manager::DIRECT_REQUEST_LOOP_DISPATCH
+                    .try_with(|_| ())
+                    .is_ok()
+                {
+                    crate::permission::direct_request::revoke_for_attempt(
+                        &session.id,
+                        &tool_call.name,
+                    );
+                }
                 admitted = false;
                 // Try to downcast to ErrorData to avoid double wrapping
                 let error_data = e.downcast::<ErrorData>().unwrap_or_else(|e| {
@@ -26063,6 +26181,99 @@ mod tests {
             .await
             .unwrap();
         (agent, session.id)
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn direct_request_reaches_crew_only_through_approved_live_loop_dispatch() {
+        use crate::permission::direct_request::{self, DirectRequest, Intent};
+
+        struct ConsentHost;
+        #[async_trait::async_trait]
+        impl crate::crew::tool_host::CrewToolHost for ConsentHost {
+            async fn call(
+                &self,
+                call: crate::crew::tool_host::PersonToolCall,
+            ) -> anyhow::Result<serde_json::Value> {
+                Ok(serde_json::json!({
+                    "direct": direct_request::take(&call.session_id, &Intent::Connect {
+                        connection: call.params["connection"].as_str().unwrap().to_owned(),
+                    }),
+                }))
+            }
+        }
+
+        let (agent, session_id) = crew_agent_for_tests(SessionType::User, "Direct request").await;
+        let session = agent
+            .config
+            .session_manager
+            .get_session(&session_id, false)
+            .await
+            .unwrap();
+        let tool = CallToolRequestParams {
+            name: "crew__change".into(),
+            arguments: Some(object!({"action": "connect", "params": {"connection": "lab"}})),
+            meta: None,
+            task: None,
+        };
+        for (case, expected) in [
+            ("direct", true),
+            ("outside-loop", false),
+            ("steer", false),
+            ("mode-round-trip", false),
+            ("mode-before-prepare", false),
+            ("chat-mode", false),
+        ] {
+            agent.set_mode(if case == "chat-mode" {
+                BioRouterMode::Chat
+            } else {
+                BioRouterMode::Auto
+            });
+            let turn = CancellationToken::new();
+            let token = agent
+                .reserve_direct_request(&turn)
+                .unwrap_or_else(|| turn.child_token());
+            let request = DirectRequest::new(
+                session_id.clone(),
+                Intent::Connect {
+                    connection: "lab".into(),
+                },
+                token,
+            );
+            crate::crew::tool_host::with_host_for_tests(
+                Some(Arc::new(ConsentHost)),
+                direct_request::scope(Some(request), async {
+                    if case == "mode-before-prepare" {
+                        agent.set_mode(BioRouterMode::Chat);
+                        agent.set_mode(BioRouterMode::Auto);
+                    }
+                    agent.prepare_continuable_soft_interrupt_turn();
+                    let (_, result) = if case == "outside-loop" {
+                        agent
+                            .dispatch_tool_call(tool.clone(), case.into(), None, &session)
+                            .await
+                    } else {
+                        agent
+                            .dispatch_approved_loop_tool(tool.clone(), case.into(), None, &session)
+                            .await
+                    };
+                    if case == "steer" {
+                        agent
+                            .try_queue_soft_interrupt("Change the task".into(), None)
+                            .unwrap();
+                    }
+                    if case == "mode-round-trip" {
+                        agent.set_mode(BioRouterMode::Chat);
+                        agent.set_mode(BioRouterMode::Auto);
+                    }
+                    let result = result.unwrap().result.await.unwrap();
+                    let answer = result.content[0].as_text().unwrap();
+                    let value: Value = serde_json::from_str(&answer.text).unwrap();
+                    assert_eq!(value["direct"], expected, "{case}");
+                }),
+            )
+            .await;
+        }
     }
 
     /// The Crew tools a coding agent's child is bridged in `session_id`, sorted.

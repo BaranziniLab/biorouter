@@ -68,6 +68,14 @@ closed.
 Neither the card nor its expiry is saved with the chat, so History, and a chat opened after its
 turn ended, show neither. The tool call's own row records that the prompt expired.
 
+## Direct requests in Completely Autonomous mode
+
+In eligible desktop chats, a new plain-text request for a single action can
+authorize that exact action once during its reply. This applies to [connecting
+to saved Crew and sending an exact Crew message](../crew/agents-and-chat-access.md#request-one-action-directly)
+and [first installs of verified BAAM packages](../extensions/installing-an-extension.md#from-a-chat).
+Normal privacy, sign-in and approval requirements still apply to other steps.
+
 ## What still asks, whatever your mode
 
 A small, fixed set of actions is put to you for approval even in Completely Autonomous. These

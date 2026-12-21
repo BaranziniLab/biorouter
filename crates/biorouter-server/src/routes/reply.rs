@@ -12,8 +12,10 @@ use axum::{
     Json, Router,
 };
 use biorouter::agents::{InterruptRefused, PersistedMessage, ReasoningEffort, SteerWaitReason};
+use biorouter::config::BioRouterMode;
 use biorouter::conversation::message::{Message, MessageContent, MessageMetadata, TokenState};
 use biorouter::conversation::Conversation;
+use biorouter::permission::direct_request::{self, DirectRequest, Intent};
 use biorouter::privacy::SessionClassification;
 use biorouter::session::session_manager::{ConversationRevision, ReplaceOutcome};
 use biorouter::session::SessionManager;
@@ -160,6 +162,165 @@ fn valid_reply_input(message: &Message, trusted_repair_source: impl FnOnce() -> 
             && matches!(message.content.as_slice(), [MessageContent::Text(text)]
                 if text.text == ARTIFACT_REPAIR && text.annotations.is_none() && text.meta.is_none())
             && trusted_repair_source())
+}
+
+fn composer_intent(
+    request: &ChatRequest,
+    headers: &HeaderMap,
+    proof: UserActionProof,
+) -> Option<Intent> {
+    if proof != UserActionProof::Proven
+        || !headers
+            .get("x-biorouter-composer-submit")
+            .is_some_and(|value| value == "1")
+        || request.turn_id.as_deref().is_none_or(str::is_empty)
+        || request.from_seq.is_some()
+        || request.continuation_lease.is_some()
+        || request.conversation_so_far.is_some()
+        || request.workflow_name.is_some()
+        || request.workflow_version.is_some()
+        || !ordinary_user_message(&request.user_message)
+    {
+        return None;
+    }
+    let [MessageContent::Text(text)] = request.user_message.content.as_slice() else {
+        return None;
+    };
+    Intent::parse(&text.text)
+}
+
+fn direct_submission_session(session: &biorouter::session::Session) -> bool {
+    session.session_type == biorouter::session::SessionType::User
+        && session.parent_session_id.is_none()
+        && session.acp.is_none()
+        && session.workflow.is_none()
+        && session.schedule_id.is_none()
+        && session.origin.is_none()
+}
+
+async fn prepare_direct_request(
+    state: &AppState,
+    session_id: &str,
+    incarnation: i64,
+    intent: Intent,
+    cancel: &CancellationToken,
+) -> Option<DirectRequest> {
+    let manager = state.session_manager();
+    manager
+        .session_for_history(session_id, incarnation, false, direct_submission_session)
+        .await
+        .ok()??;
+
+    let agent = state.peek_agent(session_id).await?;
+    if agent.mode() != BioRouterMode::Auto || cancel.is_cancelled() {
+        return None;
+    }
+
+    let intent = match intent {
+        Intent::Connect { .. } | Intent::Send { .. } => {
+            tokio::select! {
+                _ = cancel.cancelled() => return None,
+                bound = crate::routes::crew_tools::bind_direct_request(intent) => bound?,
+            }
+        }
+        Intent::Install { .. } => intent,
+    };
+    let token = agent.reserve_direct_request(cancel)?;
+    Some(DirectRequest::new(session_id.to_owned(), intent, token))
+}
+
+#[cfg(test)]
+mod direct_submission_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn direct_submission_allows_ordinary_chat_with_existing_turns() {
+        let state = AppState::new().await.unwrap();
+        let temp = tempfile::TempDir::new().unwrap();
+        let manager = state.session_manager();
+        let session = manager
+            .create_session(
+                temp.path().to_path_buf(),
+                "direct-submission".into(),
+                biorouter::session::SessionType::User,
+            )
+            .await
+            .unwrap();
+        manager
+            .add_message(&session.id, &Message::user().with_text("earlier question"))
+            .await
+            .unwrap();
+        let incarnation = manager
+            .session_incarnation(&session.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let existing = manager
+            .session_for_history(&session.id, incarnation, false, direct_submission_session)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(existing.message_count, 1);
+
+        let agent = state.get_agent(session.id.clone()).await.unwrap();
+        let intent = Intent::Install {
+            registry_id: "example".into(),
+            enable: false,
+        };
+        let cancel = CancellationToken::new();
+        agent.set_mode(BioRouterMode::Chat);
+        assert!(
+            prepare_direct_request(&state, &session.id, incarnation, intent.clone(), &cancel)
+                .await
+                .is_none()
+        );
+        agent.set_mode(BioRouterMode::Auto);
+        assert!(
+            prepare_direct_request(&state, &session.id, incarnation, intent, &cancel)
+                .await
+                .is_some()
+        );
+        assert!(!cancel.is_cancelled());
+    }
+
+    #[test]
+    fn direct_submission_requires_proven_original_plain_send() {
+        let mut headers = HeaderMap::new();
+        let mut request: ChatRequest = serde_json::from_value(serde_json::json!({
+            "session_id": "chat",
+            "turn_id": "composer-turn",
+            "user_message": Message::user().with_text("connect to Crew lab"),
+        }))
+        .unwrap();
+
+        assert!(composer_intent(&request, &headers, UserActionProof::Proven).is_none());
+        headers.insert(
+            "x-biorouter-composer-submit",
+            http::HeaderValue::from_static("1"),
+        );
+        for proof in [UserActionProof::Unproven, UserActionProof::NoKeyInstalled] {
+            assert!(composer_intent(&request, &headers, proof).is_none());
+        }
+        assert!(composer_intent(&request, &headers, UserActionProof::Proven).is_some());
+
+        request.conversation_so_far = Some(vec![]);
+        assert!(composer_intent(&request, &headers, UserActionProof::Proven).is_none());
+        request.conversation_so_far = None;
+        request.from_seq = Some(0);
+        assert!(composer_intent(&request, &headers, UserActionProof::Proven).is_none());
+        request.from_seq = None;
+        request.continuation_lease = Some("lease".into());
+        assert!(composer_intent(&request, &headers, UserActionProof::Proven).is_none());
+        request.continuation_lease = None;
+        request.workflow_name = Some("workflow".into());
+        assert!(composer_intent(&request, &headers, UserActionProof::Proven).is_none());
+        request.workflow_name = None;
+        request.user_message.metadata = MessageMetadata::agent_only();
+        assert!(composer_intent(&request, &headers, UserActionProof::Proven).is_none());
+        request.user_message.metadata = MessageMetadata::default();
+        request.user_message = request.user_message.with_text("second content block");
+        assert!(composer_intent(&request, &headers, UserActionProof::Proven).is_none());
+    }
 }
 
 fn invalid_reply_input() -> axum::response::Response {
@@ -1902,6 +2063,24 @@ pub async fn reply(
         .turn_id
         .as_deref()
         .is_some_and(|id| state.knows_turn(&session_id, id));
+    let intent = (!known_turn && !initializing_child)
+        .then(|| composer_intent(&request, &headers, proof))
+        .flatten();
+    let submission = match intent {
+        Some(intent) => {
+            let incarnation = match expected {
+                Some(incarnation) => Some(incarnation),
+                None => state
+                    .session_manager()
+                    .session_incarnation(&session_id)
+                    .await
+                    .ok()
+                    .flatten(),
+            };
+            incarnation.map(|incarnation| (intent, incarnation))
+        }
+        None => None,
+    };
     let mut writeback = None;
     if !known_turn {
         // SD-24 identifies the source of this one fixed repair. Page identity
@@ -2121,16 +2300,34 @@ pub async fn reply(
 
     let runner_state = state.clone();
     let runner_cancel = cancel_token.clone();
-    let handle = tokio::spawn(biorouter::native_client::scope(
-        native_client,
-        crate::workspace::turn::run_turn_for_session(
-            runner_state,
-            turn_request,
-            turn_guard,
-            runner_cancel,
-            expected,
-        ),
-    ));
+    let runner = async move {
+        let (direct_request, expected) = match submission {
+            Some((intent, incarnation)) => {
+                let request = prepare_direct_request(
+                    &runner_state,
+                    &turn_request.session_id,
+                    incarnation,
+                    intent,
+                    &runner_cancel,
+                )
+                .await;
+                let expected = request.as_ref().map(|_| incarnation).or(expected);
+                (request, expected)
+            }
+            None => (None, expected),
+        };
+        let turn = biorouter::agents::boxed_off_frame(|| {
+            crate::workspace::turn::run_turn_for_session(
+                runner_state,
+                turn_request,
+                turn_guard,
+                runner_cancel,
+                expected,
+            )
+        });
+        direct_request::scope(direct_request, turn).await;
+    };
+    let handle = tokio::spawn(biorouter::native_client::scope(native_client, runner));
 
     // The pump — see `pump_bus_into_stream`, which is a named function precisely
     // so its branches are reachable by a test. It belongs to the TURN, not to

@@ -240,6 +240,9 @@ instructions: |
   fixture or desktop leaves GUI evidence unavailable; never claim a skipped action passed.
 
   For a Crew-enabled fixture, additionally:
+  - Only in a disposable fake Crew broker with no real remote effects, submit a fresh human Auto-mode request to connect to a named saved workspace. Verify one connect, with no repeat action card.
+  - With that synthetic broker and the necessary read consent, send a literal to a uniquely named channel. Require another card for a changed message or target, an attachment, a privacy crossing, a second send, or an automated replay. Deny the card and verify no extra post.
+  - Keep the proof-backed card for a change in approval mode. Check that steering or stopping the turn invalidates its pending direct request.
   - Toggle the new-chat switch on the Crew page, reload the disposable fixture, and verify the choice persists; restore its original value.
   - Confirm the empty `/crew` view identifies the isolated profile and does not imply authentication success when no workspace exists
   - Exercise the workspace form's required connection, invitation, and pinned-key validation using synthetic values only
@@ -645,6 +648,11 @@ prompt: |
   A dashboard expand/collapse control must update its visible action and accessible state.
 
   ### Dynamic Extension Management
+  In a local fixture with a mocked registry, archive and build, check a direct desktop request
+  for a pinned public BAAM first install. Verify one disabled entry, no credential access, and
+  no repeat approval. Changed bytes, new settings, activation, and replacing an existing package
+  must never inherit that permission. Verify the same for a destructive file operation using a
+  disposable sentinel, and deny any prompt. Never install a real package for this check.
   1. Use `extensionmanager__search_available_extensions` to discover installed extensions.
      Report built-in capabilities separately from installed third-party extensions.
   2. In an isolated test profile, start with a public test extension detached. Ask for a concrete

@@ -39,7 +39,12 @@ type Fixture = {
   identity: Record<string, unknown>;
   server: Server;
   upgrades: string[];
-  upstreamRequests: { path: string; secret: string | undefined; nativeClient?: string }[];
+  upstreamRequests: {
+    path: string;
+    secret: string | undefined;
+    nativeClient?: string;
+    composerSubmit?: string;
+  }[];
   nativeClients: Set<WebSocket>;
   close: () => Promise<void>;
 };
@@ -77,14 +82,17 @@ async function unixFixture(): Promise<Fixture> {
   };
   const upgrades: string[] = [];
   const verifiedSockets = new WeakSet<object>();
-  const upstreamRequests: { path: string; secret: string | undefined; nativeClient?: string }[] =
-    [];
+  const upstreamRequests: Fixture['upstreamRequests'] = [];
   const nativeClients = new Set<WebSocket>();
   const websocketServer = new WebSocketServer({ noServer: true });
   const server = http.createServer((request, response) => {
     const parsed = new URL(request.url ?? '/', 'http://localhost');
     upstreamRequests.push({
       path: parsed.pathname + parsed.search,
+      composerSubmit:
+        typeof request.headers['x-biorouter-composer-submit'] === 'string'
+          ? request.headers['x-biorouter-composer-submit']
+          : undefined,
       nativeClient:
         typeof request.headers['x-biorouter-native-client'] === 'string'
           ? request.headers['x-biorouter-native-client']
@@ -320,6 +328,40 @@ describe.sequential('shared daemon runtime and pinned Unix proxy', () => {
     } finally {
       proxy.close();
       second.close();
+    }
+  });
+
+  it('forwards the composer marker only on a proven renderer reply POST', async () => {
+    const current = (fixture = await unixFixture());
+    const proxy = await createDaemonProxy(
+      current.runtime,
+      DESKTOP_SECRET,
+      'desktop-proof',
+      'daemon-proof',
+      RENDERER_ORIGIN
+    );
+    const request = (method: string, route: string, proof: string) =>
+      responseText(proxy.baseUrl + route, {
+        method,
+        headers: {
+          'X-Secret-Key': DESKTOP_SECRET,
+          Origin: RENDERER_ORIGIN,
+          'X-User-Action': proof,
+          'X-Biorouter-Composer-Submit': '1',
+        },
+      });
+    const lastMarker = () => current.upstreamRequests[current.upstreamRequests.length - 1]?.composerSubmit;
+    try {
+      await request('POST', '/reply', 'desktop-proof');
+      expect(lastMarker()).toBe('1');
+      await request('POST', '/reply', 'wrong-proof');
+      expect(lastMarker()).toBeUndefined();
+      await request('GET', '/reply', 'desktop-proof');
+      expect(lastMarker()).toBeUndefined();
+      await request('POST', '/crew/echo', 'desktop-proof');
+      expect(lastMarker()).toBeUndefined();
+    } finally {
+      proxy.close();
     }
   });
 

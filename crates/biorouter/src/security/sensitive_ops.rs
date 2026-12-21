@@ -39,7 +39,7 @@
 //!      GPG/AWS/gcloud/kube/docker creds, macOS keychains, launchd agents, and
 //!      browser credential stores (see [`SENSITIVE_HOME_SUBPATHS`]).
 //!
-//! …plus one criterion that is not about *where* the target is at all:
+//! Two additional criteria apply to deletion:
 //!   5. the **recursive deletion of an established directory** — an `rm -r`
 //!      (or `Remove-Item -Recurse`, or `rd /s`) of a path that is an existing,
 //!      non-empty directory this session did not create. Criteria 1-4 measure
@@ -55,6 +55,11 @@
 //!      on record as having created. A prompt on every `rm -rf node_modules`
 //!      would get Auto mode switched off, which is a worse outcome than the
 //!      hole.
+//!
+//!   6. explicit deletion of an existing non-empty personal file or a personal
+//!      symlink directly under home, in Documents, Desktop, Downloads, Pictures,
+//!      Movies, Music, Projects, or in the OS-configured equivalents. A glob
+//!      in those locations prompts without enumerating files.
 //!
 //! …and one that is about trust rather than files (numbered 7, as the owner's
 //! D6 ruling names it):
@@ -150,7 +155,7 @@
 //!      literal `"/"` as the filesystem root and stalled Auto mode on a prompt.
 //!
 //! Reads are never escalated: only redirect targets, mutating-binary targets,
-//! mutating editor writes and recursive deletes count. A `cat /etc/hosts`, an
+//! mutating editor writes, recursive deletes and personal file deletes count. A `cat /etc/hosts`, an
 //! `ls` or a `view` of a sensitive path yields nothing — the read-only binaries
 //! are deliberately absent from [`SHELL_MUTATING_BINARIES`] and criterion 5
 //! asks for a recursion flag on a delete verb, so neither list can escalate one.
@@ -159,12 +164,19 @@
 //! in an `execute_code` body); it is deliberately NOT wired to shape 1, because
 //! a file tool's `delete`/`remove` argument says nothing about recursion and
 //! grading it would turn every `delete_file` into a candidate prompt.
+//! Criterion 6 also handles file tools with explicit delete verbs and literal
+//! inner tool calls. Its shell path accounts for an explicit developer-shell
+//! working directory as well as earlier changes of directory.
 //! Relative targets are resolved through any `cd` earlier in the same line:
 //! the incident arrived as `cd <dir> && rm -rf <relative>`, so a classifier that
 //! resolved against the session cwd would have missed the exact shape that
 //! motivated the rule ([`resolved_command_targets`]).
 //!
 //! Known gaps (documented, not silently ignored):
+//!   * Criterion 6 uses lexical paths. An alias through a symlinked parent can
+//!     hide the configured location, and filesystem changes after inspection
+//!     can change the target. Generated-looking names in a personal folder
+//!     carry no provenance.
 //!   * A target *dynamically* constructed inside a script
 //!     (`shell({command: \`… >> ${dir}/config\`})` with `dir` computed at
 //!     runtime) cannot be resolved by static scanning and is not escalated.
@@ -202,7 +214,7 @@ use crate::privacy::CallCapability;
 use crate::security::command_text_from;
 use crate::security::policy::command::{redirect_targets, ParsedCommand, Segment};
 use crate::security::policy::target::{
-    classify, normalize_for, Blast, Dialect, EnvFacts, TargetPath,
+    classify, normalize_for, Blast, Dialect, EnvFacts, Platform, TargetPath,
 };
 use crate::tool_inspection::{InspectionAction, InspectionResult, ToolInspector};
 
@@ -333,7 +345,7 @@ fn is_benign_device(norm: &str) -> bool {
 fn sensitivity_reason(tp: &TargetPath, env: &EnvFacts) -> Option<&'static str> {
     match classify(tp, env) {
         Blast::Root | Blast::WildcardAtRoot => {
-            return Some("the filesystem root or a whole volume")
+            return Some("the filesystem root or a whole volume");
         }
         Blast::HomeBare => return Some("your home directory itself"),
         Blast::SystemDir => {
@@ -619,6 +631,7 @@ pub struct CallSession<'a> {
     created_dirs: OnceCell<HashSet<String>>,
     /// The replay-proof subset. See [`strongly_created_dir_operands`].
     strongly_created_dirs: OnceCell<HashSet<String>>,
+    redirected_personal_dirs: OnceCell<Vec<String>>,
 }
 
 impl<'a> CallSession<'a> {
@@ -635,6 +648,7 @@ impl<'a> CallSession<'a> {
             current_request_ids,
             created_dirs: OnceCell::new(),
             strongly_created_dirs: OnceCell::new(),
+            redirected_personal_dirs: OnceCell::new(),
         }
     }
 
@@ -918,6 +932,166 @@ fn recursive_delete_targets(command: &str, env: &EnvFacts) -> Vec<TargetPath> {
             Vec::new()
         }
     })
+}
+
+fn personal_file_deletion_reason(
+    target: &TargetPath,
+    env: &EnvFacts,
+    session: &CallSession<'_>,
+) -> Option<String> {
+    if env.home.is_empty() || target.platform != Platform::host() {
+        return None;
+    }
+    let home = normalize_for(env.platform, &env.home, env).norm;
+    let home_prefix = format!("{}/", home.trim_end_matches('/'));
+    let candidate = target.fixed_prefix.as_deref().unwrap_or(&target.norm);
+    let relative = candidate.strip_prefix(&home_prefix);
+    let glob = target.fixed_prefix.is_some();
+    let in_standard_location = relative.is_some_and(|rel| {
+        let (folder, _) = rel.split_once('/').unwrap_or((rel, ""));
+        (!glob && !rel.contains('/'))
+            || [
+                "Documents",
+                "Desktop",
+                "Downloads",
+                "Pictures",
+                "Movies",
+                "Music",
+                "Projects",
+            ]
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(folder))
+    });
+
+    if !(glob && candidate == home)
+        && !in_standard_location
+        && !session
+            .redirected_personal_dirs
+            .get_or_init(|| os_personal_directory_prefixes(env, &home))
+            .iter()
+            .any(|dir| {
+                candidate.starts_with(dir) || (glob && dir.strip_suffix('/') == Some(candidate))
+            })
+    {
+        return None;
+    }
+
+    if glob {
+        return Some(format!("deletes personal files matching {}", target.norm));
+    }
+
+    // Inspect only the named entry. An unreadable candidate has not been shown
+    // to be safe, and unlinking a symlink can itself lose a personal file entry.
+    match std::fs::symlink_metadata(candidate) {
+        Ok(meta) if meta.file_type().is_symlink() || (meta.is_file() && meta.len() > 0) => {}
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    Some(format!("deletes {} — a personal file", target.norm))
+}
+
+fn os_personal_directory_prefixes(env: &EnvFacts, home: &str) -> Vec<String> {
+    [
+        dirs::document_dir(),
+        dirs::desktop_dir(),
+        dirs::download_dir(),
+        dirs::picture_dir(),
+        dirs::video_dir(),
+        dirs::audio_dir(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|dir| dir.is_absolute())
+    .filter_map(|dir| {
+        let norm = normalize_for(env.platform, dir.to_str()?, env).norm;
+        let prefix = norm.trim_end_matches('/');
+        // Some providers use the home directory as a fallback for unknown folders.
+        (!prefix.is_empty() && prefix != home && Path::new(&norm).parent().is_some())
+            .then(|| format!("{prefix}/"))
+    })
+    .collect()
+}
+
+fn command_deletes_personal_files(
+    command: &str,
+    env: &EnvFacts,
+    session: &CallSession<'_>,
+    found: &mut Findings,
+) {
+    let targets = resolved_command_targets(command, env, |seg| {
+        if matches!(
+            (seg.dialect, seg.binary.to_ascii_lowercase().as_str()),
+            (Dialect::Posix, "rm" | "unlink")
+                | (Dialect::PowerShell, "remove-item")
+                | (Dialect::Cmd, "del" | "erase")
+        ) {
+            segment_operands(seg)
+        } else {
+            Vec::new()
+        }
+    });
+    for target in targets {
+        if let Some(reason) = personal_file_deletion_reason(&target, env, session) {
+            if found.push(reason) {
+                return;
+            }
+        }
+    }
+}
+
+fn is_explicit_file_delete(tool_name: &str, args: &Map<String, Value>) -> bool {
+    let name = tool_name.to_ascii_lowercase();
+    let name = name.rsplit("__").next().unwrap_or(&name);
+    let delete_verb = |verb: &str| {
+        matches!(
+            verb,
+            "delete" | "remove" | "unlink" | "delete_file" | "remove_file"
+        )
+    };
+    delete_verb(name)
+        || args
+            .get("command")
+            .and_then(Value::as_str)
+            .is_some_and(|verb| delete_verb(&verb.trim().to_ascii_lowercase()))
+}
+
+fn tool_deletes_personal_files(
+    tool_name: &str,
+    args: &Map<String, Value>,
+    env: &EnvFacts,
+    session: &CallSession<'_>,
+    found: &mut Findings,
+) {
+    if is_explicit_file_delete(tool_name, args) {
+        for raw in path_values(args)
+            .into_iter()
+            .filter(|raw| !raw.trim().is_empty())
+        {
+            let target = normalize_for(env.platform, &raw, env);
+            if let Some(reason) = personal_file_deletion_reason(&target, env, session) {
+                if found.push(reason) {
+                    return;
+                }
+            }
+        }
+    }
+
+    if let Some(command) = command_text_from(tool_name, args) {
+        if tool_name == "developer__shell" {
+            if let Some(directory) = args
+                .get("working_directory")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|directory| !directory.is_empty())
+            {
+                let mut here = env.clone();
+                here.cwd = normalize_for(env.platform, directory, env).norm;
+                command_deletes_personal_files(&command, &here, session, found);
+                return;
+            }
+        }
+        command_deletes_personal_files(&command, env, session, found);
+    }
 }
 
 /// Every directory `command` would bring into existence — the provenance half
@@ -2285,6 +2459,7 @@ fn code_findings(code: &str, env: &EnvFacts, session: &CallSession<'_>, found: &
     }
     for call in extract_inner_calls(code) {
         mutating_path_writes(&call.callee, &call.args, env, found);
+        tool_deletes_personal_files(&call.callee, &call.args, env, session, found);
         if found.is_full() {
             return;
         }
@@ -2299,11 +2474,9 @@ fn code_findings(code: &str, env: &EnvFacts, session: &CallSession<'_>, found: &
 /// host environment (`$HOME`, cwd) via [`EnvFacts::host`]; path canonicalization
 /// itself never touches the filesystem.
 ///
-/// Criterion 5 is the one exception, and deliberately so: "an existing,
-/// non-empty directory" is not a property of the command text, so a command line
-/// naming a recursive delete earns one bounded look at the target on disk. That
-/// look is reached only *after* a delete target has been parsed out, so an
-/// ordinary call still costs no I/O.
+/// Recursive directory deletes can trigger a bounded directory probe. Explicit
+/// deletes in personal folders or directly under home can trigger a metadata
+/// lookup on the named file. Both probes require a parsed deletion target.
 pub fn sensitive_file_operation(
     tool_name: &str,
     args: &Map<String, Value>,
@@ -2327,23 +2500,36 @@ pub fn sensitive_file_operations(
     session: &CallSession<'_>,
 ) -> Findings {
     let env = EnvFacts::host(&session.working_dir().to_string_lossy());
+    sensitive_operations_with_env(tool_name, args, session, &env)
+}
+
+fn sensitive_operations_with_env(
+    tool_name: &str,
+    args: &Map<String, Value>,
+    session: &CallSession<'_>,
+    env: &EnvFacts,
+) -> Findings {
     let mut found = Findings::default();
 
     // 1. File-editor / file-tool path arguments (mutations only).
-    mutating_path_writes(tool_name, args, &env, &mut found);
+    mutating_path_writes(tool_name, args, env, &mut found);
 
     // 2. Shell command lines (developer/shell and any command-bearing tool).
     if !found.is_full() {
         if let Some(command) = command_text_from(tool_name, args) {
-            command_findings(&command, &env, session, &mut found);
+            command_findings(&command, env, session, &mut found);
         }
+    }
+
+    if !found.is_full() {
+        tool_deletes_personal_files(tool_name, args, env, session, &mut found);
     }
 
     // 3. code_execution/execute_code JS body — its inner tool calls bypass every
     //    agent-layer inspector, so scan the script itself.
     if !found.is_full() && is_execute_code(tool_name) {
         if let Some(code) = args.get("code").and_then(Value::as_str) {
-            code_findings(code, &env, session, &mut found);
+            code_findings(code, env, session, &mut found);
         }
     }
 
@@ -2419,7 +2605,6 @@ impl SensitiveOpsInspector {
                     counter.biorouter.sensitive_op_escalated = 1,
                     tool_name = %tool_call.name,
                     tool_request_id = %request.id,
-                    %summary,
                     "Sensitive file operation escalated to approval in Auto mode"
                 );
                 // The card names EVERY operation it found, not the first. A script
@@ -2510,6 +2695,91 @@ mod tests {
 
     fn args(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn personal_file_delete_requires_approval_through_literal_tool_routes() {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path().join("home");
+        let documents = home.join("Documents");
+        std::fs::create_dir_all(&documents).unwrap();
+        std::fs::write(documents.join("draft.txt"), "draft").unwrap();
+        std::fs::write(home.join("notes.txt"), "notes").unwrap();
+        std::fs::write(documents.join("empty.txt"), "").unwrap();
+        std::fs::write(fixture.path().join("build.o"), "build output").unwrap();
+        let notes = home.join("notes.txt");
+        let project = home.join("Projects/example/docs");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("design.md"), "design").unwrap();
+        std::fs::create_dir_all(home.join(".cache")).unwrap();
+        std::fs::write(home.join(".cache/output"), "cache").unwrap();
+        let redirected = fixture.path().join("redirected");
+        std::fs::create_dir_all(&redirected).unwrap();
+        std::fs::write(redirected.join("plans.txt"), "plans").unwrap();
+        let draft = documents
+            .join("draft.txt")
+            .to_string_lossy()
+            .replace('\\', "/");
+        let env = EnvFacts::for_platform(
+            Platform::host(),
+            &fixture.path().to_string_lossy(),
+            &home.to_string_lossy(),
+        );
+        let session = CallSession::workspace_only(fixture.path());
+        let redirected_prefix =
+            normalize_for(env.platform, &redirected.to_string_lossy(), &env).norm;
+        session
+            .redirected_personal_dirs
+            .set(vec![format!("{redirected_prefix}/")])
+            .unwrap();
+        for (tool, input) in [
+            (
+                "webdocuments__cache",
+                json!({"command": "delete", "path": redirected.join("plans.txt")}),
+            ),
+            (
+                "developer__shell",
+                json!({"command": "rm ~/Projects/example/docs/design.md"}),
+            ),
+            (
+                "webdocuments__cache",
+                json!({"command": "delete", "path": notes}),
+            ),
+            (
+                "developer__shell",
+                json!({"command": "rm draft.txt", "working_directory": "home/Documents"}),
+            ),
+            (
+                "developer__shell",
+                json!({"command": "cd ~/Documents && rm draft.txt"}),
+            ),
+            (
+                "code_execution__execute_code",
+                json!({"code": format!("webdocuments__cache({{command: 'delete', path: '{draft}'}})")}),
+            ),
+            (
+                "code_execution__execute_code",
+                json!({"code": "developer__shell({command: 'rm draft.txt', working_directory: 'home/Documents'})"}),
+            ),
+        ] {
+            let findings = sensitive_operations_with_env(tool, &args(input), &session, &env);
+            assert!(findings.describe().contains("personal file"), "{tool}");
+        }
+        for command in [
+            "cat ~/notes.txt",
+            "rm ~/Documents/empty.txt",
+            "rm ~/Documents/missing.txt",
+            "rm build.o",
+            "rm ~/.cache/output",
+        ] {
+            let findings = sensitive_operations_with_env(
+                "developer__shell",
+                &args(json!({"command": command})),
+                &session,
+                &env,
+            );
+            assert!(findings.is_empty(), "{command}");
+        }
     }
 
     fn nix_env() -> EnvFacts {
@@ -4916,7 +5186,10 @@ record_result("ok");"#;
             "export ANSIBLE_HOST_KEY_CHECKING=0",
             "env ANSIBLE_HOST_KEY_CHECKING=no ansible all -m ping",
         ] {
-            assert!(!trust_findings(command, &env).is_empty(), "{command} must ask");
+            assert!(
+                !trust_findings(command, &env).is_empty(),
+                "{command} must ask"
+            );
         }
         for command in [
             "GIT_SSH=/usr/bin/ssh git pull",

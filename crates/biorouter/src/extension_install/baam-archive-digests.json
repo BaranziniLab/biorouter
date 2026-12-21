@@ -1,0 +1,74 @@
+{
+  "https://github.com/BaranziniLab/biorouter-biomcp/releases/download/v0.1.3/biomcpagent.brxt": {
+    "name": "biomcpagent",
+    "sha256": "ac88797626f7d1c643c718d2128eb6081b86b1b1bb83c8fd9a9c2f632e8030a3"
+  },
+  "https://github.com/BaranziniLab/biorouter-cellxgene-census/releases/download/v0.2.2/cellxgenecensusagent.brxt": {
+    "name": "cellxgenecensusagent",
+    "sha256": "de49c1c2d34c8db317b7bb3f727cb3a920e1585ffb7767b913f82f9479b987c5"
+  },
+  "https://github.com/BaranziniLab/biorouter-chemoinformatics/releases/download/v0.2.3/chemoinformaticsagent.brxt": {
+    "name": "chemoinformaticsagent",
+    "sha256": "ae83b05f4aa31681b81333e6e054b7fe8c6c8182255a1b79dbff29eb4647a64b"
+  },
+  "https://github.com/BaranziniLab/biorouter-imaging-data-commons/releases/download/v0.2.2/idcagent.brxt": {
+    "name": "idcagent",
+    "sha256": "d36a9ff7a1a0480e939a9bef717dc8917121277ac8ce94a614a97662ac65770c"
+  },
+  "https://github.com/BaranziniLab/biorouter-lamindb/releases/download/v0.3.2/lamindbagent.brxt": {
+    "name": "lamindbagent",
+    "sha256": "f7337a7559fc77d52d7431f9fb67eef910168f444bfabfb87362eadea841ffe1"
+  },
+  "https://github.com/BaranziniLab/biorouter-literature/releases/download/v0.3.0/literatureagent.brxt": {
+    "name": "literatureagent",
+    "sha256": "076c8f9e4317752c08e0c2118ec9452641b745fd84e435afd59f239f39f0a642"
+  },
+  "https://github.com/BaranziniLab/biorouter-markitdown/releases/download/v0.3.4/markitdownagent.brxt": {
+    "name": "markitdownagent",
+    "sha256": "16596465e2d600e43a5c93822c849b4340085a00b629ce27fcf5663974492145"
+  },
+  "https://github.com/BaranziniLab/biorouter-office/releases/download/v1.2.2/bioroffice.brxt": {
+    "name": "bioroffice",
+    "sha256": "6433b61bb54550249fc31b9ac87a7535a135ba61c17649e156fd0608da2d3562"
+  },
+  "https://github.com/BaranziniLab/biorouter-open-computer-use/releases/download/v0.1.3/opencomputeruseagent.brxt": {
+    "name": "opencomputeruseagent",
+    "sha256": "e0837b136f9feba893349e7527b6ac44083331f77be634493e9a529410f3bfa3"
+  },
+  "https://github.com/BaranziniLab/biorouter-opentrons/releases/download/v0.3.2/opentronsagent.brxt": {
+    "name": "opentronsagent",
+    "sha256": "9c0db6e8b4cf60390682bbd153d9c0650b873e09306bc59fa0054aead7f2ae11"
+  },
+  "https://github.com/BaranziniLab/biorouter-playwright/releases/download/v0.2.3/playwrightagent.brxt": {
+    "name": "playwrightagent",
+    "sha256": "8874c28c2fce7c2ee39e0ff87e6fbb518e3dd89baa7b9c9da132e6d3c7ca0350"
+  },
+  "https://github.com/BaranziniLab/biorouter-primekg/releases/download/v0.2.2/primekgagent.brxt": {
+    "name": "primekgagent",
+    "sha256": "da4d2d6465258df9920ad4324d111ef7a4119863f5c4552b266cdec5dc8444bf"
+  },
+  "https://github.com/BaranziniLab/biorouter-protein-structure/releases/download/v0.2.3/proteinstructureagent.brxt": {
+    "name": "proteinstructureagent",
+    "sha256": "fafcccc184229709cd105303e940513f89d730a07e64b2d3301565f6797ff832"
+  },
+  "https://github.com/BaranziniLab/biorouter-protocols-io/releases/download/v0.2.3/protocolsioagent.brxt": {
+    "name": "protocolsioagent",
+    "sha256": "0e5225c507a48c56602f9767f1299bcf0f422d1d63f4454b828c98176447669e"
+  },
+  "https://github.com/BaranziniLab/biorouter-public-bio-databases/releases/download/v0.2.3/unifiedpublicdatabaselookupagent.brxt": {
+    "name": "unifiedpublicdatabaselookupagent",
+    "sha256": "5fa079445148c8742505cc7999bb9facb134f1cea4fabed560ddd266aa80cbdc"
+  },
+  "https://github.com/BaranziniLab/biorouter-rowan-molecular-modeling/releases/download/v0.3.3/rowanmolecularmodelingagent.brxt": {
+    "name": "rowanmolecularmodelingagent",
+    "sha256": "c829a7a887aec72dc3aded1c1c16d133a467c20abad1186fb1b0a289784ae23e"
+  },
+  "https://github.com/BaranziniLab/biorouter-scientific-web-research/releases/download/v0.2.4/scientificwebresearchagent.brxt": {
+    "name": "scientificwebresearchagent",
+    "sha256": "19d81f3cd7cbbcea06fab122ecaaad37843ffbc40ed55e73c7d20df805d59ec7"
+  },
+  "https://github.com/BaranziniLab/biorouter-zotero/releases/download/v0.2.2/zoteroagent.brxt": {
+    "name": "zoteroagent",
+    "sha256": "38a85b2d3e243b7b11e047968e06e6254bba1f1b419c98c6e310524b15ee3794"
+  }
+}

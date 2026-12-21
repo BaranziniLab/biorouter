@@ -702,9 +702,46 @@ pub struct MarketplaceCatalogLoad {
     pub cache_warning: Option<String>,
 }
 
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+pub(crate) struct DirectInstallPin {
+    pub(crate) sha256: String,
+    pub(crate) name: String,
+}
+
 impl MarketplaceCatalogLoad {
     pub fn is_stale(&self) -> bool {
         self.source != MarketplaceCatalogSource::Live
+    }
+
+    pub(crate) fn direct_install_pin(
+        &self,
+        entry: &MarketplaceExtensionDescriptor,
+    ) -> Option<&'static DirectInstallPin> {
+        use std::sync::LazyLock;
+
+        static BUNDLED: LazyLock<Option<MarketplaceCatalog>> =
+            LazyLock::new(|| MarketplaceCatalog::from_bytes(EMBEDDED_REGISTRY).ok());
+        static PINS: LazyLock<Option<BTreeMap<String, DirectInstallPin>>> = LazyLock::new(|| {
+            serde_json::from_str(include_str!("extension_install/baam-archive-digests.json")).ok()
+        });
+
+        if self.is_stale()
+            || entry.privacy != ProviderTier::Public
+            || self.catalog.extensions.get(&entry.registry_id)? != entry
+            || BUNDLED.as_ref()?.extensions.get(&entry.registry_id)? != entry
+        {
+            return None;
+        }
+        let pin = PINS.as_ref()?.get(entry.download_url.as_str())?;
+        (pin.sha256.len() == 64
+            && pin
+                .sha256
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            && !pin.name.trim().is_empty()
+            && (!entry.advertises_name
+                || crate::extension_rename::is_same_extension(&pin.name, &entry.extension_name)))
+        .then_some(pin)
     }
 
     /// The registry snapshot shipped in the binary, loaded as the tools see it
@@ -959,6 +996,31 @@ mod tests {
     use super::*;
     use crate::privacy::ProviderTier;
     use serde_json::json;
+
+    #[test]
+    fn direct_install_requires_an_exact_bundled_public_row_and_live_source() {
+        let mut loaded = MarketplaceCatalogLoad::embedded_for_test();
+        let entry = loaded.catalog.extensions["idc"].clone();
+        assert_eq!(loaded.direct_install_pin(&entry), None);
+
+        loaded.source = MarketplaceCatalogSource::Live;
+        assert_eq!(loaded.direct_install_pin(&entry).unwrap().name, "idcagent");
+
+        let row = loaded.catalog.extensions.get_mut("idc").unwrap();
+        row.description.push_str(" Changed.");
+        assert_eq!(
+            loaded.direct_install_pin(&loaded.catalog.extensions["idc"]),
+            None
+        );
+        assert_eq!(
+            loaded.direct_install_pin(&loaded.catalog.extensions["cdw"]),
+            None
+        );
+        assert_eq!(
+            loaded.direct_install_pin(&loaded.catalog.extensions["biorouter-codegraph"]),
+            None
+        );
+    }
 
     fn registry(extension_privacy: &str) -> Vec<u8> {
         serde_json::to_vec_pretty(&json!({

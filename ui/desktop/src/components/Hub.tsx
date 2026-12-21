@@ -18,7 +18,8 @@
 
 import { useId, useState } from 'react';
 import { SessionInsights } from './sessions/SessionsInsights';
-import ChatInput from './ChatInput';
+import ChatInput, { takeDirectComposerSubmit } from './ChatInput';
+import { holdInitialComposerSubmit } from '../utils/initialComposerSubmit';
 import { ChatState } from '../types/chatState';
 import 'react-toastify/dist/ReactToastify.css';
 import { View, ViewOptions } from '../utils/navigationUtils';
@@ -111,6 +112,7 @@ export default function Hub({
    * is now a toast in words for a person — see `startChatFailureNotice`.
    */
   const handleSubmit = async (e: React.FormEvent): Promise<boolean | void> => {
+    const directComposerSubmit = takeDirectComposerSubmit(e);
     const customEvent = e as unknown as CustomEvent;
     const combinedTextFromInput = customEvent.detail?.value || '';
     const attachments = (customEvent.detail?.attachments ?? []) as UserAttachment[];
@@ -143,6 +145,7 @@ export default function Hub({
         customEvent.detail?.onAcceptedSession?.(session.id);
         // Before the chat is shown, so its first frame has the tabs opened here.
         panelStore.adopt(HOME_PANEL, session.id);
+        if (directComposerSubmit) holdInitialComposerSubmit(session.id, combinedTextFromInput);
         setView('pair', {
           resumeSessionId: session.id,
           initialMessage: combinedTextFromInput,

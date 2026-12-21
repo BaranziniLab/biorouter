@@ -240,6 +240,12 @@ function DictationComposerNotes({
   );
 }
 
+const directComposerSubmits = new WeakSet<React.FormEvent>();
+
+export function takeDirectComposerSubmit(event: React.FormEvent): boolean {
+  return directComposerSubmits.delete(event);
+}
+
 /**
  * Queued messages as a draft, for a composer with no chat to keep a queue for.
  * Every image a queued message carries is a temp file the composer staged
@@ -693,6 +699,7 @@ export default function ChatInput({
   );
   const pastedImagesRef = useRef(pastedImages);
   pastedImagesRef.current = pastedImages;
+  const freshPlainText = useRef<string | null>(null);
   // What the box holds, as of the last render OR the last synchronous change
   // this component made without waiting for one (a send clearing it, a give-back
   // filling it). The draft is saved from these on the way out, and an unmount
@@ -717,6 +724,7 @@ export default function ChatInput({
   }, []);
   // This effect precedes draft saves, including a replacement composer's seed read.
   useLayoutEffect(() => {
+    if (freshPlainText.current !== displayValue) freshPlainText.current = null;
     mapLedger(displayValue);
   }, [displayValue, mapLedger]);
   const releaseComposerText = useCallback(
@@ -1322,6 +1330,7 @@ export default function ChatInput({
   useEffect(() => {
     if (appliedInitialValueRef.current === initialValue) return;
     appliedInitialValueRef.current = initialValue;
+    freshPlainText.current = null;
     setValue(initialValue);
     setDisplayValue(initialValue);
 
@@ -1346,6 +1355,7 @@ export default function ChatInput({
   useEffect(() => {
     // If workflow is accepted and we have an initial prompt, and no messages yet, and we haven't set it before
     if (workflowAccepted && initialPrompt && messagesLength === 0) {
+      freshPlainText.current = null;
       setDisplayValue(initialPrompt);
       setValue(initialPrompt);
       setTimeout(() => {
@@ -1500,6 +1510,7 @@ export default function ChatInput({
       dictatedSpansRef.current = next.dictation ?? [];
       ledgerTextRef.current = next.text;
       fieldEditRef.current = null;
+      freshPlainText.current = null;
       setDisplayValue(next.text);
       setValue(next.text);
       const images = pastedImagesOf(next.images);
@@ -1980,6 +1991,7 @@ export default function ChatInput({
 
   const setComposerText = useCallback(
     (next: string) => {
+      freshPlainText.current = null;
       setDisplayValue(next);
       updateValue(next);
     },
@@ -2239,7 +2251,15 @@ export default function ChatInput({
         caret: cursorPosition + joinLeadingCommand(composerCommand, '').length,
       };
     }
+    const fresh =
+      evt.nativeEvent.isTrusted &&
+      !isDictationInserting(dictationKey) &&
+      (!displayValue || freshPlainText.current === displayValue) &&
+      !composerCommand &&
+      !converted?.command &&
+      composerRefs.length === 0;
     setComposerProse(val);
+    freshPlainText.current = fresh ? val : null;
     setHasUserTyped(true);
     // Dictated text opens no menu: a spoken "@" is a word (DD-63 step 5).
     if (isDictationInserting(dictationKey)) return;
@@ -2538,6 +2558,7 @@ export default function ChatInput({
 
     // Update display if we have a new value
     if (newIndex !== historyIndex) {
+      freshPlainText.current = null;
       setHistoryIndex(newIndex);
       if (newIndex === -1) {
         setDisplayValue(savedInput || '');
@@ -2958,7 +2979,7 @@ export default function ChatInput({
       allDroppedFiles.some(canSendDroppedFile));
 
   const performSubmit = useCallback(
-    (text?: string) => {
+    (directGesture: boolean) => {
       const validPastedImages = pastedImages.filter(
         (img) => img.filePath && !img.error && !img.isLoading
       );
@@ -2989,7 +3010,7 @@ export default function ChatInput({
       // as a chip and is invisible in the textarea, so comparing the raw text
       // would let an attached chip silently defeat a command that is — to the
       // user, correctly — the only thing in the box.
-      const trimmedCandidate = splitComposerText(text ?? displayValue).body.trim();
+      const trimmedCandidate = splitComposerText(displayValue).body.trim();
       if (trimmedCandidate === '/crew') {
         openCrew();
         return;
@@ -3010,7 +3031,7 @@ export default function ChatInput({
         return;
       }
 
-      let textToSend = text ?? displayValue.trim();
+      let textToSend = displayValue.trim();
 
       if (holdForKeyShape(textToSend, false)) {
         return;
@@ -3041,6 +3062,19 @@ export default function ChatInput({
             },
           },
         }) as unknown as React.FormEvent;
+        if (
+          directGesture &&
+          freshPlainText.current === displayValue &&
+          textToSend === trimmedCandidate &&
+          textToSend &&
+          !textToSend.startsWith('/') &&
+          pastedImages.length === 0 &&
+          allDroppedFiles.length === 0 &&
+          !decisionChat
+        ) {
+          directComposerSubmits.add(submitEvent);
+        }
+        freshPlainText.current = null;
         // R1-6: in a decision chat the message waits for the question typed just
         // before it to be stored, or the daemon gets a message with no question.
         // The composer still clears at once; a refusal hands the text back below.
@@ -3268,12 +3302,12 @@ export default function ChatInput({
 
       const steering = evt.metaKey || evt.ctrlKey;
       if (askPrivateDraftFirst(() => latestEnterRef.current(steering))) return;
-      sendFromEnter(steering);
+      sendFromEnter(steering, evt.nativeEvent.isTrusted && !evt.repeat && !steering);
     }
   };
 
   /** What Enter does once the private draft question, if any, has been answered. */
-  const sendFromEnter = (steering: boolean) => {
+  const sendFromEnter = (steering: boolean, directGesture = false) => {
     if (answerWithTypedWords()) return;
     // BR-61: Cmd/Ctrl+Enter while a turn is running steers it — the message
     // reaches the model on its next step instead of waiting for the turn to end.
@@ -3296,7 +3330,7 @@ export default function ChatInput({
     }
 
     if (canSubmit && !submissionBlocked) {
-      performSubmit();
+      performSubmit(directGesture);
     } else if (canSubmit && submissionBlockedByOwner && crewHold) {
       toastWarning({ title: crewHold.title, msg: crewHold.message });
     }
@@ -3326,11 +3360,13 @@ export default function ChatInput({
       return;
     }
     if (askPrivateDraftFirst(() => latestFormSubmitRef.current())) return;
-    submitFromForm();
+    // requestSubmit() also emits a native submit event. The direct gesture is
+    // the browser's trusted activation of this Send button.
+    submitFromForm(e.type === 'click' && e.nativeEvent.isTrusted);
   };
 
   /** What the form's submit does once the private draft question has been answered. */
-  const submitFromForm = () => {
+  const submitFromForm = (directGesture = false) => {
     if (answerWithTypedWords()) return;
     if (isLoading && hasSubmittableContent) {
       handleInterruptionAndQueue();
@@ -3344,7 +3380,7 @@ export default function ChatInput({
           pastedImages.some((img) => img.filePath && !img.error && !img.isLoading)) ||
         allDroppedFiles.some(canSendDroppedFile));
     if (canSubmit) {
-      performSubmit();
+      performSubmit(directGesture);
     }
   };
   const latestFormSubmitRef = useRef(submitFromForm);
@@ -3861,6 +3897,9 @@ export default function ChatInput({
           <Button
             ref={sendButtonRef}
             type="submit"
+            onClick={(event) => {
+              if (event.nativeEvent.isTrusted) onFormSubmit(event);
+            }}
             // Its OWN composer's form, see `composerFormId`.
             form={composerFormId}
             size="default"

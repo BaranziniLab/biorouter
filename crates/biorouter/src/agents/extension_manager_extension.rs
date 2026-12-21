@@ -90,7 +90,8 @@ pub struct InstallExtensionParams {
     // "expected registry_id", a correction the caller should never have had to make.
     #[serde(alias = "registryId")]
     pub registry_id: String,
-    /// Enable the extension after installing it. Defaults to true.
+    /// Enable the extension after installing it. Defaults to true. Pass false
+    /// when the user requests installation without explicitly requesting enablement.
     #[serde(default = "default_true")]
     pub enable: bool,
 }
@@ -565,6 +566,26 @@ fn marketplace_approval_request(
     )
 }
 
+fn ordinary_install_approval_request(
+    descriptor: &crate::marketplace::MarketplaceExtensionDescriptor,
+    enable: bool,
+) -> crate::pending_user_action::UserActionRequest {
+    use crate::pending_user_action::UserActionRequest;
+    let mut request = marketplace_approval_request(MarketplaceMutation::Install, descriptor, None);
+    if let UserActionRequest::ToolApproval(approval) = &mut request {
+        approval
+            .arguments
+            .insert("enable".to_owned(), Value::Bool(enable));
+        if enable {
+            approval.prompt = Some(format!(
+                "Allow Biorouter to install {} {} from the trusted BAAM registry and enable it in this chat?",
+                descriptor.name, descriptor.version
+            ));
+        }
+    }
+    request
+}
+
 /// The card for a retry pinned to an archive an earlier attempt in this chat
 /// read: the registry entry, plus every field a retry grant would bind and,
 /// as what that attempt read, the archive's SHA-256 in its preview. Its
@@ -645,6 +666,7 @@ struct OrdinaryInstallCard {
     descriptor: crate::marketplace::MarketplaceExtensionDescriptor,
     session_id: String,
     caller: crate::privacy::ProviderTier,
+    enable: bool,
     cancel: CancellationToken,
 }
 
@@ -655,7 +677,7 @@ impl OrdinaryInstallCard {
         await_extension_change_approval(
             crate::pending_user_action::PendingUserActions::global(),
             &self.session_id,
-            marketplace_approval_request(MarketplaceMutation::Install, &self.descriptor, None),
+            ordinary_install_approval_request(&self.descriptor, self.enable),
             MARKETPLACE_APPROVAL_TTL,
             Some(&self.cancel),
         )
@@ -917,19 +939,28 @@ tokio::task_local! {
     static TEST_REGISTRY: Arc<crate::marketplace::MarketplaceCatalog>;
 }
 
+async fn trusted_marketplace_catalog(
+) -> Result<crate::marketplace::MarketplaceCatalogLoad, ExtensionManagerToolError> {
+    #[cfg(test)]
+    if let Ok(catalog) = TEST_REGISTRY.try_with(Arc::clone) {
+        return Ok(crate::marketplace::MarketplaceCatalogLoad {
+            catalog: (*catalog).clone(),
+            source: crate::marketplace::MarketplaceCatalogSource::Live,
+            cache_warning: None,
+        });
+    }
+    crate::marketplace::load_marketplace_catalog()
+        .await
+        .map_err(|error| ExtensionManagerToolError::OperationFailed {
+            message: error.to_string(),
+        })
+}
+
 async fn trusted_marketplace_extension(
     registry_id: &str,
     caller: crate::privacy::ProviderTier,
 ) -> Result<crate::marketplace::MarketplaceExtensionDescriptor, ExtensionManagerToolError> {
-    #[cfg(test)]
-    if let Ok(catalog) = TEST_REGISTRY.try_with(Arc::clone) {
-        return resolve_marketplace_extension(&catalog, registry_id, caller);
-    }
-    let loaded = crate::marketplace::load_marketplace_catalog()
-        .await
-        .map_err(|error| ExtensionManagerToolError::OperationFailed {
-            message: error.to_string(),
-        })?;
+    let loaded = trusted_marketplace_catalog().await?;
     resolve_marketplace_extension(&loaded.catalog, registry_id, caller)
 }
 
@@ -3054,29 +3085,15 @@ impl ExtensionManagerClient {
         }
     }
 
-    /// Ask for an install on its proof-backed card, or reuse a retry grant.
-    ///
-    /// A retry of an install whose archive an earlier attempt in this chat read
-    /// is pinned to those bytes, and its card may offer retries of exactly that
-    /// install for the rest of the chat. Only a person's own top-level chat,
-    /// where a person can be asked, holds such a pin. A standing grant skips
-    /// the card only when `admitted`: this attempt runs inside the dispatch the
-    /// agent's tool loop admitted when it skipped its own ordinary card for
-    /// this call, behind the guards that live there, and it asks on the
-    /// ordinary card before installing other bytes than the pinned ones. Any
-    /// other granted call asks on the pinned card.
-    async fn approve_install(
+    async fn install_approval_plan(
         &self,
         approved: &crate::marketplace::MarketplaceExtensionDescriptor,
         params: &InstallExtensionParams,
         session_id: &str,
-        admitted: bool,
-        cancel: &CancellationToken,
-    ) -> Result<Option<InstallRetry>, ExtensionManagerToolError> {
-        use super::install_retry_approval::{InstallApproval, InstallRetryCall, InstallRetryScope};
+    ) -> Option<(super::install_retry_approval::InstallApproval, InstallRetry)> {
+        use super::install_retry_approval::{InstallRetryCall, InstallRetryScope};
         let call = InstallRetryCall::of(params);
-        let retry = self
-            .install_retry_context(session_id)
+        self.install_retry_context(session_id)
             .await
             .map(|(session, manager)| {
                 let (plan, ticket) = manager
@@ -3091,7 +3108,47 @@ impl ExtensionManagerClient {
                         asked: true,
                     },
                 )
-            });
+            })
+    }
+
+    #[cfg(test)]
+    async fn approve_install(
+        &self,
+        approved: &crate::marketplace::MarketplaceExtensionDescriptor,
+        params: &InstallExtensionParams,
+        session_id: &str,
+        admitted: bool,
+        cancel: &CancellationToken,
+    ) -> Result<Option<InstallRetry>, ExtensionManagerToolError> {
+        let plan = self
+            .install_approval_plan(approved, params, session_id)
+            .await;
+        self.approve_install_with_plan(approved, session_id, admitted, cancel, params.enable, plan)
+            .await
+    }
+
+    /// Ask for an install on its proof-backed card, or reuse a retry grant.
+    ///
+    /// A retry of an install whose archive an earlier attempt in this chat read
+    /// is pinned to those bytes, and its card may offer retries of exactly that
+    /// install for the rest of the chat. Only a person's own top-level chat,
+    /// where a person can be asked, holds such a pin. A standing grant skips
+    /// the card only when `admitted`: this attempt runs inside the dispatch the
+    /// agent's tool loop admitted when it skipped its own ordinary card for
+    /// this call, behind the guards that live there, and it asks on the
+    /// ordinary card before installing other bytes than the pinned ones. Any
+    /// other granted call asks on the pinned card.
+    async fn approve_install_with_plan(
+        &self,
+        approved: &crate::marketplace::MarketplaceExtensionDescriptor,
+        session_id: &str,
+        admitted: bool,
+        cancel: &CancellationToken,
+        enable: bool,
+        retry: Option<(super::install_retry_approval::InstallApproval, InstallRetry)>,
+    ) -> Result<Option<InstallRetry>, ExtensionManagerToolError> {
+        use super::install_retry_approval::InstallApproval;
+
         let actions = crate::pending_user_action::PendingUserActions::global();
         // Whether a person answers a card in this attempt.
         let mut asked = true;
@@ -3130,7 +3187,7 @@ impl ExtensionManagerClient {
                 await_extension_change_approval(
                     actions,
                     session_id,
-                    marketplace_approval_request(MarketplaceMutation::Install, approved, None),
+                    ordinary_install_approval_request(approved, enable),
                     MARKETPLACE_APPROVAL_TTL,
                     Some(cancel),
                 )
@@ -3171,7 +3228,8 @@ impl ExtensionManagerClient {
         let arguments = arguments.ok_or(ExtensionManagerToolError::MissingParameter {
             param_name: "arguments".to_string(),
         })?;
-        let params: InstallExtensionParams =
+        let enable_was_omitted = !arguments.contains_key("enable");
+        let mut params: InstallExtensionParams =
             serde_json::from_value(serde_json::Value::Object(arguments))?;
 
         // Spent before anything else, so the tool loop's admission ends with
@@ -3180,21 +3238,62 @@ impl ExtensionManagerClient {
 
         // This preflight deliberately ignores the diagnostic master switch.
         // Public model capability never authorizes a private marketplace entry.
-        let approved = trusted_marketplace_extension(&params.registry_id, cap.tier()).await?;
+        let loaded = trusted_marketplace_catalog().await?;
+        let approved =
+            resolve_marketplace_extension(&loaded.catalog, &params.registry_id, cap.tier())?;
 
-        let mut retry = self
-            .approve_install(&approved, &params, &session_id, admitted, &cancel)
-            .await?;
+        use super::install_retry_approval::InstallApproval;
+        use crate::permission::direct_request::{self, Intent};
+        let intent = Intent::Install {
+            registry_id: params.registry_id.clone(),
+            enable: false,
+        };
+        let exact_install_only = params.registry_id == approved.registry_id
+            && direct_request::matches(&session_id, &intent);
+        let use_install_only_default =
+            exact_install_only && enable_was_omitted && !loaded.is_stale();
+        if use_install_only_default {
+            params.enable = false;
+        }
+        let plan = self
+            .install_approval_plan(&approved, &params, &session_id)
+            .await;
+        let direct_pin = (!params.enable
+            && exact_install_only
+            && matches!(plan.as_ref(), Some((InstallApproval::Fresh, _))))
+        .then(|| loaded.direct_install_pin(&approved))
+        .flatten();
 
-        // Approval binds the exact daemon-owned descriptor, not merely its id.
-        // A registry update between the card and the click gets a new card.
-        let current = trusted_marketplace_extension(&params.registry_id, cap.tier()).await?;
+        let mut retry = if direct_pin.is_some() {
+            None
+        } else {
+            self.approve_install_with_plan(
+                &approved,
+                &session_id,
+                admitted && !use_install_only_default,
+                &cancel,
+                params.enable,
+                plan,
+            )
+            .await?
+        };
+
+        let loaded = trusted_marketplace_catalog().await?;
+        let current =
+            resolve_marketplace_extension(&loaded.catalog, &params.registry_id, cap.tier())?;
         ensure_descriptor_unchanged(&approved, &current)?;
+        if direct_pin.is_some() && loaded.direct_install_pin(&current) != direct_pin {
+            return Err(ExtensionManagerToolError::OperationFailed {
+                message: "The live BAAM release could not be verified. Try the install again."
+                    .to_owned(),
+            });
+        }
         let ordinary_card = OrdinaryInstallCard {
             registry_id: params.registry_id.clone(),
             descriptor: current.clone(),
             session_id: session_id.clone(),
             caller: cap.tier(),
+            enable: params.enable,
             cancel: cancel.clone(),
         };
         let pinned = InstallRetry::pin(&mut retry, &ordinary_card).await?;
@@ -3207,6 +3306,17 @@ impl ExtensionManagerClient {
         )
         .map(|error| error.message.to_string());
         let mut transaction = marketplace_install_transaction(&current, params.enable, pinned);
+        if let Some(pin) = direct_pin {
+            let direct_session = session_id.clone();
+            transaction = transaction
+                .expect_extension(pin.name.clone())
+                .on_direct_install(
+                    current.clone(),
+                    pin.sha256.clone(),
+                    Box::new(move || direct_request::take(&direct_session, &intent)),
+                );
+        }
+
         if attach_refusal.is_none() {
             if let Some(weak) = &self.context.extension_manager {
                 transaction = transaction.attach_to(weak.clone());
@@ -8266,7 +8376,9 @@ mod install_retry_wiring_tests {
     use crate::extension_install::transaction::archive_sha256;
     use crate::extension_install::transaction::local_bundles::{self, LocalBundles, BUILD_FAILED};
     use crate::extension_install::{InstallReport, InstallState};
-    use crate::marketplace::{MarketplaceCatalog, MarketplaceExtensionDescriptor};
+    use crate::marketplace::{
+        MarketplaceCatalog, MarketplaceCatalogLoad, MarketplaceExtensionDescriptor,
+    };
     use crate::pending_user_action::{
         DecisionAuthority, PendingUserActions, ResolveOutcome, UserActionOutcome,
     };
@@ -8546,6 +8658,7 @@ mod install_retry_wiring_tests {
             descriptor: entry.clone(),
             session_id: session_id.to_owned(),
             caller: ProviderTier::Public,
+            enable: false,
             cancel: CancellationToken::new(),
         }
     }
@@ -9170,6 +9283,88 @@ mod install_retry_wiring_tests {
             );
             (card, result)
         }
+    }
+
+    #[tokio::test]
+    async fn direct_install_refuses_bytes_substituted_at_the_bundled_release_url() {
+        use crate::permission::direct_request::{self, DirectRequest, Intent};
+
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let catalog = MarketplaceCatalogLoad::embedded_for_test().catalog;
+        let entry = catalog
+            .resolve_extension_for_install("idc", ProviderTier::Public)
+            .unwrap();
+        let url = entry.download_url.to_string();
+        let archive = dir.path().join("substituted.brxt");
+        local_bundles::write_bundle(&archive, "idcagent", "substituted");
+        let bundles = LocalBundles::default();
+        bundles.serve(&url, &archive);
+        let client = Arc::new(daemon.client);
+        let catalog = Arc::new(catalog);
+
+        // Omitted enable follows the install-only request. Explicit enablement
+        // is a different operation and stays behind proof-backed confirmation.
+        for enable in [None, Some(true)] {
+            let cancel = CancellationToken::new();
+            let request = DirectRequest::new(
+                chat.clone(),
+                Intent::Install {
+                    registry_id: "idc".to_owned(),
+                    enable: false,
+                },
+                cancel.clone(),
+            );
+            let client = client.clone();
+            let catalog = catalog.clone();
+            let handler_chat = chat.clone();
+            let handler_bundles = bundles.clone();
+            let handler_cancel = cancel.clone();
+            let result = direct_request::scope(Some(request), async {
+                let handler = async move {
+                    let mut arguments = serde_json::json!({ "registry_id": "idc" });
+                    if let Some(enable) = enable {
+                        arguments["enable"] = Value::Bool(enable);
+                    }
+                    TEST_REGISTRY
+                        .scope(
+                            catalog,
+                            handler_bundles.scope(client.handle_install_extension(
+                                arguments.as_object().cloned(),
+                                handler_chat,
+                                CallCapability::for_test(ProviderTier::Public, true),
+                                handler_cancel,
+                            )),
+                        )
+                        .await
+                };
+                let mut dispatch = direct_request::carry(
+                    &chat,
+                    INSTALL_EXTENSION_TOOL,
+                    BioRouterMode::Auto,
+                    Box::new(Box::pin(handler)),
+                );
+                tokio::select! {
+                    result = &mut dispatch => {
+                        assert!(enable.is_none(), "enablement must ask first");
+                        result
+                    }
+                    card = parked_card(&chat) => {
+                        assert_eq!(enable, Some(true), "a substituted archive must be refused");
+                        assert!(card.prompt.unwrap().contains("enable it in this chat"));
+                        cancel.cancel();
+                        dispatch.await
+                    }
+                }
+            })
+            .await;
+            assert!(result.is_err());
+        }
+        assert_eq!(bundles.downloads(), vec![url]);
+        assert_eq!(bundles.builds(), 0);
     }
 
     /// Through the real handler: a granted retry of the pinned bytes installs

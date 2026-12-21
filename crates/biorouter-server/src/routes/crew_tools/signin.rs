@@ -158,7 +158,23 @@ pub(super) async fn connect_or_sign_in(
     crew: &CrewManager,
     id: &str,
 ) -> Result<Connection> {
-    let refused = match connect_saved(crew, id).await {
+    connect_or_sign_in_bound(gate, crew, id, None).await
+}
+
+pub(super) async fn connect_or_sign_in_bound(
+    gate: &SignInGate,
+    crew: &CrewManager,
+    id: &str,
+    expected: Option<&Connection>,
+) -> Result<Connection> {
+    let connect = async || match expected {
+        Some(expected) => crew
+            .connect_bound(expected, &gate.stop)
+            .await
+            .map_err(|error| hostkey::from_saved_connection(error, expected)),
+        None => connect_saved(crew, id).await,
+    };
+    let refused = match connect().await {
         Ok(connected) => {
             sign_in_refusals().remove(id);
             return Ok(connected);
@@ -175,6 +191,14 @@ pub(super) async fn connect_or_sign_in(
     let Ok(connection) = crew.connection(id).await else {
         return Err(refused);
     };
+    if let Some(expected) = expected {
+        if !super::direct_request::connection_unchanged(expected).await {
+            return Err(said(
+                None,
+                "The saved Crew connection changed. Review it and try again.",
+            ));
+        }
+    }
     gate.progress.set("stage", "sign_in");
     match gate.connection(&connection).await {
         SignIn::Done => {}
@@ -194,7 +218,7 @@ pub(super) async fn connect_or_sign_in(
     if now.status == "connected" {
         return Ok(now);
     }
-    connect_saved(crew, id).await
+    connect().await
 }
 
 async fn connect_saved(crew: &CrewManager, id: &str) -> Result<Connection> {

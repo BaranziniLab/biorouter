@@ -1143,12 +1143,34 @@ fn write_target(
 /// stale**, which is the exact bug #112 exists to fix. Use `set_extension`
 /// unless you are the one publishing.
 pub fn set_extension_silent(entry: ExtensionEntry) -> Result<(), super::ConfigError> {
-    let (mut extensions, original) = extensions_for_write()?;
-    let (key, entry) = write_target(&extensions, entry)?;
-    extensions.insert(key, entry);
-    try_save_extensions_map(extensions, &original)?;
+    save_extension_silent(entry, false)
+}
+
+pub(crate) fn insert_extension_silent(entry: ExtensionEntry) -> Result<(), super::ConfigError> {
+    save_extension_silent(entry, true)
+}
+
+fn save_extension_silent(
+    entry: ExtensionEntry,
+    insert_only: bool,
+) -> Result<(), super::ConfigError> {
+    save_extension_silent_in(Config::global(), entry, insert_only)?;
     crate::catalog::CatalogEvents::global().sync_snapshot(&get_all_extensions());
     Ok(())
+}
+
+fn save_extension_silent_in(
+    config: &Config,
+    entry: ExtensionEntry,
+    insert_only: bool,
+) -> Result<(), super::ConfigError> {
+    let (mut extensions, original) = extensions_for_write_in(config)?;
+    let (key, entry) = write_target(&extensions, entry)?;
+    if insert_only && extensions.contains_key(&key) {
+        return Err(std::io::Error::other("Extension configuration already exists").into());
+    }
+    extensions.insert(key, entry);
+    try_save_extensions_map_in(config, extensions, &original)
 }
 
 pub fn set_extension(entry: ExtensionEntry) {
@@ -2382,6 +2404,28 @@ mod platform_extension_tests {
             ExtensionConfig::Platform { ref name, .. } if name == "skills"
         ));
         assert!(!extensions.contains_key("custom-key"));
+    }
+
+    #[test]
+    fn create_only_extension_registration_preserves_an_existing_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::new_with_file_secrets(
+            dir.path().join("config.yaml"),
+            dir.path().join("secrets.yaml"),
+        )
+        .unwrap();
+        let entry = ExtensionEntry {
+            enabled: true,
+            config: ExtensionConfig::stdio("fixture", "test", "existing-server", 30_u64),
+        };
+        save_extension_silent_in(&config, entry.clone(), true).unwrap();
+        let mut replacement = entry.clone();
+        replacement.enabled = false;
+        assert!(save_extension_silent_in(&config, replacement, true).is_err());
+        assert_eq!(
+            stored_extension_entry(&config, "fixture").unwrap(),
+            Some(entry)
+        );
     }
 
     /// The write half of the rule above: an extension of the person's own that the next read

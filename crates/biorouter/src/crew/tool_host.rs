@@ -18,7 +18,7 @@
 //!   ([`crate::pending_user_action::user_proof_available`]). The same rule is applied where the
 //!   model's tool list is built, at dispatch, and again in the tool itself. A Claude Code or
 //!   Codex chat is such a chat too (owner ruling D3): its child is bridged the two tools from
-//!   the chat's own roster, each change still asks the person on a card, and a read takes the
+//!   the chat's own roster, changes that need approval ask the person on a card, and a read takes the
 //!   bridge's capability (Public). The extension checks that `action` is one of the tool's
 //!   actions and that `params` is an object, and nothing else.
 //! * The **host** does everything else, with the same functions the HTTP routes call, so a
@@ -73,9 +73,9 @@ pub const READ_ACTIONS: &[&str] = &[
     "grants_list",
 ];
 
-/// What `crew__change` can do (AO-12's table, as the owner's D1 ruling amends it). Every one
-/// waits for the person: an ordinary change parks one proof-backed approval and runs only when
-/// they allow it, and `auth`, `credentials_unlock` and `credentials_init` park a card that opens
+/// What `crew__change` can do (AO-12's table, as the owner's D1 ruling amends it). Eligible
+/// requests can authorize one matching action. Other ordinary changes require proof-backed
+/// approval. Actions `auth`, `credentials_unlock` and `credentials_init` park a card that opens
 /// the person's own Sign in window or vault prompt, so what they type never reaches the chat.
 /// Deliberately absent, each a person-only control: daemon start and stop,
 /// `workspace bootstrap`, `enroll prepare` and `accept`, `connections prepare` and `save`, and
@@ -145,7 +145,7 @@ pub const CHANGE_ACTIONS: &[&str] = &[
 pub enum PersonTool {
     /// `crew__read`, annotated read-only.
     Read,
-    /// `crew__change`, annotated destructive. Every action waits for a person's approval.
+    /// `crew__change`, annotated destructive. The host handles authorization.
     Change,
 }
 

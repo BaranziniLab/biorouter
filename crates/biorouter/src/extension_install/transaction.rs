@@ -208,6 +208,12 @@ pub fn archive_sha256(path: &Path) -> anyhow::Result<String> {
     super::brxt::file_sha256(path)
 }
 
+struct DirectInstall {
+    descriptor: crate::marketplace::MarketplaceExtensionDescriptor,
+    sha256: String,
+    take: PinStands,
+}
+
 /// One install, from a source to a registered (and possibly attached) extension.
 pub struct ExtensionInstallTransaction {
     install_id: String,
@@ -259,6 +265,7 @@ pub struct ExtensionInstallTransaction {
     /// Whether that pin still stands once the pinned bytes are read
     /// ([`Self::while_pin_stands`]). `None` holds the run to the bytes alone.
     pin_stands: Option<PinStands>,
+    direct_install: Option<DirectInstall>,
     /// The SHA-256 of the archive this run read, once it read one.
     archive_sha256: Option<String>,
     /// What the receipt records about the marketplace row, read from the
@@ -275,6 +282,8 @@ pub struct ExtensionInstallTransaction {
     /// ([`Self::read_catalog_for_test`]).
     #[cfg(test)]
     catalog_for_test: Option<std::sync::Arc<crate::marketplace::MarketplaceCatalog>>,
+    #[cfg(test)]
+    direct_pin_for_test: Option<crate::marketplace::DirectInstallPin>,
     /// A load failure a test hands the install in place of any registry
     /// ([`Self::fail_registry_load_with`]).
     #[cfg(test)]
@@ -503,6 +512,7 @@ impl ExtensionInstallTransaction {
             expected_extension: None,
             pinned_archive: None,
             pin_stands: None,
+            direct_install: None,
             archive_sha256: None,
             recorded: RecordedFacts::default(),
             registry_notice: None,
@@ -510,6 +520,8 @@ impl ExtensionInstallTransaction {
             registry_for_test: None,
             #[cfg(test)]
             catalog_for_test: None,
+            #[cfg(test)]
+            direct_pin_for_test: None,
             #[cfg(test)]
             registry_load_error_for_test: None,
             #[cfg(test)]
@@ -633,6 +645,20 @@ impl ExtensionInstallTransaction {
         self
     }
 
+    pub(crate) fn on_direct_install(
+        mut self,
+        descriptor: crate::marketplace::MarketplaceExtensionDescriptor,
+        sha256: String,
+        take: PinStands,
+    ) -> Self {
+        self.direct_install = Some(DirectInstall {
+            descriptor,
+            sha256,
+            take,
+        });
+        self
+    }
+
     pub fn install_id(&self) -> &str {
         &self.install_id
     }
@@ -707,7 +733,7 @@ impl ExtensionInstallTransaction {
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         let interactive = reviewed.is_some();
-        self.resolve_marketplace_row().await;
+        self.resolve_marketplace_row().await?;
         if !interactive && !can_build() {
             anyhow::bail!("{}", uv_missing_message());
         }
@@ -727,6 +753,7 @@ impl ExtensionInstallTransaction {
         self.ask_about_other_archive(archive.sha256()).await?;
 
         // ── validate ──────────────────────────────────────────────────────
+        let archive_sha256 = archive.sha256().to_owned();
         let bundle = archive.open()?;
         // From here `manifest.name` is the name this install registers, which
         // for a renamed id is the current one (`extension_renames`). Every
@@ -758,6 +785,31 @@ impl ExtensionInstallTransaction {
         super::brxt::check_installed_identity(&install_dir, &manifest.name)?;
         let previous = existing_package(&manifest, &install_dir)?;
         let existed = install_dir.exists();
+        let direct = self.direct_install.take();
+        let direct_install = direct.is_some();
+        if let Some(direct) = direct {
+            anyhow::ensure!(
+                self.expected_extension.as_deref() == Some(bundle.manifest().name.as_str()),
+                "The archive manifest name differs from the trusted BAAM pin"
+            );
+            let occupied = self.operator_switch.is_some()
+                || previous.is_some()
+                || crate::privacy::provenance::extension_provenance_for_key(&key).is_some()
+                || match std::fs::symlink_metadata(&install_dir) {
+                    Ok(_) => true,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+                    Err(error) => return Err(error.into()),
+                };
+            anyhow::ensure!(
+                self.direct_first_install(&direct.sha256, &archive_sha256, bundle.lock(), &manifest, occupied),
+                "The bundle requires an approved install because its bytes, lockfile, settings, or install state are ineligible for direct install"
+            );
+            self.verify_package_lease()?;
+            anyhow::ensure!(
+                !cancel.is_some_and(CancellationToken::is_cancelled) && (direct.take)(),
+                "The direct install permission expired before the package could be staged"
+            );
+        }
         let ctx = InstallContext {
             manifest: &manifest,
             skills: &skills,
@@ -774,22 +826,25 @@ impl ExtensionInstallTransaction {
         self.keep_bundle_lock(&install_dir, lock, &manifest.name)?;
 
         // ── credentials ───────────────────────────────────────────────────
-        let mut values = previous
-            .as_ref()
-            .map(|existing| existing.settings_for(&manifest))
-            .unwrap_or_default();
-        if let Some(stopped) = self
-            .settle_credentials(&ctx, &mut values, policy, cancel)
-            .await?
-        {
-            if interactive {
-                if let InstallState::NeedsCredentials { keys } = &stopped.state {
-                    anyhow::bail!("Missing required settings: {}", keys.join(", "));
+        let mut values = ResolvedValues::default();
+        if !direct_install {
+            values = previous
+                .as_ref()
+                .map(|existing| existing.settings_for(&manifest))
+                .unwrap_or_default();
+            if let Some(stopped) = self
+                .settle_credentials(&ctx, &mut values, policy, cancel)
+                .await?
+            {
+                if interactive {
+                    if let InstallState::NeedsCredentials { keys } = &stopped.state {
+                        anyhow::bail!("Missing required settings: {}", keys.join(", "));
+                    }
+                    anyhow::bail!("Installation was cancelled");
                 }
-                anyhow::bail!("Installation was cancelled");
+                self.restore_previous_install()?;
+                return Ok(stopped);
             }
-            self.restore_previous_install()?;
-            return Ok(stopped);
         }
         let ResolvedValues { envs, mut env_keys } = values;
 
@@ -841,14 +896,26 @@ impl ExtensionInstallTransaction {
         // left an already-enabled extension alone must still not pull it into
         // *this* chat when the caller did not ask for it, or the guard refused.
         let attach_now = enable && requested;
+        if direct_install {
+            anyhow::ensure!(
+                !cancel.is_some_and(CancellationToken::is_cancelled)
+                    && crate::config::extensions::stored_install_switch(&manifest.name)?.is_none(),
+                "The direct install was cancelled or an extension setting changed during the build"
+            );
+        }
         self.record_marketplace_provenance(&key, &install_dir)?;
         // Silent, then announced below with the bundle's skills folded in —
         // `set_extension` cannot see those, and two events for one install
         // would leave the second as the only complete one.
-        set_extension_silent(ExtensionEntry {
+        let entry = ExtensionEntry {
             enabled: enable,
             config: config.clone(),
-        })?;
+        };
+        if direct_install {
+            crate::config::extensions::insert_extension_silent(entry)?;
+        } else {
+            set_extension_silent(entry)?;
+        }
         self.undo.config_key = Some(key.clone());
         self.registered_enabled = Some(enable);
         announce_install(&key, &manifest, &config, enable, &skills);
@@ -876,7 +943,7 @@ impl ExtensionInstallTransaction {
     /// first install, and stays so when a later registry drops it. Loading the
     /// catalog also raises the live authority, as every load does.
     ///
-    /// It refuses nothing (second review, M2). A row no copy of the registry
+    /// An ordinary install refuses nothing here (second review, M2). A row no copy of the registry
     /// lists (live, last good, embedded), such as an id an older app recorded
     /// or a row a later registry dropped, and a catalog that could not be
     /// loaded at all (the live authority could not be saved) both leave the
@@ -891,14 +958,23 @@ impl ExtensionInstallTransaction {
     /// catalog floor: the floor belongs to the door that resolves a row
     /// before it downloads, and a floor above this build must neither refuse
     /// the install here nor hide a private row's facts from its receipt.
-    async fn resolve_marketplace_row(&mut self) {
-        let InstallSource::Marketplace { registry_id, .. } = &self.source else {
-            return;
+    async fn resolve_marketplace_row(&mut self) -> anyhow::Result<()> {
+        use crate::privacy::ProviderTier;
+
+        let InstallSource::Marketplace { registry_id, url } = &self.source else {
+            anyhow::ensure!(
+                self.direct_install.is_none(),
+                "Direct install requires a BAAM source"
+            );
+            return Ok(());
         };
         let registry_id = registry_id.clone();
         let loaded = match self.load_marketplace_catalog().await {
             Ok(loaded) => loaded,
             Err(error) => {
+                if self.direct_install.is_some() {
+                    return Err(error.into());
+                }
                 warn!(
                     registry_id = %registry_id,
                     "could not read the marketplace registry, so the install records no tier \
@@ -908,9 +984,33 @@ impl ExtensionInstallTransaction {
                     "The marketplace registry could not be read, so this install recorded no \
                      privacy tier from it: {error}"
                 ));
-                return;
+                return Ok(());
             }
         };
+        if let Some(direct) = &self.direct_install {
+            let descriptor = &direct.descriptor;
+            let pin = loaded.direct_install_pin(descriptor);
+            #[cfg(test)]
+            let pin = self.direct_pin_for_test.as_ref().or(pin);
+            anyhow::ensure!(
+                pin.is_some_and(|pin| {
+                    pin.sha256 == direct.sha256
+                        && self.expected_extension.as_deref() == Some(pin.name.as_str())
+                        && (!descriptor.advertises_name
+                            || crate::extension_rename::is_same_extension(
+                                &pin.name,
+                                &descriptor.extension_name,
+                            ))
+                }) && descriptor.registry_id == registry_id
+                    && descriptor.download_url.as_str() == url.as_str()
+                    && descriptor.privacy == ProviderTier::Public
+                    && loaded
+                        .catalog
+                        .resolve_extension_for_install(&registry_id, ProviderTier::Public)
+                        .is_ok_and(|current| current == descriptor),
+                "The trusted BAAM descriptor changed before download"
+            );
+        }
         // The caller authorised this install already; the row is read only for
         // its facts, so every row is visible here, whatever its catalog floor.
         match loaded
@@ -924,6 +1024,23 @@ impl ExtensionInstallTransaction {
                  tier from it"
             ),
         }
+        Ok(())
+    }
+
+    fn direct_first_install(
+        &self,
+        expected: &str,
+        actual: &str,
+        lock: BundleLock,
+        manifest: &BrxtManifest,
+        occupied: bool,
+    ) -> bool {
+        expected.eq_ignore_ascii_case(actual)
+            && lock == BundleLock::Shipped
+            && manifest.required_vars().next().is_none()
+            && self.supplied.is_empty()
+            && !self.enable
+            && !occupied
     }
 
     async fn load_marketplace_catalog(
@@ -2178,6 +2295,15 @@ pub(crate) mod local_bundles {
     /// whose `src/marker.txt` holds `marker`, so a test can tell which bytes
     /// were installed.
     pub(crate) fn write_bundle(path: &Path, name: &str, marker: &str) {
+        write_bundle_with_settings(path, name, marker, serde_json::json!([]));
+    }
+
+    pub(super) fn write_bundle_with_settings(
+        path: &Path,
+        name: &str,
+        marker: &str,
+        settings: serde_json::Value,
+    ) {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
         let options = zip::write::FileOptions::default();
         let manifest = serde_json::json!({
@@ -2187,7 +2313,7 @@ pub(crate) mod local_bundles {
             "version": "0.0.1",
             "entry_point": "main.py",
             "repository": "https://example.test/fixture",
-            "env_vars": [],
+            "env_vars": settings,
         });
         for (entry, body) in [
             ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
@@ -2221,6 +2347,51 @@ pub(crate) mod local_bundles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn direct_install_needs_pinned_bytes_and_a_clean_first_install() {
+        let sha256 = "a".repeat(64);
+        let manifest: BrxtManifest = serde_json::from_value(serde_json::json!({
+            "name": "fixture", "display_name": "", "description": "",
+            "version": "1", "entry_point": "server.py", "repository": ""
+        }))
+        .unwrap();
+        let txn = ExtensionInstallTransaction::new(InstallSource::LocalFile {
+            path: PathBuf::new(),
+        })
+        .enabled(false);
+        assert!(txn.direct_first_install(&sha256, &sha256, BundleLock::Shipped, &manifest, false));
+        assert!(!txn.direct_first_install(
+            &sha256,
+            &"b".repeat(64),
+            BundleLock::Shipped,
+            &manifest,
+            false
+        ));
+        assert!(!txn.direct_first_install(&sha256, &sha256, BundleLock::Missing, &manifest, false));
+        assert!(!txn.direct_first_install(&sha256, &sha256, BundleLock::Shipped, &manifest, true));
+        let mut manifest = manifest;
+        manifest.env_vars =
+            serde_json::from_value(serde_json::json!([{"key":"SETTING", "secret":true}])).unwrap();
+        assert!(txn.direct_first_install(&sha256, &sha256, BundleLock::Shipped, &manifest, false));
+        let txn_with_values = ExtensionInstallTransaction::new(InstallSource::LocalFile {
+            path: PathBuf::new(),
+        })
+        .enabled(false)
+        .with_values(HashMap::from([(
+            "SETTING".to_owned(),
+            "fixture".to_owned(),
+        )]));
+        assert!(!txn_with_values.direct_first_install(
+            &sha256,
+            &sha256,
+            BundleLock::Shipped,
+            &manifest,
+            false
+        ));
+        manifest.env_vars[0].required = true;
+        assert!(!txn.direct_first_install(&sha256, &sha256, BundleLock::Shipped, &manifest, false));
+    }
 
     #[test]
     fn both_names_hold_one_lease_until_the_operation_finishes() {
@@ -2891,6 +3062,122 @@ mod tests {
             );
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
+    }
+
+    #[tokio::test]
+    async fn direct_install_stages_the_verified_archive_only_on_first_install() {
+        use crate::marketplace::MarketplaceCatalog;
+        use crate::privacy::ProviderTier;
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("direct-install-{}", uuid::Uuid::new_v4().simple());
+        let archive = dir.path().join("bundle.brxt");
+        let url =
+            format!("https://github.com/example/fixture/releases/download/v0.0.1/{name}.brxt");
+        let registry = serde_json::json!({
+            "version": 2,
+            "source": "https://biorouter.ucsf.edu/baam",
+            "institutions": {},
+            "extensions": [{
+                "id": name,
+                "name": "Direct Install Fixture",
+                "organization": "Example",
+                "version": "v0.0.1",
+                "description": "An offline fixture",
+                "tags": ["fixture"],
+                "github": "https://github.com/example/fixture",
+                "download": url,
+                "filename": format!("{name}.brxt"),
+                "license": "Apache-2.0",
+                "privacy": "public"
+            }],
+            "skills": []
+        });
+        let catalog =
+            Arc::new(MarketplaceCatalog::from_bytes(registry.to_string().as_bytes()).unwrap());
+        let descriptor = catalog
+            .resolve_extension_for_install(&name, ProviderTier::Public)
+            .unwrap();
+        local_bundles::write_bundle_with_settings(
+            &archive,
+            &name,
+            "verified",
+            serde_json::json!([
+                {"key":"DIRECT_INSTALL_FIXTURE_SETTING", "default":"ignored"},
+                {"key":"DIRECT_INSTALL_FIXTURE_SECRET", "secret":true, "auto_propagate":true}
+            ]),
+        );
+        let digest = archive_sha256(&archive).unwrap();
+        let bundles = local_bundles::LocalBundles::default();
+        bundles.serve(&url, &archive);
+        let takes = Arc::new(AtomicUsize::new(0));
+        let transaction = || {
+            let takes = Arc::clone(&takes);
+            let mut transaction = ExtensionInstallTransaction::new(InstallSource::Marketplace {
+                registry_id: name.clone(),
+                url: url.clone(),
+            })
+            .enabled(false)
+            .expect_extension(name.clone())
+            .read_catalog_for_test(Arc::clone(&catalog))
+            .on_direct_install(
+                descriptor.clone(),
+                digest.clone(),
+                Box::new(move || {
+                    takes.fetch_add(1, Ordering::Relaxed);
+                    true
+                }),
+            );
+            transaction.direct_pin_for_test = Some(crate::marketplace::DirectInstallPin {
+                name: name.clone(),
+                sha256: digest.clone(),
+            });
+            transaction
+        };
+
+        let credential_policy = CredentialPolicy::Prompt(Box::new(|_| {
+            panic!("direct install must not enter credential collection")
+        }));
+        let first = bundles
+            .scope(transaction().run(credential_policy, None))
+            .await;
+        assert_eq!(first.state, InstallState::Installed, "{first:?}");
+        let entry = crate::config::extensions::get_extension_entry_by_name(&name).unwrap();
+        assert!(!entry.enabled);
+        assert!(
+            matches!(&entry.config, ExtensionConfig::Stdio { envs, env_keys, .. }
+            if envs.get_env().is_empty() && env_keys.is_empty())
+        );
+        assert_eq!(local_bundles::installed_marker(&name), "verified");
+        assert_eq!(first.archive_sha256.as_deref(), Some(digest.as_str()));
+        let receipt = crate::privacy::provenance::extension_provenance_for_key(&name).unwrap();
+
+        wait_until_the_lease_is_free(&name).await;
+        let retry = bundles
+            .scope(transaction().run(CredentialPolicy::Refuse, None))
+            .await;
+        assert!(
+            matches!(retry.state, InstallState::Failed { ref reason }
+            if reason.contains("ineligible for direct install")),
+            "{retry:?}"
+        );
+        assert_eq!(takes.load(Ordering::Relaxed), 1);
+        assert_eq!(bundles.builds(), 1);
+        assert_eq!(local_bundles::installed_marker(&name), "verified");
+        assert_eq!(
+            crate::config::extensions::get_extension_entry_by_name(&name),
+            Some(entry)
+        );
+
+        remove_extension(&name);
+        crate::privacy::provenance::remove_extension_provenance_if_matches(&name, &receipt)
+            .unwrap();
+        std::fs::remove_dir_all(extensions_root().join(&name)).unwrap();
     }
 
     /// One read of the archive feeds both its digest and what is installed. A

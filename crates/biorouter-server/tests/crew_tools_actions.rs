@@ -33,13 +33,19 @@ use axum::{
     http::{Request, StatusCode},
     Router,
 };
+use biorouter::agents::{Agent, AgentEvent, ExtensionConfig, SessionConfig};
+use biorouter::config::BioRouterMode;
+use biorouter::conversation::message::Message;
 use biorouter::crew::tool_host::{self, PersonTool, PersonToolCall, CHANGE_ACTIONS, READ_ACTIONS};
 use biorouter::pending_user_action::PendingUserActions;
+use biorouter::permission::direct_request::{self, DirectRequest, Intent};
 use biorouter::privacy::affiliation::ModelAffiliation;
 use biorouter::privacy::{CallCapability, ProviderTier, SessionClassification};
 use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage};
 use biorouter::session::session_manager::SessionType;
+use biorouter_server::routes::crew_tools::bind_direct_request;
 use biorouter_server::state::AppState;
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use serial_test::serial;
@@ -579,6 +585,7 @@ async fn classification(session: &str) -> SessionClassification {
 struct Model {
     tier: ProviderTier,
     affiliation: Option<ModelAffiliation>,
+    request: std::sync::Mutex<Option<rmcp::model::CallToolRequestParams>>,
 }
 
 #[async_trait::async_trait]
@@ -613,7 +620,14 @@ impl Provider for Model {
         (biorouter::conversation::message::Message, ProviderUsage),
         biorouter::providers::errors::ProviderError,
     > {
-        unreachable!("the person tools never ask a model")
+        let answer = match self.request.lock().unwrap().take() {
+            Some(request) => Message::assistant().with_tool_request("crew-fixture", Ok(request)),
+            None => Message::assistant().with_text("Done."),
+        };
+        Ok((
+            answer,
+            ProviderUsage::new("synthetic".into(), Default::default()),
+        ))
     }
 }
 
@@ -622,6 +636,7 @@ async fn sampled(tier: ProviderTier, affiliation: Option<ModelAffiliation>) -> C
         Arc::new(tokio::sync::Mutex::new(Some(Arc::new(Model {
             tier,
             affiliation,
+            request: Default::default(),
         }))));
     CallCapability::sample(&provider).await
 }
@@ -680,6 +695,19 @@ async fn call(
     params: Value,
     answers: &[&str],
 ) -> Called {
+    call_with_intent(session, capability, tool, action, params, answers, None).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn call_with_intent(
+    session: &str,
+    capability: CallCapability,
+    tool: PersonTool,
+    action: &str,
+    params: Value,
+    answers: &[&str],
+    intent: Option<Intent>,
+) -> Called {
     let host = tool_host::get().expect("the host is installed");
     let call = PersonToolCall {
         tool,
@@ -691,8 +719,12 @@ async fn call(
         cancel: CancellationToken::new(),
         approvals: Arc::clone(PendingUserActions::global()),
     };
-    let task =
-        tokio::spawn(async move { host.call(call).await.map_err(|error| error.to_string()) });
+    let task = tokio::spawn(async move {
+        let Some(intent) = intent else {
+            return host.call(call).await.map_err(|error| error.to_string());
+        };
+        dispatch_direct_call(call, intent).await
+    });
     let mut cards = Vec::new();
     let mut answered = std::collections::HashSet::new();
     loop {
@@ -726,6 +758,107 @@ async fn call(
         answer: task.await.expect("the call ran"),
         cards,
     }
+}
+
+async fn direct_agent(session: &str) -> Arc<Agent> {
+    let agent = state()
+        .await
+        .get_agent_for_route(session.to_owned())
+        .await
+        .unwrap();
+    agent.set_mode(BioRouterMode::Auto);
+    agent
+        .add_extension(ExtensionConfig::Platform {
+            name: "crew".into(),
+            description: "Crew".into(),
+            bundled: Some(true),
+            available_tools: vec![],
+        })
+        .await
+        .unwrap();
+    agent
+}
+
+async fn dispatch_direct_call(call: PersonToolCall, intent: Intent) -> Result<Value, String> {
+    let session = call.session_id;
+    let agent = state()
+        .await
+        .peek_agent(&session)
+        .await
+        .expect("live fixture agent");
+    let private = classification(&session).await == SessionClassification::Private;
+    let request = rmcp::model::CallToolRequestParams {
+        task: None,
+        name: "crew__change".into(),
+        arguments: json!({"action": call.action, "params": call.params})
+            .as_object()
+            .cloned(),
+        meta: None,
+    };
+    let provider = Model {
+        tier: if private {
+            ProviderTier::Private
+        } else {
+            ProviderTier::Public
+        },
+        affiliation: private.then_some(ModelAffiliation::Local),
+        request: std::sync::Mutex::new(Some(request)),
+    };
+    agent
+        .update_provider(Arc::new(provider), &session)
+        .await
+        .unwrap();
+    let cancel = call.cancel;
+    let token = agent
+        .reserve_direct_request(&cancel)
+        .expect("the fixture Auto agent reserves direct admission");
+    let request = DirectRequest::new(session.clone(), intent, token);
+    direct_request::scope(Some(request), async {
+        let mut stream = agent
+            .reply(
+                Message::user().with_text("Run the synthetic Crew request."),
+                SessionConfig {
+                    id: session,
+                    schedule_id: None,
+                    max_turns: Some(3),
+                    max_tool_calls: Some(3),
+                    budget: None,
+                    retry_config: None,
+                    reasoning_effort: None,
+                },
+                Some(cancel),
+            )
+            .await
+            .expect("the fixture turn starts");
+        let mut answer = Err("no Crew tool response".into());
+        while let Some(event) = stream.next().await {
+            if let AgentEvent::Message(message) = event.expect("the fixture turn runs") {
+                for response in message
+                    .content
+                    .iter()
+                    .filter_map(|content| content.as_tool_response())
+                {
+                    answer = match &response.tool_result {
+                        Ok(result) => {
+                            let text = result
+                                .content
+                                .iter()
+                                .find_map(|part| part.as_text())
+                                .map_or("", |part| part.text.as_str());
+                            if result.is_error == Some(true) {
+                                Err(text.to_owned())
+                            } else {
+                                serde_json::from_str(text).map_err(|error| error.to_string())
+                            }
+                        }
+                        Err(error) => Err(error.to_string()),
+                    };
+                }
+            }
+        }
+        answer
+    })
+    .await
 }
 
 /// [`call`] with one card, answered with `answer` only after `meanwhile` ran while it waited:
@@ -3561,4 +3694,142 @@ fn connection_changes_answer_the_connection_s_id() {
         assert_eq!(connected.ok()["connection_id"], connection.id.as_str());
         remove(&connection).await;
     });
+}
+
+#[test]
+#[serial]
+fn admitted_crew_request_connects_and_posts_only_the_exact_literal() {
+    run(async {
+        const WORKSPACE: &str = "3f2a9c1e-77b0-4d4e-8a11-0000000d0055";
+        const CHANNEL: &str = "3f2a9c1e-77b0-4d4e-8a11-0000000d0056";
+        const HOST: &str = "direct-request.example.test";
+        let mut view = snapshot("private", true);
+        view["workspace"]["id"] = json!(WORKSPACE);
+        view["channels"][0]["id"] = json!(CHANNEL);
+        view["teams"][0]["general_channel_id"] = json!(CHANNEL);
+        let connection = workspace(HOST, false, scenario(WORKSPACE, "private", view.clone())).await;
+        let session = chat("direct crew request").await;
+        direct_agent(&session).await;
+
+        crew().disconnect(&connection.id).await.unwrap();
+        let connected = call_with_intent(
+            &session,
+            public(),
+            PersonTool::Change,
+            "connect",
+            json!({"connection": connection.name}),
+            &[],
+            Some(
+                bind_direct_request(Intent::Connect {
+                    connection: connection.name.clone(),
+                })
+                .await
+                .expect("saved named connection"),
+            ),
+        )
+        .await;
+        assert!(connected.cards.is_empty());
+        assert_eq!(connected.ok()["connection_id"], connection.id.as_str());
+
+        let crossing_chat = private_chat("crossing direct crew request").await;
+        direct_agent(&crossing_chat).await;
+        let crossing = call_with_intent(
+            &crossing_chat,
+            private_local().await,
+            PersonTool::Change,
+            "send",
+            on(&connection, json!({"channel": CHANNEL, "text": "ready"})),
+            &[],
+            Some(bind_send(&connection, CHANNEL).await),
+        )
+        .await;
+        crossing.refusal();
+        assert_eq!(crossing.cards.len(), 1);
+        assert!(crossing.cards[0]
+            .prompt
+            .contains("private-to-public crossing"));
+        assert!(sent(HOST, "message.post").is_empty());
+
+        for (selector, text, expect_card) in [
+            (CHANNEL, "ready ", true),
+            (CHANNEL, "ready", false),
+            ("#general", "ready", false),
+        ] {
+            let prior_posts = sent(HOST, "message.post").len();
+            let posted = call_with_intent(
+                &session,
+                public(),
+                PersonTool::Change,
+                "send",
+                on(&connection, json!({"channel": selector, "text": text})),
+                &[],
+                Some(bind_send(&connection, selector).await),
+            )
+            .await;
+            if expect_card {
+                posted.refusal();
+                assert_eq!(posted.cards.len(), 1);
+                assert_eq!(sent(HOST, "message.post").len(), prior_posts);
+            } else {
+                assert!(posted.cards.is_empty());
+                assert_eq!(posted.ok()["message_id"], "m-new");
+                let frames = sent(HOST, "message.post");
+                assert_eq!(frames.len(), prior_posts + 1);
+                let frame = frames.last().unwrap();
+                assert_eq!(frame["params"]["channel_id"], CHANNEL);
+                assert_eq!(frame["params"]["body"], text);
+            }
+        }
+        let attachment = local_folder("direct-request").join("example.txt");
+        fs::write(&attachment, "fixture").unwrap();
+        let posts = sent(HOST, "message.post").len();
+        for mut params in [
+            json!({"attachments": [attachment]}),
+            json!({"references": ["/data/lab/example.txt"]}),
+        ] {
+            params["channel"] = json!("#general");
+            params["text"] = json!("ready");
+            let guarded = call_with_intent(
+                &session,
+                public(),
+                PersonTool::Change,
+                "send",
+                on(&connection, params),
+                &[],
+                Some(bind_send(&connection, "#general").await),
+            )
+            .await;
+            guarded.refusal();
+            assert_eq!(guarded.cards.len(), 1);
+            assert_eq!(sent(HOST, "message.post").len(), posts);
+            assert!(sent(HOST, "reference.create").is_empty());
+        }
+
+        view["channels"][1]["name"] = json!("general");
+        stage(HOST, &scenario(WORKSPACE, "private", view));
+        let prior_posts = sent(HOST, "message.post").len();
+        let ambiguous = call_with_intent(
+            &session,
+            public(),
+            PersonTool::Change,
+            "send",
+            on(&connection, json!({"channel": "#general", "text": "ready"})),
+            &[],
+            Some(bind_send(&connection, "#general").await),
+        )
+        .await;
+        ambiguous.refusal();
+        assert_eq!(sent(HOST, "message.post").len(), prior_posts);
+        remove(&connection).await;
+    });
+}
+
+async fn bind_send(connection: &biorouter::crew::Connection, selector: &str) -> Intent {
+    bind_direct_request(Intent::Send {
+        connection: connection.id.clone(),
+        channel: selector.trim_start_matches('#').to_owned(),
+        text: "ready".into(),
+    })
+    .await
+    .expect("literal send to saved connection")
 }

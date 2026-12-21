@@ -15,7 +15,11 @@ import { SearchView } from './conversation/SearchView';
 import ProgressiveMessageList from './ProgressiveMessageList';
 import { PendingToolCallList } from './PendingToolCallCard';
 import { MainPanelLayout } from './Layout/MainPanelLayout';
-import ChatInput from './ChatInput';
+import ChatInput, { takeDirectComposerSubmit } from './ChatInput';
+import {
+  holdInitialComposerSubmit,
+  takeInitialComposerSubmit,
+} from '../utils/initialComposerSubmit';
 import { AgentCapabilityControls } from './agentControls/AgentCapabilityControls';
 import { deriveWorkingDirLocked } from './bottom_menu/DirSwitcher';
 import type { ScrollAreaHandle } from './ui/scroll-area';
@@ -1592,10 +1596,10 @@ function BaseChatContent({
     [steer, refuseWhileCrewHeld, withPanelLatched]
   );
   const heldSubmit = useCallback(
-    (text: string, attachments?: UserAttachment[]) =>
+    (text: string, attachments?: UserAttachment[], directComposerSubmit = false) =>
       refuseWhileCrewHeld()
         ? Promise.resolve(false)
-        : withPanelLatched(() => handleSubmit(text, attachments)),
+        : withPanelLatched(() => handleSubmit(text, attachments, directComposerSubmit)),
     [handleSubmit, refuseWhileCrewHeld, withPanelLatched]
   );
 
@@ -1780,7 +1784,8 @@ function BaseChatContent({
       initialMessage,
       initialAttachments,
       shouldStartAgent: searchParams.get('shouldStartAgent') === 'true',
-      submit: heldSubmit,
+      submit: (text, attachments) =>
+        heldSubmit(text, attachments, takeInitialComposerSubmit(sessionId, text, attachments)),
       clearRouterState: () =>
         navigate(location.pathname + location.search, {
           replace: true,
@@ -1851,6 +1856,7 @@ function BaseChatContent({
    * give-back either way: the composer's.
    */
   const handleFormSubmit = async (e: React.FormEvent): Promise<boolean> => {
+    const directComposerSubmit = takeDirectComposerSubmit(e);
     const customEvent = e as unknown as CustomEvent;
     const textValue = customEvent.detail?.value || '';
     const attachments = customEvent.detail?.attachments ?? [];
@@ -1907,6 +1913,7 @@ function BaseChatContent({
         }
         adoptDraftReasoningEffort(effortScope, newSession.id, submittedEffort);
         customEvent.detail?.onAcceptedSession?.(newSession.id);
+        if (directComposerSubmit) holdInitialComposerSubmit(newSession.id, textValue);
         navigateToRoute(
           navigate,
           `/pair?resumeSessionId=${newSession.id}`,
@@ -1936,7 +1943,11 @@ function BaseChatContent({
     }
     // The composer holds itself; a queued message, a compact and a steer that fell back to a send
     // arrive here instead, and are handed back rather than refused by the daemon (F1).
-    return submitAndReturnToBottom({ sessionId, submit: heldSubmit }, textValue, attachments);
+    return submitAndReturnToBottom<UserAttachment[]>(
+      { sessionId, submit: (text, files) => heldSubmit(text, files, directComposerSubmit) },
+      textValue,
+      attachments
+    );
   };
 
   // `tokenState` is what moves in a live chat: `session` is the row the chat was
