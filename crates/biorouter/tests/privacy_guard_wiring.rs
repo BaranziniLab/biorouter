@@ -3632,7 +3632,14 @@ const TURN_PROVIDER_HOLDERS: &[TurnProviderHolder] = &[
                 "re-binds the same provider under the same name to move it into the stream",
             ),
             ("begin_cache_request", HandOff::Follow, ""),
+            ("open_provider_stream", HandOff::Follow, ""),
         ],
+    },
+    TurnProviderHolder {
+        file: "crates/biorouter/src/agents/reply_parts.rs",
+        signature: "async fn open_provider_stream(",
+        names: &["provider"],
+        hand_offs: &[],
     },
     TurnProviderHolder {
         file: "crates/biorouter/src/agents/cache_keepalive.rs",
