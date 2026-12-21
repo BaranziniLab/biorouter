@@ -964,6 +964,31 @@ async fn trusted_marketplace_extension(
     resolve_marketplace_extension(&loaded.catalog, registry_id, caller)
 }
 
+// A fresh retry ticket only speaks for this chat. Check the pinned package
+// before download. The transaction checks again under the package lease.
+fn direct_install_target_is_vacant(manifest_name: &str) -> bool {
+    use crate::config::extensions::{name_to_key, stored_install_switch};
+    use crate::extension_install::brxt::{extensions_root, validate_extension_name};
+
+    let name = crate::extension_rename::installed_name(manifest_name);
+    if validate_extension_name(&name).is_err() || !matches!(stored_install_switch(&name), Ok(None))
+    {
+        return false;
+    }
+    let root = extensions_root();
+    let key = name_to_key(&name);
+    crate::config::extension_renames::all_keys(&key)
+        .into_iter()
+        .all(|id| {
+            let folder = if id == key { name.as_str() } else { id };
+            crate::privacy::provenance::extension_provenance_for_key(id).is_none()
+                && matches!(
+                    std::fs::symlink_metadata(root.join(folder)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound
+                )
+        })
+}
+
 /// The install a marketplace row starts: the row's bundle, from the row's
 /// address, held to the extension the row names.
 ///
@@ -3273,7 +3298,8 @@ impl ExtensionManagerClient {
             && exact_install_only
             && matches!(plan.as_ref(), Some((InstallApproval::Fresh, _))))
         .then(|| loaded.direct_install_pin(&approved))
-        .flatten();
+        .flatten()
+        .filter(|pin| direct_install_target_is_vacant(&pin.name));
 
         let mut retry = if direct_pin.is_some() {
             None
@@ -5006,6 +5032,34 @@ mod tests {
                 available_tools: Vec::new(),
             },
         }
+    }
+
+    #[test]
+    fn direct_install_checks_disabled_switches_and_receipts_even_without_a_package_folder() {
+        use crate::privacy::provenance::{record, ExtensionProvenance};
+
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let root = crate::extension_install::brxt::extensions_root();
+        let name = "disabled-install";
+        assert!(direct_install_target_is_vacant(name));
+        let mut entry = package_entry(name, &root.join(name));
+        entry.enabled = false;
+        crate::config::extensions::try_set_extension(entry).unwrap();
+        assert!(!direct_install_target_is_vacant(name));
+
+        let name = "receipt-only";
+        assert!(direct_install_target_is_vacant(name));
+        record(
+            name,
+            ExtensionProvenance {
+                registry_id: name.to_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(!direct_install_target_is_vacant(name));
     }
 
     fn package_provenance(
@@ -9357,15 +9411,11 @@ mod install_retry_wiring_tests {
         }
     }
 
-    #[tokio::test]
-    async fn direct_install_refuses_bytes_substituted_at_the_bundled_release_url() {
-        use crate::permission::direct_request::{self, DirectRequest, Intent};
-
-        let _root = crate::test_sandbox::pin_sandbox_path_root();
-        let dir = tempfile::tempdir().unwrap();
-        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
-        let daemon = daemon(&sessions, dir.path());
-        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+    fn direct_install_fixture() -> (
+        Arc<MarketplaceCatalog>,
+        MarketplaceExtensionDescriptor,
+        &'static crate::marketplace::DirectInstallPin,
+    ) {
         let mut loaded = MarketplaceCatalogLoad::embedded_for_test();
         loaded.source = crate::marketplace::MarketplaceCatalogSource::Live;
         let (entry, pin) = loaded
@@ -9381,6 +9431,86 @@ mod install_retry_wiring_tests {
                 loaded.direct_install_pin(entry).map(|pin| (entry, pin))
             })
             .expect("an installable bundled row has a manifest pin");
+        let entry = entry.clone();
+        (Arc::new(loaded.catalog), entry, pin)
+    }
+
+    #[tokio::test]
+    async fn direct_install_in_a_fresh_chat_asks_before_downloading_to_an_occupied_target() {
+        use crate::permission::direct_request::{self, DirectRequest, Intent};
+
+        // A real release pin fixes the package name, so give it a private install root.
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = Arc::new(daemon(&sessions, dir.path()));
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let (catalog, entry, pin) = direct_install_fixture();
+        let target = crate::extension_install::brxt::extensions_root()
+            .join(crate::extension_rename::installed_name(&pin.name));
+        std::fs::create_dir_all(&target).unwrap();
+        let marker = target.join("prior");
+        std::fs::write(&marker, b"previous package").unwrap();
+
+        let bundles = LocalBundles::default();
+        let cancel = CancellationToken::new();
+        let request = DirectRequest::new(
+            chat.clone(),
+            Intent::Install {
+                registry_id: entry.registry_id.clone(),
+                enable: false,
+            },
+            cancel.clone(),
+        );
+        let sender = daemon.clone();
+        let session = chat.clone();
+        let handler = async move {
+            let args = serde_json::json!({"registry_id": entry.registry_id});
+            sender
+                .client
+                .handle_install_extension(
+                    args.as_object().cloned(),
+                    session,
+                    CallCapability::for_test(ProviderTier::Public, true),
+                    cancel,
+                )
+                .await
+        };
+        let attempt = direct_request::scope(Some(request), async {
+            let mut dispatch = direct_request::carry(
+                &chat,
+                INSTALL_EXTENSION_TOOL,
+                BioRouterMode::Auto,
+                Box::new(Box::pin(handler)),
+            );
+            tokio::select! {
+                _ = &mut dispatch => panic!("a previous package requires approval before download"),
+                card = answer_card(&daemon, &chat, Answer::Deny) => {
+                    card.assert_ordinary();
+                    assert!(!card.prompt.unwrap().contains("enable it in this chat"));
+                    dispatch.await
+                }
+            }
+        });
+        let result = TEST_REGISTRY.scope(catalog, bundles.scope(attempt)).await;
+        assert!(failure(result).contains("refused by the user"));
+        assert!(bundles.downloads().is_empty());
+        assert_eq!(bundles.builds(), 0);
+        assert_eq!(std::fs::read(&marker).unwrap(), b"previous package");
+    }
+
+    #[tokio::test]
+    async fn direct_install_refuses_bytes_substituted_at_the_bundled_release_url() {
+        use crate::permission::direct_request::{self, DirectRequest, Intent};
+
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(SessionManager::new(dir.path().join("store")));
+        let daemon = daemon(&sessions, dir.path());
+        let chat = new_chat(&sessions, dir.path(), SessionType::User).await;
+        let (catalog, entry, pin) = direct_install_fixture();
         let registry_id = entry.registry_id.clone();
         let url = entry.download_url.to_string();
         let archive = dir.path().join("substituted.brxt");
@@ -9388,7 +9518,6 @@ mod install_retry_wiring_tests {
         let bundles = LocalBundles::default();
         bundles.serve(&url, &archive);
         let client = Arc::new(daemon.client);
-        let catalog = Arc::new(loaded.catalog);
 
         // Omitted enable follows the install-only request. Explicit enablement
         // is a different operation and stays behind proof-backed confirmation.

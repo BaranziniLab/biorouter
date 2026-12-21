@@ -798,8 +798,8 @@ fn a_direct_crew_request_pins_the_account_workspace_and_message() {
     let named = bind_saved_intent(send("general"), std::slice::from_ref(&original));
     assert!(named.is_some());
     let mut snapshot = json!({
-        "workspace": {"id": original.workspace_id},
-        "channels": [{"id": channel, "name": "general"}],
+        "workspace": {"id": original.workspace_id, "mode":"private"},
+        "channels": [{"id": channel, "name": "general", "classification":"restricted"}],
         "totals": {"channels": 1},
     });
     assert!(named == resolved_send_intent(&original, &snapshot, "#general", channel, " ready "));
@@ -821,6 +821,53 @@ fn a_direct_crew_request_pins_the_account_workspace_and_message() {
     changed.name = original.name.clone();
     changed.id = "other-id".to_owned();
     assert!(bind_saved_intent(send(channel), &[original, changed]).is_none());
+}
+
+#[test]
+fn a_direct_crew_request_needs_a_listed_channel_and_known_privacy() {
+    use super::direct_request::resolved_send_intent;
+
+    let mut connection = saved("lab", "alice@leo");
+    connection.workspace_public_key =
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a".into();
+    let channel = "96a79cfc-578d-4f5a-b032-3b533453fc7c";
+    let hidden = "ed02edec-e0da-4b35-a38f-a5dd1f1f11a8";
+    let mut snapshot = json!({
+        "workspace": {"id": connection.workspace_id, "mode": "private"},
+        "channels": [{"id": channel, "name": "general", "classification": "restricted"}],
+        "totals": {"channels": 2},
+    });
+    let direct = |view: &Value, typed, resolved| {
+        resolved_send_intent(&connection, view, typed, resolved, "ready").is_some()
+    };
+    // A UUID can resolve even when the workspace only lists its first page of channels.
+    assert!(!direct(&snapshot, hidden, hidden));
+    assert!(direct(&snapshot, channel, channel));
+    assert!(!direct(&snapshot, "#general", channel));
+
+    snapshot["totals"]["channels"] = json!(1);
+    assert!(direct(&snapshot, "#general", channel));
+    for selector in [channel, "#general"] {
+        for unknown in [Value::Null, json!("unknown")] {
+            let mut missing_mode = snapshot.clone();
+            missing_mode["workspace"]["mode"] = unknown.clone();
+            assert!(!direct(&missing_mode, selector, channel));
+            let mut unclassified = snapshot.clone();
+            unclassified["channels"][0]["classification"] = unknown;
+            assert!(!direct(&unclassified, selector, channel));
+        }
+    }
+
+    let mut conflicting = snapshot["channels"][0].clone();
+    conflicting["name"] = json!("elsewhere");
+    conflicting["classification"] = json!("public_safe");
+    snapshot["channels"]
+        .as_array_mut()
+        .unwrap()
+        .push(conflicting);
+    snapshot["totals"]["channels"] = json!(2);
+    assert!(!direct(&snapshot, channel, channel));
+    assert!(!direct(&snapshot, "#general", channel));
 }
 
 #[test]

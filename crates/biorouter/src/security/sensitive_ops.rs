@@ -165,9 +165,9 @@
 //! a file tool's `delete`/`remove` argument says nothing about recursion and
 //! grading it would turn every `delete_file` into a candidate prompt.
 //! Criterion 6 also handles file tools with explicit delete verbs and literal
-//! inner tool calls. Its shell path accounts for an explicit developer-shell
-//! working directory as well as earlier changes of directory.
-//! Relative targets are resolved through any `cd` earlier in the same line:
+//! inner tool calls. All shell checks resolve targets from the developer
+//! shell's per-call working directory, without extending workspace trust.
+//! Deletion targets also follow any `cd` earlier in the same line:
 //! the incident arrived as `cd <dir> && rm -rf <relative>`, so a classifier that
 //! resolved against the session cwd would have missed the exact shape that
 //! motivated the rule ([`resolved_command_targets`]).
@@ -197,8 +197,9 @@
 //!     not worth a heuristic here, because this gate exists to catch a
 //!     *mistake*, not to withstand a path deliberately routed around it.
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -469,11 +470,16 @@ fn is_execute_code(tool_name: &str) -> bool {
 /// A sensitive **write** in a shell command line: any redirect target (`>` /
 /// `>>`), or the path argument of a mutating binary. Returns the finding phrase,
 /// or `None` for a read.
-fn command_writes_sensitively(command: &str, env: &EnvFacts, found: &mut Findings) {
+fn command_writes_sensitively(
+    command: &str,
+    env: &EnvFacts,
+    workspace: &EnvFacts,
+    found: &mut Findings,
+) {
     // Redirects are unconditional writes, wherever in the line they appear.
     for rt in redirect_targets(command) {
         let tp = normalize_for(env.platform, &rt, env);
-        if let Some(reason) = sensitivity_reason(&tp, env) {
+        if let Some(reason) = sensitivity_reason(&tp, workspace) {
             if found.push(write_finding(&tp.norm, reason)) {
                 return;
             }
@@ -486,7 +492,7 @@ fn command_writes_sensitively(command: &str, env: &EnvFacts, found: &mut Finding
             continue;
         }
         for hit in &seg.targets {
-            if let Some(reason) = sensitivity_reason(&hit.path, env) {
+            if let Some(reason) = sensitivity_reason(&hit.path, workspace) {
                 if found.push(write_finding(&hit.path.norm, reason)) {
                     return;
                 }
@@ -1030,7 +1036,25 @@ fn command_deletes_personal_files(
             Vec::new()
         }
     });
-    for target in targets {
+    for mut target in targets {
+        // The shared normalizer recognizes * and ?. A bracket pattern in a
+        // shell operand can begin even earlier in the path than those globs.
+        if target.raw.contains('[') {
+            let mut path = target.fixed_prefix.as_deref().unwrap_or(&target.norm);
+            let mut prefix = None;
+            while let Some((parent, component)) = path.rsplit_once('/') {
+                if component
+                    .split_once('[')
+                    .is_some_and(|(_, tail)| tail.contains(']'))
+                {
+                    prefix = Some(parent);
+                }
+                path = parent;
+            }
+            if let Some(prefix) = prefix {
+                target.fixed_prefix = Some(prefix.to_owned());
+            }
+        }
         if let Some(reason) = personal_file_deletion_reason(&target, env, session) {
             if found.push(reason) {
                 return;
@@ -1074,23 +1098,6 @@ fn tool_deletes_personal_files(
                 }
             }
         }
-    }
-
-    if let Some(command) = command_text_from(tool_name, args) {
-        if tool_name == "developer__shell" {
-            if let Some(directory) = args
-                .get("working_directory")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|directory| !directory.is_empty())
-            {
-                let mut here = env.clone();
-                here.cwd = normalize_for(env.platform, directory, env).norm;
-                command_deletes_personal_files(&command, &here, session, found);
-                return;
-            }
-        }
-        command_deletes_personal_files(&command, env, session, found);
     }
 }
 
@@ -1230,11 +1237,12 @@ fn collect_created_dirs(
             }
         }
     }
-    if let Some(command) = command_text_from(tool_name, args) {
+    if let Some(command) = tool_command(tool_name, args) {
+        let here = shell_env(env, shell_working_directory(tool_name, args));
         let targets = if strong_only {
-            strong_directory_creation_targets(&command, env)
+            strong_directory_creation_targets(&command, &here)
         } else {
-            directory_creation_targets(&command, env)
+            directory_creation_targets(&command, &here)
         };
         out.extend(targets.into_iter().map(|t| t.norm));
     }
@@ -1245,7 +1253,7 @@ fn collect_created_dirs(
     // Same reasoning disqualifies it from the replay-proof set entirely.
     if !strong_only && is_execute_code(tool_name) {
         if let Some(code) = args.get("code").and_then(Value::as_str) {
-            for literal in extract_string_literals(code) {
+            for (_, literal) in extract_string_literals(code) {
                 out.extend(
                     directory_creation_targets(&literal, env)
                         .into_iter()
@@ -1481,11 +1489,12 @@ fn established_directory_probe(
 fn command_deletes_established_directory(
     command: &str,
     env: &EnvFacts,
+    workspace: &EnvFacts,
     session: &CallSession<'_>,
     found: &mut Findings,
 ) {
     for target in recursive_delete_targets(command, env) {
-        if let Some(reason) = established_directory_reason(&target, session, env) {
+        if let Some(reason) = established_directory_reason(&target, session, workspace) {
             if found.push(reason) {
                 return;
             }
@@ -2142,24 +2151,62 @@ fn command_trusts_host_key(command: &str, env: &EnvFacts, found: &mut Findings) 
     }
 }
 
-/// Every criterion a shell command line can trip: the four path-classification
-/// ones (via [`command_writes_sensitively`]), criterion 7 (a host key trusted
-/// unchecked) and criterion 5 — and every hit of each, not the first.
+/// Developer shell labels and directories are data. In particular they must
+/// never serve as evidence that a previous command created a directory.
+fn tool_command<'a>(name: &str, args: &'a Map<String, Value>) -> Option<Cow<'a, str>> {
+    if name == "developer__shell" {
+        return args
+            .get("command")
+            .and_then(Value::as_str)
+            .map(Cow::Borrowed);
+    }
+    command_text_from(name, args).map(Cow::Owned)
+}
+
+fn shell_working_directory<'a>(name: &str, args: &'a Map<String, Value>) -> Option<&'a str> {
+    if !matches!(name, "developer__shell" | "shell") {
+        return None;
+    }
+    args.get("working_directory")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|directory| !directory.is_empty())
+}
+
+/// Match DeveloperServer::resolve_shell_cwd. The override is a literal path,
+/// not a shell token, so neither tilde nor variable expansion applies here.
+fn shell_env<'a>(workspace: &'a EnvFacts, directory: Option<&str>) -> Cow<'a, EnvFacts> {
+    let Some(directory) = directory else {
+        return Cow::Borrowed(workspace);
+    };
+    let mut here = workspace.clone();
+    here.cwd = Path::new(&workspace.cwd)
+        .join(directory)
+        .to_string_lossy()
+        .into_owned();
+    Cow::Owned(here)
+}
+
+/// The override determines where the command runs. Only the session workspace
+/// can grant trust or serve as the base for replaying earlier commands.
 fn command_findings(
     command: &str,
-    env: &EnvFacts,
+    workspace: &EnvFacts,
+    directory: Option<&str>,
     session: &CallSession<'_>,
     found: &mut Findings,
 ) {
-    command_writes_sensitively(command, env, found);
-    if found.is_full() {
-        return;
+    let here = shell_env(workspace, directory);
+    command_writes_sensitively(command, &here, workspace, found);
+    if !found.is_full() {
+        command_trusts_host_key(command, &here, found);
     }
-    command_trusts_host_key(command, env, found);
-    if found.is_full() {
-        return;
+    if !found.is_full() {
+        command_deletes_established_directory(command, &here, workspace, session, found);
     }
-    command_deletes_established_directory(command, env, session, found);
+    if !found.is_full() {
+        command_deletes_personal_files(command, &here, session, found);
+    }
 }
 
 /// Read the JS string / template literal that opens at `chars[start]` (a `"`,
@@ -2193,17 +2240,17 @@ fn read_string_literal(chars: &[char], start: usize) -> (String, usize) {
     (cur, i)
 }
 
-/// Extract the raw inner text of every JS string / template literal in a script.
+/// Extract the opening quote position and raw inner text of every JS string / template literal.
 /// Best-effort: interpolation (`${…}`) and other dynamic construction are not
 /// resolved (the documented gap).
-fn extract_string_literals(code: &str) -> Vec<String> {
+fn extract_string_literals(code: &str) -> Vec<(usize, String)> {
     let chars: Vec<char> = code.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;
     while i < chars.len() {
         if matches!(chars[i], '"' | '\'' | '`') {
             let (lit, next) = read_string_literal(&chars, i);
-            out.push(lit);
+            out.push((i, lit));
             i = next;
         } else {
             i += 1;
@@ -2280,6 +2327,7 @@ fn read_string_array(chars: &[char], open: usize) -> (Vec<String>, usize) {
 struct InnerCall {
     callee: String,
     args: Map<String, Value>,
+    command_position: Option<usize>,
 }
 
 /// The `key: "value"` / `key: ["a", "b"]` pairs of one call's argument span.
@@ -2290,8 +2338,9 @@ struct InnerCall {
 /// utility literal `"/"` sits inside `split(…)`, so it is never offered as this
 /// call's write target. (The nested call is still classified in its own right;
 /// [`extract_inner_calls`] visits it separately.)
-fn named_string_args(span: &[char]) -> Map<String, Value> {
+fn named_string_args(span: &[char]) -> (Map<String, Value>, Option<usize>) {
     let mut out = Map::new();
+    let mut command_position = None;
     let mut i = 0;
     while i < span.len() {
         if span[i] == '(' {
@@ -2337,6 +2386,9 @@ fn named_string_args(span: &[char]) -> Map<String, Value> {
         match span[j] {
             '"' | '\'' | '`' => {
                 let (lit, next) = read_string_literal(span, j);
+                if key == "command" {
+                    command_position = Some(j);
+                }
                 out.insert(key, Value::String(lit));
                 i = next;
             }
@@ -2355,7 +2407,7 @@ fn named_string_args(span: &[char]) -> Map<String, Value> {
             _ => i = j,
         }
     }
-    out
+    (out, command_position)
 }
 
 /// Every `callee(…)` call site in a script, paired with the named literal
@@ -2391,9 +2443,11 @@ fn extract_inner_calls(code: &str) -> Vec<InnerCall> {
         let Some(end) = matching_paren(&chars, j) else {
             continue;
         };
+        let (args, position) = named_string_args(&chars[j + 1..end]);
         out.push(InnerCall {
             callee: chars[start..i].iter().collect(),
-            args: named_string_args(&chars[j + 1..end]),
+            args,
+            command_position: position.map(|offset| j + 1 + offset),
         });
         // Deliberately do NOT skip past `end`: a call nested in the argument
         // span is a call site of its own and must be classified too.
@@ -2451,13 +2505,31 @@ fn mutating_path_writes(
 /// an unrelated `page.path.split("/")` therefore normalized the utility literal
 /// `"/"` to the filesystem root and parked Auto mode on an approval prompt.
 fn code_findings(code: &str, env: &EnvFacts, session: &CallSession<'_>, found: &mut Findings) {
-    for lit in extract_string_literals(code) {
-        command_findings(&lit, env, session, found);
+    let calls = extract_inner_calls(code);
+    // Match by source position. Identical command strings can run in different
+    // directories, and a separate copy in a variable still needs the fallback scan.
+    let directories: HashMap<_, _> = calls
+        .iter()
+        .filter_map(|call| {
+            Some((
+                call.command_position?,
+                shell_working_directory(&call.callee, &call.args)?,
+            ))
+        })
+        .collect();
+    for (position, lit) in extract_string_literals(code) {
+        command_findings(
+            &lit,
+            env,
+            directories.get(&position).copied(),
+            session,
+            found,
+        );
         if found.is_full() {
             return;
         }
     }
-    for call in extract_inner_calls(code) {
+    for call in calls {
         mutating_path_writes(&call.callee, &call.args, env, found);
         tool_deletes_personal_files(&call.callee, &call.args, env, session, found);
         if found.is_full() {
@@ -2516,8 +2588,14 @@ fn sensitive_operations_with_env(
 
     // 2. Shell command lines (developer/shell and any command-bearing tool).
     if !found.is_full() {
-        if let Some(command) = command_text_from(tool_name, args) {
-            command_findings(&command, env, session, &mut found);
+        if let Some(command) = tool_command(tool_name, args) {
+            command_findings(
+                &command,
+                env,
+                shell_working_directory(tool_name, args),
+                session,
+                &mut found,
+            );
         }
     }
 
@@ -2779,6 +2857,33 @@ mod tests {
                 &env,
             );
             assert!(findings.is_empty(), "{command}");
+        }
+    }
+
+    #[test]
+    fn shell_working_directory_personal_delete_matches_bracket_globs() {
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path().join("home");
+        let documents = home.join("Documents");
+        std::fs::create_dir_all(&documents).unwrap();
+        std::fs::write(documents.join("draft1.txt"), "draft").unwrap();
+        let env = EnvFacts::for_platform(
+            Platform::host(),
+            &fixture.path().to_string_lossy(),
+            &home.to_string_lossy(),
+        );
+        let session = CallSession::workspace_only(fixture.path());
+        for command in ["rm draft*.txt", "rm draft[12].txt"] {
+            let found = sensitive_operations_with_env(
+                "developer__shell",
+                &args(json!({"command": command, "working_directory": "home/Documents"})),
+                &session,
+                &env,
+            );
+            assert!(
+                found.describe().contains("personal files matching"),
+                "{command}"
+            );
         }
     }
 
@@ -3662,7 +3767,7 @@ record_result("ok");"#;
     /// almost every test below is really asking, and it stays spelled that way.
     fn command_writes_sensitively(command: &str, env: &EnvFacts) -> Option<String> {
         let mut found = Findings::default();
-        super::command_writes_sensitively(command, env, &mut found);
+        super::command_writes_sensitively(command, env, env, &mut found);
         found.into_reasons().into_iter().next()
     }
 
@@ -3691,9 +3796,15 @@ record_result("ok");"#;
     /// [`shell_finding`], keeping every hit — what the approval card is built
     /// from.
     fn shell_findings(command: &str, session: &CallSession<'_>) -> Findings {
-        let env = EnvFacts::host(&session.working_dir().to_string_lossy());
+        // These directory fixtures may live in a checkout under ~/Desktop.
+        // Personal-file deletion has separate fixtures with a synthetic home.
+        let env = EnvFacts::for_platform(
+            Platform::host(),
+            &session.working_dir().to_string_lossy(),
+            "",
+        );
         let mut found = Findings::default();
-        command_findings(command, &env, session, &mut found);
+        command_findings(command, &env, None, session, &mut found);
         found
     }
 
@@ -3737,6 +3848,142 @@ record_result("ok");"#;
 
     fn mkdir_history(id: &str, path: &Path) -> Vec<Message> {
         command_history(id, &format!("mkdir -p {}", path.display()), true)
+    }
+
+    #[tokio::test]
+    async fn shell_working_directory_escalates_direct_and_literal_deletes_in_auto() {
+        let scratch = Scratch::new();
+        let other = scratch.dir("other");
+        scratch.populated("other/analysis", 2);
+        let session = session_at(
+            scratch.path(),
+            chrono::Utc::now() + chrono::Duration::seconds(600),
+        );
+        let command = if cfg!(windows) {
+            "Remove-Item -Recurse analysis"
+        } else {
+            "rm -rf analysis"
+        };
+        let mut requests = Vec::new();
+        for (id, tool, input) in [
+            (
+                "relative",
+                "developer__shell",
+                json!({"command": command, "working_directory": " other "}),
+            ),
+            (
+                "absolute",
+                "developer__shell",
+                json!({"command": command, "working_directory": other, "background": true}),
+            ),
+            (
+                "literal",
+                "code_execution__execute_code",
+                json!({"code": format!("developer__shell({{command: '{command}', working_directory: 'other'}})")}),
+            ),
+            (
+                "imported",
+                "code_execution__execute_code",
+                json!({"code": format!("import {{ shell }} from 'developer'; shell({{working_directory: 'other', command: '{command}'}})")}),
+            ),
+        ] {
+            let mut request = shell_request(id, command);
+            let call = request.tool_call.as_mut().unwrap();
+            call.name = tool.into();
+            call.arguments = Some(args(input));
+            requests.push(request);
+        }
+        let results = SensitiveOpsInspector::unbound()
+            .inspect(&requests, &[], BioRouterMode::Auto, &session)
+            .await
+            .unwrap();
+        assert_eq!(results.len(), requests.len(), "{results:?}");
+        for result in results {
+            let InspectionAction::RequireApproval(Some(prompt)) = result.action else {
+                panic!("expected an approval prompt");
+            };
+            assert!(
+                prompt.contains("other/analysis") && prompt.contains("2 files"),
+                "{prompt}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_working_directory_keeps_history_relative_to_each_call() {
+        let scratch = Scratch::new();
+        scratch.repo("build");
+        scratch.repo("other/build");
+        let mut history = command_history(
+            "clone",
+            "git clone https://example.com/build.git build",
+            true,
+        );
+        for (created_in, unrelated) in [(".", "other"), ("other", ".")] {
+            if created_in == "other" {
+                let MessageContent::ToolRequest(request) = &mut history[0].content[0] else {
+                    panic!("expected tool request");
+                };
+                request
+                    .tool_call
+                    .as_mut()
+                    .unwrap()
+                    .arguments
+                    .as_mut()
+                    .unwrap()
+                    .insert("working_directory".into(), json!(created_in));
+            }
+            let session =
+                CallSession::new(scratch.path(), started_before_fixtures(), &history, &[]);
+            let classify_delete = |dir: &str| {
+                sensitive_file_operation(
+                    "developer__shell",
+                    &args(json!({"command":"rm -rf build", "working_directory":dir})),
+                    &session,
+                )
+            };
+            assert!(classify_delete(unrelated).is_some(), "{unrelated}");
+            assert_eq!(classify_delete(created_in), None, "{created_in}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_working_directory_anchors_writes_without_widening_workspace_trust() {
+        let env = nix_env();
+        let session = test_session();
+        for command in ["echo text > report", "touch report"] {
+            let input =
+                args(json!({"command": command, "working_directory": "/etc/example/subdir"}));
+            let found = sensitive_operations_with_env("developer__shell", &input, &session, &env);
+            assert!(
+                found.describe().contains("/etc/example/subdir/report"),
+                "{command}"
+            );
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_working_directory_literal_only_checks_the_directory_it_runs_in() {
+        let scratch = Scratch::new();
+        scratch.populated("analysis", 2);
+        scratch.dir("other");
+        let session = CallSession::new(scratch.path(), started_after_fixtures(), &[], &[]);
+        let classify = |code: &str| {
+            sensitive_file_operation(
+                "code_execution__execute_code",
+                &args(json!({"code":code})),
+                &session,
+            )
+        };
+        let literal = "developer__shell({command: 'rm -rf analysis', working_directory: 'other'})";
+        assert_eq!(classify(literal), None);
+        assert!(classify(&format!(
+            "{literal}; const cmd = 'rm -rf analysis'; shell({{command:cmd}})"
+        ))
+        .is_some());
     }
 
     #[cfg(not(target_os = "windows"))] // POSIX-dialect fixture; see the note above the module.
@@ -5393,7 +5640,7 @@ mod issue543_redirect_consumer_tests {
         let env =
             EnvFacts::for_platform(Platform::Linux, "/home/issue543/project", "/home/issue543");
         let mut found = Findings::default();
-        command_writes_sensitively(command, &env, &mut found);
+        command_writes_sensitively(command, &env, &env, &mut found);
         found.into_reasons().into_iter().next()
     }
 

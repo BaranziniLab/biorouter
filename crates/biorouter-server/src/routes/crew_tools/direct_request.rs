@@ -93,7 +93,29 @@ pub(super) fn resolved_send_intent(
     channel_id: &str,
     text: &str,
 ) -> Option<Intent> {
-    if snapshot["workspace"]["id"].as_str()? != connection.workspace_id {
+    let workspace = &snapshot["workspace"];
+    if workspace["id"].as_str()? != connection.workspace_id
+        || !matches!(workspace["mode"].as_str()?, "public" | "private")
+    {
+        return None;
+    }
+
+    // UUID resolution can succeed outside a partial snapshot. Without a known
+    // destination the crossing check cannot rule out a public-safe channel.
+    let channels = snapshot["channels"].as_array()?;
+    let mut destinations = channels.iter().filter(|entry| {
+        entry["id"]
+            .as_str()
+            .is_some_and(|id| id.eq_ignore_ascii_case(channel_id))
+    });
+    let destination = destinations.next()?;
+    if destination["id"].as_str()? != channel_id
+        || destinations.next().is_some()
+        || !matches!(
+            destination["classification"].as_str()?,
+            "restricted" | "public_safe"
+        )
+    {
         return None;
     }
     let selector = typed.strip_prefix('#').unwrap_or(typed);
@@ -102,7 +124,6 @@ pub(super) fn resolved_send_intent(
             return None;
         }
     } else {
-        let channels = snapshot["channels"].as_array()?;
         if snapshot["totals"].get("channels").is_some_and(|total| {
             total
                 .as_u64()
