@@ -1101,6 +1101,7 @@ process.on('unhandledRejection', (reason) => {
   }
 });
 
+const isolatedPlaywright = Boolean(applicationUserDataDirectory && process.env.ENABLE_PLAYWRIGHT);
 if (process.env.ENABLE_PLAYWRIGHT) {
   const cdpPort = process.env.PLAYWRIGHT_CDP_PORT ?? '9222';
   console.log(`[Main] Enabling Playwright remote debugging on port ${cdpPort}`);
@@ -9350,6 +9351,7 @@ ipcMain.handle('shortcuts:global-keys', () => ({
 
 /** A key the whole computer gives to Biorouter. A command has one only where the registry says. */
 function registerGlobalKey(id: CommandId, run: () => void) {
+  if (isolatedPlaywright) return;
   const accelerator = shortcutAccelerator(shortcut(id), SYSTEM);
   if (!accelerator) return;
   try {
@@ -9372,7 +9374,7 @@ function registerGlobalKey(id: CommandId, run: () => void) {
  * heals those machines without the user having to know any of this.
  */
 function ensureDeepLinkHandler() {
-  if (!app.isPackaged) return;
+  if (!app.isPackaged || isolatedPlaywright) return;
   try {
     if (app.isDefaultProtocolClient('biorouter')) return;
     const reclaimed = app.setAsDefaultProtocolClient('biorouter');

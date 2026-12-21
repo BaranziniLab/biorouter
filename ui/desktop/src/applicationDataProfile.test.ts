@@ -184,6 +184,19 @@ describe('explicit application data profile', () => {
     );
   });
 
+  it('leaves system shortcuts and the protocol handler alone under isolated Playwright', () => {
+    const main = fs.readFileSync(path.join(__dirname, 'main.ts'), 'utf8');
+    expect(main).toContain(
+      'const isolatedPlaywright = Boolean(applicationUserDataDirectory && process.env.ENABLE_PLAYWRIGHT);'
+    );
+    expect(main).toMatch(
+      /function ensureDeepLinkHandler\(\) \{\s*if \(!app.isPackaged \|\| isolatedPlaywright\) return;/
+    );
+    expect(main).toMatch(
+      /function registerGlobalKey\([^{}]+\) \{\s*if \(isolatedPlaywright\) return;/
+    );
+  });
+
   it('still rejects development profiles in installed builds before reading default paths', async () => {
     vi.stubEnv('BIOROUTER_DEV_PROFILE_ROOT', fixture);
     vi.resetModules();
