@@ -171,13 +171,13 @@ fn select_variant_from_table(
     PromptVariant::Default
 }
 
-/// How a custom system prompt template relates to Biorouter's own (#544).
+/// How an override relates to Biorouter's default system prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SystemPromptOverrideMode {
-    /// The template is the whole base prompt. Subagents rely on this: their
-    /// `subagent_system.md` already explains the tool-output frame, and
-    /// `tool_output.rs` assumes a subagent never sees `system.md`.
+    /// A custom template supplies the whole base prompt.
     Replace,
+    /// An already rendered child prompt supplies the whole base prompt.
+    Rendered,
     /// The template stands in for `system.md`, and `system_core.md` follows
     /// it: the effective tool roster, each capability's and extension's
     /// instructions, the task rules, the tool-output frame and the safety rules.
@@ -915,6 +915,10 @@ fn render_base_prompt(
             }),
         Some(SystemPromptOverride {
             template,
+            mode: SystemPromptOverrideMode::Rendered,
+        }) => sanitize_unicode_tags(template),
+        Some(SystemPromptOverride {
+            template,
             mode: SystemPromptOverrideMode::Compose,
         }) => compose_custom_prompt(template, context),
     };
@@ -936,7 +940,7 @@ fn render_base_prompt(
     let replaced = manager
         .system_prompt_override
         .as_ref()
-        .is_some_and(|o| o.mode == SystemPromptOverrideMode::Replace);
+        .is_some_and(|o| o.mode != SystemPromptOverrideMode::Compose);
     if variant == PromptVariant::SmallLocal && !replaced {
         match prompt_template::render_global_file("system_small_local.md", context) {
             Ok(overlay) if !overlay.trim().is_empty() => {
@@ -1071,12 +1075,18 @@ impl PromptManager {
         }
     }
 
-    /// Replace the base prompt with a template. Subagents and the
-    /// `replace` mode of `BIOROUTER_SYSTEM_PROMPT_FILE_PATH` use this.
+    /// Replace the base prompt with a custom template.
     pub fn set_system_prompt_override(&mut self, template: String) {
         self.system_prompt_override = Some(SystemPromptOverride {
             template,
             mode: SystemPromptOverrideMode::Replace,
+        });
+    }
+
+    pub(super) fn set_rendered_system_prompt(&mut self, prompt: String) {
+        self.system_prompt_override = Some(SystemPromptOverride {
+            template: prompt,
+            mode: SystemPromptOverrideMode::Rendered,
         });
     }
 
@@ -1919,6 +1929,9 @@ mod tests {
         }
     }
 
+    const NO_DESKTOP_SCRIPTING_RULE: &str = "Never capture or read the screen, windows or \
+        apps, or send them clicks or keys, through the shell or a script";
+
     /// The rule against reaching the desktop through the shell, joined into one line. It names no
     /// capability and points to no setup, so a chat where Copilot is hidden or absent is not told
     /// about Copilot by it.
@@ -1990,7 +2003,7 @@ mod tests {
                         continue;
                     }
                     let header = prompt
-                        .split("call or claim only the tools that line lists. ")
+                        .split("call or claim only the tools listed on each `Tools:` line. ")
                         .nth(1)
                         .and_then(|rest| rest.split(" # Enabled Capabilities").next())
                         .expect("the tool state header");
@@ -2025,16 +2038,16 @@ mod tests {
     }
 
     /// A delegated child reads its own template, never the tool-state header. Without a Copilot
-    /// tool it follows the main prompt's rule: the header's one sentence, said once, and nothing
-    /// about Copilot, its consent, its handoff checks or its element references.
+    /// tool it follows the same shell restriction and reports unavailable actions to its parent.
     #[test]
     fn a_subagent_without_copilot_is_told_not_to_script_the_desktop() {
         let prompt = subagent_prompt(false);
         assert_eq!(
-            prompt.matches(NO_DESKTOP_SCRIPTING_SENTENCE).count(),
+            prompt.matches(NO_DESKTOP_SCRIPTING_RULE).count(),
             1,
             "{prompt}"
         );
+        assert!(prompt.contains("If no listed tool can do it, report that to your parent agent."));
         for copilot_text in [
             "Copilot",
             "desktop",
@@ -2062,7 +2075,7 @@ mod tests {
             prompt.contains("Refresh app state before using element references"),
             "{prompt}"
         );
-        assert!(!prompt.contains(NO_DESKTOP_SCRIPTING_SENTENCE), "{prompt}");
+        assert!(!prompt.contains(NO_DESKTOP_SCRIPTING_RULE), "{prompt}");
     }
 
     /// Every capability and extension with a `Tools:` line is covered by the one rule in the
@@ -3483,6 +3496,39 @@ mod issue_544_replace_controls {
         assert_eq!(prompt.matches("CALLER_EXTRA_ONCE").count(), 1);
         assert!(!prompt.contains("# Current Tool State"));
         assert!(!prompt.contains("Running on a Smaller Model"));
+    }
+
+    #[test]
+    fn rendered_subagent_prompt_keeps_task_template_syntax_literal() {
+        let task = "Keep {{ current_date_time }} and {% if draft %} as literal text.";
+        let rendered = crate::agents::subagent_handler::render_subagent_prompt(
+            10,
+            "child".into(),
+            task.into(),
+            &[],
+            None,
+        )
+        .unwrap();
+        let mut manager = PromptManager::new();
+        manager.set_rendered_system_prompt(rendered);
+        let prompt = manager
+            .builder()
+            .with_prompt_variant(PromptVariant::SmallLocal)
+            .build();
+        assert!(prompt.starts_with("You are a specialized subagent"));
+        assert!(prompt.contains(task), "{prompt}");
+        assert!(!prompt.contains("Running on a Smaller Model"));
+    }
+
+    #[test]
+    fn replacement_custom_template_still_renders_against_the_system_context() {
+        let mut manager =
+            PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        manager.set_system_prompt_override("Replacement {{ current_date_time }}".into());
+        assert!(manager
+            .builder()
+            .build()
+            .starts_with("Replacement 1970-01-01 00:00:00"));
     }
 
     #[test]

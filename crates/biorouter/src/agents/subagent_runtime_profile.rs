@@ -632,7 +632,10 @@ impl Agent {
             true,
         )
         .await;
-        self.override_system_prompt(profile.system_prompt).await;
+        self.prompt_manager
+            .lock()
+            .await
+            .set_rendered_system_prompt(profile.system_prompt);
         self.mark_subagent_runtime_installed(&session.id).await;
         Ok(true)
     }
@@ -1261,7 +1264,7 @@ mod tests {
             bundled: Some(true),
             available_tools: Vec::new(),
         };
-        let prompt = "COLD_PROFILE_PROMPT_SENTINEL";
+        let prompt = "COLD_PROFILE_PROMPT_SENTINEL {{ current_date_time }} {% custom %}";
         let profile = SubagentRuntimeProfile::new(
             prompt.into(),
             Some(response.clone()),

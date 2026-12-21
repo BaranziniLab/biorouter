@@ -41,9 +41,8 @@ struct SubagentPromptContext {
 /// The child's system prompt, rendered from `subagent_system.md` for the tools it names.
 ///
 /// Biorouter Copilot's guidance is there only where one of Copilot's tools is on that list, as
-/// in the main prompt (`copilot_tools_available`, `prompt_manager.rs`). Without one the child
-/// reads the tool-state header's one sentence instead, which names no capability, so a child
-/// with no Copilot tool is not told about Copilot.
+/// in the main prompt. Without one the child gets the shared shell restriction and reports
+/// unavailable actions to its parent.
 pub(super) fn render_subagent_prompt(
     max_turns: usize,
     subagent_id: String,
@@ -1079,9 +1078,12 @@ fn get_agent_messages(
                 .map(|preset| preset.child_note().to_string()),
         )
         .map_err(|e| anyhow!("Failed to render subagent system prompt: {}", e))?;
-        // Prep binding 3: `override_system_prompt` takes the template BY VALUE.
         let rendered_prompt = subagent_prompt.clone();
-        agent.override_system_prompt(subagent_prompt).await;
+        agent
+            .prompt_manager
+            .lock()
+            .await
+            .set_rendered_system_prompt(subagent_prompt);
 
         // The visible spawn-context record below is intentionally model-hidden
         // prose. Cold continuation must never parse that prose to reconstruct

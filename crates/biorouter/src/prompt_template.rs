@@ -19,6 +19,7 @@ static CORE_PROMPTS_DIR: Dir = include_dir!("$CARGO_MANIFEST_DIR/src/prompts");
 const _PROMPT_RECOMPILE_TRACKERS: &[&str] = &[
     include_str!("prompts/system.md"),
     include_str!("prompts/system_tool_state.md"),
+    include_str!("prompts/desktop_shell_restriction.md"),
     include_str!("prompts/system_core.md"),
     include_str!("prompts/system_async_operations.md"),
     include_str!("prompts/system_guided.md"),

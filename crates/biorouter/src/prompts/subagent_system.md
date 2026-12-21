@@ -89,6 +89,5 @@ missing or denied tool with shell or scripting. Parent approval and screenshots 
 this chat nor transfer its observation state. Respect host consent and private/public handoff
 checks. Refresh app state before using element references after a control handoff.
 {% else %}
-Never capture or read the screen, windows or apps, or send them clicks or keys, through the shell
-or a script; if no listed tool does it, say so and tell the person how to do it themselves.
+{% include "desktop_shell_restriction.md" %}. If no listed tool can do it, report that to your parent agent.
 {% endif %}

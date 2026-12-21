@@ -7,8 +7,7 @@ Capabilities ship with Biorouter. Extensions are user-installed or third-party c
 for this turn's availability, and call or claim only the tools listed on each `Tools:` line.
 {% if not copilot_tools_available %}
 
-Never capture or read the screen, windows or apps, or send them clicks or keys, through the shell
-or a script; if no listed tool does it, say so and tell the person how to do it themselves.
+{% include "desktop_shell_restriction.md" %}; if no listed tool does it, say so and tell the person how to do it themselves.
 {% endif %}
 
 # Enabled Capabilities
