@@ -9,6 +9,10 @@ use futures::stream::{BoxStream, FuturesUnordered};
 use futures::{stream, Stream, StreamExt, TryStreamExt};
 use uuid::Uuid;
 
+#[path = "context_actions.rs"]
+mod context_actions;
+
+use super::context_tool::{self, ContextStatus, PendingContextAction, CONTEXT_TOOL_NAME};
 use super::final_output_tool::FinalOutputTool;
 use super::platform_tools;
 /// Re-exported for [`crate::scheduler`], which classifies a finished scheduled
@@ -3969,6 +3973,72 @@ mod request_continues_a_reply_tests {
         ]));
         assert!(!request_continues_a_reply(&[asked]));
     }
+}
+
+struct ContextBatch {
+    session_id: String,
+    request_ids: HashSet<String>,
+    status: ContextStatus,
+    may_mutate: bool,
+    actions: std::sync::Mutex<Vec<PendingContextAction>>,
+}
+
+tokio::task_local! {
+    static ACTIVE_CONTEXT_BATCH: Option<Arc<ContextBatch>>;
+}
+
+fn persisted_context_actions(
+    actions: Vec<PendingContextAction>,
+    persisted: &[Message],
+    response_ids: &HashSet<String>,
+) -> Vec<PendingContextAction> {
+    if actions.is_empty() {
+        return actions;
+    }
+    let mut by_id: HashMap<_, _> = actions
+        .into_iter()
+        .map(|action| (action.call_id.clone(), action))
+        .collect();
+    persisted
+        .iter()
+        .flat_map(|message| &message.content)
+        .filter_map(MessageContent::as_tool_request)
+        .filter(|request| {
+            response_ids.contains(&request.id)
+                && request.tool_call.as_ref().is_ok_and(|call| call.name == CONTEXT_TOOL_NAME)
+        })
+        .filter_map(|request| by_id.remove(&request.id))
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn context_actions_follow_persisted_call_order_and_require_responses() {
+    use context_tool::ContextAction;
+
+    let request = |id: &str| {
+        Message::assistant().with_tool_request(
+            id,
+            Ok(CallToolRequestParams {
+                task: None,
+                name: CONTEXT_TOOL_NAME.into(),
+                arguments: None,
+                meta: None,
+            }),
+        )
+    };
+    let queued = |id: &str| PendingContextAction {
+        call_id: id.to_owned(),
+        action: ContextAction::Compact { notes: None },
+    };
+
+    let actions = persisted_context_actions(
+        vec![queued("second"), queued("first"), queued("unanswered"), queued("absent")],
+        &[request("first"), request("second"), request("unanswered")],
+        &HashSet::from(["first".to_owned(), "second".to_owned()]),
+    );
+    let ids: Vec<_> = actions.into_iter().map(|action| action.call_id).collect();
+    assert_eq!(ids, ["first", "second"]);
 }
 
 /// Persist one loop iteration's messages and hand them back carrying the uids
@@ -8125,7 +8195,7 @@ impl Agent {
                         .provider
                         .clone()
                         .unwrap_or_else(|| provider.get_name().to_string()),
-                    usage: usage.clone(),
+                    usage: *usage,
                 },
             );
         }
@@ -9779,6 +9849,23 @@ impl Agent {
         guides
     }
 
+    pub(super) async fn context_tool_allowed(&self, session_id: &str) -> bool {
+        self.spawn_tool_clamp().is_none_or(|clamp| clamp.offers(CONTEXT_TOOL_NAME))
+            && match crate::crew::manager() {
+                Ok(crew) => !crew.is_scoped_session(session_id).await,
+                Err(_) => false,
+            }
+    }
+
+    async fn context_output_reader_offered(&self, tools: &[Tool]) -> bool {
+        self.extension_manager.is_extension_enabled("developer").await
+            && tools.iter().any(|tool| matches!(
+                tool.name.as_ref(),
+                "developer__shell" | "developer__text_editor" | "code_execution__execute_code"
+            ))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn assemble_turn_context(
         &self,
         session_id: &str,
@@ -9788,6 +9875,7 @@ impl Agent {
         guides: &super::first_use::GuideSet,
         cap: crate::privacy::CallCapability,
         projection_policy: crate::guardrails::tool_output::ProjectionPolicy,
+        meter: Option<super::moim::MoimSection>,
     ) -> Conversation {
         let _phase = super::phase_timing::Phase::start("agent.assemble_turn_context");
 
@@ -9829,7 +9917,7 @@ impl Agent {
             super::guide_projection::project_guides(conversation, guides, projection_policy);
         let moim_phase = super::phase_timing::Phase::start("agent.inject_moim");
         let (conversation, moim_injected) = boxed_off_frame(|| {
-            super::moim::inject_anchored_moim(
+            super::moim::inject_anchored_moim_with_meter(
                 session_id,
                 conversation,
                 &self.extension_manager,
@@ -9840,6 +9928,7 @@ impl Agent {
                 reminder.as_deref(),
                 &self.config.session_manager,
                 elision_batch_ran,
+                meter,
             )
         })
         .await;
@@ -12215,6 +12304,55 @@ impl Agent {
                     None,
                 )),
             );
+        }
+        if tool_call.name == CONTEXT_TOOL_NAME {
+            if !collect_receipts || !self.context_tool_allowed(&session.id).await {
+                return (
+                    request_id,
+                    Err(ErrorData::new(ErrorCode::INVALID_REQUEST, "Context is unavailable", None)),
+                );
+            }
+            match super::reply_parts::take_background_option(&mut tool_call) {
+                Ok(false) if tool_call.task.is_none() => {}
+                Ok(_) => return (
+                    request_id,
+                    Err(ErrorData::new(ErrorCode::INVALID_REQUEST, "Context requires a foreground call", None)),
+                ),
+                Err(error) => return (request_id, Err(error)),
+            }
+            let result = ACTIVE_CONTEXT_BATCH
+                .try_with(|batch| {
+                    let batch = batch.as_ref().filter(|batch| {
+                        batch.session_id == session.id && batch.request_ids.contains(&request_id)
+                    })?;
+                    if is_token_cancelled(&cancellation_token) {
+                        return None;
+                    }
+                    let mut actions = batch.actions.lock().ok()?;
+                    let before = actions.len();
+                    let result = context_tool::dispatch(
+                        &batch.status,
+                        &mut actions,
+                        &request_id,
+                        tool_call.arguments.as_ref(),
+                    );
+                    if !batch.may_mutate && actions.len() > before {
+                        actions.truncate(before);
+                        return Some(CallToolResult::error(vec![rmcp::model::Content::text(
+                            "Context changes are unavailable during signed reasoning replay.",
+                        )]));
+                    }
+                    Some(result)
+                })
+                .ok()
+                .flatten()
+                .ok_or_else(|| ErrorData::new(
+                    ErrorCode::INVALID_REQUEST,
+                    "Context is available only as a direct tool in the active model reply.",
+                    None,
+                ))
+                .map(|result| ToolCallResult::from(Ok(result)));
+            return (request_id, result);
         }
         match self.take_background_option(&mut tool_call, session).await {
             Ok(false) => {
@@ -17260,6 +17398,7 @@ impl Agent {
             let mut tool_calls_taken = 0u32;
             let mut compaction_attempts = 0;
             let mut mid_turn_compaction = MidTurnCompaction::default();
+            let mut skip_next_auto_compact = false;
             let mut truncation_recovery = TruncationRecoveryBudget::default();
             let mut ever_made_user_visible_progress = false;
             // #542: corrective attempts spent on empty replies, for the whole
@@ -17931,7 +18070,10 @@ impl Agent {
                 // the turn start uses, before each request after its first. A
                 // signed reasoning replay cannot be rewritten, so it is left to
                 // the overflow path. See `MidTurnCompaction`.
-                if turns_taken > 1 && signed_replay_context.is_none() {
+                if turns_taken > 1
+                    && signed_replay_context.is_none()
+                    && !std::mem::take(&mut skip_next_auto_compact)
+                {
                     let sizing_conversation = super::guide_projection::project_guides(
                         conversation.clone(), &live_guides, projection_policy,
                     );
@@ -17965,6 +18107,25 @@ impl Agent {
                     }
                 }
 
+                let context_offered = native_tools.iter().any(|tool| tool.name == CONTEXT_TOOL_NAME);
+                let context_usage = if context_offered {
+                    boxed_off_frame(|| async {
+                        let session = session_manager.get_session(&session_config.id, false).await.ok()?;
+                        let sizing = signed_replay_context.clone().unwrap_or_else(|| {
+                            super::guide_projection::project_guides(
+                                conversation.clone(), &live_guides, projection_policy,
+                            )
+                        });
+                        crate::context_mgmt::context_usage(
+                            reply_provider.as_ref(), &sizing, &session, &system_prompt, native_tools,
+                        ).await.ok()
+                    }).await
+                } else {
+                    None
+                };
+                let meter = context_usage.as_ref().map(|usage| {
+                    super::moim::context_meter(usage.used, usage.limit, usage.trigger)
+                });
                 let conversation_with_moim = match signed_replay_context.as_ref() {
                     Some(replay) => replay.clone(),
                     None => {
@@ -17976,6 +18137,7 @@ impl Agent {
                             &live_guides,
                             cap,
                             projection_policy,
+                            meter,
                         )
                         .await
                     }
@@ -18096,6 +18258,8 @@ impl Agent {
 
                 let mut no_tools_called = true;
                 let mut messages_to_add = Conversation::default();
+                let mut pending_context_actions: Vec<PendingContextAction> = Vec::new();
+                let mut acknowledged_context_ids = HashSet::new();
                 let mut tools_updated = false;
                 let mut mirrored_catalog = MirroredCatalogRefresh::default();
                 let mut did_restart_for_catalog_this_iteration = false;
@@ -18571,6 +18735,39 @@ impl Agent {
                                     // mutable borrow of `remaining_requests`, which the rest
                                     // of this block reads, so it has to be dropped the moment
                                     // gating returns.
+                                    let context_batch = if context_offered {
+                                        let request_ids: HashSet<_> = remaining_requests.iter()
+                                            .filter(|req| req.tool_call.as_ref().is_ok_and(|call| {
+                                                call.name == CONTEXT_TOOL_NAME
+                                            }))
+                                            .map(|req| req.id.clone())
+                                            .collect();
+                                        if let Some(usage) = context_usage.as_ref().filter(|_| !request_ids.is_empty()) {
+                                            let can_read_saved_output = self.context_output_reader_offered(native_tools).await;
+                                            let results = boxed_off_frame(|| {
+                                                crate::context_mgmt::elision::list_tool_results(
+                                                    &session_manager, &session_config.id, &conversation, can_read_saved_output,
+                                                )
+                                            }).await.ok();
+                                            Some(Arc::new(ContextBatch {
+                                                session_id: session_config.id.clone(),
+                                                request_ids,
+                                                status: ContextStatus {
+                                                    usage: usage.clone(),
+                                                    results,
+                                                    pin_ids: context_tool::context_pin_ids(&conversation, usage.limit),
+                                                },
+                                                may_mutate: signed_replay_context.is_none()
+                                                    && !continues_signed_turn(&response, &messages_to_add)
+                                                    && !has_native_replay_content(&response),
+                                                actions: std::sync::Mutex::default(),
+                                            }))
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    };
                                     let (
                                         inspection_results,
                                         permission_check_result,
@@ -18580,17 +18777,20 @@ impl Agent {
                                         let live = self.extension_manager.get_extension_configs().await;
                                         let identities = crate::config::extension_renames::approval_identities(&session, &live);
                                         let mut gate = boxed_off_frame(|| {
-                                            crate::config::extension_renames::APPROVAL_IDENTITIES.scope(
-                                                identities,
-                                                self.inspect_and_gate_tool_requests(
-                                                    &mut remaining_requests,
-                                                    admission_denials,
-                                                    &conversation,
-                                                    biorouter_mode,
-                                                    &session,
-                                                    &request_to_response_map,
-                                                    cancel_token.clone(),
-                                                    &turn_guard,
+                                            ACTIVE_CONTEXT_BATCH.scope(
+                                                context_batch.clone(),
+                                                crate::config::extension_renames::APPROVAL_IDENTITIES.scope(
+                                                    identities,
+                                                    self.inspect_and_gate_tool_requests(
+                                                        &mut remaining_requests,
+                                                        admission_denials,
+                                                        &conversation,
+                                                        biorouter_mode,
+                                                        &session,
+                                                        &request_to_response_map,
+                                                        cancel_token.clone(),
+                                                        &turn_guard,
+                                                    ),
                                                 ),
                                             )
                                         });
@@ -18652,10 +18852,13 @@ impl Agent {
                                     // their message is waiting behind it.
                                     self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::ApprovalWait);
                                     loop {
-                                        match next_approval_wake(
-                                            &mut tool_approval_stream,
-                                            (!permission_check_result.needs_approval.is_empty()).then_some(self),
-                                            &session_config.id,
+                                        match ACTIVE_CONTEXT_BATCH.scope(
+                                            context_batch.clone(),
+                                            next_approval_wake(
+                                                &mut tool_approval_stream,
+                                                (!permission_check_result.needs_approval.is_empty()).then_some(self),
+                                                &session_config.id,
+                                            ),
                                         ).await {
                                             ApprovalWake::Item(Some(msg)) => yield AgentEvent::Message(msg?),
                                             ApprovalWake::Item(None) => break,
@@ -18673,6 +18876,12 @@ impl Agent {
                                         }
                                     }
                                     self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::ToolBatch);
+
+                                    if let Some(batch) = context_batch {
+                                        if let Ok(mut actions) = batch.actions.lock() {
+                                            pending_context_actions.append(&mut actions);
+                                        }
+                                    }
 
                                     tool_futures = {
                                         let mut futures_lock = tool_futures_arc.lock().await;
@@ -18778,6 +18987,11 @@ impl Agent {
 
                                         match item {
                                             ToolStreamItem::Result(output) => {
+                                                if pending_context_actions.iter().any(|action| action.call_id == request_id)
+                                                    && output.as_ref().is_ok_and(|result| result.is_error != Some(true))
+                                                {
+                                                    acknowledged_context_ids.insert(request_id.clone());
+                                                }
                                                 self.integrate_tool_result(
                                                     request_id.clone(),
                                                     output,
@@ -19706,6 +19920,12 @@ impl Agent {
                     .collect();
                 pending_figure_previews =
                     super::figure_preview::stamp_batch(&mut messages_to_add);
+                pending_context_actions.retain(|action| acknowledged_context_ids.contains(&action.call_id));
+                let context_actions = persisted_context_actions(
+                    pending_context_actions,
+                    &messages_to_add,
+                    &new_response_ids,
+                );
                 fold_iteration_into_conversation(
                     &mut conversation,
                     &mut signed_replay_context,
@@ -19714,6 +19934,39 @@ impl Agent {
                     did_retry_reset_this_iteration,
                     signed_replay_invalidated_this_iteration,
                 );
+                if !context_actions.is_empty()
+                    && pending_turn_abort.is_none()
+                    && !is_token_cancelled(&cancel_token)
+                {
+                    let tools = if tools.is_empty() { &[] } else { tool_families.tools() };
+                    let can_read_saved_output = self.context_output_reader_offered(tools).await;
+                    let offered = tools.iter().any(|tool| tool.name == CONTEXT_TOOL_NAME)
+                        && self.context_tool_allowed(&session_config.id).await;
+                    let outcome = boxed_off_frame(|| self.apply_context_actions(
+                        context_actions,
+                        context_actions::ContextActionContext {
+                            session_config: &session_config,
+                            working_dir: &working_dir,
+                            conversation: &mut conversation,
+                            basis: &mut rewrite_basis,
+                            provider: &reply_provider,
+                            system_prompt: &system_prompt,
+                            tools,
+                            budget: &mut budget,
+                            cancel_token: cancel_token.as_ref(),
+                            reply_started,
+                            rebuilt_for_effort,
+                            signed_replay: signed_replay_context.is_some()
+                                || signed_replay_invalidated_this_iteration,
+                            offered,
+                            can_read_saved_output,
+                        },
+                    )).await;
+                    skip_next_auto_compact = outcome.compacted;
+                    for event in outcome.events {
+                        yield event;
+                    }
+                }
                 if !stall_watch.has_given_up()
                     && crate::tool_monitor::tool_progress_for_responses(conversation.messages(), &new_response_ids)
                 {

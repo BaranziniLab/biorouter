@@ -10263,7 +10263,7 @@ mod tests {
         );
     }
 
-    // A default-off capability such as Chat Recall is not an extension-manager
+    // A disabled capability such as Chat Recall is not an extension-manager
     // discovery result. The third-party extension remains available and keeps
     // its operator-disabled provenance label.
     #[test]

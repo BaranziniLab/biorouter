@@ -8,28 +8,11 @@ The Chat Recall capability lets BioRouter search across your saved session histo
 
 Search runs entirely against session history stored on your own machine, under `~/.config/biorouter/sessions/` (a SQLite database). Nothing is sent to a remote search service, and sessions from other machines or other users are not visible.
 
-> **Note.** Unlike most built-in capabilities, Chat Recall ships **disabled by default** (`default_enabled: false` in `crates/biorouter/src/agents/extension.rs`), so the configuration step below is required before you can use it.
+Chat Recall is on by default for new chats. Saved settings and each chat's capability selection still apply.
 
 ## Configuration
 
-1. Run the `configure` command:
-
-   ```bash
-   biorouter configure
-   ```
-
-2. Choose `Toggle Extensions`, then enable `chatrecall`:
-
-   ```text
-   ┌   biorouter-configure
-   │
-   ◇  What would you like to configure?
-   │  Toggle Extensions
-   │
-   ◆  Enable capabilities and extensions: (use "space" to toggle and "enter" to submit)
-   │  ● chatrecall
-   └  Extension settings updated successfully
-   ```
+To change the default for new chats, use the Chat Recall switch under **Capabilities** in desktop settings. In the terminal, run `biorouter configure`, choose **Toggle Extensions**, and switch `chatrecall` on or off.
 
 ## Available tool
 

@@ -100,6 +100,7 @@ pub const CONSOLIDATE_MIN_TOKENS: usize = 20_000;
 pub const CLOCK_KEY: &str = "clock";
 pub const CWD_KEY: &str = "cwd";
 pub const SCOPE_KEY: &str = "scope";
+pub const CONTEXT_METER_KEY: &str = "context_meter";
 pub const WORKSPACE_MAP_KEY: &str = "workspace_map";
 /// The tabs open in the side panel, and the text of the one in front
 /// (`agents::panel_context`). Two keys, because a click changes both and leaves
@@ -134,9 +135,33 @@ impl MoimSection {
     }
 }
 
+pub fn context_meter(used: usize, limit: usize, trigger: Option<usize>) -> MoimSection {
+    let text = if limit == 0 {
+        "Context limit unknown.".to_string()
+    } else {
+        let used_percent = (used.min(limit) as u128 * 10 / limit as u128) * 10;
+        let limit_label = if limit % 1_000 == 0 {
+            format!("{}k", limit / 1_000)
+        } else {
+            limit.to_string()
+        };
+        let auto_compaction = match trigger {
+            Some(tokens) => {
+                let percent = tokens as f64 / limit as f64 * 100.0;
+                let percent = format!("{percent:.2}");
+                let percent = percent.trim_end_matches('0').trim_end_matches('.');
+                format!("Auto-compact at {percent}%.")
+            }
+            None => "Auto-compaction disabled.".to_string(),
+        };
+        format!("Context about {used_percent}% of {limit_label} tokens. {auto_compaction}")
+    };
+    MoimSection::new(CONTEXT_METER_KEY, text)
+}
+
 /// A one-line part, shown in the block's head (no blank line around it).
 fn is_head_key(key: &str) -> bool {
-    matches!(key, CLOCK_KEY | CWD_KEY | SCOPE_KEY)
+    matches!(key, CLOCK_KEY | CWD_KEY | SCOPE_KEY | CONTEXT_METER_KEY)
 }
 
 /// A part refreshed only on the clock's schedule ([`CLOCK_REFRESH_SECS`]).
@@ -156,6 +181,7 @@ fn removal_label(key: &str) -> String {
     match key {
         CWD_KEY => "working directory".to_string(),
         SCOPE_KEY => "Crew scope".to_string(),
+        CONTEXT_METER_KEY => "context meter".to_string(),
         PANEL_TABS_KEY => "side panel tabs".to_string(),
         PANEL_TEXT_KEY => "side panel text".to_string(),
         FIGURE_LOOKS_KEY => "looks the person chose for figures".to_string(),
@@ -750,7 +776,38 @@ pub async fn inject_anchored_moim(
     session_manager: &SessionManager,
     elision_batch_ran: bool,
 ) -> (Conversation, bool) {
-    inject_anchored_moim_at(
+    inject_anchored_moim_with_meter(
+        session_id,
+        conversation,
+        extension_manager,
+        working_dir,
+        normalizer,
+        cap,
+        cancel,
+        reminder,
+        session_manager,
+        elision_batch_ran,
+        None,
+    )
+    .await
+}
+
+/// Inject anchored context with an optional meter for this request.
+#[allow(clippy::too_many_arguments)]
+pub async fn inject_anchored_moim_with_meter(
+    session_id: &str,
+    conversation: Conversation,
+    extension_manager: &ExtensionManager,
+    working_dir: &Path,
+    normalizer: &SharedNormalizer,
+    cap: CallCapability,
+    cancel: Option<&CancellationToken>,
+    reminder: Option<&str>,
+    session_manager: &SessionManager,
+    elision_batch_ran: bool,
+    meter: Option<MoimSection>,
+) -> (Conversation, bool) {
+    inject_anchored_moim_with_meter_at(
         session_id,
         conversation,
         extension_manager,
@@ -762,6 +819,7 @@ pub async fn inject_anchored_moim(
         session_manager,
         elision_batch_ran,
         chrono::Local::now(),
+        meter,
     )
     .await
 }
@@ -802,6 +860,38 @@ pub async fn inject_anchored_moim_at(
     elision_batch_ran: bool,
     now: chrono::DateTime<chrono::Local>,
 ) -> (Conversation, bool) {
+    inject_anchored_moim_with_meter_at(
+        session_id,
+        conversation,
+        extension_manager,
+        working_dir,
+        normalizer,
+        cap,
+        cancel,
+        reminder,
+        session_manager,
+        elision_batch_ran,
+        now,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn inject_anchored_moim_with_meter_at(
+    session_id: &str,
+    conversation: Conversation,
+    extension_manager: &ExtensionManager,
+    working_dir: &Path,
+    normalizer: &SharedNormalizer,
+    cap: CallCapability,
+    cancel: Option<&CancellationToken>,
+    reminder: Option<&str>,
+    session_manager: &SessionManager,
+    elision_batch_ran: bool,
+    now: chrono::DateTime<chrono::Local>,
+    meter: Option<MoimSection>,
+) -> (Conversation, bool) {
     if SKIP.with(|f| f.get()) {
         return (conversation, false);
     }
@@ -813,6 +903,7 @@ pub async fn inject_anchored_moim_at(
     };
     let messages = conversation.messages();
     add_figure_looks(&mut sections, session_manager, session_id, messages).await;
+    sections.extend(meter);
     let tail = |conversation| {
         inject_at_tail(
             conversation,
@@ -1571,11 +1662,21 @@ mod anchored_tests {
             batch: bool,
             reminder: Option<&str>,
         ) -> Vec<Message> {
+            self.request_with_meter(minute, batch, reminder, None).await
+        }
+
+        async fn request_with_meter(
+            &self,
+            minute: u32,
+            batch: bool,
+            reminder: Option<&str>,
+            meter: Option<MoimSection>,
+        ) -> Vec<Message> {
             let now = chrono::Local
                 .with_ymd_and_hms(2026, 11, 10, 9, 0, 0)
                 .unwrap()
                 + chrono::Duration::minutes(minute as i64);
-            let (conversation, injected) = inject_anchored_moim_at(
+            let (conversation, injected) = inject_anchored_moim_with_meter_at(
                 &self.session_id,
                 Conversation::new_unvalidated(self.messages.clone()),
                 &self.em,
@@ -1587,6 +1688,7 @@ mod anchored_tests {
                 &self.sm,
                 batch,
                 now,
+                meter,
             )
             .await;
             assert!(injected);
@@ -2086,6 +2188,73 @@ mod anchored_tests {
         assert_eq!(block_texts(&last).len(), 4);
     }
 
+    #[tokio::test]
+    async fn context_meter_updates_only_when_its_display_changes() {
+        let mut chat = Chat::new().await;
+        chat.user("Start.");
+        let first = chat
+            .request_with_meter(
+                0,
+                false,
+                None,
+                Some(context_meter(78_000, 200_000, Some(160_000))),
+            )
+            .await;
+        assert!(block_texts(&first)[0]
+            .contains("Context about 30% of 200k tokens. Auto-compact at 80%."));
+
+        chat.tool_round("c1", "ok");
+        let second = chat
+            .request_with_meter(
+                1,
+                false,
+                None,
+                Some(context_meter(80_000, 200_000, Some(160_000))),
+            )
+            .await;
+        assert_continues(&first, &second);
+        assert!(block_texts(&second)[1]
+            .contains("Context about 40% of 200k tokens. Auto-compact at 80%."));
+
+        chat.tool_round("c2", "ok");
+        let third = chat
+            .request_with_meter(
+                2,
+                false,
+                None,
+                Some(context_meter(98_000, 200_000, Some(160_000))),
+            )
+            .await;
+        assert_continues(&second, &third);
+        assert_eq!(block_texts(&third), block_texts(&second));
+
+        chat.messages.clear();
+        chat.user("After a rewrite.");
+        let rewritten = chat
+            .request_with_meter(
+                3,
+                false,
+                None,
+                Some(context_meter(20_000, 200_000, Some(125_000))),
+            )
+            .await;
+        let blocks = block_texts(&rewritten);
+        assert_eq!(blocks.len(), 1);
+        assert!(blocks[0].contains("Context about 10% of 200k tokens. Auto-compact at 62.5%."));
+    }
+
+    #[test]
+    fn context_meter_handles_disabled_and_unknown_limits() {
+        assert_eq!(
+            context_meter(205_001, 200_000, None).text,
+            "Context about 100% of 200k tokens. Auto-compaction disabled."
+        );
+        assert_eq!(
+            context_meter(40_000, 0, None).text,
+            "Context limit unknown."
+        );
+    }
+
     /// A message with no stored id cannot anchor: the block goes at the tail
     /// of that request only, and nothing is stored.
     #[tokio::test]
@@ -2546,7 +2715,16 @@ mod anchored_tests {
         crate::config::with_config_overrides(overrides, async {
             let mut chat = Chat::new().await;
             chat.user("Turn one.");
-            let r1 = chat.request(0, false).await;
+            let r1 = chat
+                .request_with_meter(
+                    0,
+                    false,
+                    None,
+                    Some(context_meter(80_000, 200_000, Some(160_000))),
+                )
+                .await;
+            assert!(block_texts(&r1)[0]
+                .contains("Context about 40% of 200k tokens. Auto-compact at 80%."));
             assert!(chat.stored().await.is_none(), "anchoring is off");
             let turns = openai_user_turns(&r1);
             assert_eq!(turns.len(), 1, "{turns:#?}");

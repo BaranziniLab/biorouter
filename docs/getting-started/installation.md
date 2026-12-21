@@ -150,7 +150,7 @@ biorouter configure
 # Select "Add Extension" > "Built-in Extension"
 ```
 
-Available built-in capabilities: Developer, Biorouter Copilot, Web & Documents, Memory, A2UI, Knowledge, Application Drafter, Code Execution, Extension Manager, Skills, Todo, Workspace Control, Crew, and Model setup are enabled by default. Chat Recall ships disabled by default.
+Available built-in capabilities: Developer, Biorouter Copilot, Web & Documents, Memory, A2UI, Knowledge, Application Drafter, Code Execution, Extension Manager, Skills, Todo, Workspace Control, Crew, Model setup, and Chat Recall are enabled by default.
 
 ### Add external MCP servers
 

@@ -208,9 +208,7 @@ Two capabilities deliberately have no CLI counterpart: spawning (it is a tool th
 
 ## Pairs well with Chat Recall
 
-Workspace Control operates the **live** workspace; [Chat Recall](chat-recall.md) searches **past** conversations by content. The agent's routing instructions send "what did we conclude about X last week?" to Chat Recall — so with Workspace Control on and Chat Recall off, it is being told to reach for a tool it does not have.
-
-That is why switching Workspace Control on in the desktop app, after having switched it off, raises a one-time, dismissible suggestion to turn Chat Recall on as well. It only ever suggests; it never enables anything for you, and it does not come back.
+Workspace Control operates the live workspace. [Chat Recall](chat-recall.md) searches past conversations by content and starts on by default for new chats. Each capability has its own setting.
 
 ## Related documentation
 

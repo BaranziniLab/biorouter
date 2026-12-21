@@ -1322,6 +1322,12 @@ pub struct MessageMetadata {
         skip_serializing_if = "Option::is_none"
     )]
     pub decision_id: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_decision_id",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub context_pin_id: Option<String>,
     /// Decision models: the per-turn aggregate a user-only notice summarises
     /// (monitors and other decision calls of one turn, drawn as ONE marker).
     #[serde(
@@ -1381,6 +1387,7 @@ impl Default for MessageMetadata {
             provenance: None,
             steer_outcome: None,
             decision_id: None,
+            context_pin_id: None,
             decision_summary: None,
         }
     }
@@ -1396,6 +1403,7 @@ impl MessageMetadata {
             provenance: None,
             steer_outcome: None,
             decision_id: None,
+            context_pin_id: None,
             decision_summary: None,
         }
     }
@@ -1409,6 +1417,7 @@ impl MessageMetadata {
             provenance: None,
             steer_outcome: None,
             decision_id: None,
+            context_pin_id: None,
             decision_summary: None,
         }
     }
@@ -1422,6 +1431,7 @@ impl MessageMetadata {
             provenance: None,
             steer_outcome: None,
             decision_id: None,
+            context_pin_id: None,
             decision_summary: None,
         }
     }
@@ -1470,6 +1480,7 @@ impl MessageMetadata {
     pub fn with_unpinned(self) -> Self {
         Self {
             pinned: false,
+            context_pin_id: None,
             ..self
         }
     }
@@ -1798,6 +1809,22 @@ impl Message {
     pub fn pinned(mut self) -> Self {
         self.metadata.pinned = true;
         self
+    }
+
+    pub(crate) fn with_context_pin_id(mut self, id: String) -> Self {
+        self.metadata.context_pin_id = Some(id);
+        self.pinned()
+    }
+
+    pub(crate) fn context_pin_id(&self) -> Option<&str> {
+        if self.role == Role::Assistant
+            && self.is_pinned()
+            && self.is_agent_visible()
+            && matches!(self.content.as_slice(), [MessageContent::Text(_)])
+        {
+            return self.metadata.context_pin_id.as_deref();
+        }
+        None
     }
 
     /// Whether this message carries the #51 preservation marker.

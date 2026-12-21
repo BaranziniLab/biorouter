@@ -49,9 +49,10 @@
 
 use crate::agents::large_response_handler::{create_private_dir, write_private_file};
 use crate::config::Config;
-use crate::conversation::message::{Message, MessageContent, ToolResponse};
 use crate::conversation::Conversation;
+use crate::conversation::message::{Message, MessageContent, ToolResponse};
 use crate::session::extension_data::ExtensionState;
+use anyhow::{Result, anyhow, ensure};
 use rmcp::model::{CallToolResult, Content, Role};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -381,8 +382,7 @@ pub fn render_stub(entry: &ElidedResult) -> String {
     let mut out = format!(
         "[Earlier tool result moved out of the conversation to save context.] `{tool}` returned \
          {chars} characters ({lines} lines) here{error}. The full result is saved at: {path}\n\
-         If you need it again, read or search that file with your file or shell tools (a pattern \
-         or a line range). Do not re-run the tool just to see it.",
+         If a file-reading tool is available, you can read the relevant part of that file.",
         tool = entry.tool,
         chars = entry.chars,
         lines = entry.lines,
@@ -641,7 +641,7 @@ pub async fn elide_stale_tool_results_reporting(
         match run_batch(
             session_manager,
             session_id,
-            &conversation,
+            Some(&conversation),
             working_dir,
             candidates,
         )
@@ -652,6 +652,183 @@ pub async fn elide_stale_tool_results_reporting(
         }
     };
     (apply_elisions(conversation, &state), batch_ran)
+}
+
+/// Metadata for the current chat's context status.
+#[derive(Debug, Default)]
+pub struct ToolResultListing {
+    pub eligible: Vec<String>,
+    pub elided: BTreeMap<String, ElidedResult>,
+    pub omitted_eligible: usize,
+    pub omitted_elided: usize,
+}
+
+const RESULT_LIST_LIMIT: usize = 32;
+
+async fn read_elisions(
+    session_manager: &crate::session::SessionManager,
+    session_id: &str,
+) -> Result<ToolResultElisions> {
+    let value = session_manager
+        .get_extension_state(
+            session_id,
+            ToolResultElisions::EXTENSION_NAME,
+            ToolResultElisions::VERSION,
+        )
+        .await?;
+    match value {
+        Some(value) => ToolResultElisions::from_value(&value),
+        None => Ok(ToolResultElisions::default()),
+    }
+}
+
+fn explicit_candidates(
+    messages: &[Message],
+) -> impl Iterator<Item = (&str, &str, &CallToolResult)> {
+    let latest_round = messages
+        .iter()
+        .rposition(|message| message.is_agent_visible() && message.role == Role::Assistant)
+        .unwrap_or(0);
+    let mut requests = HashMap::new();
+    let mut responses = HashMap::new();
+    for (index, message) in messages.iter().enumerate() {
+        for content in &message.content {
+            match content {
+                MessageContent::ToolRequest(request) => {
+                    requests
+                        .entry(request.id.as_str())
+                        .and_modify(|entry| *entry = None)
+                        .or_insert_with(|| {
+                            let call = request.tool_call.as_ref().ok()?;
+                            (message.is_agent_visible() && !is_exempt_tool(&call.name))
+                                .then_some((index, call.name.as_ref()))
+                        });
+                }
+                MessageContent::ToolResponse(response) => {
+                    responses
+                        .entry(response.id.as_str())
+                        .and_modify(|entry| *entry = None)
+                        .or_insert_with(|| {
+                            let result = response.tool_result.as_ref().ok()?;
+                            (message.is_agent_visible() && index < latest_round)
+                                .then_some((index, result))
+                        });
+                }
+                _ => {}
+            }
+        }
+    }
+    responses.into_iter().filter_map(move |(id, response)| {
+        let (response_index, result) = response?;
+        let (request_index, tool) = requests.get(id).copied().flatten()?;
+        if request_index >= response_index {
+            return None;
+        }
+        let mut model_content = result
+            .content
+            .iter()
+            .filter(|content| crate::providers::formats::audience::is_for_model(content))
+            .peekable();
+        model_content.peek()?;
+        model_content
+            .all(|content| content.as_text().is_some())
+            .then_some((id, tool, result))
+    })
+}
+
+pub async fn list_tool_results(
+    session_manager: &crate::session::SessionManager,
+    session_id: &str,
+    conversation: &Conversation,
+    can_read_saved_output: bool,
+) -> Result<ToolResultListing> {
+    let mut listing = ToolResultListing::default();
+    if !ElisionParams::from_config().enabled {
+        return Ok(listing);
+    }
+    let state = read_elisions(session_manager, session_id).await?;
+    if can_read_saved_output {
+        let mut eligible: Vec<_> = explicit_candidates(conversation.messages())
+            .map(|(id, _, _)| id)
+            .filter(|id| !state.entries.contains_key(*id))
+            .collect();
+        eligible.sort_unstable();
+        listing.omitted_eligible = eligible.len().saturating_sub(RESULT_LIST_LIMIT);
+        listing.eligible = eligible
+            .into_iter()
+            .take(RESULT_LIST_LIMIT)
+            .map(str::to_owned)
+            .collect();
+    }
+
+    let visible_ids: HashSet<_> = conversation
+        .messages()
+        .iter()
+        .filter(|message| message.is_agent_visible())
+        .flat_map(|message| &message.content)
+        .filter_map(|content| match content {
+            MessageContent::ToolResponse(response) => Some(response.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    for (id, entry) in state.entries {
+        if visible_ids.contains(id.as_str()) {
+            if listing.elided.len() < RESULT_LIST_LIMIT {
+                listing.elided.insert(id, entry);
+            } else {
+                listing.omitted_elided += 1;
+            }
+        }
+    }
+    Ok(listing)
+}
+
+/// Save one earlier result and persist its replacement in the model view.
+pub async fn drop_result(
+    session_manager: &crate::session::SessionManager,
+    session_id: &str,
+    conversation: &Conversation,
+    working_dir: &Path,
+    can_read_saved_output: bool,
+    result_id: &str,
+) -> Result<()> {
+    ensure!(
+        ElisionParams::from_config().enabled,
+        "Tool result elision is disabled."
+    );
+    ensure!(
+        can_read_saved_output,
+        "Developer access is required to reopen saved results."
+    );
+    let (_, tool, result) = explicit_candidates(conversation.messages())
+        .find(|(id, _, _)| *id == result_id)
+        .ok_or_else(|| anyhow!("The result is unavailable or ineligible for dropping."))?;
+    let state = read_elisions(session_manager, session_id)
+        .await
+        .map_err(|_| anyhow!("Could not read saved result state."))?;
+    if state.entries.contains_key(result_id) {
+        return Ok(());
+    }
+    let text = model_text(result).ok_or_else(|| anyhow!("The result cannot be saved as text."))?;
+    let candidate = ElisionCandidate {
+        id: result_id.to_owned(),
+        tool: tool.to_owned(),
+        existing_handle: existing_handle(&text),
+        estimated_tokens: estimate_tokens(text.chars().count()),
+        is_error: result.is_error == Some(true),
+        text,
+    };
+    run_batch(
+        session_manager,
+        session_id,
+        None,
+        working_dir,
+        vec![candidate],
+    )
+    .await
+    .filter(|state| state.entries.contains_key(result_id))
+    .ok_or_else(|| anyhow!("Could not save and persist the tool result."))?;
+    Ok(())
 }
 
 /// A tool result whose full text is in a file, for the index a compaction
@@ -813,7 +990,7 @@ pub fn agent_view_for_session(
 async fn run_batch(
     session_manager: &crate::session::SessionManager,
     session_id: &str,
-    conversation: &Conversation,
+    conversation: Option<&Conversation>,
     working_dir: &Path,
     candidates: Vec<ElisionCandidate>,
 ) -> Option<ToolResultElisions> {
@@ -821,13 +998,20 @@ async fn run_batch(
     let planned_tokens: usize = candidates.iter().map(|c| c.estimated_tokens).sum();
     let owned_session = session_id.to_string();
     let owned_dir = working_dir.to_path_buf();
+    let explicit = conversation.is_none();
     let saved = match tokio::task::spawn_blocking(move || {
-        save_candidates(
+        let mut saved = save_candidates(
             candidates,
             &owned_session,
             &owned_dir,
             &fallback_handle_dir(),
-        )
+        );
+        if explicit {
+            for (_, entry) in &mut saved {
+                entry.head.clear();
+            }
+        }
+        saved
     })
     .await
     {
@@ -840,7 +1024,7 @@ async fn run_batch(
     if saved.is_empty() {
         return None;
     }
-    let live_ids = response_ids(conversation.messages());
+    let live_ids = conversation.map(|conversation| response_ids(conversation.messages()));
     let written = session_manager
         .update_extension_state(
             session_id,
@@ -851,8 +1035,12 @@ async fn run_batch(
                     Some(value) => ToolResultElisions::from_value(value)?,
                     None => ToolResultElisions::default(),
                 };
-                state.entries.retain(|id, _| live_ids.contains(id));
-                state.entries.extend(saved);
+                if let Some(live_ids) = live_ids {
+                    state.entries.retain(|id, _| live_ids.contains(id));
+                }
+                for (id, entry) in saved {
+                    state.entries.entry(id).or_insert(entry);
+                }
                 state.to_value()
             },
         )
@@ -1026,14 +1214,16 @@ mod tests {
             "{planned:?}"
         );
         assert!(planned.iter().all(|c| c.id != "tiny" && c.id != "failed"));
-        assert!([
-            "todo__todo_update",
-            "skills__loadSkill",
-            "todo_add",
-            "workspace_watch"
-        ]
-        .iter()
-        .all(|t| is_exempt_tool(t)));
+        assert!(
+            [
+                "todo__todo_update",
+                "skills__loadSkill",
+                "todo_add",
+                "workspace_watch"
+            ]
+            .iter()
+            .all(|t| is_exempt_tool(t))
+        );
         assert!(!is_exempt_tool("developer__shell"));
         assert!(!is_exempt_tool("code_execution__execute_code"));
     }
@@ -1201,9 +1391,11 @@ mod tests {
                 "a fresh copy is written: {path}"
             );
             // And the fresh copy holds the result the model was given.
-            assert!(std::fs::read_to_string(path)
-                .unwrap()
-                .contains(&planted.display().to_string()));
+            assert!(
+                std::fs::read_to_string(path)
+                    .unwrap()
+                    .contains(&planted.display().to_string())
+            );
         }
     }
 
@@ -1224,10 +1416,12 @@ mod tests {
         let fallback = dir.path().join("fallback");
         let saved = save_candidates(planned, "s1", &blocker, &fallback);
         assert!(!saved.is_empty());
-        assert!(saved
-            .iter()
-            .all(|(_, e)| e.path.starts_with(&fallback.display().to_string())
-                && Path::new(&e.path).is_file()));
+        assert!(
+            saved
+                .iter()
+                .all(|(_, e)| e.path.starts_with(&fallback.display().to_string())
+                    && Path::new(&e.path).is_file())
+        );
 
         // And a state without an entry leaves every result alone.
         let applied = apply_elisions(
@@ -1376,12 +1570,79 @@ mod tests {
         };
         let content = &r.tool_result.as_ref().unwrap().content;
         assert_eq!(content.len(), 2);
-        assert!(content[0]
-            .as_text()
-            .unwrap()
-            .text
-            .contains("[Earlier tool result"));
+        assert!(
+            content[0]
+                .as_text()
+                .unwrap()
+                .text
+                .contains("[Earlier tool result")
+        );
         assert_eq!(content[1], person_only);
+    }
+
+    #[tokio::test]
+    async fn explicit_drop_saves_a_small_older_result_and_only_changes_the_agent_view() {
+        let dir = tempfile::tempdir().unwrap();
+        let sm = crate::session::SessionManager::new(dir.path().to_path_buf());
+        let session = sm
+            .create_session(dir.path().to_path_buf(), "drop".into(), SessionType::User)
+            .await
+            .unwrap();
+        for message in chat(2, 12, "query") {
+            sm.add_message(&session.id, &message).await.unwrap();
+        }
+        let original = sm
+            .get_session(&session.id, true)
+            .await
+            .unwrap()
+            .conversation
+            .unwrap();
+
+        let drop = |access, id: &'static str| {
+            drop_result(&sm, &session.id, &original, dir.path(), access, id)
+        };
+        assert!(drop(false, "call_0").await.is_err());
+        assert!(drop(true, "call_1").await.is_err());
+        let list = list_tool_results(&sm, &session.id, &original, true)
+            .await
+            .unwrap();
+        assert_eq!(list.eligible, ["call_0"]);
+        assert!(list.elided.is_empty());
+        drop(true, "call_0").await.unwrap();
+        let list = list_tool_results(&sm, &session.id, &original, true)
+            .await
+            .unwrap();
+        assert!(list.eligible.is_empty());
+        let entry = &list.elided["call_0"];
+        let saved = std::fs::read_to_string(&entry.path).unwrap();
+        assert_eq!(saved, text_of(&original.messages()[2]));
+        drop(true, "call_0").await.unwrap();
+        let again = list_tool_results(&sm, &session.id, &original, true)
+            .await
+            .unwrap();
+        assert_eq!(again.elided, list.elided);
+
+        let after = sm.get_session(&session.id, true).await.unwrap();
+        assert_eq!(
+            after.conversation.as_ref().unwrap().messages(),
+            original.messages()
+        );
+        let view = agent_view_for_session(&original, &after).unwrap();
+        assert_eq!(view.messages()[1], original.messages()[1]);
+        let stub = text_of(&view.messages()[2]);
+        assert!(stub.contains(&entry.path));
+        assert!(!stub.contains("row 0"));
+        assert_eq!(view.messages()[4], original.messages()[4]);
+    }
+
+    #[test]
+    fn explicit_drop_requires_an_unambiguous_eligible_pair() {
+        let mut messages = chat(2, 12, "query");
+        messages.insert(3, response("call_0", "duplicate"));
+        assert!(explicit_candidates(&messages).next().is_none());
+
+        let messages = chat(2, 12, "todo__update");
+        assert!(explicit_candidates(&messages).next().is_none());
     }
 
     #[tokio::test]

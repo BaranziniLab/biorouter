@@ -907,9 +907,8 @@ pub fn get_extension_by_name(name: &str) -> Option<ExtensionConfig> {
 ///
 /// This is the provenance signal for the `manage_extensions` enable gate and
 /// the `search_available_extensions` labeling (#42): only an entry the
-/// operator wrote with `enabled: false` counts as operator-disabled. An
-/// injected default-off platform extension (e.g. `chatrecall`) is absent
-/// here and stays agent-enableable.
+/// operator wrote with `enabled: false` counts as operator-disabled. Injected
+/// platform defaults are absent from this set.
 pub fn persisted_extension_names() -> std::collections::HashSet<String> {
     let raw: Mapping = Config::global()
         .get_param(EXTENSIONS_CONFIG_KEY)
@@ -2016,9 +2015,56 @@ mod persisted_provenance_tests {
         assert_eq!(extensions.get("custom-key"), Some(&other));
     }
 
+    #[test]
+    fn chat_recall_default_is_injected_without_operator_provenance() {
+        let raw = Mapping::new();
+        let entries = extensions_map_of(raw.clone(), true);
+
+        assert!(entries["chatrecall"].enabled);
+        assert!(!persisted_names_from_raw(&raw).contains(&entries["chatrecall"].config.name()));
+    }
+
+    #[test]
+    fn chat_recall_keeps_an_explicit_opt_out_and_its_provenance() {
+        let raw = raw_mapping(
+            r#"
+chatrecall:
+  enabled: false
+  type: platform
+  name: Chat Recall
+  description: Saved preference
+  bundled: true
+"#,
+        );
+        let entries = extensions_map_of(raw.clone(), true);
+        let recall = &entries["chatrecall"];
+
+        assert!(!recall.enabled);
+        assert!(persisted_names_from_raw(&raw).contains(&recall.config.name()));
+    }
+
+    #[tokio::test]
+    async fn chat_recall_default_yields_to_explicit_session_extension_lists() {
+        let overrides = [("EXTENSIONS".to_string(), "{}".to_string())].into();
+        crate::config::with_config_overrides(overrides, async {
+            let has_recall = |entries: Vec<ExtensionConfig>| {
+                entries.iter().any(|config| config.key() == "chatrecall")
+            };
+            assert!(has_recall(resolve_extensions_for_new_session(None, None)));
+            assert!(!has_recall(resolve_extensions_for_new_session(
+                None,
+                Some(vec![])
+            )));
+            assert!(!has_recall(resolve_extensions_for_new_session(
+                Some(&[]),
+                Some(get_enabled_extensions())
+            )));
+        })
+        .await;
+    }
+
     // #42: provenance must come from the raw persisted mapping, not the
-    // post-injection map — an injected default-off platform extension
-    // (chatrecall) must NOT read as operator-authored.
+    // post-injection map — a platform default is not operator-authored.
     #[test]
     fn persisted_names_reflect_only_entries_written_to_the_config_file() {
         let raw = raw_mapping(

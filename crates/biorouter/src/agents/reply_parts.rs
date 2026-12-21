@@ -746,6 +746,9 @@ const DIRECT_FILE_AND_COMMAND_TOOLS: [&str; 2] = ["developer__shell", "developer
 ///
 /// [`ExtensionManager::get_prefixed_tools_excluding_for`]: crate::agents::ExtensionManager::get_prefixed_tools_excluding_for
 pub(crate) fn runs_only_from_the_agent_loop(tool_name: &str, own: &[PersonCapability]) -> bool {
+    if tool_name == super::context_tool::CONTEXT_TOOL_NAME {
+        return true;
+    }
     crate::security::knowledge_delete::is_knowledge_delete_tool(tool_name)
         || crate::agents::person_tools::tool_in_chat(tool_name, own).is_some()
 }
@@ -1460,6 +1463,20 @@ fn agent_facing_stream(
     })
 }
 
+fn offers_context_tool(
+    variant: crate::agents::prompt_manager::PromptVariant,
+    bridge: bool,
+    toolshim: bool,
+    client_only: bool,
+    allowed_name: bool,
+) -> bool {
+    variant == crate::agents::prompt_manager::PromptVariant::Default
+        && !bridge
+        && !toolshim
+        && !client_only
+        && allowed_name
+}
+
 impl Agent {
     async fn prepare_model_tool_surface(
         &self,
@@ -1514,6 +1531,24 @@ impl Agent {
                 survives_code_execution_filter(&tool.name, &code_exec_prefix, &frontend_tool_names)
                     || runs_only_from_the_agent_loop(&tool.name, &own_person_clients)
             });
+        }
+
+        let context_name = super::context_tool::CONTEXT_TOOL_NAME;
+        let model_config = provider.get_model_config();
+        let variant = crate::agents::prompt_manager::PromptVariant::select(
+            provider.get_name(),
+            &model_config.model_name,
+            crate::providers::utils::runs_on_this_machine(provider.as_ref()),
+        );
+        if offers_context_tool(
+            variant,
+            provider.uses_tool_bridge(),
+            model_config.toolshim,
+            self.extension_manager.client_extensions_only(),
+            self.context_tool_allowed(session_id).await
+                && !available_tools.iter().any(|tool| tool.name == context_name),
+        ) {
+            tools.push(super::context_tool::context_tool());
         }
 
         // Stable ordering preserves multi-session prompt caching.
@@ -1643,14 +1678,15 @@ impl Agent {
             active_bridge_plan.is_none(),
             code_execution_active,
         );
-        if extensions_info.iter().any(|info| {
+        if let Some(info) = extensions_info.iter().find(|info| {
             info.classification == crate::agents::extension::ExtensionClassification::Capability
                 && info.name.eq_ignore_ascii_case("skills")
                 && !info.available_tools.is_empty()
         }) {
-            let inventory = crate::agents::skills_extension::session_skill_inventory_instructions(
+            let inventory = crate::agents::skills_extension::session_skill_inventory_for_operations(
                 self.config.session_manager.as_ref(),
                 session_id,
+                &info.available_tools,
             )
             .await?;
             attach_skill_inventory(&mut extensions_info, &inventory);
@@ -1710,6 +1746,9 @@ impl Agent {
             .with_todo_sidecar(todo_sidecar_offered)
             .with_enable_subagents(enable_subagents)
             .with_prompt_variant(prompt_variant)
+            .with_context_available(
+                tools.iter().any(|tool| tool.name == super::context_tool::CONTEXT_TOOL_NAME),
+            )
             .with_biorouter_mode(biorouter_mode);
         let mut system_prompt = if crew_scoped || self.extension_manager.client_extensions_only() {
             builder.build()
@@ -2219,6 +2258,18 @@ mod tests {
         handler::server::router::tool::ToolRouter, object, tool, tool_handler, tool_router,
     };
 
+    #[test]
+    fn context_tool_requires_the_default_direct_agent_surface() {
+        use crate::agents::prompt_manager::PromptVariant::{Default, SmallLocal};
+
+        assert!(offers_context_tool(Default, false, false, false, true));
+        assert!(!offers_context_tool(SmallLocal, false, false, false, true));
+        assert!(!offers_context_tool(Default, true, false, false, true));
+        assert!(!offers_context_tool(Default, false, true, false, true));
+        assert!(!offers_context_tool(Default, false, false, true, true));
+        assert!(!offers_context_tool(Default, false, false, false, false));
+    }
+
     #[derive(Clone)]
     struct MockProvider {
         model_config: ModelConfig,
@@ -2521,7 +2572,7 @@ mod tests {
             );
         }
         assert!(full.contains("desktop approval"), "{full}");
-        assert!(full.contains("about-biorouter"), "{full}");
+        assert!(!full.contains("about-biorouter"), "{full}");
 
         // And a roster with nothing on it says so rather than listing seven
         // operations that all refuse.
@@ -2617,6 +2668,7 @@ mod tests {
                 .into_iter()
                 .map(|tool| tool.name.to_string())
                 .chain([
+                    super::super::context_tool::CONTEXT_TOOL_NAME.to_string(),
                     "frontend__a_tool".to_string(),
                     "frontend__z_tool".to_string(),
                 ])

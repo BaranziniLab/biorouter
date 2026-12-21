@@ -2636,9 +2636,8 @@ fn extension_removal_report(
 ///
 /// `persisted` is #42's provenance signal (`extension_entry_is_persisted`):
 /// `get_extension_entry_by_name` reads the post-injection map, where an
-/// absent platform extension is injected with its default — so a default-off
-/// one (e.g. `chatrecall`) shows up as `enabled: false` without any operator
-/// ever writing that. Only an entry actually present in the on-disk config
+/// absent platform extension is injected with its default. A disabled default
+/// can therefore show up as `enabled: false` without an operator writing it. Only an entry actually present in the on-disk config
 /// counts as operator-disabled; injected defaults stay agent-enableable. It is a
 /// parameter rather than a lookup so this whole path stays pure: testable with no
 /// global config, no registry and no live extension.

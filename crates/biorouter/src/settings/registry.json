@@ -1736,7 +1736,7 @@
       "help": "Whether new chats start with Chat Recall. Open chats keep their own tools.",
       "words": ["past chats", "chat history search", "recall", "turn off chat recall", "turn on chat recall"],
       "type": {"kind": "bool", "on": "On", "off": "Off"},
-      "default": false,
+      "default": true,
       "store": {"kind": "extension_default", "key": "chatrecall"},
       "scope": "machine",
       "effect": "new_chats",

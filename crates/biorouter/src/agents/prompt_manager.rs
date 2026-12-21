@@ -217,6 +217,9 @@ struct SystemPromptContext {
     extension_resource_tools_directly_callable: bool,
     skill_load_available: bool,
     knowledge_search_available: bool,
+    memory_retrieval_available: bool,
+    chat_recall_available: bool,
+    context_available: bool,
     /// The Biorouter Browser's tools are on the roster, so the Copilot section may send web
     /// pages to them (AD-16). False in a subagent, a scheduled run, the CLI, `serve`, or a chat
     /// that switched the browser off.
@@ -288,6 +291,7 @@ pub struct SystemPromptBuilder<'a, M> {
     checklist_enforcement: bool,
     todo_sidecar: bool,
     tool_families: Option<&'a FamilyProjection>,
+    context_available: bool,
     privacy_withheld_note: Option<String>,
     variant: PromptVariant,
     biorouter_mode: BioRouterMode,
@@ -335,6 +339,11 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
     /// own: the prompt names the field only while a tool offers it.
     pub fn with_todo_sidecar(mut self, offered: bool) -> Self {
         self.todo_sidecar = offered;
+        self
+    }
+
+    pub(super) fn with_context_available(mut self, offered: bool) -> Self {
+        self.context_available = offered;
         self
     }
 
@@ -414,6 +423,7 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
             checklist_enforcement,
             todo_sidecar,
             tool_families,
+            context_available,
             privacy_withheld_note,
             variant,
             biorouter_mode,
@@ -444,6 +454,7 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
         );
         context.checklist_enforcement = checklist_enforcement;
         context.todo_sidecar = todo_sidecar;
+        context.context_available = context_available;
         if let Some(projection) = tool_families {
             if let Some(call) =
                 projection.direct_call_label(crate::agents::todo_extension::TODO_WRITE_TOOL_NAME)
@@ -789,8 +800,24 @@ fn build_system_prompt_context(
     let extension_resource_tools_directly_callable =
         capability_has_direct_tool(&capabilities, "extensionmanager", "list_resources")
             && capability_has_direct_tool(&capabilities, "extensionmanager", "read_resource");
-    let skill_load_available = capability_has_tool(&capabilities, "skills", "loadSkill");
-    let knowledge_search_available = capability_has_tool(&capabilities, "knowledge", "kb_search");
+    let reaches_tool = |capability: &str, tool: &str, allow_module: bool| {
+        capabilities.iter().any(|info| {
+            info.tool_roster_known
+                && info.withheld_note.is_none()
+                && prompt_name_key(&info.name) == capability
+                && info.available_tools.iter().any(|name| name == tool)
+                && (info.directly_callable_tools.iter().any(|name| name == tool)
+                    || allow_module)
+        })
+    };
+    let routing_modules_available =
+        code_execution_mode && reaches_tool("codeexecution", "execute_code", false);
+    let skill_load_available = reaches_tool("skills", "loadSkill", routing_modules_available);
+    let knowledge_search_available =
+        reaches_tool("knowledge", "kb_search", routing_modules_available);
+    let memory_retrieval_available =
+        reaches_tool("memory", "retrieve_memories", routing_modules_available);
+    let chat_recall_available = reaches_tool("chatrecall", "chatrecall", routing_modules_available);
     let browser_tools_available = capability_has_tool(&capabilities, "browser", "browser_open");
     let copilot_tools_available = capability_has_any_tool(&capabilities, COPILOT_CAPABILITY);
 
@@ -846,6 +873,9 @@ fn build_system_prompt_context(
         extension_resource_tools_directly_callable,
         skill_load_available,
         knowledge_search_available,
+        memory_retrieval_available,
+        chat_recall_available,
+        context_available: false,
         browser_tools_available,
         copilot_tools_available,
         current_date_time: manager.fixed_timestamp.clone().unwrap_or(live_clock),
@@ -1064,6 +1094,7 @@ impl PromptManager {
             checklist_enforcement: false,
             todo_sidecar: false,
             tool_families: None,
+            context_available: false,
             privacy_withheld_note: None,
             variant: PromptVariant::Default,
             biorouter_mode: BioRouterMode::Auto,
@@ -2584,8 +2615,8 @@ mod tests {
         for said in [
             "When a simple chart, a table or a choice helps, add one A2UI Express block",
             "Ask only when the answer changes the work and you cannot find it or assume it safely.",
-            "`Form` asks up to three, each filled with the value you would use.",
-            "Put the question last, then stop. Use `present_surface` with `wait: true` only when",
+            "`Form` asks up to three. Prefill only with values the person already supplied.",
+            "Put each question only in the card, then stop. Use `present_surface` with `wait: true` only when",
             "An answer is not an approval. Never ask for passwords, keys or tokens",
             "`describe_catalog` gives the fields.",
         ] {
@@ -2666,6 +2697,60 @@ mod tests {
             .with_extensions(extensions.into_iter())
             .with_code_execution_mode(code_execution_mode)
             .build()
+    }
+
+    #[test]
+    fn memory_routing_names_each_reachable_capability_once() {
+        let roster = vec![
+            capability_with_tools("memory", &["retrieve_memories"]),
+            partly_direct("knowledge", &["kb_search"], &[]),
+            capability_with_tools("Chat Recall", &["chatrecall"]),
+            capability_with_tools("skills", &["loadSkill"]),
+        ];
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        let prompt = manager
+            .builder()
+            .with_extensions(roster.clone().into_iter().chain([code_execution()]))
+            .with_code_execution_mode(true)
+            .with_context_available(true)
+            .build();
+        let routing = [
+            "Use memory for preferences.",
+            "Use a knowledge base for facts and documents.",
+            "Use Chat Recall to find past conversations.",
+            "Use skills for procedures.",
+            "Pin working notes for this chat with `context`.",
+        ];
+        assert!(prompt
+            .lines()
+            .any(|line| routing.iter().all(|clause| line.contains(clause))));
+        for clause in routing {
+            assert_eq!(prompt.matches(clause).count(), 1);
+        }
+
+        let without_executor = prompt_with(
+            roster
+                .into_iter()
+                .chain([partly_direct("code_execution", &["execute_code"], &[])])
+                .collect(),
+            true,
+        );
+        assert!(without_executor.contains(routing[0]));
+        assert!(!without_executor.contains(routing[1]));
+        assert!(!without_executor.contains(routing[4]));
+
+        let mut withheld = capability_with_tools("memory", &["retrieve_memories"]);
+        withheld.withheld_note = Some("Memory is withheld.".into());
+        let unknown = ExtensionInfo::capability("skills", "", false);
+        let disabled = prompt_with(
+            vec![
+                withheld,
+                unknown,
+                capability_with_tools("Chat Recall", &["other"]),
+            ],
+            false,
+        );
+        assert!(routing.iter().all(|clause| !disabled.contains(clause)));
     }
 
     /// One capability's roster: the `Tools:` line under its heading.

@@ -44,8 +44,11 @@ pub struct RememberMemoryParams {
 /// Parameters for the retrieve_memories tool
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 pub struct RetrieveMemoriesParams {
-    /// The category to retrieve memories from (use "*" for all)
+    /// The category to retrieve memories from (use "*" for all local categories)
     pub category: String,
+    /// Optional case-insensitive literal search of category names and entry bodies
+    #[serde(default)]
+    pub query: Option<String>,
     /// Whether to retrieve from global or local storage
     pub is_global: bool,
 }
@@ -641,6 +644,61 @@ pub struct RetrievedMemories {
     pub withheld: usize,
 }
 
+struct VisibleMemoryEntry {
+    tags: Vec<String>,
+    lines: Vec<String>,
+}
+
+type VisibleMemoryCategories = Vec<(String, Vec<VisibleMemoryEntry>)>;
+
+fn local_memory_section(categories: &VisibleMemoryCategories) -> String {
+    const TOKEN_LIMIT: usize = 2_000;
+    static TOKENIZER: std::sync::LazyLock<Option<tiktoken_rs::CoreBPE>> =
+        std::sync::LazyLock::new(|| tiktoken_rs::o200k_base().ok());
+
+    if categories.is_empty() {
+        return String::new();
+    }
+
+    let total_entries: usize = categories.iter().map(|(_, entries)| entries.len()).sum();
+    let mut section = LOCAL_SECTION_HEADER.to_owned();
+    let mut remaining = total_entries;
+
+    if let Some(tokenizer) = &*TOKENIZER {
+        for (category, entries) in categories {
+            let mut heading_pending = true;
+            for entry in entries {
+                let previous_len = section.len();
+                if heading_pending {
+                    section.push_str(&format!("\nCategory: {category}\n"));
+                }
+                section.push_str(&format!("- {}\n", entry.lines.join("\n")));
+
+                let body_len = section.len();
+                section.push_str(&memory_omission_notice(remaining - 1));
+                if tokenizer.encode_ordinary(&section).len() <= TOKEN_LIMIT {
+                    section.truncate(body_len);
+                    remaining -= 1;
+                    heading_pending = false;
+                } else {
+                    section.truncate(previous_len);
+                }
+            }
+        }
+    }
+
+    section.push_str(&memory_omission_notice(remaining));
+    section
+}
+
+fn memory_omission_notice(remaining: usize) -> String {
+    if remaining == 0 {
+        String::new()
+    } else {
+        format!("\n{remaining} more saved. Retrieve by category or search.\n")
+    }
+}
+
 impl Default for MemoryServer {
     fn default() -> Self {
         Self::new()
@@ -658,7 +716,8 @@ fn base_instructions() -> String {
 
             Effective tools:
             - `remember_memory(category, data, tags, is_global)` adds one note.
-            - `retrieve_memories(category, is_global)` reads a named category. The
+            - `retrieve_memories(category, is_global)` reads a named category. Add `query` to
+              search category names and entry bodies for literal text. The
               exact local-only wildcard `category="*"` reads all project-local
               categories.
             - `remove_specific_memory(category, memory_content, is_global)` removes
@@ -923,13 +982,14 @@ impl MemoryServer {
         };
         // `Public`, unconditionally: see this function's doc for why a live tier
         // read here would be a frozen one.
-        let retrieved_local_memories = self.retrieve_all(false, CallerCapability::Public);
+        let retrieved_local_memories =
+            self.visible_entries_by_category(false, CallerCapability::Public);
 
         let mut updated_instructions = base.to_string();
 
         let memories_follow_up_instructions = formatdoc! {r#"
             **Here are the user's currently saved memories:**
-            Local memories (this project only) are listed below, EXCEPT any that a chat on a private (institutional or self-hosted) model saved; those are counted, never shown, and have to be fetched with retrieve_memories from a chat that is itself on a private model. Global memories are listed by category name only; their contents are NOT in this prompt and have to be fetched with retrieve_memories.
+            Local memories (this project only) are listed below up to the prompt limit, EXCEPT any that a chat on a private (institutional or self-hosted) model saved; those are counted, never shown, and have to be fetched with retrieve_memories from a chat that is itself on a private model. Global memories are listed by category name only; their contents are NOT in this prompt and have to be fetched with retrieve_memories.
             Please keep what is listed in mind when answering future questions.
             Do not bring up memories unless relevant.
             "#};
@@ -968,24 +1028,10 @@ impl MemoryServer {
             }
         }
 
-        if let Ok(local_memories) = retrieved_local_memories {
-            let mut by_category: Vec<(&String, &Vec<String>)> =
-                local_memories.memories.iter().collect();
-            by_category.sort_unstable_by_key(|(category, _)| *category);
-            if !by_category.is_empty() {
-                updated_instructions.push_str(LOCAL_SECTION_HEADER);
-                for (category, memories) in by_category {
-                    updated_instructions.push_str(&format!("\nCategory: {}\n", category));
-                    for memory in memories {
-                        updated_instructions.push_str(&format!("- {}\n", memory));
-                    }
-                }
-            }
-            // Independent of the section above: when EVERY local memory was
-            // written from a private chat there is no section, and the notice is
-            // exactly the case that must still be stated.
-            if local_memories.withheld > 0 {
-                updated_instructions.push_str(&local_withheld_notice(local_memories.withheld));
+        if let Ok((categories, withheld)) = retrieved_local_memories {
+            updated_instructions.push_str(&local_memory_section(&categories));
+            if withheld > 0 {
+                updated_instructions.push_str(&local_withheld_notice(withheld));
             }
         }
 
@@ -1307,60 +1353,116 @@ impl MemoryServer {
         is_global: bool,
         audience: CallerCapability,
     ) -> io::Result<RetrievedMemories> {
-        let memory_file_path = self.get_memory_file(category, is_global)?;
-        if !memory_file_path.exists() {
-            return Ok(RetrievedMemories::default());
-        }
-
-        let mut file = fs::File::open(memory_file_path)?;
-        let mut content = String::new();
-        file.read_to_string(&mut content)?;
-
-        let mut out = RetrievedMemories::default();
-        for entry in content.split("\n\n") {
-            let mut lines = entry.lines();
-            if let Some(first_line) = lines.next() {
-                if let Some(stripped) = first_line.strip_prefix('#') {
-                    let raw = stripped
-                        .split_whitespace()
-                        .map(String::from)
-                        .collect::<Vec<_>>();
-                    let (origin, tags) = split_origin(&raw);
-                    if !audience.may_read(origin) {
-                        out.withheld += 1;
-                        continue;
-                    }
-                    if tags.is_empty() {
-                        // A private write with no user tags still has a tag line
-                        // (the mark), and stripping the mark leaves nothing. It
-                        // files under "untagged" like any other body-only entry
-                        // rather than under the empty key, so what a private
-                        // reader gets back is shaped exactly like what a public
-                        // write would have produced.
-                        out.memories
-                            .entry("untagged".to_string())
-                            .or_insert_with(Vec::new)
-                            .extend(lines.map(String::from));
-                    } else {
-                        out.memories
-                            .insert(tags.join(" "), lines.map(String::from).collect());
-                    }
-                } else {
-                    // No tag line means no mark, and `remember` always writes the
-                    // mark on a tag line — so an untagged entry is public by
-                    // construction and needs no filtering.
-                    let entry_data: Vec<String> = std::iter::once(first_line.to_string())
-                        .chain(lines.map(String::from))
-                        .collect();
-                    out.memories
-                        .entry("untagged".to_string())
-                        .or_insert_with(Vec::new)
-                        .extend(entry_data);
-                }
+        let (entries, withheld) = self.visible_entries(category, is_global, audience)?;
+        let mut out = RetrievedMemories {
+            withheld,
+            ..Default::default()
+        };
+        for entry in entries {
+            if entry.tags.is_empty() {
+                out.memories
+                    .entry("untagged".to_string())
+                    .or_default()
+                    .extend(entry.lines);
+            } else {
+                out.memories.insert(entry.tags.join(" "), entry.lines);
             }
         }
-
         Ok(out)
+    }
+
+    fn visible_entries(
+        &self,
+        category: &str,
+        is_global: bool,
+        audience: CallerCapability,
+    ) -> io::Result<(Vec<VisibleMemoryEntry>, usize)> {
+        let path = self.get_memory_file(category, is_global)?;
+        if !path.exists() {
+            return Ok((Vec::new(), 0));
+        }
+
+        let content = fs::read_to_string(path)?;
+        let mut entries = Vec::new();
+        let mut withheld = 0;
+        for chunk in content.split("\n\n") {
+            let mut lines = chunk.lines();
+            let Some(first) = lines.next() else {
+                continue;
+            };
+            let entry = if let Some(tag_line) = first.strip_prefix('#') {
+                let raw = tag_line
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect::<Vec<_>>();
+                let (origin, tags) = split_origin(&raw);
+                if !audience.may_read(origin) {
+                    withheld += 1;
+                    continue;
+                }
+                VisibleMemoryEntry {
+                    tags,
+                    lines: lines.map(String::from).collect(),
+                }
+            } else {
+                VisibleMemoryEntry {
+                    tags: Vec::new(),
+                    lines: std::iter::once(first)
+                        .chain(lines)
+                        .map(String::from)
+                        .collect(),
+                }
+            };
+            entries.push(entry);
+        }
+        Ok((entries, withheld))
+    }
+
+    fn visible_entries_by_category(
+        &self,
+        is_global: bool,
+        audience: CallerCapability,
+    ) -> io::Result<(VisibleMemoryCategories, usize)> {
+        let mut categories = Vec::new();
+        let mut withheld = 0;
+        for category in self.category_names(is_global) {
+            let (entries, count) = self.visible_entries(&category, is_global, audience)?;
+            withheld += count;
+            if !entries.is_empty() {
+                categories.push((category, entries));
+            }
+        }
+        Ok((categories, withheld))
+    }
+
+    fn search_visible_entries(
+        &self,
+        params: &RetrieveMemoriesParams,
+        audience: CallerCapability,
+        query: &str,
+    ) -> io::Result<RetrievedMemories> {
+        let (categories, withheld) = if params.category == ALL_CATEGORIES {
+            self.visible_entries_by_category(params.is_global, audience)?
+        } else {
+            let (entries, withheld) =
+                self.visible_entries(&params.category, params.is_global, audience)?;
+            (vec![(params.category.clone(), entries)], withheld)
+        };
+
+        let query = query.to_lowercase();
+        let mut memories = HashMap::new();
+        for (category, entries) in categories {
+            let category_matches = category.to_lowercase().contains(&query);
+            let bodies: Vec<_> = entries
+                .into_iter()
+                .map(|entry| entry.lines.join("\n"))
+                .filter(|body| category_matches || body.to_lowercase().contains(&query))
+                .collect();
+            if !bodies.is_empty() {
+                memories.insert(category, bodies);
+            }
+        }
+        Ok(RetrievedMemories { memories, withheld })
     }
 
     /// Remove **one** memory from a category: the entry whose body is
@@ -1620,7 +1722,8 @@ impl MemoryServer {
                        this project's .biorouter/memory; is_global=true reads the machine-wide \
                        store every Biorouter session shares, one named category at a time (the \
                        user approves each such read). category=\"*\" reads every category, and is \
-                       accepted only for the local store. A memory saved by a chat on a private \
+                       accepted only for the local store. Set query to search category names and entry \
+                       bodies for case-insensitive literal text. A memory saved by a chat on a private \
                        (institutional or self-hosted) model is returned only to a chat that is \
                        itself on one; otherwise the result says how many it withheld."
     )]
@@ -1682,7 +1785,9 @@ impl MemoryServer {
         // write a global memory at all, so the global filter is a no-op today —
         // it is applied anyway so that relaxing that refusal later cannot
         // silently reopen this channel on the store that crosses projects.
-        let retrieved = if params.category == ALL_CATEGORIES {
+        let retrieved = if let Some(query) = params.query.as_deref() {
+            self.search_visible_entries(&params, audience, query)
+        } else if params.category == ALL_CATEGORIES {
             self.retrieve_all(params.is_global, audience)
         } else {
             self.retrieve(&params.category, params.is_global, audience)
@@ -1840,6 +1945,194 @@ mod tests {
             tags: vec![],
             is_global,
         }
+    }
+
+    async fn search_memories(
+        server: &MemoryServer,
+        category: &str,
+        is_global: bool,
+        query: &str,
+        caller_is_private: bool,
+    ) -> Result<CallToolResult, ErrorData> {
+        // Decode the wire request so the test builds before the query field exists.
+        let params = serde_json::from_value(serde_json::json!({
+            "category": category,
+            "is_global": is_global,
+            "query": query,
+        }))
+        .unwrap();
+        server
+            .retrieve_memories(Parameters(params), meta_for(caller_is_private))
+            .await
+    }
+
+    #[tokio::test]
+    async fn memory_search_filters_visible_entries_and_keeps_the_withheld_count() {
+        let temp = tempdir().unwrap();
+        let server = server_at(temp.path());
+        let hidden = "OnlyHidden+Exact secret body";
+        let visible = "Keep the Café+Key entry, including its ending.";
+        let unrelated = "Unrelated preference stays out of searches";
+        for (origin, category, record) in [
+            (CallerCapability::Private, "hidden-category", hidden),
+            (CallerCapability::Public, "Visible-Category", visible),
+            (CallerCapability::Public, "unrelated-category", unrelated),
+        ] {
+            server
+                .remember(origin, category, record, &[], false)
+                .unwrap();
+        }
+
+        let public = result_text(
+            &search_memories(&server, "*", false, "ONLYHIDDEN+EXACT", false)
+                .await
+                .unwrap(),
+        );
+        for excluded in [hidden, "hidden-category", visible, unrelated] {
+            assert!(!public.contains(excluded), "{public}");
+        }
+        assert!(public.contains("Withheld: 1 memory"), "{public}");
+
+        let private = result_text(
+            &search_memories(&server, "*", false, "ONLYHIDDEN+EXACT", true)
+                .await
+                .unwrap(),
+        );
+        assert!(private.contains(hidden), "{private}");
+        assert!(!private.contains(unrelated), "{private}");
+        assert!(!private.contains("Withheld:"), "{private}");
+
+        for query in ["CAFÉ+KEY", "visible-category"] {
+            let matched = result_text(
+                &search_memories(&server, "*", false, query, false)
+                    .await
+                    .unwrap(),
+            );
+            assert!(matched.contains(visible), "{matched}");
+            assert!(!matched.contains(unrelated), "{matched}");
+            assert!(matched.contains("Withheld: 1 memory"), "{matched}");
+        }
+    }
+
+    #[tokio::test]
+    async fn memory_search_preserves_multiline_entries_with_shared_tags() {
+        let temp = tempdir().unwrap();
+        let server = server_at(temp.path());
+        for body in [
+            "first match\nits continuation",
+            "second match\nits own ending",
+            "unrelated",
+        ] {
+            server
+                .remember(
+                    CallerCapability::Public,
+                    "preferences",
+                    body,
+                    &["tag"],
+                    false,
+                )
+                .unwrap();
+        }
+
+        let result = result_text(
+            &search_memories(&server, "preferences", false, "MATCH", false)
+                .await
+                .unwrap(),
+        );
+        assert!(
+            result.contains(r"first match\nits continuation"),
+            "{result}"
+        );
+        assert!(result.contains(r"second match\nits own ending"), "{result}");
+        assert!(!result.contains("unrelated"), "{result}");
+    }
+
+    #[tokio::test]
+    async fn memory_search_keeps_named_global_consent_and_rejects_global_wildcards() {
+        let temp = tempdir().unwrap();
+        let server = server_at(temp.path());
+        for entry in ["global literal+match body", "global unrelated body"] {
+            server
+                .remember(CallerCapability::Public, "preferences", entry, &[], true)
+                .unwrap();
+        }
+
+        let wildcard = search_memories(&server, "*", true, "literal+match", false)
+            .await
+            .unwrap_err();
+        assert_eq!(wildcard.code, ErrorCode::INVALID_PARAMS);
+        assert!(!wildcard.message.contains("global literal+match body"));
+
+        let unavailable = ungated_server_at(temp.path());
+        let refused = search_memories(&unavailable, "preferences", true, "literal+match", false)
+            .await
+            .unwrap_err();
+        assert!(!refused.message.contains("global literal+match body"));
+
+        let named = result_text(
+            &search_memories(&server, "preferences", true, "LITERAL+MATCH", false)
+                .await
+                .unwrap(),
+        );
+        assert!(named.contains("global literal+match body"), "{named}");
+        assert!(!named.contains("global unrelated body"), "{named}");
+    }
+
+    #[test]
+    fn memory_prompt_cap_keeps_whole_entries_and_separates_private_omissions() {
+        let temp = tempdir().unwrap();
+        let server = server_at(temp.path());
+        let oversized = format!("oversized-prefix {} oversized-suffix", "🧬界".repeat(3_000));
+        for (origin, category, record, is_global) in [
+            (
+                CallerCapability::Public,
+                "a-first",
+                "small complete preference",
+                false,
+            ),
+            (
+                CallerCapability::Public,
+                "z-last",
+                oversized.as_str(),
+                false,
+            ),
+            (
+                CallerCapability::Private,
+                "private-category",
+                "private body",
+                false,
+            ),
+            (
+                CallerCapability::Public,
+                "machine-category",
+                "machine body",
+                true,
+            ),
+        ] {
+            server
+                .remember(origin, category, record, &[], is_global)
+                .unwrap();
+        }
+
+        let prompt = server.compose_instructions("BASE");
+        let (_, local_tail) = prompt.split_once(LOCAL_SECTION_HEADER).unwrap();
+        let (local, _) = local_tail.split_once("Withheld local memories:").unwrap();
+        let tokens = tiktoken_rs::o200k_base()
+            .unwrap()
+            .encode_ordinary(&format!("{LOCAL_SECTION_HEADER}{local}"))
+            .len();
+        assert!(tokens <= 2_000, "local section used {tokens} tokens");
+        assert!(local.contains("small complete preference"));
+        assert!(local.contains("1 more saved"));
+        assert!(local.contains("Retrieve by category or search"));
+        assert!(!prompt.contains("oversized-prefix"));
+        assert!(!prompt.contains("oversized-suffix"));
+        assert!(!prompt.contains("🧬界"));
+        assert!(prompt.contains("Withheld local memories: 1 note"));
+        assert!(!prompt.contains("private-category"));
+        assert!(!prompt.contains("private body"));
+        assert!(prompt.contains("machine-category"));
+        assert!(!prompt.contains("machine body"));
     }
 
     /// Issue #63's residual, mirrored into #56. Global memories have been
@@ -2069,6 +2362,7 @@ mod tests {
 
         let params = |category: &str| {
             Parameters(RetrieveMemoriesParams {
+                query: None,
                 category: category.to_string(),
                 is_global: false,
             })
@@ -2348,6 +2642,7 @@ mod tests {
         let read = server
             .retrieve_memories(
                 Parameters(RetrieveMemoriesParams {
+                    query: None,
                     category: "clinical".into(),
                     is_global: true,
                 }),
@@ -2362,6 +2657,7 @@ mod tests {
         let bulk = server
             .retrieve_memories(
                 Parameters(RetrieveMemoriesParams {
+                    query: None,
                     category: "*".into(),
                     is_global: true,
                 }),
@@ -2445,6 +2741,7 @@ mod tests {
             let read = server
                 .retrieve_memories(
                     Parameters(RetrieveMemoriesParams {
+                        query: None,
                         category: category.into(),
                         is_global: false,
                     }),
@@ -2566,6 +2863,7 @@ mod tests {
         let read = server
             .retrieve_memories(
                 Parameters(RetrieveMemoriesParams {
+                    query: None,
                     category: escaping.into(),
                     is_global: false,
                 }),
@@ -2658,6 +2956,7 @@ mod tests {
         let read = server
             .retrieve_memories(
                 Parameters(RetrieveMemoriesParams {
+                    query: None,
                     category: escaping.clone(),
                     is_global: true,
                 }),
@@ -2745,6 +3044,7 @@ mod tests {
             &server
                 .retrieve_memories(
                     Parameters(RetrieveMemoriesParams {
+                        query: None,
                         category: "*".into(),
                         is_global: false,
                     }),
@@ -2800,6 +3100,7 @@ mod tests {
             &server
                 .retrieve_memories(
                     Parameters(RetrieveMemoriesParams {
+                        query: None,
                         category: "*".into(),
                         is_global: false,
                     }),
@@ -3471,6 +3772,7 @@ mod tests {
         let refused = server
             .retrieve_memories(
                 Parameters(RetrieveMemoriesParams {
+                    query: None,
                     category: "*".into(),
                     is_global: true,
                 }),
@@ -3501,6 +3803,7 @@ mod tests {
             &server
                 .retrieve_memories(
                     Parameters(RetrieveMemoriesParams {
+                        query: None,
                         category: "clinical".into(),
                         is_global: true,
                     }),
@@ -3519,6 +3822,7 @@ mod tests {
             &server
                 .retrieve_memories(
                     Parameters(RetrieveMemoriesParams {
+                        query: None,
                         category: "*".into(),
                         is_global: false,
                     }),

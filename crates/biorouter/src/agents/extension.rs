@@ -71,7 +71,7 @@ pub static PLATFORM_EXTENSIONS: Lazy<HashMap<&'static str, PlatformExtensionDef>
                 description:
                     "Search your earlier chats and load a summary of one, so work you already \
                      did can be picked up here",
-                default_enabled: false,
+                default_enabled: true,
                 client_factory: |ctx| {
                     Box::new(chatrecall_extension::ChatRecallClient::new(ctx).unwrap())
                 },
@@ -1091,7 +1091,7 @@ mod tests {
         // configuration that saved a choice keeps it, because the default fills only an
         // absent entry (`config::extensions::inject_platform_extensions`).
         assert!(PLATFORM_EXTENSIONS["dictionary"].default_enabled);
-        assert!(!PLATFORM_EXTENSIONS["chatrecall"].default_enabled);
+        assert!(PLATFORM_EXTENSIONS["chatrecall"].default_enabled);
         // Model setup is on by default (Models design, decision 7), and so is Settings
         // (agent-settings decision O-3). A capability whose host has not landed is off: read
         // from `NOT_YET_OFFERED`, so the pull request that offers one deletes only its line there
