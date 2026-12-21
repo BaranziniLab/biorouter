@@ -733,18 +733,7 @@ impl ExtensionInstallTransaction {
         Fut: std::future::Future<Output = anyhow::Result<()>>,
     {
         let interactive = reviewed.is_some();
-        self.resolve_marketplace_row().await?;
-        if !interactive && !can_build() {
-            anyhow::bail!("{}", uv_missing_message());
-        }
-        let (bundle_path, _temp) = match (&self.source, reviewed) {
-            (_, Some(path)) => (path, None),
-            (InstallSource::LocalFile { path }, None) => (path.clone(), None),
-            (InstallSource::Marketplace { url, .. }, None) => {
-                let (path, guard) = download_bundle(url).await?;
-                (path, Some(guard))
-            }
-        };
+        let (bundle_path, _temp) = self.acquire_bundle(reviewed).await?;
 
         // ── pin ───────────────────────────────────────────────────────────
         // One read: the bytes hashed here are the bytes validated and
@@ -774,16 +763,7 @@ impl ExtensionInstallTransaction {
 
         // ── extract + build ───────────────────────────────────────────────
         let root = extensions_root();
-        let install_dir = family_install_dir(&root, &manifest.name)?;
-        // Belt and braces beside `BrxtBundle::open`'s name validation, and the
-        // same shape `install_brxt_bundle` uses in the daemon. The BUNDLE names
-        // this directory and `rollback` deletes it, so a name that escapes the
-        // extensions root is a bundle that can delete an arbitrary tree.
-        if !install_dir.starts_with(&root) {
-            anyhow::bail!("Refusing to install under an invalid extension name");
-        }
-        super::brxt::check_installed_identity(&install_dir, &manifest.name)?;
-        let previous = existing_package(&manifest, &install_dir)?;
+        let (install_dir, previous) = inspect_install_target(&root, &manifest)?;
         let existed = install_dir.exists();
         let direct = self.direct_install.take();
         let direct_install = direct.is_some();
@@ -846,13 +826,51 @@ impl ExtensionInstallTransaction {
                 return Ok(stopped);
             }
         }
+        self.register_and_attach(&ctx, &key, values, previous, direct_install, cancel)
+            .await
+    }
+
+    async fn acquire_bundle(
+        &mut self,
+        reviewed: Option<PathBuf>,
+    ) -> anyhow::Result<(PathBuf, Option<tempfile::TempDir>)> {
+        self.resolve_marketplace_row().await?;
+        if reviewed.is_none() && !can_build() {
+            anyhow::bail!("{}", uv_missing_message());
+        }
+        match (&self.source, reviewed) {
+            (_, Some(path)) => Ok((path, None)),
+            (InstallSource::LocalFile { path }, None) => Ok((path.clone(), None)),
+            (InstallSource::Marketplace { url, .. }, None) => {
+                let (path, guard) = download_bundle(url).await?;
+                Ok((path, Some(guard)))
+            }
+        }
+    }
+
+    async fn register_and_attach(
+        &mut self,
+        ctx: &InstallContext<'_>,
+        key: &str,
+        values: ResolvedValues,
+        previous: Option<ExistingPackage>,
+        direct_install: bool,
+        cancel: Option<&CancellationToken>,
+    ) -> anyhow::Result<InstallReport> {
         let ResolvedValues { envs, mut env_keys } = values;
+
+        let InstallContext {
+            manifest,
+            skills,
+            install_dir,
+            ..
+        } = *ctx;
 
         // ── register ──────────────────────────────────────────────────────
         self.verify_package_lease()?;
         env_keys.sort();
         env_keys.dedup();
-        let mut config = compose_config(&manifest, &install_dir, envs, env_keys.clone());
+        let mut config = compose_config(manifest, install_dir, envs, env_keys.clone());
         if let Some(existing) = previous {
             existing.preserve_operator_controls(&mut config);
         }
@@ -903,7 +921,7 @@ impl ExtensionInstallTransaction {
                 "The direct install was cancelled or an extension setting changed during the build"
             );
         }
-        self.record_marketplace_provenance(&key, &install_dir)?;
+        self.record_marketplace_provenance(key, install_dir)?;
         // Silent, then announced below with the bundle's skills folded in —
         // `set_extension` cannot see those, and two events for one install
         // would leave the second as the only complete one.
@@ -916,9 +934,9 @@ impl ExtensionInstallTransaction {
         } else {
             set_extension_silent(entry)?;
         }
-        self.undo.config_key = Some(key.clone());
+        self.undo.config_key = Some(key.to_owned());
         self.registered_enabled = Some(enable);
-        announce_install(&key, &manifest, &config, enable, &skills);
+        announce_install(key, manifest, &config, enable, skills);
 
         // ── attach ────────────────────────────────────────────────────────
         let attached = attach_now && self.attach(config).await;
@@ -931,8 +949,8 @@ impl ExtensionInstallTransaction {
             } else {
                 InstallState::Installed
             },
-            &manifest,
-            &skills,
+            manifest,
+            skills,
             &env_keys,
         ))
     }
@@ -1825,6 +1843,23 @@ fn bundle_refusal(bundled: &str, expected: Option<&str>) -> Option<String> {
 fn installed_manifest(mut manifest: BrxtManifest) -> BrxtManifest {
     manifest.name = crate::extension_rename::installed_name(&manifest.name);
     manifest
+}
+
+fn inspect_install_target(
+    root: &Path,
+    manifest: &BrxtManifest,
+) -> anyhow::Result<(PathBuf, Option<ExistingPackage>)> {
+    let install_dir = family_install_dir(root, &manifest.name)?;
+    // Belt and braces beside `BrxtBundle::open`'s name validation, and the
+    // same shape `install_brxt_bundle` uses in the daemon. The BUNDLE names
+    // this directory and `rollback` deletes it, so a name that escapes the
+    // extensions root is a bundle that can delete an arbitrary tree.
+    if !install_dir.starts_with(root) {
+        anyhow::bail!("Refusing to install under an invalid extension name");
+    }
+    super::brxt::check_installed_identity(&install_dir, &manifest.name)?;
+    let previous = existing_package(manifest, &install_dir)?;
+    Ok((install_dir, previous))
 }
 
 /// What the credential phase is working on, so the helpers below take one

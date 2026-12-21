@@ -4231,26 +4231,13 @@ impl CrewManager {
             .await
     }
 
-    async fn signed_request_checked(
+    fn prepare_signed_params(
         &self,
-        door: SignedDoor,
         id: &str,
         method: &str,
-        mut params: Value,
-        request_id: Option<String>,
-        bound: Option<(&Connection, &CancellationToken)>,
-    ) -> Result<Value> {
-        check_door(door, method)?;
-        ensure!(params.is_object(), "Crew params must be an object");
-        let lifecycle = if bound.is_some() {
-            let guard = self.connection_guard(id).await?;
-            self.refresh_registry().await;
-            Some(guard)
-        } else {
-            None
-        };
-        let c = self.connection(id).await?;
-        self.require_bound_connection(&c, bound)?;
+        params: &mut Value,
+        c: &Connection,
+    ) -> Result<()> {
         if method == "run.create" {
             // The daemon's own check that the connection's mode did not move since admission,
             // which judged the person's expectation ([`Self::checked_run_admission`]).
@@ -4294,6 +4281,30 @@ impl CrewManager {
                 c.mode
             });
         }
+        Ok(())
+    }
+
+    async fn signed_request_checked(
+        &self,
+        door: SignedDoor,
+        id: &str,
+        method: &str,
+        mut params: Value,
+        request_id: Option<String>,
+        bound: Option<(&Connection, &CancellationToken)>,
+    ) -> Result<Value> {
+        check_door(door, method)?;
+        ensure!(params.is_object(), "Crew params must be an object");
+        let lifecycle = if bound.is_some() {
+            let guard = self.connection_guard(id).await?;
+            self.refresh_registry().await;
+            Some(guard)
+        } else {
+            None
+        };
+        let c = self.connection(id).await?;
+        self.require_bound_connection(&c, bound)?;
+        self.prepare_signed_params(id, method, &mut params, &c)?;
         if params.get("idempotency_key").is_none() {
             params["idempotency_key"] = json!(request_id
                 .clone()

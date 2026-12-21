@@ -3238,8 +3238,6 @@ impl ExtensionManagerClient {
         cap: crate::privacy::CallCapability,
         cancel: CancellationToken,
     ) -> Result<Vec<Content>, ExtensionManagerToolError> {
-        use crate::extension_install::{CredentialPolicy, InstallState, DEFAULT_CREDENTIAL_TTL};
-
         let arguments = arguments.ok_or(ExtensionManagerToolError::MissingParameter {
             param_name: "arguments".to_string(),
         })?;
@@ -3305,7 +3303,7 @@ impl ExtensionManagerClient {
         }
         let ordinary_card = OrdinaryInstallCard {
             registry_id: params.registry_id.clone(),
-            descriptor: current.clone(),
+            descriptor: current,
             session_id: session_id.clone(),
             caller: cap.tier(),
             enable: params.enable,
@@ -3313,20 +3311,41 @@ impl ExtensionManagerClient {
         };
         let pinned = InstallRetry::pin(&mut retry, &ordinary_card).await?;
 
+        let (report, attach_refusal) = self
+            .run_marketplace_install(ordinary_card, cap, pinned, direct_pin, intent)
+            .await;
+        InstallRetry::settle(retry.as_ref(), &report, cancel.is_cancelled());
+
+        self.finish_marketplace_install(&report, cap, &session_id, params.enable, attach_refusal)
+            .await
+    }
+
+    async fn run_marketplace_install(
+        &self,
+        card: OrdinaryInstallCard,
+        cap: crate::privacy::CallCapability,
+        pinned: Option<PinnedArchive>,
+        direct_pin: Option<&crate::marketplace::DirectInstallPin>,
+        intent: crate::permission::direct_request::Intent,
+    ) -> (crate::extension_install::InstallReport, Option<String>) {
+        use crate::extension_install::{CredentialPolicy, DEFAULT_CREDENTIAL_TTL};
+        use crate::permission::direct_request;
+
         let attach_refusal = crate::privacy::refusal::extension_enable_refusal(
             cap,
-            &current.extension_name,
+            &card.descriptor.extension_name,
             None,
             false,
         )
         .map(|error| error.message.to_string());
-        let mut transaction = marketplace_install_transaction(&current, params.enable, pinned);
+        let mut transaction =
+            marketplace_install_transaction(&card.descriptor, card.enable, pinned);
         if let Some(pin) = direct_pin {
-            let direct_session = session_id.clone();
+            let direct_session = card.session_id.clone();
             transaction = transaction
                 .expect_extension(pin.name.clone())
                 .on_direct_install(
-                    current.clone(),
+                    card.descriptor,
                     pin.sha256.clone(),
                     Box::new(move || direct_request::take(&direct_session, &intent)),
                 );
@@ -3336,7 +3355,7 @@ impl ExtensionManagerClient {
             if let Some(weak) = &self.context.extension_manager {
                 transaction = transaction.attach_to(weak.clone());
             }
-            // ⚠ The pre-flight above asked about `current.extension_name`, which
+            // ⚠ The pre-flight above asked about the catalog's extension name, which
             // is the REGISTRY's name — and when the registry omits one, that is
             // the registry ID. The extension's real name comes from the
             // downloaded bundle's manifest, and the two demonstrably differ in
@@ -3349,22 +3368,30 @@ impl ExtensionManagerClient {
             });
         }
 
-        // `session_id` is moved into the credential policy below, and the
-        // durability write after the install still needs it.
-        let owning_session = session_id.clone();
         let report = transaction
             .run(
                 CredentialPolicy::Ask {
-                    session_id: Some(session_id),
+                    session_id: Some(card.session_id),
                     owner: None,
                     ttl: DEFAULT_CREDENTIAL_TTL,
                 },
-                Some(&cancel),
+                Some(&card.cancel),
             )
             .await;
-        InstallRetry::settle(retry.as_ref(), &report, cancel.is_cancelled());
+        (report, attach_refusal)
+    }
 
-        let json = self.install_report_json(&report, cap).await;
+    async fn finish_marketplace_install(
+        &self,
+        report: &crate::extension_install::InstallReport,
+        cap: crate::privacy::CallCapability,
+        session_id: &str,
+        enable: bool,
+        attach_refusal: Option<String>,
+    ) -> Result<Vec<Content>, ExtensionManagerToolError> {
+        use crate::extension_install::InstallState;
+
+        let json = self.install_report_json(report, cap).await;
         // An install that ATTACHED is the same mutation as an enable, so it is
         // made durable and announced the same way. `InstallState::Attached` is
         // the correct condition and must not be widened: `attach_to` is wired
@@ -3383,7 +3410,7 @@ impl ExtensionManagerClient {
                 if let Err(error) = crate::agents::session_extensions::record(
                     &self.context.session_manager,
                     &extension_manager,
-                    &owning_session,
+                    session_id,
                 )
                 .await
                 {
@@ -3395,7 +3422,7 @@ impl ExtensionManagerClient {
                         ),
                     });
                 }
-                crate::catalog::CatalogEvents::global().publish_session_refresh(&owning_session);
+                crate::catalog::CatalogEvents::global().publish_session_refresh(session_id);
             }
         }
         match &report.state {
@@ -3414,7 +3441,7 @@ impl ExtensionManagerClient {
                 message: reason.clone(),
             }),
             _ => Ok(vec![Content::text(match attach_refusal {
-                Some(refusal) if params.enable => format!(
+                Some(refusal) if enable => format!(
                     "{json}\n\nThe package is installed but was not attached to this chat: {refusal}"
                 ),
                 _ => json,
