@@ -112,7 +112,9 @@ When someone asks to see a chart in chat, use `a2ui__render_figure` with `kind: 
 
 Biorouter renders a static PNG offline using Vega-Lite 6.5.0 and Vega 6.4.3. Use `data.values` or named inline datasets. The renderer excludes external data, links and image marks. Large or complex charts can exceed the worker's limits. The result reports the figure id, dimensions and notice count, or an error with guidance on what to check.
 
-When the tool is exposed directly, call it directly. When it is exposed through Code Execution, call it from the script. The script receives a structured receipt, and Biorouter forwards the figure and preview as separate tool output when the script succeeds.
+Call the tool directly when available. In Code Execution, the script can return just its own calculations. It does not have to print the figure receipt. After a successful render and script, Biorouter shows the figure in chat. On supported vision routes, the agent gets the figure ID and revision instructions with the fresh preview.
+
+The renderer can flag labels that overlap each other, cover a point, or cross a thin horizontal or vertical rule. Inspect the image before deciding to move a label. For a text mark, put `dx`, `dy` and `align` on `mark`. Vega-Lite ignores them in `encoding`. Use separate text layers for different offsets.
 
 The supported vision-capable routes on the built-in Versa Azure endpoint receive at most one fresh PNG in the next model request. The supported Chat Completions API versions are `2025-01-01-preview` and `2024-10-21`. Supported Responses routes also carry the preview. Deployment overrides, tool bridges and tool shims fall back to text receipts for figure feedback, as do other providers. When the preview is visible, check it against the request and data. Check units, labels, spacing, overlap and clipping. Stop when the chart is correct. Fix outstanding issues in at most two revisions, sending the same `id` and complete revised spec in `data` each time. Explain any remaining issue and only claim visual inspection when you saw the preview.
 

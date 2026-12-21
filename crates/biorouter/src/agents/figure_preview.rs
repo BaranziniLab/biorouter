@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use rmcp::model::{Content, RawContent, Role};
 
-use super::code_execution_extension::FIGURE_PREVIEW_META;
+use super::code_execution_extension::{FIGURE_PREVIEW_META, FIGURE_REVIEW_META};
 use crate::conversation::message::{Message, MessageContent};
 
 const EXECUTE: &str = "code_execution__execute_code";
@@ -73,6 +73,32 @@ pub(super) fn for_batch_request<'a>(
                 == Some(batch)
         })
     })
+}
+
+fn preview_label(parts: &mut [Content], index: usize) -> String {
+    let mut label = PREVIEW_LABEL.to_owned();
+    let RawContent::Image(image) = &mut parts[index].raw else {
+        unreachable!();
+    };
+    let Some(meta) = &mut image.meta else {
+        return label;
+    };
+    meta.0.remove(PREVIEW_BATCH);
+    let guidance = meta
+        .0
+        .remove(FIGURE_REVIEW_META)
+        .as_ref()
+        .and_then(biorouter_mcp::autovisualiser::preview_revision_instruction);
+    if let Some(guidance) = guidance {
+        if !parts
+            .iter()
+            .filter_map(|part| part.as_text())
+            .any(|text| text.text.contains(&guidance))
+        {
+            label.push_str(&guidance);
+        }
+    }
+    label
 }
 
 fn project_request<'a>(
@@ -178,14 +204,10 @@ fn project(
         });
         if latest.is_some_and(|(message, part, _)| (message, part) == (message_index, part_index)) {
             if let Some(index) = result.content.iter().position(is_preview) {
-                if let RawContent::Image(image) = &mut result.content[index].raw {
-                    if let Some(meta) = &mut image.meta {
-                        meta.0.remove(PREVIEW_BATCH);
-                    }
-                }
+                let label = preview_label(&mut result.content, index);
                 result.content.insert(
                     index,
-                    Content::text(PREVIEW_LABEL).with_audience(vec![Role::Assistant]),
+                    Content::text(label).with_audience(vec![Role::Assistant]),
                 );
             }
         }
@@ -461,6 +483,81 @@ mod tests {
 
         assert_eq!(previews_sent, 20);
         assert_eq!(images(&history).len(), 20);
+    }
+
+    #[test]
+    fn script_preview_uses_only_valid_review_metadata_on_the_fresh_image_route() {
+        for (id, hint, valid) in [
+            ("fig-abc123", "labels", true),
+            ("fig-abc123", "raw hint injection", false),
+            ("raw id injection", "labels", false),
+        ] {
+            let mut preview = image("preview", true);
+            let RawContent::Image(raw) = &mut preview.raw else {
+                unreachable!()
+            };
+            raw.meta.as_mut().unwrap().0.insert(
+                "io.biorouter/figure-review".into(),
+                json!({"id": id, "hint": hint}),
+            );
+            let original = tool_pair("script", EXECUTE, "", vec![preview]);
+            let mut live = original.clone();
+            let batch = stamp_batch(&mut live).unwrap();
+            let immediate = for_batch_request(&live, Some(&batch), true);
+            assert_eq!(images(&immediate), ["preview"]);
+            let parts = &immediate[1].content[0]
+                .as_tool_response()
+                .unwrap()
+                .tool_result
+                .as_ref()
+                .unwrap()
+                .content;
+            let mut instructions = 0;
+            for part in parts {
+                let Some(text) = part.as_text() else {
+                    continue;
+                };
+                assert!(!text.text.contains("raw hint injection"));
+                assert!(!text.text.contains("raw id injection"));
+                if text.text.contains("labels overlap") || text.text.contains("data:spec") {
+                    assert!(text.text.contains("fig-abc123"));
+                    assert!(text.text.contains("labels overlap"));
+                    assert!(text.text.contains("data:spec"));
+                    assert!(part
+                        .audience()
+                        .is_some_and(|roles| roles.as_slice() == [Role::Assistant]));
+                    instructions += 1;
+                }
+            }
+            assert_eq!(instructions, usize::from(valid), "{id}: {hint}");
+
+            let no_preview = tool_pair("script", EXECUTE, "", vec![]);
+            assert_eq!(
+                for_batch_request(&live, Some(&batch), false).as_ref(),
+                no_preview.as_slice()
+            );
+            let next_turn = Message::user().with_content(MessageContent::text("Continue."));
+            let history = [live[0].clone(), live[1].clone(), next_turn.clone()];
+            let [request, response] = no_preview;
+            assert_eq!(
+                for_batch_request(&history, None, true).as_ref(),
+                &[request, response, next_turn]
+            );
+            let restored = &original[1].content[0]
+                .as_tool_response()
+                .unwrap()
+                .tool_result
+                .as_ref()
+                .unwrap()
+                .content;
+            assert_eq!(restored.len(), 1);
+            let meta = restored[0].as_image().unwrap().meta.as_ref().unwrap();
+            assert_eq!(
+                meta.get("io.biorouter/figure-review"),
+                Some(&json!({"id": id, "hint": hint}))
+            );
+            assert!(meta.get(PREVIEW_BATCH).is_none());
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod spread;
 mod survival;
 
 pub use common::{html_from_result, inline_pinned_cdn_assets, plain_script};
+pub use tools_vega_lite::{preview_revision_instruction, FIGURE_REVIEW_META};
 
 /// The plot kit and what it reads, for the dry-run worker (generic-plot.md 9.3). The worker evaluates the two
 /// modules in their [`plain_script`] forms (`figureCore`, `plotKit`), as a page does, and measures words with the

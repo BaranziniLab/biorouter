@@ -80,7 +80,8 @@ pub(super) async fn render_vega_lite(
     let problems = answer.problems.len();
     let placement = placement_hint(&answer.marks);
     let label = format!(
-        r#"Figure {id} ({width} × {height} px).{placement} Only if needed and revisions remain, use render_figure({{kind:"vega-lite",id:"{id}",data:spec}}) with the complete revised spec."#
+        "Figure {id} ({width} × {height} px).{}",
+        placement.revision(&id)
     );
 
     // Preview pixels must not be written by the legacy debug dump.
@@ -105,16 +106,73 @@ pub(super) async fn render_vega_lite(
             ("problemCount".into(), json!(problems)),
         ]);
     }
+    result.content.push(marked_preview(png, &id, placement));
+    result
+}
+
+fn marked_preview(png: String, id: &str, placement: Placement) -> Content {
     let mut preview = Content::image(png, "image/png").with_audience(vec![Role::Assistant]);
     if let RawContent::Image(image) = &mut preview.raw {
         image.meta = Some(Meta(
-            [(PREVIEW_META.to_owned(), json!(true))]
-                .into_iter()
-                .collect(),
+            [
+                (PREVIEW_META.to_owned(), json!(true)),
+                (
+                    FIGURE_REVIEW_META.to_owned(),
+                    json!({"id": id, "hint": placement}),
+                ),
+            ]
+            .into_iter()
+            .collect(),
         ));
     }
-    result.content.push(preview);
-    result
+    preview
+}
+
+pub const FIGURE_REVIEW_META: &str = "io.biorouter/figure-review";
+
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Placement {
+    Clear,
+    Labels,
+    Point,
+    VerticalRule,
+    HorizontalRule,
+}
+
+impl Placement {
+    fn advice(self) -> &'static str {
+        match self {
+            Self::Clear => "",
+            Self::Labels => " Check whether labels overlap. If so, separate them.",
+            Self::Point => " Check whether a label covers a point. If so, offset the text mark.",
+            Self::VerticalRule => " Check whether a vertical rule crosses a label. If so, move the label to the other side with mark.align and mark.dx.",
+            Self::HorizontalRule => " Check whether a horizontal rule crosses a label. If so, move the label to the other side with mark.baseline and mark.dy.",
+        }
+    }
+
+    fn revision(self, id: &str) -> String {
+        format!(
+            r#"{} Only if needed and revisions remain, use render_figure({{kind:"vega-lite",id:"{id}",data:spec}}) with the complete revised spec."#,
+            self.advice()
+        )
+    }
+}
+
+/// A script may return only its own values. Recover the revision call from its
+/// preview without ever incorporating arbitrary tool text into the instruction.
+pub fn preview_revision_instruction(review: &Value) -> Option<String> {
+    let id = review.get("id")?.as_str()?;
+    if id.is_empty()
+        || id.len() > 40
+        || !id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return None;
+    }
+    let placement: Placement = serde::Deserialize::deserialize(review.get("hint")?).ok()?;
+    Some(placement.revision(id))
 }
 
 fn visible_boxes(items: &Value) -> impl Iterator<Item = ([f64; 4], Option<&str>)> {
@@ -138,12 +196,25 @@ fn visible_boxes(items: &Value) -> impl Iterator<Item = ([f64; 4], Option<&str>)
         })
 }
 
-fn placement_hint(marks: &Value) -> &'static str {
+fn crosses_label([left, top, right, bottom]: [f64; 4], [l, t, r, b]: [f64; 4]) -> bool {
+    let width = right - left;
+    let height = bottom - top;
+    let center_x = left.midpoint(right);
+    let label_height = b - t;
+    width <= 4.0
+        && height >= 4.0 * width
+        && center_x >= l + 3.0
+        && center_x <= r - 3.0
+        && top <= t + 0.25 * label_height
+        && bottom >= b - 0.25 * label_height
+}
+
+fn placement_hint(marks: &Value) -> Placement {
     let labels: Vec<_> = visible_boxes(&marks["text"])
         .filter_map(|(bounds, text)| Some((bounds, text?)))
         .collect();
     if labels.is_empty() {
-        return "";
+        return Placement::Clear;
     }
     let points: Vec<_> = visible_boxes(&marks["symbol"])
         .map(|(bounds, _)| bounds)
@@ -153,7 +224,7 @@ fn placement_hint(marks: &Value) -> &'static str {
         if labels[..index].iter().any(|&([x1, y1, x2, y2], other)| {
             text != other && r.min(x2) - l.max(x1) > 2.0 && b.min(y2) - t.max(y1) > 2.0
         }) {
-            return " Check whether labels overlap. If so, separate them.";
+            return Placement::Labels;
         }
         if points.iter().any(|&[x1, y1, x2, y2]| {
             let x = (x1 + x2) / 2.0;
@@ -164,10 +235,24 @@ fn placement_hint(marks: &Value) -> &'static str {
                 && y > t + 1.0
                 && y < b - 1.0
         }) {
-            return " Check whether a label covers a point. If so, offset the text mark.";
+            return Placement::Point;
         }
     }
-    ""
+    // The scenegraph records guides under role-qualified keys such as rule:axis-grid.
+    let rules: Vec<_> = visible_boxes(&marks["rule"])
+        .map(|(bounds, _)| bounds)
+        .collect();
+    for &([l, t, r, b], _) in &labels {
+        for &[x1, y1, x2, y2] in &rules {
+            if crosses_label([x1, y1, x2, y2], [l, t, r, b]) {
+                return Placement::VerticalRule;
+            }
+            if crosses_label([y1, x1, y2, x2], [t, l, b, r]) {
+                return Placement::HorizontalRule;
+            }
+        }
+    }
+    Placement::Clear
 }
 
 fn ignored_text_placement(spec: &Value, inherited: bool) -> bool {
@@ -545,8 +630,69 @@ mod tests {
             let text = &result.content[1].as_text().unwrap().text;
             assert_eq!(text.contains("Check whether"), !hint.is_empty(), "{text}");
             assert!(text.contains(hint) && !text.contains("PRIVATE"), "{text}");
-            assert!(result.content[2].as_image().is_some());
+            let preview = result.content[2].as_image().unwrap();
+            let meta = preview.meta.as_ref().unwrap();
+            let review = &meta.0["io.biorouter/figure-review"];
+            assert_eq!(review["id"], "fig-test");
+            let expected = match hint {
+                "labels overlap" => "labels",
+                "label covers a point" => "point",
+                _ => "clear",
+            };
+            assert_eq!(review["hint"], expected);
+            assert!(!review.to_string().contains("PRIVATE"));
         }
+    }
+
+    #[test]
+    fn vega_revision_rule_crossings_suggest_the_matching_mark_offsets() {
+        let label = json!([10, 10, 30, 30, "sample"]);
+        for rule in [json!([18, 0, 22, 40]), json!([19.5, 15, 20.5, 25])] {
+            let marks = json!({"text": [label], "rule": [rule]});
+            assert_eq!(
+                placement_hint(&marks).advice(),
+                " Check whether a vertical rule crosses a label. If so, move the label to the other side with mark.align and mark.dx."
+            );
+        }
+        for rule in [json!([0, 18, 40, 22]), json!([15, 19.5, 25, 20.5])] {
+            let marks = json!({"text": [label], "rule": [rule]});
+            assert_eq!(
+                placement_hint(&marks).advice(),
+                " Check whether a horizontal rule crosses a label. If so, move the label to the other side with mark.baseline and mark.dy."
+            );
+        }
+    }
+
+    #[test]
+    fn vega_revision_rule_crossings_ignore_clear_labels_and_other_geometry() {
+        let label = json!([10, 10, 30, 30, "sample"]);
+        for rule in [
+            json!([2, 0, 4, 40]),
+            json!([8, 0, 10, 40]),
+            json!([20, 0, 20, 40]),
+            json!([0, 20, 40, 20]),
+            json!([11.5, 0, 12.5, 40]),
+            json!([19.5, 0, 20.5, 10]),
+            json!([19.5, 16, 20.5, 34]),
+            json!([20, 20, 20, 20]),
+            json!([18, 13, 22, 27]),
+            json!([16, 0, 24, 40]),
+            json!([0, 0, 40, 40]),
+            json!([22, 0, 18, 40]),
+            json!([20, 0, null, 40]),
+            json!([20, 0, 20]),
+            json!({"x": 20}),
+        ] {
+            let marks = json!({"text": [label], "rule": [rule]});
+            assert_eq!(placement_hint(&marks).advice(), "", "{marks}");
+        }
+        let marks = json!({
+            "text": [label, [38, 10, 38, 30, "collapsed label"]],
+            "symbol": [[20, 20, 20, 20]],
+            "rule": [[37.5, 0, 38.5, 40]],
+            "rule:axis-grid": [[19, 0, 21, 40], [0, 19, 40, 21]],
+        });
+        assert_eq!(placement_hint(&marks).advice(), "");
     }
 
     #[tokio::test]

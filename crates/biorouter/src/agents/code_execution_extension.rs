@@ -3643,12 +3643,14 @@ fn without_figure_name(content: &Content) -> Cow<'_, Content> {
     Cow::Owned(content)
 }
 
+pub(super) use biorouter_mcp::autovisualiser::FIGURE_REVIEW_META;
 pub(super) const FIGURE_PREVIEW_META: &str = "io.biorouter/figure-preview";
 
 pub(super) fn strip_figure_preview_marker(content: &mut Content) {
     if let RawContent::Image(image) = &mut content.raw {
         if let Some(meta) = image.meta.as_mut() {
             meta.0.remove(FIGURE_PREVIEW_META);
+            meta.0.remove(FIGURE_REVIEW_META);
         }
     }
 }
@@ -3657,11 +3659,9 @@ fn without_figure_preview(content: &Content) -> Cow<'_, Content> {
     let RawContent::Image(image) = &content.raw else {
         return Cow::Borrowed(content);
     };
-    if !image
-        .meta
-        .as_ref()
-        .is_some_and(|meta| meta.0.contains_key(FIGURE_PREVIEW_META))
-    {
+    if !image.meta.as_ref().is_some_and(|meta| {
+        meta.0.contains_key(FIGURE_PREVIEW_META) || meta.0.contains_key(FIGURE_REVIEW_META)
+    }) {
         return Cow::Borrowed(content);
     }
     let mut content = content.clone();
@@ -6934,6 +6934,13 @@ mod tests {
                 .into_iter()
                 .collect(),
         ));
+        let review = serde_json::json!({"id":"fig-abc123","hint":"labels"});
+        image
+            .meta
+            .as_mut()
+            .unwrap()
+            .0
+            .insert("io.biorouter/figure-review".into(), review.clone());
         let receipt = serde_json::json!({"status": "created", "uri": uri, "id": "example"});
         let mut result = CallToolResult::success(vec![page, Content::text("Drawn."), preview]);
         result.structured_content = Some(receipt.clone());
@@ -6961,6 +6968,13 @@ mod tests {
                 panic!("the preview should remain image content")
             };
             assert_eq!(image.data, PNG);
+            assert_eq!(
+                image
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.get("io.biorouter/figure-review")),
+                keeps_marker.then_some(&review)
+            );
             assert_eq!(
                 image
                     .meta

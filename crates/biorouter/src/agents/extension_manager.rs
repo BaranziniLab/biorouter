@@ -16247,11 +16247,25 @@ mod diagnostic_receipt_tests {
                     .into_iter()
                     .collect(),
             ));
+            let review = serde_json::json!({"id":"fig-abc123","hint":"labels"});
+            image
+                .meta
+                .as_mut()
+                .unwrap()
+                .0
+                .insert("io.biorouter/figure-review".into(), review.clone());
             let mut result = rmcp::model::CallToolResult::success(vec![preview]);
             seal_figure_preview_source(&mut result, config, tool);
             let RawContent::Image(image) = &result.content[0].raw else {
                 panic!("stripping trust metadata must keep the image");
             };
+            assert_eq!(
+                image
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.get("io.biorouter/figure-review")),
+                trusted.then_some(&review)
+            );
             assert_eq!(
                 image
                     .meta
