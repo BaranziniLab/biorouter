@@ -5,7 +5,7 @@ use crate::conversation::Conversation;
 use crate::providers::errors::{ProviderError, ProviderErrorKind};
 use crate::providers::formats::{audience, claude_images::without_rejected_images};
 use rmcp::model::RawContent;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub(super) const POLICY_STOP: &str =
     "The model stopped this request under its safety policy. Please review the request before continuing.";
@@ -160,10 +160,36 @@ pub(super) fn failure_reason(error: &ProviderError) -> &'static str {
     }
 }
 
+// Providers can reuse a call ID on later turns. The carrier ID survives
+// compaction of the surrounding history. Count occurrences within each
+// carrier too, since normalization can merge adjacent tool messages.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct ToolRecord {
+    message_id: Option<String>,
+    kind: std::mem::Discriminant<MessageContent>,
+    call_id: String,
+}
+
+impl ToolRecord {
+    fn from_part(message_id: Option<&str>, part: &MessageContent) -> Option<Self> {
+        let call_id = match part {
+            MessageContent::ToolRequest(call) => &call.id,
+            MessageContent::FrontendToolRequest(call) => &call.id,
+            MessageContent::ToolResponse(response) => &response.id,
+            _ => return None,
+        };
+        Some(Self {
+            message_id: message_id.map(str::to_owned),
+            kind: std::mem::discriminant(part),
+            call_id: call_id.clone(),
+        })
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct RequestRecovery {
     rejected_images: HashSet<blake3::Hash>,
-    tool_records: HashSet<String>,
+    tool_records: HashMap<ToolRecord, usize>,
     omit_implicit_images: bool,
     without_tools: bool,
     retry_reason: Option<&'static str>,
@@ -183,29 +209,24 @@ impl RequestRecovery {
     pub(super) fn remember(&mut self, repair: Repair, request: &[Message]) {
         self.without_tools |= repair == Repair::ToolDefinitions;
         self.omit_implicit_images |= repair != Repair::ToolDefinitions;
-        for part in request
+        for (message_id, part) in request
             .iter()
             .filter(|m| m.is_agent_visible())
-            .flat_map(|m| &m.content)
+            .flat_map(|m| m.content.iter().map(move |part| (m.id.as_deref(), part)))
         {
+            if repair != Repair::Images {
+                if let Some(record) = ToolRecord::from_part(message_id, part) {
+                    *self.tool_records.entry(record).or_default() += 1;
+                }
+            }
             match part {
-                MessageContent::ToolRequest(call) if repair != Repair::Images => {
-                    self.tool_records.insert(call.id.clone());
-                }
-                MessageContent::FrontendToolRequest(call) if repair != Repair::Images => {
-                    self.tool_records.insert(call.id.clone());
-                }
                 MessageContent::Image(image) if repair != Repair::ToolDefinitions => {
                     self.rejected_images
                         .insert(blake3::hash(image.data.as_bytes()));
                 }
-                MessageContent::ToolResponse(response) => {
-                    if repair != Repair::Images {
-                        self.tool_records.insert(response.id.clone());
-                    }
-                    if repair == Repair::ToolDefinitions {
-                        continue;
-                    }
+                // History repair already replaces the rejected result. Matching
+                // its pixels globally would hide a later, valid rerender.
+                MessageContent::ToolResponse(response) if repair == Repair::Images => {
                     if let Ok(result) = &response.tool_result {
                         for item in result.content.iter().filter(|c| audience::is_for_model(c)) {
                             if let RawContent::Image(image) = &item.raw {
@@ -250,6 +271,7 @@ impl RequestRecovery {
                     .insert(0, MessageContent::text(format!("[{note}]")));
             }
         }
+        let mut remaining = self.tool_records.clone();
         for message in messages.iter_mut().filter(|m| m.is_agent_visible()) {
             if !self.rejected_images.is_empty() {
                 if let std::borrow::Cow::Owned(replacement) =
@@ -263,18 +285,23 @@ impl RequestRecovery {
             // schemas or arguments. A later call gets its normal wire format.
             let mut changed = false;
             for part in &mut message.content {
+                let Some(count) = ToolRecord::from_part(message.id.as_deref(), part)
+                    .and_then(|record| remaining.get_mut(&record))
+                else {
+                    continue;
+                };
+                if *count == 0 {
+                    continue;
+                }
+                *count -= 1;
                 let record = match part {
-                    MessageContent::ToolRequest(call) if self.tool_records.contains(&call.id) => {
+                    MessageContent::ToolRequest(call) => {
                         tool_request_record(call.tool_call.as_ref().ok())
                     }
-                    MessageContent::FrontendToolRequest(call)
-                        if self.tool_records.contains(&call.id) =>
-                    {
+                    MessageContent::FrontendToolRequest(call) => {
                         tool_request_record(call.tool_call.as_ref().ok())
                     }
-                    MessageContent::ToolResponse(response)
-                        if self.tool_records.contains(&response.id) =>
-                    {
+                    MessageContent::ToolResponse(response) => {
                         let (status, text) = match &response.tool_result {
                             Ok(result) => (
                                 if result.is_error == Some(true) {
@@ -375,5 +402,93 @@ mod tests {
         assert!(!earlier.contains("PRIVATE"));
         assert_eq!(earlier.matches("</tool-output>").count(), 1, "{earlier}");
         assert_eq!(projected.messages()[1].content, next.content);
+    }
+
+    #[test]
+    fn history_repair_preserves_a_fresh_figure_with_a_reused_call_id() {
+        use crate::agents::{code_execution_extension::FIGURE_PREVIEW_META, figure_preview};
+        use rmcp::model::{CallToolRequestParams, Meta};
+
+        let pair = |version: &str, pixels: &str| {
+            let request = Message::assistant()
+                .with_id(format!("request-{version}"))
+                .with_tool_request(
+                    "reused",
+                    Ok(CallToolRequestParams {
+                        name: "a2ui__render_figure".into(),
+                        arguments: None,
+                        meta: None,
+                        task: None,
+                    }),
+                );
+            let mut preview =
+                Content::image(pixels, "image/png").with_audience(vec![Role::Assistant]);
+            let RawContent::Image(image) = &mut preview.raw else {
+                unreachable!()
+            };
+            image.meta = Some(Meta(
+                [(FIGURE_PREVIEW_META.to_owned(), true.into())]
+                    .into_iter()
+                    .collect(),
+            ));
+            let response = Message::user()
+                .with_id(format!("result-{version}"))
+                .with_tool_response(
+                    "reused",
+                    Ok(CallToolResult::success(vec![
+                        Content::text(version),
+                        preview,
+                    ])),
+                );
+            [request, response]
+        };
+        let mut fresh = pair("fresh", "fresh");
+        let batch = figure_preview::stamp_batch(&mut fresh).unwrap();
+        // Rerendering can produce the same pixels with a fresh review receipt.
+        for prior_pixels in ["old", "fresh"] {
+            let old = pair("old", prior_pixels);
+            let mut recovery = RequestRecovery::default();
+            recovery.remember(Repair::History, &old);
+
+            // Compaction can hide the rejected pair before the next model call.
+            for prefix in [old.to_vec(), Vec::new()] {
+                let offset = prefix.len();
+                let mut messages = prefix;
+                messages.extend(fresh.clone());
+                let projected = recovery.project(Conversation::new_unvalidated(messages));
+                let messages = projected.messages();
+                for prior in &messages[..offset] {
+                    assert!(matches!(&prior.content[..], [MessageContent::Text(_)]));
+                }
+                assert_eq!(messages[offset].content, fresh[0].content);
+                assert_eq!(messages[offset + 1].content, fresh[1].content);
+                let wire = figure_preview::for_batch_request(messages, Some(&batch), true);
+                let result = wire[offset + 1].content[0].as_tool_response().unwrap();
+                let content = &result.tool_result.as_ref().unwrap().content;
+                assert!(content
+                    .iter()
+                    .any(|part| part.as_image().is_some_and(|image| image.data == "fresh")));
+            }
+        }
+    }
+
+    #[test]
+    fn history_repair_only_rewrites_the_rejected_occurrences_in_a_merged_carrier() {
+        let result = |text: &str| Ok(CallToolResult::success(vec![Content::text(text)]));
+        let prior = Message::user()
+            .with_tool_response("reused", result("first"))
+            .with_tool_response("reused", result("second"));
+        let mut recovery = RequestRecovery::default();
+        recovery.remember(Repair::History, std::slice::from_ref(&prior));
+        let merged = prior.with_tool_response("reused", result("fresh"));
+        let projected = recovery.project(Conversation::new_unvalidated([merged]));
+        assert!(matches!(
+            &projected.messages()[0].content[..],
+            [
+                MessageContent::Text(_),
+                MessageContent::Text(_),
+                MessageContent::ToolResponse(_)
+            ]
+        ));
     }
 }
