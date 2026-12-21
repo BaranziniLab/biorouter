@@ -526,6 +526,20 @@ fn preview_labels_darken_only_opaque_nominal_series_text_on_paper() {
         "series text {ink:?} only achieved {contrast}:1"
     );
 
+    let mut grid = spec.clone();
+    grid["config"] = json!({"axis":{"gridColor":"#e4e4e0"}});
+    grid["encoding"]["x"]["axis"] = json!({
+        "grid":true, "values":[2], "ticks":false, "domain":false, "labels":false, "title":null
+    });
+    grid["layer"][2]["encoding"]["color"] = json!({"value":"#F28E2B"});
+    let on_grid = render(&grid);
+    assert!(
+        on_grid[1] < ink[1],
+        "light grid needs darker ink {on_grid:?}"
+    );
+    grid["config"]["axis"]["gridColor"] = json!("#202020");
+    assert_eq!(render(&grid), orange);
+
     spec["layer"][1]["mark"]["opacity"] = json!(0.5);
     assert!(render(&spec)[1] > 190, "translucent text must keep its ink");
     spec["layer"][1]["mark"]["opacity"] = json!(1.0);
@@ -536,6 +550,35 @@ fn preview_labels_darken_only_opaque_nominal_series_text_on_paper() {
         });
     }
     assert_eq!(render(&spec), orange);
+}
+
+#[test]
+fn preview_labels_match_default_points_to_literal_lines_and_keep_styled_points() {
+    let panel = |point: Value| {
+        json!({
+            "width":200, "height":80,
+            "mark":{"type":"line", "color":"#F58518", "point":point},
+            "encoding":{
+                "x":{"field":"x", "type":"quantitative", "axis":null, "scale":{"domain":[0,4]}},
+                "y":{"value":40}
+            }
+        })
+    };
+    let spec = json!({
+        "padding":0, "data":{"values":[{"x":1},{"x":3}]},
+        "config":{"mark":{"color":"#5083B2"}, "point":{"filled":true, "size":120}},
+        "vconcat":[panel(json!(true)), panel(json!({"color":"#54A24B"}))]
+    });
+    let answer = dry(&json!({"biorouter_preview_v1": true, "spec": spec})).unwrap();
+    let image = preview_image(&answer);
+    let points = answer["marks"]["symbol"].as_array().unwrap();
+    assert_eq!(points.len(), 4);
+    for (i, point) in points.iter().enumerate() {
+        let (x, y) = point_center(point);
+        let pixel = image.pixel(x as u32, y as u32).unwrap();
+        let expected = if i < 2 { [245, 133, 24] } else { [84, 162, 75] };
+        assert_eq!([pixel.red(), pixel.green(), pixel.blue()], expected);
+    }
 }
 
 fn category_bars() -> Value {

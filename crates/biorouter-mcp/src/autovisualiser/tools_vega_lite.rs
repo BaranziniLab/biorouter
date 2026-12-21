@@ -513,7 +513,86 @@ fn apply_defaults(spec: &mut Value) {
             "axis": axis_guide, "legend": guide, "header": guide
         }),
     );
+    fix_independent_annotations(spec);
     prepare_preview_styles(spec, false);
+}
+
+fn plain_inline_rows<'a>(spec: &'a Value, allowed: &[&str]) -> Option<&'a [Value]> {
+    if spec.get("transform").is_some() || spec["data"].as_object()?.len() != 1 {
+        return None;
+    }
+    let rows = spec["data"]["values"].as_array()?;
+    if rows.is_empty() || !rows.iter().all(Value::is_object) {
+        return None;
+    }
+    for (name, channel) in spec["encoding"].as_object()? {
+        let field = channel["field"].as_str()?;
+        if !allowed.contains(&name.as_str())
+            || field.contains(['.', '[', ']', '\\'])
+            || !channel.as_object()?.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "field" | "type" | "title" | "axis" | "legend" | "scale" | "sort"
+                )
+            })
+            || rows.iter().any(|row| row.get(field).is_none())
+        {
+            return None;
+        }
+    }
+    Some(rows)
+}
+
+// Vega-Lite inherits shared fields even when a layer replaces the data. A missing
+// position filters out a reference rule, and a missing series overrides literal ink.
+fn fix_independent_annotations(spec: &mut Value) {
+    if !spec["layer"].is_array() || plain_inline_rows(spec, &["x", "y", "color"]).is_none() {
+        return;
+    }
+    let [x, y, color] = ["x", "y", "color"].map(|channel| {
+        spec["encoding"][channel]["field"]
+            .as_str()
+            .map(str::to_owned)
+    });
+    let Some(layers) = spec["layer"].as_array_mut() else {
+        return;
+    };
+    for layer in layers {
+        let mark = &layer["mark"];
+        let kind = mark.as_str().or_else(|| mark["type"].as_str());
+        if !matches!(kind, Some("rule" | "text"))
+            || ["x", "x2", "y", "y2", "fill", "stroke"]
+                .iter()
+                .any(|&key| mark.get(key).is_some())
+        {
+            continue;
+        }
+        let Some(rows) = plain_inline_rows(layer, &["x", "y", "text"]) else {
+            continue;
+        };
+        let missing = |field: &Option<String>| {
+            field
+                .as_ref()
+                .is_some_and(|key| rows.iter().all(|row| row.get(key).is_none()))
+        };
+        let mut fixes = json!({});
+        if kind == Some("rule") {
+            let encoding = &layer["encoding"];
+            match (encoding.get("x"), encoding.get("y")) {
+                (Some(_), None) if missing(&y) => {
+                    fixes = json!({"y":{"value":0},"y2":{"value":"height"}})
+                }
+                (None, Some(_)) if missing(&x) => {
+                    fixes = json!({"x":{"value":0},"x2":{"value":"width"}})
+                }
+                _ => {}
+            }
+        }
+        if missing(&color) && mark["color"].is_string() {
+            fixes["color"] = json!({"value":mark["color"]});
+        }
+        merge_defaults(&mut layer["encoding"], fixes);
+    }
 }
 
 // Vega-Lite 6 also applies a numeric finiteness test to valid:true.
@@ -670,6 +749,84 @@ mod tests {
                 config[guide]["labelFontSize"],
                 style["places"]["chat"]["type"]["text"]
             );
+        }
+    }
+
+    fn independent_annotations() -> Value {
+        json!({
+            "data":{"values":[{"week":1,"cases":7,"site":"East"}]},
+            "encoding":{
+                "x":{"field":"week","type":"quantitative","axis":{"tickMinStep":1}},
+                "y":{"field":"cases","type":"quantitative","scale":{"zero":true}},
+                "color":{"field":"site","type":"nominal"}
+            },
+            "layer":[
+                {"mark":{"type":"line","point":true}},
+                {"data":{"values":[{"week":14}]},
+                 "mark":{"type":"rule","strokeDash":[6,4],"color":"#4d4d4d"},
+                 "encoding":{"x":{"field":"week","type":"quantitative"}}},
+                {"data":{"values":[{"week":14,"cases":98,"label":"Protocol"}]},
+                 "mark":{"type":"text","color":"#4d4d4d"},
+                 "encoding":{"x":{"field":"week"},"y":{"field":"cases"},"text":{"field":"label"}}},
+                {"data":{"values":[{"cases":8,"site":"East"}]},"mark":"rule",
+                 "encoding":{"y":{"field":"cases","type":"quantitative"}}}
+            ]
+        })
+    }
+
+    #[test]
+    fn independent_annotations_shadow_only_missing_shared_fields() {
+        let mut spec = independent_annotations();
+        let mut expected = spec.clone();
+        for index in [1, 2] {
+            expected["layer"][index]["encoding"]["color"] = json!({"value":"#4d4d4d"});
+        }
+        expected["layer"][1]["encoding"]["y"] = json!({"value":0});
+        expected["layer"][1]["encoding"]["y2"] = json!({"value":"height"});
+        expected["layer"][3]["encoding"]["x"] = json!({"value":0});
+        expected["layer"][3]["encoding"]["x2"] = json!({"value":"width"});
+        apply_defaults(&mut spec);
+        assert_eq!(spec["encoding"], expected["encoding"]);
+        assert_eq!(spec["layer"], expected["layer"]);
+    }
+
+    #[test]
+    fn independent_annotations_leave_ambiguous_bindings_alone() {
+        for (pointer, value) in [
+            ("/layer/1/data", json!({"values":[]})),
+            (
+                "/layer/1/data",
+                json!({"values":[{"week":14},{"week":15,"site":null,"cases":9}]}),
+            ),
+            (
+                "/layer/1/data",
+                json!({"values":[{"week":14}],"format":{"parse":{"week":"number"}}}),
+            ),
+            (
+                "/layer/1",
+                json!({"transform":[{"calculate":"1","as":"cases"}]}),
+            ),
+            ("", json!({"transform":[{"filter":"true"}]})),
+            ("/encoding/y", json!({"aggregate":"sum"})),
+            (
+                "/encoding",
+                json!({"y":{"datum":8},"color":{"value":"red"}}),
+            ),
+            ("/encoding/y", json!({"field":"site.cases"})),
+            ("/layer/1/encoding", json!({"y2":{"datum":10}})),
+            (
+                "/layer/1/encoding",
+                json!({"color":{"condition":{"param":"pick","value":"red"},"value":"blue"}}),
+            ),
+            ("/layer/1/mark", json!({"y":30})),
+        ] {
+            let mut spec = independent_annotations();
+            for (key, value) in value.as_object().unwrap() {
+                spec.pointer_mut(pointer).unwrap()[key] = value.clone();
+            }
+            let original = spec["layer"][1].clone();
+            apply_defaults(&mut spec);
+            assert_eq!(spec["layer"][1], original, "{pointer} {value}");
         }
     }
 

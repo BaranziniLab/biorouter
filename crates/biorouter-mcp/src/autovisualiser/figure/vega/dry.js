@@ -75,6 +75,21 @@
     return widthOf(s, size);
   };
 
+  const opaque = (ink) => typeof ink === 'string' && /^#[0-9a-f]{6}$/i.test(ink);
+
+  // Vega-Lite's generated point overlay copies the line's tooltip and clip but drops its literal color.
+  function linePointInk(spec, config = spec.config) {
+    const { mark, encoding } = spec;
+    if (encoding?.color || encoding?.stroke || encoding?.fill || config?.style ||
+        config?.point?.color || config?.point?.stroke || config?.point?.fill || config?.line?.stroke) return;
+    if (mark?.type === 'line' && mark.point === true && opaque(mark.color) &&
+        !mark.style && !mark.fill && !mark.stroke) mark.point = { color: mark.color };
+    if (spec.spec) linePointInk(spec.spec, config);
+    for (const key of ['layer', 'concat', 'hconcat', 'vconcat']) {
+      if (Array.isArray(spec[key])) for (const child of spec[key]) linePointInk(child, config);
+    }
+  }
+
   // Keep short categories upright only when every label fits its band.
   // For transformed data Vega-Lite chooses its usual axis layout.
   function shortCategories(spec) {
@@ -221,17 +236,18 @@
   }
 
   // When a caption uses its series' color scale, adjust only its ink on
-  // plain paper. Require a visible data anchor of that same hue and position.
-  function contrastSeries(spec, vg, labels, paths, obstacles) {
+  // light paper. Require a visible data anchor of that same hue and position.
+  function contrastSeries(spec, vg, labels, paths, obstacles, backdrop) {
+    const contrast = vega.expressionFunction('contrast');
     if (spec.background !== '#ffffff' || !Array.isArray(spec.layer) || spec.view ||
         spec.config?.view?.fill || spec.config?.style || spec.encoding?.fill ||
-        vg.axes?.some((axis) => axis.grid)) return;
+        !opaque(backdrop) || contrast(spec.background, backdrop) > 1.3) return;
     const fields = new Set();
     for (const layer of spec.layer) {
       const type = layer.mark?.type || layer.mark;
       if (!['line', 'point', 'circle', 'square', 'text', 'rule'].includes(type) || layer.encoding?.fill) return;
       const color = layer.encoding?.color || spec.encoding?.color;
-      if (!color) continue;
+      if (!color || ((type === 'text' || type === 'rule') && color.value != null && !color.condition)) continue;
       if (color.type !== 'nominal' || typeof color.field !== 'string' || color.condition || color.scale === null) return;
       if (type === 'text') {
         if (layer.mark.color || layer.mark.fill || layer.mark.style) return;
@@ -245,7 +261,6 @@
     }
     if (!names.size) return;
     const anchors = new Set();
-    const opaque = (ink) => typeof ink === 'string' && /^#[0-9a-f]{6}$/i.test(ink);
     for (const { data, mark, ox, oy } of paths) {
       const stroke = mark.items[0].stroke;
       if (!data || mark.marktype !== 'line' || !opaque(stroke)) continue;
@@ -258,16 +273,15 @@
       const paint = item.fill && item.fill !== 'transparent' ? item.fill : item.stroke;
       if (opaque(paint)) anchors.add([x, y, paint].join(','));
     }
-    const contrast = vega.expressionFunction('contrast');
     for (const { items, x, y } of labels.values()) {
       const item = items[0];
       if (items.length !== 1 || !names.has(item.mark.name) || (item.opacity ?? 1) !== 1 ||
           (item.fillOpacity ?? 1) !== 1 || item.stroke || item.blend || !opaque(item.fill) ||
-          !anchors.has([x, y, item.fill].join(',')) || contrast(spec.background, item.fill) >= 4.5) continue;
+          !anchors.has([x, y, item.fill].join(',')) || contrast(backdrop, item.fill) >= 4.5) continue;
       const color = vega.expressionFunction('rgb')(item.fill);
       for (let step = 1; step <= 12; ++step) {
         const ink = color.darker(step / 5).formatHex();
-        if (contrast(spec.background, ink) >= 4.5) { item.fill = ink; break; }
+        if (contrast(backdrop, ink) >= 4.5) { item.fill = ink; break; }
       }
     }
   }
@@ -285,6 +299,7 @@
       (item.fillOpacity !== 0 && painted(item.fill)) ||
       (item.strokeOpacity !== 0 && item.strokeWidth !== 0 && painted(item.stroke)));
     let remaining = PREVIEW_ITEMS_UP_TO;
+    let backdrop = spec.background;
     function visit(group, ox, oy, panel) {
       if (group.width > 0 && group.height > 0) {
         const frame = new vega.Bounds().set(ox, oy, ox + group.width, oy + group.height);
@@ -294,7 +309,14 @@
         const type = mark.marktype;
         remaining -= mark.items.length;
         if (remaining < 0) return;
-        if (mark.role === 'axis-grid') continue;
+        if (mark.role === 'axis-grid') {
+          // Hairline grids are not obstacles. Check text against their darkest possible ink.
+          if (backdrop && mark.items.length) {
+            const grid = spec.config?.axis?.gridColor;
+            backdrop = mark.items.every((i) => i.stroke === grid && (i.strokeWidth ?? 1) <= 1 && !i.blend) ? grid : null;
+          }
+          continue;
+        }
         const data = !mark.role || mark.role === 'mark';
         if (ONE_SHAPE.has(type)) {
           if (visible(mark.items[0])) paths.push({ mark, ox, oy, panel, data });
@@ -450,7 +472,7 @@
         vega.boundItem(item);
       }
     }
-    if (!crowded) contrastSeries(spec, vg, labels, paths, obstacles);
+    if (!crowded) contrastSeries(spec, vg, labels, paths, obstacles, backdrop);
     return crowded;
   }
 
@@ -568,7 +590,10 @@
     let vg = spec;
     if (!VEGA_SCHEMA.test(String((spec && spec.$schema) || ''))) {
       at.step = 'compile';
-      if (preview) shortCategories(spec);
+      if (preview) {
+        shortCategories(spec);
+        linePointInk(spec);
+      }
       const logger = { level() { return this; }, error: note('error', 'compile'), warn: note('check', 'compile'), info() {}, debug() {} };
       vg = vegaLite.compile(spec, { logger }).spec;
     }
