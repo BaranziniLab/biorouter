@@ -276,7 +276,7 @@ You can layer multiple controls to match your risk tolerance and workflow.
 
 | Mode | Description | Use Cases |
 |------|-------------|-----------|
-| Autonomous<br />CLI: `auto` | No approval required | Best for experienced users in safe environments |
+| Autonomous<br />CLI: `auto` | Ordinary tool calls run automatically. Sensitive actions can still require approval. | Best for experienced users in safe environments |
 | Manual Approval<br />CLI: `approve` | Review every action | Recommended for sensitive work or when you want maximum control |
 | Smart Approval<br />CLI: `smart_approve` | AI decides what needs review | Balanced approach |
 | Chat Only<br />CLI: `chat` | Disable all tools | For maximum security and models that don't support tool-calling |
