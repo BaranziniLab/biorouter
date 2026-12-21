@@ -9,7 +9,7 @@ mod parse;
 
 const LIFETIME: Duration = Duration::from_secs(120);
 const CREW_CHANGE: &str = "crew__change";
-const INSTALL_EXTENSION: &str = "extensionmanager__install_extension";
+pub(crate) const INSTALL_EXTENSION: &str = "extensionmanager__install_extension";
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum Intent {
@@ -73,6 +73,24 @@ tokio::task_local! {
 
 pub async fn scope<F: Future>(request: Option<DirectRequest>, future: F) -> F::Output {
     CARRIED.scope(None, REQUEST.scope(request, future)).await
+}
+
+/// Advertise the direct installer without claiming or transferring the request.
+/// Dispatch still verifies the owner, mode, exact package and install plan.
+pub(crate) fn pending_install(session_id: &str) -> bool {
+    REQUEST
+        .try_with(|request| {
+            request.as_ref().is_some_and(|request| {
+                let permit = &request.0;
+                permit.session_id == session_id
+                    && matches!(&permit.intent, Intent::Install { enable: false, .. })
+                    && !permit.claimed.load(Ordering::Relaxed)
+                    && !permit.spent.load(Ordering::Relaxed)
+                    && !permit.cancel.is_cancelled()
+                    && Instant::now() < permit.expires_at
+            })
+        })
+        .unwrap_or(false)
 }
 
 pub(crate) fn revocation_token() -> Option<CancellationToken> {

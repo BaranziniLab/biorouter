@@ -427,8 +427,21 @@ impl PermissionInspector {
             );
         }
 
+        // A matching direct request can skip the BAAM install card in Auto.
+        // Honor a saved denial here for both direct calls and script imports.
+        if mode == BioRouterMode::Auto
+            && tool_name == super::direct_request::INSTALL_EXTENSION
+            && self.permission_manager.get_user_permission(tool_name)
+                == Some(PermissionLevel::NeverAllow)
+        {
+            return Verdict::Decided(
+                InspectionAction::Deny,
+                "User permission denies this tool".into(),
+            );
+        }
+
         match mode {
-            // Chat never reaches here (filtered in `inspect`); Auto allows all.
+            // Chat never reaches here (filtered in `inspect`).
             BioRouterMode::Chat | BioRouterMode::Auto => Verdict::Decided(
                 InspectionAction::Allow,
                 "Auto mode - all tools approved".to_string(),
@@ -903,6 +916,69 @@ mod person_tool_tests {
                     "{near} was left to the capability in {mode:?}"
                 );
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn baam_install_auto_respects_never_allow_for_direct_and_script_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let inspector = inspector(dir.path());
+        let install = "extensionmanager__install_extension";
+        let mode = BioRouterMode::Auto;
+        let session = crate::session::Session::default();
+        let mut call = request(install);
+        call.tool_call.as_mut().unwrap().arguments =
+            Some(rmcp::object!({"registry_id": "fixture", "enable": false}));
+        let calls = [call];
+        let catalogue = surface(&[install], &[]);
+        inspector.risks.refresh_from_tools(&[tool(install)]);
+        assert_eq!(
+            verdict_on(&inspector, install, mode, &inspector.risks),
+            InspectionAction::Allow
+        );
+
+        inspector
+            .permission_manager
+            .update_user_permission(install, PermissionLevel::NeverAllow);
+        let direct = inspector
+            .inspect(&calls, &[], mode, &session)
+            .await
+            .unwrap();
+        let script = inspector
+            .inspect_graded(&calls, mode, &session, &catalogue)
+            .await
+            .unwrap();
+        for results in [direct, script] {
+            assert_eq!(results.len(), 1);
+            assert_eq!(results[0].action, InspectionAction::Deny);
+        }
+        assert_eq!(
+            verdict_on(
+                &inspector,
+                "extensionmanager__search_marketplace_extensions",
+                mode,
+                &catalogue
+            ),
+            InspectionAction::Allow
+        );
+    }
+
+    #[test]
+    fn baam_install_keeps_managed_precedence_in_approval_modes() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut inspector = inspector(dir.path());
+        let install = "extensionmanager__install_extension";
+        inspector
+            .permission_manager
+            .update_user_permission(install, PermissionLevel::NeverAllow);
+        let policy =
+            serde_yaml::from_str(&format!("permissions:\n  allow: [{install}]\n")).unwrap();
+        inspector.managed = Arc::new(ManagedPolicy::from_file(policy));
+        for mode in [BioRouterMode::Approve, BioRouterMode::SmartApprove] {
+            assert_eq!(
+                verdict_on(&inspector, install, mode, &inspector.risks),
+                InspectionAction::Allow
+            );
         }
     }
 

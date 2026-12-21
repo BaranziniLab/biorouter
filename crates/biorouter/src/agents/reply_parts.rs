@@ -1615,10 +1615,23 @@ impl Agent {
         if let Some(plan) = active_bridge_plan {
             tools.clone_from(&plan.tools);
         } else if code_execution_active {
+            use crate::permission::direct_request::{pending_install, INSTALL_EXTENSION};
+
+            // A script cannot carry a desktop request. Only a pending install
+            // needs its own direct route alongside the usual script catalogue.
+            let direct_install = pending_install(session_id)
+                && self.mode() == crate::config::BioRouterMode::Auto
+                && !frontend_tool_names.contains(INSTALL_EXTENSION)
+                && self
+                    .extension_manager
+                    .trusted_bundled_tool_names(&tools)
+                    .await
+                    .contains(INSTALL_EXTENSION);
             let code_exec_prefix = format!("{CODE_EXECUTION_EXTENSION}__");
             tools.retain(|tool| {
                 survives_code_execution_filter(&tool.name, &code_exec_prefix, &frontend_tool_names)
                     || runs_only_from_the_agent_loop(&tool.name, &own_person_clients)
+                    || (direct_install && tool.name == INSTALL_EXTENSION)
             });
         }
 
@@ -3450,6 +3463,60 @@ mod tests {
             .await
             .unwrap();
         (agent, session)
+    }
+
+    #[tokio::test]
+    async fn code_execution_offers_direct_baam_install_only_for_one_matching_request(
+    ) -> anyhow::Result<()> {
+        use crate::agents::session_confirmation::INSTALL_EXTENSION_TOOL;
+        use crate::permission::direct_request::{self, DirectRequest, Intent};
+        use tokio_util::sync::CancellationToken;
+
+        let dir = tempfile::tempdir()?;
+        let (agent, session) = chat_with_code_execution(dir.path()).await;
+        agent
+            .add_extension(
+                crate::agents::extension_manager::resolve_bundled_extension("extensionmanager")
+                    .unwrap()
+                    .into_config("Extension Manager".into()),
+            )
+            .await?;
+        let provider = agent.provider().await?;
+        let prepare = || agent.prepare_model_tool_surface(&session.id, &provider);
+        let has_installer =
+            |tools: &[Tool]| tools.iter().any(|tool| tool.name == INSTALL_EXTENSION_TOOL);
+        let ordinary = prepare().await;
+        assert!(ordinary.code_execution_active);
+        assert!(has_installer(&ordinary.available_tools));
+        assert!(!has_installer(ordinary.projection.tools()));
+
+        let install = "Install biorouter-biomcp from BAAM";
+        for (id, text, expected) in [
+            ("other", install, false),
+            (session.id.as_str(), "Launch Crew", false),
+            (
+                session.id.as_str(),
+                "Install BAAM extension biorouter-biomcp and enable",
+                false,
+            ),
+            (session.id.as_str(), install, true),
+        ] {
+            let request = DirectRequest::new(
+                id.to_owned(),
+                Intent::parse(text).unwrap(),
+                CancellationToken::new(),
+            );
+            direct_request::scope(Some(request), async {
+                let surface = prepare().await;
+                assert!(surface.code_execution_active);
+                assert_eq!(has_installer(surface.projection.tools()), expected);
+                assert_eq!(has_installer(&surface.directly_callable_tools), expected);
+                direct_request::revoke();
+                assert!(!has_installer(prepare().await.projection.tools()));
+            })
+            .await;
+        }
+        Ok(())
     }
 
     /// A Crew host that records, for each call, the base of the key the daemon's host applies

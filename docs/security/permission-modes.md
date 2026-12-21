@@ -84,6 +84,8 @@ apply. [Crew access](../crew/agents-and-chat-access.md#request-one-action-direct
 still requires sign-in and server trust. [BAAM installation](../extensions/installing-an-extension.md#from-a-chat)
 keeps enablement, updates and credentials separate.
 
+For an eligible first installation, the agent can call the bundled installer directly even when Code Execution is enabled. A saved **Never allow** for that installer still applies. Scripts and agent shell commands cannot use this one-time authorization.
+
 Auto also asks before recognized deletion commands remove a nonempty file or
 symlink directly in your home folder or under Desktop, Documents, Downloads,
 Pictures, Movies, Music or Projects, including their system-configured locations.

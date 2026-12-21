@@ -275,8 +275,9 @@ impl AdmittedToolCall {
                 };
                 if self.trusted_bundled
                     && self.extension_origin != ExtensionOrigin::SessionClient
+                    && owner == Some(self.client_name.as_str())
                     && matches!(&self.client_config, ExtensionConfig::Platform { name, .. }
-                    if Some(name.as_str()) == owner && self.client_name == name.as_str())
+                        if normalize(name) == self.client_name)
                 {
                     Some((*mode, session_id.to_owned()))
                 } else {
@@ -7969,6 +7970,47 @@ mod tests {
             self.add_client(name.to_string(), config, client, None, None)
                 .await;
         }
+    }
+
+    #[tokio::test]
+    async fn direct_install_recognizes_the_bundled_extension_manager_display_name(
+    ) -> anyhow::Result<()> {
+        use crate::agents::session_confirmation::INSTALL_EXTENSION_TOOL;
+        use crate::config::BioRouterMode;
+
+        let (_dir, manager, _sessions, id) = manager_with_a_session().await;
+        let manager = Arc::new(manager);
+        manager
+            .add_extension(
+                resolve_bundled_extension("extensionmanager")
+                    .unwrap()
+                    .into_config("Extension Manager".into()),
+            )
+            .await?;
+        let call = CallToolRequestParams {
+            name: INSTALL_EXTENSION_TOOL.into(),
+            arguments: Some(object!({"registry_id": "biorouter-biomcp", "enable": false})),
+            task: None,
+            meta: None,
+        };
+        let admitted = manager
+            .admit_resolved_tool_call(
+                &id,
+                &call,
+                crate::privacy::CallCapability::for_test_restricted(),
+                &CancellationToken::new(),
+            )
+            .await?;
+        assert!(admitted
+            .direct_request_owner(&id, INSTALL_EXTENSION_TOOL)
+            .is_none());
+        let owner = DIRECT_REQUEST_LOOP_DISPATCH
+            .scope(BioRouterMode::Auto, async {
+                admitted.direct_request_owner(&id, INSTALL_EXTENSION_TOOL)
+            })
+            .await;
+        assert_eq!(owner, Some((BioRouterMode::Auto, id)));
+        Ok(())
     }
 
     #[tokio::test]
