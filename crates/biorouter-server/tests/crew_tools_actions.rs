@@ -37,6 +37,7 @@ use biorouter::agents::{Agent, AgentEvent, ExtensionConfig, SessionConfig};
 use biorouter::config::BioRouterMode;
 use biorouter::conversation::message::Message;
 use biorouter::crew::tool_host::{self, PersonTool, PersonToolCall, CHANGE_ACTIONS, READ_ACTIONS};
+use biorouter::guardrails::tool_output_display::unframe_tool_output;
 use biorouter::pending_user_action::PendingUserActions;
 use biorouter::permission::direct_request::{self, DirectRequest, Intent};
 use biorouter::privacy::affiliation::ModelAffiliation;
@@ -845,10 +846,20 @@ async fn dispatch_direct_call(call: PersonToolCall, intent: Intent) -> Result<Va
                                 .iter()
                                 .find_map(|part| part.as_text())
                                 .map_or("", |part| part.text.as_str());
+                            let payload = unframe_tool_output(text);
                             if result.is_error == Some(true) {
-                                Err(text.to_owned())
+                                Err(payload.into_owned())
                             } else {
-                                serde_json::from_str(text).map_err(|error| error.to_string())
+                                // Guardrail notices precede the frame and survive display unframing.
+                                let mut json = payload.as_ref();
+                                while json
+                                    .starts_with("[BIOROUTER GUARDRAIL] Tool output flagged: ")
+                                    || json.starts_with("[BIOROUTER GUARDRAIL] Secret guard: ")
+                                {
+                                    json = json.split_once('\n').map_or("", |(_, rest)| rest);
+                                }
+                                serde_json::from_str(json)
+                                    .map_err(|error| format!("invalid Crew result JSON: {error}"))
                             }
                         }
                         Err(error) => Err(error.to_string()),
