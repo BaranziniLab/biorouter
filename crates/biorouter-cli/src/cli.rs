@@ -4825,8 +4825,7 @@ pub fn read_command_line() -> CommandLine {
 pub async fn cli(command_line: CommandLine) -> anyhow::Result<()> {
     let CommandLine(cli) = command_line;
 
-    if !is_shared_conversation(&cli.command)
-        && !matches!(&cli.command, Some(Command::Tool { .. }))
+    if !is_shared_conversation(&cli.command) && !matches!(&cli.command, Some(Command::Tool { .. }))
     {
         if let Err(e) = crate::project_tracker::update_project_tracker(None, None) {
             warn!("Warning: Failed to update project tracker: {}", e);

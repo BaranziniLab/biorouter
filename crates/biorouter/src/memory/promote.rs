@@ -545,9 +545,8 @@ async fn run_scan(
         } else {
             None
         };
-        if let Some(source) = candidate.filter(|source| {
-            source.0.message_count >= MIN_USER_MESSAGES
-        }) {
+        if let Some(source) = candidate.filter(|source| source.0.message_count >= MIN_USER_MESSAGES)
+        {
             if let Some(revision) = sm.memory_source_revision(&id).await? {
                 if let Some(claim) = sm.claim_memory_scan(&id, revision).await? {
                     let result = suggest(sm, provider, source, revision, &billing_id, cancel).await;
