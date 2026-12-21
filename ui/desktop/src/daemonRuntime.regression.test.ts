@@ -1009,7 +1009,7 @@ describe('stopping a daemon this app cannot use', () => {
 
   it('verifies the instance, checks the name, then sends SIGTERM', async () => {
     const deps = fakeProcess({ exitsOn: ['SIGTERM'] });
-    const verify = vi.fn(async () => undefined);
+    const verify = vi.fn(async () => 'verified-development-build');
     await stopProfileDaemon(runtime, deps, verify);
     expect(verify).toHaveBeenCalledWith(runtime);
     expect(deps.signals).toEqual(['SIGTERM']);

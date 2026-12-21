@@ -610,7 +610,7 @@ function couldNotStop(pid: number): Error {
 export async function stopProfileDaemon(
   runtime: DaemonRuntime,
   deps: StopDaemonDeps = defaultStopDeps,
-  verify: (runtime: DaemonRuntime) => Promise<void> = verifyDaemonRuntime
+  verify: (runtime: DaemonRuntime) => Promise<string | void> = verifyDaemonRuntime
 ): Promise<void> {
   const { pid } = runtime;
   try {
