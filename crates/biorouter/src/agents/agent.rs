@@ -3098,6 +3098,59 @@ struct ToolBatchMaps {
     request_to_tool_name: HashMap<String, String>,
 }
 
+/// A no_tools child may still report structured final output. Separate the
+/// calls the clamp refuses before hooks, consent and catalog processing.
+#[derive(Default)]
+struct NoToolsBatch {
+    admitted: Vec<ToolRequest>,
+    slots: Vec<usize>,
+    denied: Vec<ToolRequest>,
+    denials: Vec<InspectionResult>,
+}
+
+impl NoToolsBatch {
+    fn partition(clamp: &super::subagent_presets::ToolClamp, requests: &[ToolRequest]) -> Self {
+        let mut batch = Self::default();
+        for (index, request) in requests.iter().enumerate() {
+            if let Some(reason) = request
+                .tool_call
+                .as_ref()
+                .ok()
+                .and_then(|call| clamp.refusal(&call.name, call.arguments.as_ref()))
+            {
+                batch.denied.push(request.clone());
+                batch.denials.push(InspectionResult {
+                    tool_request_id: request.id.clone(),
+                    action: InspectionAction::Deny,
+                    reason,
+                    confidence: 1.0,
+                    inspector_name: super::reply_parts::OFFERED_ROSTER_INSPECTOR_NAME.to_string(),
+                    finding_id: None,
+                });
+            } else {
+                batch.slots.push(index);
+                batch.admitted.push(request.clone());
+            }
+        }
+        batch
+    }
+
+    fn restore(
+        self,
+        requests: &mut [ToolRequest],
+        results: &mut Vec<InspectionResult>,
+        permissions: &mut PermissionCheckResult,
+    ) {
+        // Preserve hook rewrites in the original request order and give
+        // preset denials precedence over generic unknown-name messages.
+        for (index, rewritten) in self.slots.into_iter().zip(self.admitted) {
+            requests[index] = rewritten;
+        }
+        results.splice(0..0, self.denials);
+        permissions.denied.extend(self.denied);
+    }
+}
+
 /// What the model is told when a call's checklist update was dropped because
 /// the call failed (`Agent::dispatch_tool_call`).
 pub(crate) const SIDECAR_NOT_APPLIED_ON_FAILURE: &str =
@@ -10052,12 +10105,18 @@ impl Agent {
         self.normalizer.normalize(conversation).0
     }
 
+    pub(super) fn no_tools_clamp(&self) -> Option<&super::subagent_presets::ToolClamp> {
+        self.spawn_tool_clamp()
+            .map(Arc::as_ref)
+            .filter(|clamp| clamp.preset() == super::subagent_presets::SpawnPreset::NoTools)
+    }
+
     /// Run the per-tool inspection gauntlet (inspectors → permission judge →
     /// catalog-mutation tracking) and eagerly dispatch approved/denied tools,
     /// returning the inspection results, permission verdict, catalog-mutation
     /// request ids, and the pending tool futures.
     ///
-    /// BR-19: `remaining_requests` is `&mut` because a PreToolUse hook may
+    /// BR-19: `batch` is `&mut` because a PreToolUse hook may
     /// *rewrite* a tool's input (sandbox a path, redact a payload, normalize a
     /// command). The rewrite is applied here — after the hooks ran, before
     /// anything is dispatched — and the requests the caller goes on to persist
@@ -10065,7 +10124,7 @@ impl Agent {
     #[allow(clippy::too_many_arguments)]
     async fn inspect_and_gate_tool_requests(
         &self,
-        remaining_requests: &mut [ToolRequest],
+        batch: &mut [ToolRequest],
         admission_denials: Vec<InspectionResult>,
         conversation: &Conversation,
         biorouter_mode: BioRouterMode,
@@ -10079,14 +10138,27 @@ impl Agent {
         Vec<String>,
         Vec<(String, ToolStream)>,
     )> {
-        let mut inspection_results = self
-            .inspect_tools_with_hook_rewrites(
+        let mut preset = self
+            .no_tools_clamp()
+            .map(|clamp| NoToolsBatch::partition(clamp, batch));
+        let skip_inspection = preset
+            .as_ref()
+            .is_some_and(|batch| batch.admitted.is_empty());
+        let remaining_requests = match &mut preset {
+            Some(preset) => preset.admitted.as_mut_slice(),
+            None => &mut *batch,
+        };
+        let mut inspection_results = if skip_inspection {
+            Vec::new()
+        } else {
+            self.inspect_tools_with_hook_rewrites(
                 remaining_requests,
                 conversation,
                 biorouter_mode,
                 session,
             )
-            .await?;
+            .await?
+        };
 
         // #545: a bare tool name that matched no offered tool, or several, was
         // refused when the calls were first matched against the offered roster.
@@ -10128,34 +10200,8 @@ impl Agent {
             }
         }
 
-        let permission_check_result = self
-            .tool_inspection_manager
-            .process_inspection_results_with_permission_inspector(
-                remaining_requests,
-                &inspection_results,
-            )
-            .unwrap_or_else(|| {
-                let mut result = PermissionCheckResult {
-                    approved: vec![],
-                    needs_approval: vec![],
-                    denied: vec![],
-                };
-                result
-                    .needs_approval
-                    .extend(remaining_requests.iter().cloned());
-                result
-            });
-
-        for request in permission_check_result
-            .denied
-            .iter()
-            .chain(&permission_check_result.needs_approval)
-        {
-            if let Ok(tool_call) = &request.tool_call {
-                crate::permission::direct_request::revoke_for_attempt(&session.id, &tool_call.name);
-            }
-        }
-
+        let mut permission_check_result =
+            self.judge_tool_batch(remaining_requests, &inspection_results);
         // A successful mutation has to refresh the same-turn tool roster and
         // prompt before the model continues. Tracking the request id here lets
         // the result funnel distinguish a completed mutation from a refusal or
@@ -10166,6 +10212,19 @@ impl Agent {
                 if tool_catalog_mutation(&tool_call.name).is_some() {
                     catalog_mutation_request_ids.push(request.id.clone());
                 }
+            }
+        }
+
+        if let Some(preset) = preset {
+            preset.restore(batch, &mut inspection_results, &mut permission_check_result);
+        }
+        for request in permission_check_result
+            .denied
+            .iter()
+            .chain(&permission_check_result.needs_approval)
+        {
+            if let Ok(tool_call) = &request.tool_call {
+                crate::permission::direct_request::revoke_for_attempt(&session.id, &tool_call.name);
             }
         }
 
@@ -10185,6 +10244,20 @@ impl Agent {
             catalog_mutation_request_ids,
             tool_futures,
         ))
+    }
+
+    fn judge_tool_batch(
+        &self,
+        requests: &[ToolRequest],
+        results: &[InspectionResult],
+    ) -> PermissionCheckResult {
+        self.tool_inspection_manager
+            .process_inspection_results_with_permission_inspector(requests, results)
+            .unwrap_or_else(|| PermissionCheckResult {
+                approved: Vec::new(),
+                needs_approval: requests.to_vec(),
+                denied: Vec::new(),
+            })
     }
 
     async fn inspect_tools_with_hook_rewrites(

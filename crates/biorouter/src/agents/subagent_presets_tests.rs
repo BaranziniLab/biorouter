@@ -468,16 +468,32 @@ async fn a_preset_child_cannot_call_a_tool_it_was_not_offered() {
             "todo__todo_update",
             json!({ "items": [{ "text": "steps", "status": "pending" }] }),
         ),
+        ("todo__todo", json!({ "action": "update", "items": [] })),
+        // A global write would normally require consent even in Auto. With
+        // nobody present we must get the preset refusal, not an unanswered card.
+        (
+            "memory__remember_memory",
+            json!({ "category": "fixture", "data": "memo", "is_global": true }),
+        ),
     ]));
-    let spawned = spawn(
+    let spawned = spawn_with(
         child.clone(),
         json!({ "instructions": "Review this paragraph: ...", "preset": "no_tools" }),
         working.path(),
+        Setup {
+            no_person: true,
+            ..Setup::default()
+        },
     )
     .await;
     spawned.result.expect("the spawn runs");
-    let seen = child.last_seen();
-    for tool in ["platform__manage_workflow", "todo__todo_update"] {
+    for (id, tool) in [
+        ("call-0", "platform__manage_workflow"),
+        ("call-1", "todo__todo_update"),
+        ("call-2", "todo__todo"),
+        ("call-3", "memory__remember_memory"),
+    ] {
+        let seen = child.tool_response(id);
         assert!(
             seen.contains(&format!(
                 "`{tool}` is not available to this subagent: it was started with the no_tools preset"

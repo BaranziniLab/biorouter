@@ -4022,23 +4022,28 @@ impl CodeExecutionClient {
         let no_human_surface = crate::user_surface::no_human_surface();
         let collected_artifacts = Arc::new(Mutex::new(CollectedArtifacts::default()));
         let (call_tx, call_rx) = mpsc::unbounded_channel();
-        let handler = self.clone().run_tool_handler(
-            session_id.to_string(),
-            // Issue #56: the capability this `execute_code` call was admitted
-            // on, carried down to every sub-call the script makes. The bridge
-            // holds a `Weak<ExtensionManager>` and no provider handle, so there
-            // is nothing here it could sample even if it wanted to — which is
-            // the point: a script's tool call inherits the script's permission.
-            cap,
-            judge,
-            call_rx,
-            self.context.extension_manager.clone(),
-            Arc::clone(&collected_artifacts),
-            cancellation_token.clone(),
-            Some(watch::host_for(session_id, &self.context.session_manager)),
-            parallel::DispatchContext::new(&catalogue, &self.context.session_manager, session_id)
-                .await,
-        );
+        let sessions = &self.context.session_manager;
+        let watch_host = watch::host_for(session_id, sessions);
+        let dispatch = parallel::DispatchContext::new(&catalogue, sessions, session_id).await;
+        // Keep the handler's large future out of each task-local wrapper and Tokio's spawn frame.
+        let handler = super::agent::boxed_off_frame(|| {
+            self.clone().run_tool_handler(
+                session_id.to_string(),
+                // Issue #56: the capability this `execute_code` call was admitted
+                // on, carried down to every sub-call the script makes. The bridge
+                // holds a `Weak<ExtensionManager>` and no provider handle, so there
+                // is nothing here it could sample even if it wanted to — which is
+                // the point: a script's tool call inherits the script's permission.
+                cap,
+                judge,
+                call_rx,
+                self.context.extension_manager.clone(),
+                Arc::clone(&collected_artifacts),
+                cancellation_token.clone(),
+                Some(watch_host),
+                dispatch,
+            )
+        });
         let handler = super::tool_progress::carry_script(handler);
         let tool_handler = tokio::spawn(crate::native_client::carry(async move {
             if no_human_surface {

@@ -79,7 +79,7 @@ pub(crate) fn versa_refusal(
                     "Versa API Bedrock normally serves model `{model}`, but UCSF's gateway \
                      account was refused it just now (model not found among the models \
                      UCSF's account may use right now, so nothing ran). Your key pair works. \
-                     Try another model ({others}); if the refusal persists, contact \
+                     Try another model ({others}). If access is still denied, contact \
                      versa@ucsf.edu."
                 ))
             } else {

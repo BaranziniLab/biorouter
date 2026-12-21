@@ -439,12 +439,22 @@ async fn a_default_worker_that_cannot_start_falls_back() {
 
 #[test]
 fn the_tool_description_says_which_model_an_unnamed_subagent_uses() {
-    let description = build_tool_description(&[]);
+    let tool = create_subagent_tool(&[]);
+    let description = tool.description.as_deref().unwrap();
     assert!(
         description.contains(
-            "With no provider and no model named in `settings`, a subagent runs on the user's \
-             default worker model when one is set, and otherwise on this chat's model."
+            "Without settings.provider or settings.model, it uses the default worker or this chat's model."
         ),
         "{description}"
+    );
+    let provider = tool.input_schema["properties"]["settings"]["properties"]["provider"]
+        ["description"]
+        .as_str()
+        .unwrap();
+    assert!(
+        provider.contains(
+            "Omit provider and model to use the user's default worker model, or this chat's model when none is set."
+        ),
+        "{provider}"
     );
 }

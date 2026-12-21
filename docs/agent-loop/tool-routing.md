@@ -142,9 +142,10 @@ word "conversation" appearing in the question:
 | To **fold a conversation into a knowledge base** | `platform__ingest_conversation` | `workspace_read_conversation` followed by a hand-written KB write |
 | To **re-read a large externalized tool output** | `platform__read_session_blob` | re-running the tool that produced it |
 
-Names above are the tools' own names, as the extension registers them; on the wire
-the agent sees them prefixed with the extension — `workspace__workspace_list`,
-`workspace__subagent`, and so on.
+The table uses handler names. When the model sees `workspace__workspace`, it
+selects an offered action such as `{"action":"list"}`. A direct caller uses
+`workspace__workspace_list`. Delegation uses the separate `workspace__subagent`
+tool. See [Workspace Control conventions](workspace-control-tools.md#conventions-that-apply-to-every-tool).
 
 - **Don't:** use `workspace_read_conversation` as a search engine, or poll it in a
   loop when `workspace_watch` will park until something finishes.

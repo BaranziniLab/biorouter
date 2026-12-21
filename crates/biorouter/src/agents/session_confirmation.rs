@@ -1306,7 +1306,13 @@ mod tests {
 
         // A call the skip covered is dispatched only inside the scope that
         // resolves it to the trusted bundled extension alone.
-        let dispatch = once("let dispatch = self.dispatch_tool_call(");
+        let dispatch = once("let dispatch =");
+        assert!(opens(
+            dispatch,
+            "let dispatch = self.dispatch_model_tool_call(
+                tool_call.clone(), request.id.clone(), cancellation_token.clone(), session, true
+            );"
+        ));
         assert_eq!(
             source.matches("SESSION_APPROVAL_DISPATCH").count(),
             2,

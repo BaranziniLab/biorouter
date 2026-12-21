@@ -137,18 +137,6 @@ pub(crate) async fn ensure_schema(pool: &Pool<Sqlite>) -> Result<()> {
         END
         "#,
         r#"
-        CREATE TRIGGER IF NOT EXISTS memory_revision_edit
-        AFTER UPDATE OF role, content_json, metadata_json, created_timestamp, msg_uid ON messages
-        WHEN OLD.role IS NOT NEW.role OR OLD.content_json IS NOT NEW.content_json
-            OR OLD.metadata_json IS NOT NEW.metadata_json OR OLD.created_timestamp IS NOT NEW.created_timestamp
-            OR OLD.msg_uid IS NOT NEW.msg_uid
-        BEGIN
-            UPDATE memory_source_versions SET generation = generation + 1,
-                destructive_generation = destructive_generation + 1
-            WHERE source_id = NEW.session_id;
-        END
-        "#,
-        r#"
         CREATE TRIGGER IF NOT EXISTS memory_revision_delete AFTER DELETE ON messages
         BEGIN
             UPDATE memory_source_versions SET generation = generation + 1,
@@ -156,22 +144,105 @@ pub(crate) async fn ensure_schema(pool: &Pool<Sqlite>) -> Result<()> {
             WHERE source_id = OLD.session_id;
         END
         "#,
-        r#"
-        CREATE TRIGGER IF NOT EXISTS memory_revision_authority
-        AFTER UPDATE OF working_dir, session_type, schedule_id, privacy_tier, session_affiliations, acp_origin ON sessions
-        WHEN OLD.working_dir IS NOT NEW.working_dir OR OLD.session_type IS NOT NEW.session_type
-            OR OLD.schedule_id IS NOT NEW.schedule_id OR OLD.privacy_tier IS NOT NEW.privacy_tier
-            OR OLD.session_affiliations IS NOT NEW.session_affiliations OR OLD.acp_origin IS NOT NEW.acp_origin
-        BEGIN
-            UPDATE memory_source_versions SET generation = generation + 1,
-                destructive_generation = destructive_generation + 1
-            WHERE source_id = NEW.id;
-        END
-        "#,
     ] {
         sqlx::query(statement).execute(&mut *tx).await?;
     }
+    ensure_revision_updates(&mut tx).await?;
     tx.commit().await?;
+    Ok(())
+}
+
+// SQLite defers resolving OLD columns until an UPDATE. An earlier build
+// could therefore install precise triggers on an incomplete development schema.
+const COMPLETE_REVISION_COLUMNS: &str =
+    "SELECT (SELECT COUNT(*) FROM pragma_table_info('messages')
+             WHERE name IN ('role', 'content_json', 'metadata_json', 'created_timestamp', 'msg_uid')) = 5
+        AND (SELECT COUNT(*) FROM pragma_table_info('sessions')
+             WHERE name IN ('working_dir', 'session_type', 'schedule_id', 'privacy_tier',
+                            'session_affiliations', 'acp_origin')) = 6";
+
+pub(crate) async fn repair_revision_triggers_before_migrations(pool: &Pool<Sqlite>) -> Result<()> {
+    let complete: bool = sqlx::query_scalar(COMPLETE_REVISION_COLUMNS)
+        .fetch_one(pool)
+        .await?;
+    if complete {
+        return Ok(());
+    }
+    let previous: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master
+                        WHERE type = 'table' AND name = 'memory_source_versions')
+            AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'trigger'
+                        AND name IN ('memory_revision_edit', 'memory_revision_authority'))",
+    )
+    .fetch_one(pool)
+    .await?;
+    if previous {
+        // Recheck the columns and swap both triggers under the schema writer
+        // reservation before migrations can update message ids or session rows.
+        ensure_schema(pool).await?;
+    }
+    Ok(())
+}
+
+async fn ensure_revision_updates(conn: &mut SqliteConnection) -> Result<()> {
+    let complete: bool = sqlx::query_scalar(COMPLETE_REVISION_COLUMNS)
+        .fetch_one(&mut *conn)
+        .await?;
+
+    let statements = if complete {
+        [
+            "DROP TRIGGER IF EXISTS memory_revision_legacy_edit",
+            "DROP TRIGGER IF EXISTS memory_revision_legacy_authority",
+            r#"
+            CREATE TRIGGER IF NOT EXISTS memory_revision_edit
+            AFTER UPDATE OF role, content_json, metadata_json, created_timestamp, msg_uid ON messages
+            WHEN OLD.role IS NOT NEW.role OR OLD.content_json IS NOT NEW.content_json
+                OR OLD.metadata_json IS NOT NEW.metadata_json OR OLD.created_timestamp IS NOT NEW.created_timestamp
+                OR OLD.msg_uid IS NOT NEW.msg_uid
+            BEGIN
+                UPDATE memory_source_versions SET generation = generation + 1,
+                    destructive_generation = destructive_generation + 1
+                WHERE source_id = NEW.session_id;
+            END
+            "#,
+            r#"
+            CREATE TRIGGER IF NOT EXISTS memory_revision_authority
+            AFTER UPDATE OF working_dir, session_type, schedule_id, privacy_tier, session_affiliations, acp_origin ON sessions
+            WHEN OLD.working_dir IS NOT NEW.working_dir OR OLD.session_type IS NOT NEW.session_type
+                OR OLD.schedule_id IS NOT NEW.schedule_id OR OLD.privacy_tier IS NOT NEW.privacy_tier
+                OR OLD.session_affiliations IS NOT NEW.session_affiliations OR OLD.acp_origin IS NOT NEW.acp_origin
+            BEGIN
+                UPDATE memory_source_versions SET generation = generation + 1,
+                    destructive_generation = destructive_generation + 1
+                WHERE source_id = NEW.id;
+            END
+            "#,
+        ]
+    } else {
+        [
+            "DROP TRIGGER IF EXISTS memory_revision_edit",
+            "DROP TRIGGER IF EXISTS memory_revision_authority",
+            r#"
+            CREATE TRIGGER IF NOT EXISTS memory_revision_legacy_edit AFTER UPDATE ON messages
+            BEGIN
+                UPDATE memory_source_versions SET generation = generation + 1,
+                    destructive_generation = destructive_generation + 1
+                WHERE source_id IN (OLD.session_id, NEW.session_id);
+            END
+            "#,
+            r#"
+            CREATE TRIGGER IF NOT EXISTS memory_revision_legacy_authority AFTER UPDATE ON sessions
+            BEGIN
+                UPDATE memory_source_versions SET generation = generation + 1,
+                    destructive_generation = destructive_generation + 1
+                WHERE source_id IN (OLD.id, NEW.id);
+            END
+            "#,
+        ]
+    };
+    for statement in statements {
+        sqlx::query(statement).execute(&mut *conn).await?;
+    }
     Ok(())
 }
 

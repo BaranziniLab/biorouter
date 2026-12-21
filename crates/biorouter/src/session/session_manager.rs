@@ -5714,6 +5714,7 @@ impl SessionStorage {
     }
 
     async fn run_migrations(pool: &Pool<Sqlite>) -> Result<()> {
+        crate::memory::review::repair_revision_triggers_before_migrations(pool).await?;
         let current_version = Self::get_schema_version(pool).await?;
 
         if current_version < CURRENT_SCHEMA_VERSION {
@@ -15858,6 +15859,22 @@ mod tests {
         SessionStorage::reconcile_usage_schema(pool).await.unwrap();
         SessionStorage::reconcile_loop_schema(pool).await.unwrap();
         SessionStorage::reconcile_loop_schema(pool).await.unwrap();
+        // Both kinds of edit must still invalidate a draft on the sparse schema.
+        for statement in [
+            "INSERT INTO memory_source_versions VALUES ('s1', 0, 0)",
+            "INSERT INTO messages (session_id, msg_uid) VALUES ('s1', 'legacy-message')",
+            "UPDATE messages SET metadata_json = '{}' WHERE session_id = 's1'",
+            "UPDATE sessions SET session_type = 'user' WHERE id = 's1'",
+        ] {
+            sqlx::query(statement).execute(pool).await.unwrap();
+        }
+        let edits: i64 = sqlx::query_scalar(
+            "SELECT destructive_generation FROM memory_source_versions WHERE source_id = 's1'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(edits, 2);
         let version: i32 = sqlx::query_scalar("SELECT MAX(version) FROM schema_version")
             .fetch_one(pool)
             .await
@@ -20031,11 +20048,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reopen_repairs_sparse_memory_triggers_before_message_id_backfill() -> Result<()> {
+        let temp = TempDir::new()?;
+        let sm = SessionManager::new(temp.path().into());
+        let chat = sm
+            .create_session(temp.path().into(), "Sparse".into(), SessionType::User)
+            .await?;
+        let pool = sm.storage.pool().await?;
+        // Reproduce the precise trigger a previous build left on a sparse table.
+        let edit: String = sqlx::query_scalar(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'memory_revision_edit'",
+        )
+        .fetch_one(pool)
+        .await?;
+        sqlx::query("DROP TRIGGER memory_revision_edit")
+            .execute(pool)
+            .await?;
+        sqlx::query("ALTER TABLE messages DROP COLUMN role")
+            .execute(pool)
+            .await?;
+        sqlx::query(
+            "INSERT INTO messages (session_id, content_json, created_timestamp) VALUES (?, '[]', 0)",
+        )
+        .bind(&chat.id)
+        .execute(pool)
+        .await?;
+        sqlx::query(&edit).execute(pool).await?;
+        let revision = sm.memory_source_revision(&chat.id).await?.unwrap();
+        sm.close().await;
+
+        let reopened = SessionManager::new(temp.path().into());
+        let updated = reopened.memory_source_revision(&chat.id).await?.unwrap();
+        assert_ne!(updated, revision);
+        let uid: String = sqlx::query_scalar("SELECT msg_uid FROM messages WHERE session_id = ?")
+            .bind(&chat.id)
+            .fetch_one(reopened.storage.pool().await?)
+            .await?;
+        assert_eq!(uid, "m1");
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn acp_upgrade_preserves_unknown_origins_even_on_a_current_schema() -> Result<()> {
         let temp = TempDir::new()?;
         let sm = SessionManager::new(temp.path().into());
         let old = sm
             .create_session(temp.path().into(), "ACP Session".into(), SessionType::User)
+            .await?;
+        // A database predating ACP origins also predates the trigger that reads them.
+        sqlx::query("DROP TRIGGER memory_revision_authority")
+            .execute(sm.storage.pool().await?)
             .await?;
         sqlx::query("ALTER TABLE sessions DROP COLUMN acp_origin")
             .execute(sm.storage.pool().await?)
@@ -20046,6 +20108,17 @@ mod tests {
         let chat = reopened.get_session(&old.id, false).await?;
         assert_eq!(chat.name, old.name);
         assert!(chat.acp.is_none());
+
+        let revision = reopened.memory_source_revision(&old.id).await?.unwrap();
+        reopened
+            .update(&old.id)
+            .raise_privacy(SessionClassification::Private, "turn:test")
+            .apply()
+            .await?;
+        assert_ne!(
+            reopened.memory_source_revision(&old.id).await?,
+            Some(revision)
+        );
         Ok(())
     }
 
@@ -23226,6 +23299,9 @@ mod deleted_chat_side_rows_tests {
             // a reused id does not inherit the previous occupant's per-chat
             // skill overrides
             "biorouter/src/agents/session_skills.rs",
+            // A cache keeper cannot replay the previous occupant's request
+            // after its chat is deleted and the session id is reissued.
+            "biorouter/src/agents/cache_keepalive.rs",
             // #51 W3: a rewrite basis cannot cross a wipe that recycled the id
             "biorouter/tests/conversation_writeback_stress.rs",
             // the terminal's shell-history cut is refused on a recycled id

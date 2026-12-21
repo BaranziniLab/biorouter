@@ -62,9 +62,7 @@ pub static EXTENSION_TITLE: &str = "Workspace Control";
 const INSTRUCTIONS: &str = indoc! {r#"
     Workspace Control
 
-    With workspace__workspace, use the listed leaf's suffix as action
-    (workspace_list → list). Use only offered actions. Monitor and orchestrate
-    take operation for their nested verb.
+    For grouped tools, pass the listed action and use operation for a nested verb.
     - workspace_list: find conversations, running work and GUI placement. Read
       tool_calls to check what a chat is doing now.
     - workspace_open: focus or create a user-owned conversation
@@ -81,9 +79,9 @@ const INSTRUCTIONS: &str = indoc! {r#"
     - workspace_close: close the tab, cancel the turn or stop the agent.
     - workspace_monitor: add, list or remove monitors that stop or steer
       this chat or your subagents.
-    - workspace_watch: wait for background conversations. Avoid polling
-      workspace_read_conversation. A clipped completed result is still
-      uncollected. Follow the exact read call in the reply.
+    - workspace_watch: wait for background conversations without polling.
+      A clipped completed result is still uncollected. Follow the exact
+      read call in the reply.
     - workspace_read_panel: with a window holding the chat, read the front
       tab or one by ID. rendered:true reads guest-reported text and layout.
       capture:true takes a PNG. Keep generation, capture and review separate.
@@ -94,6 +92,7 @@ const INSTRUCTIONS: &str = indoc! {r#"
       call, in parallel when useful. They appear in the chat's side panel.
       You receive their summaries. Check tool_calls to verify their work.
     - workspace_orchestrate: plan phases for a staged run the user requests.
+    Only the workspace tools offered in this chat are available.
     Use chatrecall to search past conversations, Memory for durable facts,
     ingest_conversation for knowledge bases and read_session_blob for
     externalized payloads. Open and close still report their headless results.

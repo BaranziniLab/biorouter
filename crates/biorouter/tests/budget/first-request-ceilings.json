@@ -3,8 +3,8 @@
   "rosters": {
     "cli-default": {
       "macos": {
-        "total": 28275,
-        "system": 9926,
+        "total": 28206,
+        "system": 9857,
         "tools": 18349,
         "tool_count": 21,
         "blocks": {
@@ -40,7 +40,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -115,8 +115,8 @@
         }
       },
       "linux": {
-        "total": 28274,
-        "system": 9925,
+        "total": 28205,
+        "system": 9856,
         "tools": 18349,
         "tool_count": 21,
         "blocks": {
@@ -152,7 +152,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -227,8 +227,8 @@
         }
       },
       "windows": {
-        "total": 28229,
-        "system": 9880,
+        "total": 28160,
+        "system": 9811,
         "tools": 18349,
         "tool_count": 21,
         "blocks": {
@@ -264,7 +264,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -341,8 +341,8 @@
     },
     "cli-code-execution-off": {
       "macos": {
-        "total": 46926,
-        "system": 9379,
+        "total": 46857,
+        "system": 9310,
         "tools": 37547,
         "tool_count": 82,
         "blocks": {
@@ -376,7 +376,7 @@
           "capability webdocuments": 65,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -509,8 +509,8 @@
         }
       },
       "linux": {
-        "total": 46925,
-        "system": 9378,
+        "total": 46856,
+        "system": 9309,
         "tools": 37547,
         "tool_count": 82,
         "blocks": {
@@ -544,7 +544,7 @@
           "capability webdocuments": 65,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -677,8 +677,8 @@
         }
       },
       "windows": {
-        "total": 46880,
-        "system": 9333,
+        "total": 46811,
+        "system": 9264,
         "tools": 37547,
         "tool_count": 82,
         "blocks": {
@@ -712,7 +712,7 @@
           "capability webdocuments": 65,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -847,8 +847,8 @@
     },
     "cli-small-local": {
       "macos": {
-        "total": 28730,
-        "system": 10538,
+        "total": 28661,
+        "system": 10469,
         "tools": 18192,
         "tool_count": 20,
         "blocks": {
@@ -884,7 +884,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 84,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -978,8 +978,8 @@
         }
       },
       "linux": {
-        "total": 28729,
-        "system": 10537,
+        "total": 28660,
+        "system": 10468,
         "tools": 18192,
         "tool_count": 20,
         "blocks": {
@@ -1015,7 +1015,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 84,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -1109,8 +1109,8 @@
         }
       },
       "windows": {
-        "total": 28684,
-        "system": 10492,
+        "total": 28615,
+        "system": 10423,
         "tools": 18192,
         "tool_count": 20,
         "blocks": {
@@ -1146,7 +1146,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 84,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -1469,8 +1469,8 @@
     },
     "desktop": {
       "macos": {
-        "total": 39196,
-        "system": 13164,
+        "total": 39127,
+        "system": 13095,
         "tools": 26032,
         "tool_count": 60,
         "blocks": {
@@ -1516,7 +1516,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -1634,8 +1634,8 @@
         }
       },
       "linux": {
-        "total": 39195,
-        "system": 13163,
+        "total": 39126,
+        "system": 13094,
         "tools": 26032,
         "tool_count": 60,
         "blocks": {
@@ -1681,7 +1681,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -1799,8 +1799,8 @@
         }
       },
       "windows": {
-        "total": 39149,
-        "system": 13117,
+        "total": 39080,
+        "system": 13048,
         "tools": 26032,
         "tool_count": 60,
         "blocks": {
@@ -1846,7 +1846,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -1966,8 +1966,8 @@
     },
     "desktop-copilot-not-allowed": {
       "macos": {
-        "total": 36024,
-        "system": 12661,
+        "total": 35955,
+        "system": 12592,
         "tools": 23363,
         "tool_count": 47,
         "blocks": {
@@ -2012,7 +2012,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -2117,8 +2117,8 @@
         }
       },
       "linux": {
-        "total": 36023,
-        "system": 12660,
+        "total": 35954,
+        "system": 12591,
         "tools": 23363,
         "tool_count": 47,
         "blocks": {
@@ -2163,7 +2163,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,
@@ -2268,8 +2268,8 @@
         }
       },
       "windows": {
-        "total": 35977,
-        "system": 12614,
+        "total": 35908,
+        "system": 12545,
         "tools": 23363,
         "tool_count": 47,
         "blocks": {
@@ -2314,7 +2314,7 @@
           "capability webdocuments": 61,
           "capability webdocuments > Instructions": 46,
           "capability workspace": 19,
-          "capability workspace > Instructions": 541,
+          "capability workspace > Instructions": 472,
           "capability notes": 93,
           "Loaded Extensions": 14,
           "Extension Manager list": 192,

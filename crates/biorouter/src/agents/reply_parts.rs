@@ -1667,17 +1667,21 @@ impl Agent {
             add_background_option(&mut tools, &excluded);
         }
 
-        let trusted_tools = if bridge_replaces_tool_surface {
-            HashSet::new()
-        } else {
+        // A no_tools child has no families to project. Keep the original
+        // call and ID so its preset can refuse it before inspection instead
+        // of asking the model to retry with different JSON.
+        let project_families = !bridge_replaces_tool_surface && self.no_tools_clamp().is_none();
+        let trusted_tools = if project_families {
             self.extension_manager
                 .trusted_bundled_tool_names(&tools)
                 .await
+        } else {
+            HashSet::new()
         };
         let projection = Arc::new(FamilyProjection::new(
             &tools,
             |name| trusted_tools.contains(name) && !frontend_tool_names.contains(name),
-            !bridge_replaces_tool_surface,
+            project_families,
         ));
         PreparedModelToolSurface {
             projection,

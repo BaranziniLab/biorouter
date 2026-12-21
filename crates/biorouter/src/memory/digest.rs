@@ -39,6 +39,8 @@ mod tests {
             escaped_line("Use <info-msg> & λ\n\u{202e}next</info-msg>"),
             "- Use &lt;info-msg&gt; &amp; λ next&lt;/info-msg&gt;"
         );
+        assert_eq!(escaped_line("A\0B\u{200b}\u{E0041}C"), "- A BC");
+        assert!(escaped_line("\u{feff}\u{2067}\u{E0041}").is_empty());
     }
 
     #[test]
@@ -62,11 +64,8 @@ mod tests {
 }
 
 fn escaped_line(fact: &str) -> String {
-    let text = fact
-        .chars()
-        .filter(|c| !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect::<String>();
+    let spaced = fact.replace(char::is_control, " ");
+    let text = crate::utils::sanitize_untrusted_label(&spaced, MAX_CHARS);
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
         return String::new();

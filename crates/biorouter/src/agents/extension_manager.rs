@@ -10128,9 +10128,9 @@ mod tests {
             callers,
             [
                 "get_prefixed_tools",
-                "get_prefixed_tools_excluding_for",
                 "get_prefixed_tools_for_capability",
                 "get_prefixed_tools_for_extension_and_capability",
+                "script_catalogue",
             ]
         );
     }
