@@ -32,6 +32,11 @@ pub(super) async fn render_vega_lite(
     if let Err(message) = check_inline(data, 0) {
         return refusal(message);
     }
+    if ignored_text_placement(data, false) {
+        return refusal(
+            r#"Vega-Lite ignores dx, dy and align in encoding. Move them to the text mark, e.g. mark:{type:"text",dy:-14}. Use separate layers for different offsets. Retry with the full spec in data and the same id if revising."#,
+        );
+    }
     let mut spec = data.clone();
     // Preview always compiles as Vega-Lite. The legacy runner recognizes the
     // raw Vega schema as a request to bypass compilation.
@@ -73,9 +78,9 @@ pub(super) async fn render_vega_lite(
 </head><body><img src="data:image/png;base64,{png}" alt="{title}" width="{width}" height="{height}"></body></html>"#
     );
     let problems = answer.problems.len();
-    let placement = placement_hint(&spec);
+    let placement = placement_hint(&answer.marks);
     let label = format!(
-        r#"Figure {id} ({width} × {height} px). If shown, check the preview for accuracy, clipping and overlap.{placement} Only if needed and revisions remain, use render_figure({{kind:"vega-lite",id:"{id}",data:spec}}) with the complete revised spec."#
+        r#"Figure {id} ({width} × {height} px).{placement} Only if needed and revisions remain, use render_figure({{kind:"vega-lite",id:"{id}",data:spec}}) with the complete revised spec."#
     );
 
     // Preview pixels must not be written by the legacy debug dump.
@@ -112,12 +117,57 @@ pub(super) async fn render_vega_lite(
     result
 }
 
-fn placement_hint(spec: &Value) -> &'static str {
-    if ignored_text_placement(spec, false) {
-        " Vega-Lite ignores dx, dy or align in encoding. Put offsets on the text mark, using separate layers or leader lines for individual labels."
-    } else {
-        ""
+fn visible_boxes(items: &Value) -> impl Iterator<Item = ([f64; 4], Option<&str>)> {
+    // Bound pairwise checks on dense plots. The preview remains the source of truth.
+    items
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(128)
+        .filter_map(|item| {
+            let left = item.get(0)?.as_f64()?;
+            let top = item.get(1)?.as_f64()?;
+            let right = item.get(2)?.as_f64()?;
+            let bottom = item.get(3)?.as_f64()?;
+            (right > left && bottom > top).then(|| {
+                (
+                    [left, top, right, bottom],
+                    item.get(4).and_then(Value::as_str),
+                )
+            })
+        })
+}
+
+fn placement_hint(marks: &Value) -> &'static str {
+    let labels: Vec<_> = visible_boxes(&marks["text"])
+        .filter_map(|(bounds, text)| Some((bounds, text?)))
+        .collect();
+    if labels.is_empty() {
+        return "";
     }
+    let points: Vec<_> = visible_boxes(&marks["symbol"])
+        .map(|(bounds, _)| bounds)
+        .collect();
+    for (index, &([l, t, r, b], text)) in labels.iter().enumerate() {
+        // A second pass over the same words can be an intentional halo.
+        if labels[..index].iter().any(|&([x1, y1, x2, y2], other)| {
+            text != other && r.min(x2) - l.max(x1) > 2.0 && b.min(y2) - t.max(y1) > 2.0
+        }) {
+            return " Check whether labels overlap. If so, separate them.";
+        }
+        if points.iter().any(|&[x1, y1, x2, y2]| {
+            let x = (x1 + x2) / 2.0;
+            let y = (y1 + y2) / 2.0;
+            (x2 - x1).max(y2 - y1) <= b - t
+                && x > l + 1.0
+                && x < r - 1.0
+                && y > t + 1.0
+                && y < b - 1.0
+        }) {
+            return " Check whether a label covers a point. If so, offset the text mark.";
+        }
+    }
+    ""
 }
 
 fn ignored_text_placement(spec: &Value, inherited: bool) -> bool {
@@ -401,23 +451,102 @@ mod tests {
             .to_string()))
         });
         scoped_vega(Some(runner), async {
-            let bad = json!({"mark":"text","encoding":{"dy":{"field":"PRIVATE-FIELD"}}});
-            for (spec, ignored) in [
-                (json!({"mark":"point","encoding":{"dx":{"value":2}}}), false),
-                (json!({"mark":{"type":"text"},"encoding":{"align":{"field":"side"}}}), true),
-                (json!({"layer":[bad.clone()]}), true),
-                (json!({"facet":{"field":"group"}, "spec":{"vconcat":[bad.clone()]}}), true),
-                (json!({"mark":{"type":"text","dx":10,"align":"right"}, "data":{"values":[bad]}}), false),
+            for spec in [
+                json!({"mark":"point","encoding":{"dx":{"value":2}}}),
+                json!({"mark":{"type":"text","dx":10,"align":"right"},
+                    "data":{"values":[{"mark":"text","encoding":{"dy":{"value":1}}}]}}),
+                json!({"mark":"text", "encoding":{"xOffset":{"value":8}}}),
             ] {
                 let answer = render_vega_lite(&spec, Some("fig-test"), None).await;
                 let receipt = answer.structured_content.unwrap();
                 let summary = receipt["summary"].as_str().unwrap();
-                assert!(summary.contains(r#"render_figure({kind:"vega-lite",id:"fig-test",data:spec})"#), "{summary}");
-                assert_eq!(summary.contains("text mark"), ignored, "{summary}");
+                assert!(
+                    summary
+                        .contains(r#"render_figure({kind:"vega-lite",id:"fig-test",data:spec})"#),
+                    "{summary}"
+                );
+                assert!(!summary.contains("text mark"), "{summary}");
                 assert!(!summary.contains("PRIVATE"));
                 assert_eq!(answer.content[1].as_text().unwrap().text, summary);
             }
-        }).await;
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn vega_revision_invalid_text_offsets_never_replace_a_previous_chart() {
+        let runner: Arc<Runner> = Arc::new(|_| panic!("invalid text offsets reached renderer"));
+        scoped_vega(Some(runner), async {
+            let bad = json!({"mark":"text","encoding":{"dy":{"field":"PRIVATE-FIELD"}}});
+            for spec in [
+                json!({"mark":{"type":"text"},"encoding":{"align":{"field":"side"}}}),
+                json!({"layer":[bad.clone()]}),
+                json!({"facet":{"field":"group"}, "spec":{"vconcat":[bad]}}),
+                json!({"encoding":{"dx":{"value":2}}, "layer":[{"mark":"point"}, {"mark":"text"}]}),
+            ] {
+                let result = render_vega_lite(&spec, Some("fig-test"), None).await;
+                assert_eq!(result.is_error, Some(true));
+                let [message] = result.content.as_slice() else {
+                    panic!("unexpected card or preview")
+                };
+                let error = &message.as_text().unwrap().text;
+                assert!(
+                    error.contains("text mark") && error.contains("same id"),
+                    "{error}"
+                );
+                assert!(!error.contains("PRIVATE"));
+            }
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn vega_revision_visual_checks_use_geometry_without_echoing_chart_text() {
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&[40, 60, 80], 1, 1, image::ColorType::Rgb8)
+            .unwrap();
+        for (marks, hint) in [
+            (
+                json!({"text":[[0,0,50,12,"PRIVATE-A"],[25,2,80,12,"PRIVATE-B"]]}),
+                "labels overlap",
+            ),
+            (
+                json!({"text":[[0,0,50,12,"PRIVATE-A"]],"symbol":[[20,2,28,10]]}),
+                "label covers a point",
+            ),
+            (
+                json!({"text":[[0,0,50,12,"a"],[50,1,80,12,"b"]],"symbol":[[45,5,53,13]]}),
+                "",
+            ),
+            (
+                json!({"text":[[0,0,50,12,"a"],[0,0,50,12,"a"]],"symbol":[[0,-19,50,31]]}),
+                "",
+            ),
+            (
+                json!({"text":[null,[-1,"bad"],[0,0,50,12,"a"]],"text:axis-label":[[0,0,50,12,"b"]]}),
+                "",
+            ),
+        ] {
+            let preview = STANDARD.encode(&png);
+            let runner: Arc<Runner> = Arc::new(move |_| {
+                Some(Ok(json!({
+                    "drawn":true,"receipt":"Drawn.","preview_png":preview,"marks":marks
+                })
+                .to_string()))
+            });
+            let spec = json!({"mark":"text"});
+            let result = scoped_vega(
+                Some(runner),
+                render_vega_lite(&spec, Some("fig-test"), None),
+            )
+            .await;
+            assert!(result.is_error != Some(true));
+            let text = &result.content[1].as_text().unwrap().text;
+            assert_eq!(text.contains("Check whether"), !hint.is_empty(), "{text}");
+            assert!(text.contains(hint) && !text.contains("PRIVATE"), "{text}");
+            assert!(result.content[2].as_image().is_some());
+        }
     }
 
     #[tokio::test]
