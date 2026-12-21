@@ -6112,6 +6112,7 @@ export type MessageMetadata = {
      * Whether the message should be included in the agent's context window
      */
     agentVisible: boolean;
+    contextPinId?: string | null;
     /**
      * Decision models: the decision-log row an assistant message reports (the
      * reply of a chat whose main model is a decision model). Surfaces draw a
@@ -8230,6 +8231,34 @@ export type RetryConfig = {
      * Timeout in seconds for individual shell commands (default: 300 seconds)
      */
     timeout_seconds?: number | null;
+};
+
+export type ReviewApproval = {
+    id: string;
+    scope: ReviewScope;
+};
+
+export type ReviewDraft = {
+    classification?: string | null;
+    destination: string;
+    fact?: string | null;
+    id: string;
+    institution?: string | null;
+    projectDirectory?: string | null;
+    scope: ReviewScope;
+    sourceId?: string | null;
+    state: string;
+};
+
+export type ReviewPage = {
+    drafts: Array<ReviewDraft>;
+    nextCursor?: string | null;
+};
+
+export type ReviewScope = 'project' | 'user';
+
+export type ReviewSelection = {
+    id: string;
 };
 
 /**
@@ -18582,6 +18611,125 @@ export type MemoryInventoryResponses = {
 };
 
 export type MemoryInventoryResponse2 = MemoryInventoryResponses[keyof MemoryInventoryResponses];
+
+export type ListReviewData = {
+    body?: never;
+    path?: never;
+    query?: {
+        after?: string | null;
+    };
+    url: '/memory/review';
+};
+
+export type ListReviewErrors = {
+    /**
+     * Daemon authentication required
+     */
+    401: unknown;
+    /**
+     * Person authorization required
+     */
+    403: unknown;
+};
+
+export type ListReviewResponses = {
+    200: ReviewPage;
+};
+
+export type ListReviewResponse = ListReviewResponses[keyof ListReviewResponses];
+
+export type ApproveReviewData = {
+    body: ReviewApproval;
+    path?: never;
+    query?: never;
+    url: '/memory/review/approve';
+};
+
+export type ApproveReviewErrors = {
+    /**
+     * Daemon authentication required
+     */
+    401: unknown;
+    /**
+     * Person authorization required
+     */
+    403: unknown;
+    /**
+     * Review is no longer current
+     */
+    409: unknown;
+};
+
+export type ApproveReviewResponses = {
+    /**
+     * Review updated
+     */
+    204: void;
+};
+
+export type ApproveReviewResponse = ApproveReviewResponses[keyof ApproveReviewResponses];
+
+export type DismissReviewData = {
+    body: ReviewSelection;
+    path?: never;
+    query?: never;
+    url: '/memory/review/dismiss';
+};
+
+export type DismissReviewErrors = {
+    /**
+     * Daemon authentication required
+     */
+    401: unknown;
+    /**
+     * Person authorization required
+     */
+    403: unknown;
+    /**
+     * Review is no longer current
+     */
+    409: unknown;
+};
+
+export type DismissReviewResponses = {
+    /**
+     * Review updated
+     */
+    204: void;
+};
+
+export type DismissReviewResponse = DismissReviewResponses[keyof DismissReviewResponses];
+
+export type RevokeReviewData = {
+    body: ReviewSelection;
+    path?: never;
+    query?: never;
+    url: '/memory/review/revoke';
+};
+
+export type RevokeReviewErrors = {
+    /**
+     * Daemon authentication required
+     */
+    401: unknown;
+    /**
+     * Person authorization required
+     */
+    403: unknown;
+    /**
+     * Review is no longer current
+     */
+    409: unknown;
+};
+
+export type RevokeReviewResponses = {
+    /**
+     * Review updated
+     */
+    204: void;
+};
+
+export type RevokeReviewResponse = RevokeReviewResponses[keyof RevokeReviewResponses];
 
 export type StartChecksData = {
     body: StartChecksRequest;

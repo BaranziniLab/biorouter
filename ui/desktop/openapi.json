@@ -11132,6 +11132,163 @@
         ]
       }
     },
+    "/memory/review": {
+      "get": {
+        "tags": [
+          "Memory"
+        ],
+        "operationId": "list_review",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Daemon authentication required"
+          },
+          "403": {
+            "description": "Person authorization required"
+          }
+        },
+        "security": [
+          {
+            "api_key": [],
+            "user_action": []
+          }
+        ]
+      }
+    },
+    "/memory/review/approve": {
+      "post": {
+        "tags": [
+          "Memory"
+        ],
+        "operationId": "approve_review",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Review updated"
+          },
+          "401": {
+            "description": "Daemon authentication required"
+          },
+          "403": {
+            "description": "Person authorization required"
+          },
+          "409": {
+            "description": "Review is no longer current"
+          }
+        },
+        "security": [
+          {
+            "api_key": [],
+            "user_action": []
+          }
+        ]
+      }
+    },
+    "/memory/review/dismiss": {
+      "post": {
+        "tags": [
+          "Memory"
+        ],
+        "operationId": "dismiss_review",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Review updated"
+          },
+          "401": {
+            "description": "Daemon authentication required"
+          },
+          "403": {
+            "description": "Person authorization required"
+          },
+          "409": {
+            "description": "Review is no longer current"
+          }
+        },
+        "security": [
+          {
+            "api_key": [],
+            "user_action": []
+          }
+        ]
+      }
+    },
+    "/memory/review/revoke": {
+      "post": {
+        "tags": [
+          "Memory"
+        ],
+        "operationId": "revoke_review",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Review updated"
+          },
+          "401": {
+            "description": "Daemon authentication required"
+          },
+          "403": {
+            "description": "Person authorization required"
+          },
+          "409": {
+            "description": "Review is no longer current"
+          }
+        },
+        "security": [
+          {
+            "api_key": [],
+            "user_action": []
+          }
+        ]
+      }
+    },
     "/models/checks": {
       "post": {
         "tags": [
@@ -27659,6 +27816,10 @@
             "type": "boolean",
             "description": "Whether the message should be included in the agent's context window"
           },
+          "contextPinId": {
+            "type": "string",
+            "nullable": true
+          },
           "decisionId": {
             "type": "string",
             "description": "Decision models: the decision-log row an assistant message reports (the\nreply of a chat whose main model is a decision model). Surfaces draw a\ndecision card from it; every wire format ignores it.",
@@ -31628,6 +31789,102 @@
             "minimum": 0
           }
         }
+      },
+      "ReviewApproval": {
+        "type": "object",
+        "required": [
+          "id",
+          "scope"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ReviewScope"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ReviewDraft": {
+        "type": "object",
+        "required": [
+          "id",
+          "scope",
+          "state",
+          "destination"
+        ],
+        "properties": {
+          "classification": {
+            "type": "string",
+            "nullable": true
+          },
+          "destination": {
+            "type": "string"
+          },
+          "fact": {
+            "type": "string",
+            "nullable": true
+          },
+          "id": {
+            "type": "string"
+          },
+          "institution": {
+            "type": "string",
+            "nullable": true
+          },
+          "projectDirectory": {
+            "type": "string",
+            "nullable": true
+          },
+          "scope": {
+            "$ref": "#/components/schemas/ReviewScope"
+          },
+          "sourceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "state": {
+            "type": "string"
+          }
+        }
+      },
+      "ReviewPage": {
+        "type": "object",
+        "required": [
+          "drafts"
+        ],
+        "properties": {
+          "drafts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewDraft"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ReviewScope": {
+        "type": "string",
+        "enum": [
+          "project",
+          "user"
+        ]
+      },
+      "ReviewSelection": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "Revocation": {
         "type": "string",
@@ -37730,6 +37987,12 @@
         "in": "header",
         "name": "X-Secret-Key",
         "description": "The daemon's secret key. Biorouter's server is loopback-only and authenticates every route with this header except two: /status, and /tool_bridge/{nonce}, which is not part of this API at all. The bridge is an MCP endpoint a coding-agent child process calls, its path carries a single-turn capability nonce instead of a header (Codex sends no Authorization header), and it is deliberately absent from this spec because no Biorouter client should ever call it."
+      },
+      "user_action": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-User-Action",
+        "description": "Desktop person authorization. The Electron main process supplies this key."
       }
     }
   }
