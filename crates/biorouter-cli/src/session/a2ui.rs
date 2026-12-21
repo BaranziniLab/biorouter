@@ -357,7 +357,7 @@ pub(crate) mod fixtures {
     const VEGA_LITE_TITLE: &str = "Revised measurements";
     const PREVIEW_PNG: &str =
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOosNEAAAIMAN1eaKzBAAAAAElFTkSuQmCC";
-    const PREVIEW_INSTRUCTION: &str = "If the preview is visible";
+    const REVISION_CALL: &str = "render_figure(";
 
     pub async fn vega_lite_revision() -> (Message, Message) {
         use biorouter_mcp::a2ui::tools::{A2uiRouter, ARTIFACT_META};
@@ -417,12 +417,22 @@ pub(crate) mod fixtures {
                         .is_some_and(|roles| roles.as_slice() == [Role::Assistant])
                 })
                 .collect();
-            assert!(assistant_parts.iter().any(|part| part
-                .as_image()
-                .is_some_and(|image| image.mime_type == "image/png" && image.data == PREVIEW_PNG)));
+            let mut previews = assistant_parts.iter().filter_map(|part| part.as_image());
+            let image = previews.next().expect("assistant preview");
+            assert!(previews.next().is_none());
             assert!(assistant_parts.iter().any(|part| part
                 .as_text()
-                .is_some_and(|text| text.text.contains(PREVIEW_INSTRUCTION))));
+                .is_some_and(|text| text.text.contains(REVISION_CALL) && text.text.contains(id))));
+            assert_eq!(image.mime_type, "image/png");
+            assert_eq!(image.data, PREVIEW_PNG);
+            assert_eq!(
+                image
+                    .meta
+                    .as_ref()
+                    .unwrap()
+                    .get("io.biorouter/figure-preview"),
+                Some(&json!(true))
+            );
 
             let request = Message::assistant().with_tool_request(
                 "vega-lite-revision",
@@ -455,7 +465,12 @@ pub(crate) mod fixtures {
         );
         assert!(page.contains(&format!("<title>{VEGA_LITE_TITLE}</title>")));
         assert!(page.contains(&format!("data:image/png;base64,{PREVIEW_PNG}")));
-        for private in ["image/png", "iVBORw0KGgo", PREVIEW_INSTRUCTION] {
+        for private in [
+            "image/png",
+            "iVBORw0KGgo",
+            "io.biorouter/figure-preview",
+            REVISION_CALL,
+        ] {
             assert!(
                 !shown.contains(private),
                 "{private} reached terminal output"

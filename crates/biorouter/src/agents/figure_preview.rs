@@ -258,6 +258,30 @@ mod tests {
             .collect()
     }
 
+    fn assert_preview_labels(messages: &[Message], expected: usize) {
+        let mut count = 0;
+        for result in messages
+            .iter()
+            .flat_map(|message| &message.content)
+            .filter_map(MessageContent::as_tool_response)
+            .filter_map(|response| response.tool_result.as_ref().ok())
+        {
+            for (index, part) in result.content.iter().enumerate() {
+                if part
+                    .as_text()
+                    .is_some_and(|text| text.text == PREVIEW_LABEL)
+                {
+                    count += 1;
+                    assert!(part
+                        .audience()
+                        .is_some_and(|roles| roles.as_slice() == [Role::Assistant]));
+                    assert!(result.content.get(index + 1).is_some_and(is_preview));
+                }
+            }
+        }
+        assert_eq!(count, expected);
+    }
+
     #[test]
     fn projection_keeps_one_fresh_preview_and_preserves_unrelated_images() {
         let mut original: Vec<_> = [
@@ -291,16 +315,7 @@ mod tests {
         assert_eq!(copy[6], original[6]);
         assert_eq!(copy[7], original[7]);
         assert_eq!(copy[8], original[8]);
-        let labels = copy
-            .iter()
-            .flat_map(|message| &message.content)
-            .filter_map(MessageContent::as_tool_response)
-            .filter_map(|response| response.tool_result.as_ref().ok())
-            .flat_map(|result| &result.content)
-            .filter_map(|content| content.as_text())
-            .filter(|text| text.text == PREVIEW_LABEL)
-            .count();
-        assert_eq!(labels, 1);
+        assert_preview_labels(&copy, 1);
         assert!(PREVIEW_LABEL.contains("keep this version"));
     }
 
@@ -320,6 +335,7 @@ mod tests {
         ] {
             let copy = for_request(&pair, &eligible, allow_images);
             assert_eq!(images(&copy), expected);
+            assert_preview_labels(&copy, usize::from(expected.contains(&"preview")));
         }
     }
 
