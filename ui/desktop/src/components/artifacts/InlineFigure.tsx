@@ -92,13 +92,20 @@ export function InlineFigure({
     () => own ?? hostFigureSurface({ key, title: source.title, caption: from && `From ${from}` }),
     [own, key, source.title, from]
   );
+  const root = own?.components.get('root');
+  const pageHasTitle = !own && !source.titleKnown;
+  const duplicateTitle =
+    source.renderedTitle !== undefined &&
+    (own
+      ? root?.kind === 'vega-lite' && root.title === source.renderedTitle
+      : source.title === source.renderedTitle);
   const host = useMemo(
     () => ({
-      ownTitle: !own && !source.titleKnown,
+      ownTitle: pageHasTitle || duplicateTitle,
       earlier,
       kept: keptFigure(sessionId, { id: source.id, callId }),
     }),
-    [own, source.titleKnown, earlier, sessionId, source.id, callId]
+    [pageHasTitle, duplicateTitle, earlier, sessionId, source.id, callId]
   );
   const block = (
     <HostFigureContext.Provider value={host}>
@@ -112,7 +119,7 @@ export function InlineFigure({
             callId={callId}
             sessionId={sessionId}
             earlier={earlier}
-            hideTitle={!host.ownTitle}
+            hideTitle={!pageHasTitle}
             onOpenArtifact={onOpenArtifact}
             onPrompt={onPrompt}
             onVisible={onVisible}

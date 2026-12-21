@@ -93,6 +93,13 @@ export function inlinePages(
       takesIds && typeof meta?.id === 'string' && FIGURE_ID.test(meta.id) ? meta.id : undefined;
     const kind = text('kind', 40);
     const title = text('title', 160);
+    const renderedTitle =
+      id &&
+      kind === 'vega-lite' &&
+      source.sourceUri === `ui://vega-lite/${id}` &&
+      (tool === CODE_EXECUTION || tool.endsWith('__render_figure'))
+        ? meta?.renderedTitle
+        : undefined;
     found.set(content, {
       ...source,
       key: id ? `fig:${id}` : `call:${callId}${nth > 1 ? `:${nth}` : ''}`,
@@ -101,6 +108,7 @@ export function inlinePages(
       callId,
       ...(id ? { id } : {}),
       ...(kind ? { figure: kind } : {}),
+      ...(typeof renderedTitle === 'string' && renderedTitle ? { renderedTitle } : {}),
     });
   }
   return found;

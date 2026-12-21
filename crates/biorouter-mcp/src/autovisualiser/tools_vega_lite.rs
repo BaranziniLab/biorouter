@@ -1,6 +1,7 @@
 use super::{common, plot_runner};
+use crate::a2ui::tools::ARTIFACT_META;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use rmcp::model::{CallToolResult, Content, Meta, RawContent, Role};
+use rmcp::model::{CallToolResult, Content, Meta, RawContent, ResourceContents, Role};
 use serde_json::{json, Value};
 
 const PREVIEW_META: &str = "io.biorouter/figure-preview";
@@ -74,6 +75,17 @@ pub(super) async fn render_vega_lite(
     // Preview pixels must not be written by the legacy debug dump.
     let (mut result, _) =
         common::render_fragment(async { common::finish(&uri, "vega-lite", &label, html) }).await;
+    if let (Some(rendered_title), RawContent::Resource(page)) = (
+        rendered_title(&spec, &answer.marks),
+        &mut result.content[0].raw,
+    ) {
+        if let ResourceContents::BlobResourceContents { meta, .. } = &mut page.resource {
+            meta.get_or_insert_default().0.insert(
+                ARTIFACT_META.to_owned(),
+                json!({ "renderedTitle": rendered_title }),
+            );
+        }
+    }
     if let Some(Value::Object(receipt)) = result.structured_content.as_mut() {
         receipt.extend([
             ("id".into(), json!(id)),
@@ -92,6 +104,33 @@ pub(super) async fn render_vega_lite(
     }
     result.content.push(preview);
     result
+}
+
+fn rendered_title<'a>(spec: &'a Value, marks: &Value) -> Option<&'a str> {
+    let title = &spec["title"];
+    let text = title.as_str().or_else(|| title["text"].as_str())?;
+    // Bounds report the text before Vega shortens it. Color can hide it against the plot.
+    if [&spec["config"]["title"], title].into_iter().any(|style| {
+        !style["color"].is_null()
+            || (!style["limit"].is_null() && style["limit"].as_f64() != Some(0.0))
+    }) {
+        return None;
+    }
+    marks["text:title-text"]
+        .as_array()?
+        .iter()
+        .any(|item| {
+            item[4].as_str() == Some(text)
+                && item[0]
+                    .as_f64()
+                    .zip(item[2].as_f64())
+                    .is_some_and(|(left, right)| right > left)
+                && item[1]
+                    .as_f64()
+                    .zip(item[3].as_f64())
+                    .is_some_and(|(top, bottom)| bottom > top)
+        })
+        .then_some(text)
 }
 
 fn draw_failure(answer: &plot_runner::VegaAnswer) -> &'static str {
@@ -226,6 +265,70 @@ mod tests {
     use crate::autovisualiser::plot_runner::{scoped_vega, Runner};
     use image::ImageEncoder;
     use std::sync::Arc;
+
+    #[tokio::test]
+    async fn chart_title_metadata_requires_a_matching_drawn_title() {
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&[40, 60, 80], 1, 1, image::ColorType::Rgb8)
+            .unwrap();
+        let preview = STANDARD.encode(png);
+        let runner: Arc<Runner> = Arc::new(move |_| {
+            Some(Ok(json!({
+                "drawn": true, "receipt": "Drawn.",
+                "preview_png": preview,
+                "marks": {
+                    "text:title-text": [[0, 0, 120, 20, "Station readings"]],
+                    "text:axis-title": [[0, 0, 80, 20, "Station index"]]
+                }
+            })
+            .to_string()))
+        });
+        scoped_vega(Some(runner), async {
+            for (title, expected) in [
+                (json!("Station readings"), json!("Station readings")),
+                (
+                    json!({"text": "Station readings"}),
+                    json!("Station readings"),
+                ),
+                (
+                    json!({"text": "Station readings", "limit": 10}),
+                    Value::Null,
+                ),
+                (
+                    json!({"text": "Station readings", "color": "transparent"}),
+                    Value::Null,
+                ),
+                (json!("Station index"), Value::Null),
+                (Value::Null, Value::Null),
+            ] {
+                let spec = json!({"mark": "point", "title": title});
+                let answer = render_vega_lite(&spec, Some("fig-test"), None).await;
+                let answer = crate::a2ui::tools::attach_figure(
+                    answer,
+                    "vega-lite",
+                    None,
+                    "Static Vega-Lite figure".to_owned(),
+                    "fig-test",
+                    "",
+                    None,
+                )
+                .unwrap();
+                let RawContent::Resource(resource) = &answer.content[0].raw else {
+                    panic!("expected a figure resource");
+                };
+                let ResourceContents::BlobResourceContents { meta, .. } = &resource.resource else {
+                    panic!("expected a figure blob");
+                };
+                let found = meta
+                    .as_ref()
+                    .and_then(|meta| meta.get(ARTIFACT_META))
+                    .and_then(|artifact| artifact.get("renderedTitle"));
+                assert_eq!(found, (!expected.is_null()).then_some(&expected));
+            }
+        })
+        .await;
+    }
 
     #[tokio::test]
     async fn inline_preview_returns_the_same_pixels_to_user_and_assistant() {

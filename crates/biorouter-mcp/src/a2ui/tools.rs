@@ -562,13 +562,20 @@ pub(crate) fn attach_figure(
             _ => None,
         });
     if let Some(meta) = page {
+        let meta = meta.get_or_insert_default();
         let mut about = json!({ "id": figure, "kind": kind, "title": title });
+        if kind == "vega-lite" {
+            if let Some(rendered_title) = meta
+                .get(ARTIFACT_META)
+                .and_then(|artifact| artifact["renderedTitle"].as_str())
+            {
+                about["renderedTitle"] = json!(rendered_title);
+            }
+        }
         if let Some(source) = source {
             about["source"] = source;
         }
-        meta.get_or_insert_default()
-            .0
-            .insert(ARTIFACT_META.to_owned(), about);
+        meta.0.insert(ARTIFACT_META.to_owned(), about);
     }
     if let Some(Value::Object(receipt)) = &mut result.structured_content {
         receipt.insert("id".to_owned(), json!(figure));

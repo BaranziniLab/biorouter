@@ -12,6 +12,8 @@ export type HtmlArtifact = {
   title: string;
   /** The title came with the figure, not from its resource address or its tool's name. */
   titleKnown?: boolean;
+  /** Text already drawn inside the built-in Vega-Lite preview. */
+  renderedTitle?: string;
   html: string;
   /** Resource identity for presentation hints, never navigation or read authority. */
   sourceUri?: string;

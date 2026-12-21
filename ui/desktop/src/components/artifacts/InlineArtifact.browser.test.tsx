@@ -74,7 +74,9 @@ function figureRows(figure, n) {
     type: 'resource',
     resource: {
       uri, mimeType: 'text/html', blob: encoded(html),
-      ...(figure.unnamed ? {} : { _meta: { 'biorouter/artifact': { id, title, kind } } }),
+      ...(figure.unnamed ? {} : { _meta: {
+        'biorouter/artifact': { id, title, kind, renderedTitle: figure.renderedTitle },
+      } }),
     },
   }];
   if (!figure.bare)
@@ -958,6 +960,63 @@ describe('figures in an answer', () => {
       block_('Pressed').getByRole('button', { name: 'Ask about it' }).count()
     ).resolves.toBe(0);
   }, 60_000);
+
+  it('shows a matching Vega-Lite title once and keeps the chat figure named', async (ctx) => {
+    if (!browser) return ctx.skip();
+    const chart = (id: string, title: string, renderedTitle?: string): Drawn => ({
+      id,
+      uri: `ui://vega-lite/${id}`,
+      title,
+      kind: 'vega-lite',
+      renderedTitle,
+      html: `<!doctype html><title>${title}</title><img alt="${title}" width="100" height="20">`,
+    });
+    await open({
+      figures: [
+        chart('match', 'Synthetic station readings', 'Synthetic station readings'),
+        {
+          ...chart('scripted', 'Readings from a script', 'Readings from a script'),
+          bare: true,
+          tool: 'code_execution__execute_code',
+        },
+        {
+          ...chart('right-id', 'Inconsistent resource identity', 'Inconsistent resource identity'),
+          bare: true,
+          tool: 'code_execution__execute_code',
+          uri: 'ui://vega-lite/wrong-id',
+        },
+        chart('different', 'Summary of the experiment', 'Synthetic station readings'),
+        chart('untitled', 'Vega-Lite figure'),
+        {
+          ...chart('extension', 'Extension plot', 'Extension plot'),
+          tool: 'lab__render_figure',
+        },
+        {
+          ...chart('other', 'Legacy plot', 'Legacy plot'),
+          uri: 'ui://bar/chart',
+          kind: 'bar',
+        },
+      ],
+    });
+    const title = 'Synthetic station readings';
+    const heading = (name: string) => block_(name).getByRole('heading', { name, exact: true });
+    expect(await heading(title).getAttribute('class')).toBe('sr-only');
+    expect(await heading('Readings from a script').getAttribute('class')).toBe('sr-only');
+    await drawn(title);
+    expect(
+      await block_(title).locator('iframe').contentFrame().getByRole('img', { name: title }).count()
+    ).toBe(1);
+
+    for (const name of [
+      'Summary of the experiment',
+      'Vega-Lite figure',
+      'Inconsistent resource identity',
+      'Extension plot',
+      'Legacy plot',
+    ]) {
+      expect(await heading(name).getAttribute('class')).toBe('br-figure-title');
+    }
+  });
 
   it('draws a page that came without words for it: from code, from an old chat, from an extension', async () => {
     if (!browser) return;
