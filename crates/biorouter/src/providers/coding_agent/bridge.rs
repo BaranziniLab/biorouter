@@ -1727,6 +1727,7 @@ mod tests {
 
     mod tool_door_relay {
         use super::*;
+        use crate::permission::managed_inspector::ManagedPolicyInspector;
         use crate::providers::coding_agent::bridge_http::LoopbackBridge;
         use serde_json::{json, Value};
 
@@ -1743,9 +1744,11 @@ mod tests {
             dispatcher: Arc<dyn BridgeToolDispatch>,
             roster: &[&str],
         ) -> BridgeGrant {
-            let managed =
-                crate::managed::ManagedPolicy::from_file(serde_yaml::from_str(policy).unwrap());
+            let managed = Arc::new(crate::managed::ManagedPolicy::from_file(
+                serde_yaml::from_str(policy).unwrap(),
+            ));
             let mut inspections = ToolInspectionManager::new();
+            inspections.add_inspector(Box::new(ManagedPolicyInspector::new(Arc::clone(&managed))));
             inspections.add_inspector(Box::new(
                 crate::permission::permission_inspector::PermissionInspector::new(
                     Arc::new(ToolRiskRegistry::new()),
@@ -1753,7 +1756,7 @@ mod tests {
                         std::env::temp_dir()
                             .join(format!("br-door-policy-{}", uuid::Uuid::new_v4())),
                     )),
-                    Arc::new(managed),
+                    managed,
                     Arc::new(tokio::sync::Mutex::new(None)),
                 ),
             ));
