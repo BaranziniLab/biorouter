@@ -57,89 +57,62 @@ pub static EXTENSION_NAME: &str = "Workspace";
 /// identifier, which is the one thing the identifier may not also be.
 pub static EXTENSION_TITLE: &str = "Workspace Control";
 
-/// §6 draft instruction block, kept within the ~2.5k-char injection budget
-/// (`apply_injection_budget`, prompt_manager.rs:361-408). Tuned in Task 42.
-///
-/// **No tool that is unimplemented at the PHASE GATE may be named here.** This
-/// block is written once for the whole Phase-1 surface — the six `workspace_*`
-/// tools plus `subagent` — even though Tasks 13-17 register them one at a time
-/// after this task. That is a deliberate, bounded exception, not the rule
-/// generalised: between the Task 12 and Task 17 commits the block names five
-/// tools whose `call_tool` arms still answer "not implemented until Task N", and
-/// those commits are intermediate states that are never shipped. **Task 21 is
-/// the ship gate**, and by then every named tool exists.
-///
-/// What must NEVER happen is naming a tool that is unimplemented *at a gate*.
-/// `workspace_open` was the live case: it is Phase 2 (Task 24), so Task 21 would
-/// have shipped Phase 1 with an instruction the model could not act on, and the
-/// line was therefore withheld until the handler landed. Task 24 added both in
-/// one commit, together with the inverse assertion
-/// (`workspace_open_is_advertised_and_completes_the_surface`: every name this
-/// block mentions is registered in `get_tools()`, and vice versa) so the two can
-/// never drift again.
-///
-/// **This whole block ships even when only `subagent` is callable.** The common
-/// injection mode is `Agent::ensure_spawn_extension`, which loads this extension
-/// with delegation plus child read/watch/close for any session that merely has
-/// delegation enabled. `available_tools` filters the *tool list*; instructions
-/// are a single server string that `ExtensionManager::get_extensions_info`
-/// copies verbatim, so a restricted session still reads all eight bullets.
-///
-/// That is fine for a bullet describing a tool the model simply does not have —
-/// it cannot act on it either way. It is NOT fine for a negative imperative
-/// about a fallback the model can always reach, because there the instruction
-/// stays live after the tool it depends on is gone. `workspace_set_tools` is the
-/// one such case: "never tell the user to change Settings" left a spawn-only
-/// session with no legal answer to "give that other chat a skill", since
-/// Settings is exactly where a user without the tool must go. Hence the
-/// availability clause. Keep any future imperative here similarly scoped.
+/// Shared instruction block for the full workspace extension and the
+/// delegation-only entry. Scope actionable guidance to the tools offered.
 const INSTRUCTIONS: &str = indoc! {r#"
     Workspace Control
 
-    A workspace is a set of conversations, each with its own agent, tools,
-    knowledge bases and history. With a GUI attached, they appear as tabs.
-    - workspace_list: see conversations, what is running and GUI placement. To
-      learn what a chat is doing now, list it, then read its tool_calls.
-    - workspace_open: focus a conversation or create a user-owned one
-      (new.kind:"user"; background by default). It never delegates and refuses
-      new.kind:"sub_agent".
-    - workspace_read_conversation: read summary, transcript, tool_calls or
-      spawn_context. Other conversations are sensitive; use the narrowest view.
-      A fully returned summary collects any terminal subagent result through a
-      bounded completion receipt.
-    - workspace_send_prompt: inject into ANY conversation you can see, related
-      or not. turn starts it; steer redirects it mid-turn; note adds context
-      without running it. wait:"final_message" returns its answer and a
-      verdict; "declined" means nothing was done. Injections are permanently
-      labeled as yours; a person may be reading that chat.
-    - workspace_set_tools: change a conversation's enabled capabilities and
-      extensions, skills, model or knowledge bases. When available, use it
-      instead of pointing at Settings.
-    - workspace_close: close its tab (tab), cancel its turn (turn), or stop its
-      agent (agent).
-    - workspace_monitor: add, list or remove monitors that stop or steer this
-      chat or a subagent you spawned.
-    - workspace_watch: wait until one of several conversations finishes. Use it
-      after starting background work; never poll workspace_read_conversation.
-      A shortened completed result is not collected; follow the exact read call
-      in the reply instead of watching that completed result again.
-    - workspace_read_panel: read the side panel: the front tab, or any tab by id
-      (p-1). rendered:true: guest-reported text and layout; capture:true: a PNG.
-      Keep report generation, capture and review separate; declare only inputs used.
-    - workspace_show_in_panel: show the person a file, folder, address or
-      figure, go to its page, sheet or line; front, close or reload a tab.
-    - subagent: the ONLY way to delegate. A fresh agent with its own context
-      window; fan-out means one call per child, with parallel calls when useful.
-      It runs in the background, listed in the chat's side panel, where the
-      user can open it. You receive its final summary; read tool_calls to
-      verify its work. For a staged run the user asked for, plan phases with
-      workspace_orchestrate.
-    Only the workspace tools in your tool list are available.
-    Routing: to search past conversations by content use chatrecall, not these
-    tools. Durable facts belong in Memory. To fold a conversation into a
-    knowledge base use ingest_conversation; to re-read an externalized payload
-    use read_session_blob. Headless, these tools still work and say so.
+    With workspace__workspace, use the listed leaf's suffix as action
+    (workspace_list → list). Use only offered actions. Monitor and orchestrate
+    take operation for their nested verb.
+    - workspace_list: find conversations, running work and GUI placement. Read
+      tool_calls to check what a chat is doing now.
+    - workspace_open: focus or create a user-owned conversation
+      (new.kind:"user"; background by default). Only subagent can delegate.
+    - workspace_read_conversation: use the narrowest view (summary,
+      transcript, tool_calls or spawn_context). A fully read summary collects
+      a terminal subagent result through a bounded completion receipt.
+    - workspace_send_prompt: send to any visible conversation. turn starts
+      it, steer redirects it, note adds context without running it.
+      wait:"final_message" returns the answer and verdict. A decline means
+      no work ran. The injection stays labeled as yours, visible to the user.
+    - workspace_set_tools: change capabilities, extensions, skills, model or
+      knowledge bases. Use it when offered instead of pointing at Settings.
+    - workspace_close: close the tab, cancel the turn or stop the agent.
+    - workspace_monitor: add, list or remove monitors that stop or steer
+      this chat or your subagents.
+    - workspace_watch: wait for background conversations. Avoid polling
+      workspace_read_conversation. A clipped completed result is still
+      uncollected. Follow the exact read call in the reply.
+    - workspace_read_panel: with a window holding the chat, read the front
+      tab or one by ID. rendered:true reads guest-reported text and layout.
+      capture:true takes a PNG. Keep generation, capture and review separate.
+      Declare only inputs used.
+    - workspace_show_in_panel: with a window holding this chat, show a file,
+      folder, address or figure, navigate within it, or front, close or reload it.
+    - subagent: the only delegation tool. Spawn one background agent per
+      call, in parallel when useful. They appear in the chat's side panel.
+      You receive their summaries. Check tool_calls to verify their work.
+    - workspace_orchestrate: plan phases for a staged run the user requests.
+    Use chatrecall to search past conversations, Memory for durable facts,
+    ingest_conversation for knowledge bases and read_session_blob for
+    externalized payloads. Open and close still report their headless results.
 "#};
+
+pub(crate) fn requires_panel(tool_name: &str) -> bool {
+    use super::panel_context::{CAPTURE_TOOL_ALIAS, READ_TOOL_NAME, SHOW_TOOL_NAME};
+
+    matches!(
+        tool_name,
+        READ_TOOL_NAME | SHOW_TOOL_NAME | CAPTURE_TOOL_ALIAS
+    )
+}
+
+pub(crate) fn panel_tools_available(session_id: &str) -> bool {
+    crate::workspace_services::get().is_some_and(|services| {
+        services.gui_attached() && services.browser_route_refusal(session_id).is_none()
+    })
+}
 
 const WORKSPACE_LIST_MAX_SCAN_ROWS: usize = 20_000;
 
@@ -592,30 +565,19 @@ pub const ORCHESTRATE_TOOL_NAME: &str = "workspace_orchestrate";
 /// test that pins its when-to-use and when-not-to wording reads the same text
 /// the model does.
 const ORCHESTRATE_DESCRIPTION: &str = concat!(
-    "Run delegated work in phases: plan, research, execution, implementation, verification, ",
-    "testing, auditing, review, meeting, synthesis or other. Use it when the user asks for a ",
-    "multi-phase or workflow-style run, or a plan with stages. It is optional: a simple ",
-    "delegation never needs it, just call `subagent`. ",
-    "action \"plan\" declares or revises the phases (id, title, kind, goal, depends_on naming ",
-    "earlier phases). Spawn into a phase with the subagent tool's `phase` and `role` ",
-    "parameters; the first spawn starts the phase, or use action \"start\". ",
-    "action \"complete\" is a barrier: call it only after watching the phase's subagents with ",
-    "workspace_watch mode \"all\", and it is refused while any of them is still working. ",
-    "A hand-off (action \"handoff\", or `summary` on complete; composed from the subagents' ",
-    "results when you write none) carries a phase's results forward: every subagent later ",
-    "spawned into a phase that depends on it receives them, which is how agents of later ",
-    "phases meet earlier results. action \"read\" shows the plan with per-phase progress. ",
-    "A phase may carry a decision gate (`gate` on the phase in action \"plan\"): on action ",
-    "\"complete\" a decision model reads the phase's goal, hand-off and subagent results, and ",
-    "the phase completes only when every question reaches P(yes) at or above the threshold. ",
-    "Otherwise it stays in progress and the reply lists the questions that ",
-    "fell short, so you can fix the work and complete again; once its attempts are used up ",
-    "the phase is blocked. A gate that cannot be evaluated never passes. ",
-    "Without a decision model, this chat's own model judges a gate that names no model. ",
-    "A gate binds you: you cannot change, remove or skip it, and later phases wait until it ",
-    "passes or the person passes or skips it. Your gates need a threshold of at least 0.5. ",
-    "Subagents run in the background; the user sees the plan and its subagents in the chat's ",
-    "side panel."
+    "Organize delegation when the user asks for a multi-phase or workflow-style run. ",
+    "It is optional: a simple delegation never needs it. Kinds include plan, research, ",
+    "execution, implementation, verification, testing, auditing, review, meeting and synthesis. ",
+    "Plan or revise phases with dependencies on earlier phases. Spawn using subagent's ",
+    "`phase` and `role`; the first spawn starts the phase, or use start. Watch with ",
+    "mode \"all\" before complete; completion is refused while a subagent is working. ",
+    "A handoff or completion summary carries results to later dependent subagents. ",
+    "Without a summary, completion uses their results. Read shows progress. ",
+    "A decision gate on a phase checks each question against its P(yes) threshold ",
+    "(at least 0.5) at completion. Fix failed checks and retry before attempts run out. ",
+    "A gate that cannot be evaluated never passes. The chat's model judges an unnamed ",
+    "gate if no decision model is available. A gate binds you: only the user can override ",
+    "it, and dependent phases wait. Subagents run in the background and appear in the side panel."
 );
 
 /// The `new:` half of `workspace_open`'s arguments.
@@ -18237,9 +18199,9 @@ pub(crate) mod tests {
             "when the user asks for a multi-phase or workflow-style run",
             "It is optional: a simple delegation never needs it",
             "`phase` and `role`",
-            "workspace_watch mode \"all\"",
-            "refused while any of them is still working",
-            "meet earlier results",
+            "mode \"all\" before complete",
+            "completion is refused while a subagent is working",
+            "carries results to later dependent subagents",
             "run in the background",
         ] {
             assert!(

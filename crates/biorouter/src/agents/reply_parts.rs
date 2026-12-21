@@ -1,3 +1,4 @@
+use super::tool_families::FamilyProjection;
 use super::first_use::GuideSet;
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
@@ -547,7 +548,7 @@ fn try_coerce_boolean(s: &str) -> Value {
     }
 }
 
-fn coerce_tool_arguments(
+pub(super) fn coerce_tool_arguments(
     arguments: Option<serde_json::Map<String, Value>>,
     tool_schema: &Value,
 ) -> Option<serde_json::Map<String, Value>> {
@@ -927,7 +928,7 @@ pub(crate) fn add_background_option(
             BACKGROUND_FIELD.into(),
             serde_json::json!({
                 "type": "boolean",
-                "description": "Set true for a script or tool call that may run for a while so the chat can continue. Returns a job ID. Use code_execution__tool_job to check status, read the result or cancel."
+                "description": "Set true for a script or tool call that may run for a while so the chat can continue. Returns a job ID. Use the tool job operation to check status, read the result or cancel."
             }),
         );
         tool.input_schema = Arc::new(schema);
@@ -1080,6 +1081,7 @@ mod background_option_tests {
 }
 
 struct PreparedModelToolSurface {
+    projection: Arc<FamilyProjection>,
     directly_callable_tools: Vec<Tool>,
     available_tools: Vec<Tool>,
     bridge_plan: Option<crate::agents::agent::CodingAgentBridgePlan>,
@@ -1524,11 +1526,22 @@ impl Agent {
             && background_control_available(&self.extension_manager).await
         {
             let mut excluded = names_run_only_from_the_agent_loop(&tools, &own_person_clients);
-            excluded.extend(frontend_tool_names);
+            excluded.extend(frontend_tool_names.iter().cloned());
             add_background_option(&mut tools, &excluded);
         }
 
+        let trusted_tools = if bridge_replaces_tool_surface {
+            HashSet::new()
+        } else {
+            self.extension_manager.trusted_bundled_tool_names(&tools).await
+        };
+        let projection = Arc::new(FamilyProjection::new(
+            &tools,
+            |name| trusted_tools.contains(name) && !frontend_tool_names.contains(name),
+            !bridge_replaces_tool_surface,
+        ));
         PreparedModelToolSurface {
+            projection,
             directly_callable_tools: tools,
             available_tools,
             bridge_plan,
@@ -1548,7 +1561,7 @@ impl Agent {
     pub async fn callable_tool_count(&self, session_id: &str) -> Result<usize> {
         let provider = self.provider().await?;
         let surface = self.prepare_model_tool_surface(session_id, &provider).await;
-        Ok(surface.directly_callable_tools.len())
+        Ok(surface.projection.tools().len())
     }
 
     pub async fn prepare_tools_and_prompt(
@@ -1557,10 +1570,15 @@ impl Agent {
         working_dir: &std::path::Path,
     ) -> Result<(Vec<Tool>, Vec<Tool>, String)> {
         let provider = self.provider().await?;
-        let (tools, toolshim_tools, system_prompt, _bridge_plan, _guides) = self
+        let (tools, _, system_prompt, _, _, projection) = self
             .prepare_tools_and_prompt_for_provider(session_id, working_dir, &provider)
             .await?;
-        Ok((tools, toolshim_tools, system_prompt))
+        let wire_tools = projection.tools().to_vec();
+        if tools.is_empty() {
+            Ok((tools, wire_tools, system_prompt))
+        } else {
+            Ok((wire_tools, Vec::new(), system_prompt))
+        }
     }
 
     pub(super) async fn prepare_tools_and_prompt_for_provider(
@@ -1574,8 +1592,10 @@ impl Agent {
         String,
         Option<crate::agents::agent::CodingAgentBridgePlan>,
         GuideSet,
+        Arc<FamilyProjection>,
     )> {
         let surface = self.prepare_model_tool_surface(session_id, provider).await;
+        let projection = surface.projection;
         let mut tools = surface.directly_callable_tools;
         let effective_tools = surface.available_tools;
         let bridge_plan = surface.bridge_plan;
@@ -1682,6 +1702,7 @@ impl Agent {
         let builder = prompt_manager
             .builder()
             .with_extensions(extensions_info.into_iter())
+            .with_tool_families(&projection)
             .with_privacy_withheld_note(privacy_withheld_note)
             .with_frontend_instructions(self.frontend_instructions.lock().await.clone())
             .with_code_execution_mode(code_execution_active)
@@ -1705,14 +1726,11 @@ impl Agent {
         let mut toolshim_tools = vec![];
         if model_config.toolshim {
             // If tool interpretation is enabled, modify the system prompt
-            system_prompt = modify_system_prompt_for_tool_json(&system_prompt, &tools);
-            // Make a copy of tools before emptying
-            toolshim_tools = tools.clone();
-            // Empty the tools vector for provider completion
-            tools = vec![];
+            system_prompt = modify_system_prompt_for_tool_json(&system_prompt, projection.tools());
+            toolshim_tools = std::mem::take(&mut tools);
         }
 
-        Ok((tools, toolshim_tools, system_prompt, bridge_plan, guides))
+        Ok((tools, toolshim_tools, system_prompt, bridge_plan, guides, projection))
     }
 
     /// Stream a response from the LLM provider.
@@ -1721,12 +1739,16 @@ impl Agent {
         provider: Arc<dyn Provider>,
         system_prompt: &str,
         messages: &[Message],
-        tools: &[Tool],
-        toolshim_tools: &[Tool],
+        projection: Arc<FamilyProjection>,
         steering: Option<ProviderSteerReceiver>,
         cache_chat: Option<cache_keepalive::Chat>,
     ) -> Result<MessageStream, ProviderError> {
         let config = provider.get_model_config();
+        let (tools, toolshim_tools) = if config.toolshim {
+            (&[][..], projection.tools())
+        } else {
+            (projection.tools(), &[][..])
+        };
         let cache_request = match cache_chat {
             Some(chat) => Some(
                 cache_keepalive::begin_cache_request(
@@ -1876,7 +1898,14 @@ impl Agent {
             streaming,
             stream_open_start,
             cache_request,
-        ))
+        )
+        .map(move |mut item| {
+            if let Ok((Some(message), _, _)) = &mut item {
+                projection.resolve_message(message);
+            }
+            item
+        })
+        .boxed())
     }
 
     /// The tool names in `response` that no extension lists, under the prefix of an extension
@@ -2261,7 +2290,7 @@ mod tests {
             crate::config::BioRouterMode::Auto,
         ));
 
-        let (_tools, _toolshim_tools, crew_prompt, _bridge_plan, _guides) = agent
+        let (_tools, _toolshim_tools, crew_prompt, ..) = agent
             .prepare_tools_and_prompt_for_provider(&crew_session.id, working_dir.path(), &provider)
             .await?;
         assert!(
@@ -2270,7 +2299,7 @@ mod tests {
         );
 
         crate::crew::remove_test_scope(&manager, &crew_session.id).await;
-        let (_tools, _toolshim_tools, ordinary_prompt, _bridge_plan, _guides) = agent
+        let (_tools, _toolshim_tools, ordinary_prompt, ..) = agent
             .prepare_tools_and_prompt_for_provider(
                 &ordinary_session.id,
                 working_dir.path(),
@@ -4393,8 +4422,7 @@ mod tests {
             provider,
             "system",
             &[Message::user().with_text("list the files")],
-            &[],
-            &[shell_tool()],
+            Arc::new(FamilyProjection::new(&[shell_tool()], |_| false, false)),
             None,
             None,
         )
@@ -4413,6 +4441,7 @@ mod tests {
 
     /// A streaming provider that plays back a fixed list of stream items.
     struct ScriptedStreamProvider {
+        expected_tools: Option<Vec<String>>,
         items: std::sync::Mutex<
             Option<Vec<Result<crate::providers::base::ProviderStreamItem, ProviderError>>>,
         >,
@@ -4445,11 +4474,67 @@ mod tests {
             &self,
             _system: &str,
             _messages: &[Message],
-            _tools: &[Tool],
+            tools: &[Tool],
         ) -> Result<MessageStream, ProviderError> {
+            if let Some(expected) = &self.expected_tools {
+                assert_eq!(
+                    tools.iter().map(|tool| tool.name.as_ref()).collect::<Vec<_>>(),
+                    expected.iter().map(String::as_str).collect::<Vec<_>>(),
+                );
+            }
             let items = self.items.lock().unwrap().take().expect("streamed once");
             Ok(Box::pin(futures::stream::iter(items)))
         }
+    }
+
+    #[tokio::test]
+    async fn direct_provider_stream_projects_tools_and_resolves_before_the_agent_loop() {
+        let leaf = Tool::new(
+            "todo__todo_expand",
+            "Expand the checklist",
+            object!({"type": "object", "properties": {}}),
+        );
+        let call = |action| rmcp::model::CallToolRequestParams {
+            name: "todo__todo".into(),
+            arguments: Some(serde_json::Map::from_iter([(
+                "action".into(),
+                serde_json::json!(action),
+            )])),
+            meta: None,
+            task: None,
+        };
+        let message = Message::assistant()
+            .with_tool_request("valid", Ok(call("expand")))
+            .with_tool_request("withheld", Ok(call("write")));
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedStreamProvider {
+            items: std::sync::Mutex::new(Some(vec![Ok((Some(message), None, None))])),
+            expected_tools: Some(vec!["todo__todo".into()]),
+        });
+        let projection = Arc::new(FamilyProjection::new(std::slice::from_ref(&leaf), |_| true, true));
+        let mut stream = Agent::stream_response_from_provider(
+            provider,
+            "system",
+            &[],
+            projection,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let (Some(message), _, _) = stream.next().await.unwrap().unwrap() else {
+            panic!("expected tool requests");
+        };
+        let [MessageContent::ToolRequest(valid), MessageContent::ToolRequest(withheld)] =
+            message.content.as_slice()
+        else {
+            panic!("expected the original pair of requests");
+        };
+        assert_eq!(valid.id, "valid");
+        let leaf = valid.tool_call.as_ref().unwrap();
+        assert_eq!(leaf.name, "todo__todo_expand");
+        assert!(leaf.arguments.as_ref().is_none_or(|args| args.is_empty()));
+        assert_eq!(withheld.id, "withheld");
+        assert!(withheld.tool_call.is_err());
     }
 
     /// What `stream_response_from_provider` hands the agent loop for `items`,
@@ -4467,13 +4552,13 @@ mod tests {
     ) -> Vec<Result<crate::providers::base::ProviderStreamItem, ProviderError>> {
         let provider: Arc<dyn Provider> = Arc::new(ScriptedStreamProvider {
             items: std::sync::Mutex::new(Some(items)),
+            expected_tools: None,
         });
         Agent::stream_response_from_provider(
             provider,
             "system",
             &[Message::user().with_text("how many rows?")],
-            tools,
-            &[],
+            Arc::new(FamilyProjection::new(tools, |_| false, false)),
             None,
             None,
         )

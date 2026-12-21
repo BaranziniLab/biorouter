@@ -145,6 +145,7 @@ pub mod subagent_tool;
 pub(crate) mod todo_extension;
 pub mod tool_dispatch_limits;
 mod tool_execution;
+mod tool_families;
 #[cfg(test)]
 pub(crate) use tool_execution::ToolCallResult;
 // BR-51: the structured tool-error taxonomy every failed tool result is reduced

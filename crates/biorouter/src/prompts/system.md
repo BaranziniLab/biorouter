@@ -20,7 +20,7 @@ The current date and time is {{ current_date_time }}.
 {% if checklist_enforcement %}
 - Biorouter enforces the checklist for a numbered or bulleted list of actions, three or more instructions, or
   instructions joined by "then", "after that", "finally" or "steps". When the checklist is empty, your first action is
-  `todo__todo_write` with one `- [ ]` item per step{% if todo_sidecar %}, or add the steps in the `todo.add` field of your first tool call{% endif %}.
+  {{ checklist_start_call }} with one `- [ ]` item per step{% if todo_sidecar %}, or add the steps in the `todo.add` field of your first tool call{% endif %}.
   The first other tool call is refused with a pointer back to the checklist. That refusal happens once per turn:
   if you have a reason to skip the checklist, say so and repeat the call.
 - A turn that created or changed a checklist cannot end with pending or in-progress items unless your final

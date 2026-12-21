@@ -4101,6 +4101,27 @@ impl ExtensionManager {
             })
     }
 
+    pub(super) async fn trusted_bundled_tool_names(&self, tools: &[Tool]) -> HashSet<String> {
+        let extensions = self.extensions.lock().await;
+        let keys: Vec<_> = extensions.keys().cloned().collect();
+        tools
+            .iter()
+            .filter_map(|tool| {
+                let owner = Self::resolve_extension_key(&keys, &tool.name)?;
+                let (prefix, leaf) = tool.name.split_once("__")?;
+                if owner != prefix {
+                    return None;
+                }
+                let entry = extensions.get(owner)?;
+                let target = resolve_bundled_extension(owner)?;
+                (entry.trusted_bundled
+                    && target.matches_config(&entry.config)
+                    && entry.config.is_tool_available(leaf))
+                    .then(|| tool.name.to_string())
+            })
+            .collect()
+    }
+
     pub async fn trusted_bundled_target_config(
         &self,
         target: &BundledExtensionTarget,
@@ -8171,7 +8192,7 @@ mod tests {
         assert!(tools.iter().all(|tool| tool.name.starts_with("graph__")));
         std::fs::write(dir.path().join("AGENTS.md"), "local-canary")?;
         let provider = provider_at(crate::privacy::ProviderTier::Private);
-        let (surface, _, prompt, _, _) = agent
+        let (surface, _, prompt, ..) = agent
             .prepare_tools_and_prompt_for_provider(&session.id, dir.path(), &provider)
             .await?;
         assert_eq!(surface.len(), tools.len());

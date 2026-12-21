@@ -29,11 +29,15 @@
 - In an `execute_code` script, use `sleep()` for up to 270 seconds per call. Sleep and in-script waits share
   a total budget of 270 seconds per script.
 {% endif %}
+{% if workspace_watch_call %}
+- Use {{ workspace_watch_call }} to wait for other conversations when you need their results.
+{% else %}
 {% for capability in capabilities %}
 {% if capability.name|lower == 'workspace' and not capability.withheld_note and 'workspace_watch' in capability.directly_callable_tools %}
 - Use `workspace_watch` to wait for other conversations when you need their results.
 {% endif %}
 {% endfor %}
+{% endif %}
 {% if developer_shell_status_available %}
   For a background shell job, `shell_status` with `timeout_secs` can perform that bounded wait.
 {% endif %}

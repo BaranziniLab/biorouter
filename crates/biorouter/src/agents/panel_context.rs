@@ -1969,6 +1969,9 @@ impl WorkspaceClient {
         cancel: &CancellationToken,
     ) -> Result<Value, String> {
         let services = workspace_services::get().ok_or(NO_WINDOW)?;
+        if !services.gui_attached() || services.browser_route_refusal(&session.id).is_some() {
+            return Err(NO_WINDOW.into());
+        }
         services
             .gui_browser_request(frame, &session.id, wait, cancel.clone())
             .await
@@ -2026,6 +2029,9 @@ impl WorkspaceClient {
         let own = session_id == caller_session_id;
 
         self.refuse_unless_visible(cap, &session_id).await?;
+        if !super::workspace_extension::panel_tools_available(caller_session_id) {
+            return Err(NO_WINDOW.into());
+        }
 
         if tool != READ_TOOL_NAME && !args.declared_input_call_ids.is_empty() {
             return Err("declare inputs with workspace_read_panel and capture: true".into());
@@ -2250,8 +2256,7 @@ impl WorkspaceClient {
         }
         // Before any path is looked at or any card is raised: without a window there is nothing
         // to show it in.
-        let services = workspace_services::get().ok_or(NO_WINDOW)?;
-        if !services.gui_attached() || services.browser_route_refusal(caller_session_id).is_some() {
+        if !super::workspace_extension::panel_tools_available(caller_session_id) {
             return Err(NO_WINDOW.into());
         }
         let session = self
@@ -4074,6 +4079,30 @@ fit ‹- 1
     }
 
     /// Every sentence a read can answer with, and what decides it.
+    #[tokio::test]
+    #[serial_test::serial(workspace_services)]
+    async fn panel_reads_recheck_the_route_after_it_was_available() {
+        use crate::agents::workspace_extension::panel_tools_available;
+
+        let _copilot = crate::security::computer_use::tests::test_serial()
+            .lock()
+            .await;
+        let project = tempfile::tempdir().unwrap();
+        let c = client();
+        let id = chat(&c, project.path()).await;
+        let window = Window::answering(std::iter::empty::<Answer>());
+        assert!(panel_tools_available(&id));
+        drop(window);
+
+        let window = Window::without_the_chat();
+        assert!(!panel_tools_available(&id));
+        for tool in [READ_TOOL_NAME, CAPTURE_TOOL_ALIAS] {
+            let result = call(&c, &id, tool, json!({}), public()).await;
+            assert_eq!(refusal(&result), NO_WINDOW);
+        }
+        assert!(window.frames().is_empty());
+    }
+
     #[tokio::test]
     #[serial_test::serial(workspace_services)]
     async fn a_read_that_gives_nothing_says_why_in_one_sentence() {

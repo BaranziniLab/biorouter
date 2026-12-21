@@ -1096,6 +1096,7 @@ pub struct ReplyContext {
     pub system_prompt: String,
     bridge_plan: Option<CodingAgentBridgePlan>,
     guides: super::first_use::GuideSet,
+    tool_families: Arc<super::tool_families::FamilyProjection>,
     /// The transcript as it stood before the turn started — the snapshot the retry
     /// path restores from. A `Conversation` (not a `Vec<Message>`) so taking it is
     /// a refcount bump rather than a deep copy of the history (BR-56).
@@ -9287,7 +9288,7 @@ impl Agent {
             );
         }
 
-        let (tools, toolshim_tools, system_prompt, bridge_plan, guides) = self
+        let (tools, toolshim_tools, system_prompt, bridge_plan, guides, tool_families) = self
             .prepare_tools_and_prompt_for_provider(session_id, working_dir, provider)
             .await?;
 
@@ -9298,6 +9299,7 @@ impl Agent {
             system_prompt,
             bridge_plan,
             guides,
+            tool_families,
             initial_messages,
         })
     }
@@ -13732,6 +13734,13 @@ impl Agent {
         self.withhold_dictionary_tools_where_unavailable(session_id, session_type.as_ref(), tools)
             .await;
         Self::withhold_browser_tools_where_unattended(session_type.as_ref(), tools);
+        if !super::workspace_extension::panel_tools_available(session_id) {
+            tools.retain(|tool| {
+                tool.name
+                    .strip_prefix("workspace__")
+                    .is_none_or(|name| !super::workspace_extension::requires_panel(name))
+            });
+        }
     }
 
     /// Model setup's two tools: offered only in a person's own chat with a host, and
@@ -15014,7 +15023,7 @@ impl Agent {
         };
         let sizing_conversation = cold_path_tools_and_prompt.as_ref().map_or_else(
             || conversation.clone(),
-            |(_, _, _, _, guides)| {
+            |(_, _, _, _, guides, _)| {
                 super::guide_projection::project_guides(conversation.clone(), guides, sizing_policy)
             },
         );
@@ -15026,11 +15035,14 @@ impl Agent {
             &session,
             cold_path_tools_and_prompt
                 .as_ref()
-                .map(|(tools, _, system_prompt, _, _)| (system_prompt.as_str(), tools.as_slice())),
+                .map(|(tools, _, system_prompt, _, _, projection)| {
+                    let native_tools = if tools.is_empty() { &[] } else { projection.tools() };
+                    (system_prompt.as_str(), native_tools)
+                }),
         )
         .await?;
         if needs_auto_compact && cold_path_tools_and_prompt.is_none() {
-            let (tools, _, system_prompt, _, guides) =
+            let (tools, _, system_prompt, _, guides, projection) =
                 Box::pin(self.prepare_tools_and_prompt_for_provider(
                     &session_config.id,
                     &session.working_dir,
@@ -15046,7 +15058,10 @@ impl Agent {
                 ),
                 Some(auto_compact_threshold),
                 &session,
-                Some((system_prompt.as_str(), tools.as_slice())),
+                Some((
+                    system_prompt.as_str(),
+                    if tools.is_empty() { &[] } else { projection.tools() },
+                )),
             )
             .await?;
         }
@@ -17124,6 +17139,7 @@ impl Agent {
             mut system_prompt,
             mut bridge_plan,
             mut guides,
+            mut tool_families,
             initial_messages,
         } = context;
         let reply_span = tracing::Span::current();
@@ -17283,6 +17299,7 @@ impl Agent {
                 if self.has_pending_user_direct_steer() {
                     pending_figure_previews = None;
                 }
+                let native_tools = if tools.is_empty() { &[] } else { tool_families.tools() };
                 if is_token_cancelled(&cancel_token) {
                     // BR-67: a cancelled turn and a completed turn look identical
                     // in the logs otherwise.
@@ -17630,7 +17647,7 @@ impl Agent {
                     Some(NextRequestShape {
                         messages: conversation.messages(),
                         system_prompt: &system_prompt,
-                        tools: &tools,
+                        tools: native_tools,
                         provider: reply_provider.get_name(),
                         model: reply_provider.get_model_config().model_name,
                     }),
@@ -17874,7 +17891,7 @@ impl Agent {
                         &session_config.id,
                         &sizing_conversation,
                         &system_prompt,
-                        &tools,
+                        native_tools,
                         &mut mid_turn_compaction,
                     ))
                     .await
@@ -17984,7 +18001,7 @@ impl Agent {
                 crate::context_mgmt::prompt_fingerprint::observe(
                     &session_config.id,
                     &system_prompt,
-                    &tools,
+                    native_tools,
                 );
                 self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::ProviderOpen);
                 let mut stream = match Box::pin(open_provider_or_steer(
@@ -17998,8 +18015,7 @@ impl Agent {
                                     iteration_provider,
                                     &system_prompt,
                                     &provider_messages,
-                                    &tools,
-                                    &toolshim_tools,
+                                    Arc::clone(&tool_families),
                                     live_steer_receiver,
                                     Some(super::cache_keepalive::Chat {
                                         session_id: session_config.id.clone(),
@@ -19072,7 +19088,7 @@ impl Agent {
                             if let Some(notice) = crate::context_mgmt::overflow_beyond_compaction(
                                 &detail,
                                 &system_prompt,
-                                &tools,
+                                native_tools,
                                 &provider_messages,
                             ) {
                                 warn!(
@@ -19393,7 +19409,7 @@ impl Agent {
                 }
 
                 if tools_updated {
-                    (tools, toolshim_tools, system_prompt, bridge_plan, guides) = self
+                    (tools, toolshim_tools, system_prompt, bridge_plan, guides, tool_families) = self
                         .prepare_tools_and_prompt_for_provider(
                             &session_config.id,
                             &session.working_dir,
@@ -25432,7 +25448,7 @@ mod tests {
         };
         // The same chat on a provider with no bridge: what parity is measured against.
         let direct: Arc<dyn Provider> = Arc::new(BridgedChildProvider { name: "openai" });
-        let (_, _, direct_prompt, direct_plan, _) = agent
+        let (_, _, direct_prompt, direct_plan, ..) = agent
             .prepare_tools_and_prompt_for_provider(&session_id, &session.working_dir, &direct)
             .await
             .expect("prepare a direct turn");
@@ -25446,7 +25462,7 @@ mod tests {
             let provider: Arc<dyn Provider> = Arc::new(BridgedChildProvider {
                 name: provider_name,
             });
-            let (tools, _, prompt, plan, _) = agent
+            let (tools, _, prompt, plan, ..) = agent
                 .prepare_tools_and_prompt_for_provider(&session_id, &session.working_dir, &provider)
                 .await
                 .unwrap_or_else(|error| panic!("{provider_name}: prepare a turn: {error}"));
@@ -26032,8 +26048,10 @@ mod tests {
     /// A chat that may not delegate still has a side panel: both tools cross, for its own chat
     /// only.
     #[tokio::test]
-    #[serial_test::serial]
+    #[serial_test::serial(workspace_services)]
     async fn a_bridged_child_gets_its_own_chats_panel_with_delegation_off() {
+        let _restore_services = ClearWorkspaceServicesOverride;
+        crate::workspace_services::set_for_tests(None);
         let (agent, session_id) = agent_with_one_extension_for_tests().await;
         agent
             .add_extension(ExtensionConfig::Platform {
@@ -26045,6 +26063,21 @@ mod tests {
             .await
             .expect("Workspace Control loads");
         let provider: Arc<dyn Provider> = Arc::new(BridgedChildProvider { name: "codex" });
+        let headless = agent.list_tools(&session_id, None).await;
+        let headless_plan = agent
+            .prepare_coding_agent_bridge_plan(&session_id, &provider, &headless)
+            .await
+            .expect("Codex needs a bridge plan");
+        for &name in CODING_AGENT_BRIDGE_ALLOWED_PANEL_TOOLS {
+            assert!(!headless.iter().any(|tool| tool.name == name));
+            assert!(!headless_plan.tools.iter().any(|tool| tool.name == name));
+        }
+
+        crate::workspace_services::set_for_tests(Some(Arc::new(ReplacementTurnServices {
+            child_session_id: session_id.clone(),
+            active: Arc::new(AtomicBool::new(false)),
+            gui_attached: true,
+        })));
         let tools = agent.list_tools(&session_id, None).await;
         let mut plan = agent
             .prepare_coding_agent_bridge_plan(&session_id, &provider, &tools)
@@ -27863,6 +27896,7 @@ mod tests {
             .expect("create an unrelated session");
         let child_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
         crate::workspace_services::set_for_tests(Some(Arc::new(ReplacementTurnServices {
+            gui_attached: false,
             child_session_id: child.id.clone(),
             active: Arc::clone(&child_active),
         })));
@@ -28210,7 +28244,7 @@ mod tests {
             .await
             .expect("read mixed-provider session");
 
-        let (tools, _, system_prompt, bridge_plan, _) = agent
+        let (tools, _, system_prompt, bridge_plan, ..) = agent
             .prepare_tools_and_prompt_for_provider(&session_id, &session.working_dir, &provider)
             .await
             .expect("prepare the ordinary lead turn");
@@ -28289,7 +28323,7 @@ mod tests {
             .get_session(&session_id, true)
             .await
             .expect("read the bridge parent");
-        let (filtered_surface, _, system_prompt, bridge_plan, _) = agent
+        let (filtered_surface, _, system_prompt, bridge_plan, ..) = agent
             .prepare_tools_and_prompt_for_provider(
                 &session_id,
                 &session.working_dir,
@@ -28544,7 +28578,7 @@ mod tests {
                 .get_session(&session_id, false)
                 .await
                 .expect("read the session under test");
-            let (tools, _, _, _, _) = agent
+            let (tools, ..) = agent
                 .prepare_tools_and_prompt_for_provider(&session_id, &session.working_dir, &provider)
                 .await
                 .expect("prepare an ordinary Code Execution turn");
@@ -28642,6 +28676,7 @@ mod tests {
     }
 
     struct ReplacementTurnServices {
+        gui_attached: bool,
         child_session_id: String,
         active: Arc<std::sync::atomic::AtomicBool>,
     }
@@ -28649,7 +28684,7 @@ mod tests {
     #[async_trait::async_trait]
     impl crate::workspace_services::WorkspaceServices for ReplacementTurnServices {
         fn gui_attached(&self) -> bool {
-            false
+            self.gui_attached
         }
 
         fn layout_snapshot(&self) -> Option<serde_json::Value> {
@@ -28753,6 +28788,7 @@ mod tests {
 
         let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
         crate::workspace_services::set_for_tests(Some(Arc::new(ReplacementTurnServices {
+            gui_attached: false,
             child_session_id: child.clone(),
             active: Arc::clone(&active),
         })));
@@ -28817,6 +28853,7 @@ mod tests {
 
         let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
         crate::workspace_services::set_for_tests(Some(Arc::new(ReplacementTurnServices {
+            gui_attached: false,
             child_session_id: child.clone(),
             active: Arc::clone(&active),
         })));

@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::agents::extension::{ExtensionClassification, ExtensionInfo};
+use crate::agents::tool_families::FamilyProjection;
 use crate::context_budget::{
     fit_context_blocks, injection_budget_tokens, BudgetReport, ContextBlock,
 };
@@ -262,6 +263,8 @@ struct SystemPromptContext {
     /// The planning gate runs for this conversation (`agents::planning_gate`):
     /// the "Working on Tasks" section then states exactly what it enforces.
     checklist_enforcement: bool,
+    checklist_start_call: String,
+    workspace_watch_call: Option<String>,
     /// The workhorse tools carry the checklist `todo` field this turn
     /// (`reply_parts::add_todo_sidecar`), so the prompt may tell the model to
     /// use it. False on a coding-agent bridge surface and on a roster without
@@ -284,6 +287,7 @@ pub struct SystemPromptBuilder<'a, M> {
     code_execution_mode: bool,
     checklist_enforcement: bool,
     todo_sidecar: bool,
+    tool_families: Option<&'a FamilyProjection>,
     privacy_withheld_note: Option<String>,
     variant: PromptVariant,
     biorouter_mode: BioRouterMode,
@@ -331,6 +335,11 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
     /// own: the prompt names the field only while a tool offers it.
     pub fn with_todo_sidecar(mut self, offered: bool) -> Self {
         self.todo_sidecar = offered;
+        self
+    }
+
+    pub(super) fn with_tool_families(mut self, projection: &'a FamilyProjection) -> Self {
+        self.tool_families = Some(projection);
         self
     }
 
@@ -404,6 +413,7 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
             code_execution_mode,
             checklist_enforcement,
             todo_sidecar,
+            tool_families,
             privacy_withheld_note,
             variant,
             biorouter_mode,
@@ -417,6 +427,11 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
         if manager.composes_a_custom_prompt() {
             narrow_developer_guidance(&mut extensions_info);
         }
+        if let Some(projection) = tool_families {
+            for info in &mut extensions_info {
+                projection.project_prompt_entry(info);
+            }
+        }
         let (extensions_info, hints) =
             prepare_injected_context(extensions_info, frontend_instructions, hints);
         let mut context = build_system_prompt_context(
@@ -429,6 +444,16 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
         );
         context.checklist_enforcement = checklist_enforcement;
         context.todo_sidecar = todo_sidecar;
+        if let Some(projection) = tool_families {
+            if let Some(call) =
+                projection.direct_call_label(crate::agents::todo_extension::TODO_WRITE_TOOL_NAME)
+            {
+                context.checklist_start_call = call;
+            }
+            if let Some(call) = projection.direct_call_label("workspace__workspace_watch") {
+                context.workspace_watch_call = Some(call);
+            }
+        }
         context.privacy_withheld_note =
             privacy_withheld_note.map(|note| sanitize_unicode_tags(&note));
         let base_prompt = render_base_prompt(manager, variant, &context);
@@ -829,6 +854,8 @@ fn build_system_prompt_context(
         enable_subagents: subagents_enabled,
         code_execution_mode,
         checklist_enforcement: false,
+        checklist_start_call: "`todo__todo_write`".into(),
+        workspace_watch_call: None,
         todo_sidecar: false,
         privacy_withheld_note: None,
     }
@@ -1036,6 +1063,7 @@ impl PromptManager {
             code_execution_mode: false,
             checklist_enforcement: false,
             todo_sidecar: false,
+            tool_families: None,
             privacy_withheld_note: None,
             variant: PromptVariant::Default,
             biorouter_mode: BioRouterMode::Auto,
