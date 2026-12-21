@@ -829,28 +829,24 @@ mod tests {
         );
     }
 
-    /// The cap bounds one result; the system prompt is what keeps a model from
-    /// pulling bulk data or free text into the chat in the first place. Pin
-    /// the parts of "# Tool Use" that say so.
     #[test]
     fn system_prompt_tells_the_model_data_is_processed_not_read() {
-        let prompt = include_str!("../prompts/system.md");
-        let tool_use = prompt
-            .split("# Tool Use")
-            .nth(1)
-            .and_then(|rest| rest.split("\n# ").next())
-            .expect("system.md has a Tool Use section");
-        for phrase in [
-            "Every tool call re-sends the whole conversation",
-            "data to process in code",
-            "counts, schemas and a few sample rows",
-            "write bulk results to a file",
-            "select only the columns",
-            "clinical notes",
-            "metadata columns only",
-            "never as a call on its own",
-        ] {
-            assert!(tool_use.contains(phrase), "Tool Use is missing {phrase:?}");
+        use crate::agents::prompt_manager::{PromptManager, PromptVariant};
+
+        let manager = PromptManager::new();
+        for variant in [PromptVariant::Default, PromptVariant::Guided] {
+            let prompt = manager.builder().with_prompt_variant(variant).build();
+            for phrase in [
+                "data to process in code",
+                "clinical notes",
+                "return only metadata for metadata requests",
+            ] {
+                assert!(prompt.contains(phrase), "{variant:?} is missing {phrase:?}");
+            }
+            if variant == PromptVariant::Guided {
+                assert!(prompt.contains("counts, schemas or a few relevant rows"));
+                assert!(prompt.contains("Write bulk results to a file"));
+            }
         }
     }
 

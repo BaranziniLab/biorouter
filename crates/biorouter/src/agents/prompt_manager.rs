@@ -50,19 +50,13 @@ pub fn is_local_engine(provider_name: &str, runs_on_this_machine: bool) -> bool 
         )
 }
 
-/// BR-3: which system-prompt variant to render for the active model.
-///
-/// One fixed `system.md` served 43+ providers of wildly varying capability:
-/// strong models paid for scaffolding they don't need, and small/local models
-/// got too little. Rather than the "one prompt file per model" sprawl the
-/// review warned against, variants are kept intentionally minimal — a shared
-/// base (`system.md`, the strong-model default) plus at most one small overlay.
-/// The `Default` variant renders the base byte-identically, so strong models
-/// (and their multi-session prompt cache key) are unchanged.
+/// Which guidance to add to the shared system prompt for the active model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptVariant {
     /// Strong commercial / institution-hosted models. Base `system.md` only.
     Default,
+    /// Keep detailed task and tool guidance for Flash and larger local models.
+    Guided,
     /// Small, weak local models (Llama Server, Ollama). Base + a compact
     /// scaffolding overlay (`system_small_local.md`).
     SmallLocal,
@@ -79,7 +73,7 @@ impl PromptVariant {
     /// metadata deliberately claims `runs_locally: false`) be prompted the
     /// same as the built-in `ollama` for the same engine and model (OLL-20).
     ///
-    /// `BIOROUTER_SYSTEM_PROMPT_VARIANT` (`default` | `small_local`) pins the
+    /// `BIOROUTER_SYSTEM_PROMPT_VARIANT` (`default` | `guided` | `small_local`) pins the
     /// choice for testing / power users; otherwise the provider/model-keyed
     /// table decides, defaulting to [`PromptVariant::Default`].
     pub fn select(
@@ -91,6 +85,7 @@ impl PromptVariant {
         {
             match pinned.trim().to_ascii_lowercase().as_str() {
                 "default" | "strong" => return PromptVariant::Default,
+                "guided" => return PromptVariant::Guided,
                 "small_local" | "small" | "local" => return PromptVariant::SmallLocal,
                 other => tracing::warn!(
                     variant = other,
@@ -102,8 +97,8 @@ impl PromptVariant {
     }
 }
 
-/// The smallest parameter count, in billions, that gets the strong-model
-/// prompt on a local engine. The two shipped local models are 27B (Qwen3.8)
+/// The smallest parameter count, in billions, that skips the small-local
+/// scaffolding. The two shipped local models are 27B (Qwen3.8)
 /// and 31B (Gemma 4); the overlay's "single tool call per turn" and the rest
 /// of its hand-holding under-use them, and every common size from here up
 /// (27, 30, 31, 32, 34, 35, 70, 72 …) is a capable agent model.
@@ -158,10 +153,19 @@ fn select_variant_from_table(
         let large = model.contains("large")
             || model_parameter_billions(&model).is_some_and(|b| b >= LARGE_LOCAL_MIN_BILLIONS);
         return if large {
-            PromptVariant::Default
+            PromptVariant::Guided
         } else {
             PromptVariant::SmallLocal
         };
+    }
+
+    let model_id = model.rsplit('/').next().unwrap_or(&model);
+    if model_id
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| part == "flash")
+        || (provider_name.eq_ignore_ascii_case("baseten") && model_id.starts_with("glm-"))
+    {
+        return PromptVariant::Guided;
     }
 
     PromptVariant::Default
@@ -914,6 +918,16 @@ fn render_base_prompt(
             mode: SystemPromptOverrideMode::Compose,
         }) => compose_custom_prompt(template, context),
     };
+
+    if variant != PromptVariant::Default && manager.system_prompt_override.is_none() {
+        match prompt_template::render_global_file("system_guided.md", context) {
+            Ok(overlay) => {
+                base_prompt.push_str("\n\n");
+                base_prompt.push_str(&overlay);
+            }
+            Err(e) => tracing::error!("failed to render guided prompt overlay: {e}"),
+        }
+    }
 
     // A replacement is complete by its author's choice, so the overlay stays
     // out of it (BR-3). A composed prompt carries Biorouter's core in place of
@@ -2255,10 +2269,17 @@ mod tests {
     fn the_checklist_clause_renders_only_while_the_planning_gate_runs() {
         let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
 
-        let off = manager.builder().build();
+        let off = manager
+            .builder()
+            .with_prompt_variant(PromptVariant::Guided)
+            .build();
         assert!(!off.contains("Biorouter enforces the checklist"), "{off}");
 
-        let on = manager.builder().with_checklist_enforcement(true).build();
+        let on = manager
+            .builder()
+            .with_prompt_variant(PromptVariant::Guided)
+            .with_checklist_enforcement(true)
+            .build();
         assert!(on.contains("Biorouter enforces the checklist"), "{on}");
         assert!(on.contains("your first action is `todo__todo_write`"));
         assert!(on.contains("That refusal happens once per turn"));
@@ -2277,6 +2298,7 @@ mod tests {
         for enforcement in [false, true] {
             let offered = manager
                 .builder()
+                .with_prompt_variant(PromptVariant::Guided)
                 .with_checklist_enforcement(enforcement)
                 .with_todo_sidecar(true)
                 .build();
@@ -2290,6 +2312,7 @@ mod tests {
 
             let absent = manager
                 .builder()
+                .with_prompt_variant(PromptVariant::Guided)
                 .with_checklist_enforcement(enforcement)
                 .build();
             assert!(!absent.contains("`todo` field"), "{absent}");
@@ -2300,10 +2323,15 @@ mod tests {
                 1
             );
         }
-        let enforced_without_field = manager.builder().with_checklist_enforcement(true).build();
+        let enforced_without_field = manager
+            .builder()
+            .with_prompt_variant(PromptVariant::Guided)
+            .with_checklist_enforcement(true)
+            .build();
         assert!(enforced_without_field.contains("report only `completed` and `blocked`"));
         let enforced_with_field = manager
             .builder()
+            .with_prompt_variant(PromptVariant::Guided)
             .with_checklist_enforcement(true)
             .with_todo_sidecar(true)
             .build();
@@ -3071,8 +3099,7 @@ mod tests {
         assert_eq!(hints.as_deref(), Some(big.as_str()));
     }
 
-    /// BR-3: the provider/model table routes the local providers to the
-    /// small-local variant and everything else to the strong-model default.
+    /// The model table applies small-local scaffolding according to model size.
     #[test]
     fn test_prompt_variant_table() {
         // Local providers with a small model → small-local scaffolding.
@@ -3103,8 +3130,7 @@ mod tests {
                 "{provider}/{model}"
             );
         }
-        // A *large* model run locally does not need the extra hand-holding —
-        // including both shipped local models, under either engine's spelling.
+        // Large local models get the guided variant under either engine.
         for (provider, model) in [
             ("ollama", "llama3.3:70b"),
             ("ollama", "qwen3.8:27b"),
@@ -3122,7 +3148,7 @@ mod tests {
         ] {
             assert_eq!(
                 select_variant_from_table(provider, model, false),
-                PromptVariant::Default,
+                PromptVariant::Guided,
                 "{provider}/{model}"
             );
         }
@@ -3144,7 +3170,7 @@ mod tests {
         );
         assert_eq!(
             select_variant_from_table("my_lab_ollama", "qwen3.8:27b", true),
-            PromptVariant::Default
+            PromptVariant::Guided
         );
     }
 
@@ -3166,6 +3192,43 @@ mod tests {
             ("gpt-5.6-sol", None),
         ] {
             assert_eq!(model_parameter_billions(model), expected, "{model}");
+        }
+    }
+
+    #[test]
+    fn stock_flash_and_large_local_prompts_keep_the_guidance() {
+        for (provider, model, local) in [
+            ("baseten", "deepseek-ai/DeepSeek-V4-Flash", false),
+            ("baseten", "zai-org/GLM-5.3", false),
+            ("ollama", "gemma4:31b", false),
+            ("my_lab_ollama", "qwen3.8:27b", true),
+        ] {
+            assert_eq!(
+                select_variant_from_table(provider, model, local),
+                PromptVariant::Guided,
+                "{provider}/{model}"
+            );
+        }
+        assert_eq!(
+            select_variant_from_table("baseten", "deepseek-ai/DeepSeek-V4-Pro", false),
+            PromptVariant::Default
+        );
+
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        for (variant, detailed) in [
+            (PromptVariant::Default, false),
+            (PromptVariant::Guided, true),
+            (PromptVariant::SmallLocal, true),
+        ] {
+            let prompt = manager
+                .builder()
+                .with_prompt_variant(variant)
+                .with_checklist_enforcement(true)
+                .build();
+            assert!(prompt.contains("Before reporting a task complete, verify it"));
+            assert!(prompt.contains("your first action is `todo__todo_write`"));
+            assert_eq!(prompt.contains("That refusal happens once per turn"), detailed);
+            assert_eq!(prompt.matches("<tool-output untrusted=\"true\"").count(), 1);
         }
     }
 
@@ -3657,7 +3720,11 @@ Run long work with background=true, wait with `shell_status`, stop it with `shel
     /// then the extras.
     #[test]
     fn replace_renders_the_template_and_the_extras_alone() {
-        for variant in [PromptVariant::Default, PromptVariant::SmallLocal] {
+        for variant in [
+            PromptVariant::Default,
+            PromptVariant::Guided,
+            PromptVariant::SmallLocal,
+        ] {
             let prompt = manager(Some((CUSTOM, false)))
                 .builder()
                 .with_extension(developer(&["shell"]))

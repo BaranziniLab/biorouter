@@ -1565,8 +1565,11 @@ mod tests {
     /// `system.md` (#544).
     #[test]
     fn system_prompt_names_the_tool_output_frame() {
+        let stock = crate::agents::prompt_manager::PromptManager::new()
+            .builder()
+            .build();
         for (name, prompt) in [
-            ("system.md", include_str!("../prompts/system.md")),
+            ("system.md", stock.as_str()),
             (
                 "subagent_system.md",
                 include_str!("../prompts/subagent_system.md"),
