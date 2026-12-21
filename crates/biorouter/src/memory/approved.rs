@@ -3,13 +3,15 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Result};
 use biorouter_mcp::knowledge::{
-    affiliation::CallerAffiliation, caller::KbCaller, service::KnowledgeService, types::KbFormat,
+    affiliation::CallerAffiliation,
+    caller::KbCaller,
+    service::{KnowledgeService, APPROVED_KB_ID},
+    types::KbFormat,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::Scope;
-const APPROVED_KB_ID: &str = "approved-memories";
 
 fn destination(config_dir: &Path, scope: &Scope) -> PathBuf {
     let root = config_dir.join("review-knowledge");
@@ -209,6 +211,30 @@ mod tests {
             &caller,
             "reader"
         )?);
+        Ok(())
+    }
+
+    #[test]
+    fn approved_project_memory_keeps_its_full_identity_under_unicode_paths() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let project = temp.path().join("研究🧬".repeat(18));
+        std::fs::create_dir(&project)?;
+        let scope = Scope::project(&project)?;
+        let config = temp.path().join("設定🧬").join("config");
+        let digest = Sha256::digest(project.canonicalize()?.as_os_str().as_encoded_bytes());
+        let base = config
+            .join("review-knowledge/projects")
+            .join(format!("{digest:x}"))
+            .join("approved-memories");
+        let caller = KbCaller::restricted();
+        write(&config, &scope, ID, FACT, false, caller.affiliation())?;
+        assert!(base.join(".git").is_dir());
+        let page = base.join(page_path(ID)?);
+        assert_eq!(std::fs::read_to_string(&page)?, page_body(FACT));
+        assert!(visible(&config, &scope, ID, FACT, &caller, "reader")?);
+        revoke(&config, &scope, ID, FACT)?;
+        assert!(!page.try_exists()?);
+        assert!(!visible(&config, &scope, ID, FACT, &caller, "reader")?);
         Ok(())
     }
 

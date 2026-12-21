@@ -8,6 +8,7 @@ use crate::knowledge::{
     },
 };
 use anyhow::{Context, Result};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::Utc;
 use dashmap::DashMap;
 use fs2::FileExt as _;
@@ -778,8 +779,35 @@ enum ImportCheckpoint {
     Published,
 }
 
+pub const APPROVED_KB_ID: &str = "approved-memories";
+const APPROVED_STAGE_PREFIX: &str = ".am-";
+
+// On Windows libgit2 reserves 68 characters after .git/ even at init. Keep
+// the full project digest and published ID, shortening only this sibling.
+fn creation_stage(root: &Path, id: &str) -> Result<PathBuf> {
+    let nonce = uuid::Uuid::new_v4();
+    if id != APPROVED_KB_ID {
+        return Ok(root.join(format!(".creating-{id}-{nonce}")));
+    }
+    let encoded = URL_SAFE_NO_PAD.encode(nonce.as_bytes());
+    let stage = root.join(format!("{APPROVED_STAGE_PREFIX}{encoded}"));
+    // Claim this spelling exclusively before rollback can remove it on a
+    // case-insensitive filesystem.
+    std::fs::create_dir(&stage)?;
+    Ok(stage)
+}
+
 fn staged_publication_id(name: &std::ffi::OsStr) -> Option<String> {
     let name = name.to_str()?;
+    if let Some(encoded) = name.strip_prefix(APPROVED_STAGE_PREFIX) {
+        // Recovery recursively erases a matching directory.
+        let bytes = URL_SAFE_NO_PAD.decode(encoded).ok()?;
+        let nonce = uuid::Uuid::from_slice(&bytes).ok()?;
+        return (nonce.get_version() == Some(uuid::Version::Random)
+            && nonce.get_variant() == uuid::Variant::RFC4122
+            && URL_SAFE_NO_PAD.encode(nonce.as_bytes()) == encoded)
+            .then(|| APPROVED_KB_ID.to_string());
+    }
     let name = [".importing-", ".creating-"]
         .into_iter()
         .find_map(|prefix| name.strip_prefix(prefix))?;
@@ -1883,9 +1911,7 @@ impl KnowledgeService {
         }
         let metadata = BasePublicationSnapshot::capture(&self.root)?;
         self.refuse_if_the_id_is_registered(id)?;
-        let staged_root = self
-            .root
-            .join(format!(".creating-{id}-{}", uuid::Uuid::new_v4()));
+        let staged_root = creation_stage(&self.root, id)?;
         let mutation = (|| -> Result<Manifest> {
             if crate::knowledge::tier::has_metadata_unlocked(&self.root, id)? {
                 crate::knowledge::tier::forget_unlocked(&self.root, id)?;
@@ -3032,7 +3058,7 @@ impl KnowledgeService {
 
     /// Is a base publication for `id` staged under this root **right now**?
     ///
-    /// A base is built in a sibling directory (`.creating-<id>-<uuid>`, or
+    /// A base is built in a sibling directory (`.creating-…`, `.am-…`, or
     /// `.importing-…`) and moved into place with one rename, so `<root>/<id>`
     /// appears only at the very END of the transaction. The two observables
     /// therefore say opposite things, and mistaking one for the other is easy:
@@ -4998,6 +5024,82 @@ mod tests {
         )?);
         assert!(registry::load(destination.path())?.is_empty());
         reopened.create_base("interrupted", "Interrupted", None)?;
+        Ok(())
+    }
+
+    #[test]
+    fn approved_memory_stage_fits_the_windows_git_path_limit() -> anyhow::Result<()> {
+        let (_dir, svc) = svc();
+        let id = "approved-memories";
+        let mut staged = None;
+        svc.create_base_as_with_checkpoint(
+            CreateBaseSpec {
+                id,
+                name: "Approved memories",
+                color: None,
+                format: KbFormat::Okf,
+            },
+            false,
+            &crate::knowledge::affiliation::CallerAffiliation::Unstated,
+            |checkpoint| {
+                if checkpoint == CreateCheckpoint::Files {
+                    let paths = svc.staged_publication_paths_unlocked()?;
+                    assert_eq!(paths.len(), 1);
+                    assert_eq!(paths[0].0, id);
+                    assert!(svc.publication_in_progress(id));
+                    staged = Some(paths[0].1.clone());
+                }
+                Ok(())
+            },
+        )?;
+        let stage = staged.expect("creation must stage files before Git initialization");
+        assert!(!stage.exists());
+        assert!(svc.root().join(id).join(".git").is_dir());
+        assert!(!svc.publication_in_progress(id));
+
+        // Model a 68-unit config path independently of the host's temp directory.
+        // libgit2 1.8 reserves a full pack lock suffix when it opens .git/.
+        let git_dir = format!(
+            r"C:\{}\設定🧬\review-knowledge\projects\{}\{}\.git\",
+            "x".repeat(60),
+            "a".repeat(64),
+            stage.file_name().unwrap().to_str().unwrap()
+        );
+        let reserved = "objects/pack/pack-.pack.lock".len() + 40;
+        assert!(
+            git_dir.encode_utf16().count() + reserved <= 260,
+            "{git_dir}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn startup_only_claims_canonical_approved_memory_stages() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        // UUID fbff0000-0000-4000-8000-000000000000 uses both URL-safe symbols.
+        let stage = dir.path().join(".am--_8AAAAAQACAAAAAAAAAAA");
+        let sibling = dir.path().join(".am--_8AAAAAQACAAAAAAAAAAA=");
+        std::fs::create_dir(&stage)?;
+        std::fs::create_dir(&sibling)?;
+        std::fs::write(sibling.join("keep"), "untouched")?;
+        for unrelated in [
+            ".am--_8AAAAAQACAAAAAAAAAAB", // noncanonical trailing bits
+            ".am--_8AAAAAEACAAAAAAAAAAA", // version 1
+            ".am--_8AAAAAQAAAAAAAAAAAAA", // non-RFC variant
+            ".am-+/8AAAAAQACAAAAAAAAAAA",
+            ".am--_8AAAAAQACAAAAAAAAAAA-extra",
+            ".am-研究",
+        ] {
+            assert_eq!(
+                staged_publication_id(unrelated.as_ref()),
+                None,
+                "{unrelated}"
+            );
+        }
+        let svc = KnowledgeService::new(dir.path().to_path_buf());
+        assert!(!stage.exists());
+        assert_eq!(std::fs::read_to_string(sibling.join("keep"))?, "untouched");
+        assert!(!svc.publication_in_progress("approved-memories"));
         Ok(())
     }
 
