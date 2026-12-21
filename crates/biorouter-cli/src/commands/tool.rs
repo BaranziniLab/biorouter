@@ -151,14 +151,16 @@ struct ListedTool {
 
 fn first_sentence(description: &str) -> &str {
     let description = description.trim();
-    let end = description.char_indices().find_map(|(offset, ch)| {
-        let after = offset + ch.len_utf8();
-        (matches!(ch, '.' | '!' | '?')
-            && (after == description.len()
-                || description[after..].starts_with(char::is_whitespace)))
-        .then_some(after)
-    });
-    description[..end.unwrap_or(description.len())].trim()
+    description
+        .char_indices()
+        .find_map(|(offset, ch)| {
+            if !matches!(ch, '.' | '!' | '?') {
+                return None;
+            }
+            let (sentence, rest) = description.split_at(offset + ch.len_utf8());
+            (rest.is_empty() || rest.starts_with(char::is_whitespace)).then_some(sentence)
+        })
+        .unwrap_or(description)
 }
 
 fn read_arguments(args: Option<String>, args_file: Option<PathBuf>) -> Result<Value> {

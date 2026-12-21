@@ -170,9 +170,9 @@ fn composer_intent(
     proof: UserActionProof,
 ) -> Option<Intent> {
     if proof != UserActionProof::Proven
-        || !headers
+        || headers
             .get("x-biorouter-composer-submit")
-            .is_some_and(|value| value == "1")
+            .is_none_or(|value| value != "1")
         || request.turn_id.as_deref().is_none_or(str::is_empty)
         || request.from_seq.is_some()
         || request.continuation_lease.is_some()
