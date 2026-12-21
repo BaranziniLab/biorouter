@@ -65,6 +65,346 @@ fn dry(spec: &Value) -> Result<Value, String> {
     figure_worker::dry_vega(&spec.to_string()).map(|text| serde_json::from_str(&text).unwrap())
 }
 
+fn bounds(item: &Value) -> [f64; 4] {
+    std::array::from_fn(|i| item[i].as_f64().unwrap())
+}
+
+fn assert_clear(label: &Value, obstacle: &Value) {
+    let [l, t, r, b] = bounds(label);
+    let [x1, y1, x2, y2] = bounds(obstacle);
+    assert!(
+        r < x1 || l > x2 || b < y1 || t > y2,
+        "label {label} overlaps {obstacle}"
+    );
+}
+
+fn preview_image(preview: &Value) -> resvg::tiny_skia::Pixmap {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    let bytes = STANDARD
+        .decode(preview["preview_png"].as_str().unwrap())
+        .unwrap();
+    resvg::tiny_skia::Pixmap::decode_png(&bytes).unwrap()
+}
+
+// These fixtures use red only for text, zero padding and a viewport small enough
+// for a 1:1 PNG. Check the exported pixels as well as the pre-export scenegraph.
+fn preview_labels(spec: Value, names: &[&str]) -> (Value, Value) {
+    let original = dry(&spec).unwrap();
+    let request = json!({"biorouter_preview_v1": true, "spec": spec});
+    let preview = dry(&request).unwrap();
+    assert_eq!(preview["drawn"], true, "{}", preview["problems"]);
+    let before = &original["marks"];
+    let after = &preview["marks"];
+    for (kind, items) in before.as_object().unwrap() {
+        if kind != "text" {
+            assert_eq!(&after[kind], items, "layout moved {kind}");
+        }
+    }
+    let image = preview_image(&preview);
+    let labels = after["text"].as_array().unwrap();
+    assert_eq!(labels.len(), names.len());
+    for (i, label) in labels.iter().enumerate() {
+        assert_eq!(label[4], names[i]);
+        for other in &labels[..i] {
+            assert_clear(label, other);
+        }
+        let [l, t, r, b] = bounds(label);
+        assert!(l >= 0.0 && t >= 0.0 && r <= image.width() as f64 && b <= image.height() as f64);
+        let red = (t as u32..b as u32).any(|y| {
+            (l as u32..r as u32).any(|x| {
+                let pixel = image.pixel(x, y).unwrap();
+                pixel.red() > 180 && pixel.green() < 100 && pixel.blue() < 100
+            })
+        });
+        assert!(red, "label {label} missing from exported pixels");
+    }
+    let replay = dry(&request).unwrap();
+    assert_eq!(replay["marks"], *after, "layout changed on replay");
+    assert!(
+        replay["preview_png"] == preview["preview_png"],
+        "export changed on replay"
+    );
+    (before.clone(), after.clone())
+}
+
+#[test]
+fn preview_labels_clear_dashed_rules_and_line_segments() {
+    let spec = json!({
+        "width": 500, "height": 300, "padding": 0,
+        "layer": [
+            {
+                "data": {"values": [{"x": 35}]},
+                "mark": {"type": "rule", "strokeDash": [6, 4], "strokeWidth": 2},
+                "encoding": {"x": {"field": "x", "type": "quantitative", "axis": null}}
+            },
+            {
+                "data": {"values": [{"x": 5, "y": 40}, {"x": 95, "y": 40}]},
+                "mark": {"type": "line", "strokeWidth": 3},
+                "encoding": {
+                    "x": {"field": "x", "type": "quantitative", "axis": null},
+                    "y": {"field": "y", "type": "quantitative", "axis": null}
+                }
+            },
+            {
+                "data": {"values": [
+                    {"x": 25, "y": 82, "name": "Maximum 82"},
+                    {"x": 60, "y": 40, "name": "Plateau 40"}
+                ]},
+                "mark": {"type": "text", "align": "left", "baseline": "middle", "dx": 8,
+                         "fontSize": 14, "color": "red"},
+                "encoding": {
+                    "x": {"field": "x", "type": "quantitative", "axis": null, "scale": {"domain": [0, 100]}},
+                    "y": {"field": "y", "type": "quantitative", "axis": null, "scale": {"domain": [0, 100]}},
+                    "text": {"field": "name"}
+                }
+            }
+        ]
+    });
+    let (_, after) = preview_labels(spec, &["Maximum 82", "Plateau 40"]);
+    for label in after["text"].as_array().unwrap() {
+        assert_clear(label, &after["rule"][0]);
+        // A straight horizontal segment occupies its entire bounding box.
+        assert_clear(label, &after["line"][0]);
+    }
+}
+
+#[test]
+fn preview_labels_clear_neighbors_without_moving_an_isolated_label() {
+    let spec = json!({
+        "width": 420, "height": 235, "padding": 0,
+        "data": {"values": [
+            {"x": 48, "y": 60, "name": "Sample A"},
+            {"x": 50, "y": 60, "name": "Sample B"},
+            {"x": 52, "y": 60, "name": "Sample C"},
+            {"x": 85, "y": 30, "name": "Control"}
+        ]},
+        "encoding": {
+            "x": {"field": "x", "type": "quantitative", "scale": {"domain": [0, 100]}},
+            "y": {"field": "y", "type": "quantitative", "scale": {"domain": [0, 100]}}
+        },
+        "layer": [
+            {"mark": {"type": "point", "filled": true, "size": 75}},
+            {"mark": {"type": "text", "fontSize": 15, "dy": -16, "color": "red"},
+             "encoding": {"text": {"field": "name"}}}
+        ]
+    });
+    let (before, after) = preview_labels(spec, &["Sample A", "Sample B", "Sample C", "Control"]);
+    assert_eq!(after["symbol"].as_array().unwrap().len(), 4);
+    for label in after["text"].as_array().unwrap() {
+        for point in after["symbol"].as_array().unwrap() {
+            assert_clear(label, point);
+        }
+    }
+    assert_eq!(after["text"][3], before["text"][3]);
+}
+
+#[test]
+fn preview_labels_stay_centered_in_matrix_cells() {
+    let spec = json!({
+        "width": 180, "height": 80, "padding": 0,
+        "data": {"values": [{"col": "X", "row": "A", "n": 14}, {"col": "Y", "row": "A", "n": 31}]},
+        "encoding": {
+            "x": {"field": "col", "type": "nominal"},
+            "y": {"field": "row", "type": "nominal"}
+        },
+        "layer": [
+            {"mark": "rect", "encoding": {"color": {"field": "n", "type": "quantitative"}}},
+            {"mark": {"type": "text", "color": "red"}, "encoding": {"text": {"field": "n"}}}
+        ]
+    });
+    let (before, after) = preview_labels(spec, &["14", "31"]);
+    assert_eq!(after["text"], before["text"]);
+}
+
+#[test]
+fn preview_labels_do_not_move_data_in_a_text_only_panel() {
+    let spec = json!({
+        "hconcat": [
+            {
+                "width": 180, "height": 100,
+                "data": {"values": [{"name": "A"}, {"name": "B"}]},
+                "mark": "text",
+                "encoding": {"x": {"value": 90}, "y": {"value": 50}, "text": {"field": "name"}}
+            },
+            {
+                "width": 180, "height": 100, "data": {"values": [{}]},
+                "mark": "point", "encoding": {"x": {"value": 90}, "y": {"value": 50}}
+            }
+        ]
+    });
+    let original = dry(&spec).unwrap();
+    let preview = dry(&json!({"biorouter_preview_v1": true, "spec": spec})).unwrap();
+    let labels = &preview["marks"]["text"];
+    assert_eq!(labels.as_array().unwrap().len(), 2);
+    assert_eq!(labels, &original["marks"]["text"]);
+    assert!(preview["problems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|problem| problem["kind"] == "layout" && problem["level"] == "check"));
+}
+
+#[test]
+fn preview_labels_ignore_invisible_points_when_text_encodes_position() {
+    let spec = json!({
+        "width": 180, "height": 100,
+        "data": {"values": [{"name": "A"}, {"name": "B"}]},
+        "encoding": {"x": {"value": 90}, "y": {"value": 50}},
+        "layer": [
+            {"mark": {"type": "point", "opacity": 0}},
+            {"mark": "text", "encoding": {"text": {"field": "name"}}}
+        ]
+    });
+    let original = dry(&spec).unwrap();
+    let preview = dry(&json!({"biorouter_preview_v1": true, "spec": spec})).unwrap();
+    assert_eq!(preview["counts"]["symbol"], 2);
+    assert_eq!(preview["counts"]["text"], 2);
+    assert_eq!(preview["marks"]["text"], original["marks"]["text"]);
+}
+
+#[test]
+fn preview_labels_can_clear_a_point_inside_a_translucent_ribbon() {
+    let spec = json!({
+        "width": 300, "height": 180, "padding": 0,
+        "data": {"values": [{"x": 50, "y": 50, "name": "Estimate"}]},
+        "encoding": {
+            "x": {"field": "x", "type": "quantitative", "scale": {"domain": [0, 100]}},
+            "y": {"field": "y", "type": "quantitative", "scale": {"domain": [0, 100]}}
+        },
+        "layer": [
+            {
+                "data": {"values": [{"x": 0, "y": 90, "lo": 10}, {"x": 100, "y": 90, "lo": 10}]},
+                "mark": {"type": "area", "opacity": 0.23},
+                "encoding": {"y2": {"field": "lo"}}
+            },
+            {"mark": {"type": "point", "filled": true, "size": 80}},
+            {"mark": {"type": "text", "fontSize": 15, "color": "red"},
+             "encoding": {"text": {"field": "name"}}}
+        ]
+    });
+    let (before, after) = preview_labels(spec, &["Estimate"]);
+    let label = &after["text"][0];
+    assert_ne!(label, &before["text"][0]);
+    assert_clear(label, &after["symbol"][0]);
+    let [x1, y1, x2, y2] = bounds(&after["area"][0]);
+    let [l, t, r, b] = bounds(label);
+    assert!(l > x1 && t > y1 && r < x2 && b < y2);
+}
+
+fn assert_cell_ink(image: &resvg::tiny_skia::Pixmap, label: &Value, light: bool) {
+    let [l, t, r, b] = bounds(label);
+    let contrast = (t as u32..b as u32).any(|y| {
+        (l as u32..r as u32).any(|x| {
+            let p = image.pixel(x, y).unwrap();
+            if light {
+                p.red().min(p.green()).min(p.blue()) > 200
+            } else {
+                p.red().max(p.green()).max(p.blue()) < 80
+            }
+        })
+    });
+    assert!(contrast, "low contrast on {label}");
+}
+
+#[test]
+fn preview_labels_use_contrasting_ink_for_dark_and_light_cells() {
+    let spec = json!({
+        "width": 180, "height": 80, "padding": 0,
+        "config": {"text": {"color": "#2a2520", "fontSize": 24}},
+        "data": {"values": [{"col": "X", "row": "A", "n": 14}, {"col": "Y", "row": "A", "n": 31}]},
+        "encoding": {
+            "x": {"field": "col", "type": "nominal", "axis": null},
+            "y": {"field": "row", "type": "nominal", "axis": null}
+        },
+        "layer": [
+            {"mark": "rect", "encoding": {"color": {
+                "field": "col", "type": "nominal", "legend": null,
+                "scale": {"domain": ["X", "Y"], "range": ["#3A6797", "#fffdf9"]}
+            }}},
+            {"mark": "text", "encoding": {"text": {"field": "n"}}}
+        ]
+    });
+    let preview = dry(&json!({"biorouter_preview_v1": true, "spec": spec})).unwrap();
+    let image = preview_image(&preview);
+    for (i, name) in ["14", "31"].iter().enumerate() {
+        let label = &preview["marks"]["text"][i];
+        assert_eq!(label[4], *name);
+        assert_cell_ink(&image, label, i == 0);
+    }
+}
+
+#[test]
+fn preview_labels_keep_contrast_beyond_the_annotation_limit() {
+    let cells: Vec<_> = (0..144)
+        .map(|i| json!({"col": i % 12, "row": i / 12, "n": i % 9 + 1}))
+        .collect();
+    let spec = json!({
+        "width": 360, "height": 360, "padding": 0,
+        "config": {"text": {"color": "#2a2520", "fontSize": 17}},
+        "data": {"values": cells},
+        "encoding": {
+            "x": {"field": "col", "type": "ordinal", "axis": null},
+            "y": {"field": "row", "type": "ordinal", "axis": null}
+        },
+        "layer": [
+            {"mark": {"type": "rect", "color": "#3A6797"}},
+            {"mark": "text", "encoding": {"text": {"field": "n"}}}
+        ]
+    });
+    let preview = dry(&json!({"biorouter_preview_v1": true, "spec": spec})).unwrap();
+    let image = preview_image(&preview);
+    let labels = preview["marks"]["text"].as_array().unwrap();
+    assert_eq!(labels.len(), 144);
+    for label in labels {
+        assert_cell_ink(&image, label, true);
+    }
+}
+
+fn category_bars() -> Value {
+    json!({
+        "width": 180, "height": 100, "config": {"axis": {"labelFontSize": 14}},
+        "data": {"values": [{"name": "Alpha", "n": 4}, {"name": "Delta", "n": 8}]},
+        "mark": "bar",
+        "encoding": {
+            "x": {"field": "name", "type": "nominal"},
+            "y": {"field": "n", "type": "quantitative", "axis": null}
+        }
+    })
+}
+
+#[test]
+fn preview_labels_short_categories_read_horizontally_when_they_fit() {
+    let preview = dry(&json!({"biorouter_preview_v1": true, "spec": category_bars()})).unwrap();
+    let labels = preview["marks"]["text:axis-label"].as_array().unwrap();
+    assert_eq!(labels.len(), 2);
+    for label in labels {
+        let [l, t, r, b] = bounds(label);
+        assert!(r - l > b - t, "rotated short label {label}");
+    }
+    assert_clear(&labels[0], &labels[1]);
+}
+
+#[test]
+fn preview_labels_preserve_explicit_domains_axis_values_and_angle() {
+    let mut domain = category_bars();
+    domain["encoding"]["x"]["scale"] =
+        json!({"domain": ["Alpha", "Extended reference group", "Delta"]});
+    let mut values = category_bars();
+    values["encoding"]["x"]["axis"] = json!({"values": ["Delta"]});
+    let mut angle = category_bars();
+    angle["config"]["axis"]["labelAngle"] = json!(-45);
+    let mut large = category_bars();
+    large["config"]["axisX"] = json!({"labelFontSize": 48});
+    for spec in [domain, values, angle, large] {
+        let original = dry(&spec).unwrap();
+        let preview = dry(&json!({"biorouter_preview_v1": true, "spec": spec})).unwrap();
+        let labels = &original["marks"]["text:axis-label"];
+        assert!(labels.is_array(), "{spec}");
+        assert_eq!(&preview["marks"]["text:axis-label"], labels, "{spec}");
+    }
+}
+
 /// Where `boa` and `node` differ, as paths into the answer (`marks.symbol[3][1]: 12.5 != 12.6`). Numbers are
 /// compared as numbers, so `2` and `2.0` are one value; everything else must be equal as JSON.
 fn differences(boa: &Value, node: &Value) -> Vec<String> {

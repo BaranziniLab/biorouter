@@ -624,9 +624,12 @@ prompt: |
   ### Academic Figure Presentation
   Check the first model request has no catalog of charts, templates or examples. Ask for
   a single example with `a2ui__describe_figure` and confirm it returns only that kind.
+  Compare a compact table with its native Vega-Lite equivalent. Verify that a same-ID
+  reuse edit preserves every row, changing an interval to reversed endpoints fails, and
+  a required label beside a dashed reference line remains visible without crossing it.
   Draw an inline Vega-Lite spec with close labels and known synthetic values. On a supported
   vision route, check that the next model request includes the exact rendered PNG. Require
-  the agent to spot overlapping labels, then fix them in one or two same-ID revisions. Inspect
+  the agent to identify and repair remaining overlaps in one or two same-ID revisions. Inspect
   the final pixels for label spacing, legibility, and fidelity to the original values. Confirm
   one final card, the prior good chart after a failed edit, and no stale image on the next turn.
   Check a text-only route gets a receipt without preview pixels or a claim of visual inspection.

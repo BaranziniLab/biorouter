@@ -14,10 +14,91 @@ const DESCRIBE_FIGURE: &str = include_str!("../src/autovisualiser/figure/text/de
 const PLOT_GUIDE: &str = include_str!("../src/autovisualiser/figure/text/plot-guide.md");
 
 fn tokens(text: &str) -> usize {
-    tiktoken_rs::o200k_base()
-        .unwrap()
+    tiktoken_rs::o200k_base_singleton()
+        .lock()
         .encode_ordinary(text)
         .len()
+}
+
+#[tokio::test]
+async fn compact_table_and_revision_save_tokens_for_equivalent_vega_specs() {
+    use biorouter_mcp::autovisualiser::plot_runner;
+    use rmcp::handler::server::wrapper::Parameters;
+    use serde_json::{json, Value};
+    use std::sync::{mpsc, Arc};
+
+    async fn renderer_input(mut call: Value, stored: Option<&Value>) -> Value {
+        // Only the host supplies the earlier figure. It costs no model output tokens.
+        if let Some(source) = stored {
+            call["stored"] = source.clone();
+        }
+        let (send, receive) = mpsc::channel();
+        let runner: Arc<plot_runner::Runner> = Arc::new(move |text| {
+            let request: Value = serde_json::from_str(text).unwrap();
+            send.send(request["spec"].clone()).unwrap();
+            None
+        });
+        let router = A2uiRouter::new();
+        let params = serde_json::from_value(call).unwrap();
+        let result =
+            plot_runner::scoped_vega(Some(runner), router.render_figure(Parameters(params)))
+                .await
+                .unwrap();
+        receive
+            .try_recv()
+            .unwrap_or_else(|_| panic!("No spec reached the renderer: {result:?}"))
+    }
+
+    let rows: Vec<_> = (1..=12)
+        .map(|day| [day, 2 * day, 2 * day - 1, 2 * day + 1])
+        .collect();
+    let values: Vec<_> = rows
+        .iter()
+        .map(|[day, mean, low, high]| json!({"day":day,"mean":mean,"low":low,"high":high}))
+        .collect();
+    let number = |name: &str| json!({"field":name,"type":"quantitative"});
+    let native = json!({"kind":"vega-lite","data":{
+        "data":{"values":values},
+        "layer":[
+            {"mark":"rule","encoding":{"x":number("day"),"y":number("low"),"y2":{"field":"high"}}},
+            {"mark":"point","encoding":{"x":number("day"),"y":number("mean")}}
+        ]
+    }});
+    let compact = json!({"kind":"vega-lite","data":{
+        "fields":["day","mean","low","high"],"rows":rows,
+        "layers":[
+            {"mark":"rule","x":"day","y":"low","y2":"high"},
+            {"mark":"point","x":"day","y":"mean"}
+        ]
+    }});
+    let mut redraw = native.clone();
+    redraw["id"] = json!("fig-study");
+    redraw["data"]["width"] = json!(640);
+    redraw["data"]["layer"][1]["mark"] = json!("line");
+    let mut revision = json!({"kind":"vega-lite","id":"fig-study","data":{
+        "reuse":true,"width":640,"layers":compact["data"]["layers"]
+    }});
+    revision["data"]["layers"][1]["mark"] = json!("line");
+
+    let [full, short, repeated, reused] =
+        [&native, &compact, &redraw, &revision].map(|call| tokens(&call.to_string()));
+    eprintln!("o200k figure arguments: {full} → {short} initial, {repeated} → {reused} revision");
+    assert!(
+        short * 5 <= full * 3,
+        "expected at least 40% savings on the initial call"
+    );
+    assert!(
+        reused * 4 <= repeated,
+        "expected at least 75% savings on the revision"
+    );
+    assert_eq!(
+        renderer_input(native.clone(), None).await,
+        renderer_input(compact.clone(), None).await
+    );
+    let revised = renderer_input(revision, Some(&compact)).await;
+    assert_eq!(revised["width"], 640);
+    assert_eq!(revised["data"], native["data"]["data"]);
+    assert_eq!(revised, renderer_input(redraw, Some(&native)).await);
 }
 
 #[test]

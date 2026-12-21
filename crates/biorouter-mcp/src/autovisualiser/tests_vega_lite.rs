@@ -23,6 +23,7 @@ async fn describe_vega_lite_returns_one_inline_example() {
         serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
     assert_eq!(description["kind"], "vega-lite");
     assert!(description["example"]["data"]["data"]["values"].is_array());
+    assert!(description["compact"]["data"]["rows"].is_array());
     assert!(!description.to_string().contains("kaplan_meier"));
 }
 
@@ -124,6 +125,39 @@ async fn vega_lite_replaces_the_same_artifact_and_keeps_updated_source() {
         assert_eq!(artifact(&revised)["title"], "Revised title");
         assert_eq!(artifact(&revised)["source"]["data"], spec);
         assert_eq!(revised.structured_content.unwrap()["id"], *id);
+
+        let mut chart = json!({
+            "fields": ["group", "value"], "rows": [["A", 4], ["B", 6]],
+            "layers": [{"mark":"bar", "x":"group", "y":"value"}]
+        });
+        let drawn = call(json!({"kind":"vega-lite", "data":chart})).await.unwrap();
+        let prior = artifact(&drawn);
+        assert_eq!(prior["source"]["data"], chart);
+        let changes = json!({"reuse":true, "title":"Measurements", "height":350});
+        let update = call(json!({
+            "id":prior["id"], "data":changes, "stored":prior["source"]
+        })).await.unwrap();
+        chart["height"] = json!(350);
+        chart["title"] = json!("Measurements");
+        assert_eq!(artifact(&update)["source"]["data"], chart);
+        assert_eq!(artifact(&update)["id"], prior["id"]);
+        for bad in [
+            json!({"id":prior["id"], "stored":prior["source"], "data":{"reuse":true}}),
+            json!({"kind":"vega-lite","data":changes}),
+            json!({"id":id,"stored":original["source"],"data":changes}),
+            json!({"id":id,"stored":{"kind":"vega-lite"},"data":changes}),
+            json!({"id":prior["id"],"stored":prior["source"],"data":{"reuse":true,"rows":[["A",99]]}}),
+            json!({"id":prior["id"],"stored":prior["source"],"data":{"reuse":true,"fields":["x","y"]}}),
+            json!({"id":prior["id"],"stored":prior["source"],"data":{"reuse":true,"url":"blocked"}}),
+        ] {
+            assert!(call(bad).await.is_err());
+        }
     })
     .await;
+}
+
+#[test]
+fn a_table_edit_cannot_be_silently_mistaken_for_a_redraw() {
+    let misplaced = json!({"id":"fig-a", "reuse":true, "width":700});
+    assert!(serde_json::from_value::<RenderFigureParams>(misplaced).is_err());
 }

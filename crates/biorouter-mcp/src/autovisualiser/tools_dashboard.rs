@@ -254,6 +254,29 @@ fn figure_source(kind: &str, data: Value, look: Option<Value>) -> Option<Value> 
     (source.to_string().len() <= MAX_FIGURE_SOURCE).then_some(source)
 }
 
+// Only the authenticated source of this figure can supply rows. Keep the
+// merged compact input as the next source so edits compose across turns.
+fn revise_table(mut changes: Value, stored: &mut Value) -> Result<Value, ErrorData> {
+    let Some(patch) = changes.as_object_mut() else {
+        return Err(invalid("Send the revised chart as an object."));
+    };
+    if patch.remove("reuse") != Some(Value::Bool(true))
+        || patch.is_empty()
+        || patch.contains_key("rows")
+        || patch.contains_key("fields")
+    {
+        return Err(invalid("Use reuse:true only to edit a compact chart without changing fields or rows. Otherwise send a complete spec."));
+    }
+    let Some(previous) = stored.get_mut("data").filter(|d| d.get("layers").is_some()) else {
+        return Err(invalid("No compact table is stored for this figure. Send the complete spec."));
+    };
+    let mut chart = previous.take();
+    if let Some(fields) = chart.as_object_mut() {
+        fields.append(patch);
+    }
+    Ok(chart)
+}
+
 /// Looks by figure number, from `{"2": {"look": {…}}}` in place of the list of panels.
 fn panel_changes(
     panels: serde_json::Map<String, Value>,
@@ -1644,6 +1667,9 @@ fn render_figure_call(
         }
     }
 
+    if map.contains_key("reuse") {
+        return Err(invalid("Put reuse:true and changed options inside data."));
+    }
     let raw_kind = map.remove("kind").filter(|kind| !kind.is_null());
     let Some(raw_kind) = raw_kind else {
         // An id can stand for both: the figure it names has a kind and data.
@@ -2113,12 +2139,28 @@ impl A2uiRouter {
                 .ok_or_else(|| {
                     invalid("Send the full inline Vega-Lite specification as a data object.")
                 })?;
-            let title = match &data["title"] {
+            let data = if data.get("reuse").is_some() {
+                if !named {
+                    return Err(invalid("Use reuse:true with the id of a compact chart in this chat."));
+                }
+                revise_table(data, &mut stored)?
+            } else {
+                data
+            };
+            let compact = data.get("layers").is_some() || data.get("rows").is_some();
+            let expanded;
+            let spec = if compact {
+                expanded = scientific::compile(&data).map_err(invalid)?;
+                &expanded
+            } else {
+                &data
+            };
+            let title = match &spec["title"] {
                 Value::String(title) => Some(title.as_str()),
                 Value::Object(title) => title.get("text").and_then(Value::as_str),
                 _ => None,
             };
-            let result = tools_vega_lite::render_vega_lite(&data, Some(&id), title).await;
+            let result = tools_vega_lite::render_vega_lite(spec, Some(&id), title).await;
             if result.is_error == Some(true) {
                 return Ok(result);
             }
@@ -2260,7 +2302,21 @@ impl A2uiRouter {
         if kind == FigureKind::VegaLite {
             return Ok(text(json!({
                 "kind": "vega-lite",
-                "usage": "Pass an inline Vega-Lite specification as data. Use inline rows and set appearance in the specification. To revise, send the complete specification with the same id.",
+                "usage": "Use the compact table below or a native inline Vega-Lite spec as data. Biorouter supplies the light theme and places annotations. Label units, give interval meaning when known, preserve the data and inspect the image.",
+                "compact": {
+                    "kind": "vega-lite",
+                    "data": {
+                        "fields": ["time", "value", "note"],
+                        "rows": [[0, 2, null], [1, 5, "Peak"], [2, 3, null]],
+                        "labels": {"time":"Time (s)", "value":"Velocity (m/s)"},
+                        "layers": [
+                            {"mark":"line", "x":"time", "y":"value"},
+                            {"mark":"text", "x":"time", "y":"value", "text":"note"}
+                        ]
+                    }
+                },
+                "bindings": "Layer marks: point, line, bar, area, rect, rule, tick, text. Bind x, y, color, shape, size, dash and text to field names as applicable. Use x2 or y2 for supplied upper bounds. Optional types maps fields to nominal, ordinal, quantitative or temporal (ISO dates). Numbers default to quantitative. A subtitle requires a title. Set width and height in px. Use facet with a field and columns for small multiples.",
+                "revision": "Same id. For a compact chart send data:{reuse:true, ...changed options} to retain its table. Replace layers, labels or types in full when changing them. Otherwise send the complete spec.",
                 "example": {
                     "kind": "vega-lite",
                     "data": {

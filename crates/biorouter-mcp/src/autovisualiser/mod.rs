@@ -8,6 +8,7 @@ pub mod figure_libraries;
 mod legacy_dashboard;
 pub(crate) mod look;
 pub mod plot_runner;
+mod scientific;
 mod spread;
 mod survival;
 

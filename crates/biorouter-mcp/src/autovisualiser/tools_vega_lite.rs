@@ -1,10 +1,14 @@
-use super::{common, plot_runner};
+use super::{common, plot_runner, FIGURE_STYLE};
 use crate::a2ui::tools::ARTIFACT_META;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use rmcp::model::{CallToolResult, Content, Meta, RawContent, ResourceContents, Role};
 use serde_json::{json, Value};
+use std::sync::LazyLock;
 
 const PREVIEW_META: &str = "io.biorouter/figure-preview";
+const PREVIEW_FONT: &str = "Schibsted Grotesk";
+static STYLE: LazyLock<Value> =
+    LazyLock::new(|| serde_json::from_str(FIGURE_STYLE).expect("bundled figure style"));
 
 pub(super) async fn render_vega_lite(
     data: &Value,
@@ -36,6 +40,9 @@ pub(super) async fn render_vega_lite(
         return refusal(
             r#"Vega-Lite ignores dx, dy and align in encoding. Move them to the text mark, e.g. mark:{type:"text",dy:-14}. Use separate layers for different offsets. Retry with the full spec in data and the same id if revising."#,
         );
+    }
+    if preview_mode(data).is_none() {
+        return refusal("Use a white or black background or omit it for the Biorouter theme. Keep text and marks legible on that surface.");
     }
     let mut spec = data.clone();
     // Preview always compiles as Vega-Lite. The legacy runner recognizes the
@@ -78,7 +85,7 @@ pub(super) async fn render_vega_lite(
 </head><body><img src="data:image/png;base64,{png}" alt="{title}" width="{width}" height="{height}"></body></html>"#
     );
     let problems = answer.problems.len();
-    let placement = placement_hint(&answer.marks);
+    let placement = placement_hint(&answer.marks).with_layout_checks(&answer.problems);
     let label = format!(
         "Figure {id} ({width} × {height} px).{}",
         placement.revision(&id)
@@ -88,7 +95,8 @@ pub(super) async fn render_vega_lite(
     let (mut result, _) =
         common::render_fragment(async { common::finish(&uri, "vega-lite", &label, html) }).await;
     if let (Some(rendered_title), RawContent::Resource(page)) = (
-        rendered_title(&spec, &answer.marks),
+        // Only colors supplied by the author need the visibility check.
+        rendered_title(data, &answer.marks),
         &mut result.content[0].raw,
     ) {
         if let ResourceContents::BlobResourceContents { meta, .. } = &mut page.resource {
@@ -140,10 +148,22 @@ enum Placement {
 }
 
 impl Placement {
+    fn with_layout_checks(self, problems: &[plot_runner::Problem]) -> Self {
+        if matches!(self, Self::Clear)
+            && problems
+                .iter()
+                .any(|p| p.level == "check" && p.kind == "layout")
+        {
+            Self::Labels
+        } else {
+            self
+        }
+    }
+
     fn advice(self) -> String {
         match self {
             Self::Clear => String::new(),
-            Self::Labels => " Check whether labels overlap. If so, separate them.".into(),
+            Self::Labels => " Check whether labels overlap each other or the marks. If so, enlarge the panel or move the labels clear.".into(),
             Self::Point => {
                 " Check whether a label covers a point. If so, offset the text mark.".into()
             }
@@ -162,7 +182,7 @@ impl Placement {
 
     fn revision(self, id: &str) -> String {
         format!(
-            r#"{} Only if needed and revisions remain, use render_figure({{kind:"vega-lite",id:"{id}",data:spec}}) with the complete revised spec."#,
+            r#"{} Only if needed and revisions remain, use render_figure({{kind:"vega-lite",id:"{id}",data:spec}}) with the complete revised spec or, for compact tables, data:{{reuse:true,...changes}}."#,
             self.advice()
         )
     }
@@ -412,32 +432,182 @@ fn check_inline(value: &Value, depth: usize) -> Result<(), &'static str> {
     Ok(())
 }
 
+// Honor the intended contrast of an explicit canvas, including light
+// scientific marks on black. Never silently replace an unknown fill with white.
+fn preview_mode(spec: &Value) -> Option<&'static str> {
+    let background = spec
+        .get("background")
+        .unwrap_or(&spec["config"]["background"]);
+    if background.is_null() {
+        return Some("light");
+    }
+    match background.as_str()?.trim().to_ascii_lowercase().as_str() {
+        "white" | "#fff" | "#ffffff" | "transparent" => Some("light"),
+        "black" | "#000" | "#000000" | "#1b1b19" => Some("dark"),
+        _ => None,
+    }
+}
+
 fn apply_defaults(spec: &mut Value) {
+    // One static PNG goes to both the chat and the agent, independent of the host's theme.
+    let mode = preview_mode(spec).expect("validated plot background");
+    let paper = &STYLE["families"]["parchment"][mode];
+    let colors = &STYLE["modes"][mode];
+    let size = &STYLE["places"]["chat"]["type"]["text"];
+    let axis = &STYLE["axis"];
     let fields = spec.as_object_mut().expect("validated spec object");
     if fields.contains_key("mark") || fields.contains_key("layer") {
         fields.entry("width").or_insert(json!(540));
         fields.entry("height").or_insert(json!(310));
     }
+    let width = fields.get("width").and_then(Value::as_f64).unwrap_or(540.0);
+    let title_size = STYLE["type"]["title"]
+        .as_array()
+        .expect("title sizes")
+        .iter()
+        .find(|step| step["upTo"].as_f64().is_none_or(|limit| width <= limit))
+        .map_or(size, |step| &step["size"]);
+    fields.insert("background".into(), paper["ground"].clone());
     let config = fields.entry("config").or_insert_with(|| json!({}));
-    let font = config
-        .get("font")
-        .and_then(Value::as_str)
-        .unwrap_or("Schibsted Grotesk")
-        .to_owned();
+    let guide = json!({
+        "labelFont": PREVIEW_FONT, "titleFont": PREVIEW_FONT,
+        "labelColor": paper["ink"], "titleColor": paper["ink"],
+        "labelFontSize": size, "titleFontSize": size,
+        "titleFontWeight": STYLE["type"]["titleWeight"]
+    });
+    let mut axis_guide = guide.clone();
+    merge_defaults(
+        &mut axis_guide,
+        json!({
+            "domainColor": paper["ink"], "domainWidth": axis["line"],
+            "tickColor": paper["ink"], "tickWidth": axis["line"], "tickSize": axis["tick"],
+            "labelPadding": axis["tickGap"], "titlePadding": axis["titleGap"],
+            "grid": axis["grid"] != 0, "gridColor": paper["hairline"]
+        }),
+    );
+    let diameter = STYLE["marks"]["points"][0]["diameter"]
+        .as_f64()
+        .expect("house point diameter");
+    let point_size = (std::f64::consts::FRAC_PI_4 * diameter * diameter).round();
+    let ramp = json!([paper["low"], colors["high"]]);
     merge_defaults(
         config,
         json!({
-            "font": font,
+            "font": PREVIEW_FONT,
             "view": {"stroke": null},
-            "mark": {"color": "#537a9a"},
-            "range": {"category": ["#537a9a", "#bc745c", "#698b7d", "#9d83a8", "#c3985c", "#708696"]},
-            "axis": {
-                "labelFont": font, "titleFont": font,
-                "labelFontSize": 12, "titleFontSize": 13
+            "mark": {"color": colors["series"][0]},
+            "text": {"fontSize": size, "color": paper["ink"]},
+            "point": {"filled": true, "opacity": 0.92, "size": point_size},
+            "axisX": {"labelFlush":false, "labelSeparation":5},
+            "line": {"strokeWidth": STYLE["marks"]["line"]},
+            "rule": {"color": paper["muted"], "strokeWidth": STYLE["marks"]["rule"]},
+            "range": {
+                "category": colors["series"], "ramp": ramp, "heatmap": ramp,
+                "diverging": [colors["negative"], paper["zero"], colors["positive"]]
             },
-            "legend": {"labelFontSize": 12, "titleFontSize": 13}
+            "title": {
+                "fontSize": title_size, "fontWeight": STYLE["type"]["titleWeight"],
+                "color": paper["ink"], "offset": STYLE["size"]["titleGap"],
+                "subtitleColor": paper["muted"], "subtitleFontSize": size
+            },
+            "axis": axis_guide, "legend": guide, "header": guide
         }),
     );
+    prepare_preview_styles(spec, false);
+}
+
+// Vega-Lite 6 also applies a numeric finiteness test to valid:true.
+// Only fix a predicate on the annotation itself. Preserve measurement filters.
+fn fix_nominal_filter(fields: &mut serde_json::Map<String, Value>) {
+    let Some(mark) = fields.get("mark") else {
+        return;
+    };
+    if mark.as_str().or_else(|| mark["type"].as_str()) != Some("text") {
+        return;
+    }
+    let Some(channels) = fields.get("encoding").and_then(Value::as_object) else {
+        return;
+    };
+    let Some(text) = channels.get("text") else {
+        return;
+    };
+    if !matches!(text["type"].as_str(), Some("nominal" | "ordinal")) {
+        return;
+    }
+    let Some(name) = text["field"].as_str().map(str::to_owned) else {
+        return;
+    };
+    let Some(steps) = fields.get_mut("transform").and_then(Value::as_array_mut) else {
+        return;
+    };
+    // Rewriting a filter upstream of a calculation can change its population.
+    let [step] = steps.as_mut_slice() else { return };
+    if *step == json!({"filter":{"field":name,"valid":true}}) {
+        *step = json!({"filter":{"not":{"field":name, "equal":null}}});
+    }
+}
+
+// The worker measures and rasterizes with the same bundled face. Visit only
+// style-bearing parts of the grammar, never a row or a transform named "font".
+fn prepare_preview_styles(value: &mut Value, inherited_statistic: bool) {
+    let Some(fields) = value.as_object_mut() else {
+        return;
+    };
+    let statistic = inherited_statistic
+        || fields
+            .get("encoding")
+            .and_then(Value::as_object)
+            .is_some_and(|channels| {
+                channels.values().any(|channel| {
+                    channel.get("aggregate").is_some()
+                        || channel.get("stack").is_some()
+                        || channel.is_array()
+                })
+            });
+    if !statistic {
+        fix_nominal_filter(fields);
+    }
+    if let Some(encoding) = fields.get_mut("encoding").and_then(Value::as_object_mut) {
+        for position in ["x", "y"] {
+            let Some(channel) = encoding.get_mut(position).and_then(Value::as_object_mut) else {
+                continue;
+            };
+            if channel.get("aggregate").and_then(Value::as_str) == Some("count")
+                && channel.get("type").and_then(Value::as_str) == Some("quantitative")
+                && channel.get("stack").and_then(Value::as_str) != Some("normalize")
+            {
+                merge_defaults(
+                    channel.entry("axis").or_insert_with(|| json!({})),
+                    json!({"tickMinStep":1}),
+                );
+            }
+        }
+    }
+    for (name, child) in fields {
+        match name.as_str() {
+            "font" | "labelFont" | "titleFont" | "subtitleFont" => *child = json!(PREVIEW_FONT),
+            "encoding" | "style" => {
+                if let Some(styles) = child.as_object_mut() {
+                    styles
+                        .values_mut()
+                        .for_each(|child| prepare_preview_styles(child, statistic));
+                }
+            }
+            "layer" | "concat" | "hconcat" | "vconcat" => {
+                if let Some(layers) = child.as_array_mut() {
+                    layers
+                        .iter_mut()
+                        .for_each(|child| prepare_preview_styles(child, statistic));
+                }
+            }
+            "config" | "spec" | "mark" | "text" | "title" | "legend" | "facet" | "column"
+            | "row" => prepare_preview_styles(child, statistic),
+            key if key.starts_with("axis") || key.starts_with("header") => {
+                prepare_preview_styles(child, statistic)
+            }
+            _ => {}
+        }
+    }
 }
 
 fn merge_defaults(target: &mut Value, defaults: Value) {
@@ -469,6 +639,203 @@ mod tests {
     use crate::autovisualiser::plot_runner::{scoped_vega, Runner};
     use image::ImageEncoder;
     use std::sync::Arc;
+
+    #[test]
+    fn preview_uses_the_same_ink_scales_and_sizes_as_chat_figures() {
+        let style: Value = serde_json::from_str(super::super::FIGURE_STYLE).unwrap();
+        let colors = &style["modes"]["light"];
+        let paper = &style["families"]["parchment"]["light"];
+        let mut spec = json!({"mark": "point", "title": "Measurements"});
+        apply_defaults(&mut spec);
+        let config = &spec["config"];
+        assert_eq!(spec["background"], paper["ground"]);
+        assert_eq!(config["mark"]["color"], colors["series"][0]);
+        assert_eq!(config["range"]["category"], colors["series"]);
+        let sequential = json!([paper["low"], colors["high"]]);
+        assert_eq!(config["range"]["heatmap"], sequential);
+        assert_eq!(config["range"]["ramp"], sequential);
+        assert_eq!(
+            config["range"]["diverging"],
+            json!([colors["negative"], paper["zero"], colors["positive"]])
+        );
+        assert_eq!(config["text"]["color"], paper["ink"]);
+        assert_eq!(config["title"]["color"], paper["ink"]);
+        assert_eq!(
+            config["title"]["fontSize"],
+            style["type"]["title"][1]["size"]
+        );
+        for guide in ["axis", "legend", "header"] {
+            assert_eq!(config[guide]["titleColor"], paper["ink"]);
+            assert_eq!(
+                config[guide]["labelFontSize"],
+                style["places"]["chat"]["type"]["text"]
+            );
+        }
+    }
+
+    #[test]
+    fn nominal_annotations_keep_non_numeric_text_without_changing_numeric_filters_or_rows() {
+        let filter = json!({"filter":{"field":"label","valid":true}});
+        let mut spec = json!({
+            "data":{"values":[{"label":"48 mV", "transform":[filter]}, {"label":null}]},
+            "layer":[
+                {"mark":"text", "encoding":{"text":{"field":"label","type":"nominal"}}, "transform":[filter]},
+                {"mark":"point","transform":[filter]},
+                {"mark":"text", "encoding":{"text":{"field":"score","type":"quantitative"}}, "transform":[filter]}
+            ]
+        });
+        apply_defaults(&mut spec);
+        assert_eq!(
+            spec["layer"][0]["transform"][0]["filter"],
+            json!({"not":{"field":"label","equal":null}})
+        );
+        assert_eq!(spec["layer"][1]["transform"][0], filter);
+        assert_eq!(spec["layer"][2]["transform"][0], filter);
+        assert_eq!(spec["data"]["values"][0]["transform"][0], filter);
+    }
+
+    #[test]
+    fn annotation_filters_do_not_change_populations_for_statistics() {
+        let filter = json!({"filter":{"field":"label","valid":true}});
+        let mut spec = json!({"layer":[
+            {"mark":"text","transform":[filter,{"joinaggregate":[{"op":"sum","field":"v","as":"total"}]}],
+                "encoding":{"text":{"field":"label","type":"nominal"}}},
+            {"mark":"text","transform":[filter],"encoding":{
+                "x":{"aggregate":"sum","field":"v","type":"quantitative"},
+                "text":{"field":"label","type":"nominal"}}}
+        ]});
+        apply_defaults(&mut spec);
+        for layer in spec["layer"].as_array().unwrap() {
+            assert_eq!(layer["transform"][0], filter);
+        }
+        let mut inherited = json!({"encoding":{"x":{"aggregate":"sum","field":"v","type":"quantitative"}},
+            "layer":[{"mark":"text","encoding":{"text":{"field":"label","type":"nominal"}},"transform":[filter]}]});
+        apply_defaults(&mut inherited);
+        assert_eq!(inherited["layer"][0]["transform"][0], filter);
+    }
+
+    #[test]
+    fn count_guides_use_whole_ticks_unless_the_author_has_set_the_axis() {
+        let mut spec = json!({"mark":"bar","encoding":{
+            "x":{"aggregate":"count","type":"quantitative","axis":{"title":"Count"}},
+            "y":{"aggregate":"count","type":"quantitative","axis":{"tickMinStep":5}}
+        }});
+        apply_defaults(&mut spec);
+        assert_eq!(
+            spec["encoding"]["x"]["axis"],
+            json!({"title":"Count","tickMinStep":1})
+        );
+        assert_eq!(spec["encoding"]["y"]["axis"], json!({"tickMinStep":5}));
+        spec["encoding"]["x"]["axis"] = Value::Null;
+        apply_defaults(&mut spec);
+        assert!(spec["encoding"]["x"]["axis"].is_null());
+    }
+
+    #[test]
+    fn light_strokes_on_black_keep_a_dark_plot_surface() {
+        let mut spec = json!({"background":"#000", "mark":{"type":"line","stroke":"white"}});
+        apply_defaults(&mut spec);
+        assert_eq!(spec["background"], "#1b1b19");
+        assert_eq!(spec["mark"]["stroke"], "white");
+        assert_eq!(spec["config"]["text"]["color"], "#f4f0e6");
+    }
+
+    #[test]
+    fn pinning_preview_fonts_preserves_input_rows_and_scientific_encodings() {
+        let mut spec = json!({
+            "background":"black",
+            "config":{
+                "font":"Unknown", "axis":{"labelFont":"Unknown", "labelFontSize":17},
+                "style":{"caption":{"font":"Unknown"}}, "line":{"strokeWidth":3.5}
+            },
+            "data":{"values":[{"font":"author", "titleFont":"sample", "value": 0.6}]},
+            "datasets":{"font":[{"font":"control"}]},
+            "vconcat":[{"title":{"text":"Fold change", "font":"Unknown"}, "width":350,
+                "layer":[{"mark":{"type":"text","font":"Unknown"},
+                    "encoding":{
+                        "x":{"field":"value","type":"quantitative","axis":{"titleFont":"Unknown"}},
+                        "color":{"field":"value","type":"quantitative",
+                                 "scale":{"domain":[-2,0,2],"range":["blue","white","orange"]}}
+                    }
+                }]}]
+        });
+        let before = spec.clone();
+        apply_defaults(&mut spec);
+        assert_eq!(
+            spec["background"],
+            STYLE["families"]["parchment"]["dark"]["ground"]
+        );
+        assert_eq!(
+            spec["config"]["axis"]["labelColor"],
+            STYLE["families"]["parchment"]["dark"]["ink"]
+        );
+        assert_eq!(spec["data"], before["data"]);
+        assert_eq!(spec["datasets"], before["datasets"]);
+        assert!(spec.get("width").is_none());
+        assert_eq!(spec["vconcat"][0]["width"], 350);
+        assert_eq!(spec["config"]["axis"]["labelFontSize"], 17);
+        assert_eq!(spec["config"]["line"]["strokeWidth"], 3.5);
+        let panel = &spec["vconcat"][0];
+        let layer = &panel["layer"][0];
+        for font in [
+            &spec["config"]["font"],
+            &spec["config"]["axis"]["labelFont"],
+            &spec["config"]["style"]["caption"]["font"],
+            &panel["title"]["font"],
+            &layer["mark"]["font"],
+            &layer["encoding"]["x"]["axis"]["titleFont"],
+        ] {
+            assert_eq!(font, "Schibsted Grotesk");
+        }
+        assert_eq!(
+            layer["encoding"]["color"],
+            before["vconcat"][0]["layer"][0]["encoding"]["color"]
+        );
+    }
+
+    #[test]
+    fn authored_title_styles_cannot_claim_an_invisible_or_truncated_title() {
+        let marks = json!({"text:title-text":[[0,0,100,18,"Readings"]]});
+        for style in [json!({"color":"transparent"}), json!({"limit":12})] {
+            let spec = json!({"title":"Readings","config":{"title":style}});
+            assert_eq!(rendered_title(&spec, &marks), None);
+        }
+    }
+
+    #[tokio::test]
+    async fn unresolved_layout_uses_safe_advice_unless_geometry_is_more_specific() {
+        let mut png = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut png)
+            .write_image(&[40, 60, 80], 1, 1, image::ColorType::Rgb8)
+            .unwrap();
+        for (marks, hint) in [
+            (json!({}), "labels"),
+            (
+                json!({"text":[[10,10,30,30,"PRIVATE"]], "rule":[[18,0,22,40]]}),
+                "vertical_rule",
+            ),
+        ] {
+            let preview = STANDARD.encode(&png);
+            let runner: Arc<Runner> = Arc::new(move |_| {
+                Some(Ok(json!({
+                    "drawn":true,"receipt":"Drawn.","preview_png":preview,"marks":marks,
+                    "problems":[{"level":"check","kind":"layout","message":"PRIVATE"}]
+                })
+                .to_string()))
+            });
+            let answer = scoped_vega(
+                Some(runner),
+                render_vega_lite(&json!({"mark":"point"}), Some("fig-test"), None),
+            )
+            .await;
+            let preview = answer.content[2].as_image().unwrap();
+            let review = &preview.meta.as_ref().unwrap().0[FIGURE_REVIEW_META];
+            assert_eq!(review["hint"], hint);
+            let advice = preview_revision_instruction(review).unwrap();
+            assert!(!advice.contains("PRIVATE"));
+            assert!(answer.content[1].as_text().unwrap().text.contains(&advice));
+        }
+    }
 
     #[tokio::test]
     async fn chart_title_metadata_requires_a_matching_drawn_title() {
@@ -848,6 +1215,7 @@ mod tests {
     async fn external_sources_links_and_image_marks_never_reach_the_runner() {
         let runner: Arc<Runner> = Arc::new(|_| panic!("invalid spec reached the preview runner"));
         for spec in [
+            json!({"background":"navy","mark":{"type":"line","stroke":"white"}}),
             json!({"layer":[{"data":{"url":"fixture.csv"},"mark":"bar"}]}),
             json!({"facet":{"field":"a"},"spec":{"mark":{"type":"image"}}}),
             json!({"mark":"point","encoding":{"href":{"field":"target"}}}),
