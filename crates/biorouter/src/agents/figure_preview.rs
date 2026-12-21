@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use rmcp::model::{Content, RawContent, Role};
 
 use super::code_execution_extension::{FIGURE_PREVIEW_META, FIGURE_REVIEW_META};
+use super::mistakes::RetryPoint;
 use crate::conversation::message::{Message, MessageContent};
 
 const EXECUTE: &str = "code_execution__execute_code";
@@ -56,6 +57,20 @@ pub(super) fn stamp_batch(messages: &mut [Message]) -> Option<String> {
         }
     }
     batch
+}
+
+/// A transient failure before output retries the same review, even when the
+/// recovery note follows tool results. Reuse only the live batch nonce.
+pub(super) fn next_batch(
+    messages: &mut [Message],
+    attempted: Option<String>,
+    transient_retry: Option<RetryPoint>,
+) -> Option<String> {
+    let undelivered = match transient_retry {
+        Some(RetryPoint::Resend | RetryPoint::AfterToolResults) => attempted,
+        _ => None,
+    };
+    stamp_batch(messages).or(undelivered)
 }
 
 pub(super) fn for_batch_request<'a>(
@@ -441,6 +456,51 @@ mod tests {
             )),
             ["fresh"]
         );
+    }
+
+    #[test]
+    fn retry_before_output_keeps_the_latest_preview_until_the_review_succeeds() {
+        use crate::agents::mistakes::{
+            retry_point, MistakeConfig, MistakeTracker, ProviderErrorAction,
+        };
+        use crate::providers::errors::ProviderError;
+
+        let mut history = tool_pair("plot", RENDER, "vega-lite", vec![image("png", true)]).to_vec();
+        let batch = stamp_batch(&mut history);
+        let point = retry_point(&history, &[]);
+        assert_eq!(point, RetryPoint::AfterToolResults);
+        let error = ProviderError::StreamIncomplete("connection reset".into());
+        let ProviderErrorAction::Recover {
+            notice: Some(note), ..
+        } = MistakeTracker::default().observe_provider_error(
+            &MistakeConfig::default(),
+            &error,
+            point,
+        )
+        else {
+            panic!("the first dropped stream after a tool result should be retried");
+        };
+        let mut added = [Message::user().with_text(note).agent_only()];
+        let retry = next_batch(&mut added, batch, Some(point));
+        history.extend(added);
+        let wire = for_batch_request(&history, retry.as_deref(), true);
+        assert_eq!(images(&wire), ["png"]);
+        assert_preview_labels(&wire, 1);
+        assert!(images(&for_batch_request(&history, retry.as_deref(), false)).is_empty());
+        assert!(next_batch(&mut [], retry.clone(), Some(RetryPoint::AfterPartialReply)).is_none());
+        assert_eq!(
+            next_batch(&mut [], retry.clone(), Some(RetryPoint::Resend)),
+            retry
+        );
+        let mut next = tool_pair("plot", RENDER, "vega-lite", vec![image("next", true)]).to_vec();
+        let fresh = next_batch(&mut next, retry.clone(), Some(RetryPoint::AfterToolResults));
+        assert_ne!(fresh, retry);
+        history.extend(next);
+        assert_eq!(
+            images(&for_batch_request(&history, fresh.as_deref(), true)),
+            ["next"]
+        );
+        assert!(next_batch(&mut [], retry, None).is_none());
     }
 
     #[test]

@@ -405,7 +405,7 @@ fn group_bars(
     Ok(())
 }
 
-pub(super) fn compile(input: &Value) -> Result<Value, String> {
+fn parse_chart(input: &Value) -> Result<(Chart<'_>, &[Value]), String> {
     let rows = input["rows"]
         .as_array()
         .ok_or("Supply rows as an array of arrays.")?;
@@ -444,7 +444,11 @@ pub(super) fn compile(input: &Value) -> Result<Value, String> {
             "Use short nonempty titles and labels, and dimensions between 48 and 1200 px.".into(),
         );
     }
-    let fields = fields(&chart, rows)?;
+    Ok((chart, rows))
+}
+
+fn compile_panels(chart: &Chart<'_>, rows: &[Value]) -> Result<Value, String> {
+    let fields = fields(chart, rows)?;
     let facet = chart
         .facet
         .map(|name| {
@@ -465,7 +469,7 @@ pub(super) fn compile(input: &Value) -> Result<Value, String> {
                 .map_err(|e| format!("Layer {}. {e}", i + 1))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    group_bars(&chart, &fields, rows, &mut layers, facet)?;
+    group_bars(chart, &fields, rows, &mut layers, facet)?;
     for channel in ["x", "y"] {
         if let Some(axis) = calendar_axis(channel, &layers, &fields, rows) {
             for layer in &mut layers {
@@ -476,7 +480,7 @@ pub(super) fn compile(input: &Value) -> Result<Value, String> {
         }
     }
     panel["layer"] = Value::Array(layers);
-    let mut spec = if let Some(field) = facet {
+    let spec = if let Some(field) = facet {
         let name = chart.fields[field.index];
         let groups = rows
             .iter()
@@ -512,6 +516,12 @@ pub(super) fn compile(input: &Value) -> Result<Value, String> {
         }
         panel
     };
+    Ok(spec)
+}
+
+pub(super) fn compile(input: &Value) -> Result<Value, String> {
+    let (chart, rows) = parse_chart(input)?;
+    let mut spec = compile_panels(&chart, rows)?;
     match (chart.title, chart.subtitle) {
         (Some(title), Some(subtitle)) => spec["title"] = json!({"text":title, "subtitle":subtitle}),
         (Some(title), None) => spec["title"] = json!(title),

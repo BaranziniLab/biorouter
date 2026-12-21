@@ -627,6 +627,10 @@ prompt: |
   Compare a compact table with its native Vega-Lite equivalent. Verify that a same-ID
   reuse edit preserves every row, changing an interval to reversed endpoints fails, and
   a required label beside a dashed reference line remains visible without crossing it.
+  Compare totals from several monthly rows per category with the source sums. Distinguish
+  additive quantities from rates and cumulative values. Check known units in every panel.
+  Simulate a dropped stream before output. Only an eligible retry may receive the pending
+  preview. A completed review or partial answer must not cause the image to be replayed.
   Draw an inline Vega-Lite spec with close labels and known synthetic values. On a supported
   vision route, check that the next model request includes the exact rendered PNG. Require
   the agent to identify and repair remaining overlaps in one or two same-ID revisions. Inspect

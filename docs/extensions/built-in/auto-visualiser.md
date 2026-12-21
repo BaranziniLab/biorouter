@@ -96,6 +96,8 @@ When someone asks to see a chart in chat, use `a2ui__render_figure` with `kind: 
 
 ### A chart from one table
 
+Check the column names and several observations first. Count rows only if each row represents one unit you want to count. For example, add monthly visit counts for nonoverlapping periods to get total visits. Adding monthly percentages or cumulative counts can give a misleading result. Label the known units in every panel and verify any annotations against the source.
+
 List each observation once. Layers refer to the columns by name. Here the whiskers use the lower and upper bounds in each row and the points show the estimates.
 
 ```json

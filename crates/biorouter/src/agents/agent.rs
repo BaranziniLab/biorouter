@@ -18392,6 +18392,7 @@ impl Agent {
                 // a hint in `messages_to_add` when one is needed); the turn
                 // continues instead of ending on the error.
                 let mut did_recover_provider_error_this_iteration = false;
+                let mut transient_retry = None;
                 // Some streamed APIs cannot transport a steer inside an existing
                 // request but can cancel that request on stream drop. In that case
                 // the emitted prefix is persisted below and the queued UserDirect
@@ -19697,8 +19698,11 @@ impl Agent {
                                     if let Some(repair) = Repair::for_error(provider_err) {
                                         tools_updated |= repair == Repair::ToolDefinitions;
                                         request_recovery.remember(repair, conversation_with_moim.messages());
-                                    } else if notice.is_none() {
-                                        request_recovery.retry_before_output(provider_err);
+                                    } else {
+                                        transient_retry = Some(retry_point);
+                                        if notice.is_none() {
+                                            request_recovery.retry_before_output(provider_err);
+                                        }
                                     }
                                     warn!(
                                         error_type = provider_err.telemetry_type(),
@@ -20109,8 +20113,11 @@ impl Agent {
                     .filter_map(|part| part.as_tool_response())
                     .map(|response| response.id.clone())
                     .collect();
-                pending_figure_previews =
-                    super::figure_preview::stamp_batch(&mut messages_to_add);
+                pending_figure_previews = super::figure_preview::next_batch(
+                    &mut messages_to_add,
+                    preview_batch,
+                    transient_retry,
+                );
                 pending_context_actions.retain(|action| acknowledged_context_ids.contains(&action.call_id));
                 let context_actions = persisted_context_actions(
                     pending_context_actions,

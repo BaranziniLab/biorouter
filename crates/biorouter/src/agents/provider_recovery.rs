@@ -1,6 +1,6 @@
 //! Turn-local changes to the next model request. Storage, permissions, the model
 //! binding and the tool execution ledger are never rewritten to get a retry.
-use crate::conversation::message::{Message, MessageContent, ProvenanceKind};
+use crate::conversation::message::{Message, MessageContent, ProvenanceKind, ToolResponse};
 use crate::conversation::Conversation;
 use crate::providers::errors::{ProviderError, ProviderErrorKind};
 use crate::providers::formats::{audience, claude_images::without_rejected_images};
@@ -252,24 +252,7 @@ impl RequestRecovery {
         let mut messages = conversation.into_messages();
         // A transient failure before output needs no durable continuation.
         if let Some(reason) = self.retry_reason.take() {
-            let note = format!("Biorouter retried because {reason}. Continue the user's task without repeating completed actions.");
-            let user = |m: &&mut Message| {
-                m.is_agent_visible() && m.role == rmcp::model::Role::User && !m.is_tool_response()
-            };
-            let block = messages
-                .iter_mut()
-                .rev()
-                .filter(user)
-                .flat_map(|m| &mut m.content)
-                .find(|c| c.as_text().is_some_and(super::moim::is_moim_block));
-            if let Some(MessageContent::Text(block)) = block {
-                block.text =
-                    super::moim::with_reminder(std::mem::take(&mut block.text), Some(&note));
-            } else if let Some(message) = messages.iter_mut().rev().find(user) {
-                message
-                    .content
-                    .insert(0, MessageContent::text(format!("[{note}]")));
-            }
+            add_retry_note(&mut messages, reason);
         }
         let mut remaining = self.tool_records.clone();
         for message in messages.iter_mut().filter(|m| m.is_agent_visible()) {
@@ -301,38 +284,7 @@ impl RequestRecovery {
                     MessageContent::FrontendToolRequest(call) => {
                         tool_request_record(call.tool_call.as_ref().ok())
                     }
-                    MessageContent::ToolResponse(response) => {
-                        let (status, text) = match &response.tool_result {
-                            Ok(result) => (
-                                if result.is_error == Some(true) {
-                                    "error"
-                                } else {
-                                    "completed"
-                                },
-                                result
-                                    .content
-                                    .iter()
-                                    .filter(|c| audience::is_for_model(c))
-                                    .filter_map(audience::flattened_text)
-                                    .collect::<Vec<_>>()
-                                    .join("\n"),
-                            ),
-                            Err(e) => ("error", crate::providers::formats::tool_error_text(e)),
-                        };
-                        let excerpt = if text.trim().is_empty() {
-                            "[No usable text was returned.]".to_owned()
-                        } else {
-                            crate::context_budget::truncate_to_tokens(
-                                &text,
-                                1024,
-                                "prior tool result",
-                            )
-                        };
-                        format!(
-                            "Prior tool result ({status})\n{}",
-                            crate::guardrails::tool_output::frame_tool_output(None, &excerpt)
-                        )
-                    }
+                    MessageContent::ToolResponse(response) => tool_response_record(response),
                     _ => continue,
                 };
                 *part = MessageContent::text(record);
@@ -351,10 +303,59 @@ impl RequestRecovery {
     }
 }
 
+fn add_retry_note(messages: &mut [Message], reason: &str) {
+    let note = format!("Biorouter retried because {reason}. Continue the user's task without repeating completed actions.");
+    let user = |m: &&mut Message| {
+        m.is_agent_visible() && m.role == rmcp::model::Role::User && !m.is_tool_response()
+    };
+    let block = messages
+        .iter_mut()
+        .rev()
+        .filter(user)
+        .flat_map(|m| &mut m.content)
+        .find(|c| c.as_text().is_some_and(super::moim::is_moim_block));
+    if let Some(MessageContent::Text(block)) = block {
+        block.text = super::moim::with_reminder(std::mem::take(&mut block.text), Some(&note));
+    } else if let Some(message) = messages.iter_mut().rev().find(user) {
+        message
+            .content
+            .insert(0, MessageContent::text(format!("[{note}]")));
+    }
+}
+
 fn tool_request_record(call: Option<&rmcp::model::CallToolRequestParams>) -> String {
     let name = call.map(|call| call.name.as_ref()).unwrap_or("unknown");
     let name = crate::providers::utils::sanitize_function_name(name);
     format!("[Earlier tool request for {name}. Check the result before taking another action.]")
+}
+
+fn tool_response_record(response: &ToolResponse) -> String {
+    let (status, text) = match &response.tool_result {
+        Ok(result) => (
+            if result.is_error == Some(true) {
+                "error"
+            } else {
+                "completed"
+            },
+            result
+                .content
+                .iter()
+                .filter(|c| audience::is_for_model(c))
+                .filter_map(audience::flattened_text)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        Err(e) => ("error", crate::providers::formats::tool_error_text(e)),
+    };
+    let excerpt = if text.trim().is_empty() {
+        "[No usable text was returned.]".to_owned()
+    } else {
+        crate::context_budget::truncate_to_tokens(&text, 1024, "prior tool result")
+    };
+    format!(
+        "Prior tool result ({status})\n{}",
+        crate::guardrails::tool_output::frame_tool_output(None, &excerpt)
+    )
 }
 
 #[cfg(test)]
