@@ -56,4 +56,10 @@ export function applyUserDataDirectory(
   return root;
 }
 
+export function isTestProfile(directory: string | undefined): boolean {
+  return Boolean(
+    directory && (process.env.ENABLE_PLAYWRIGHT || app.commandLine.hasSwitch('use-mock-keychain'))
+  );
+}
+
 export const applicationUserDataDirectory = applyUserDataDirectory(app, process.argv);

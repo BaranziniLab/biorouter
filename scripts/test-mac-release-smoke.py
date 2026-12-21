@@ -115,6 +115,10 @@ function /usr/bin/env() {
   [ -d "$userdata" ] && [ ! -L "$userdata" ] || return 38
   "$REAL_PYTHON" -c 'import os, stat, sys; metadata = os.stat(sys.argv[1]); assert metadata.st_uid == os.getuid() and stat.S_IMODE(metadata.st_mode) == 0o700' "$userdata" || return 38
   trace 'private userData exists before launch'
+  local fn_config="$XDG_CONFIG_HOME/biorouter/dictation/fn-key.json"
+  if [ -f "$fn_config" ] && "$REAL_PYTHON" -c 'import json, sys; assert json.load(open(sys.argv[1]))["enabled"] is False' "$fn_config"; then
+    trace 'Fn listener disabled before launch'
+  fi
   mkdir -p "$userdata/logs" "$XDG_STATE_HOME/biorouter/daemon"
   case "$MODE" in
     not-ready) printf 'startup pending\n' >"$userdata/logs/main.log" ;;
@@ -245,6 +249,8 @@ class MacReleaseSmoke(unittest.TestCase):
                 self.assertIn('KEYRING=true', launch)
                 self.assertIn('--user-data-dir=', launch)
                 self.assertIn('-u BIOROUTER_PATH_ROOT -u BIOROUTER_DEV_PROFILE_ROOT', launch)
+                self.assertIn('-u ENABLE_PLAYWRIGHT -u PLAYWRIGHT_CDP_PORT', launch)
+                self.assertIn('Fn listener disabled before launch', trace)
                 for check in ('helper ', 'codesign ', 'spctl ', 'xcrun ', 'plutil ', 'file ',
                               'version ', 'scan ', 'dictation self test '):
                     self.assertTrue(any(line.startswith(check) for line in trace), trace)

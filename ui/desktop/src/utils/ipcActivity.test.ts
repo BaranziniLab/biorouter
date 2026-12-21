@@ -361,7 +361,7 @@ describe('main.ts installs the record before any handler exists', () => {
   it('imports the install module second, right after the user data folder is chosen', () => {
     const imports = [...main.matchAll(/^import [^;]*;/gm)].map((m) => m[0]);
     expect(imports[0]).toBe(
-      "import { applicationUserDataDirectory } from './applicationDataProfile';"
+      "import { applicationUserDataDirectory, isTestProfile } from './applicationDataProfile';"
     );
     expect(imports[1]).toBe("import './utils/ipcActivityInstall';");
   });

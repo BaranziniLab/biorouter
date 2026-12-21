@@ -165,13 +165,16 @@ smoke_mac() (
   # ⚠ **`--user-data-dir`, because HOME does not move it.** On macOS Electron resolves userData
   # through the system (~/Library/Application Support/Biorouter), not through $HOME, so without
   # it the smoke run wrote into the operator's real profile, beside an app they may be using.
-  # The app sets no userData path of its own, and Electron honours the switch (measured on the
-  # Linux build: main.log and the whole profile moved into the given directory).
+  # A fresh macOS profile normally starts the global Fn listener.
+  mkdir -p "$tmp/.config/biorouter/dictation"
+  printf '%s\n' '{"enabled":false,"otherApps":false}' >"$tmp/.config/biorouter/dictation/fn-key.json"
   HOME="$tmp" USERPROFILE="$tmp" BIOROUTER_DISABLE_KEYRING=true \
     XDG_CONFIG_HOME="$tmp/.config" XDG_DATA_HOME="$tmp/.local/share" \
     XDG_STATE_HOME="$tmp/.local/state" XDG_CACHE_HOME="$tmp/.cache" \
     CONFIG_DIR="$tmp/.config/biorouter" TMPDIR="$tmp/temp/" DOTENV_CONFIG_PATH="$tmp/.smoke.env" \
-    /usr/bin/env -u BIOROUTER_PATH_ROOT -u BIOROUTER_DEV_PROFILE_ROOT "${runner[@]}" "$app/Contents/MacOS/Biorouter" --use-mock-keychain --user-data-dir="$tmp/userData" \
+    /usr/bin/env -u BIOROUTER_PATH_ROOT -u BIOROUTER_DEV_PROFILE_ROOT \
+      -u ENABLE_PLAYWRIGHT -u PLAYWRIGHT_CDP_PORT "${runner[@]}" \
+      "$app/Contents/MacOS/Biorouter" --use-mock-keychain --user-data-dir="$tmp/userData" \
     >"$tmp/app.log" 2>&1 &
   pid=$!
   local main_log="$tmp/userData/logs/main.log" prompt=""

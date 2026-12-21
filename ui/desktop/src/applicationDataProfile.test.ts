@@ -30,7 +30,7 @@ vi.mock('electron-log', () => ({
   default: { transports: { file: mocks.file, console: {} } },
 }));
 
-import { applyUserDataDirectory } from './applicationDataProfile';
+import { applyUserDataDirectory, isTestProfile } from './applicationDataProfile';
 
 let fixture: string;
 
@@ -176,25 +176,39 @@ describe('explicit application data profile', () => {
 
   it('runs before every other main-process import and skips global registration for an override', () => {
     const main = fs.readFileSync(path.join(__dirname, 'main.ts'), 'utf8');
-    expect(
-      main.startsWith("import { applicationUserDataDirectory } from './applicationDataProfile';")
-    ).toBe(true);
+    const profileImport =
+      "import { applicationUserDataDirectory, isTestProfile } from './applicationDataProfile';";
+    expect(main.startsWith(profileImport)).toBe(true);
     expect(main).toContain(
       'process.env.BIOROUTER_DEV_PROFILE_ROOT || applicationUserDataDirectory'
     );
   });
 
-  it('leaves system shortcuts and the protocol handler alone under isolated Playwright', () => {
+  it('isolates only explicit profiles with Playwright or the mock keychain', () => {
+    vi.stubEnv('ENABLE_PLAYWRIGHT', undefined);
+    const directory = applyUserDataDirectory(mocks.app, [`--user-data-dir=${fixture}`]);
+    const hasSwitch = mocks.app.commandLine.hasSwitch;
+    hasSwitch.mockReturnValueOnce(false).mockReturnValueOnce(true);
+    expect(isTestProfile(undefined)).toBe(false);
+    expect(isTestProfile(directory)).toBe(false);
+    expect(isTestProfile(directory)).toBe(true);
+    expect(hasSwitch.mock.calls).toEqual([['use-mock-keychain'], ['use-mock-keychain']]);
+
+    vi.stubEnv('ENABLE_PLAYWRIGHT', 'true');
+    expect(isTestProfile(undefined)).toBe(false);
+    expect(isTestProfile(directory)).toBe(true);
+    expect(hasSwitch).toHaveBeenCalledTimes(2);
+    expect(mocks.app.commandLine.appendSwitch.mock.calls).toEqual([['user-data-dir', fixture]]);
+  });
+
+  it('keeps CDP opt-in and skips system registrations for isolated tests', () => {
     const main = fs.readFileSync(path.join(__dirname, 'main.ts'), 'utf8');
-    expect(main).toContain(
-      'const isolatedPlaywright = Boolean(applicationUserDataDirectory && process.env.ENABLE_PLAYWRIGHT);'
-    );
+    expect(main).toContain('const isolatedTest = isTestProfile(applicationUserDataDirectory);');
+    expect(main).toMatch(/if \(process\.env\.ENABLE_PLAYWRIGHT\) \{\s*const cdpPort/);
     expect(main).toMatch(
-      /function ensureDeepLinkHandler\(\) \{\s*if \(!app.isPackaged \|\| isolatedPlaywright\) return;/
+      /function ensureDeepLinkHandler\(\) \{\s*if \(!app.isPackaged \|\| isolatedTest\) return;/
     );
-    expect(main).toMatch(
-      /function registerGlobalKey\([^{}]+\) \{\s*if \(isolatedPlaywright\) return;/
-    );
+    expect(main).toMatch(/function registerGlobalKey\([^{}]+\) \{\s*if \(isolatedTest\) return;/);
   });
 
   it('still rejects development profiles in installed builds before reading default paths', async () => {
