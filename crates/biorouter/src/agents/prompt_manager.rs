@@ -224,13 +224,8 @@ struct SystemPromptContext {
     memory_retrieval_available: bool,
     chat_recall_available: bool,
     context_available: bool,
-    /// The Biorouter Browser's tools are on the roster, so the Copilot section may send web
-    /// pages to them (AD-16). False in a subagent, a scheduled run, the CLI, `serve`, or a chat
-    /// that switched the browser off.
-    browser_tools_available: bool,
-    /// Biorouter Copilot has a tool this turn, direct or in the script catalogue, so the prompt
-    /// carries the Copilot section. A Copilot entry with no tools (hidden on this computer, or
-    /// withheld with a note) leaves the section out.
+    show_browser_fallback: bool,
+    /// A withheld capability can still have a note, but cannot operate the desktop.
     copilot_tools_available: bool,
     developer_shell_available: bool,
     developer_text_editor_available: bool,
@@ -675,17 +670,6 @@ fn capability_has_tool(capabilities: &[ExtensionInfo], capability: &str, tool: &
 /// compatibility), as [`prompt_name_key`] spells it.
 const COPILOT_CAPABILITY: &str = "computercontroller";
 
-/// The capability has at least one tool this turn, direct or in the script catalogue, the way
-/// [`capability_has_tool`] counts one: an unknown roster counts, and a withheld capability does
-/// not.
-fn capability_has_any_tool(capabilities: &[ExtensionInfo], capability: &str) -> bool {
-    capabilities.iter().any(|info| {
-        prompt_name_key(&info.name) == capability
-            && info.withheld_note.is_none()
-            && (!info.tool_roster_known || !info.available_tools.is_empty())
-    })
-}
-
 fn capability_has_direct_tool(
     capabilities: &[ExtensionInfo],
     capability: &str,
@@ -821,8 +805,18 @@ fn build_system_prompt_context(
     let memory_retrieval_available =
         reaches_tool("memory", "retrieve_memories", routing_modules_available);
     let chat_recall_available = reaches_tool("chatrecall", "chatrecall", routing_modules_available);
-    let browser_tools_available = capability_has_tool(&capabilities, "browser", "browser_open");
-    let copilot_tools_available = capability_has_any_tool(&capabilities, COPILOT_CAPABILITY);
+    let copilot = capabilities.iter().find(|info| {
+        prompt_name_key(&info.name) == COPILOT_CAPABILITY
+            && info.withheld_note.is_none()
+            && (!info.tool_roster_known || !info.available_tools.is_empty())
+    });
+    let copilot_tools_available = copilot.is_some();
+    let show_browser_fallback = !capability_has_tool(&capabilities, "browser", "browser_open")
+        && !copilot.is_some_and(|info| {
+            info.instructions.contains(
+                biorouter_mcp::computer_use::contract::ROUTING_SENTENCE_WITHOUT_BROWSER,
+            )
+        });
 
     let developer_shell_available = capability_has_tool(&capabilities, "developer", "shell");
     let developer_text_editor_available =
@@ -879,7 +873,7 @@ fn build_system_prompt_context(
         memory_retrieval_available,
         chat_recall_available,
         context_available: false,
-        browser_tools_available,
+        show_browser_fallback,
         copilot_tools_available,
         current_date_time: manager.fixed_timestamp.clone().unwrap_or(live_clock),
         biorouter_mode,
@@ -1564,7 +1558,8 @@ mod tests {
         let custom = prompt.find("## custom_connector").unwrap();
         assert!(capabilities < developer && developer < extensions);
         assert!(extensions < custom);
-        assert!(prompt.contains("They are not extensions."));
+        assert!(prompt.contains("Capabilities ship with Biorouter."));
+        assert!(prompt.contains("Extensions are user-installed or third-party connectors."));
     }
 
     #[test]
@@ -1801,39 +1796,56 @@ mod tests {
         assert!(knowledge_with_search.contains("built-in **Soul**"));
     }
 
-    /// AD-16: the Copilot section sends web pages to the Biorouter Browser's tools only where
-    /// the roster offers them. A subagent, a scheduled run, the CLI or `serve` gets the same
-    /// rule without a pointer to tools it does not have, and no Browser section.
+    /// AD-16: route web pages to browser tools only when the effective roster offers them.
     #[test]
     fn the_copilot_section_names_browser_tools_only_where_they_are_offered() {
+        use crate::agents::{browser_extension, reply_parts::attach_effective_tool_rosters};
+        use biorouter_mcp::computer_use::contract;
+        use rmcp::model::Tool;
+        use serde_json::Map;
+
         let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
-        let copilot = || capability_with_tools("computercontroller", &["get_app_state"]);
+        let mut entries = [
+            ExtensionInfo::capability("computercontroller", &contract::instructions(), false),
+            ExtensionInfo::capability("browser", browser_extension::INSTRUCTIONS, false),
+        ];
+        let tools = [
+            Tool::new("computercontroller__get_app_state", "observe", Map::new()),
+            Tool::new("browser__browser_open", "open", Map::new()),
+        ];
 
-        let with_browser = manager
-            .builder()
-            .with_extension(copilot())
-            .with_extension(capability_with_tools("browser", &["browser_open"]))
-            .build();
-        assert!(
-            with_browser.contains("use the Biorouter Browser\n(browser_* tools)"),
-            "{with_browser}"
-        );
-        assert!(with_browser.contains("## Biorouter Browser"));
-
-        for unavailable in [
-            vec![copilot()],
-            vec![copilot(), capability_with_tools("browser", &[])],
-        ] {
+        for browser_offered in [false, true] {
+            let available = if browser_offered { &tools[..] } else { &tools[..1] };
+            attach_effective_tool_rosters(&mut entries, available, available);
             let prompt = manager
                 .builder()
-                .with_extensions(unavailable.into_iter())
+                .with_extensions(entries.iter().cloned())
                 .build();
-            assert!(!prompt.contains("browser_*"), "{prompt}");
-            assert!(!prompt.contains("## Biorouter Browser"), "{prompt}");
-            assert!(
-                one_line(&prompt).contains("The Biorouter Browser is not offered in this chat"),
+            assert!(prompt.contains("## computercontroller\n"), "{prompt}");
+            assert_eq!(
+                one_line(&prompt).matches(NO_BROWSER_SENTENCE).count(),
+                usize::from(!browser_offered),
                 "{prompt}"
             );
+            assert_eq!(
+                prompt.contains("use the Biorouter Browser (browser_* tools)"),
+                browser_offered,
+                "{prompt}"
+            );
+            assert_eq!(
+                prompt.contains("`browser__browser_open`"),
+                browser_offered,
+                "{prompt}"
+            );
+            assert_eq!(
+                prompt.contains("## browser\n"),
+                browser_offered,
+                "{prompt}"
+            );
+            if !browser_offered {
+                assert!(!prompt.contains("browser_*"), "{prompt}");
+                assert!(prompt.contains(contract::ROUTING_SENTENCE_WITHOUT_BROWSER));
+            }
         }
     }
 
@@ -1867,8 +1879,8 @@ mod tests {
         }
     }
 
-    /// E-3: the Copilot section is there only when Copilot has a tool this turn. Hidden on this
-    /// computer, or withheld with a note, it leaves no section behind; the note itself stays.
+    /// A withheld capability keeps only its heading and note. No operating instructions
+    /// should appear until the roster offers a Copilot tool.
     #[test]
     fn no_copilot_section_without_copilot_tools() {
         let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
@@ -1886,7 +1898,7 @@ mod tests {
                 .builder()
                 .with_extensions(roster.into_iter())
                 .build();
-            assert!(!prompt.contains("## Biorouter Copilot"), "{prompt}");
+            assert_eq!(prompt.contains("## computercontroller\n"), note, "{prompt}");
             assert!(!prompt.contains("`perform_secondary_action`"), "{prompt}");
             assert_eq!(
                 prompt.contains("Biorouter Copilot is installed but not allowed yet."),
@@ -1898,7 +1910,7 @@ mod tests {
             .builder()
             .with_extension(capability_with_tools("computercontroller", &["list_apps"]))
             .build();
-        assert_eq!(offered.matches("## Biorouter Copilot").count(), 1);
+        assert_eq!(offered.matches("## computercontroller\n").count(), 1);
     }
 
     /// The pointer to webdocuments for a chat without the Biorouter Browser is said once,
@@ -1956,7 +1968,7 @@ mod tests {
         let note = "Biorouter Copilot is installed but not allowed yet.";
         let mut withheld = capability_with_tools("computercontroller", &[]);
         withheld.withheld_note = Some(note.into());
-        for (manager, is_composed) in [(&stock, false), (&composed, true)] {
+        for manager in [&stock, &composed] {
             for variant in [PromptVariant::Default, PromptVariant::SmallLocal] {
                 for (copilot, offered) in [
                     (None, false),
@@ -1989,8 +2001,8 @@ mod tests {
                     );
                     assert_eq!(prompt.contains(note), noted, "{prompt}");
                     assert_eq!(
-                        prompt.matches("## Biorouter Copilot").count(),
-                        usize::from(offered && !is_composed),
+                        prompt.matches("## computercontroller ").count(),
+                        usize::from(offered || noted),
                         "{prompt}"
                     );
                     if variant == PromptVariant::SmallLocal {
@@ -3636,7 +3648,7 @@ Run long work with background=true, wait with `shell_status`, stop it with `shel
         for needed in [
             "# Current Tool State",
             "Tools: `developer__shell` (direct).",
-            "Where a section has a `Tools:` line, call or claim only the tools that line lists.",
+            "call or claim only the tools listed on each `Tools:` line.",
             "Yield the turn after registering a host watch",
             "Before reporting a task complete, verify it",
             "<tool-output untrusted=\"true\" tool=\"...\">",
