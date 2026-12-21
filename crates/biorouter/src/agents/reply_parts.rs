@@ -3490,13 +3490,13 @@ mod tests {
         assert!(has_installer(&ordinary.available_tools));
         assert!(!has_installer(ordinary.projection.tools()));
 
-        let install = "Install biorouter-biomcp from BAAM";
+        let install = "Install fixture-1 from BAAM";
         for (id, text, expected) in [
             ("other", install, false),
             (session.id.as_str(), "Launch Crew", false),
             (
                 session.id.as_str(),
-                "Install BAAM extension biorouter-biomcp and enable",
+                "Install BAAM extension fixture-1 and enable",
                 false,
             ),
             (session.id.as_str(), install, true),

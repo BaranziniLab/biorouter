@@ -7989,7 +7989,7 @@ mod tests {
             .await?;
         let call = CallToolRequestParams {
             name: INSTALL_EXTENSION_TOOL.into(),
-            arguments: Some(object!({"registry_id": "biorouter-biomcp", "enable": false})),
+            arguments: Some(object!({"registry_id": "fixture-1", "enable": false})),
             task: None,
             meta: None,
         };
