@@ -5756,82 +5756,24 @@ impl McpClientTrait for CodeExecutionClient {
                 McpTool::new(
                     "execute_code".to_string(),
                     indoc! {r#"
-                        Run multiple MCP tool calls and compute over their results in one execution.
+                        Run dependent MCP calls or compute over tool results in synchronous JavaScript. Use an effective direct tool for basic operations.
 
-                        Use parallel([[toolFunction, args], ...]) for up to 16 calls. Consecutive read-only
-                        calls run concurrently and other calls run alone. Results stay in input order as
-                        { ok: true, value } or { ok: false, error }.
-
-                        DO NOT use this for a basic operation that one effective direct tool already performs.
-                        - WRONG: one execute_code call that wraps a single tool call; call that tool directly.
-                        - RIGHT: several dependent calls, or a loop/aggregation over their outputs, in one script.
-
-                        EXAMPLE - Chain dependent calls with logic between them (ONE call):
-                        ```javascript
-                        import { list_items, inspect_item } from "module_name";
-                        const items = list_items({ state: "open" });
-                        const inspected = items.map((item) => ({
-                          item,
-                          details: inspect_item({ id: item.id }),
-                        }));
-                        record_result({ inspected });
-                        ```
-
-                        EXAMPLE - Fan out one call's output into follow-up calls (ONE call):
                         ```javascript
                         import { list_items, read_item } from "module_name";
                         const items = list_items({ category: "recent" });
                         record_result(items.map((item) => read_item({ id: item.id })));
                         ```
 
-                        SYNTAX:
-                        - Import: import { tool1, tool2 } from "serverName";
-                        - Call: toolName({ param1: value, param2: value })
-                        - Result: record_result(value) - call this to return a value from the script
-                        - All calls are synchronous.
-                        - "not a callable function" means some callee is not a function. Check imported
-                          module members and intermediate values with typeof. One possible cause is a
-                          PARSED OBJECT from a JSON tool result: `.trim()`/`.split()` are not callable on
-                          objects. Inspect with record_result(value), or use JSON.stringify(value) when
-                          string output is actually needed.
+                        Use parallel([[toolFunction, args], ...]) for up to 16 calls. Consecutive read-only calls overlap. Other calls run alone. Results stay in input order as { ok: true, value } or { ok: false, error }.
 
-                        WAITING ON A JOB:
-                        Job IDs come in tool results. Use wait_for({ job_id }) to wait up to 270 s.
-                        Finish notes arrive automatically. Use watch_job for other tools' jobs.
-                        sleep(seconds) and wait_for share a 270 s script budget.
+                        Always supply tool_graph for the UI. Each node has tool ("server/name"), description, and depends_on (zero-based dependency indices, [] for none).
 
-                        MODULES:
-                        - Only the modules listed in "Modules:" above are importable: these and only these.
-                        - There is NO Node.js or browser standard library here: no "fs", "path", "os",
-                          "child_process", "http", "https", "crypto", "process", and no fetch/require.
-                          Use a listed effective capability module for files or commands when one is present.
-                        - Module names are case-sensitive capability or extension names, not package names.
-                        - Discovery tools code_execution__search_modules and code_execution__read_module
-                          are called OUTSIDE execute_code. They are not JavaScript globals, and
-                          code_execution is not an importable module.
+                        Tool results may be parsed objects. Check with typeof before calling string methods. Use record_result to inspect values or JSON.stringify for string output.
+                        Job IDs come from tool results. Use wait_for({ job_id }) to wait, or watch_job for other tools' jobs. Finish notes arrive automatically. sleep(seconds) and wait_for share a 270 s budget.
 
-                        MULTILINE SCRIPT ARGUMENTS:
-                        - String.raw`...` ONLY preserves backslashes (\n stays two characters). It does NOT
-                          make ${...} literal: every ${...} in ANY template literal is still parsed as a JS
-                          expression (bash's ${VAR:-x} or ${!v} is a syntax error), and a backtick inside the
-                          payload terminates the literal. Escape a literal dollar-brace as ${"$"}{ .
-                        - A payload containing backticks or ${...} (parameter expansion, markdown code
-                          fences, nested scripts) is safer passed as a plain quoted string with \n escapes, or
-                          handled by an effective direct tool when one is available.
-                        - Prefer one scripting language. Avoid nesting another interpreter unless the task requires it.
+                        Import only listed, case-sensitive capability or extension names. Node.js, browser APIs, require, and the code_execution module are unavailable. Use listed capabilities for files or commands. Outside the script, call code_execution__search_modules for unknown tools or code_execution__read_module for missing signatures in a known module. Reuse signatures already returned.
 
-                        TOOL_GRAPH: Always provide tool_graph to describe the execution flow for the UI.
-                        Each node has: tool (server/name), description (what it does), depends_on (indices of dependencies).
-                        Example for chained operations:
-                        [
-                          {"tool": "module_name/list_items", "description": "list items", "depends_on": []},
-                          {"tool": "module_name/read_item", "description": "read each item", "depends_on": [0]}
-                        ]
-
-                        DISCOVERY:
-                        - Unknown tool: call search_modules once; its result contains complete, ready-to-use imports and signatures.
-                        - Known module, missing tool: call read_module once for that module or tool.
-                        - Do not call read_module after search_modules already returned the signature you need.
+                        String.raw preserves backslashes. Template literals still parse ${...} and backticks. For shell expansion or fences, use a quoted string with \n escapes or a direct tool. For a literal dollar-brace sequence, write ${"$"}{. Prefer one scripting language.
                     "#}
                     .to_string(),
                     schema::<ExecuteCodeParams>(),
@@ -9158,9 +9100,12 @@ record_result({ status: out.trim() });"#,
                     .unwrap()
             };
             let text = description("execute_code");
+            assert!(text.len() <= 1_650, "{}", text.len());
             assert!(!text.contains("answers with TEXT"));
             assert!(text.contains("wait_for({ job_id })"));
             assert!(text.contains("parallel([["));
+            assert!(text.contains("Always supply tool_graph"));
+            assert!(text.contains("Outside the script, call code_execution__search_modules"));
             assert!(!modules_message(&["developer"]).contains("parallel"));
             assert!(description("wait_for").contains("job_id"));
             assert!(description("watch_job").contains("job_id"));

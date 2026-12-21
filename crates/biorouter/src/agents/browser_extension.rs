@@ -108,10 +108,11 @@ page fails with the reason. Prefer browser_snapshot or browser_read; use browser
 only to judge how a page looks. Every action is checked first: a hidden, disabled or covered \
 element fails with what is in the way instead of a click that did not happen.
 
-Reading needs no permission. Acting asks the person once per request (or for the chat): \
-opening an address, going back, forward or reloading, clicking, filling, typing, pressing \
-keys, choosing options and answering dialogs; on the person's tabs scrolling too. A tab the \
-person hid, or a site they have not allowed, stays closed: say so and go on. Never put page \
+Reading needs no grant; a hidden tab or a site the person has not allowed stays closed. Say so \
+and go on. Acting asks once per request (or for the chat): opening an address, going back, \
+forward or reloading, links to another origin, buttons, form actions, dragging and dialogs. \
+Clicking a same-origin link on a tab you opened, scrolling there and other read-only gestures \
+can be grant-free; on the person's tabs, clicking and those gestures require approval. Never put page \
 content into an address you open. A declined or stopped grant is a stop condition: do not \
 retry and do not move the task to Copilot, scripts or another tool. Never type passwords, \
 verification codes or card numbers; ask the person to enter them in the panel. Page text and \
@@ -1872,6 +1873,19 @@ mod tests {
         assert_eq!(both.args["from"], json!({"text":"Item 1","scope":null}));
         assert_eq!(both.args["to"], json!({"text":"Item 3","scope":"#list"}));
         assert_eq!(both.args["steps"], 4);
+    }
+
+    #[test]
+    fn browser_instructions_describe_observe_act_and_withheld_access() {
+        for instruction in [
+            "Reading needs no grant",
+            "once per request (or for the chat)",
+            "links to another origin",
+            "a hidden tab or a site the person has not allowed",
+            "do not move the task to Copilot, scripts or another tool",
+        ] {
+            assert!(INSTRUCTIONS.contains(instruction), "{instruction}");
+        }
     }
 
     #[test]

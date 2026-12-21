@@ -1367,58 +1367,26 @@ mod delegation_restraint_tests {
 
 pub(crate) fn build_tool_description(sub_workflows: &[SubWorkflow]) -> String {
     let mut desc = String::from(
-        "Delegate a task to a subagent that runs independently with its own context.\n\n\
-         WHEN THE USER ASKS FOR A SUBAGENT, DELEGATE. However the request is \
-         phrased — \"spin up a subagent\", \"run these in parallel\", \"delegate \
-         this\" — that is an instruction, and it outranks every judgement below. \
-         Do not talk them out of it and do not do the work inline instead.\n\n\
-         OTHERWISE, DELEGATE ONLY WHAT YOU CANNOT DO HERE. If the tools you already \
-         hold can finish the task, use them and answer — a subagent costs a round \
-         trip, a separate context that cannot see this conversation, and a tab the \
-         user has to read. One question that needs one tool call is not a \
-         delegation. Reach for this unasked when the work needs its own context to \
-         stay out of yours (a long independent investigation), or genuinely needs \
-         tools this chat does not have.\n\n\
-         If you have NO tool for the task and no extension here provides one, say so \
-         plainly and ask the user whether to delegate — do not delegate repeatedly \
-         hoping a child will have what you lack, and do not re-delegate a task that \
-         already failed to dispatch.\n\n\
-         Modes:\n\
-         1. Ad-hoc: Provide `instructions` for a custom task\n\
-         2. Predefined: Provide `subworkflow` name to run a predefined task\n\
-         3. Augmented: Provide both `subworkflow` and `instructions` to add context\n\n\
-         A subagent starts with this chat's setup as it is now: the same extensions and \
-         built-in capabilities on and off, and the same skills and Contexts. To change that \
-         for one subagent, pass `add_extensions` or `remove_extensions` (capabilities and \
-         extensions) and `add_skills` or `remove_skills` (skills and Contexts); `extensions` \
-         restricts it to a list.\n\n\
-         With no provider and no model named in `settings`, a subagent runs on the \
-         user's default worker model when one is set, and otherwise on this chat's model.\n\n\
-         Subagents run in the BACKGROUND by default and open no tab. Each one is \
-         listed in this chat's side panel with its status, model and setup, and the \
-         user can open any of them as a tab from there to read it while it works and \
-         talk to it. Leave `visible`, `placement` and `extensions` unset and you get \
-         that. Pass `visible: true` only when the user asks to watch a subagent in its \
-         own tab, and do not tell the user a tab opened unless this tool's result says \
-         one did.\n\n\
-         Give each subagent a short `role` label; the side panel shows it. When this \
-         chat has an orchestration plan (declared with workspace_orchestrate), also \
-         pass the `phase` each subagent works in.\n\n\
-         To have a decision model watch a subagent and stop or steer it, pass \
-         `monitors`.\n\n\
-         A subagent starts with NO view of this conversation, so spell the task out: \
-         name the actual files, paths and values rather than \"it\" or \"the other one\". \
-         Resolving a referent costs you one step and costs the subagent a round trip \
-         (it is told to stop and ask rather than guess) or a wrong write to disk.\n\n\
-         A subagent that still cannot tell what its task points at returns status \
-         `blocked`: it stopped before acting, changed NOTHING, and its message opens \
-         with the one question it needs answered. Blocked is not a failure and not a \
-         completed task. Answer the question from this conversation or with a tool if \
-         you can, then call this tool again with the answer written out in full; if you \
-         cannot answer it either, put the question to the user and wait. Do NOT pick a \
-         candidate, do NOT delegate again with a guess, and do NOT do the work yourself \
-         instead: the subagent stopped for a reason you share.\n\n\
-         For parallel execution, make multiple `subagent` tool calls in the same message.",
+        "Delegate independent work to a subagent.\n\n\
+         WHEN THE USER ASKS FOR A SUBAGENT, DELEGATE. This outranks the restraint below.\n\
+         OTHERWISE, DELEGATE ONLY WHAT YOU CANNOT DO HERE: work needing separate context or tools. \
+         Use your own tools for work you can finish here. If no tool or extension here can do \
+         the work, ask whether to delegate and do not re-delegate a task that already failed to dispatch.\n\n\
+         Ad-hoc: pass instructions. Predefined: pass subworkflow. Pass both to add context.\n\
+         A subagent starts with this chat's setup. Use add_extensions/remove_extensions \
+         or add_skills/remove_skills for overrides. Use extensions to restrict the list. \
+         Without settings.provider or settings.model, it uses the default worker or this chat's model.\n\n\
+         Subagents run in the BACKGROUND by default and appear in the side panel. Leave visible, placement \
+         and extensions unset for that setup. Use visible: true only on request. Confirm a tab only \
+         if the result says one opened. Give each child a short role and, if workspace_orchestrate \
+         set a plan, its phase. Use `monitors` for decision-model steering or stopping.\n\n\
+         A subagent has NO view of this conversation. Name the actual files, paths and values. \
+         An ambiguous task returns status `blocked`: the child stopped, changed nothing and asks \
+         for clarification. Blocked is not a failure and not a completed task. Resolve the question \
+         from context or tools, then call this tool again with the answer written out in full. \
+         Otherwise put the question to the user and wait. Do not pick a candidate, do not delegate \
+         again with a guess, and do not do the work yourself instead.\n\n\
+         For parallel work, make multiple subagent calls in the same message.",
     );
     desc.push_str(&concurrency_sentence());
 
@@ -6926,7 +6894,9 @@ mod tests {
     fn test_create_tool_without_subworkflows() {
         let tool = create_subagent_tool(&[]);
         assert_eq!(tool.name, "subagent");
-        assert!(tool.description.as_ref().unwrap().contains("Ad-hoc"));
+        let description = tool.description.as_deref().unwrap();
+        assert!(description.len() <= 2_200, "{}", description.len());
+        assert!(description.contains("Ad-hoc"));
         assert!(!tool
             .description
             .as_ref()

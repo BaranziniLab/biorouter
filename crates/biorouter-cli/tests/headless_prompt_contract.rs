@@ -192,6 +192,16 @@ fn assert_composed_override(prompt: &str) {
         prompt.contains("<tool-output untrusted=\"true\""),
         "{prompt}"
     );
+    assert_eq!(
+        prompt.matches("[BIOROUTER GUARDRAIL]").count(),
+        1,
+        "{prompt}"
+    );
+    assert_eq!(
+        prompt.matches("Never capture or read the screen").count(),
+        1,
+        "{prompt}"
+    );
     assert_eq!(prompt.matches(SYSTEM_MARKER).count(), 1, "{prompt}");
     assert!(
         !prompt.contains("shell_status"),

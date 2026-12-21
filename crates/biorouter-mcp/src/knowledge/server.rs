@@ -1158,27 +1158,11 @@ impl KnowledgeServer {
 
     #[tool(
         name = "kb_create_base",
-        description = "Create a new knowledge base. Choose its `format` now: it decides how pages \
-                       are written and checked for the life of the base, and this build has no \
-                       conversion between the two.\n\
-                       \n\
-                       - `okf` (the default) — the Open Knowledge Format v0.2. Open vocabulary: a \
-                       page's `type` is any word that fits, and links are ordinary markdown links. \
-                       Pick this for general-purpose memory, retrieval, development and design \
-                       notes, project and codebase context, meeting records, personal knowledge — \
-                       anything that is not biomedical.\n\
-                       - `biookf` — OKF v0.2 plus the BioOKF v0.5 profile: a controlled vocabulary \
-                       of 28 entity types and 35 relationship predicates, where every asserted \
-                       relationship carries provenance (how the claim is known, what produced it, \
-                       and which source page it came from). Pick this for biomedical literature, \
-                       curated biology, clinical or genomic knowledge, and for anything meant to \
-                       be exchanged with another institution or another BioOKF tool. It costs more \
-                       per page and buys a graph other people's tools can read.\n\
-                       \n\
-                       If the subject is not biomedical, choose `okf`: a biomedical vocabulary \
-                       does not make a non-biomedical base stricter, it makes it wrong, because \
-                       every page ends up typed `Other`. If you are unsure, ask the user; failing \
-                       that choose `okf`, which is the profile a BioOKF base is also valid under."
+        description = "Create a knowledge base. Its format cannot be changed later. Choose `okf` (default, open \
+                       vocabulary and Markdown links) when the subject is not biomedical. Choose `biookf` \
+                       for biomedical knowledge or BioOKF exchange. It uses a controlled vocabulary and \
+                       requires provenance on asserted relationships. If unsure, ask the user and default \
+                       to `okf` if the question remains unresolved."
     )]
     pub async fn kb_create_base(
         &self,
@@ -4204,7 +4188,15 @@ mod tests {
         }
 
         let description = tool.description.as_deref().unwrap_or_default();
-        for phrase in ["okf", "biookf", "biomedical", "not biomedical", "unsure"] {
+        assert!(description.len() <= 430, "{}", description.len());
+        for phrase in [
+            "okf",
+            "biookf",
+            "biomedical",
+            "not biomedical",
+            "unsure",
+            "cannot be changed",
+        ] {
             assert!(
                 description.contains(phrase),
                 "the description no longer teaches the choice: `{phrase}` is gone"

@@ -2221,11 +2221,13 @@ mod tests {
                 .with_checklist_enforcement(enforcement)
                 .with_todo_sidecar(true)
                 .build();
-            assert!(
-                offered.contains("Put\n  them in the `todo` field of your next real tool call"),
-                "{offered}"
-            );
+            assert!(offered.contains("Use the `todo` field of your next real tool call"));
             assert!(offered.contains(r#""todo": {"done": [2, 3]}"#));
+            assert!(offered.contains("If the call fails, send the update again"));
+            assert_eq!(
+                offered.matches("Update the checklist at milestones").count(),
+                1
+            );
 
             let absent = manager
                 .builder()
@@ -2233,20 +2235,28 @@ mod tests {
                 .build();
             assert!(!absent.contains("`todo` field"), "{absent}");
             assert!(!absent.contains("`todo.add` field"), "{absent}");
-            assert!(
-                absent.contains("Checklist and plan updates are bookkeeping, not work."),
-                "{absent}"
+            assert!(absent.contains("in the same message as real tool calls"));
+            assert_eq!(
+                absent.matches("Update the checklist at milestones").count(),
+                1
             );
-            assert!(absent.contains("in the same\n  message as real tool calls"));
         }
         let enforced_without_field = manager.builder().with_checklist_enforcement(true).build();
-        assert!(enforced_without_field.contains("report finished items with `todo__todo_update`"));
+        assert!(enforced_without_field.contains("report only `completed` and `blocked`"));
         let enforced_with_field = manager
             .builder()
             .with_checklist_enforcement(true)
             .with_todo_sidecar(true)
             .build();
-        assert!(enforced_with_field.contains("or the steps\n    in the `todo.add` field"));
+        assert!(enforced_with_field.contains("the `todo.add` field of your first tool call"));
+        assert!(enforced_with_field.contains("report only `done` and `blocked`"));
+        for prompt in [enforced_without_field, enforced_with_field] {
+            assert_eq!(
+                prompt.matches("That refusal happens once per turn").count(),
+                1
+            );
+            assert!(prompt.contains("say what each blocked item is waiting for"));
+        }
     }
 
     /// Contract test for the agentic-behavior clauses added to `system.md`.
@@ -2264,6 +2274,8 @@ mod tests {
             p.contains("The current date and time is 1970-01-01 00:00:00"),
             "current_date_time must render so the agent can judge what is 'recent'"
         );
+        assert_eq!(p.matches("<tool-output untrusted=\"true\"").count(), 1);
+        assert_eq!(p.matches("[BIOROUTER GUARDRAIL]").count(), 1);
         // Conciseness budget.
         assert!(p.contains("Be concise."), "missing conciseness clause");
         assert!(

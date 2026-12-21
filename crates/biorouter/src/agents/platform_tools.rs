@@ -286,39 +286,11 @@ pub fn ingest_source_tool() -> Tool {
     Tool::new(
         PLATFORM_INGEST_SOURCE_TOOL_NAME.to_string(),
         indoc! {r#"
-            Ingest documents, folders or URLs into a knowledge base.
+            Ingest files, folders, archives, pasted text or URLs into a knowledge base. Use this verified transactional pipeline for ingestion. Avoid hand-rolling ingestion with kb_add_raw_source and kb_write_page. Check the per-source result for curated pages. Folder and archive paths expand to readable files.
 
-            Use this whenever the user asks to "ingest", "digest", "add", "load"
-            or "read into" a knowledge base any file, folder, PDF, paper, note,
-            spreadsheet, page or link. It runs Biorouter's real ingestion
-            pipeline: it stages the raw source, opens a git transaction, runs the
-            bounded knowledge sub-agent to write curated wiki pages, validates
-            them, commits (or aborts and leaves the base untouched), rebuilds the
-            graph, and re-scans what it committed. The result reports, per source,
-            whether curated pages were actually written.
+            Pass `sources` for a batch or one of `path`, `url`, or `text` (optional `title`). A batch accepts path or URL strings and objects in the single-source form. Pass either `kb_id` or `new_kb_name`, or omit both for the chat's primary base. If none is set, the error lists choices.
 
-            ALWAYS use this instead of assembling pages yourself. Do NOT extract
-            text, call kb_add_raw_source, and then write pages with kb_write_page
-            in a script: that path has no transaction, no abort on failure and no
-            verification, and it is how ingestion ends with raw files on disk and
-            no knowledge in the base.
-
-            Sources — give either one or a batch:
-              - `sources`: a list. Each entry is a local path, an http(s) URL, or
-                an object with `path`, `url`, or `text` (+ optional `title`).
-              - or a single `path`, `url`, or `text` (+ `title`).
-            A folder or archive path is expanded to the readable files inside it.
-
-            Choose a target with exactly one of:
-              - `kb_id`: an existing knowledge base, or
-              - `new_kb_name`: create a new knowledge base with this display name.
-            If neither is given it uses this chat's primary knowledge base; if the
-            chat has no primary, the error lists the bases you can pass.
-
-            The ingest runs on this chat's model unless you pass `model`. If the
-            chat's model cannot drive the pipeline's tools, this tool says so and
-            ingests nothing — it never moves the work to a different provider on
-            its own.
+            Defaults to this chat's model. Set `model` on request or if the current model cannot drive ingestion. The tool never changes provider on its own.
         "#}
         .to_string(),
         object!({
@@ -469,47 +441,13 @@ pub fn report_bug_tool() -> Tool {
     Tool::new(
         PLATFORM_REPORT_BUG_TOOL_NAME.to_string(),
         indoc! {r#"
-            Report a bug in Biorouter itself to its issue tracker.
+            Report defects in Biorouter itself. Use for `/bug` or an explicit request to file a Biorouter issue.
 
-            Use this when the user types `/bug`, says "report a bug", "file an
-            issue", "something is broken in Biorouter", or describes Biorouter
-            misbehaving and asks you to tell someone. This is for defects in
-            Biorouter — the app, the agent, an extension, the interface — not
-            for problems in the user's own code or data.
+            Start with `action: "analyze"` every time. It inspects failures and gives version-specific guidance for checking the docs and source. It files nothing. If the problem is unclear, ask a specific question and wait, then analyze again with the user's words in `description`. Treat deliberate privacy or permission refusals as expected unless the user says the wrong thing was refused.
 
-            Call it TWICE.
+            Then use `action: "file"` with the observed facts, known steps, expected behavior and an evidence-based `suspected_cause`. If the cause is unknown, say what you checked and what you could not verify. The tool adds environment details and failures.
 
-            1. `action: "analyze"` first, always. It reads this chat's own
-               record of failed tool calls, grades them, and hands back the
-               environment, the failure list, and how to check the behaviour
-               against Biorouter's documentation and source code before you
-               write. It files nothing.
-               - If it says it cannot tell what went wrong, ASK THE USER what
-                 they want to report and wait for their answer, then call
-                 `analyze` again with their words as `description`. Do not
-                 invent a report from the failures it listed. Ask a specific
-                 question naming what you can see.
-               - If a failure is labelled as a deliberate refusal, that is
-                 Biorouter's privacy or permission boundary working. Do not
-                 file it unless the user says the wrong thing was refused.
-
-            2. `action: "file"` with the report you wrote: `title`,
-               `description` (what was observed: facts only), `steps` to
-               reproduce, `expected`, `suspected_cause` (your diagnosis,
-               grounded in evidence; if nothing grounds one, say so there,
-               with what you checked and could not check, rather than
-               guess), and `additional` context.
-
-            Biorouter adds the version, OS, provider, model, enabled extensions
-            and the failure list itself — do not repeat them. It removes home
-            paths, usernames and anything credential-shaped, refuses the report
-            if identifying material survives, and requires the user to approve
-            the exact text before anything is published. A GitHub issue is
-            public and permanent. A private chat can publish only one exact
-            reviewed report to the fixed Biorouter tracker after the person
-            clicks Allow once on the trusted approval card. This keeps the
-            chat private and never publishes its transcript or diagnostics
-            bundle. A chat message alone cannot authorize publication.
+            Publication is public and permanent. The tool redacts identifying material and refuses if any survives. A private chat may publish one exact reviewed report to the fixed Biorouter tracker only after the user selects Allow on the trusted approval card. Chat messages cannot authorize publication. The tool never publishes the chat transcript or diagnostics bundle.
         "#}
         .to_string(),
         object!({
@@ -758,12 +696,26 @@ mod tests {
             assert!(props.contains_key(key), "the schema must offer `{key}`");
         }
         let description = tool.description.as_deref().unwrap_or_default();
+        assert!(description.len() <= 780, "{}", description.len());
         assert!(
             description.contains("kb_write_page"),
             "the description must name the primitive it is replacing, or the model \
              reaches for it anyway"
         );
     }
+
+    #[test]
+    fn bug_report_description_keeps_analysis_and_approval_explicit() {
+        let tool = report_bug_tool();
+        let description = tool.description.as_deref().unwrap();
+        assert!(description.len() <= 1_250, "{}", description.len());
+        let analyze = description.find("action: \"analyze\"").unwrap();
+        let file = description.find("action: \"file\"").unwrap();
+        assert!(analyze < file);
+        assert!(description.contains("trusted approval card"));
+        assert!(description.contains("Chat messages cannot authorize publication"));
+    }
+
     // The guard that stood here — `no_test_parks_the_session_blob_flag_in_
     // the_process_environment` — was absorbed into the table-driven
     // `model::tests::no_test_parks_a_shared_setting_in_the_process_environment`,

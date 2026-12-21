@@ -3,9 +3,8 @@
 {% endmacro %}
 # Current Tool State
 
-Capabilities are tool surfaces shipped with Biorouter. They are not extensions. Extensions are user-installed or
-third-party connectors. The sections below are authoritative for this turn; do not infer current availability from
-earlier messages or tool calls. Where a section has a `Tools:` line, call or claim only the tools that line lists.
+Capabilities ship with Biorouter. Extensions are user-installed or third-party connectors. Use the lists below
+for this turn's availability, and call or claim only the tools listed on each `Tools:` line.
 {% if not copilot_tools_available %}
 
 Never capture or read the screen, windows or apps, or send them clicks or keys, through the shell
@@ -63,9 +62,6 @@ including the built-in **Soul** base, first.
 {% endif %}
 
 # Loaded Extensions
-
-Conversation history may mention extensions that are no longer loaded. Only the extensions listed here are available
-for this turn.
 
 {% if extensions %}
 

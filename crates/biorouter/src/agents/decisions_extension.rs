@@ -130,28 +130,17 @@ const CANCELLED: &str =
     "The decide call was cancelled. Chunks already answered are in the decision history.";
 
 const DECIDE_DESCRIPTION: &str = concat!(
-    "Ask a fast decision model typed questions about many pieces of text at once and get ",
-    "probabilities back, not prose. Use it to screen or sort a large input (clinical notes, ",
-    "files or functions, document sections, table rows): it answers in tens of milliseconds ",
-    "per piece, so do not read hundreds of pieces yourself or call it once per piece.\n",
-    "- Split the input along natural boundaries (one note, one function or file, one ",
-    "section), each chunk within the size decision_models gives for the model (in tokens and ",
-    "in characters of prose or of numbers, which take far more tokens; it also says which ",
-    "model is used when `model` is left out), each with an id you can find it by again.\n",
-    "- Put every question for a chunk in ONE call: the questions share the chunk, which is ",
-    "read once. Up to 16 questions and 200 chunks per call.\n",
-    "- type is yes_no (the default), choice (options: name to meaning) or score (1 to 10 ",
-    "levels, lowest first). A threshold marks a pass: P(yes), P(pass_option), or ",
-    "P(at_least_level or higher).\n",
-    "- A decision model only picks among the answers you offer: it never extracts a value, ",
-    "quotes or explains. To get a value, ask whether a chunk states one, then read those ",
-    "chunks yourself. Its probabilities can be wrong: read the chunks the result lists under ",
-    "review before you report them.\n",
-    "- For a screen, spell out abbreviations in the question and make it a choice whose ",
-    "options yes and no each say what they mean in one sentence, with a threshold near 0.5 ",
-    "and pass_option yes (has_ms below). A higher threshold fails true cases; the review list ",
-    "catches the rest.\n",
-    "- To have another model re-check only the unsure answers in the same call, add escalate ",
+    "Screen or sort many pieces of text with typed questions and probabilities. Split at ",
+    "natural boundaries, give chunks stable ids and use decision_models for model limits ",
+    "and defaults. Put every question for a chunk in ONE call (up to 16 questions, 200 chunks).\n",
+    "Types: yes_no (default), choice (option names mapped to meanings), or score ",
+    "(1–10 levels, lowest first). Thresholds use P(yes), P(pass_option), or ",
+    "P(at_least_level or higher). A decision model only picks among the answers you offer. ",
+    "For extraction, ask if the value is stated, then read matching chunks. Read the chunks ",
+    "it lists under review before reporting.\n",
+    "For screening, spell out abbreviations. Use choice with full yes/no meanings, ",
+    "pass_option yes and a threshold near 0.5. A higher threshold can miss true cases; ",
+    "the review list catches the rest. To recheck unsure answers, add escalate ",
     "{\"model\": \"<another decision model>\", \"below\": 0.8}.\n",
     "Example, 600 neurology notes: questions {\"has_ms\": {\"type\": \"choice\", ",
     "\"instructions\": \"Does this note state the patient has multiple sclerosis (MS, RRMS, ",
@@ -159,15 +148,10 @@ const DECIDE_DESCRIPTION: &str = concat!(
     "SPMS or PPMS).\", \"no\": \"The patient does not have multiple sclerosis.\"}, ",
     "\"threshold\": 0.5, \"pass_option\": \"yes\"}, \"edss_stated\": {\"instructions\": \"Is an ",
     "EDSS (Expanded Disability Status Scale) score stated in this note?\", \"threshold\": 0.5}} ",
-    "over chunks [{\"id\": \"note-0001\", \"text\": \"...\"}] in three calls of 200; then build ",
-    "the cohort from the has_ms passes after reading its review list, and read only the ",
-    "edss_stated notes to extract the EDSS value.\n",
-    "Privacy: a private chat can use only private decision models (on this computer or at ",
-    "the user's institution), for escalate too; a public one is refused before anything is ",
-    "sent.\n",
-    "The result summarises each question (passes, highest probability, passing ids, ids to ",
-    "review) and lists every low-confidence id. Every call, with the text it read, is in the ",
-    "chat's decision history."
+    "over chunks [{\"id\": \"note-0001\", \"text\": \"...\"}] in batches of 200. ",
+    "Read the cohort's review list and extract EDSS only from matching notes.\n",
+    "Privacy: a private chat can use only private decision models, for escalate too. ",
+    "Public models are refused before sending text. Calls and input text are saved to decision history."
 );
 
 const DECISION_MODELS_DESCRIPTION: &str = concat!(
@@ -5416,8 +5400,7 @@ mod tests {
         let decide = tools.iter().find(|t| t.name == "decide").unwrap();
         let description = decide.description.as_deref().unwrap_or_default();
         let schema = serde_json::to_string(&decide.input_schema).unwrap();
-        // Measured 2026-11-12 with `escalate` and `only_ids`: 2,775 and 4,330.
-        assert!(description.len() <= 2_800, "{}", description.len());
+        assert!(description.len() <= 2_050, "{}", description.len());
         assert!(schema.len() <= 4_400, "{}", schema.len());
     }
 
