@@ -52,7 +52,7 @@ async fn run_cli(root: &Path, binary: &Path, args: &[&str], agent_shell: bool) -
     }
     tokio::time::timeout(Duration::from_secs(15), command.output())
         .await
-        .expect("CLI should exit promptly")
+        .unwrap_or_else(|_| panic!("CLI timed out for {args:?} with agent_shell={agent_shell}"))
         .expect("CLI should run")
 }
 
@@ -141,7 +141,10 @@ async fn crew_status_in_an_agents_shell_never_uses_the_key() {
                     Ok::<_, std::convert::Infallible>(response)
                 }
             });
+            // Discovery and authenticated requests use separate connections. This
+            // single-task fixture must finish one response before accepting the next.
             let _ = http1::Builder::new()
+                .keep_alive(false)
                 .serve_connection(TokioIo::new(stream), service)
                 .await;
         }
