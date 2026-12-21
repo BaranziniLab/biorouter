@@ -113,13 +113,12 @@ pub(super) async fn render_vega_lite(
 fn marked_preview(png: String, id: &str, placement: Placement) -> Content {
     let mut preview = Content::image(png, "image/png").with_audience(vec![Role::Assistant]);
     if let RawContent::Image(image) = &mut preview.raw {
+        let mut review = json!(placement);
+        review["id"] = json!(id);
         image.meta = Some(Meta(
             [
                 (PREVIEW_META.to_owned(), json!(true)),
-                (
-                    FIGURE_REVIEW_META.to_owned(),
-                    json!({"id": id, "hint": placement}),
-                ),
+                (FIGURE_REVIEW_META.to_owned(), review),
             ]
             .into_iter()
             .collect(),
@@ -131,23 +130,33 @@ fn marked_preview(png: String, id: &str, placement: Placement) -> Content {
 pub const FIGURE_REVIEW_META: &str = "io.biorouter/figure-review";
 
 #[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "hint", rename_all = "snake_case")]
 enum Placement {
     Clear,
     Labels,
     Point,
-    VerticalRule,
-    HorizontalRule,
+    VerticalRule { label: u8, left: u16, right: u16 },
+    HorizontalRule { label: u8, above: u16, below: u16 },
 }
 
 impl Placement {
-    fn advice(self) -> &'static str {
+    fn advice(self) -> String {
         match self {
-            Self::Clear => "",
-            Self::Labels => " Check whether labels overlap. If so, separate them.",
-            Self::Point => " Check whether a label covers a point. If so, offset the text mark.",
-            Self::VerticalRule => " A vertical rule crosses a label's bounds. Inspect the intersection. Unless intentional, move the label to the other side with mark.align and mark.dx.",
-            Self::HorizontalRule => " A horizontal rule crosses a label's bounds. Inspect the intersection. Unless intentional, move the label to the other side with mark.baseline and mark.dy.",
+            Self::Clear => String::new(),
+            Self::Labels => " Check whether labels overlap. If so, separate them.".into(),
+            Self::Point => {
+                " Check whether a label covers a point. If so, offset the text mark.".into()
+            }
+            Self::VerticalRule { label, left, right } => format!(
+                r#" Check visible data label {label} (scene order). Its box spans {left} px left and {right} px right of a vertical rule. If unintended, move only that label clear. For an anchor left of the rule, try align:"right", dx:-8 on that text mark."#
+            ),
+            Self::HorizontalRule {
+                label,
+                above,
+                below,
+            } => format!(
+                r#" Check visible data label {label} (scene order). Its box spans {above} px above and {below} px below a horizontal rule. If unintended, move only that label clear. For an anchor above the rule, try baseline:"bottom", dy:-8 on that text mark."#
+            ),
         }
     }
 
@@ -171,7 +180,13 @@ pub fn preview_revision_instruction(review: &Value) -> Option<String> {
     {
         return None;
     }
-    let placement: Placement = serde::Deserialize::deserialize(review.get("hint")?).ok()?;
+    if review
+        .get("label")
+        .is_some_and(|label| !matches!(label.as_u64(), Some(1..=128)))
+    {
+        return None;
+    }
+    let placement: Placement = serde::Deserialize::deserialize(review).ok()?;
     Some(placement.revision(id))
 }
 
@@ -196,17 +211,21 @@ fn visible_boxes(items: &Value) -> impl Iterator<Item = ([f64; 4], Option<&str>)
         })
 }
 
-fn crosses_label([left, top, right, bottom]: [f64; 4], [l, t, r, b]: [f64; 4]) -> bool {
+fn crossing_extents(
+    [left, top, right, bottom]: [f64; 4],
+    [l, t, r, b]: [f64; 4],
+) -> Option<(u16, u16)> {
     let width = right - left;
     let height = bottom - top;
     let center_x = left.midpoint(right);
     let label_height = b - t;
-    width <= 4.0
+    (width <= 4.0
         && height >= 4.0 * width
         && center_x >= l + 3.0
         && center_x <= r - 3.0
         && top <= t + 0.25 * label_height
-        && bottom >= b - 0.25 * label_height
+        && bottom >= b - 0.25 * label_height)
+        .then(|| ((center_x - l).round() as u16, (r - center_x).round() as u16))
 }
 
 fn placement_hint(marks: &Value) -> Placement {
@@ -221,13 +240,17 @@ fn placement_hint(marks: &Value) -> Placement {
     let rules: Vec<_> = visible_boxes(&marks["rule"])
         .map(|(bounds, _)| bounds)
         .collect();
-    for &([l, t, r, b], _) in &labels {
+    for (label, &([l, t, r, b], _)) in (1u8..).zip(&labels) {
         for &[x1, y1, x2, y2] in &rules {
-            if crosses_label([x1, y1, x2, y2], [l, t, r, b]) {
-                return Placement::VerticalRule;
+            if let Some((left, right)) = crossing_extents([x1, y1, x2, y2], [l, t, r, b]) {
+                return Placement::VerticalRule { label, left, right };
             }
-            if crosses_label([y1, x1, y2, x2], [t, l, b, r]) {
-                return Placement::HorizontalRule;
+            if let Some((above, below)) = crossing_extents([y1, x1, y2, x2], [t, l, b, r]) {
+                return Placement::HorizontalRule {
+                    label,
+                    above,
+                    below,
+                };
             }
         }
     }
@@ -650,16 +673,18 @@ mod tests {
         let label = json!([10, 10, 30, 30, "sample"]);
         for rule in [json!([18, 0, 22, 40]), json!([19.5, 15, 20.5, 25])] {
             let marks = json!({"text": [label], "rule": [rule]});
-            assert_eq!(
-                placement_hint(&marks).advice(),
-                " A vertical rule crosses a label's bounds. Inspect the intersection. Unless intentional, move the label to the other side with mark.align and mark.dx."
+            let advice = placement_hint(&marks).advice();
+            assert!(
+                advice.contains("vertical rule") && advice.contains("dx:-8"),
+                "{advice}"
             );
         }
         for rule in [json!([0, 18, 40, 22]), json!([15, 19.5, 25, 20.5])] {
             let marks = json!({"text": [label], "rule": [rule]});
-            assert_eq!(
-                placement_hint(&marks).advice(),
-                " A horizontal rule crosses a label's bounds. Inspect the intersection. Unless intentional, move the label to the other side with mark.baseline and mark.dy."
+            let advice = placement_hint(&marks).advice();
+            assert!(
+                advice.contains("horizontal rule") && advice.contains("dy:-8"),
+                "{advice}"
             );
         }
     }
@@ -670,7 +695,40 @@ mod tests {
             "text": [[40, 5, 140, 17, "event"], [0, 14, 60, 26, "peak"]],
             "rule": [[33, 0, 35, 100]],
         });
-        assert!(matches!(placement_hint(&marks), Placement::VerticalRule));
+        assert!(matches!(
+            placement_hint(&marks),
+            Placement::VerticalRule { label: 2, .. }
+        ));
+    }
+
+    #[test]
+    fn vega_revision_rule_crossings_locate_the_label_without_copying_its_text() {
+        let marks = json!({
+            "text": [null, [40, 5, 140, 17, "PRIVATE-NOTE"], [0, 14, 60, 26, "PRIVATE-PEAK"]],
+            "rule": [[33, 0, 35, 100]],
+        });
+        let image = marked_preview("png".into(), "fig-label", placement_hint(&marks));
+        let meta = image.as_image().unwrap().meta.as_ref().unwrap();
+        let review = meta.0.get(FIGURE_REVIEW_META).unwrap();
+        let guidance = preview_revision_instruction(review).unwrap();
+        assert!(
+            guidance.contains("label 2")
+                && guidance.contains("34 px left")
+                && guidance.contains("26 px right"),
+            "{guidance}"
+        );
+        assert!(guidance.contains("fig-label") && !guidance.contains("PRIVATE"));
+        assert!(!review.to_string().contains("PRIVATE"));
+        for label in [0, 129] {
+            let mut forged = review.clone();
+            forged["label"] = json!(label);
+            assert!(preview_revision_instruction(&forged).is_none());
+        }
+        for invalid in [json!(-1), json!(999_999), json!("PRIVATE"), Value::Null] {
+            let mut forged = review.clone();
+            forged["left"] = invalid;
+            assert!(preview_revision_instruction(&forged).is_none());
+        }
     }
 
     #[test]
