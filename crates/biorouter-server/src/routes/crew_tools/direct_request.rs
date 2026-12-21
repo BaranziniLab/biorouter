@@ -19,7 +19,8 @@ pub(super) fn bind_saved_intent(intent: Intent, saved: &[Connection]) -> Option<
         Intent::Install { .. } => return None,
     };
 
-    let (_, id) = super::super::crew::names::choose_connection(saved, Some(selector), true).ok()?;
+    let selector = (!selector.is_empty()).then_some(selector.as_str());
+    let (_, id) = super::super::crew::names::choose_connection(saved, selector, true).ok()?;
     let connection = unique_id(saved, id.as_deref()?)?;
     match intent {
         Intent::Connect { .. } => connect_intent(connection),

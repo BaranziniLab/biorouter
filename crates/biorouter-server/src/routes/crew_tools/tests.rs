@@ -799,6 +799,33 @@ fn a_direct_crew_request_pins_the_account_workspace_and_message() {
     assert!(bind_saved_intent(send(channel), &[original, changed]).is_none());
 }
 
+#[test]
+fn an_unnamed_direct_crew_request_needs_exactly_one_verified_saved_connection() {
+    use super::direct_request::{bind_saved_intent, connect_intent, send_intent};
+    use biorouter::permission::direct_request::Intent;
+
+    let unverified = saved("lab", "alice@leo");
+    let mut verified = unverified.clone();
+    verified.workspace_public_key =
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a".into();
+    let mut other = verified.clone();
+    other.name = "other".to_owned();
+    other.id = "other-id".to_owned();
+
+    let connection = connect_intent(&verified).expect("verified saved connection");
+    let send = send_intent(&verified, "general", "ready").expect("verified saved connection");
+    for (text, expected) in [
+        ("launch Crew", connection),
+        ("send “ready” to #general on Crew", send),
+    ] {
+        let parsed = Intent::parse(text).expect("explicit request without a connection name");
+        assert!(bind_saved_intent(parsed.clone(), &[]).is_none());
+        assert!(bind_saved_intent(parsed.clone(), std::slice::from_ref(&unverified)).is_none());
+        assert!(bind_saved_intent(parsed.clone(), &[verified.clone(), other.clone()]).is_none());
+        assert!(bind_saved_intent(parsed, std::slice::from_ref(&verified)) == Some(expected));
+    }
+}
+
 /// Opening a workspace this computer already saved under another login says so on its card
 /// and names that connection, rather than naming the checked login and its role.
 #[test]

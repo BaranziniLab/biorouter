@@ -211,8 +211,8 @@ agent-supplied download URL or shells out to install. Credentials are entered in
 BioRouter's own dialog; the agent receives key names and status, never values.
 
 In an eligible desktop chat in **Completely Autonomous** mode, send a single
-plain-text request such as `Install BAAM extension biorouter-biomcp`, using the
-exact registry ID. The request can authorize a first install of a public,
+plain-text request such as `Install biorouter-biomcp from BAAM` or
+`Install BAAM extension biorouter-biomcp`. Name BAAM and use the exact registry ID. The request can authorize a first install of a public,
 first-party package whose live BAAM listing matches the listing bundled with
 Biorouter and whose archive matches the built-in checksum. This installs the
 extension disabled and leaves optional settings unset. Update, replacement,

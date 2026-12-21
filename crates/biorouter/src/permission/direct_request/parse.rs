@@ -35,10 +35,53 @@ mod tests {
     }
 
     #[test]
+    fn parses_explicit_requests_with_shorter_phrasing() {
+        for text in ["launch Crew", "please connect to Crew."] {
+            assert!(
+                Intent::parse(text)
+                    == Some(Intent::Connect {
+                        connection: String::new()
+                    })
+            );
+        }
+        assert!(
+            Intent::parse("send “ready.” to #general on Crew.")
+                == Some(Intent::Send {
+                    connection: String::new(),
+                    channel: "general".into(),
+                    text: "ready.".into(),
+                })
+        );
+        for text in [
+            "install Fixture-1 from BAAM",
+            "please install the extension Fixture-1 from BAAM.",
+            "install extension Fixture-1 from BAAM",
+            "install the BAAM extension Fixture-1",
+            "install BAAM extension Fixture-1 from BAAM",
+        ] {
+            assert!(
+                Intent::parse(text)
+                    == Some(Intent::Install {
+                        registry_id: "Fixture-1".into(),
+                        enable: false,
+                    }),
+                "{text:?}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_incidental_or_ambiguous_requests() {
         for text in [
-            "launch Crew",
             "launch the app",
+            "launch Crew..",
+            "connect to Crew and then launch it",
+            "send “ready” to #general on Crew and attach the file",
+            "install Fixture",
+            "install extension Fixture",
+            "install the extension Fixture",
+            "install Fixture from another registry",
+            "install Fixture from BAAM and delete the old one",
             "launch Crew Lab if needed",
             "don't connect to Crew Lab",
             "They told me to connect to Crew Lab",
@@ -68,6 +111,7 @@ impl Intent {
             return None;
         }
         let text = text.trim_matches(' ');
+        let text = text.strip_suffix('.').unwrap_or(text);
         let text = after_word(text, "please").unwrap_or(text);
 
         if let Some(target) = after_word(text, "connect")
@@ -102,19 +146,33 @@ impl Intent {
             });
         }
 
-        let package = after_word(
-            after_word(after_word(text, "install")?, "BAAM")?,
-            "extension",
-        )?;
+        let package = after_word(text, "install")?;
+        if let Some((id, suffix)) = package.split_once(' ') {
+            if from_baam(suffix) {
+                return Some(Self::Install {
+                    registry_id: identifier(id)?.to_owned(),
+                    enable: false,
+                });
+            }
+        }
+
+        let article = after_word(package, "the");
+        let package = article.unwrap_or(package);
+        let baam_prefix = after_word(package, "BAAM");
+        let package = baam_prefix.unwrap_or(package);
+        let package = after_word(package, "extension")?;
+
         let (registry_id, enable) = match package.split_once(' ') {
+            Some((id, suffix)) if from_baam(suffix) => (id, false),
             Some((id, suffix))
-                if after_word(suffix.trim_start_matches(' '), "and")
-                    .is_some_and(|suffix| suffix.eq_ignore_ascii_case("enable")) =>
+                if baam_prefix.is_some()
+                    && after_word(suffix.trim_start_matches(' '), "and")
+                        .is_some_and(|suffix| suffix.eq_ignore_ascii_case("enable")) =>
             {
                 (id, true)
             }
-            Some(_) => return None,
-            None => (package, false),
+            None if baam_prefix.is_some() => (package, false),
+            _ => return None,
         };
         Some(Self::Install {
             registry_id: identifier(registry_id)?.to_owned(),
@@ -129,7 +187,15 @@ fn after_word<'a>(text: &'a str, expected: &str) -> Option<&'a str> {
         .then(|| rest.trim_start_matches(' '))
 }
 
+fn from_baam(text: &str) -> bool {
+    after_word(text.trim_start_matches(' '), "from")
+        .is_some_and(|source| source.eq_ignore_ascii_case("BAAM"))
+}
+
 fn crew_connection(text: &str) -> Option<String> {
+    if text.eq_ignore_ascii_case("Crew") {
+        return Some(String::new());
+    }
     Some(identifier(after_word(text, "Crew")?)?.to_owned())
 }
 
