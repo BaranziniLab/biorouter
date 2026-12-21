@@ -31,7 +31,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -40,7 +40,7 @@ use tokio::sync::{watch, Mutex};
 use tokio::task::JoinSet;
 
 use super::shell::{configure_shell_command, shell_kind, ShellConfig, ShellKind};
-use crate::active_work::{active_work, ActiveWorkKind};
+use crate::active_work::{active_work, ActiveWorkKind, JobOutcome};
 
 /// Cap a single job's captured output so a runaway process cannot exhaust
 /// memory. Matches the foreground shell's 400 KB ceiling.
@@ -57,10 +57,10 @@ const MAX_PARTIAL_LINE_BYTES: usize = 64 * 1024;
 /// and characters; past either, only a head and a tail of it.
 const STATUS_INLINE_MAX_LINES: usize = 100;
 const STATUS_INLINE_MAX_CHARS: usize = 8_000;
-const STATUS_HEAD_LINES: usize = 20;
-const STATUS_HEAD_MAX_CHARS: usize = 2_000;
-const STATUS_TAIL_LINES: usize = 60;
-const STATUS_TAIL_MAX_CHARS: usize = 5_000;
+pub(super) const STATUS_HEAD_LINES: usize = 20;
+pub(super) const STATUS_HEAD_MAX_CHARS: usize = 2_000;
+pub(super) const STATUS_TAIL_LINES: usize = 60;
+pub(super) const STATUS_TAIL_MAX_CHARS: usize = 5_000;
 /// Files holding the raw text a cut result covered, kept per job; the oldest
 /// goes when another is made.
 const MAX_SPILLS_PER_JOB: usize = 4;
@@ -106,6 +106,27 @@ enum JobStatus {
 }
 
 impl JobStatus {
+    fn outcome(&self) -> JobOutcome {
+        match self {
+            Self::Running => unreachable!("only terminal jobs have outcomes"),
+            Self::Exited(0) => JobOutcome::Completed,
+            Self::Exited(code) => JobOutcome::Failed {
+                code: "exit_status".into(),
+                message: format!("Shell command exited with status {code}."),
+            },
+            Self::Ended(reason) => JobOutcome::Failed {
+                code: if reason == "terminated by signal" {
+                    "signal"
+                } else {
+                    "wait_failed"
+                }
+                .into(),
+                message: format!("Shell command ended ({reason})."),
+            },
+            Self::Killed => JobOutcome::Cancelled,
+        }
+    }
+
     fn is_terminal(&self) -> bool {
         !matches!(self, JobStatus::Running)
     }
@@ -467,7 +488,7 @@ fn reserve_log_bytes(in_use: &AtomicU64, cap: u64, bytes: u64) -> bool {
 
 /// What `shell` tells the model about a background job it just started.
 pub struct StartReport {
-    pid: Option<u32>,
+    label: String,
     log_path: Option<PathBuf>,
     log_error: Option<String>,
     /// Set when the job ended inside the start window.
@@ -482,33 +503,33 @@ struct EarlyEnd {
 }
 
 impl StartReport {
-    /// The reply text, and the status line when the job failed (which makes the
-    /// call an error, as a failed foreground command is).
-    ///
-    /// A running job's reply keeps "Started background job job-N." as its first
-    /// sentence, because Code Execution guidance reads the id from it, and it
-    /// names the log before `shell_status`, which a roster may not grant.
+    pub(super) fn running_result(&self, id: &str) -> Option<serde_json::Value> {
+        if self.ended.is_some() {
+            return None;
+        }
+        let mut result = serde_json::json!({"job_id": id, "kind": "shell"});
+        if let Some(path) = &self.log_path {
+            result["log_path"] = serde_json::json!(path.to_string_lossy());
+        }
+        Some(result)
+    }
+
+    /// The reply text and, for a failed early end, its error line.
     pub fn reply(&self, id: &str, window: std::time::Duration) -> (String, Option<String>) {
         let Some(ended) = &self.ended else {
-            let group = self
-                .pid
-                .map(|pid| format!(" as process group {pid}"))
-                .unwrap_or_default();
             let observe = match (&self.log_path, &self.log_error) {
                 (Some(path), _) => format!(
-                    "Its output goes to the log file {path}; read it with `{read}`. When the job ends, the file's last line says how, as in `[biorouter: background job {id} exited with status N]`. If you have shell_status, it can also show the job's new output or wait for it to finish (timeout_secs), and shell_kill stops it.",
+                    "Its output and exit status go to the log file {path}; read it with `{read}`.",
                     path = path.display(),
                     read = read_log_command(path, shell_kind()),
                 ),
                 (None, error) => format!(
-                    "Its output could not be written to a log file ({}), so read it with shell_status if you have it; shell_kill stops it.",
+                    "Its output could not be written to a log file ({}).",
                     error.as_deref().unwrap_or("unknown error")
                 ),
             };
             return (
-                format!(
-                    "Started background job {id}. It keeps running across tool calls{group}. {observe}"
-                ),
+                format!("Started background job {id} ({}). {observe}", self.label),
                 None,
             );
         };
@@ -584,6 +605,7 @@ struct Job {
     /// `Ended` when `wait()` returns.
     killed: Arc<AtomicBool>,
     process_exited: Arc<AtomicBool>,
+    waiters: Arc<AtomicUsize>,
     /// Flips to `true` once the job reaches a terminal state; `wait` parks on
     /// this race-free instead of polling.
     done_rx: watch::Receiver<bool>,
@@ -667,6 +689,7 @@ impl BackgroundJobs {
         let output = Arc::new(Mutex::new(output));
         let killed = Arc::new(AtomicBool::new(false));
         let process_exited = Arc::new(AtomicBool::new(false));
+        let waiters = Arc::new(AtomicUsize::new(0));
         let (done_tx, done_rx) = watch::channel(false);
 
         let mut readers = JoinSet::new();
@@ -685,11 +708,12 @@ impl BackgroundJobs {
             let exited_for_cancel = process_exited.clone();
             let pid_for_cancel = pid;
             let identity_for_cancel = identity.clone();
-            active_work().register(
+            active_work().register_job(
                 ActiveWorkKind::BackgroundJob,
                 format!("{id}: {label}"),
                 Some(command.to_string()),
                 session_id,
+                id.clone(),
                 Some(Arc::new(move || {
                     killed_for_cancel.store(true, Ordering::SeqCst);
                     if !exited_for_cancel.load(Ordering::SeqCst) {
@@ -704,11 +728,12 @@ impl BackgroundJobs {
         let status_for_sup = status.clone();
         let killed_for_sup = killed.clone();
         let pid_for_sup = pid;
-        let reg_id_for_sup = reg_id.clone();
+        let waiters_at_exit = waiters.clone();
         let output_for_sup = output.clone();
         let exited_for_sup = process_exited.clone();
         tokio::spawn(async move {
             let wait_result = child.wait().await;
+            let seen_by_waiter = waiters_at_exit.load(Ordering::SeqCst) != 0;
             exited_for_sup.store(true, Ordering::SeqCst);
             let terminal = match wait_result {
                 Ok(st) => match st.code() {
@@ -732,7 +757,8 @@ impl BackgroundJobs {
             if let Some(pid) = pid_for_sup {
                 remove_job_pidfile(pid);
             }
-            active_work().deregister(&reg_id_for_sup);
+            let outcome = status_for_sup.lock().await.outcome();
+            active_work().finish_job(&reg_id, outcome, seen_by_waiter);
             let _ = done_tx.send(true);
         });
 
@@ -746,6 +772,7 @@ impl BackgroundJobs {
             output,
             killed,
             process_exited,
+            waiters,
             done_rx,
         });
         self.jobs.lock().await.insert(id.clone(), job);
@@ -772,13 +799,23 @@ impl BackgroundJobs {
             unread.text
         } else {
             let spill = keep_spill(&job.output, &unread.raw).await;
-            bounded_preview(&unread.text, spill, log_path.as_deref())
+            bounded_preview(
+                &head_tail_preview(&unread.text),
+                &format!(
+                    "{} lines and {} characters",
+                    unread.text.lines().count(),
+                    unread.text.chars().count()
+                ),
+                spill,
+                log_path.as_deref(),
+            )
         };
         body.push_str(&notices);
         body
     }
 
     /// Status + only-new-output snapshot for a job.
+    #[cfg(test)]
     pub async fn snapshot(&self, id: &str) -> Result<String, String> {
         let job = self.job(id).await?;
         Ok(Self::snapshot_receipt(id, &job).await.text)
@@ -811,10 +848,7 @@ impl BackgroundJobs {
             job.label,
             status.describe()
         );
-        SnapshotReceipt {
-            text,
-            terminal: status.is_terminal(),
-        }
+        SnapshotReceipt { text, status }
     }
 
     /// The process-group advisory (issue #523) for a running job that printed
@@ -841,9 +875,19 @@ impl BackgroundJobs {
     }
 
     /// Watch a job for up to `dur_secs`, returning early when it exits.
+    #[cfg(test)]
     pub async fn wait(&self, id: &str, dur_secs: u64) -> Result<String, String> {
+        Ok(self.status_receipt(id, Some(dur_secs)).await?.text)
+    }
+
+    pub(super) async fn status_receipt(
+        &self,
+        id: &str,
+        timeout: Option<u64>,
+    ) -> Result<SnapshotReceipt, String> {
         let job = self.job(id).await?;
-        if !job.status.lock().await.is_terminal() {
+        if let Some(dur_secs) = timeout {
+            let _waiter = StatusWaiter::new(&job.waiters);
             let mut rx = job.done_rx.clone();
             let _ = tokio::time::timeout(
                 std::time::Duration::from_secs(dur_secs),
@@ -851,15 +895,17 @@ impl BackgroundJobs {
             )
             .await;
         }
-        let receipt = Self::snapshot_receipt(id, &job).await;
-        if receipt.terminal {
-            Ok(format!("{}\n\nThe job has finished.", receipt.text))
-        } else {
-            Ok(format!(
-                "{}\n\nStill running after {dur_secs}s. The job was NOT killed. Call shell_status again to keep watching, or do other work and check back.",
-                receipt.text
-            ))
+        let mut receipt = Self::snapshot_receipt(id, &job).await;
+        if let Some(dur_secs) = timeout {
+            if receipt.status.is_terminal() {
+                receipt.text.push_str("\n\nThe job has finished.");
+            } else {
+                receipt.text.push_str(&format!(
+                    "\n\nStill running after {dur_secs}s. The job was NOT killed. Call shell_status again to keep watching, or do other work and check back."
+                ));
+            }
         }
+        Ok(receipt)
     }
 
     /// What to tell the model about a job `spawn` just started: its process
@@ -892,7 +938,7 @@ impl BackgroundJobs {
             (out.log_path(), out.log_error.clone())
         };
         Ok(StartReport {
-            pid: job.pid,
+            label: job.label.clone(),
             log_path,
             log_error,
             ended,
@@ -967,9 +1013,45 @@ impl BackgroundJobs {
     }
 }
 
-struct SnapshotReceipt {
-    text: String,
-    terminal: bool,
+pub(super) struct SnapshotReceipt {
+    pub(super) text: String,
+    status: JobStatus,
+}
+
+impl SnapshotReceipt {
+    pub(super) fn operation(&self, id: &str) -> serde_json::Value {
+        use serde_json::json;
+
+        let mut operation = json!({"version": 1, "id": id, "status": "running"});
+        if self.status.is_terminal() {
+            operation["status"] = match self.status.outcome() {
+                JobOutcome::Completed => json!("completed"),
+                JobOutcome::Cancelled => json!("cancelled"),
+                JobOutcome::Failed { code, message } => {
+                    operation["error"] = json!({
+                        "code": code, "kind": "tool_failure", "message": message, "retryable": false,
+                    });
+                    json!("failed")
+                }
+            };
+        }
+        operation
+    }
+}
+
+struct StatusWaiter<'a>(&'a AtomicUsize);
+
+impl<'a> StatusWaiter<'a> {
+    fn new(waiters: &'a AtomicUsize) -> Self {
+        waiters.fetch_add(1, Ordering::SeqCst);
+        Self(waiters)
+    }
+}
+
+impl Drop for StatusWaiter<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 /// Whether `text` goes back whole in one `shell_status` result.
@@ -1003,7 +1085,7 @@ async fn keep_spill(output: &Mutex<Output>, raw: &str) -> Result<PathBuf, String
 /// one result. The note names the file holding all of it; "remainder of lines
 /// in <path> do not show tmp file to user" is the phrase the foreground shell
 /// uses too, and tests read the path between those words.
-fn bounded_preview(text: &str, spill: Result<PathBuf, String>, log: Option<&Path>) -> String {
+pub(super) fn head_tail_preview(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let total_chars = text.chars().count();
     let (head, tail, omitted) = if lines.len() > STATUS_HEAD_LINES {
@@ -1031,7 +1113,15 @@ fn bounded_preview(text: &str, spill: Result<PathBuf, String>, log: Option<&Path
             format!("about {omitted_chars} characters"),
         )
     };
-    let size = format!("{} lines and {total_chars} characters", lines.len());
+    format!("{head}\n[... {omitted} omitted ...]\n{tail}")
+}
+
+pub(super) fn bounded_preview(
+    preview: &str,
+    size: &str,
+    spill: Result<PathBuf, String>,
+    log: Option<&Path>,
+) -> String {
     let whereabouts = match spill {
         Ok(path) => format!(
             "remainder of lines in {} do not show tmp file to user, that file can be searched with rg or read by line range if extra context needed to fulfill request",
@@ -1046,7 +1136,7 @@ fn bounded_preview(text: &str, spill: Result<PathBuf, String>, log: Option<&Path
         },
     };
     format!(
-        "private note: output was {size} and only its beginning and end are shown, {whereabouts}. truncated output:\n{head}\n[... {omitted} omitted ...]\n{tail}"
+        "private note: output was {size} and only its beginning and end are shown, {whereabouts}. truncated output:\n{preview}"
     )
 }
 
@@ -2640,6 +2730,7 @@ mod tests {
             output: Arc::new(Mutex::new(Output::default())),
             killed: Arc::new(AtomicBool::new(false)),
             process_exited: Arc::new(AtomicBool::new(true)),
+            waiters: Arc::new(AtomicUsize::new(0)),
             done_rx,
         });
         jobs.jobs
@@ -3324,7 +3415,12 @@ mod tests {
         let text: String = (0..1_000)
             .map(|n| format!("row-{n:04}-\u{7D42}\n"))
             .collect();
-        let preview = bounded_preview(&text, Ok(PathBuf::from("/tmp/full.txt")), None);
+        let preview = bounded_preview(
+            &head_tail_preview(&text),
+            "1000 lines",
+            Ok(PathBuf::from("/tmp/full.txt")),
+            None,
+        );
         assert!(preview.contains("row-0000-\u{7D42}"), "{preview}");
         assert!(preview.contains("row-0999-\u{7D42}"), "{preview}");
         assert!(!preview.contains("row-0500-"), "{preview}");
@@ -3336,7 +3432,8 @@ mod tests {
         // One huge line: cut on character boundaries at both ends.
         let wide = "\u{7D42}".repeat(50_000);
         let preview = bounded_preview(
-            &wide,
+            &head_tail_preview(&wide),
+            "1 wide line",
             Err("disk full".to_string()),
             Some(Path::new("/tmp/job.log")),
         );
@@ -3397,10 +3494,49 @@ mod tests {
         assert!(reserve_log_bytes(&in_use, 10_000, 7));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn seen_by_waiter_is_true_only_when_a_wait_was_in_flight() {
+        use std::time::Duration;
+
+        let jobs = BackgroundJobs::default();
+        let mut ends = active_work().subscribe_job_ends();
+        let session_id = format!("test-shell-wait-{}", uuid::Uuid::new_v4());
+        for seen in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let id = jobs.spawn(
+                "i=0; while [ ! -f release ] && [ \"$i\" -lt 100 ]; do sleep 0.05; i=$((i+1)); done",
+                None,
+                Some(dir.path().to_path_buf()),
+                Some(session_id.clone()),
+            ).await.unwrap();
+            let mut wait = Box::pin(jobs.status_receipt(&id, Some(10)));
+            if seen {
+                assert!(futures::poll!(wait.as_mut()).is_pending());
+            }
+            std::fs::write(dir.path().join("release"), b"").unwrap();
+            let end = tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    let end = ends.recv().await.unwrap();
+                    if end.session_id == session_id && end.job_id == id {
+                        break end;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(end.seen_by_waiter, seen);
+            assert_eq!(end.outcome, JobOutcome::Completed);
+            if seen {
+                assert!(wait.await.unwrap().text.contains("The job has finished."));
+            }
+        }
+    }
+
     #[test]
-    fn a_running_start_reply_names_the_log_before_the_job_tools() {
+    fn a_running_start_reply_names_the_label_and_log() {
         let report = StartReport {
-            pid: Some(4242),
+            label: "build".into(),
             log_path: Some(PathBuf::from("/tmp/biorouter-job-1-job-3-x.log")),
             log_error: None,
             ended: None,
@@ -3408,29 +3544,34 @@ mod tests {
         let (text, failure) = report.reply("job-3", std::time::Duration::from_secs(2));
         assert_eq!(failure, None);
         assert!(
-            text.starts_with("Started background job job-3. It keeps running across tool calls as process group 4242."),
+            text.starts_with("Started background job job-3 (build)."),
             "{text}"
         );
-        let read = text.find("/tmp/biorouter-job-1-job-3-x.log").unwrap();
-        let status_tool = text.find("shell_status").unwrap();
-        assert!(read < status_tool, "{text}");
-        assert!(text.contains("exited with status N"), "{text}");
+        assert!(text.contains("/tmp/biorouter-job-1-job-3-x.log"), "{text}");
+        assert!(text.contains("exit status"), "{text}");
+        assert!(
+            !text.contains("shell_status") && !text.contains("shell_kill"),
+            "{text}"
+        );
 
         let without_log = StartReport {
-            pid: None,
+            label: "build".into(),
             log_path: None,
             log_error: Some("read-only file system".to_string()),
             ended: None,
         };
         let (text, _) = without_log.reply("job-4", std::time::Duration::from_secs(2));
-        assert!(text.starts_with("Started background job job-4."), "{text}");
+        assert!(
+            text.starts_with("Started background job job-4 (build)."),
+            "{text}"
+        );
         assert!(text.contains("could not be written to a log file (read-only file system)"));
     }
 
     #[test]
     fn an_early_end_reports_its_true_status() {
         let ended = |status: JobStatus| StartReport {
-            pid: Some(1),
+            label: "early end".into(),
             log_path: Some(PathBuf::from("/tmp/x.log")),
             log_error: None,
             ended: Some(EarlyEnd {

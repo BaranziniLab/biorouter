@@ -8,7 +8,7 @@ use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 use anyhow::{ensure, Context, Result};
-use biorouter_mcp::active_work::{ActiveWorkGuard, ActiveWorkKind};
+use biorouter_mcp::active_work::{ActiveWorkGuard, ActiveWorkKind, JobOutcome};
 use futures::{FutureExt, StreamExt};
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, Content, ErrorCode, ErrorData, Meta, RawContent,
@@ -23,7 +23,7 @@ use uuid::Uuid;
 use super::background_tool_job_store::{
     BackgroundToolJob, BackgroundToolJobStore, JobReach, JobState, MAX_JOB_RESULT_BYTES,
 };
-use super::operation_outcome::{OperationStatus, OPERATION_META_KEY};
+use super::operation_outcome::{OperationOutcome, OperationStatus, OPERATION_META_KEY};
 use super::tool_execution::ToolCallResult;
 use crate::conversation::message::{Message, SystemNotificationType};
 use crate::guardrails::secret_output::redact_call_tool_result;
@@ -32,6 +32,7 @@ use crate::privacy::{bind_allowed, CallCapability};
 use crate::session::session_manager::HistorySessionFacts;
 use crate::session::SessionManager;
 use crate::session_events::{publish, SessionBusEvent};
+use crate::tool_monitor::jobs::{self, LocalKind};
 
 pub(super) mod direct;
 
@@ -335,8 +336,9 @@ pub(crate) async fn submit(
     request: JobRequest<'_>,
     admitted: ToolCallResult,
     stop: CancellationToken,
+    creating: CancellationToken,
 ) -> Result<CallToolResult> {
-    submit_with_fingerprint(manager, request, admitted, stop, None).await
+    submit_with_fingerprint_and_turn(manager, request, admitted, stop, None, Some(creating)).await
 }
 
 pub(crate) async fn submit_with_fingerprint(
@@ -345,6 +347,17 @@ pub(crate) async fn submit_with_fingerprint(
     admitted: ToolCallResult,
     stop: CancellationToken,
     fingerprint: Option<&str>,
+) -> Result<CallToolResult> {
+    submit_with_fingerprint_and_turn(manager, request, admitted, stop, fingerprint, None).await
+}
+
+pub(crate) async fn submit_with_fingerprint_and_turn(
+    manager: Arc<SessionManager>,
+    request: JobRequest<'_>,
+    admitted: ToolCallResult,
+    stop: CancellationToken,
+    fingerprint: Option<&str>,
+    creating: Option<CancellationToken>,
 ) -> Result<CallToolResult> {
     let JobRequest {
         session_id,
@@ -382,7 +395,16 @@ pub(crate) async fn submit_with_fingerprint(
     if let Some(mut existing) = store.get(session_id, incarnation, id).await? {
         check_retry(&existing, tool_name, fingerprint, capability, &facts)?;
         settle_stale_job(&manager, &store, session_id, incarnation, &mut existing).await;
-        return Ok(response(id, existing.state, json!({})));
+        drop(admission);
+        return Ok(start_response(
+            session_id,
+            incarnation,
+            id,
+            tool_name,
+            existing.state,
+            creating,
+        )
+        .await);
     }
     let slot = SLOTS
         .try_acquire()
@@ -396,7 +418,16 @@ pub(crate) async fn submit_with_fingerprint(
             .await?
             .context("Background tool job could not be recorded")?;
         check_retry(&existing, tool_name, fingerprint, capability, &facts)?;
-        return Ok(response(id, existing.state, json!({})));
+        drop(admission);
+        return Ok(start_response(
+            session_id,
+            incarnation,
+            id,
+            tool_name,
+            existing.state,
+            creating,
+        )
+        .await);
     }
 
     let job = Job {
@@ -444,7 +475,15 @@ pub(crate) async fn submit_with_fingerprint(
         }
     });
     drop(admission);
-    Ok(response(id, JobState::Queued, json!({})))
+    Ok(start_response(
+        session_id,
+        incarnation,
+        id,
+        tool_name,
+        JobState::Queued,
+        creating,
+    )
+    .await)
 }
 
 impl Job {
@@ -458,6 +497,7 @@ impl Job {
         }
         let (state, result) = self.execute(admitted).await;
         if self.persist_terminal(state, result.as_ref()).await? {
+            publish_finished(&self.session_id, self.id, state);
             record_notice(
                 &self.manager,
                 &self.session_id,
@@ -610,6 +650,7 @@ async fn settle_stale_job(
         .await;
     if matches!(changed, Ok(true)) {
         job.state = JobState::Interrupted;
+        publish_finished(session_id, job.id, job.state);
         let _ = record_notice(manager, session_id, incarnation, job.id, job.state).await;
     } else if let Ok(Some(latest)) = store.get(session_id, incarnation, job.id).await {
         // A worker can commit and leave between our original read and the liveness check.
@@ -697,6 +738,9 @@ pub(crate) async fn lookup(
             details["cancellation_requested"] = json!(false);
         }
     }
+    if !matches!(job.state, JobState::Queued | JobState::Running) {
+        jobs::mark_seen_at(session_id, &operation_id.to_string(), incarnation);
+    }
     if job.state == JobState::Succeeded {
         details["result_available"] = json!(job
             .result
@@ -724,6 +768,55 @@ pub(crate) async fn lookup(
         }
     }
     Ok(response(job.id, job.state, details))
+}
+
+async fn start_response(
+    session_id: &str,
+    incarnation: i64,
+    id: Uuid,
+    tool_name: &str,
+    state: JobState,
+    creating: Option<CancellationToken>,
+) -> CallToolResult {
+    let mut result = response(id, state, json!({}));
+    let Some(creating) = creating else {
+        return result;
+    };
+    if matches!(state, JobState::Queued | JobState::Running) {
+        jobs::record_local(
+            session_id,
+            &id.to_string(),
+            incarnation,
+            LocalKind::Tool,
+            tool_name,
+            creating,
+            &mut result,
+        )
+        .await;
+    } else {
+        jobs::mark_seen_at(session_id, &id.to_string(), incarnation);
+    }
+    result
+}
+
+fn publish_finished(session_id: &str, id: Uuid, state: JobState) {
+    let outcome = match state {
+        JobState::Succeeded => JobOutcome::Completed,
+        JobState::Cancelled => JobOutcome::Cancelled,
+        JobState::Failed | JobState::Interrupted | JobState::TimedOut => {
+            let Some(error) = OperationOutcome::from_call(&response(id, state, json!({})))
+                .and_then(|outcome| outcome.error)
+            else {
+                return;
+            };
+            JobOutcome::Failed {
+                code: error.code,
+                message: error.message,
+            }
+        }
+        JobState::Queued | JobState::Running => return,
+    };
+    jobs::finished(session_id, &id.to_string(), outcome);
 }
 
 fn uncertainty(state: JobState) -> &'static str {
@@ -900,7 +993,7 @@ mod tests {
         let incarnation = manager.session_incarnation(&chat.id).await?.unwrap();
         let capability = CallCapability::for_test_restricted();
         let start = |fingerprint| {
-            submit_with_fingerprint(
+            submit_with_fingerprint_and_turn(
                 Arc::clone(&manager),
                 JobRequest {
                     session_id: &chat.id,
@@ -912,6 +1005,7 @@ mod tests {
                 prepare(),
                 CancellationToken::new(),
                 fingerprint,
+                Some(CancellationToken::new()),
             )
         };
 
@@ -929,6 +1023,7 @@ mod tests {
         };
         let original = fingerprint("synthetic-original")?;
         let different = fingerprint("synthetic-different")?;
+        let mut ends = jobs::subscribe_finished();
         let first = start(Some(original.as_str())).await?;
         let second = start(Some(original.as_str())).await?;
         let conflict = start(Some(different.as_str())).await.unwrap_err();
@@ -936,11 +1031,30 @@ mod tests {
         assert!(conflict.message.contains("request ID conflict"));
         let id = |reply: CallToolResult| {
             let data = reply.structured_content.unwrap();
-            Uuid::parse_str(data["operation"]["id"].as_str().unwrap()).unwrap()
+            assert_eq!(data["kind"], "tool");
+            assert!(data.get("status").is_none());
+            let id = Uuid::parse_str(data["job_id"].as_str().unwrap()).unwrap();
+            assert_eq!(
+                reply.meta.unwrap().get("io.biorouter/job"),
+                Some(&json!({"version":1,"id":id,"check":{"local":"tool"}}))
+            );
+            assert_eq!(data, json!({"job_id":id,"kind":"tool"}));
+            id
         };
         let operation_id = id(first);
         assert_eq!(operation_id, id(second));
         finish.notify_one();
+        let end = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let end = ends.recv().await?;
+                if end.session_id == chat.id {
+                    break Ok::<_, tokio::sync::broadcast::error::RecvError>(end);
+                }
+            }
+        })
+        .await??;
+        assert_eq!(end.job_id, operation_id.to_string());
+        assert_eq!(end.outcome, JobOutcome::Completed);
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 let reply = lookup(
@@ -1133,6 +1247,16 @@ mod tests {
             .await?;
             assert_eq!(rows.len(), 1);
             assert!(rows[0].contains(expected_text));
+            let session = manager.get_session(&chat.id, true).await?;
+            let conversation = session.conversation.unwrap();
+            let id = id.to_string();
+            let message = conversation
+                .messages()
+                .iter()
+                .find(|message| message.id.as_deref() == Some(id.as_str()))
+                .unwrap();
+            assert!(message.is_user_visible());
+            assert!(!message.is_agent_visible());
         }
         Ok(())
     }

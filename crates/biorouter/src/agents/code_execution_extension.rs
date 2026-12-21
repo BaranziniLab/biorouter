@@ -76,6 +76,7 @@ pub(crate) fn confidential_page_admission() -> bool {
     CONFIDENTIAL_PAGE.try_with(|_| ()).is_ok()
 }
 
+mod parallel;
 mod transfer;
 mod wait;
 mod watch;
@@ -697,7 +698,7 @@ impl ToolInfo {
                     unbinder::dereference_schema(&mut schema_value, unbinder::Options::default());
                 extract_type_from_schema(&schema_value)
             })
-            .unwrap_or_else(|| "string".to_string());
+            .unwrap_or_else(|| "string | object".to_string());
 
         Some(Self {
             server_name: server_name.to_string(),
@@ -1057,7 +1058,9 @@ fn create_server_module(
                 let mut functions = Vec::with_capacity(tools.len());
                 for (tool_name, full_name) in tools.iter() {
                     let func = create_tool_function(full_name.clone());
-                    functions.push((tool_name.clone(), func.to_js_function(context.realm())));
+                    let function = func.to_js_function(context.realm());
+                    parallel::remember_binding(function.clone().into(), full_name);
+                    functions.push((tool_name.clone(), function));
                 }
 
                 let colliding = functions
@@ -1104,6 +1107,10 @@ fn create_server_module(
                     }
                     None => boa_engine::JsObject::with_null_proto(),
                 };
+
+                if let Some((_, full_name)) = tools.iter().find(|(name, _)| name == server_name) {
+                    parallel::remember_binding(namespace_obj.clone(), full_name);
+                }
 
                 for (tool_name, js_func) in &functions {
                     // `create_data_property_or_throw`, not `set` — see the note
@@ -1161,8 +1168,8 @@ fn annotate_opaque_js_error(message: &str) -> String {
             "{message}. Something you called is not a function. Check each callee \
              with typeof, including the imported module member and any method on \
              an intermediate result. One possible cause is a tool result: JSON \
-             results are parsed objects, so string methods such as .trim()/.split() \
-             are not callable on them. Inspect the value with record_result(value); \
+             results are parsed objects, which can lack methods such as .substring(). \
+             Inspect the value with record_result(value); \
              use JSON.stringify(value) only when string output is actually needed."
         )
     } else {
@@ -1486,7 +1493,7 @@ const ARRAY_METHODS: &[&str] = &[
 /// a parsed array ([`parsed_only_tools`]).
 ///
 /// The twin of [`string_result_member_hints`]. A tool with no output schema is
-/// declared `: string` in its signature, and a model writes what that says:
+/// declared a string return in its signature, and a model writes what that says:
 /// round 3 of the figure acceptance runs (2026-12-16, Versa gpt-5.5) read
 /// `describe_figure({kind: "custom"})` into a variable and called
 /// `.slice(0, 400)` on it in three of three scripts that asked for a kind
@@ -2203,8 +2210,7 @@ fn parse_result_to_js(result: &str, ctx: &mut Context) -> JsValue {
 /// it into a string: `String(out)`, `` `${out}` ``, `"" + out` and
 /// `JSON.parse(out)`, which converts its argument to a string first.
 ///
-/// A tool's description promises text (the shell's "a single string", and
-/// every signature without an output schema says `: string`), while a JSON
+/// A tool's description can promise text (the shell's "a single string"), while a JSON
 /// object or array reaches the script parsed. Chat 06 of the agentic layer
 /// runs (2026-12-18, Versa) parsed a command's JSON list with
 /// `JSON.parse(out)` and `String(out)`, and both read
@@ -2239,9 +2245,53 @@ fn reads_as_its_text(value: &JsValue, text: &str, ctx: &mut Context) {
             .configurable(true),
         ctx,
     );
-    if defined.is_ok() {
-        object.set_prototype(Some(between));
+    if defined.is_err() {
+        return;
     }
+    let string = js_string!(text);
+    let Ok(boxed) = JsValue::from(string.clone()).to_object(ctx) else {
+        return;
+    };
+    for name in [
+        "split",
+        "includes",
+        "match",
+        "trim",
+        "startsWith",
+        "endsWith",
+        "indexOf",
+        "slice",
+        "replace",
+        "toLowerCase",
+    ] {
+        let key = js_string!(name);
+        if object.has_property(key.clone(), ctx).unwrap_or(true) {
+            continue;
+        }
+        let Ok(function) = boxed.get(key.clone(), ctx) else {
+            continue;
+        };
+        let Some(function) = function.as_callable() else {
+            continue;
+        };
+        let method = NativeFunction::from_copy_closure_with_captures(
+            |_this, args, (function, text): &(JsObject, JsString), ctx| {
+                function.call(&JsValue::from(text.clone()), args, ctx)
+            },
+            (function, string.clone()),
+        )
+        .to_js_function(ctx.realm());
+        let _ = between.define_property_or_throw(
+            key,
+            PropertyDescriptor::builder()
+                .value(method)
+                .writable(true)
+                .enumerable(false)
+                .configurable(true),
+            ctx,
+        );
+    }
+    object.set_prototype(Some(between));
 }
 
 /// The first [`MAX_NAMED_FIELDS`] own field names of a parsed result that a
@@ -2388,29 +2438,32 @@ fn serialize_json_limited<T: Serialize>(
     String::from_utf8(writer.bytes).map_err(|error| error.to_string())
 }
 
+fn tool_arguments(value: &JsValue, ctx: &mut Context) -> JsResult<String> {
+    if js_string_exceeds_limit(value, MAX_JS_TOOL_ARGUMENT_BYTES) {
+        return Err(JsNativeError::error()
+            .with_message(format!(
+                "Tool arguments exceed the {MAX_JS_TOOL_ARGUMENT_BYTES} byte limit"
+            ))
+            .into());
+    }
+    let arguments = value
+        .to_json(ctx)
+        .map_err(|error| JsNativeError::error().with_message(error.to_string()))?
+        .unwrap_or(Value::Object(JsonObject::new()));
+    serialize_json_limited(
+        &arguments,
+        MAX_JS_TOOL_ARGUMENT_BYTES,
+        "Tool arguments",
+        false,
+    )
+    .map_err(|error| JsNativeError::error().with_message(error).into())
+}
+
 fn create_tool_function(full_tool_name: String) -> NativeFunction {
     NativeFunction::from_copy_closure_with_captures(
         |_this, args, full_name: &String, ctx| {
             let args_value = args.first().cloned().unwrap_or(JsValue::undefined());
-            if js_string_exceeds_limit(&args_value, MAX_JS_TOOL_ARGUMENT_BYTES) {
-                return Err(JsNativeError::error()
-                    .with_message(format!(
-                        "Tool arguments exceed the {MAX_JS_TOOL_ARGUMENT_BYTES} byte limit"
-                    ))
-                    .into());
-            }
-            let args_json = args_value
-                .to_json(ctx)
-                .map_err(|e| JsNativeError::error().with_message(e.to_string()))?
-                .unwrap_or(Value::Object(serde_json::Map::new()));
-
-            let args_str = serialize_json_limited(
-                &args_json,
-                MAX_JS_TOOL_ARGUMENT_BYTES,
-                "Tool arguments",
-                false,
-            )
-            .map_err(|error| JsNativeError::error().with_message(error))?;
+            let args_str = tool_arguments(&args_value, ctx)?;
             let (tx, rx) = tokio::sync::oneshot::channel();
 
             CALL_TX
@@ -2522,7 +2575,8 @@ fn register_wait_functions(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), 
                 .unwrap_or(Value::Null);
             let tool = spec.get("tool").and_then(Value::as_str).unwrap_or_default();
             // The same reach a binding has: only a tool this script could import.
-            if !importable.iter().any(|name| name == tool) {
+            let by_job_id = spec.get("job_id").and_then(Value::as_str).is_some() && tool.is_empty();
+            if !by_job_id && !importable.iter().any(|name| name == tool) {
                 return Err(JsNativeError::error()
                     .with_message(format!(
                         "wait_for: `{tool}` is not a tool this script can call. Name a tool \
@@ -2578,7 +2632,11 @@ fn register_watch_job_function(ctx: &mut Context, tools: &[ToolInfo]) -> Result<
                 .map_err(|e| JsNativeError::error().with_message(e.to_string()))?
                 .unwrap_or(Value::Null);
             let tool = spec.get("tool").and_then(Value::as_str).unwrap_or_default();
-            if spec.get("cancel").is_none() && !importable.iter().any(|name| name == tool) {
+            let by_job_id = spec.get("job_id").and_then(Value::as_str).is_some() && tool.is_empty();
+            if spec.get("cancel").and_then(Value::as_str).is_none()
+                && !by_job_id
+                && !importable.iter().any(|name| name == tool)
+            {
                 return Err(JsNativeError::error()
                     .with_message(format!(
                         "watch_job: `{tool}` is not a tool this script can call. Name a tool \
@@ -2752,6 +2810,7 @@ fn clear_result_records() {
     RESULT_KINDS.with(|kinds| kinds.borrow_mut().clear());
     RECORDED_UNDEFINED.with(|paths| paths.borrow_mut().clear());
     TOOL_ERROR_OBJECTS.with(|objects| objects.borrow_mut().clear());
+    parallel::clear_bindings();
 }
 
 fn rejected_tool_error_provenance(value: &JsValue) -> Option<ErrorProvenance> {
@@ -2828,6 +2887,8 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
     ctx.register_global_callable(js_string!("record_result"), 1, record_result)
         .map_err(|e| format!("Failed to register record_result: {e}"))?;
     register_wait_functions(&mut ctx, tools)?;
+    parallel::register(&mut ctx)
+        .map_err(|error| format!("Failed to register parallel: {error}"))?;
 
     let by_server = module_tools_by_server(tools);
     for (server_name, server_tools) in &by_server {
@@ -2894,6 +2955,7 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
     }
 }
 
+#[derive(Clone)]
 pub struct CodeExecutionClient {
     info: InitializeResult,
     context: PlatformExtensionContext,
@@ -3907,7 +3969,7 @@ impl CodeExecutionClient {
         let no_human_surface = crate::user_surface::no_human_surface();
         let collected_artifacts = Arc::new(Mutex::new(CollectedArtifacts::default()));
         let (call_tx, call_rx) = mpsc::unbounded_channel();
-        let handler = Self::run_tool_handler(
+        let handler = self.clone().run_tool_handler(
             session_id.to_string(),
             // Issue #56: the capability this `execute_code` call was admitted
             // on, carried down to every sub-call the script makes. The bridge
@@ -3921,6 +3983,8 @@ impl CodeExecutionClient {
             Arc::clone(&collected_artifacts),
             cancellation_token.clone(),
             Some(watch::host_for(session_id, &self.context.session_manager)),
+            parallel::DispatchContext::new(&catalogue, &self.context.session_manager, session_id)
+                .await,
         );
         let handler = super::tool_progress::carry_script(handler);
         let tool_handler = tokio::spawn(crate::native_client::carry(async move {
@@ -4950,23 +5014,42 @@ impl CodeExecutionClient {
         (result, reading)
     }
 
+    async fn wait_agent(session_id: &str) -> Option<Arc<crate::agents::Agent>> {
+        crate::execution::manager::AgentManager::instance()
+            .await
+            .ok()?
+            .peek_agent(session_id)
+            .await
+    }
+
     /// Serve a script's `sleep(seconds)`: wait without the model, within the
     /// script's waiting budget, and end at once on Stop (`None`).
     async fn serve_sleep(
         payload: &str,
         waited: &mut Duration,
         cancellation_token: &CancellationToken,
+        agent: Option<&crate::agents::Agent>,
     ) -> Option<Result<String, ScriptFailure>> {
         let unit = wait::wait_unit();
         let seconds = payload.parse::<f64>().unwrap_or(0.0).max(0.0);
         let budget = unit * u32::try_from(wait::SCRIPT_WAIT_BUDGET_SECS).unwrap_or(270);
         let requested = unit.mul_f64(seconds);
-        if waited.saturating_add(requested) > budget {
+        if *waited >= budget || waited.saturating_add(requested) > budget {
             return Some(Err(Self::wait_budget_spent(*waited, unit).into()));
         }
+        let started = tokio::time::Instant::now();
         tokio::select! {
             biased;
             () = cancellation_token.cancelled() => return None,
+            () = async {
+                match agent {
+                    Some(agent) => agent.user_steer_waiting().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                *waited = budget;
+                return Some(Ok((started.elapsed().as_secs_f64() / unit.as_secs_f64()).to_string()));
+            }
             () = tokio::time::sleep(requested) => {}
         }
         *waited = waited.saturating_add(requested);
@@ -4985,16 +5068,11 @@ impl CodeExecutionClient {
 
     /// Serve a script's `wait_for({...})`: the same wait as the top-level tool,
     /// its checks admitted like the script's other calls. `None` on Stop.
-    #[allow(clippy::too_many_arguments)]
     async fn serve_wait_for(
-        session_id: &str,
-        cap: crate::privacy::CallCapability,
-        judge: Option<&ScriptJudge>,
+        &self,
         payload: &str,
         waited: &mut Duration,
-        extension_manager: Option<&std::sync::Weak<crate::agents::ExtensionManager>>,
-        collected_artifacts: &Arc<Mutex<CollectedArtifacts>>,
-        cancellation_token: &CancellationToken,
+        parts: watch::WatchRequestParts<'_>,
     ) -> Option<Result<String, ScriptFailure>> {
         let unit = wait::wait_unit();
         let budget = unit * u32::try_from(wait::SCRIPT_WAIT_BUDGET_SECS).unwrap_or(u32::MAX);
@@ -5007,28 +5085,36 @@ impl CodeExecutionClient {
             )
             .into()));
         }
-        let plan = match serde_json::from_str::<wait::WaitForParams>(payload)
-            .map_err(|error| format!("wait_for: invalid arguments: {error}"))
-            .and_then(|params| {
-                wait::WaitPlan::from_params(params, left.min(wait::MAX_TIMEOUT_SECS))
-            }) {
-            Ok(plan) => plan,
+        let params = match serde_json::from_str::<wait::WaitForParams>(payload) {
+            Ok(params) => params,
+            Err(error) => return Some(Err(format!("wait_for: invalid arguments: {error}").into())),
+        };
+        let session_id = parts.session_id;
+        let (plan, job) = match wait::resolve_job_id(
+            session_id,
+            params,
+            left.min(wait::MAX_TIMEOUT_SECS),
+        )
+        .await
+        {
+            Ok(resolved) => resolved,
             Err(error) => return Some(Err(error.into())),
         };
-        let mut checker = ManagedCheck {
-            session_id,
-            cap,
-            judge,
-            extension_manager,
-            collected_artifacts,
-            cancellation_token,
-            tool: &plan.tool,
-            arguments: Value::Object(plan.arguments.clone()).to_string(),
-            admitted: None,
-        };
+        if job.as_ref().is_some_and(|job| job.local.is_none()) {
+            let catalogue = self.get_catalogue(Some(parts.cap), session_id).await;
+            if let Err(error) = Self::check_wait_catalogue(&plan, &catalogue, true) {
+                return Some(Err(error.into()));
+            }
+        }
         let started = tokio::time::Instant::now();
-        let report = wait::run_wait(&plan, &mut checker, unit, cancellation_token).await;
-        *waited = waited.saturating_add(started.elapsed());
+        let report = self
+            .run_resolved_wait(&plan, job.as_ref(), parts, unit)
+            .await;
+        *waited = if report.end == wait::WaitEnd::Steered {
+            budget
+        } else {
+            waited.saturating_add(started.elapsed())
+        };
         if report.end == wait::WaitEnd::Cancelled {
             return None;
         }
@@ -5036,9 +5122,90 @@ impl CodeExecutionClient {
         Some(wait::report_json(&plan, &report, watching.as_deref()).map_err(ScriptFailure::from))
     }
 
+    async fn run_resolved_wait(
+        &self,
+        plan: &wait::WaitPlan,
+        job: Option<&wait::ResolvedJob>,
+        parts: watch::WatchRequestParts<'_>,
+        unit: Duration,
+    ) -> wait::WaitReport {
+        let watch::WatchRequestParts {
+            session_id,
+            cap,
+            judge,
+            extension_manager,
+            collected: collected_artifacts,
+            turn: cancellation_token,
+        } = parts;
+        let agent = Self::wait_agent(session_id).await;
+        let report = if let Some((job, kind)) = job.and_then(|job| Some((job, job.local?))) {
+            let mut checker = wait::ReadCheck {
+                client: self,
+                session_id,
+                cap,
+                kind,
+                job_id: &job.id,
+                collected_artifacts,
+            };
+            wait::run_wait(
+                plan,
+                &mut checker,
+                unit,
+                cancellation_token,
+                agent.as_deref(),
+            )
+            .await
+        } else {
+            let mut checker = ManagedCheck {
+                session_id,
+                cap,
+                judge,
+                extension_manager,
+                collected_artifacts,
+                cancellation_token,
+                tool: &plan.tool,
+                arguments: Value::Object(plan.arguments.clone()).to_string(),
+                admitted: None,
+            };
+            wait::run_wait(
+                plan,
+                &mut checker,
+                unit,
+                cancellation_token,
+                agent.as_deref(),
+            )
+            .await
+        };
+        if let Some(job) = job {
+            job.mark_seen(&report);
+        }
+        report
+    }
+
+    fn check_wait_catalogue(
+        plan: &wait::WaitPlan,
+        catalogue: &[McpTool],
+        resolved_by_id: bool,
+    ) -> Result<(), String> {
+        if catalogue.iter().any(|tool| tool.name.as_ref() == plan.tool) {
+            return Ok(());
+        }
+        if resolved_by_id {
+            return Err(
+                "wait_for: the saved status check is not a tool this chat can call.".into(),
+            );
+        }
+        Err(format!(
+            "wait_for: `{}` is not a tool this chat can call from code_execution. Name \
+             the status tool by its full name, server__tool, as search_modules lists it.",
+            plan.tool
+        ))
+    }
+
     /// Serve one of the script's host functions (`sleep`, `wait_for`,
     /// `watch_job`; see [`wait::is_host_request`]). `None` on Stop.
     async fn serve_host_request(
+        &self,
         name: &str,
         arguments: &str,
         parts: watch::WatchRequestParts<'_>,
@@ -5054,23 +5221,15 @@ impl CodeExecutionClient {
             .judge
             .and_then(|judge| judge.gate.parked_permit_handle());
         if name == wait::SLEEP_REQUEST {
-            let sleep = Self::serve_sleep(arguments, waited, parts.turn);
+            let agent = Self::wait_agent(parts.session_id).await;
+            let sleep = Self::serve_sleep(arguments, waited, parts.turn, agent.as_deref());
             return match permit {
                 Some(permit) => permit.while_parked(sleep).await,
                 None => sleep.await,
             };
         }
         if name == wait::WAIT_REQUEST {
-            let wait_for = Self::serve_wait_for(
-                parts.session_id,
-                parts.cap,
-                parts.judge,
-                arguments,
-                waited,
-                parts.extension_manager,
-                parts.collected,
-                parts.turn,
-            );
+            let wait_for = self.serve_wait_for(arguments, waited, parts);
             return match permit {
                 Some(permit) => permit.while_parked(wait_for).await,
                 None => wait_for.await,
@@ -5083,6 +5242,7 @@ impl CodeExecutionClient {
 
     #[allow(clippy::too_many_arguments)]
     async fn run_tool_handler(
+        self,
         session_id: String,
         cap: crate::privacy::CallCapability,
         judge: Option<ScriptJudge>,
@@ -5093,6 +5253,7 @@ impl CodeExecutionClient {
         // What a script's `watch_job()` resumes the chat through; `None`
         // where there is no chat to resume (the handler's own tests).
         watch_host: Option<Arc<dyn watch::WatchHost>>,
+        parallel_dispatch: parallel::DispatchContext,
     ) {
         let mut tool_calls = 0;
         // Time this script has spent in sleep() and wait_for().
@@ -5111,6 +5272,27 @@ impl CodeExecutionClient {
             let Some((tool_name, arguments, response_tx)) = next else {
                 break;
             };
+            if tool_name == parallel::REQUEST {
+                let parts = watch::WatchRequestParts {
+                    session_id: &session_id,
+                    cap,
+                    judge: judge.as_ref(),
+                    extension_manager: extension_manager.as_ref(),
+                    collected: &collected_artifacts,
+                    turn: &cancellation_token,
+                };
+                let served = super::agent::boxed_off_frame(|| {
+                    parallel_dispatch.serve(parts, &arguments, &mut tool_calls)
+                })
+                .await;
+                match served {
+                    Some(answer) => {
+                        let _ = response_tx.send(answer);
+                        continue;
+                    }
+                    None => break,
+                }
+            }
             // `sleep()`, `wait_for()` and `watch_job()`: served here, not
             // dispatched. A Stop drops the response, which ends the script's
             // wait at once.
@@ -5123,13 +5305,15 @@ impl CodeExecutionClient {
                     collected: &collected_artifacts,
                     turn: &cancellation_token,
                 };
-                let served = Self::serve_host_request(
-                    &tool_name,
-                    &arguments,
-                    parts,
-                    &mut waited,
-                    watch_host.as_ref(),
-                )
+                let served = super::agent::boxed_off_frame(|| {
+                    self.serve_host_request(
+                        &tool_name,
+                        &arguments,
+                        parts,
+                        &mut waited,
+                        watch_host.as_ref(),
+                    )
+                })
                 .await;
                 match served {
                     Some(answer) => {
@@ -5247,35 +5431,29 @@ impl CodeExecutionClient {
         let params: wait::WaitForParams =
             serde_json::from_value(Value::Object(arguments.unwrap_or_default()))
                 .map_err(|error| format!("invalid wait_for arguments: {error}"))?;
-        let plan = wait::WaitPlan::from_params(params, wait::MAX_TIMEOUT_SECS)?;
+        let (plan, job) = wait::resolve_job_id(session_id, params, wait::MAX_TIMEOUT_SECS).await?;
         // The reach a script has: a tool missing from the importable catalogue
         // (Gate E, `kb_delete_base`, the spawn tool) is missing here too.
-        let catalogue = self.get_catalogue(Some(cap), session_id).await;
-        if !catalogue.iter().any(|tool| tool.name.as_ref() == plan.tool) {
-            return Err(format!(
-                "wait_for: `{}` is not a tool this chat can call from code_execution. Name \
-                 the status tool by its full name, server__tool, as search_modules lists it.",
-                plan.tool
-            ));
-        }
-        // Read on this task: the wait below runs inline, never spawned, so the
-        // judge and the human-surface task-locals both reach every check.
-        let judge = Self::script_judge(session_id, &catalogue)?;
+        let judge = if job.as_ref().and_then(|job| job.local).is_some() {
+            None
+        } else {
+            let catalogue = self.get_catalogue(Some(cap), session_id).await;
+            Self::check_wait_catalogue(&plan, &catalogue, job.is_some())?;
+            Self::script_judge(session_id, &catalogue)?
+        };
         let collected_artifacts = Arc::new(Mutex::new(CollectedArtifacts::default()));
         let manager = self.context.extension_manager.clone();
-        let mut checker = ManagedCheck {
+        let parts = watch::WatchRequestParts {
             session_id,
             cap,
             judge: judge.as_ref(),
             extension_manager: manager.as_ref(),
-            collected_artifacts: &collected_artifacts,
-            cancellation_token: &cancellation_token,
-            tool: &plan.tool,
-            arguments: Value::Object(plan.arguments.clone()).to_string(),
-            admitted: None,
+            collected: &collected_artifacts,
+            turn: &cancellation_token,
         };
-        let report =
-            wait::run_wait(&plan, &mut checker, wait::wait_unit(), &cancellation_token).await;
+        let report = self
+            .run_resolved_wait(&plan, job.as_ref(), parts, wait::wait_unit())
+            .await;
         let collected = collected_artifacts.lock().await;
         let meta = Self::collected_meta(&collected);
         // A wait that timed out on a call this chat already watches does not
@@ -5420,31 +5598,83 @@ impl McpClientTrait for CodeExecutionClient {
                 .expect("valid schema")
         }
 
+        let operation_id = serde_json::json!({"type": "string", "format": "uuid"});
+        let transfer = serde_json::json!({
+            "type": "object",
+            "required": ["operation_id", "status", "pages", "rows", "bytes"],
+            "properties": {
+                "operation_id": operation_id,
+                "status": {"type": "string", "enum": ["queued", "running", "completed", "failed", "cancelled"]},
+                "pages": {"type": "integer"},
+                "rows": {"type": "integer"},
+                "bytes": {"type": "integer"},
+                "receipt": {
+                    "type": "object",
+                    "required": ["operation_id", "path", "sha256", "rows", "source"],
+                    "properties": {
+                        "operation_id": operation_id,
+                        "path": {"type": "string"},
+                        "sha256": {"type": "string"},
+                        "rows": {"type": "integer"},
+                        "source": {"type": "string"}
+                    }
+                }
+            }
+        });
+        let mut transfer_start = transfer.clone();
+        transfer_start["properties"]["job_id"] = serde_json::json!({"type": "string"});
+        let with_output = |tool: McpTool, output: Value| McpTool {
+            output_schema: Some(Arc::new(
+                output.as_object().expect("object output schema").clone(),
+            )),
+            ..tool
+        };
+
         Ok(ListToolsResult {
             tools: vec![
-                McpTool::new(
+                with_output(McpTool::new(
                     "tool_job",
                     "Check the status of a background tool job in this chat, retrieve its result, or request cancellation using its operation ID.",
                     schema::<ToolJobParams>(),
                 ).annotate(ToolAnnotations {
                     read_only_hint: Some(false),
                     ..Default::default()
-                }),
-                McpTool::new("start_transfer", "Export a read-only structured rows.v1 page supplier to a new CSV filename in this chat's workspace. Supply immutable arguments, ordered columns, exact expected_rows, deadline_seconds and an idempotency_key. The transfer continues after this turn. Repeat the identical request to resume an interrupted transfer.", schema::<transfer::StartTransferParams>()).annotate(ToolAnnotations {
+                }), serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "state": {"type": "string"},
+                        "tool": {"type": "string"},
+                        "created_at_ms": {"type": "integer"},
+                        "updated_at_ms": {"type": "integer"},
+                        "cancellation_requested": {"type": "boolean"},
+                        "progress": {"type": "number"},
+                        "result_available": {"type": "boolean"},
+                        "operation": {"type": "object", "properties": {
+                            "id": operation_id,
+                            "version": {"type": "integer"},
+                            "status": {"type": "string"},
+                            "error": {"type": "object"}
+                        }}
+                    },
+                    "description": "Status details. The result action may return the underlying tool's output."
+                })),
+                with_output(McpTool::new("start_transfer", "Export a read-only structured rows.v1 page supplier to a new CSV filename in this chat's workspace. Supply immutable arguments, ordered columns, exact expected_rows, deadline_seconds and an idempotency_key. The transfer continues after this turn. Repeat the identical request to resume an interrupted transfer.", schema::<transfer::StartTransferParams>()).annotate(ToolAnnotations {
                     read_only_hint: Some(false), destructive_hint: Some(false), idempotent_hint: Some(true), ..Default::default()
-                }),
-                McpTool::new("transfer_status", "Read this chat's transfer progress or completed receipt by operation_id.", schema::<transfer::TransferSelector>()).annotate(ToolAnnotations {
+                }), transfer_start),
+                with_output(McpTool::new("transfer_status", "Read this chat's transfer progress or completed receipt by operation_id.", schema::<transfer::TransferSelector>()).annotate(ToolAnnotations {
                     read_only_hint: Some(true), destructive_hint: Some(false), idempotent_hint: Some(true), ..Default::default()
-                }),
-                McpTool::new("cancel_transfer", "Request cancellation of this chat's transfer by operation_id. A published transfer keeps its receipt.", schema::<transfer::TransferSelector>()).annotate(ToolAnnotations {
+                }), transfer.clone()),
+                with_output(McpTool::new("cancel_transfer", "Request cancellation of this chat's transfer by operation_id. A published transfer keeps its receipt.", schema::<transfer::TransferSelector>()).annotate(ToolAnnotations {
                     read_only_hint: Some(false), destructive_hint: Some(false), idempotent_hint: Some(true), ..Default::default()
-                }),
+                }), transfer),
                 McpTool::new(
                     "execute_code".to_string(),
                     indoc! {r#"
-                        Chain multiple DEPENDENT MCP tool calls, or run computation/control flow over their
-                        results, in ONE execution. This is the purpose of this tool: fewer round-trips when a
-                        task genuinely needs several calls whose outputs feed each other.
+                        Run multiple MCP tool calls and compute over their results in one execution.
+
+                        Use parallel([[toolFunction, args], ...]) for up to 16 calls. Consecutive read-only
+                        calls run concurrently and other calls run alone. Results stay in input order as
+                        { ok: true, value } or { ok: false, error }.
 
                         DO NOT use this for a basic operation that one effective direct tool already performs.
                         - WRONG: one execute_code call that wraps a single tool call; call that tool directly.
@@ -5479,52 +5709,10 @@ impl McpClientTrait for CodeExecutionClient {
                           objects. Inspect with record_result(value), or use JSON.stringify(value) when
                           string output is actually needed.
 
-                        WAITING ON A JOB (one model turn, not one per check):
-                        Every model turn re-reads the whole conversation, so never end a script and come back
-                        just to check whether a job has finished. Wait inside the SAME script, or with the
-                        top-level code_execution__wait_for tool, and return only the final status. For a job
-                        that may take longer than a few minutes, set a watch and end your turn: the chat
-                        resumes by itself when the job finishes, at no cost per check.
-                        ```javascript
-                        import { submit_job } from "module_name";
-                        const job = submit_job({ query: "..." });
-                        const w = watch_job({ tool: "module_name__job_status", arguments: { job_id: job.job_id },
-                                              note: "Summarise the export when it is done." });
-                        record_result(w);  // { state: "watching", watch_id } - then end your turn
-                        ```
-                        A background shell job answers with TEXT, not an object: shell({ command, background:
-                        true }) returns "Started background job job-1. ...". Take the id from that text and
-                        watch developer__shell_status with { job_id: "job-1" }.
-                        ```javascript
-                        import { submit_job, job_status } from "module_name";
-                        const job = submit_job({ query: "..." });
-                        const done = wait_for({ tool: "module_name__job_status", arguments: { job_id: job.job_id } });
-                        record_result({ state: done.state, job_state: done.job_state,
-                                        results_ready: done.results_ready, status: done.last_result });
-                        ```
-                        Or loop with sleep() and a status call:
-                        ```javascript
-                        let status = job_status({ job_id: id });
-                        while (status.status === "running" || status.status === "queued") {
-                          sleep(30);
-                          status = job_status({ job_id: id });
-                        }
-                        record_result(status);
-                        ```
-                        - sleep(seconds) pauses the script and spends no tokens: at most 270 s per call, and
-                          a script may wait 270 s in all (sleep and wait_for together). Past that, record what
-                          you have and call code_execution__watch_job.
-                        - wait_for({ tool, arguments, until, timeout_seconds, min_interval_seconds }) works like
-                          code_execution__wait_for; `tool` is the full name, server__tool. It returns
-                          { state, job_state, results_ready, checks, elapsed_seconds, last_result }.
-                          A failed status check throws an error with a wait_report property.
-                        - watch_job({ tool, arguments, until, note, max_wait_minutes }) works like
-                          code_execution__watch_job. It returns { state: "watching", watch_id } (end the script
-                          and your turn), or { state: "finished" | "matched" | "not_a_job", last_result } when
-                          the first check already ended it.
-                        - Check no more often than the job asks (recommended_poll_seconds, retry_after), and
-                          not more often than every 30 s unless the job asks for less: Biorouter holds a repeated
-                          check of a running job until its interval has passed.
+                        WAITING ON A JOB:
+                        Job IDs come in tool results. Use wait_for({ job_id }) to wait up to 270 s.
+                        Finish notes arrive automatically. Use watch_job for other tools' jobs.
+                        sleep(seconds) and wait_for share a 270 s script budget.
 
                         MODULES:
                         - Only the modules listed in "Modules:" above are importable: these and only these.
@@ -5569,18 +5757,17 @@ impl McpClientTrait for CodeExecutionClient {
                     idempotent_hint: Some(false),
                     open_world_hint: Some(true),
                 }),
-                McpTool::new(
+                with_output(McpTool::new(
                     "wait_for".to_string(),
                     indoc! {r#"
-                        Wait for a job WITHOUT a model turn per check. Every model turn re-reads the whole
-                        conversation, so checking a job from the model every few seconds is the most expensive
-                        way to wait; a check made here costs nothing. After starting a job, call this once:
-                        Biorouter calls the status tool itself on an interval and returns ONE compact result
-                        when the job is no longer active, when the result changes, or when the timeout passes.
-                        Never return to the model just to check on a job. The turn stays open while it waits,
-                        so for a job that may take longer than a few minutes use code_execution__watch_job.
+                        Wait for a job in this turn. Biorouter checks its status and returns one report
+                        when the condition is met or the wait ends. Registered jobs send a finish note
+                        automatically.
+                        For other tools' jobs that take longer, use code_execution__watch_job.
 
                         ARGUMENTS:
+                        Supply either job_id or tool.
+                        - job_id: the ID returned by a registered job's starter.
                         - tool: the status tool's full name, server__tool (e.g. "cdwagent__CDW-query_job_status").
                         - arguments: the status tool's arguments (e.g. {"job_id": "..."}).
                         - until (optional): omit to stop when the result no longer reads as an active job (a
@@ -5588,8 +5775,7 @@ impl McpClientTrait for CodeExecutionClient {
                           io.biorouter/operation envelope); "changed" to stop when the result changes (timing
                           fields such as elapsed_seconds are ignored); or {"pointer": "/status", "values":
                           ["completed", "failed"]} to stop when the value at that JSON pointer is one of them.
-                        - timeout_seconds (optional): default 240, at most 270. A timed out wait did not meet
-                          its condition. For an active job, call watch_job or wait_for again.
+                        - timeout_seconds (optional): default 240, at most 270.
                         - min_interval_seconds (optional): seconds between checks, default 30, at least 10. A
                           longer recommended_poll_seconds, retry_after or poll_after in the result is honoured.
 
@@ -5610,13 +5796,34 @@ impl McpClientTrait for CodeExecutionClient {
                     destructive_hint: Some(false),
                     idempotent_hint: Some(false),
                     open_world_hint: Some(true),
-                }),
-                McpTool::new(
+                }), serde_json::json!({
+                    "type": "object",
+                    "required": ["state", "job_state", "results_ready", "checks", "elapsed_seconds", "last_result"],
+                    "properties": {
+                        "state": {"type": "string"},
+                        "job_state": {"type": "string"},
+                        "results_ready": {"type": "boolean"},
+                        "checks": {"type": "integer"},
+                        "elapsed_seconds": {"type": "integer"},
+                        "value": {},
+                        "value_truncated": {"type": "boolean"},
+                        "value_preview": {"type": "string"},
+                        "last_result": {},
+                        "last_result_preview": {"type": "string"},
+                        "last_result_truncated": {"type": "boolean"},
+                        "earlier_output": {"type": "string"},
+                        "watch_id": {"type": "string"},
+                        "check_error": {"type": "string"},
+                        "check_error_provenance": {"type": "object"}
+                    }
+                })),
+                with_output(McpTool::new(
                     "watch_job".to_string(),
                     indoc! {r#"
-                        Observe a running job in the background. End your turn after receiving the watch ID.
-                        Supply the full tool name and its status arguments. Restart recovery applies only to
-                        eligible read-only status tools with one opaque job_id and a verified supplier identity.
+                        Observe another tool's running job in the background. End your turn after receiving the watch ID.
+                        Supply the full tool name and its status arguments. A registered job_id returns its
+                        existing registration, which sends finish notes automatically. Restart recovery applies
+                        to eligible read-only status tools with one opaque job_id and a verified supplier identity.
                         For code_execution__transfer_status supply its exact operation_id.
                         Other admitted status calls use a process-local watch that ends on restart.
 
@@ -5638,7 +5845,18 @@ impl McpClientTrait for CodeExecutionClient {
                     destructive_hint: Some(false),
                     idempotent_hint: Some(false),
                     open_world_hint: Some(true),
-                }),
+                }), serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "state": {"type": "string", "enum": ["watching", "finished", "matched", "changed", "not_a_job", "already"]},
+                        "watch_id": {"type": "string"},
+                        "job_id": {"type": "string"},
+                        "note": {"type": "string"},
+                        "current": {},
+                        "last_result": {},
+                        "cancelled": {"type": "string"}
+                    }
+                })),
                 McpTool::new(
                     "read_module".to_string(),
                     indoc! {r#"
@@ -7173,12 +7391,20 @@ mod tests {
     /// burn the whole grace window before aborting anyway.
     #[tokio::test]
     async fn run_tool_handler_stops_itself_once_the_turn_is_cancelled() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = CodeExecutionClient::new(PlatformExtensionContext {
+            extension_manager: None,
+            session_manager: Arc::new(crate::session::SessionManager::new_ephemeral(
+                temp.path().to_path_buf(),
+            )),
+        })
+        .unwrap();
         let collected = Arc::new(Mutex::new(CollectedArtifacts::default()));
         // The sender stays alive for the whole test: the handler must exit on the
         // cancellation, not on the channel closing.
         let (_call_tx, call_rx) = mpsc::unbounded_channel();
         let token = CancellationToken::new();
-        let handler = tokio::spawn(CodeExecutionClient::run_tool_handler(
+        let handler = tokio::spawn(client.run_tool_handler(
             "cancel-session".to_string(),
             crate::privacy::CallCapability::for_test_restricted(),
             None,
@@ -7187,6 +7413,7 @@ mod tests {
             Arc::clone(&collected),
             token.clone(),
             None,
+            parallel::DispatchContext::default(),
         ));
 
         token.cancel();
@@ -7199,9 +7426,17 @@ mod tests {
 
     #[tokio::test]
     async fn run_tool_handler_records_per_call_telemetry() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = CodeExecutionClient::new(PlatformExtensionContext {
+            extension_manager: None,
+            session_manager: Arc::new(crate::session::SessionManager::new_ephemeral(
+                temp.path().to_path_buf(),
+            )),
+        })
+        .unwrap();
         let collected = Arc::new(Mutex::new(CollectedArtifacts::default()));
         let (call_tx, call_rx) = mpsc::unbounded_channel();
-        let handler = tokio::spawn(CodeExecutionClient::run_tool_handler(
+        let handler = tokio::spawn(client.run_tool_handler(
             "telemetry-session".to_string(),
             crate::privacy::CallCapability::for_test_restricted(),
             None,
@@ -7210,6 +7445,7 @@ mod tests {
             Arc::clone(&collected),
             CancellationToken::new(),
             None,
+            parallel::DispatchContext::default(),
         ));
 
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -7594,7 +7830,7 @@ mod tests {
             .unwrap();
         let manager = Arc::new(crate::agents::ExtensionManager::new(
             Arc::new(Mutex::new(None)),
-            session_manager,
+            Arc::clone(&session_manager),
         ));
         let extension_name = tool_name.split_once("__").unwrap().0;
         manager
@@ -7616,7 +7852,12 @@ mod tests {
             .await;
         let collected = Arc::new(Mutex::new(CollectedArtifacts::default()));
         let (call_tx, call_rx) = mpsc::unbounded_channel();
-        let handler = tokio::spawn(CodeExecutionClient::run_tool_handler(
+        let client = CodeExecutionClient::new(PlatformExtensionContext {
+            extension_manager: Some(Arc::downgrade(&manager)),
+            session_manager,
+        })
+        .unwrap();
+        let handler = tokio::spawn(client.run_tool_handler(
             session.id,
             crate::privacy::CallCapability::for_test_restricted(),
             None,
@@ -7625,6 +7866,7 @@ mod tests {
             Arc::clone(&collected),
             CancellationToken::new(),
             None,
+            parallel::DispatchContext::default(),
         ));
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();
         call_tx
@@ -7749,10 +7991,9 @@ mod tests {
             .unwrap()
     }
 
-    /// The last script of round 3's animated-s1 (2026-12-16, Versa gpt-5.5),
-    /// its page cut short: it describes kind `custom`, draws its own HTML, and
-    /// then throws on `customSpec.slice`, because `describe_figure`'s JSON
-    /// reached the script as an object.
+    /// The last script of round 3's animated-s1 (2026-12-16, Versa gpt-5.5)
+    /// describes kind `custom`, draws its own HTML, and slices the tool's
+    /// parsed JSON result. The compatibility method now lets the script finish.
     const ROUND3_ANIMATED_SCRIPT: &str = r#"import { describe_figure, render_figure } from "a2ui";
 const customSpec = describe_figure({kind:"custom"});
 const html = '<div id="race"><div id="year">2000</div><div id="bars"></div><input id="slider" type="range" min="2000" max="2010" value="2000" step="1"></div>\n<script>\n(function(){\nconst bars=document.getElementById("bars");\nbars.textContent="Nature 42,000";\n})();\n</script>';
@@ -7768,7 +8009,9 @@ record_result({customSpec: customSpec.slice(0,400), fig});"#;
     /// nothing of the kind.
     #[tokio::test]
     async fn a_script_that_stops_after_drawing_says_its_figure_is_not_shown() {
-        let failed = execute_with_a2ui(ROUND3_ANIMATED_SCRIPT).await;
+        let unsupported = ROUND3_ANIMATED_SCRIPT
+            .replace("customSpec.slice(0,400)", "customSpec.substring(0,400)");
+        let failed = execute_with_a2ui(&unsupported).await;
         assert_eq!(failed.is_error, Some(true));
         let text = result_text(&failed);
         assert!(
@@ -7786,8 +8029,8 @@ record_result({customSpec: customSpec.slice(0,400), fig});"#;
             "{text}"
         );
         assert!(
-            text.contains("`customSpec.slice` is not a function")
-                && text.contains("`JSON.stringify(customSpec).slice(…)`"),
+            text.contains("`customSpec.substring` is not a function")
+                && text.contains("`JSON.stringify(customSpec).substring(…)`"),
             "{text}"
         );
         assert!(
@@ -7798,11 +8041,7 @@ record_result({customSpec: customSpec.slice(0,400), fig});"#;
             "a failed script shows no figure"
         );
 
-        let fixed = execute_with_a2ui(&ROUND3_ANIMATED_SCRIPT.replace(
-            "customSpec.slice(0,400)",
-            "JSON.stringify(customSpec).slice(0,400)",
-        ))
-        .await;
+        let fixed = execute_with_a2ui(ROUND3_ANIMATED_SCRIPT).await;
         assert_ne!(fixed.is_error, Some(true), "{}", result_text(&fixed));
         assert!(
             fixed.content.iter().any(is_artifact_content),
@@ -8717,11 +8956,77 @@ record_result({ status: out.trim() });"#,
         assert!(result.unwrap_err().contains("Invalid regex"));
     }
 
+    mod phase_two_job_tool_contract {
+        use super::*;
+
+        async fn tools() -> Vec<McpTool> {
+            let directory = tempfile::tempdir().unwrap();
+            let client = CodeExecutionClient::new(PlatformExtensionContext {
+                extension_manager: None,
+                session_manager: Arc::new(crate::session::SessionManager::new(
+                    directory.path().to_path_buf(),
+                )),
+            })
+            .unwrap();
+            client
+                .list_tools(None, CancellationToken::new())
+                .await
+                .unwrap()
+                .tools
+        }
+
+        #[test]
+        fn no_schema_signature_reads_string_or_object() {
+            let tool = McpTool::new("fixture__lookup", "Look up a record", JsonObject::new());
+            assert_eq!(
+                ToolInfo::from_mcp_tool(&tool).unwrap().return_type,
+                "string | object"
+            );
+        }
+
+        #[tokio::test]
+        async fn job_tools_declare_output_schemas() {
+            let tools = tools().await;
+            for (name, field, ty) in [
+                ("tool_job", "state", "string"),
+                ("start_transfer", "job_id", "string"),
+                ("transfer_status", "rows", "integer"),
+                ("cancel_transfer", "operation_id", "string"),
+                ("wait_for", "results_ready", "boolean"),
+                ("watch_job", "watch_id", "string"),
+            ] {
+                let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+                let schema = tool.output_schema.as_ref().expect(name);
+                assert_eq!(schema["type"], "object", "{name}");
+                assert_eq!(schema["properties"][field]["type"], ty, "{name}");
+            }
+        }
+
+        #[tokio::test]
+        async fn the_lecture_no_longer_says_answers_with_text() {
+            let tools = tools().await;
+            let description = |name: &str| {
+                tools
+                    .iter()
+                    .find(|tool| tool.name == name)
+                    .and_then(|tool| tool.description.as_deref())
+                    .unwrap()
+            };
+            let text = description("execute_code");
+            assert!(!text.contains("answers with TEXT"));
+            assert!(text.contains("wait_for({ job_id })"));
+            assert!(text.contains("parallel([["));
+            assert!(!modules_message(&["developer"]).contains("parallel"));
+            assert!(description("wait_for").contains("job_id"));
+            assert!(description("watch_job").contains("job_id"));
+        }
+    }
+
     #[test_case(
         "github__get_me",
         serde_json::json!({"type": "object", "properties": {}}),
         None,
-        "github[\"get_me\"]({}): string - Get details of the authenticated user";
+        "github[\"get_me\"]({}): string | object - Get details of the authenticated user";
         "no params, no output schema"
     )]
     #[test_case(
@@ -8745,7 +9050,7 @@ record_result({ status: out.trim() });"#,
             "state": {"type": "string", "enum": ["read", "done"]}
         }, "required": ["threadID", "state"]}),
         None,
-        "github[\"dismiss_notification\"]({state: \"read\" | \"done\", threadID: string}): string - Dismiss a notification";
+        "github[\"dismiss_notification\"]({state: \"read\" | \"done\", threadID: string}): string | object - Dismiss a notification";
         "enum param, no output schema"
     )]
     #[test_case(
@@ -8755,7 +9060,7 @@ record_result({ status: out.trim() });"#,
             "save_as": {"oneOf": [{"const": "text"}, {"const": "json"}, {"const": "binary"}]}
         }, "required": ["url"]}),
         None,
-        "webdocuments[\"web_scrape\"]({save_as?: \"text\" | \"json\" | \"binary\", url: string}): string - Scrape content from URL";
+        "webdocuments[\"web_scrape\"]({save_as?: \"text\" | \"json\" | \"binary\", url: string}): string | object - Scrape content from URL";
         "oneOf const param (schemars), no output schema"
     )]
     #[test_case(
@@ -8766,7 +9071,7 @@ record_result({ status: out.trim() });"#,
             "departureDate": {"type": "string"}
         }, "required": ["flyFrom", "flyTo", "departureDate"]}),
         None,
-        "kiwitravel[\"search-flight\"]({departureDate: string, flyFrom: string, flyTo: string}): string - Search for flights";
+        "kiwitravel[\"search-flight\"]({departureDate: string, flyFrom: string, flyTo: string}): string | object - Search for flights";
         "hyphenated tool name uses bracket notation"
     )]
     fn test_mcp_tool_signature(
@@ -8835,7 +9140,7 @@ record_result({ status: out.trim() });"#,
         assert_eq!(
             info.to_signature(),
             format!(
-                "knowledge[\"kb_add_raw_source\"]({{kb_id: string, source: {source_type}, txn?: string}}): string - Add a raw source (URL or pasted text)."
+                "knowledge[\"kb_add_raw_source\"]({{kb_id: string, source: {source_type}, txn?: string}}): string | object - Add a raw source (URL or pasted text)."
             )
         );
         let discovery = render_module_search_results(&[(1, &info)], 1);
@@ -9046,11 +9351,11 @@ record_result({ status: out.trim() });"#,
         });
 
         let error = run_js_module(
-            r#"import { shell } from "developer"; record_result(shell({}).trim());"#,
+            r#"import { shell } from "developer"; record_result(shell({}).substring(0));"#,
             &tools,
             tx,
         )
-        .expect_err("string methods do not exist on a parsed JSON result");
+        .expect_err("the parsed JSON result has no substring method");
 
         assert!(
             error.contains(BOA_NOT_CALLABLE),
@@ -9132,13 +9437,13 @@ record_result({
 
     /// Round 3 of the figure acceptance runs (2026-12-16, Versa gpt-5.5): the
     /// last script of animated-s1, animated-s2 and clustered-heatmap-s2 each
-    /// read `describe_figure` into a variable and called `.slice(…)` on it, as
-    /// the tool's `: string` signature says it may. Boa said only "not a
+    /// read `describe_figure` into a variable and called a string method on it.
+    /// Use an unsupported string method to exercise the diagnostic. Boa said only "not a
     /// callable function". The error now names the call, what the result was,
     /// and the forms that work.
-    #[test_case("customSpec", "custom", "record_result({customSpec: customSpec.slice(0,400), fig});"; "animated_s1")]
-    #[test_case("info", "custom", "record_result({figure: fig, customWords: info.slice(0,300)});"; "animated_s2")]
-    #[test_case("heatmapDocs", "heatmap", "record_result({heatmap_doc_preview: heatmapDocs.slice(0,400), result});"; "clustered_heatmap_s2")]
+    #[test_case("customSpec", "custom", "record_result({customSpec: customSpec.substring(0,400), fig});"; "animated_s1")]
+    #[test_case("info", "custom", "record_result({figure: fig, customWords: info.substring(0,300)});"; "animated_s2")]
+    #[test_case("heatmapDocs", "heatmap", "record_result({heatmap_doc_preview: heatmapDocs.substring(0,400), result});"; "clustered_heatmap_s2")]
     fn a_string_method_called_on_a_parsed_object_result_names_the_call_and_the_working_form(
         variable: &str,
         kind: &str,
@@ -9153,15 +9458,15 @@ record_result({
              {record}"
         );
         let error = run_js_module(&code, &tools, answer_tool_calls_with(DESCRIBED_KIND))
-            .expect_err("an object has no .slice");
+            .expect_err("an object has no .substring");
 
         assert!(error.contains(BOA_NOT_CALLABLE), "{error}");
         assert!(
             error.contains(&format!(
                 "`{variable}` holds what `describe_figure` returned, and in this run that was an \
                  object read from its JSON (fields: kind, dataIs, schema, guidance), not text, so \
-                 `{variable}.slice` is not a function. Read a field, as `{variable}.kind`, or make \
-                 it text first: `JSON.stringify({variable}).slice(…)`."
+                 `{variable}.substring` is not a function. Read a field, as `{variable}.kind`, or make \
+                 it text first: `JSON.stringify({variable}).substring(…)`."
             )),
             "the call and its working forms must be named, got: {error}"
         );
@@ -9204,16 +9509,16 @@ record_result({
         }
 
         let error = run_js_module(
-            "import { run } from \"fixture\";\nconst rows = run({});\nrecord_result(rows.trim());",
+            "import { run } from \"fixture\";\nconst rows = run({});\nrecord_result(rows.substring(0));",
             &tools,
             answer_tool_calls_with("[1, 2]"),
         )
-        .expect_err("an array has no .trim");
+        .expect_err("an array has no .substring");
         assert!(
             error.contains(
                 "`rows` holds what `run` returned, and in this run that was a list read from its \
-                 JSON, not text, so `rows.trim` is not a function. Use it as a list, as \
-                 `rows[0]`, or make it text first: `JSON.stringify(rows).trim(…)`."
+                 JSON, not text, so `rows.substring` is not a function. Use it as a list, as \
+                 `rows[0]`, or make it text first: `JSON.stringify(rows).substring(…)`."
             ),
             "{error}"
         );
@@ -9462,6 +9767,33 @@ record_result({ trimmed: out5.trim(), doubled: Number(out5) * 2, raw: out5 });"#
         assert!(out.contains(r#""trimmed": "120""#), "{out}");
         assert!(out.contains(r#""doubled": 240"#), "{out}");
         assert!(out.contains(r#""raw": "120\n""#), "{out}");
+    }
+
+    #[test]
+    fn string_methods_on_a_parsed_result_read_its_text() {
+        let output = run_js_module(
+            r#"import { run } from "fixture";
+const result = run({});
+record_result([result.includes("demo"), result.split(":")[0], result.trim(), result.slice(-1)]);"#,
+            &one_tool("fixture", "run"),
+            answer_tool_calls_with(" {\"name\": \"demo\"} "),
+        )
+        .expect("string methods work on parsed results");
+        assert_eq!(
+            serde_json::from_str::<Value>(&output).unwrap(),
+            serde_json::json!([true, " {\"name\"", "{\"name\": \"demo\"}", " "])
+        );
+
+        let output = run_js_module(
+            r#"import { run } from "fixture"; record_result(run({}).split);"#,
+            &one_tool("fixture", "run"),
+            answer_tool_calls_with(r#"{"split":"tool field"}"#),
+        )
+        .expect("own fields remain readable");
+        assert_eq!(
+            serde_json::from_str::<Value>(&output).unwrap(),
+            "tool field"
+        );
     }
 
     /// Chat 06 of the agentic layer runs (2026-12-18, Versa, in the baseline
@@ -10674,6 +11006,10 @@ mod wait_tests {
     use std::collections::VecDeque;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    mod wait_integration_tests {
+        include!("code_execution_extension/wait_integration_tests.rs");
+    }
+
     /// A status tool that answers with `results` in order, then repeats the
     /// last one.
     struct StatusFixture {
@@ -10744,9 +11080,17 @@ mod wait_tests {
 
     async fn harness(results: Vec<CallToolResult>) -> Harness {
         let dir = tempfile::tempdir().unwrap();
-        let session_manager = Arc::new(crate::session::SessionManager::new(
+        let session_manager = Arc::new(crate::session::SessionManager::new_ephemeral(
             dir.path().to_path_buf(),
         ));
+        harness_in(results, dir, session_manager).await
+    }
+
+    async fn harness_in(
+        results: Vec<CallToolResult>,
+        dir: tempfile::TempDir,
+        session_manager: Arc<crate::session::SessionManager>,
+    ) -> Harness {
         let session = session_manager
             .create_session(
                 dir.path().to_path_buf(),
@@ -11026,19 +11370,24 @@ mod wait_tests {
         let unit = wait::wait_unit();
         let mut waited = unit * 259 + unit / 2;
         hold_the_clock();
-        let response = CodeExecutionClient::serve_wait_for(
-            &harness.session_id,
-            crate::privacy::CallCapability::for_test_restricted(),
-            None,
-            r#"{"tool":"fixture__status","timeout_seconds":30,"min_interval_seconds":10}"#,
-            &mut waited,
-            Some(&manager),
-            &artifacts,
-            &token,
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let parts = watch::WatchRequestParts {
+            session_id: &harness.session_id,
+            cap: crate::privacy::CallCapability::for_test_restricted(),
+            judge: None,
+            extension_manager: Some(&manager),
+            collected: &artifacts,
+            turn: &token,
+        };
+        let response = harness
+            .client
+            .serve_wait_for(
+                r#"{"tool":"fixture__status","timeout_seconds":30,"min_interval_seconds":10}"#,
+                &mut waited,
+                parts,
+            )
+            .await
+            .unwrap()
+            .unwrap();
         let report: Value = serde_json::from_str(&response).unwrap();
         assert_eq!(report["state"], "timed_out");
         assert_eq!(report["job_state"], "active");
@@ -11160,7 +11509,7 @@ mod wait_tests {
         let unit = wait::wait_unit();
         let mut waited = unit * 260;
         let refused =
-            CodeExecutionClient::serve_sleep("20", &mut waited, &CancellationToken::new())
+            CodeExecutionClient::serve_sleep("20", &mut waited, &CancellationToken::new(), None)
                 .await
                 .unwrap()
                 .unwrap_err();
@@ -11169,16 +11518,17 @@ mod wait_tests {
             "{}",
             refused.message
         );
-        let slept = CodeExecutionClient::serve_sleep("5", &mut waited, &CancellationToken::new())
-            .await
-            .unwrap()
-            .unwrap();
+        let slept =
+            CodeExecutionClient::serve_sleep("5", &mut waited, &CancellationToken::new(), None)
+                .await
+                .unwrap()
+                .unwrap();
         assert_eq!(slept, "5");
         assert_eq!(waited, unit * 265);
         let token = CancellationToken::new();
         token.cancel();
         assert!(
-            CodeExecutionClient::serve_sleep("1", &mut waited, &token)
+            CodeExecutionClient::serve_sleep("1", &mut waited, &token, None)
                 .await
                 .is_none(),
             "a stopped sleep answers nothing, which ends the script"
@@ -11205,16 +11555,17 @@ mod wait_tests {
         // The script's budget, sleep() and wait_for() together: 270 s.
         let unit = wait::wait_unit();
         let mut waited = unit * 265;
-        let refused = CodeExecutionClient::serve_sleep("6", &mut waited, &CancellationToken::new())
-            .await
-            .unwrap()
-            .unwrap_err();
+        let refused =
+            CodeExecutionClient::serve_sleep("6", &mut waited, &CancellationToken::new(), None)
+                .await
+                .unwrap()
+                .unwrap_err();
         assert!(
             refused.message.contains("at most 270 s in all"),
             "{}",
             refused.message
         );
-        CodeExecutionClient::serve_sleep("5", &mut waited, &CancellationToken::new())
+        CodeExecutionClient::serve_sleep("5", &mut waited, &CancellationToken::new(), None)
             .await
             .unwrap()
             .unwrap();
@@ -11278,13 +11629,11 @@ mod wait_tests {
             turn: &token,
         };
         // 30 units: 300 ms under test.
-        let sleep = CodeExecutionClient::serve_host_request(
-            wait::SLEEP_REQUEST,
-            "30",
-            parts,
-            &mut waited,
-            None,
-        );
+        let harness = harness(vec![]).await;
+        let sleep =
+            harness
+                .client
+                .serve_host_request(wait::SLEEP_REQUEST, "30", parts, &mut waited, None);
         let watch = async {
             for _ in 0..100 {
                 if semaphore.available_permits() == 1 {
@@ -11375,7 +11724,7 @@ mod wait_tests {
         };
         let collected = Arc::new(Mutex::new(CollectedArtifacts::default()));
         let (call_tx, call_rx) = mpsc::unbounded_channel();
-        let handler = tokio::spawn(CodeExecutionClient::run_tool_handler(
+        let handler = tokio::spawn(harness.client.clone().run_tool_handler(
             harness.session_id.clone(),
             crate::privacy::CallCapability::for_test_restricted(),
             Some(judge),
@@ -11384,6 +11733,7 @@ mod wait_tests {
             Arc::clone(&collected),
             CancellationToken::new(),
             None,
+            parallel::DispatchContext::default(),
         ));
         let (response_tx, response_rx) = tokio::sync::oneshot::channel();
         // The same check ran just now: the next one waits out its interval. Recorded here, after

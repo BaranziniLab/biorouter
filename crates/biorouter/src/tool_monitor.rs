@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub mod job_status;
+pub(crate) mod jobs;
 pub mod poll_pacing;
 
 /// Inspector name used by the repetition guard; the agent keys the honest
@@ -1075,7 +1076,7 @@ fn active_job_state(value: &Value) -> bool {
 fn active_operation_result(call: &InternalToolCall, result: &CallToolResult) -> bool {
     use crate::agents::operation_outcome::{OperationOutcome, OperationStatus};
 
-    if result.is_error == Some(true) {
+    if result.is_error == Some(true) || jobs::is_start(result) {
         return false;
     }
     let active = |operation: OperationOutcome| {
@@ -1102,7 +1103,7 @@ fn active_operation_result(call: &InternalToolCall, result: &CallToolResult) -> 
 }
 
 fn active_job_result(call: &InternalToolCall, result: &CallToolResult) -> bool {
-    if result.is_error == Some(true) {
+    if result.is_error == Some(true) || jobs::is_start(result) {
         return false;
     }
     if active_operation_result(call, result) {
@@ -2909,6 +2910,19 @@ mod tests {
             assert_eq!(verdict[0].action, InspectionAction::Deny);
             assert!(!tool_progress_since(&messages, messages.len() - 1));
         }
+    }
+
+    #[test]
+    fn a_job_start_is_not_a_status_observation() {
+        let mut result = operation_result("running", false);
+        result.meta.as_mut().unwrap().0.insert(
+            "io.biorouter/job".into(),
+            serde_json::json!({"version": 1, "id": "build-1"}),
+        );
+        let args = serde_json::json!({"job_id": "build-1"});
+        let start = call("fixture__start", args);
+        assert!(!active_job_result(&start, &result));
+        assert!(!active_operation_result(&start, &result));
     }
 
     #[test]

@@ -1246,15 +1246,25 @@ async fn explain_kb_refusal(
 /// the words a private knowledge base's refusal takes ([`explain_kb_refusal`]).
 async fn call_paced_tool(
     call: (&str, &str, crate::privacy::CallCapability, &SharedProvider),
-    client: &McpClientBox,
+    client: (&McpClientBox, &ExtensionConfig),
     tool_name: &str,
     arguments: Option<rmcp::model::JsonObject>,
     meta: McpMeta,
     cancellation_token: CancellationToken,
     computer_permit: Option<crate::security::computer_use::ComputerUsePermit>,
 ) -> Result<rmcp::model::CallToolResult, ErrorData> {
-    use crate::tool_monitor::poll_pacing;
+    use crate::tool_monitor::{jobs, poll_pacing};
+    let (client, config) = client;
     let (session_id, prefixed_name, cap, slot) = call;
+    let job_incarnation = if matches!(config, ExtensionConfig::Builtin { name, .. } if name == "developer")
+        && matches!(
+            prefixed_name,
+            "developer__shell" | "developer__shell_status"
+        ) {
+        jobs::incarnation(session_id).await
+    } else {
+        None
+    };
     let paced = poll_pacing::before_dispatch(
         session_id,
         prefixed_name,
@@ -1268,7 +1278,7 @@ async fn call_paced_tool(
         tool_name,
         arguments.clone(),
         meta,
-        cancellation_token,
+        cancellation_token.clone(),
         computer_permit,
     )
     .await;
@@ -1277,6 +1287,17 @@ async fn call_paced_tool(
         Err(error) => return Err(explain_kb_refusal(error, cap, slot).await),
     };
     poll_pacing::after_dispatch(paced, prefixed_name, arguments.as_ref(), &mut result);
+    if let Some(incarnation) = job_incarnation {
+        jobs::observe(
+            session_id,
+            incarnation,
+            prefixed_name,
+            arguments.as_ref(),
+            &cancellation_token,
+            &mut result,
+        )
+        .await;
+    }
     Ok(result)
 }
 
@@ -5939,7 +5960,7 @@ impl ExtensionManager {
             // running job first waits out its interval (`call_paced_tool`).
             let mut result = call_paced_tool(
                 (&session_id, &prefixed_name, cap, &slot),
-                &client,
+                (&client, &client_config),
                 &tool_name,
                 arguments.clone(),
                 meta,

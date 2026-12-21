@@ -15,13 +15,18 @@
 //! permission judge, the boundary refusals, Gate C and the secret guard all
 //! apply to every check.
 
+use super::{transfer::TransferSelector, CodeExecutionClient, CollectedArtifacts};
+use crate::agents::agent::Agent;
 use crate::agents::operation_outcome::{OperationOutcome, OperationStatus};
+use crate::privacy::CallCapability;
 use crate::tool_monitor::job_status::{state_word_activity, JobActivity};
+use crate::tool_monitor::jobs::{self, JobCheck, JobHold, LocalKind};
 use futures::future::BoxFuture;
 use rmcp::model::JsonObject;
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::future::Future;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -50,8 +55,8 @@ pub(super) const DEFAULT_TIMEOUT_SECS: u64 = 240;
 /// in-process platform extension whose `call_tool` is awaited with no timeout
 /// (`ExtensionManager::dispatch_tool_call` adds none), and each CHECK a wait
 /// makes is an ordinary short call to the status tool. The turn is open while
-/// it waits, so a message the person sends meanwhile waits too (Stop ends the
-/// wait at once). A longer wait belongs to `watch_job`, which ends the turn.
+/// it waits. A user steer or Stop can end the wait early. A longer wait
+/// belongs to `watch_job`, which ends the turn.
 pub(super) const MAX_TIMEOUT_SECS: u64 = 270;
 /// Seconds between checks when none is given.
 pub(super) const DEFAULT_MIN_INTERVAL_SECS: u64 = 30;
@@ -119,8 +124,10 @@ pub(super) enum WaitUntilParam {
 pub(super) struct WaitForParams {
     /// Full name of the status tool to call, server__tool (for example
     /// "cdwagent__CDW-query_job_status").
-    pub tool: String,
-    /// The status tool's arguments (for example {"job_id": "abc"}).
+    pub tool: Option<String>,
+    /// ID returned by a background job started in this chat. Use this or `tool`.
+    pub job_id: Option<String>,
+    /// The named status tool's arguments (for example {"job_id": "abc"}).
     #[serde(default)]
     pub arguments: Option<JsonObject>,
     /// When to stop: omit for "inactive", or "changed", or
@@ -171,7 +178,10 @@ impl WaitPlan {
     /// Validate `params`. `max_timeout` is [`MAX_TIMEOUT_SECS`] for the
     /// top-level tool, and what is left of the script's budget inside one.
     pub(super) fn from_params(params: WaitForParams, max_timeout: u64) -> Result<Self, String> {
-        let tool = params.tool.trim().to_string();
+        let (Some(tool), None) = (&params.tool, &params.job_id) else {
+            return Err(JOB_SELECTOR_ERROR.to_string());
+        };
+        let tool = tool.trim();
         if tool.is_empty() || !tool.contains("__") {
             return Err(format!(
                 "wait_for needs `tool`, the status tool's full name as server__tool \
@@ -179,17 +189,20 @@ impl WaitPlan {
             ));
         }
         if tool.starts_with(&format!("{}__", super::EXTENSION_NAME))
-            || super::is_execute_code_call(&tool)
+            || super::is_execute_code_call(tool)
         {
             return Err(
-                "wait_for cannot wait on code_execution's own tools: name the status tool \
-                 of the extension that runs the job"
+                "wait_for cannot wait on code_execution's own tools by name: use `job_id`"
                     .to_string(),
             );
         }
-        if crate::agents::platform_tools::is_platform_tool_name(&tool) {
-            return Err(super::agent_loop_tool_refusal(&tool));
+        if crate::agents::platform_tools::is_platform_tool_name(tool) {
+            return Err(super::agent_loop_tool_refusal(tool));
         }
+        Self::with_check(tool.to_string(), params, max_timeout)
+    }
+
+    fn with_check(tool: String, params: WaitForParams, max_timeout: u64) -> Result<Self, String> {
         let until = match params.until {
             None => Until::Inactive,
             Some(WaitUntilParam::Keyword(word)) => {
@@ -244,6 +257,116 @@ impl WaitPlan {
         self.min_interval
             .max(hint.unwrap_or(0))
             .min(MAX_INTERVAL_SECS)
+    }
+}
+
+const JOB_SELECTOR_ERROR: &str = "wait_for needs exactly one of `tool` and `job_id`";
+
+pub(super) struct ResolvedJob {
+    pub id: String,
+    pub local: Option<LocalKind>,
+    hold: JobHold,
+}
+
+impl ResolvedJob {
+    pub(super) fn mark_seen(&self, report: &WaitReport) {
+        if matches!(
+            report.job_state,
+            JobState::Completed | JobState::Failed | JobState::Cancelled | JobState::TimedOut
+        ) {
+            self.hold.mark_seen();
+        }
+    }
+}
+
+pub(super) async fn resolve_job_id(
+    session_id: &str,
+    mut params: WaitForParams,
+    max_timeout: u64,
+) -> Result<(WaitPlan, Option<ResolvedJob>), String> {
+    let Some(id) = params.job_id.take() else {
+        return WaitPlan::from_params(params, max_timeout).map(|plan| (plan, None));
+    };
+    if params.tool.is_some() {
+        return Err(JOB_SELECTOR_ERROR.to_string());
+    }
+    if params.arguments.is_some() {
+        return Err("wait_for uses the job's saved arguments with `job_id`".to_string());
+    }
+    let hold = jobs::hold(session_id, &id)
+        .await
+        .ok_or_else(|| "Unknown job ID in this chat.".to_string())?;
+    let (plan, local) = match hold.job().check.clone() {
+        JobCheck::Dispatched { tool, arguments } => {
+            params.tool = Some(tool);
+            params.arguments = Some(arguments);
+            (WaitPlan::from_params(params, max_timeout)?, None)
+        }
+        JobCheck::Local(kind) => {
+            let plan = WaitPlan::with_check(local_status_tool(kind).into(), params, max_timeout)?;
+            (plan, Some(kind))
+        }
+    };
+    Ok((plan, Some(ResolvedJob { id, local, hold })))
+}
+
+fn local_status_tool(kind: LocalKind) -> &'static str {
+    match kind {
+        LocalKind::Tool => "code_execution__tool_job",
+        LocalKind::Transfer => "code_execution__transfer_status",
+    }
+}
+
+pub(super) struct ReadCheck<'a> {
+    pub client: &'a CodeExecutionClient,
+    pub session_id: &'a str,
+    pub cap: CallCapability,
+    pub kind: LocalKind,
+    pub job_id: &'a str,
+    pub collected_artifacts: &'a tokio::sync::Mutex<CollectedArtifacts>,
+}
+
+impl StatusCheck for ReadCheck<'_> {
+    fn check_observed(&mut self, _: Option<CancellationToken>) -> BoxFuture<'_, ObservedCheck> {
+        Box::pin(async {
+            let result = match self.kind {
+                LocalKind::Tool => {
+                    let arguments = JsonObject::from_iter([
+                        ("operation_id".into(), json!(self.job_id)),
+                        ("action".into(), json!("status")),
+                    ]);
+                    self.client
+                        .handle_tool_job(self.session_id, self.cap, Some(arguments))
+                        .await
+                }
+                LocalKind::Transfer => {
+                    let selector = TransferSelector {
+                        operation_id: self.job_id.to_string(),
+                    };
+                    self.client
+                        .transfer_lookup(self.session_id, selector, false)
+                        .await
+                }
+            };
+            let tool = local_status_tool(self.kind);
+            let (_, status) = CodeExecutionClient::read_sub_call_status(tool, &result);
+            let (value, _, _) = CodeExecutionClient::completed_sub_call_outcome(
+                tool,
+                &result,
+                self.collected_artifacts,
+            )
+            .await;
+            let error_provenance = value.as_ref().err().and_then(|error| error.provenance);
+            ObservedCheck {
+                reading: CheckReading {
+                    value: value.map_err(|error| error.message),
+                    activity: status.activity,
+                    hint_secs: status.hint_secs,
+                },
+                job_state: status.typed_job_state,
+                error_provenance,
+            }
+        })
     }
 }
 
@@ -397,6 +520,8 @@ pub(super) enum WaitEnd {
     TimedOut,
     /// A check failed.
     Failed(String),
+    /// A user steer arrived.
+    Steered,
     /// Stop was pressed.
     Cancelled,
 }
@@ -665,13 +790,31 @@ pub(super) fn compact_state(last: &str, max_chars: usize) -> String {
     )
 }
 
-/// Call `checker` until `plan` says stop, the timeout passes, or Stop.
+/// Call `checker` until the condition, deadline, user steer or Stop.
 pub(super) async fn run_wait(
     plan: &WaitPlan,
     checker: &mut dyn StatusCheck,
     unit: Duration,
     cancellation_token: &CancellationToken,
+    agent: Option<&Agent>,
 ) -> WaitReport {
+    run_wait_until_steered(plan, checker, unit, cancellation_token, async {
+        match agent {
+            Some(agent) => agent.user_steer_waiting().await,
+            None => std::future::pending().await,
+        }
+    })
+    .await
+}
+
+async fn run_wait_until_steered(
+    plan: &WaitPlan,
+    checker: &mut dyn StatusCheck,
+    unit: Duration,
+    cancellation_token: &CancellationToken,
+    steer: impl Future<Output = ()>,
+) -> WaitReport {
+    tokio::pin!(steer);
     let started = tokio::time::Instant::now();
     let deadline = started + unit * u32::try_from(plan.timeout).unwrap_or(u32::MAX);
     let mut checks = 0u32;
@@ -698,6 +841,9 @@ pub(super) async fn run_wait(
             biased;
             () = cancellation_token.cancelled() => {
                 return report(WaitEnd::Cancelled, checks, last, job_state, None, &output)
+            }
+            () = &mut steer => {
+                return report(WaitEnd::Steered, checks, last, job_state, None, &output)
             }
             () = tokio::time::sleep_until(deadline), if !immediate => {
                 return report(WaitEnd::TimedOut, checks, last, job_state, None, &output)
@@ -737,6 +883,9 @@ pub(super) async fn run_wait(
             biased;
             () = cancellation_token.cancelled() => {
                 return report(WaitEnd::Cancelled, checks, last, job_state, None, &output)
+            }
+            () = &mut steer => {
+                return report(WaitEnd::Steered, checks, last, job_state, None, &output)
             }
             () = tokio::time::sleep_until(next.min(deadline)) => {}
         }
@@ -854,6 +1003,7 @@ pub(super) fn report_text(
                 report.checks, plan.tool
             ))
         }
+        WaitEnd::Steered => format!("wait_for: a user message ended the wait ({over})."),
         WaitEnd::Cancelled => return Err("wait_for was cancelled".to_string()),
     };
     let mut text = headline;
@@ -922,6 +1072,7 @@ pub(super) fn wire_report<'a>(
         WaitEnd::NotAJob => ("not_a_job", None),
         WaitEnd::TimedOut => ("timed_out", None),
         WaitEnd::Failed(_) => ("check_failed", None),
+        WaitEnd::Steered => ("steered", None),
         WaitEnd::Cancelled => ("cancelled", None),
     };
     let last_result_preview = report
@@ -1048,7 +1199,7 @@ mod tests {
             reading(json!({"phase": "completed"}), JobActivity::Finished, None),
         ]);
         let plan = plan(Until::Inactive, 240, 30);
-        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new(), None).await;
         assert_eq!(report.end, WaitEnd::Finished);
         assert_eq!(report.checks, 3);
         assert_eq!(report.elapsed_secs, 60);
@@ -1080,7 +1231,7 @@ mod tests {
             ),
         ]);
         let plan = plan(Until::Changed, 240, 30);
-        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new(), None).await;
         assert_eq!(report.end, WaitEnd::Changed);
         assert_eq!(report.checks, 3);
     }
@@ -1107,7 +1258,7 @@ mod tests {
             240,
             10,
         );
-        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new(), None).await;
         assert_eq!(report.end, WaitEnd::Matched(json!("Done")));
         let script = report_json(&plan, &report, None).unwrap();
         let script: Value = serde_json::from_str(&script).unwrap();
@@ -1123,7 +1274,7 @@ mod tests {
             None,
         )]);
         let plan = plan(Until::Inactive, 100, 30);
-        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new(), None).await;
         assert_eq!(report.end, WaitEnd::TimedOut);
         // Checks at 0, 30, 60 and 90. The deadline starts no new check.
         assert_eq!(report.checks, 4);
@@ -1164,7 +1315,7 @@ mod tests {
         };
         let parent = CancellationToken::new();
         let plan = plan(Until::Inactive, 15, 10);
-        let report = run_wait(&plan, &mut checker, UNIT, &parent).await;
+        let report = run_wait(&plan, &mut checker, UNIT, &parent, None).await;
         assert_eq!(checker.calls, 2);
         assert_eq!(report.checks, 1);
         assert_eq!(report.elapsed_secs, 15);
@@ -1182,7 +1333,7 @@ mod tests {
             reading(json!({"status": "done"}), JobActivity::Finished, None),
         ]);
         let plan = plan(Until::Inactive, 240, 30);
-        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new(), None).await;
         assert_eq!(report.end, WaitEnd::Finished);
         let gaps: Vec<u64> = checker
             .at
@@ -1211,7 +1362,7 @@ mod tests {
             stopper.cancel();
         });
         let started = tokio::time::Instant::now();
-        let report = run_wait(&plan, &mut checker, UNIT, &token).await;
+        let report = run_wait(&plan, &mut checker, UNIT, &token, None).await;
         assert_eq!(report.end, WaitEnd::Cancelled);
         assert_eq!(started.elapsed(), Duration::from_secs(5));
         assert!(report_text(&plan, &report, None).is_err());
@@ -1225,7 +1376,7 @@ mod tests {
             None,
         )]);
         let plan = plan(Until::Inactive, 240, 30);
-        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new(), None).await;
         assert_eq!(report.end, WaitEnd::NotAJob);
         assert_eq!(report.checks, 1);
         assert!(report_text(&plan, &report, None)
@@ -1241,9 +1392,12 @@ mod tests {
             hint_secs: None,
         }]);
         let plan = plan(Until::Inactive, 240, 30);
-        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new(), None).await;
         let error = report_text(&plan, &report, None).unwrap_err();
-        assert!(error.contains("check 1 of fixture__status failed"), "{error}");
+        assert!(
+            error.contains("check 1 of fixture__status failed"),
+            "{error}"
+        );
         let wire: Value =
             serde_json::from_str(&report_json(&plan, &report, None).unwrap()).unwrap();
         assert_eq!(wire["state"], "check_failed");
@@ -1302,7 +1456,7 @@ mod tests {
         ] {
             let plan = plan(Until::Inactive, timeout, 30);
             let mut checker = Scripted::new(vec![reading(value, activity, None)]);
-            let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+            let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new(), None).await;
             let wire = serde_json::to_value(wire_report(&plan, &report, None, None, true)).unwrap();
             assert_eq!(wire["state"], expected_state);
             assert_eq!(wire["job_state"], expected_job_state);
@@ -1325,7 +1479,7 @@ mod tests {
             JobActivity::Active,
             None,
         )]);
-        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new()).await;
+        let report = run_wait(&plan, &mut checker, UNIT, &CancellationToken::new(), None).await;
         let wire = serde_json::to_value(wire_report(&plan, &report, None, None, true)).unwrap();
         assert_eq!(wire["state"], "matched");
         assert_eq!(wire["value"], 50);
@@ -1419,6 +1573,54 @@ mod tests {
         let inside_a_script =
             WaitPlan::from_params(params(json!({"tool": "fixture__status"})), 90).unwrap();
         assert_eq!(inside_a_script.timeout, 90);
+    }
+
+    #[tokio::test]
+    async fn wait_rejects_missing_conflicting_and_unknown_job_selectors() {
+        for (input, error) in [
+            (json!({}), "exactly one"),
+            (
+                json!({"tool": "fixture__status", "job_id": "job-1"}),
+                "exactly one",
+            ),
+            (
+                json!({"job_id": "job-1", "arguments": {"job_id": "job-2"}}),
+                "arguments",
+            ),
+            (json!({"job_id": "job-unknown"}), "Unknown"),
+        ] {
+            match resolve_job_id("wait-test-session", params(input), MAX_TIMEOUT_SECS).await {
+                Ok(_) => panic!("invalid selector accepted"),
+                Err(message) => assert!(message.contains(error), "{message}"),
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn typed_steer_ends_wait_and_keeps_last_status() {
+        let mut checker = Scripted::new(vec![reading(
+            json!({"status": "running"}),
+            JobActivity::Active,
+            None,
+        )]);
+        let plan = plan(Until::Inactive, 240, 30);
+        let parent = CancellationToken::new();
+        let report = run_wait_until_steered(
+            &plan,
+            &mut checker,
+            UNIT,
+            &parent,
+            tokio::time::sleep(Duration::from_secs(5)),
+        )
+        .await;
+        assert_eq!(report.end, WaitEnd::Steered);
+        assert_eq!(report.checks, 1);
+        assert_eq!(report.elapsed_secs, 5);
+        assert_eq!(report.job_state, JobState::Active);
+        assert!(!parent.is_cancelled());
+        let wire = serde_json::to_value(wire_report(&plan, &report, None, None, true)).unwrap();
+        assert_eq!(wire["state"], "steered");
+        assert_eq!(wire["last_result"]["status"], "running");
     }
 
     #[test]
@@ -1538,7 +1740,14 @@ mod tests {
         ]);
         let mut shell_plan = plan(Until::Inactive, 240, 30);
         shell_plan.tool = "developer__shell_status".into();
-        let report = run_wait(&shell_plan, &mut checker, UNIT, &CancellationToken::new()).await;
+        let report = run_wait(
+            &shell_plan,
+            &mut checker,
+            UNIT,
+            &CancellationToken::new(),
+            None,
+        )
+        .await;
         assert_eq!(report.end, WaitEnd::Finished);
         assert_eq!(
             report.earlier_output.as_deref(),
@@ -1570,7 +1779,7 @@ mod tests {
             ),
         ]);
         let other = plan(Until::Inactive, 240, 30);
-        let report = run_wait(&other, &mut checker, UNIT, &CancellationToken::new()).await;
+        let report = run_wait(&other, &mut checker, UNIT, &CancellationToken::new(), None).await;
         assert_eq!(report.earlier_output, None);
     }
 

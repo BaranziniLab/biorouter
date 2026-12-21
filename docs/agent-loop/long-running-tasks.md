@@ -61,7 +61,7 @@ For a provider with separate start, status and result tools, the agent starts th
 
 The watch can resume the chat or deliver a note, subject to the chat's usage and approval settings. The agent checks the outcome in the signal and calls the provider's result tool after confirmed success if the result is needed. A watch can also end because its checks failed or its time limit expired. Canceling the watch ends observation only. Canceling the job requires a separate, authorized provider action if the provider offers one. Eligible durable watches can recover after a daemon restart and revalidate their supplier and permissions. Process-local watches end on restart.
 
-A short, bounded `code_execution__wait_for` keeps the turn open and is reserved for work explicitly expected to finish quickly when the next step requires its result. If the short wait expires, the agent prefers a watch. If a watch is unavailable, it reports the job ID and last known state and returns control. A timeout or interruption must never trigger automatic replay of a start or other mutation. [Waiting on jobs](waiting-on-jobs.md).
+When the next step needs the result, `code_execution__wait_for` can wait on the returned job ID for up to 270 seconds. For a longer shell, background tool or transfer job, the agent can end the turn and let a daemon-backed chat receive the finish note. A standalone CLI session can report the ID and last known state. A timeout or interruption must never trigger automatic replay of a start or other mutation. [Waiting on jobs](waiting-on-jobs.md).
 
 ### Automatic compaction
 

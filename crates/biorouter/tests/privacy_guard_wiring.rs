@@ -2294,6 +2294,13 @@ const REGISTRY: &[Guard] = &[
                        private chat",
             },
             Site {
+                file: "crates/biorouter/src/agents/cache_keepalive.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "Gate B' on each transcript replay, using the chat row's current \
+                       classification and the actual provider in its slot",
+            },
+            Site {
                 file: "crates/biorouter/src/agents/background_tool_job.rs",
                 counts: c(1, 0, 1),
                 kind: SiteKind::Guard,
@@ -3578,10 +3585,23 @@ const TURN_PROVIDER_HOLDERS: &[TurnProviderHolder] = &[
         file: "crates/biorouter/src/agents/reply_parts.rs",
         signature: "pub(crate) async fn stream_response_from_provider(",
         names: &["provider"],
+        hand_offs: &[
+            (
+                "let provider",
+                HandOff::Carry,
+                "re-binds the same provider under the same name to move it into the stream",
+            ),
+            ("begin_cache_request", HandOff::Follow, ""),
+        ],
+    },
+    TurnProviderHolder {
+        file: "crates/biorouter/src/agents/cache_keepalive.rs",
+        signature: "pub(super) async fn begin_cache_request(",
+        names: &["serving"],
         hand_offs: &[(
-            "let provider",
+            "statement",
             HandOff::Carry,
-            "re-binds the same provider under the same name to move it into the stream",
+            "copies the request provider into the replay; refresh admission reads the current              slot and freshly loaded chat classification, and requires pointer identity",
         )],
     },
     // Asks the provider only its `get_name()`, the label the spawn's usage-limit

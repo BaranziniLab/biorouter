@@ -22,6 +22,7 @@ pub(crate) mod chatrecall_extension;
 pub(crate) mod dictionary_extension;
 // The Chat summary's Code figure for a script's file edits, measured from the
 // sub-calls' full arguments (their records are truncated).
+pub(crate) mod cache_keepalive;
 pub(crate) mod code_delta;
 pub(crate) mod code_execution_extension;
 /// End a chat's job watches at once (the delete route).

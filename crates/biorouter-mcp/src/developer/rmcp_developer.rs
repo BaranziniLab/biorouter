@@ -39,6 +39,7 @@ use crate::developer::{
 use crate::secret_guard::SecretGuard;
 
 use super::analyze::{types::AnalyzeParams, CodeAnalyzer};
+use super::background::{bounded_preview, head_tail_preview};
 use super::editor_models::{create_editor_model, EditorModel};
 #[cfg(test)]
 use super::shell::is_absolute_path;
@@ -291,9 +292,8 @@ fn base_instructions(os: &str, cwd: &str, shell_fact: &str, in_container: bool) 
 /// The shell tool's instructions: what holds in every shell and that the shell
 /// tool's own description does not say, then [`shell_guidance`] for the kind of
 /// shell that runs. What a call returns, the foreground budget and background
-/// jobs are the description's (`shell`, `shell_status`, `shell_kill`), which goes
-/// out with the tool, and which tool reads or edits a file is the opening's
-/// ([`base_instructions`]), so neither is said here again.
+/// jobs are described in the individual tools. The file tool guidance is in
+/// [`base_instructions`].
 fn shell_tool_instructions(kind: ShellKind) -> String {
     let common = indoc! {r#"
         Additional Shell Tool Instructions:
@@ -409,12 +409,15 @@ pub struct ShellParams {
     /// Use this for long-lived commands (dev servers, builds, test suites,
     /// training runs) you need to keep running and observe. Returns a job_id
     /// and a log file that receives the job's output and, once it ends, a last
-    /// line with its exit status. shell_status / shell_kill also watch and stop
-    /// the job when you have them. A job that ends within 2 seconds reports its
+    /// line with its exit status. A job that ends within 2 seconds reports its
     /// exit status and output at once. Do NOT append `&` yourself for this — set
     /// background=true.
     #[serde(default)]
     pub background: Option<bool>,
+    /// Foreground wall-clock limit in seconds. Defaults to the configured limit.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 270))]
+    pub timeout_secs: Option<u64>,
     /// Optional short label for a background job, shown by shell_status.
     #[serde(default)]
     pub label: Option<String>,
@@ -439,30 +442,13 @@ const SHELL_INLINE_MAX_LINES: usize = 100;
 /// ...and up to this many characters (about 10k tokens, the agent's default
 /// inline limit for any tool result).
 const SHELL_INLINE_MAX_CHARS: usize = 40_000;
-/// The tail preview of a spilled output never exceeds this many characters,
-/// however long its last lines are.
+#[cfg(test)]
 const SHELL_PREVIEW_MAX_CHARS: usize = 8_000;
 
 /// How long a `background=true` call waits before answering, so a job that
 /// fails at once reports its exit status and output instead of "Started"
 /// (issue #538). A job still running at the end of it costs this much once.
 const BACKGROUND_EARLY_EXIT_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// The last `max_chars` characters of `text`, and whether anything was cut.
-/// Char-based, so it never splits a multibyte character.
-fn tail_chars(text: &str, max_chars: usize) -> (&str, bool) {
-    let total = text.chars().count();
-    if total <= max_chars {
-        return (text, false);
-    }
-    let skip = total - max_chars;
-    let byte = text
-        .char_indices()
-        .nth(skip)
-        .map(|(i, _)| i)
-        .unwrap_or(text.len());
-    (text.get(byte..).unwrap_or_default(), true)
-}
 
 /// How long a foreground call waits for its output pipes to close once the
 /// shell itself has exited (issue #536).
@@ -852,36 +838,39 @@ fn foreground_timeout_error(
     )
 }
 
-/// The last lines a killed command printed, bounded the way a spilled
-/// foreground output's preview is: the last [`SHELL_INLINE_MAX_LINES`] lines,
-/// at most [`SHELL_PREVIEW_MAX_CHARS`] characters of them, cut between
-/// characters. A partial last line with no newline (a `\r` progress bar) never
-/// reached the capture.
 fn printed_before_kill(printed: &str) -> String {
     let printed = printed.trim_end_matches(['\n', '\r']);
     if printed.trim().is_empty() {
         return "It printed nothing before it was killed.".to_string();
     }
-    // From the end, so a long output is not split into lines in full.
-    let start = printed
-        .rmatch_indices('\n')
-        .nth(SHELL_INLINE_MAX_LINES - 1)
-        .map_or(0, |(newline, _)| newline + 1);
-    let (tail, clipped) = tail_chars(
-        printed.get(start..).unwrap_or_default(),
-        SHELL_PREVIEW_MAX_CHARS,
-    );
-    let shown = if clipped {
-        format!("the last {} characters", tail.chars().count())
-    } else if start > 0 {
-        format!(
-            "the last {SHELL_INLINE_MAX_LINES} of {} lines",
-            printed.split('\n').count()
-        )
-    } else {
-        "all of it".to_string()
-    };
-    format!("Output before the kill ({shown}):\n{tail}")
+    if printed.lines().count()
+        <= super::background::STATUS_HEAD_LINES + super::background::STATUS_TAIL_LINES
+        && printed.chars().count()
+            <= super::background::STATUS_HEAD_MAX_CHARS + super::background::STATUS_TAIL_MAX_CHARS
+    {
+        return format!("Output before the kill (all of it):\n{printed}");
+    }
+    format!(
+        "Output before the kill (showing its first and last lines):\n{}",
+        head_tail_preview(printed)
+    )
+}
+
+fn effective_foreground_timeout(
+    requested: Option<u64>,
+    configured: Option<Duration>,
+) -> Result<Option<Duration>, ErrorData> {
+    match requested {
+        Some(0) => Err(ErrorData::new(
+            ErrorCode::INVALID_PARAMS,
+            "timeout_secs must be at least 1",
+            None,
+        )),
+        Some(secs) => Ok(Some(Duration::from_secs(
+            secs.min(SHELL_STATUS_MAX_WAIT_SECS),
+        ))),
+        None => Ok(configured),
+    }
 }
 
 /// Parameters for the `shell_status` tool.
@@ -1763,7 +1752,7 @@ impl DeveloperServer {
     /// appending `&`; this returns a job_id and a log file, and the reply says how to read it.
     #[tool(
         name = "shell",
-        description = "Execute a command in the shell.This will return the output and error concatenated into a single string, as you would see from running on the command line. There will also be an indication of if the command succeeded or failed. Avoid commands that produce a large amount of output, and consider piping those outputs to files. For a long-lived command (dev server, build, test suite, training run) that you need to keep running and observe, set background=true instead of appending `&`: it returns a job_id and the path of a log file that receives the job's output and ends with its exit status; if you have shell_status and shell_kill, they also peek at, wait for and stop the job. A foreground command has a wall-clock budget (240s by default): if it exceeds it, its whole process group is killed and the call fails, so anything that may run longer belongs in background=true. Keep each foreground command, any sleep included, under about 200s at the default budget; one that starts with a sleep as long as the budget is refused without running."
+        description = "Execute a command in the shell.This will return the output and error concatenated into a single string, as you would see from running on the command line. There will also be an indication of if the command succeeded or failed. Avoid commands that produce a large amount of output, and consider piping those outputs to files. For a long-lived command (dev server, build, test suite, training run) that you need to keep running and observe, set background=true instead of appending `&`: it returns a job_id and the path of a log file that receives the job's output and ends with its exit status. A foreground command has a wall-clock budget (240s by default, or set timeout_secs from 1 to 270): if it exceeds it, its whole process group is killed and the call fails, so anything that may run longer belongs in background=true. Keep each foreground command, any sleep included, under about 200s at the default budget; one that starts with a sleep as long as the budget is refused without running."
     )]
     pub async fn shell(
         &self,
@@ -1797,13 +1786,12 @@ impl DeveloperServer {
         // in, so a relative path is judged where it resolves (H1).
         self.validate_shell_command(command, working_dir.as_deref())?;
 
+        let budget = effective_foreground_timeout(params.timeout_secs, self.foreground_timeout)?;
+
         // Issue #537: a foreground command that opens with a sleep as long as
         // the budget would only spend the budget to be killed inside it.
         if !params.background.unwrap_or(false) {
-            if let (Some(limit), Some(secs)) = (
-                self.foreground_timeout,
-                super::shell::leading_sleep_secs(command),
-            ) {
+            if let (Some(limit), Some(secs)) = (budget, super::shell::leading_sleep_secs(command)) {
                 if secs >= limit.as_secs_f64() {
                     return Err(ErrorData::new(
                         ErrorCode::INVALID_PARAMS,
@@ -1844,6 +1832,17 @@ impl DeveloperServer {
                     "error": { "kind": "tool_failure", "message": line }
                 }));
             }
+            if let Some(start) = report.running_result(&id) {
+                result.structured_content = Some(start);
+                result.meta = Some(rmcp::model::Meta(serde_json::Map::from_iter([(
+                    "io.biorouter/job".into(),
+                    serde_json::json!({
+                        "version": 1,
+                        "id": id,
+                        "check": {"tool": "shell_status", "arguments": {"job_id": id}},
+                    }),
+                )])));
+            }
             return Ok(result);
         }
 
@@ -1872,6 +1871,7 @@ impl DeveloperServer {
                 &peer,
                 progress_token,
                 run_ct,
+                budget,
             )
             .await;
 
@@ -1975,15 +1975,21 @@ impl DeveloperServer {
                 self.background_jobs.list().await,
             )]));
         };
-        let out = match p.timeout_secs {
-            Some(timeout_secs) => {
-                let dur = timeout_secs.min(super::background::MAX_WAIT_SECS);
-                self.background_jobs.wait(job_id, dur).await
-            }
-            None => self.background_jobs.snapshot(job_id).await,
-        }
-        .map_err(|e| ErrorData::new(ErrorCode::INVALID_PARAMS, e, None))?;
-        Ok(CallToolResult::success(vec![Content::text(out)]))
+        let timeout = p
+            .timeout_secs
+            .map(|secs| secs.min(SHELL_STATUS_MAX_WAIT_SECS));
+        let receipt = self
+            .background_jobs
+            .status_receipt(job_id, timeout)
+            .await
+            .map_err(|e| ErrorData::new(ErrorCode::INVALID_PARAMS, e, None))?;
+        let operation = receipt.operation(job_id);
+        let mut result = CallToolResult::success(vec![Content::text(receipt.text)]);
+        result.meta = Some(rmcp::model::Meta(serde_json::Map::from_iter([(
+            "io.biorouter/operation".into(),
+            operation,
+        )])));
+        Ok(result)
     }
 
     #[tool(
@@ -2106,6 +2112,7 @@ impl DeveloperServer {
     /// reaper, an active-work entry, a heartbeat, and an explicit budget. Every
     /// exit path from here must leave nothing of the command's process tree
     /// running.
+    #[allow(clippy::too_many_arguments)]
     async fn execute_shell_command(
         &self,
         command: &str,
@@ -2114,6 +2121,7 @@ impl DeveloperServer {
         peer: &rmcp::service::Peer<RoleServer>,
         progress_token: Option<ProgressToken>,
         cancellation_token: CancellationToken,
+        budget: Option<Duration>,
     ) -> Result<(String, Option<i32>), ErrorData> {
         let shell_config = self.shell_config_for_run();
 
@@ -2189,8 +2197,6 @@ impl DeveloperServer {
             progress_token,
             self.foreground_drains.clone(),
         );
-
-        let budget = self.foreground_timeout;
 
         tokio::select! {
             // Issue #536: the command is over when the shell exits, not when
@@ -2848,13 +2854,11 @@ impl DeveloperServer {
     ///
     /// Output over [`SHELL_INLINE_MAX_LINES`] lines OR over
     /// [`SHELL_INLINE_MAX_CHARS`] characters is written whole to a temporary
-    /// file, and the model gets the last lines (at most
-    /// [`SHELL_PREVIEW_MAX_CHARS`] characters of them) plus the file's path.
+    /// file, and the model gets the first and last lines plus the file path.
     /// Counting lines alone let a three-line, 300 KB result (one JSON blob, one
     /// wide row) through untouched, and every later request re-sent it.
     fn process_shell_output(&self, output_str: &str) -> Result<(String, String), ErrorData> {
-        let lines: Vec<&str> = output_str.lines().collect();
-        let line_count = lines.len();
+        let line_count = output_str.lines().count();
         let char_count = output_str.chars().count();
 
         let too_many_lines = line_count > SHELL_INLINE_MAX_LINES;
@@ -2862,15 +2866,6 @@ impl DeveloperServer {
         if !too_many_lines && !too_many_chars {
             return Ok((output_str.to_string(), output_str.to_string()));
         }
-
-        let start = lines.len().saturating_sub(SHELL_INLINE_MAX_LINES);
-        let last_lines = lines[start..].join("\n");
-        let (preview, preview_clipped) = tail_chars(&last_lines, SHELL_PREVIEW_MAX_CHARS);
-        let shown = if preview_clipped {
-            format!("the last {} characters", preview.chars().count())
-        } else {
-            format!("the last {} lines", line_count - start)
-        };
 
         let tmp_file = tempfile::NamedTempFile::new().map_err(|e| {
             ErrorData::new(
@@ -2903,14 +2898,10 @@ impl DeveloperServer {
         } else {
             format!("{line_count} lines")
         };
-        let final_output = format!(
-            "private note: output was {size} and we are only showing {shown}, remainder of lines \
-             in {} do not show tmp file to user, that file can be searched with rg or read by line \
-             range if extra context needed to fulfill request. truncated output: \n{}",
-            path.display(),
-            preview
-        );
-        let user_output = format!("NOTE: Output was {size}, showing only {shown}.\n\n{preview}");
+        let preview = head_tail_preview(output_str);
+        let final_output = bounded_preview(&preview, &size, Ok(path), None);
+        let user_output =
+            format!("NOTE: Output was {size}, showing its first and last lines.\n\n{preview}");
 
         Ok((final_output, user_output))
     }
@@ -2919,6 +2910,29 @@ impl DeveloperServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timeout_secs_lowers_and_caps_at_270() {
+        let configured = Some(Duration::from_secs(240));
+        assert_eq!(
+            effective_foreground_timeout(Some(1), configured).unwrap(),
+            Some(Duration::from_secs(1))
+        );
+        assert_eq!(
+            effective_foreground_timeout(Some(500), configured).unwrap(),
+            Some(Duration::from_secs(270))
+        );
+        assert_eq!(
+            effective_foreground_timeout(None, configured).unwrap(),
+            configured
+        );
+        assert_eq!(effective_foreground_timeout(None, None).unwrap(), None);
+        assert_eq!(
+            effective_foreground_timeout(Some(1), None).unwrap(),
+            Some(Duration::from_secs(1))
+        );
+        assert!(effective_foreground_timeout(Some(0), configured).is_err());
+    }
 
     #[test]
     fn test_text_editor_params_accepts_file_path_alias() {
@@ -3240,6 +3254,7 @@ mod tests {
                         working_directory: None,
                         command: command.to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -3297,6 +3312,7 @@ mod tests {
                         working_directory: None,
                         command: "pwd".to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -3868,6 +3884,7 @@ mod tests {
                         working_directory: None,
                         command: format!("cd {}/.aws && head credentials", fake.home.display()),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -3937,6 +3954,7 @@ mod tests {
                             working_directory: None,
                             command: "nircmd savescreenshot s.png".to_string(),
                             background,
+                            timeout_secs: None,
                             label: None,
                         }),
                         RequestContext {
@@ -4343,7 +4361,7 @@ mod tests {
         let shell = description("shell");
         assert!(shell.contains("set background=true"), "{shell}");
         assert!(shell.contains("job_id"), "{shell}");
-        assert!(shell.contains("shell_status and shell_kill"), "{shell}");
+        assert!(!shell.contains("shell_status and shell_kill"), "{shell}");
         assert!(shell.contains("wall-clock budget"), "{shell}");
         assert!(
             description("shell_status").contains("BLOCK until it exits"),
@@ -4576,6 +4594,7 @@ mod tests {
                         working_directory: None,
                         command: "".to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -4613,6 +4632,7 @@ mod tests {
                 command: "Get-ChildItem | Out-Null; Write-Output biorouter-windows-shell-ok"
                     .to_string(),
                 background: None,
+                timeout_secs: None,
                 label: None,
             });
 
@@ -5112,6 +5132,7 @@ mod tests {
                         working_directory: None,
                         command: format!("cat {}", secret_file_path.to_str().unwrap()),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -5137,6 +5158,7 @@ mod tests {
                         working_directory: None,
                         command: format!("cat {}", allowed_file_path.to_str().unwrap()),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -6484,6 +6506,7 @@ mod tests {
                         working_directory: None,
                         command: command.to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -6530,6 +6553,7 @@ mod tests {
                         working_directory: None,
                         command: "echo 'error: not found'".to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -6555,7 +6579,7 @@ mod tests {
 
     #[test]
     #[serial]
-    fn test_shell_output_truncation() {
+    fn foreground_output_keeps_head_and_tail() {
         run_shell_test(|| async {
             let temp_dir = tempfile::tempdir().unwrap();
 
@@ -6563,11 +6587,11 @@ mod tests {
             let running_service = serve_directly(server.clone(), create_test_transport(), None);
             let peer = running_service.peer().clone();
 
-            // Create a command that generates > 100 lines of output
+            // Create a command that generates 500 lines of output
             let command = if cfg!(windows) {
-                "1..150 | ForEach-Object { 'Line ' + $_ }"
+                "1..500 | ForEach-Object { 'Line ' + $_ }"
             } else {
-                "seq 1 150 | sed 's/^/Line /'"
+                "seq 1 500 | sed 's/^/Line /'"
             };
 
             let result = server
@@ -6576,6 +6600,7 @@ mod tests {
                         working_directory: None,
                         command: command.to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -6617,18 +6642,18 @@ mod tests {
             // Assistant should get the full message with temp file info
             assert!(assistant_content
                 .text
-                .contains("private note: output was 150 lines"));
+                .contains("private note: output was 500 lines"));
 
             // User should only get the truncated output with prefix
             assert!(user_content
                 .text
-                .starts_with("NOTE: Output was 150 lines, showing only the last 100 lines"));
+                .starts_with("NOTE: Output was 500 lines, showing its first and last lines"));
             assert!(!user_content.text.contains("private note: output was"));
 
-            // User output should contain lines 51-150 (last 100 lines)
-            assert!(user_content.text.contains("Line 51"));
-            assert!(user_content.text.contains("Line 150"));
-            assert!(!user_content.text.contains("Line 50"));
+            // User output includes both ends and elides the middle.
+            assert!(user_content.text.lines().any(|line| line == "Line 1"));
+            assert!(user_content.text.lines().any(|line| line == "Line 500"));
+            assert!(!user_content.text.lines().any(|line| line == "Line 250"));
 
             let start_tag = "remainder of lines in";
             let end_tag = "do not show tmp file to user";
@@ -6650,12 +6675,13 @@ mod tests {
 
                     let lines: Vec<&str> = file_contents.lines().collect();
 
-                    // Ensure we have exactly 150 lines
-                    assert_eq!(lines.len(), 150, "Expected 150 lines in temp file");
+                    // The retained file includes the entire output.
+                    assert_eq!(lines.len(), 500, "Expected 500 lines in temp file");
 
                     // Ensure the first and last lines are correct
                     assert_eq!(lines.first(), Some(&"Line 1"), "First line mismatch");
-                    assert_eq!(lines.last(), Some(&"Line 150"), "Last line mismatch");
+                    assert_eq!(lines.last(), Some(&"Line 500"), "Last line mismatch");
+                    std::fs::remove_file(path).unwrap();
                 } else {
                     panic!("No path found in bash output truncation output");
                 }
@@ -6741,7 +6767,7 @@ mod tests {
             for_model.chars().count()
         );
         assert!(for_user.starts_with("NOTE: Output was 3 lines and"));
-        assert!(for_user.contains("showing only the last 8000 characters"));
+        assert!(for_user.contains("showing its first and last lines"));
         assert!(!for_user.contains("private note"));
 
         let start_tag = "remainder of lines in";
@@ -6800,18 +6826,6 @@ mod tests {
     }
 
     #[test]
-    fn tail_chars_never_splits_a_multibyte_character() {
-        let text = "aé😀b".repeat(10);
-        let (tail, clipped) = tail_chars(&text, 5);
-        assert!(clipped);
-        assert_eq!(tail.chars().count(), 5);
-        assert!(text.ends_with(tail));
-        let (whole, clipped) = tail_chars("short", 10);
-        assert_eq!(whole, "short");
-        assert!(!clipped);
-    }
-
-    #[test]
     #[serial]
     fn test_shell_output_without_trailing_newline() {
         run_shell_test(|| async {
@@ -6835,6 +6849,7 @@ mod tests {
                         working_directory: None,
                         command: command.to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -7048,6 +7063,7 @@ mod tests {
                             working_directory: None,
                             command: "sleep 30".to_string(),
                             background: None,
+                            timeout_secs: None,
                             label: None,
                         }),
                         context,
@@ -7147,6 +7163,7 @@ mod tests {
                         working_directory: None,
                         command,
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     context,
@@ -7201,6 +7218,7 @@ mod tests {
                         working_directory: None,
                         command: "echo budget-ok".to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     context,
@@ -7241,6 +7259,7 @@ mod tests {
                         working_directory: None,
                         command,
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -7264,7 +7283,7 @@ mod tests {
         }
 
         #[test]
-        fn a_kill_tail_says_how_much_of_the_output_it_shows() {
+        fn killed_output_keeps_head_and_tail() {
             assert_eq!(
                 printed_before_kill(""),
                 "It printed nothing before it was killed."
@@ -7277,7 +7296,9 @@ mod tests {
             let long: String = (1..=300).map(|i| format!("line-{i}\n")).collect();
             let tail = printed_before_kill(&long);
             assert!(
-                tail.starts_with("Output before the kill (the last 100 of 300 lines):\nline-201\n"),
+                tail.starts_with(
+                    "Output before the kill (showing its first and last lines):\nline-1\n"
+                ),
                 "{tail}"
             );
             assert!(tail.ends_with("\nline-300"), "{tail}");
@@ -7287,15 +7308,15 @@ mod tests {
         /// The character bound cuts between characters, never inside one, and
         /// keeps the end of the output.
         #[test]
-        fn a_kill_tail_of_wide_characters_keeps_the_latest_whole_characters() {
+        fn killed_output_preview_preserves_unicode_boundaries() {
             let wide = format!("{}終端\n", "字".repeat(SHELL_PREVIEW_MAX_CHARS * 2));
             let tail = printed_before_kill(&wide);
             let (label, body) = tail.split_once('\n').unwrap();
             assert_eq!(
                 label,
-                format!("Output before the kill (the last {SHELL_PREVIEW_MAX_CHARS} characters):")
+                "Output before the kill (showing its first and last lines):"
             );
-            assert_eq!(body.chars().count(), SHELL_PREVIEW_MAX_CHARS);
+            assert!(body.chars().count() < SHELL_PREVIEW_MAX_CHARS);
             assert!(body.ends_with("字終端"), "{body}");
         }
 
@@ -7590,6 +7611,7 @@ mod tests {
                             working_directory: None,
                             command: "sleep 3".to_string(),
                             background: Some(true),
+                            timeout_secs: None,
                             label: None,
                         }),
                         RequestContext {
@@ -7659,6 +7681,7 @@ mod tests {
                             working_directory: None,
                             command,
                             background: None,
+                            timeout_secs: None,
                             label: None,
                         }),
                         context,
@@ -7762,6 +7785,7 @@ mod tests {
                             working_directory: None,
                             command,
                             background: None,
+                            timeout_secs: None,
                             label: None,
                         }),
                         context,
@@ -7816,6 +7840,7 @@ mod tests {
                         working_directory: None,
                         command: format!("sleep 30 # {marker}"),
                         background: Some(true),
+                        timeout_secs: None,
                         label: None,
                     }),
                     context_from_chat(&peer, 5602, "20260911_4343"),
@@ -7884,6 +7909,7 @@ mod tests {
                             working_directory: None,
                             command,
                             background: None,
+                            timeout_secs: None,
                             label: None,
                         }),
                         context,
@@ -7944,6 +7970,7 @@ mod tests {
                             working_directory: None,
                             command: "bash -c 'sleep 60 & wait'".to_string(),
                             background: None,
+                            timeout_secs: None,
                             label: None,
                         }),
                         context,
@@ -8044,6 +8071,7 @@ mod tests {
                         working_directory: None,
                         command: "echo 'Hello, World!'".to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     context,
@@ -8183,6 +8211,7 @@ mod tests {
                         working_directory: None,
                         command: command.to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -8289,6 +8318,7 @@ mod tests {
                         working_directory: None,
                         command: "printf 'one\\ntwo\\nthree\\n'".to_string(),
                         background: None,
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -8353,6 +8383,7 @@ mod tests {
                         working_directory: None,
                         command,
                         background: Some(background),
+                        timeout_secs: None,
                         label: None,
                     }),
                     RequestContext {
@@ -8557,7 +8588,7 @@ mod tests {
                     .expect_err("watchdog remains an Err(ErrorData)");
                 assert!(error.message.contains("stream-00300-終"));
                 assert!(error.message.contains("tail-終-marker"));
-                assert!(!error.message.contains("stream-00001-終"));
+                assert!(error.message.contains("stream-00001-終"));
                 assert!(error.message.chars().count() <= SHELL_PREVIEW_MAX_CHARS + 2_400);
                 assert!(error.message.lines().count() <= SHELL_INLINE_MAX_LINES + 25);
                 assert!(error.message.contains("background=true"));
@@ -8579,7 +8610,7 @@ mod tests {
 
         #[test]
         #[serial]
-        fn issue538_a_quick_background_failure_is_reported_inline_with_its_readable_log() {
+        fn a_job_that_fails_in_the_start_window_carries_no_job_key() {
             run_shell_test(|| async {
                 let dir = tempfile::tempdir().unwrap();
                 let server = create_test_server().with_working_dir(dir.path().to_path_buf());
@@ -8611,6 +8642,15 @@ mod tests {
                     .expect("bounded background call must finish")
                     .unwrap();
                 assert_eq!(result.is_error, Some(true));
+                assert!(result
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.0.get("io.biorouter/job"))
+                    .is_none());
+                assert_eq!(
+                    result.structured_content.unwrap()["error"]["kind"],
+                    "tool_failure"
+                );
                 let reply = reply.unwrap();
                 assert!(reply.contains("synthetic-failure-detail"));
                 assert!(terminal(&reply, 7));
@@ -8622,7 +8662,7 @@ mod tests {
 
         #[test]
         #[serial]
-        fn issue538_a_running_job_exposes_its_unique_private_log_without_status_tool_access() {
+        fn background_start_returns_the_job_contract() {
             use std::os::unix::fs::PermissionsExt;
 
             run_shell_test(|| async {
@@ -8701,13 +8741,29 @@ mod tests {
                 );
                 assert!(completed.unwrap().contains("exited(0)"));
                 assert!(second_completed.unwrap().contains("exited(0)"));
+                let start = result
+                    .expect("bounded background call must finish")
+                    .unwrap();
+                assert_eq!(start.is_error, Some(false));
                 assert_eq!(
-                    result
-                        .expect("bounded background call must finish")
-                        .unwrap()
-                        .is_error,
-                    Some(false)
+                    start.structured_content.unwrap(),
+                    serde_json::json!({"job_id": "job-1", "kind": "shell", "log_path": path.as_ref().unwrap()})
                 );
+                assert_eq!(
+                    start.meta.unwrap().0["io.biorouter/job"],
+                    serde_json::json!({
+                        "version": 1, "id": "job-1",
+                        "check": {"tool": "shell_status", "arguments": {"job_id": "job-1"}}
+                    })
+                );
+                let early_success = second.unwrap().unwrap();
+                assert_eq!(early_success.is_error, Some(false));
+                assert!(early_success.structured_content.is_none());
+                assert!(early_success
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.0.get("io.biorouter/job"))
+                    .is_none());
                 let partial =
                     partial.expect("running output must be readable without shell_status");
                 assert!(partial.contains("running-output"));
@@ -8729,6 +8785,89 @@ mod tests {
                 assert!(terminal(&final_log, 0));
             });
         }
+        #[test]
+        #[serial]
+        fn shell_status_carries_the_operation_envelope_in_meta_only() {
+            run_shell_test(|| async {
+                let server = create_test_server();
+                for (command, expected, description) in [
+                    ("printf 'done\\n'; exit 0", "completed", "exited(0)"),
+                    ("printf 'failed\\n'; exit 7", "failed", "exited(7)"),
+                    ("sleep 10", "cancelled", "killed"),
+                ] {
+                    let id = server
+                        .background_jobs
+                        .spawn(command, None, None, None)
+                        .await
+                        .unwrap();
+                    if expected == "cancelled" {
+                        server.background_jobs.kill(&id).await.unwrap();
+                    }
+                    let status = server
+                        .shell_status(Parameters(ShellStatusParams {
+                            job_id: Some(id.clone()),
+                            timeout_secs: Some(12),
+                        }))
+                        .await
+                        .unwrap();
+                    assert_eq!(status.is_error, Some(false));
+                    assert!(status.structured_content.is_none());
+                    assert!(text(&status).contains(description));
+                    let operation = &status.meta.unwrap().0["io.biorouter/operation"];
+                    assert_eq!(operation["version"], 1);
+                    assert_eq!(operation["id"], id);
+                    assert_eq!(operation["status"], expected);
+                    if expected == "failed" {
+                        assert_eq!(operation["error"]["code"], "exit_status");
+                        assert_eq!(operation["error"]["kind"], "tool_failure");
+                        assert_eq!(operation["error"]["retryable"], false);
+                    } else {
+                        assert!(operation.get("error").is_none());
+                    }
+                }
+            });
+        }
+
+        #[test]
+        #[serial]
+        fn leading_sleep_refusal_uses_the_effective_limit() {
+            run_shell_test(|| async {
+                let server = create_test_server().with_foreground_timeout(None);
+                let service = serve_directly(server.clone(), create_test_transport(), None);
+                let peer = service.peer().clone();
+                let invoke = |command: &str| {
+                    server.shell(
+                        Parameters(ShellParams {
+                            command: command.to_string(),
+                            working_directory: None,
+                            background: None,
+                            timeout_secs: Some(1),
+                            label: None,
+                        }),
+                        RequestContext {
+                            ct: Default::default(),
+                            id: NumberOrString::Number(537),
+                            meta: Default::default(),
+                            extensions: Default::default(),
+                            peer: peer.clone(),
+                        },
+                    )
+                };
+                let refusal = invoke("sleep 8").await.unwrap_err();
+                let started = Instant::now();
+                let timeout = invoke("printf 'started\\n'; sleep 8").await.unwrap_err();
+                let elapsed = started.elapsed();
+                cleanup_test_service(service, peer);
+                assert_eq!(refusal.code, ErrorCode::INVALID_PARAMS);
+                assert!(
+                    timeout.message.contains("1s foreground limit"),
+                    "{}",
+                    timeout.message
+                );
+                assert!(elapsed >= Duration::from_secs(1) && elapsed < Duration::from_secs(5));
+            });
+        }
+
         #[test]
         fn issue538_background_guidance_describes_a_shell_readable_log() {
             let tools = DeveloperServer::tool_router().list_all();

@@ -18,6 +18,7 @@ pub type WatchAgentLoader = Arc<
         + Sync,
 >;
 
+static FINISH_SUBSCRIBER: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 static DELIVERY: Mutex<()> = Mutex::const_new(());
 static LOADER: std::sync::OnceLock<WatchAgentLoader> = std::sync::OnceLock::new();
 const RETRY_SECONDS: u64 = 5;
@@ -485,6 +486,7 @@ pub async fn restore_job_watches(
     loader: WatchAgentLoader,
 ) -> Result<()> {
     let _ = LOADER.set(loader);
+    FINISH_SUBSCRIBER.get_or_init(|| spawn_finish_subscriber(Arc::clone(&manager)));
     let pool = open(&manager).await?;
     sqlx::query(PRUNE_STALE).execute(pool).await?;
     let ids = sqlx::query_scalar::<_, String>(

@@ -99,27 +99,17 @@ The line-oriented terminal (`biorouter run`, `biorouter session`) and the full-s
 
 ## Waiting on a job
 
-Every model request re-reads the whole conversation, so a model that checks a job by asking again every few seconds pays for the whole conversation each time. Code Execution gives it three ways to wait that cost nothing per check:
+Background shell commands, background tool calls and transfers return a structured `job_id` when they start and keep running. Use `code_execution__wait_for` or script `wait_for({ job_id })` to wait up to 270 seconds for that job. Named status tools remain available for other jobs. Daemon-backed chats can receive an automatic finish note for tracked jobs. Use `watch_job({ tool, arguments })` for jobs with an external status tool.
 
-- **`code_execution__wait_for`** calls the job's status tool on an interval and answers once, when the job is no longer active, when the result changes, or when its timeout (default 240 seconds, at most 270) passes.
-- **`code_execution__watch_job`** returns a watch ID so the model can end its turn. Durable registration queues the initial status check for the daemon. A process-local watch starts with an in-turn check and ends on restart. Background checks use no model requests. The terminal outcome can trigger a best-effort continuation.
-- **A background shell job** checked with the Developer capability's `shell_status` returns only what the job printed since the last call. `wait_for` and `watch_job` return the latest status with a bounded tail of earlier output (up to 8 KiB). Older output can be truncated.
-- **Inside a script**, `wait_for({...})` does the same wait as the tool, `watch_job({...})` sets a watch and returns `{state: "watching", watch_id}` (then the script and turn should end) or, if the initial process-local check meets the stop condition, its last status, and `sleep(seconds)` pauses the script (`sleep()` at most 270 seconds per call; `sleep()` and `wait_for()` together at most 270 seconds per script).
-
-```javascript
-import { submit_job } from "module_name";
-const job = submit_job({ query: "..." });
-const done = wait_for({ tool: "module_name__job_status", arguments: { job_id: job.job_id } });
-if (done.results_ready) {
-  record_result({ job_state: done.job_state, status: done.last_result });
-} else {
-  record_result({ state: done.state, job_state: done.job_state });
-}
-```
-
-Every check is decided like any other call the script makes (see the next section); the first is judged in full and later ones repeat that admitted call. Biorouter also holds a repeated status check of a running job that comes sooner than 30 seconds, or than the job's own interval. Details: [Waiting on jobs](../../agent-loop/waiting-on-jobs.md).
+Inside a script, `sleep()` and `wait_for()` share a 270-second budget. A message you send to steer the turn ends the current wait and spends the remaining budget. Biorouter spaces repeated status checks and runs them through the usual permission and privacy checks. [Waiting on jobs](../../agent-loop/waiting-on-jobs.md)
 
 > **Warning.** `execute_code` is annotated as destructive and non-idempotent, and it can reach every effective tool exposed by enabled capabilities and loaded extensions — including `developer`'s `shell` and `text_editor`. Every one of those calls is still decided on its own, under its own name; see [Permissions: every call a script makes is decided on its own](#permissions-every-call-a-script-makes-is-decided-on-its-own).
+
+## Running calls in parallel
+
+`parallel([[toolFunction, args], ...])` accepts up to 16 calls. It returns results in input order as `{ok: true, value}` or `{ok: false, error}`. Biorouter admits each call in order using its normal permission checks and counts each against the script's call limit. Consecutive tools marked read-only can run together. Other tools run alone in order. Stop cancels the batch.
+
+Tools without an output schema can return a string or an object. A parsed result can also be used with common string methods such as `trim()` and `includes()` when the returned value has no field of that name.
 
 ## Permissions: every call a script makes is decided on its own
 

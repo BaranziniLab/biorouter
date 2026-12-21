@@ -87,7 +87,7 @@ Parks until one (or all) of the named conversations finishes its current turn, a
 
 > "Tell me as soon as any of those three background jobs is done." → `workspace_watch { session_ids: ["…", "…", "…"], mode: "any" }`
 
-Up to 32 sessions per call; default timeout 120 s, max 270 s. A timeout is not an error: the sessions keep running and the agent can watch again.
+You can wait on up to 32 sessions per call. The default in-turn wait is 120 seconds and the maximum is 270 seconds. If it times out, the sessions keep running and the agent can watch again.
 
 ### `workspace_open`
 

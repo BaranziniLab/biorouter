@@ -15,6 +15,8 @@ use crate::agents::operation_outcome::{
 };
 use crate::permission::tool_risk::{grade_annotations, ToolRisk};
 use crate::privacy::CallCapability;
+use crate::tool_monitor::jobs::{self, LocalKind};
+use biorouter_mcp::active_work::JobOutcome;
 use rmcp::model::{CallToolRequestParams, CallToolResult, Content, JsonObject, Meta};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -44,7 +46,7 @@ pub(super) struct StartTransferParams {
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TransferSelector {
-    operation_id: String,
+    pub(super) operation_id: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -329,6 +331,39 @@ struct Progress {
 }
 
 impl Progress {
+    fn active(&self) -> bool {
+        matches!(
+            self.status,
+            OperationStatus::Queued | OperationStatus::Running
+        )
+    }
+
+    async fn start_result(
+        &self,
+        session: &str,
+        incarnation: i64,
+        id: Uuid,
+        creating: CancellationToken,
+    ) -> CallToolResult {
+        let job_id = id.to_string();
+        let mut result = self.result(id);
+        if self.active() {
+            jobs::record_local(
+                session,
+                &job_id,
+                incarnation,
+                LocalKind::Transfer,
+                "CSV transfer",
+                creating,
+                &mut result,
+            )
+            .await;
+        } else {
+            jobs::mark_seen_at(session, &job_id, incarnation);
+        }
+        result
+    }
+
     fn result(&self, id: Uuid) -> CallToolResult {
         let error = self
             .failure
@@ -404,10 +439,7 @@ struct Record {
 
 impl Record {
     fn active(&self) -> bool {
-        matches!(
-            self.progress.status,
-            OperationStatus::Queued | OperationStatus::Running
-        )
+        self.progress.active()
     }
 
     async fn save(
@@ -415,29 +447,32 @@ impl Record {
         sessions: &crate::session::SessionManager,
         incarnation: i64,
     ) -> Result<(), Failure> {
+        self.save_status(sessions, incarnation).await.map(|_| ())
+    }
+
+    async fn save_status(
+        &self,
+        sessions: &crate::session::SessionManager,
+        incarnation: i64,
+    ) -> Result<OperationStatus, Failure> {
         let key = record_key(self.binding.operation_id);
-        let cancelled = sessions
+        sessions
             .update_extension_data_for_incarnation(&self.binding.owner, incarnation, |data| {
                 let cancel = data.get_extension_state(&key, "cancel") == Some(&Value::Bool(true));
                 if cancel && self.active() {
-                    return Ok(true);
+                    return Ok(Err(Failure::Cancelled));
                 }
                 let mut next = self.clone();
                 if cancel && next.progress.status != OperationStatus::Completed {
                     next.progress.status = OperationStatus::Cancelled;
                     next.progress.failure = Some(Failure::Cancelled);
                 }
-                data.set_extension_state(&key, "v1", serde_json::to_value(next)?);
-                Ok(false)
+                data.set_extension_state(&key, "v1", serde_json::to_value(&next)?);
+                Ok(Ok(next.progress.status))
             })
             .await
             .map_err(|_| Failure::Storage)?
-            .ok_or(Failure::Storage)?;
-        if cancelled {
-            Err(Failure::Cancelled)
-        } else {
-            Ok(())
-        }
+            .ok_or(Failure::Storage)?
     }
 }
 
@@ -874,6 +909,9 @@ impl CodeExecutionClient {
                 if cancel {
                     stop.cancel();
                 }
+                if !record.progress.active() {
+                    jobs::mark_seen_at(session, &id.to_string(), incarnation);
+                }
                 return record.progress.result(id);
             }
             match lease(sessions, id) {
@@ -930,6 +968,9 @@ impl CodeExecutionClient {
                 Ok(None) => {}
                 _ => return rejected(),
             }
+        }
+        if !record.progress.active() {
+            jobs::mark_seen_at(session, &id.to_string(), incarnation);
         }
         record.progress.result(id)
     }
@@ -1088,7 +1129,12 @@ impl CodeExecutionClient {
             Ok(Some(guard)) => guard,
             Ok(None) => {
                 return match load(&sessions, session, incarnation, id).await {
-                    Ok(Some(prior)) if prior.binding == binding => prior.progress.result(id),
+                    Ok(Some(prior)) if prior.binding == binding => {
+                        prior
+                            .progress
+                            .start_result(session, incarnation, id, turn)
+                            .await
+                    }
                     _ => rejected(),
                 }
             }
@@ -1106,6 +1152,9 @@ impl CodeExecutionClient {
             if let Some(result) =
                 recover_for_retry(&mut previous, &sessions, &binding, incarnation).await
             {
+                if OperationOutcome::from_call(&result).is_some() {
+                    jobs::mark_seen_at(session, &id.to_string(), incarnation);
+                }
                 return result;
             }
             workspace_root = previous.workspace_root;
@@ -1138,7 +1187,7 @@ impl CodeExecutionClient {
             }
             return rejected();
         }
-        let initial = record.progress.result(id);
+        let initial = record.progress.clone();
         JOBS.lock().unwrap().insert(id, stop.clone());
         tokio::spawn(async move {
             let (_lease, _slot, _registration) = (guard, slot, ActiveJob(id));
@@ -1146,7 +1195,7 @@ impl CodeExecutionClient {
             stop.cancel();
             finish_transfer(&mut record, result, &sessions, incarnation, reservation).await;
         });
-        initial
+        initial.start_result(session, incarnation, id, turn).await
     }
 }
 
@@ -1174,9 +1223,31 @@ async fn finish_transfer(
             None
         }
     };
-    if record.save(sessions, incarnation).await.is_err() {
+    let Ok(status) = record.save_status(sessions, incarnation).await else {
         tracing::warn!("Could not persist terminal transfer status");
-    } else if let Some((mut sink, disk)) = cleanup {
+        return;
+    };
+    let outcome = match status {
+        OperationStatus::Completed => JobOutcome::Completed,
+        OperationStatus::Cancelled => JobOutcome::Cancelled,
+        OperationStatus::Failed => {
+            let failure = record
+                .progress
+                .failure
+                .expect("failed transfer has a cause");
+            JobOutcome::Failed {
+                code: failure.code().into(),
+                message: "Transfer stopped before publication.".into(),
+            }
+        }
+        OperationStatus::Queued | OperationStatus::Running => unreachable!("terminal transfer"),
+    };
+    jobs::finished(
+        &record.binding.owner,
+        &record.binding.operation_id.to_string(),
+        outcome,
+    );
+    if let Some((mut sink, disk)) = cleanup {
         if verify_incarnation(sessions, &record.binding.owner, incarnation)
             .await
             .is_ok()
@@ -1556,6 +1627,28 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn start_returns_the_job_contract() {
+        let id = Uuid::new_v4();
+        let progress = Progress {
+            counts: TransferCounts::default(),
+            status: OperationStatus::Queued,
+            failure: None,
+            receipt: None,
+        };
+        let result = progress
+            .start_result("fixture-transfer-session", 1, id, CancellationToken::new())
+            .await;
+        assert_eq!(
+            result.structured_content,
+            Some(json!({"job_id":id,"kind":"transfer"}))
+        );
+        assert_eq!(
+            result.meta.unwrap().get("io.biorouter/job"),
+            Some(&json!({"version":1,"id":id,"check":{"local":"transfer"}}))
+        );
+    }
+
     #[cfg(any(unix, windows))]
     #[tokio::test]
     async fn coordinator_publication_uses_live_sink_identity() {
@@ -1848,6 +1941,76 @@ mod tests {
         spec.arguments
             .insert("cursor".into(), json!("synthetic-cursor"));
         assert!(binding("fixture-chat", 1, &spec).is_none());
+    }
+
+    #[tokio::test]
+    async fn terminal_timeout_publishes_a_typed_finish_without_transfer_output() {
+        use crate::session::{SessionManager, SessionType};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let sessions = SessionManager::new_ephemeral(tmp.path().join("database"));
+        let session = sessions
+            .create_session(
+                tmp.path().to_owned(),
+                "synthetic timeout".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let incarnation = sessions
+            .session_incarnation(&session.id)
+            .await
+            .unwrap()
+            .unwrap();
+        let binding = binding(&session.id, incarnation, &fixture()).unwrap();
+        let id = binding.operation_id;
+        let (slot, reservation) = reserve_partial(&sessions, id, None).unwrap();
+        let mut record = Record {
+            workspace_root: None,
+            retained_slot: Some(slot),
+            publishing: None,
+            binding,
+            progress: Progress {
+                counts: TransferCounts::default(),
+                status: OperationStatus::Running,
+                failure: None,
+                receipt: None,
+            },
+        };
+        record.save(&sessions, incarnation).await.unwrap();
+        let mut ends = jobs::subscribe_finished();
+        finish_transfer(
+            &mut record,
+            Err(Failure::Timeout),
+            &sessions,
+            incarnation,
+            reservation,
+        )
+        .await;
+        let end = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let end = ends.recv().await.unwrap();
+                if end.session_id == session.id {
+                    break end;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(end.job_id, id.to_string());
+        assert_eq!(
+            end.outcome,
+            JobOutcome::Failed {
+                code: "timeout".into(),
+                message: "Transfer stopped before publication.".into(),
+            }
+        );
+        let terminal = load(&sessions, &session.id, incarnation, id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(terminal.progress.status, OperationStatus::Failed);
+        assert!(terminal.progress.receipt.is_none());
     }
 
     #[test]

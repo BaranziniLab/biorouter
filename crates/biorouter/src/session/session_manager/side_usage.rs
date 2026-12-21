@@ -51,6 +51,7 @@ pub enum SideCall {
     /// request by the provider's name; under a chat provider's name that row
     /// would read as a turn, so it is a side call keyed by the row id.
     Decision,
+    CacheRefresh,
 }
 
 impl SideCall {
@@ -66,6 +67,7 @@ impl SideCall {
             SideCall::Compaction => "compaction",
             SideCall::GateJudge => "gate_judge",
             SideCall::Decision => "decision",
+            SideCall::CacheRefresh => "cache_refresh",
         }
     }
 }
@@ -172,6 +174,32 @@ mod tests {
             "gpt-5.6-sol-2026-07-09".to_string(),
             Usage::new(Some(1_000), Some(10), Some(1_510)).with_cache(Some(500), None),
         )
+    }
+
+    #[tokio::test]
+    async fn a_refresh_is_billed_as_cache_refresh() {
+        let temp = TempDir::new().unwrap();
+        let manager = SessionManager::new(temp.path().to_path_buf());
+        let chat = manager
+            .create_session(temp.path().to_path_buf(), "cache".into(), SessionType::User)
+            .await
+            .unwrap();
+        assert_eq!(
+            side_event_key(SideCall::CacheRefresh, "sample"),
+            "side:cache_refresh:sample"
+        );
+        assert!(record_with(
+            &manager,
+            &chat.id,
+            SideCall::CacheRefresh,
+            "versa_azure",
+            &judge_usage()
+        )
+        .await
+        .unwrap());
+        let rows = manager.get_session_model_usage(&chat.id).await.unwrap();
+        assert_eq!(rows[0].turns, 0);
+        assert_eq!(rows[0].cache_read_tokens, Some(500));
     }
 
     #[tokio::test]

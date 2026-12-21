@@ -384,7 +384,7 @@ Parks until named conversations finish. This is the tool that replaces polling; 
 |---|---|---|---|
 | `session_ids` | string[] | required | 1 to 32 ids. Empty is an error; more than 32 is an error naming the cap. |
 | `mode` | string | `"any"` | `any` returns as soon as one finishes; `all` waits for every one. |
-| `timeout_s` | u64 | `120` | `.clamp(1, 270)`, then shortened to fit the transport (see below). |
+| `timeout_s` | u64 | `120` | Clamped to the 1–270 second in-turn wait range, then shortened to fit the transport (see below). |
 | `assume_running` | bool | `false` | Skip the liveness pre-check and park unconditionally. Use when a turn is known to be starting but may not have claimed its lock yet. |
 
 ### The effective wait depends on the transport (#110)

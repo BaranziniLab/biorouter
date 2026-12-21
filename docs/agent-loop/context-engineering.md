@@ -19,6 +19,10 @@ Context engineering is about building background knowledge, preferences, and wor
 | Hooks | [Hooks reference](hooks/hooks-reference.md) | Run your own shell commands, or an LLM judge, at points in the agent lifecycle — including injecting context before a tool runs or around compaction. |
 | Delegation | [Subagents](subagents.md) | Offload work to temporary instances so tool output does not accumulate in the main conversation. |
 
+## Keeping the prompt cache warm while a chat waits
+
+On eligible providers, Biorouter can refresh the prompt cache while a turn waits or a chat has live background work. A refresh reuses the last request and asks for minimal output. It runs only while the same provider is active, cache use has been reported and the estimated refresh cost stays below a cache rewrite. Each refresh must pass Gate B′, the privacy check for sending chat context outside the main reply loop. Refresh usage is billed separately. Stop, a new request, a provider change, a usage limit or a refresh that fails to read the cache ends the refresh cycle.
+
 ## Related documentation
 
 - [Subagents](subagents.md) — the delegation mechanism for keeping a long session's context clean.

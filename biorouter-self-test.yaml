@@ -1229,7 +1229,21 @@ prompt: |
      Confirm one supplier invocation in each case and that it saw only its declared
      arguments. Use a disposable profile and report unavailable clients or fixtures
      as NOT OBSERVABLE.
-  7. Record the actual commands, exit codes and assertions in phase4f_operation_outcome.md
+  7. In an isolated daemon-backed fixture, start a synthetic shell job that runs
+     past the two-second start window. Verify the structured job ID and kind, then
+     wait with only that ID and verify its terminal state. Repeat with a fresh job,
+     end the turn and verify exactly one finish note without job output. In a third
+     run, steer during the wait and require a steered result while the job continues.
+     Use the separate shell status and kill tools for inspection and cleanup. Confirm
+     that a quick background command reports its outcome directly. In a standalone
+     run, check that a start reply makes no promise of a daemon finish note.
+  8. In the same disposable fixture, run a foreground command with a one-second
+     timeout and verify the timeout error. Use synthetic output long enough to
+     truncate and confirm the first and last markers both survive the preview.
+     In one Code Execution script, call two synthetic read-only tools using
+     parallel and check the ordered success and failure results. Record any missing
+     fixture as NOT OBSERVABLE.
+  9. Record the actual commands, exit codes and assertions in phase4f_operation_outcome.md
      below {{ workspace_dir }}. Missing fixtures or skipped executions are not passes.
      Run sequentially with other builds and tests to respect the resource budget.
   {% endif %}

@@ -51,7 +51,7 @@ The reaper is **disarmed** the moment the child has been waited on or explicitly
 A `ForegroundReader` reads the pipes in its own task and keeps the lines in a capture the select arms share:
 
 - When the shell exits, the call waits `FOREGROUND_PIPE_GRACE` (2 s, the background supervisor's grace) for end of file. A normal command reaches it in milliseconds and returns its whole output, with every line streamed. Past the grace the call freezes the capture, returns what it holds and appends a note that does not name `shell_status`, because the leftover process is not a background job.
-- When the budget kills the group, the call waits the same bounded grace and returns the last 100 lines (at most 8,000 characters, cut between characters) in the error, with the envelope `{kind: timeout, retryable: false}` (issue #537). A descendant that left the group can hold the pipe with no end of file, so the wait is never unbounded.
+- When the budget kills the group, the call waits the same bounded grace and returns a bounded preview of the first and last lines in the error, with the envelope `{kind: timeout, retryable: false}` (issue #537). A descendant that left the group can hold the pipe with no end of file, so the wait is never unbounded.
 - After the call returns, the reader goes on reading and discards what it reads, so a late writer is not stopped by a closed pipe, until an absolute deadline `FOREGROUND_QUIET_DRAIN` (30 s) after the shell's exit or kill was observed. Then it closes the pipes. A writer that writes after that gets a broken pipe, and the note says so.
 - Every exit path, a dropped future included, releases the reader to the server's `ForegroundDrains`, which keeps at most `FOREGROUND_QUIET_DRAINS_MAX` (16) at once and aborts them all when the server is dropped. A call that would be one more closes its pipes at once and says so in the note.
 
@@ -66,7 +66,7 @@ So the tests assert on the OS, not on the code. Each one runs a real command tha
 - `crates/biorouter/tests/nested_shell_cancellation.rs` — both dispatch paths and the teardown trigger, end to end through a real `ExtensionManager`.
 - `dropping_the_shell_future_reaps_the_whole_process_tree` (in `rmcp_developer.rs`) — the drop path, with no cancellation involved at all.
 - `a_foreground_command_is_killed_when_it_blows_its_budget` — the budget path.
-- The `issues536_538` and `foreground_pipes` modules in `rmcp_developer.rs`: a shell that exits while a job holds its pipe returns early and the job's late write survives, closed pipes do not suspend the budget, a killed command returns its output tail with a non-retryable envelope, and a released reader closes its pipe at its deadline.
+- The `issues536_538` and `foreground_pipes` modules in `rmcp_developer.rs`: a shell that exits while a job holds its pipe returns early and the job's late write survives, closed pipes do not suspend the budget, a killed command returns an output preview with a non-retryable envelope, and a released reader closes its pipe at its deadline.
 
 ## What a stopped turn leaves in the transcript
 

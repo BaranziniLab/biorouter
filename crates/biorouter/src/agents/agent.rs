@@ -2731,7 +2731,7 @@ impl coding_agent_bridge::BridgeToolDispatch for ChatBridgeDispatch {
                 if cancel.is_cancelled() {
                     return Err("This coding-agent request ended before the background job started".into());
                 }
-                super::background_tool_job::submit_with_fingerprint(
+                super::background_tool_job::submit_with_fingerprint_and_turn(
                     Arc::clone(&self.session_manager),
                     super::background_tool_job::JobRequest {
                         session_id: request.session_id,
@@ -2743,6 +2743,7 @@ impl coding_agent_bridge::BridgeToolDispatch for ChatBridgeDispatch {
                     admitted,
                     stop,
                     Some(request.fingerprint),
+                    Some(cancel.clone()),
                 ).await.map_err(|error| error.to_string())
             } => result?,
         };
@@ -11945,6 +11946,7 @@ impl Agent {
             },
             admitted,
             job,
+            turn,
         )
         .await
         .map(|receipt| ToolCallResult::from(Ok(receipt)))
@@ -17590,6 +17592,12 @@ impl Agent {
                                     &tools,
                                     &toolshim_tools,
                                     live_steer_receiver,
+                                    Some(super::cache_keepalive::Chat {
+                                        session_id: session_config.id.clone(),
+                                        manager: Arc::clone(&self.config.session_manager),
+                                        slot: Arc::clone(&self.provider),
+                                        turn: cancel_token.clone(),
+                                    }),
                                 ),
                             ),
                         ),

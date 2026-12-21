@@ -78,6 +78,10 @@ pub async fn with_mode<F: Future>(mode: PacingMode, future: F) -> F::Output {
     MODE.scope(mode, future).await
 }
 
+pub(super) fn is_watch_check() -> bool {
+    current_mode() == PacingMode::WatchCheck
+}
+
 fn current_mode() -> PacingMode {
     MODE.try_with(|mode| *mode)
         .unwrap_or(PacingMode::DelayAndNote)
@@ -353,6 +357,23 @@ mod tests {
         CallToolResult::success(vec![Content::text(
             json!({"job_id": job, "status": "running"}).to_string(),
         )])
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_job_start_does_not_pace_the_next_dispatch() {
+        let tool = "developer__shell";
+        let arguments = args("a");
+        let token = CancellationToken::new();
+        let paced = before_dispatch("pace-start", tool, Some(&arguments), &token).await;
+        let mut result = active("a");
+        result.meta = Some(rmcp::model::Meta(JsonObject::from_iter([(
+            super::super::jobs::JOB_META_KEY.into(),
+            json!({"version": 1, "id": "a"}),
+        )])));
+        after_dispatch(paced, tool, Some(&arguments), &mut result);
+
+        let repeated = before_dispatch("pace-start", tool, Some(&arguments), &token).await;
+        assert!(repeated.held.is_zero());
     }
 
     #[tokio::test(start_paused = true)]

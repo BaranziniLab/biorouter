@@ -19,8 +19,10 @@ use super::{CodeExecutionClient, CollectedArtifacts, ManagedCheck};
 use crate::agents::extension_manager::ExtensionManager;
 use crate::privacy::CallCapability;
 use crate::tool_monitor::job_status::JobActivity;
+use crate::tool_monitor::jobs::{self, Job, JobCheck, LocalKind};
 use crate::tool_monitor::poll_pacing::PacingMode;
 use async_trait::async_trait;
+use biorouter_mcp::active_work::{active_work, JobEnded, JobOutcome, JOB_END_CAPACITY};
 use rmcp::model::{CallToolResult, Content, JsonObject};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -65,6 +67,9 @@ pub(super) struct WatchJobParams {
     /// "cdwagent__CDW-query_job_status").
     #[serde(default)]
     pub tool: Option<String>,
+    /// A job id from a Biorouter job start, in place of a status tool.
+    #[serde(default)]
+    pub job_id: Option<String>,
     /// The status tool's arguments (for example {"job_id": "abc"}).
     #[serde(default)]
     pub arguments: Option<JsonObject>,
@@ -284,21 +289,31 @@ pub(super) trait WatchHost: Send + Sync {
     /// Whether a turn is running in the chat.
     fn turn_active(&self, session_id: &str) -> bool;
     /// Steer `text` into the chat's running turn.
-    async fn try_steer(&self, session_id: &str, text: &str) -> Result<(), String>;
+    async fn try_steer(
+        &self,
+        session_id: &str,
+        text: &str,
+        key: Option<&str>,
+    ) -> Result<(), String>;
     async fn try_steer_watch(
         &self,
         session_id: &str,
         text: &str,
         _evidence: &str,
     ) -> Result<(), String> {
-        self.try_steer(session_id, text).await
+        self.try_steer(session_id, text, None).await
     }
     /// Whether a turn started now could raise an approval no window can show.
     async fn approvals_would_go_unseen(&self, session_id: &str) -> bool;
     /// Start a turn in the chat on `text`. `Ok` is the turn id.
     async fn start_turn(&self, session_id: &str, text: &str) -> Result<String, String>;
     /// Store `text` in the chat as a note, with no turn.
-    async fn append_note(&self, session_id: &str, text: &str) -> Result<(), String>;
+    async fn append_note(
+        &self,
+        session_id: &str,
+        text: &str,
+        incarnation: Option<i64>,
+    ) -> Result<(), String>;
     /// Store `text` as a notice the person reads and the model never does
     /// (a user-only inline message), with no turn.
     async fn append_notice(&self, session_id: &str, text: &str) -> Result<(), String>;
@@ -395,13 +410,22 @@ impl WatchHost for LiveHost {
         crate::workspace_services::get().is_some_and(|services| services.is_turn_active(session_id))
     }
 
-    async fn try_steer(&self, session_id: &str, text: &str) -> Result<(), String> {
+    async fn try_steer(
+        &self,
+        session_id: &str,
+        text: &str,
+        key: Option<&str>,
+    ) -> Result<(), String> {
         let agent = self
             .agent(session_id)
             .await
             .ok_or("the chat has no live agent")?;
         agent
-            .try_queue_soft_interrupt(text.to_string(), Some(watch_provenance(session_id)))
+            .try_queue_soft_interrupt_keyed(
+                text.to_string(),
+                Some(watch_provenance(session_id)),
+                key.map(str::to_owned),
+            )
             .map(|_| ())
             .map_err(|refused| refused.to_string())
     }
@@ -412,18 +436,8 @@ impl WatchHost for LiveHost {
         text: &str,
         evidence: &str,
     ) -> Result<(), String> {
-        let agent = self
-            .agent(session_id)
+        self.try_steer(session_id, text, Some(&format!("job-watch:{evidence}")))
             .await
-            .ok_or("the chat has no live agent")?;
-        agent
-            .try_queue_soft_interrupt_keyed(
-                text.to_string(),
-                Some(watch_provenance(session_id)),
-                Some(format!("job-watch:{evidence}")),
-            )
-            .map(|_| ())
-            .map_err(|refused| refused.to_string())
     }
 
     async fn approvals_would_go_unseen(&self, session_id: &str) -> bool {
@@ -446,12 +460,29 @@ impl WatchHost for LiveHost {
             .await
     }
 
-    async fn append_note(&self, session_id: &str, text: &str) -> Result<(), String> {
+    async fn append_note(
+        &self,
+        session_id: &str,
+        text: &str,
+        incarnation: Option<i64>,
+    ) -> Result<(), String> {
         let mut message = Self::message(session_id, text);
-        self.session_manager
-            .add_message_adopting_uid(session_id, &mut message)
-            .await
-            .map_err(|e| e.to_string())?;
+        if let Some(incarnation) = incarnation {
+            message = message.with_id(uuid::Uuid::now_v7().to_string());
+            let inserted = self
+                .session_manager
+                .add_message_for_incarnation(session_id, incarnation, &message)
+                .await
+                .map_err(|e| e.to_string())?;
+            if !inserted || self.incarnation(session_id).await != Some(incarnation) {
+                return Ok(());
+            }
+        } else {
+            self.session_manager
+                .add_message_adopting_uid(session_id, &mut message)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         // After the row is durable, with its own id, so an open tab shows it
         // now and reconciles it with the stored row later.
         crate::session_events::publish(
@@ -796,11 +827,10 @@ pub(super) fn wake_text(spec: &WatchSpec, report: &WatchReport) -> Option<String
             format!("{tool}: Stop ended the watch ({over}); this chat will not be resumed for it.")
         }
         // The model asked for it and was told; a deleted chat has nobody to
-        // tell. (`run_watch` reports a cancellation as `WatchEnd::Cancelled`,
-        // never as the wait's own `Cancelled`.)
+        // tell. The wait-only outcomes cannot arise from a background check.
         WatchEnd::Cancelled(StopCause::Agent | StopCause::ChatDeleted | StopCause::SeenEnded)
         | WatchEnd::ChatGone
-        | WatchEnd::Job(WaitEnd::Cancelled) => return None,
+        | WatchEnd::Job(WaitEnd::Cancelled | WaitEnd::Steered) => return None,
     };
     let mut text = format!("[watch {}] {headline}", spec.id);
     if let Some(earlier) = &report.earlier_output {
@@ -853,14 +883,19 @@ pub(super) async fn deliver(
     session_id: &str,
     text: &str,
     unit: Duration,
+    steer_key: Option<&str>,
+    incarnation: Option<i64>,
 ) -> Delivery {
     let note = |extra: String| async move {
+        if incarnation.is_some() && host.incarnation(session_id).await != incarnation {
+            return Delivery::Lost;
+        }
         let body = if extra.is_empty() {
             text.to_string()
         } else {
             format!("{text}\n{extra}")
         };
-        match host.append_note(session_id, &body).await {
+        match host.append_note(session_id, &body, incarnation).await {
             Ok(()) => Delivery::Noted,
             Err(error) => {
                 tracing::warn!(session_id, "a job watch could not store its note: {error}");
@@ -881,8 +916,11 @@ pub(super) async fn deliver(
             // lock; it lets go within a moment.
             tokio::time::sleep(unit * 2).await;
         }
+        if incarnation.is_some() && host.incarnation(session_id).await != incarnation {
+            return Delivery::Lost;
+        }
         if host.turn_active(session_id) {
-            match host.try_steer(session_id, text).await {
+            match host.try_steer(session_id, text, steer_key).await {
                 Ok(()) => return Delivery::Steered,
                 Err(error) => last_error = error,
             }
@@ -899,6 +937,9 @@ pub(super) async fn deliver(
         // Asked before the turn starts as well as after, so a tab that
         // attaches in time sees the turn's start and every frame of it live.
         host.show_in_open_tab(session_id).await;
+        if incarnation.is_some() && host.incarnation(session_id).await != incarnation {
+            return Delivery::Lost;
+        }
         match host.start_turn(session_id, text).await {
             Ok(turn) => return Delivery::TurnStarted(turn),
             Err(error) if is_busy(&error) => last_error = error,
@@ -914,6 +955,142 @@ pub(super) async fn deliver(
         "The watch could not resume this chat ({last_error}). Send any message to continue."
     ))
     .await
+}
+
+pub(super) fn spawn_finish_subscriber(manager: Arc<crate::session::SessionManager>) {
+    let mut shell = active_work().subscribe_job_ends();
+    let mut local = jobs::subscribe_finished();
+    tokio::spawn(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        let mut pending = tokio::task::JoinSet::new();
+        let mut shell_open = true;
+        let mut local_open = true;
+        while shell_open || local_open || !pending.is_empty() {
+            let can_receive = pending.len() < JOB_END_CAPACITY * 2;
+            let (received, open) = tokio::select! {
+                received = shell.recv(), if can_receive && shell_open => (received, &mut shell_open),
+                received = local.recv(), if can_receive && local_open => (received, &mut local_open),
+                _ = pending.join_next(), if !pending.is_empty() => continue,
+            };
+            match received {
+                Ok(event) if !event.seen_by_waiter => {
+                    let manager = Arc::clone(&manager);
+                    pending.spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        deliver_finished(&manager, &event).await;
+                    });
+                }
+                Ok(_) => {}
+                Err(RecvError::Lagged(skipped)) => {
+                    tracing::error!(skipped, "job finish subscriber fell behind");
+                }
+                Err(RecvError::Closed) => *open = false,
+            }
+        }
+    });
+}
+
+async fn deliver_finished(manager: &Arc<crate::session::SessionManager>, event: &JobEnded) {
+    if event.seen_by_waiter {
+        return;
+    }
+    let session_id = &event.session_id;
+    let Ok(Some(incarnation)) = manager.session_incarnation(session_id).await else {
+        return;
+    };
+    let Some(job) = jobs::lookup_at(session_id, &event.job_id, incarnation) else {
+        return;
+    };
+    let Ok(Some(session)) = manager
+        .session_for_history(session_id, job.incarnation, false, |_| true)
+        .await
+    else {
+        return;
+    };
+    if !job.claim_delivery_when_unheld().await {
+        return;
+    }
+    let host = host_for(session_id, manager);
+    let text = finish_text(event, &job);
+    deliver_finish_note(
+        host.as_ref(),
+        session_id,
+        &event.job_id,
+        &text,
+        job.incarnation,
+        session.session_type == crate::session::SessionType::User && !job.wake_muted(),
+    )
+    .await;
+}
+
+fn finish_text(event: &JobEnded, job: &Job) -> String {
+    let outcome = match event.outcome {
+        JobOutcome::Completed => "completed",
+        JobOutcome::Failed { .. } => "failed",
+        JobOutcome::Cancelled => "was cancelled",
+    };
+    let mut text = format!(
+        "Job {} ({}) {outcome} after {} seconds.",
+        event.job_id,
+        truncate_chars(&job.label, MAX_NOTE_CHARS),
+        job.started.elapsed().as_secs(),
+    );
+    if let Some(path) = &job.log_path {
+        text.push_str(&format!(" Output log: {path}"));
+    } else {
+        let (reader, arguments) = match job.check {
+            JobCheck::Local(LocalKind::Tool) => (
+                "code_execution__tool_job",
+                serde_json::json!({"operation_id": event.job_id, "action": "result"}),
+            ),
+            JobCheck::Local(LocalKind::Transfer) => (
+                TRANSFER_STATUS,
+                serde_json::json!({"operation_id": event.job_id}),
+            ),
+            JobCheck::Dispatched { .. } => (
+                "code_execution__wait_for",
+                serde_json::json!({"job_id": event.job_id}),
+            ),
+        };
+        text.push_str(&format!(" Read the result with {reader} {arguments}."));
+    }
+    text
+}
+
+async fn deliver_finish_note(
+    host: &dyn WatchHost,
+    session_id: &str,
+    job_id: &str,
+    text: &str,
+    incarnation: i64,
+    wake: bool,
+) {
+    if wake {
+        let key = format!("job-end:{job_id}");
+        deliver(
+            host,
+            session_id,
+            text,
+            wait::wait_unit(),
+            Some(&key),
+            Some(incarnation),
+        )
+        .await;
+    } else {
+        while host.incarnation(session_id).await == Some(incarnation) {
+            if !host.turn_active(session_id) {
+                if host
+                    .append_note(session_id, text, Some(incarnation))
+                    .await
+                    .is_err()
+                {
+                    tracing::error!("could not store a job finish note");
+                }
+                return;
+            }
+            tokio::time::sleep(wait::wait_unit()).await;
+        }
+    }
 }
 
 /// Which watch a [`follow_creating_turn`] follows, and in which chat.
@@ -1033,9 +1210,9 @@ async fn watch_task(
     };
     let resumes = matches!(report.end, WatchEnd::Job(_));
     let delivery = if resumes {
-        deliver(host.as_ref(), &spec.session_id, &text, unit).await
+        deliver(host.as_ref(), &spec.session_id, &text, unit, None, None).await
     } else {
-        match host.append_note(&spec.session_id, &text).await {
+        match host.append_note(&spec.session_id, &text, None).await {
             Ok(()) => Delivery::Noted,
             Err(error) => {
                 tracing::warn!(session_id = %spec.session_id, "a job watch could not store its note: {error}");
@@ -1098,6 +1275,9 @@ pub(super) enum WatchStarted {
         max_wait: u64,
         value: String,
     },
+    FinishAlreadySet {
+        job_id: String,
+    },
     /// The same tool with the same arguments is already watched.
     Already {
         id: String,
@@ -1141,11 +1321,12 @@ fn validate(params: WatchJobParams) -> Result<(WaitPlan, String, u64), String> {
         WaitForParams {
             // Reuse wait's condition and pacing validation. Only this exact
             // read is eligible for a watch of Code Execution's own tools.
-            tool: if transfer {
+            tool: Some(if transfer {
                 "transfer__status".into()
             } else {
                 tool
-            },
+            }),
+            job_id: None,
             arguments: params.arguments,
             until: params.until,
             timeout_seconds: Some(max_wait as f64),
@@ -1305,6 +1486,9 @@ pub(super) async fn start_watch(
                 .to_string(),
         );
     }
+    if let Some(started) = contract_watch(host.as_ref(), session_id, &params, turn).await? {
+        return Ok(started);
+    }
     let (plan, note, max_wait) = validate(params)?;
     if let Some(manager) = host.durable_manager() {
         if let (Some(job_id), Some(extensions)) = (
@@ -1337,6 +1521,31 @@ pub(super) async fn start_watch(
         }
     }
     start_legacy_watch(request, plan, note, max_wait).await
+}
+
+async fn contract_watch(
+    host: &dyn WatchHost,
+    session_id: &str,
+    params: &WatchJobParams,
+    turn: &CancellationToken,
+) -> Result<Option<WatchStarted>, String> {
+    let Some(job_id) = params.job_id.as_deref() else {
+        return Ok(None);
+    };
+    if params.tool.is_some() {
+        return Err("watch_job takes either job_id or tool".into());
+    }
+    let incarnation = tokio::select! {
+        biased;
+        () = turn.cancelled() => return Err("watch_job was cancelled".into()),
+        incarnation = host.incarnation(session_id) => incarnation,
+    };
+    incarnation
+        .and_then(|incarnation| jobs::lookup_at(session_id, job_id, incarnation))
+        .ok_or("watch_job: unknown job id")?;
+    Ok(Some(WatchStarted::FinishAlreadySet {
+        job_id: job_id.into(),
+    }))
 }
 
 async fn start_legacy_watch(
@@ -1516,6 +1725,9 @@ fn started_text(tool: &str, until: &Until, started: &WatchStarted) -> String {
                 wait::shown_result(tool, value)
             )
         }
+        WatchStarted::FinishAlreadySet { job_id } => {
+            format!("Already: a finish note is set for {job_id}.")
+        }
         WatchStarted::Already { id } => {
             format!("Already watching {tool} with these arguments as {id}. {END_YOUR_TURN}")
         }
@@ -1540,10 +1752,14 @@ fn started_text(tool: &str, until: &Until, started: &WatchStarted) -> String {
 /// watch_id}` (the script should then end and the model end its turn), or
 /// `{state: "finished" | "matched" | "not_a_job", last_result}`.
 pub(super) fn started_json(started: &WatchStarted) -> String {
+    started_value(started).to_string()
+}
+
+fn started_value(started: &WatchStarted) -> Value {
     let last = |value: &str| {
         serde_json::from_str::<Value>(value.trim()).unwrap_or_else(|_| Value::String(value.into()))
     };
-    let json = match started {
+    match started {
         WatchStarted::Queued { id } | WatchStarted::Observing { id } => serde_json::json!({
             "state": "watching",
             "watch_id": id,
@@ -1558,6 +1774,11 @@ pub(super) fn started_json(started: &WatchStarted) -> String {
             },
             "last_result": last(value),
         }),
+        WatchStarted::FinishAlreadySet { job_id } => serde_json::json!({
+            "state": "already",
+            "job_id": job_id,
+            "note": "A finish note is set for this job.",
+        }),
         WatchStarted::Already { id } => serde_json::json!({
             "state": "watching",
             "watch_id": id,
@@ -1569,8 +1790,13 @@ pub(super) fn started_json(started: &WatchStarted) -> String {
             "current": wait::compact_state(value, MAX_FIRST_STATE_CHARS),
             "note": "This process-local watch ends on daemon restart. End your turn.",
         }),
-    };
-    json.to_string()
+    }
+}
+
+fn started_result(tool: &str, until: &Until, started: &WatchStarted) -> CallToolResult {
+    let mut result = text_result(started_text(tool, until, started));
+    result.structured_content = Some(started_value(started));
+    result
 }
 
 impl CodeExecutionClient {
@@ -1588,7 +1814,9 @@ impl CodeExecutionClient {
         let host = host_for(session_id, &self.context.session_manager);
         if let Some(target) = params.cancel.as_deref() {
             let text = cancel_watch(host.as_ref(), session_id, target.trim()).await?;
-            return Ok(text_result(text));
+            let mut result = text_result(text.clone());
+            result.structured_content = Some(serde_json::json!({"cancelled": text}));
+            return Ok(result);
         }
         let tool = params.tool.clone().unwrap_or_default();
         // The daemon question first, so its answer is not hidden behind the
@@ -1599,6 +1827,11 @@ impl CodeExecutionClient {
                  job ends. Use code_execution__wait_for here instead."
                     .to_string(),
             );
+        }
+        if let Some(started) =
+            contract_watch(host.as_ref(), session_id, &params, &cancellation_token).await?
+        {
+            return Ok(started_result("", &Until::Inactive, &started));
         }
         let catalogue = self.get_catalogue(Some(cap), session_id).await;
         let known = tool.trim() == TRANSFER_STATUS
@@ -1638,7 +1871,8 @@ impl CodeExecutionClient {
             // own refusal rather than "not a tool this chat can call".
             WaitPlan::from_params(
                 WaitForParams {
-                    tool,
+                    tool: Some(tool),
+                    job_id: None,
                     arguments: None,
                     until: None,
                     timeout_seconds: None,
@@ -1657,11 +1891,11 @@ impl CodeExecutionClient {
         };
         let meta = Self::collected_meta(&*collected.lock().await);
         let mut result = match started {
-            Ok(started) => text_result(started_text(
+            Ok(started) => started_result(
                 params.tool.as_deref().unwrap_or_default().trim(),
                 &until,
                 &started,
-            )),
+            ),
             Err(error) => CallToolResult::error(vec![Content::text(format!("Error: {error}"))]),
         };
         result.meta = meta;
@@ -1733,6 +1967,9 @@ fn cancel_by_agent(session_id: &str, target: &str) -> Result<String, String> {
         if ids.len() == 1 { "it" } else { "them" }
     ))
 }
+
+#[cfg(test)]
+pub(super) use tests::install_contract_test_host;
 
 #[cfg(test)]
 mod tests {
@@ -1963,6 +2200,8 @@ mod watch_tests {
         no_daemon: AtomicBool,
         turn_active: AtomicBool,
         deleted: AtomicBool,
+        finish_incarnation: std::sync::Mutex<Option<i64>>,
+        steer_key: std::sync::Mutex<Option<String>>,
         agent_gone: AtomicBool,
         unseen_approvals: AtomicBool,
         busy_turns: AtomicU32,
@@ -1992,6 +2231,15 @@ mod watch_tests {
         }
     }
 
+    pub(in crate::agents::code_execution_extension) fn install_contract_test_host(
+        session_id: &str,
+        incarnation: i64,
+    ) {
+        let host = Arc::new(FakeHost::default());
+        *host.finish_incarnation.lock().unwrap() = Some(incarnation);
+        set_test_host(session_id, host);
+    }
+
     #[async_trait]
     impl WatchHost for FakeHost {
         fn has_daemon(&self) -> bool {
@@ -2008,7 +2256,10 @@ mod watch_tests {
             Some((CallCapability::for_test_restricted(), manager))
         }
         async fn incarnation(&self, _session_id: &str) -> Option<i64> {
-            Some(7)
+            if self.deleted.load(Ordering::SeqCst) {
+                return None;
+            }
+            Some(self.finish_incarnation.lock().unwrap().unwrap_or(7))
         }
         async fn chat_is_current(&self, _session_id: &str, incarnation: Option<i64>) -> bool {
             assert_eq!(
@@ -2024,7 +2275,13 @@ mod watch_tests {
         fn turn_active(&self, _session_id: &str) -> bool {
             self.turn_active.load(Ordering::SeqCst)
         }
-        async fn try_steer(&self, _session_id: &str, text: &str) -> Result<(), String> {
+        async fn try_steer(
+            &self,
+            _session_id: &str,
+            text: &str,
+            key: Option<&str>,
+        ) -> Result<(), String> {
+            *self.steer_key.lock().unwrap() = key.map(str::to_owned);
             self.act("steer", text);
             Ok(())
         }
@@ -2042,7 +2299,12 @@ mod watch_tests {
             self.act("turn", text);
             Ok("turn-9".into())
         }
-        async fn append_note(&self, _session_id: &str, text: &str) -> Result<(), String> {
+        async fn append_note(
+            &self,
+            _session_id: &str,
+            text: &str,
+            _incarnation: Option<i64>,
+        ) -> Result<(), String> {
             self.act("note", text);
             Ok(())
         }
@@ -2070,16 +2332,20 @@ mod watch_tests {
 
     /// [`harness`] whose status tool takes `delay` to answer.
     async fn harness_with_delay(results: Vec<CallToolResult>, delay: Duration) -> Harness {
+        harness_for_session(results, delay, crate::session::SessionType::User).await
+    }
+
+    async fn harness_for_session(
+        results: Vec<CallToolResult>,
+        delay: Duration,
+        session_type: crate::session::SessionType,
+    ) -> Harness {
         let dir = tempfile::tempdir().unwrap();
         let session_manager = Arc::new(crate::session::SessionManager::new(
             dir.path().to_path_buf(),
         ));
         let session = session_manager
-            .create_session(
-                dir.path().to_path_buf(),
-                "watch_job".into(),
-                crate::session::SessionType::User,
-            )
+            .create_session(dir.path().to_path_buf(), "watch_job".into(), session_type)
             .await
             .unwrap();
         let manager = Arc::new(ExtensionManager::new(
@@ -2122,6 +2388,161 @@ mod watch_tests {
             _manager: manager,
             _dir: dir,
         }
+    }
+
+    async fn finish_fixture(
+        harness: &Harness,
+        job_id: &str,
+    ) -> biorouter_mcp::active_work::JobEnded {
+        use biorouter_mcp::active_work::{ActiveWorkKind, JobEnded, JobOutcome};
+        let incarnation = harness
+            .client
+            .context
+            .session_manager
+            .session_incarnation(&harness.session_id)
+            .await
+            .unwrap()
+            .unwrap();
+        *harness.host.finish_incarnation.lock().unwrap() = Some(incarnation);
+        let mut result = text_result("original tool output".into());
+        jobs::record_local(
+            &harness.session_id,
+            job_id,
+            incarnation,
+            jobs::LocalKind::Tool,
+            "build",
+            CancellationToken::new(),
+            &mut result,
+        )
+        .await;
+        JobEnded {
+            session_id: harness.session_id.clone(),
+            job_id: job_id.into(),
+            kind: ActiveWorkKind::BackgroundTool,
+            title: "private event title".into(),
+            outcome: JobOutcome::Failed {
+                code: "tool_failure".into(),
+                message: "private failure output".into(),
+            },
+            seen_by_waiter: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_finished_job_wakes_the_chat_once_without_output() {
+        let harness = harness(vec![]).await;
+        let event = finish_fixture(&harness, "operation").await;
+        let manager = &harness.client.context.session_manager;
+        deliver_finished(manager, &event).await;
+        deliver_finished(manager, &event).await;
+        let actions = harness.host.actions();
+        assert_eq!(actions.len(), 1);
+        assert!(actions[0].starts_with("turn:"));
+        assert!(actions[0].contains("operation (build) failed"));
+        assert!(!actions[0].contains("private"));
+        assert!(!actions[0].contains("original tool output"));
+    }
+
+    #[tokio::test]
+    async fn seen_unknown_and_mismatched_jobs_do_not_wake_the_chat() {
+        let harness = harness(vec![]).await;
+        let event = finish_fixture(&harness, "operation").await;
+        let manager = &harness.client.context.session_manager;
+        deliver_finished(
+            manager,
+            &JobEnded {
+                seen_by_waiter: true,
+                ..event.clone()
+            },
+        )
+        .await;
+        deliver_finished(
+            manager,
+            &JobEnded {
+                job_id: "unknown".into(),
+                ..event.clone()
+            },
+        )
+        .await;
+        deliver_finished(
+            manager,
+            &JobEnded {
+                session_id: "different-chat".into(),
+                ..event.clone()
+            },
+        )
+        .await;
+        jobs::mark_seen_at(
+            &harness.session_id,
+            "operation",
+            harness.host.incarnation(&harness.session_id).await.unwrap(),
+        );
+        deliver_finished(manager, &event).await;
+        assert!(harness.host.actions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_subagent_gets_a_finish_note_without_a_turn() {
+        let harness = harness_for_session(
+            vec![],
+            Duration::ZERO,
+            crate::session::SessionType::SubAgent,
+        )
+        .await;
+        let event = finish_fixture(&harness, "operation").await;
+        deliver_finished(&harness.client.context.session_manager, &event).await;
+        let actions = harness.host.actions();
+        assert_eq!(actions.len(), 1);
+        assert!(actions[0].starts_with("note: Job operation"));
+    }
+
+    #[tokio::test]
+    async fn watch_job_on_a_contract_job_starts_no_second_watch() {
+        let harness = harness(vec![]).await;
+        finish_fixture(&harness, "operation").await;
+        let result = watch_with(
+            &harness,
+            serde_json::json!({"job_id": "operation"}),
+            CancellationToken::new(),
+        )
+        .await;
+        assert!(text_of(&result).contains("a finish note is set"));
+        assert_eq!(harness.calls.load(Ordering::SeqCst), 0);
+        assert!(harness.host.actions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_current_user_turn_gets_a_keyed_finish_steer() {
+        let host = FakeHost::default();
+        host.set_turn_state(true, 0);
+        deliver_finish_note(&host, "chat", "operation", "finished", 7, true).await;
+        assert_eq!(host.actions(), ["steer: finished"]);
+        assert_eq!(
+            *host.steer_key.lock().unwrap(),
+            Some("job-end:operation".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_incarnations_cannot_receive_finish_notes_or_turns() {
+        let host = FakeHost::default();
+        for wake in [true, false] {
+            deliver_finish_note(&host, "chat", "operation", "finished", 6, wake).await;
+        }
+        assert!(host.actions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_muted_finish_and_a_usage_limit_store_notes_without_turns() {
+        let host = FakeHost::default();
+        deliver_finish_note(&host, "chat", "muted", "finished", 7, false).await;
+        *host.limit.lock().unwrap() = Some("Limit reached.".into());
+        deliver_finish_note(&host, "chat", "limited", "finished", 7, true).await;
+        let actions = host.actions();
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[0], "note: finished");
+        assert!(actions[1].starts_with("note: finished"));
+        assert!(actions[1].contains("Limit reached."));
     }
 
     pub(super) fn text_of(result: &CallToolResult) -> String {

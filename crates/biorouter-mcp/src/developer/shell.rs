@@ -525,9 +525,7 @@ pub const FOREGROUND_TIMEOUT_ENV: &str = "BIOROUTER_SHELL_FOREGROUND_TIMEOUT_SEC
 /// 240 s sits comfortably inside the 300 s generic timeout, so the shell's own
 /// watchdog is what fires — the tree is killed by the tool itself instead of
 /// depending on a cancellation round-trip, and the model gets an error that
-/// names the command, how long it ran, and the remedy (`background=true`, then
-/// `shell_status` / `shell_kill`, which this server already
-/// offers for exactly this case).
+/// names the command, how long it ran, and how to start it as a tracked job.
 pub const FOREGROUND_TIMEOUT_DEFAULT: std::time::Duration = std::time::Duration::from_secs(240);
 
 /// How often a still-running foreground command reports itself to the client
@@ -1011,10 +1009,9 @@ pub fn first_line(command: &str) -> String {
 /// The opaque generic-extension timeout it replaces told the model none of that.
 ///
 /// Issue #537: the remedy has to work with any tool roster. A roster may grant
-/// `shell` without `shell_status`, and this server is never told which tools
-/// were granted, so the route the shell alone offers (a file the command writes
-/// to, read with short commands) comes first and `shell_status` is named only
-/// as an option. It also says that the same command is killed again, and asks
+/// `shell` without its companion tools. A background start provides a command
+/// to read the job log using the shell alone. The message also warns against
+/// retrying the same foreground command and asks
 /// for a margin under the limit, because models sized polls to exactly the
 /// limit (`sleep 240; tail log`) and the kill always landed inside the sleep.
 pub fn foreground_timeout_message(
@@ -1027,10 +1024,9 @@ pub fn foreground_timeout_message(
          foreground limit: {}\n\
          Its whole process group was terminated, so nothing is left running, and the same \
          command will be killed again.\n\
-         If it legitimately takes that long, start it with background=true, whose reply names \
-         a log file that receives its output and exit status, or with its output in a file \
-         (`cmd > log 2>&1 &`), and read the file with short commands such as `tail`; \
-         shell_status / shell_kill can also wait on and stop a background job if you have them. \
+         For long work, start it with background=true. If still running, the reply gives \
+         the log file for output and exit status and a command to read it, or reports why \
+         logging failed. \
          Otherwise narrow it (a smaller search root, a more specific pattern). Keep each \
          foreground command, any sleep included, well under {}s. Operators can change the \
          limit with {} (seconds; 0 disables it).",
@@ -1926,8 +1922,12 @@ mod tests {
         assert!(message.contains("240s"), "the budget it broke: {message}");
         assert!(message.contains("find "), "the command: {message}");
         assert!(
-            message.contains("background=true") && message.contains("shell_status"),
-            "the workflow for work of that size: {message}"
+            message.contains("background=true")
+                && message.contains("log file")
+                && message.contains("command to read it")
+                && message.contains("exit status")
+                && message.contains("logging failed"),
+            "a tracked job with a shell-only way to check it: {message}"
         );
         assert!(
             message.contains(FOREGROUND_TIMEOUT_ENV),
@@ -1937,12 +1937,10 @@ mod tests {
             message.contains("process group"),
             "and the reassurance that nothing was left running: {message}"
         );
-        // Issue #537: an identical retry is killed again, and the remedy that
-        // works with any roster comes before a tool the roster may not grant.
         assert!(message.contains("killed again"), "{message}");
-        let redirect = message.find("cmd > log 2>&1 &").expect("{message}");
-        let status = message.find("shell_status").expect("{message}");
-        assert!(redirect < status, "{message}");
+        for unavailable in ["shell_status", "shell_kill", "cmd > log 2>&1 &"] {
+            assert!(!message.contains(unavailable), "{message}");
+        }
         assert!(
             message.contains("any sleep included"),
             "a poll sized to the limit is killed inside its sleep: {message}"

@@ -6,6 +6,12 @@
 
 A status lookup can succeed while the operation it describes has failed. BioRouter keeps these facts separate: `isError` describes the tool call; the operation envelope describes the asynchronous job. A successful lookup of a failed job keeps `isError: false`.
 
+## Job starts
+
+Long-running shell commands, background tool calls and transfers return a start record with `job_id`, `kind` (`shell`, `tool` or `transfer`) and an optional `log_path` in `structuredContent`. They also carry `_meta["io.biorouter/job"]` with `version: 1`, `id` and `check`. A dispatched check names the producer's own unqualified status `tool` and its `arguments`. The built-in tool and transfer readers are identified by `check.local`.
+
+The start record identifies the job. Its status result can carry `io.biorouter/operation`; for `shell_status` that envelope lives in `_meta`, and scripts still receive the status text. See [Waiting on jobs](waiting-on-jobs.md).
+
 ## Producer contract
 
 Return this envelope in the MCP `CallToolResult._meta` object, under the exact key `io.biorouter/operation`:

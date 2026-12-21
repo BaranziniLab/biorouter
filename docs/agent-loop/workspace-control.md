@@ -182,7 +182,7 @@ Every one of these is a real, named bound rather than a guideline.
 | Subagents *in flight* at once — queued plus running, per process | 64 | `BIOROUTER_SUBAGENT_MAX_INFLIGHT` |
 | Turns one conversation may inject into others at once | 4 | `BIOROUTER_WORKSPACE_MAX_INJECTED_TURNS` |
 | Conversations one wait may watch | 32 | not configurable |
-| Wait / injected-reply timeout | 120 s default, 270 s maximum | per call |
+| In-turn wait / injected-reply timeout | 120 s default, 270 s maximum | per call |
 | Rows per listing page | 50 default, 200 maximum | per call |
 | Characters per conversation read | 20,000 default, 200,000 maximum | per call |
 

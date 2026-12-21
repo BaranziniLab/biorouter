@@ -242,6 +242,19 @@ pub(crate) fn permit_in_reach() -> bool {
     DISPATCH_PERMIT.try_with(|_| ()).is_ok()
 }
 
+#[cfg(test)]
+tokio::task_local! {
+    static TEST_DISPATCH_LIMIT: Arc<Semaphore>;
+}
+
+#[cfg(test)]
+pub(crate) async fn with_test_dispatch_limit<F: std::future::Future>(
+    semaphore: Arc<Semaphore>,
+    work: F,
+) -> F::Output {
+    TEST_DISPATCH_LIMIT.scope(semaphore, work).await
+}
+
 /// Acquire the concurrency permit and any write-path locks for a tool call, in
 /// deadlock-free order (permit first, then paths sorted). The returned guard
 /// must be held for the whole duration of the tool's execution.
@@ -253,7 +266,12 @@ pub async fn acquire(
     // 1. Bound total parallelism. The static Semaphore never closes, so a
     //    failure here can only mean a poisoned/closed sem in a test teardown —
     //    fail open (run the tool) rather than wedge the loop.
-    let permit = acquire_permit_cell(&TOOL_SEMAPHORE).await;
+    let semaphore = TOOL_SEMAPHORE.clone();
+    #[cfg(test)]
+    let semaphore = TEST_DISPATCH_LIMIT
+        .try_with(Arc::clone)
+        .unwrap_or(semaphore);
+    let permit = acquire_permit_cell(&semaphore).await;
 
     // 2. Serialize overlapping write paths.
     let path_guards = if write_ordering_enabled() {
@@ -265,7 +283,7 @@ pub async fn acquire(
 
     ToolDispatchGuard {
         permit,
-        semaphore: TOOL_SEMAPHORE.clone(),
+        semaphore,
         _path_guards: path_guards,
     }
 }

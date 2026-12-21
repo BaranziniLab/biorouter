@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use tracing::debug;
 
 use super::super::agents::Agent;
+use super::cache_keepalive;
 use crate::conversation::message::{Message, MessageContent, ToolRequest};
 use crate::conversation::Conversation;
 use crate::providers::base::{
@@ -1349,8 +1350,10 @@ fn agent_facing_stream(
     tools_offered: bool,
     streaming: bool,
     stream_open_start: std::time::Instant,
+    cache_request: Option<cache_keepalive::Request>,
 ) -> MessageStream {
     Box::pin(try_stream! {
+        let mut cache_usage = None;
         let mut toolshim_reply = ToolshimReply::default();
         let mut held_thinking = HeldThinking::default();
         let mut unrun_calls = UnrunCallWatch::default();
@@ -1371,6 +1374,11 @@ fn agent_facing_stream(
             // Store the model information in the global store
             if let Some(usage) = usage.as_ref() {
                 crate::providers::base::set_current_model(&usage.model);
+                if usage.usage.cache_read_input_tokens.is_some()
+                    || usage.usage.cache_creation_input_tokens.is_some()
+                {
+                    cache_usage = Some(usage.usage);
+                }
             }
 
             // The toolshim only WATCHES while the reply streams; the text
@@ -1425,6 +1433,10 @@ fn agent_facing_stream(
         // calls written as text, none of which ran, gets one line saying so.
         if let Some(notice) = unrun_calls.notice() {
             yield (Some(notice), None, None);
+        }
+
+        if let (Some(request), Some(usage)) = (cache_request, cache_usage) {
+            request.finished(usage);
         }
 
         // The stream is drained: generation is genuinely finished. This is
@@ -1704,8 +1716,23 @@ impl Agent {
         tools: &[Tool],
         toolshim_tools: &[Tool],
         steering: Option<ProviderSteerReceiver>,
+        cache_chat: Option<cache_keepalive::Chat>,
     ) -> Result<MessageStream, ProviderError> {
         let config = provider.get_model_config();
+        let cache_request = match cache_chat {
+            Some(chat) => Some(
+                cache_keepalive::begin_cache_request(
+                    chat,
+                    provider.clone(),
+                    config.clone(),
+                    system_prompt,
+                    messages,
+                    tools,
+                )
+                .await,
+            ),
+            None => None,
+        };
 
         // The toolshim interpreter is built and checked BEFORE the model is
         // asked anything. Building it is where a non-local OLLAMA_HOST or an
@@ -1840,6 +1867,7 @@ impl Agent {
             tools_offered,
             streaming,
             stream_open_start,
+            cache_request,
         ))
     }
 
@@ -4360,6 +4388,7 @@ mod tests {
             &[],
             &[shell_tool()],
             None,
+            None,
         )
         .await
         .unwrap();
@@ -4437,6 +4466,7 @@ mod tests {
             &[Message::user().with_text("how many rows?")],
             tools,
             &[],
+            None,
             None,
         )
         .await
