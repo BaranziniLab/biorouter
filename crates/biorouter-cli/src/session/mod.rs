@@ -879,8 +879,7 @@ impl CliSession {
     ) -> Result<()> {
         let cancel_token = cancel_token.clone();
         self.push_message(message);
-        self.process_agent_response(interactive, cancel_token)
-            .await?;
+        self.boxed_agent_response(interactive, cancel_token).await?;
         self.send_late_answer().await
     }
 
@@ -893,7 +892,7 @@ impl CliSession {
             eprintln!("{}", console::style(elicitation::ENDED).dim());
             self.push_message(Message::user().with_text(words));
             output::show_thinking();
-            self.process_agent_response(true, CancellationToken::default())
+            self.boxed_agent_response(true, CancellationToken::default())
                 .await?;
             output::hide_thinking();
         }
@@ -1469,7 +1468,7 @@ impl CliSession {
 
                 output::show_thinking();
                 let start_time = Instant::now();
-                self.process_agent_response(true, CancellationToken::default())
+                self.boxed_agent_response(true, CancellationToken::default())
                     .await?;
                 output::hide_thinking();
                 self.send_late_answer().await?;
@@ -1840,7 +1839,7 @@ impl CliSession {
         if should_summarize {
             self.push_message(Message::user().with_text(COMPACT_TRIGGERS[0]));
             output::show_thinking();
-            self.process_agent_response(true, CancellationToken::default())
+            self.boxed_agent_response(true, CancellationToken::default())
                 .await?;
             output::hide_thinking();
         } else {
@@ -1901,7 +1900,7 @@ impl CliSession {
                     self.push_message(plan_message);
                     // act on the plan
                     output::show_thinking();
-                    self.process_agent_response(true, CancellationToken::default())
+                    self.boxed_agent_response(true, CancellationToken::default())
                         .await?;
                     output::hide_thinking();
 
@@ -2054,6 +2053,17 @@ impl CliSession {
         )
         .await?;
         plan_held(&plan, &self.session_id, no_session)
+    }
+
+    // The response loop is also reachable through send_late_answer. Construct
+    // its future in a frame that returns before polling, so neither path
+    // embeds the loop in every caller on the Windows test thread.
+    fn boxed_agent_response(
+        &mut self,
+        interactive: bool,
+        cancel_token: CancellationToken,
+    ) -> impl std::future::Future<Output = Result<()>> + '_ {
+        Box::pin(self.process_agent_response(interactive, cancel_token))
     }
 
     #[allow(clippy::too_many_lines)]
@@ -4360,6 +4370,22 @@ mod tests {
             output_format.to_string(),
         )
         .await
+    }
+
+    #[tokio::test]
+    async fn process_message_keeps_the_response_loop_off_its_callers_stack() {
+        let tmp = tempfile::tempdir().unwrap();
+        let manager = Arc::new(biorouter::session::SessionManager::new(
+            tmp.path().to_path_buf(),
+        ));
+        let mut session = test_cli_session(manager, "text").await;
+        let turn = session.process_message(
+            Message::user().with_text("weather"),
+            false,
+            CancellationToken::new(),
+        );
+        let size = std::mem::size_of_val(&turn);
+        assert!(size <= 8 * 1024, "CLI message future grew to {size} bytes");
     }
 
     /// A model that is asked and never answers: a turn the person stops while

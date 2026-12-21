@@ -132,7 +132,26 @@ where
     Ok(())
 }
 
-async fn run_provider_scenario_with_validation<F>(
+// Both provider selection paths await this on the scenario's original
+// thread. Keep the provider setup and turn out of the outer test future.
+fn run_provider_scenario_with_validation<'a, F>(
+    config: &'a ProviderConfig,
+    test_name: &'a str,
+    message_generator: &'a MessageGenerator<'a>,
+    validator: &'a F,
+) -> impl std::future::Future<Output = Result<()>> + 'a
+where
+    F: Fn(&ScenarioResult) -> Result<()>,
+{
+    Box::pin(run_provider_scenario(
+        config,
+        test_name,
+        message_generator,
+        validator,
+    ))
+}
+
+async fn run_provider_scenario<F>(
     config: &ProviderConfig,
     test_name: &str,
     message_generator: &MessageGenerator<'_>,

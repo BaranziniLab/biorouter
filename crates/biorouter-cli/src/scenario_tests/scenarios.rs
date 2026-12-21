@@ -8,6 +8,13 @@ mod tests {
     use crate::scenario_tests::scenario_runner::run_scenario;
     use anyhow::Result;
 
+    #[test]
+    fn a_scenario_does_not_embed_provider_setup_and_the_cli_turn() {
+        let scenario = run_scenario("weather_tool", text("weather"), None, |_| Ok(()));
+        let size = std::mem::size_of_val(&scenario);
+        assert!(size <= 8 * 1024, "scenario future grew to {size} bytes");
+    }
+
     #[tokio::test]
     async fn test_what_is_your_name() -> Result<()> {
         run_scenario(
