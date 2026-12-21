@@ -292,9 +292,10 @@ instruction on one line.
 - `Connect to Crew chen-lab` or `Launch Crew chen-lab` connects to the saved connection.
 - `Send "Plots are ready" to #methods on Crew chen-lab` posts those exact words to that channel. Put the entire message in quotes.
 
-With exactly one saved connection, you can omit its name, as in `Launch Crew`,
-`Connect to Crew` or `Send "Plots are ready" to #methods on Crew`. With multiple
-saved connections, give the connection's name without spaces or use its ID.
+With exactly one verified saved connection, you can omit its name. For example,
+`Could you launch Crew?` connects to it and `Send a Crew message to #methods saying “Plots are ready”`
+sends the quoted text. With multiple saved connections, give the connection's name
+without spaces or use its ID.
 
 The request covers one matching action during that reply. A draft, ambiguous destination,
 extra instructions, file attachments, server file references, privacy warnings and

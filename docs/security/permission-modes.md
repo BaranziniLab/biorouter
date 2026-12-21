@@ -26,7 +26,7 @@ app's mode picker and `biorouter configure` both show; **CLI value** is what you
 
 | Mode | CLI value | Shown as | Description | Best for |
 |---|---|---|---|---|
-| **Completely Autonomous** | `auto` | Autonomous | BioRouter can modify files, use extensions, and delete files **without requiring approval** | Users who want **full automation** and seamless integration into their workflow |
+| **Completely Autonomous** | `auto` | Autonomous | BioRouter handles routine actions automatically and still asks before [sensitive operations](#what-still-asks-whatever-your-mode) | Users who want **full automation** and seamless integration into their workflow |
 | **Manual Approval** | `approve` | Manual | BioRouter **asks for confirmation** before using any tools or extensions (supports granular tool permissions) | Users who want to **review and approve** every change and tool usage |
 | **Smart Approval** | `smart_approve` | Smart | BioRouter uses a risk-based approach to **automatically approve low-risk actions** and **flag others** for approval (supports granular tool permissions) | Users who want a **balanced mix of autonomy and oversight** based on the action's impact |
 | **Chat Only** | `chat` | Chat only | BioRouter **only engages in chat**, with no extension use or file modifications | Users who prefer a **conversational AI experience** for analysis, writing, and reasoning tasks without automation |
