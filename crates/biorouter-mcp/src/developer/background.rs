@@ -106,6 +106,16 @@ enum JobStatus {
 }
 
 impl JobStatus {
+    fn from_wait_result(result: std::io::Result<std::process::ExitStatus>) -> Self {
+        match result {
+            Ok(status) => match status.code() {
+                Some(code) => Self::Exited(code),
+                None => Self::Ended("terminated by signal".to_string()),
+            },
+            Err(error) => Self::Ended(format!("wait failed: {error}")),
+        }
+    }
+
     fn outcome(&self) -> JobOutcome {
         match self {
             Self::Running => unreachable!("only terminal jobs have outcomes"),
@@ -735,13 +745,7 @@ impl BackgroundJobs {
             let wait_result = child.wait().await;
             let seen_by_waiter = waiters_at_exit.load(Ordering::SeqCst) != 0;
             exited_for_sup.store(true, Ordering::SeqCst);
-            let terminal = match wait_result {
-                Ok(st) => match st.code() {
-                    Some(code) => JobStatus::Exited(code),
-                    None => JobStatus::Ended("terminated by signal".to_string()),
-                },
-                Err(e) => JobStatus::Ended(format!("wait failed: {e}")),
-            };
+            let terminal = JobStatus::from_wait_result(wait_result);
             finish_output(
                 &mut readers,
                 &output_for_sup,
