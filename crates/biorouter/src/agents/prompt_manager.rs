@@ -810,8 +810,7 @@ fn build_system_prompt_context(
                 && info.withheld_note.is_none()
                 && prompt_name_key(&info.name) == capability
                 && info.available_tools.iter().any(|name| name == tool)
-                && (info.directly_callable_tools.iter().any(|name| name == tool)
-                    || allow_module)
+                && (info.directly_callable_tools.iter().any(|name| name == tool) || allow_module)
         })
     };
     let routing_modules_available =
@@ -2319,7 +2318,9 @@ mod tests {
             assert!(offered.contains(r#""todo": {"done": [2, 3]}"#));
             assert!(offered.contains("If the call fails, send the update again"));
             assert_eq!(
-                offered.matches("Update the checklist at milestones").count(),
+                offered
+                    .matches("Update the checklist at milestones")
+                    .count(),
                 1
             );
 
@@ -3240,7 +3241,10 @@ mod tests {
                 .build();
             assert!(prompt.contains("Before reporting a task complete, verify it"));
             assert!(prompt.contains("your first action is `todo__todo_write`"));
-            assert_eq!(prompt.contains("That refusal happens once per turn"), detailed);
+            assert_eq!(
+                prompt.contains("That refusal happens once per turn"),
+                detailed
+            );
             assert_eq!(prompt.matches("<tool-output untrusted=\"true\"").count(), 1);
         }
     }

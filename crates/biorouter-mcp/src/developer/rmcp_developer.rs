@@ -2938,10 +2938,8 @@ mod tests {
             ] {
                 let mut meta = rmcp::model::Meta::new();
                 if issued {
-                    meta.0.insert(
-                        TOOL_DOOR_META_KEY.into(),
-                        "synthetic-current-door".into(),
-                    );
+                    meta.0
+                        .insert(TOOL_DOOR_META_KEY.into(), "synthetic-current-door".into());
                 }
                 let result = server
                     .shell(
@@ -2967,7 +2965,11 @@ mod tests {
                     Some(false),
                     "background={background}, issued={issued}"
                 );
-                if let Some(job) = result.meta.as_ref().and_then(|m| m.0.get("io.biorouter/job")) {
+                if let Some(job) = result
+                    .meta
+                    .as_ref()
+                    .and_then(|m| m.0.get("io.biorouter/job"))
+                {
                     let job_id = job["id"].as_str().unwrap();
                     let status = server
                         .shell_status(Parameters(ShellStatusParams {

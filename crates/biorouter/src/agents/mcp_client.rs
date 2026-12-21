@@ -2772,10 +2772,16 @@ mod tests {
         let mut meta = McpMeta::new("sess-1", CallCapability::for_test_restricted());
         let mut extensions = Extensions::default();
         let mut existing = Meta::new();
-        existing.0.insert("biorouter-tool-door".into(), "synthetic-stale-door".into());
+        existing
+            .0
+            .insert("biorouter-tool-door".into(), "synthetic-stale-door".into());
         extensions.insert(existing);
         let ext = meta.inject_into_extensions(extensions);
-        assert!(!ext.get::<Meta>().unwrap().0.contains_key("biorouter-tool-door"));
+        assert!(!ext
+            .get::<Meta>()
+            .unwrap()
+            .0
+            .contains_key("biorouter-tool-door"));
 
         meta.tool_door = Some("synthetic-current-door".into());
         let ext = meta.inject_into_extensions(ext);

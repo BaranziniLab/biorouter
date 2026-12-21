@@ -6039,11 +6039,10 @@ impl McpClientTrait for CodeExecutionClient {
                 self.handle_read_module(arguments, meta.capability, &meta.session_id)
                     .await
             }
-            "search_modules" => {
-                self.handle_search_modules(arguments, meta.capability, &meta.session_id)
-                    .await
-                    .map(CallToolResult::success)
-            }
+            "search_modules" => self
+                .handle_search_modules(arguments, meta.capability, &meta.session_id)
+                .await
+                .map(CallToolResult::success),
             _ => Err(format!("Unknown tool: {name}")),
         };
 

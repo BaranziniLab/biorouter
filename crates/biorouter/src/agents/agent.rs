@@ -4005,7 +4005,10 @@ fn persisted_context_actions(
         .filter_map(MessageContent::as_tool_request)
         .filter(|request| {
             response_ids.contains(&request.id)
-                && request.tool_call.as_ref().is_ok_and(|call| call.name == CONTEXT_TOOL_NAME)
+                && request
+                    .tool_call
+                    .as_ref()
+                    .is_ok_and(|call| call.name == CONTEXT_TOOL_NAME)
         })
         .filter_map(|request| by_id.remove(&request.id))
         .collect()
@@ -4033,7 +4036,12 @@ fn context_actions_follow_persisted_call_order_and_require_responses() {
     };
 
     let actions = persisted_context_actions(
-        vec![queued("second"), queued("first"), queued("unanswered"), queued("absent")],
+        vec![
+            queued("second"),
+            queued("first"),
+            queued("unanswered"),
+            queued("absent"),
+        ],
         &[request("first"), request("second"), request("unanswered")],
         &HashSet::from(["first".to_owned(), "second".to_owned()]),
     );
@@ -9850,7 +9858,8 @@ impl Agent {
     }
 
     pub(super) async fn context_tool_allowed(&self, session_id: &str) -> bool {
-        self.spawn_tool_clamp().is_none_or(|clamp| clamp.offers(CONTEXT_TOOL_NAME))
+        self.spawn_tool_clamp()
+            .is_none_or(|clamp| clamp.offers(CONTEXT_TOOL_NAME))
             && match crate::crew::manager() {
                 Ok(crew) => !crew.is_scoped_session(session_id).await,
                 Err(_) => false,
@@ -9858,11 +9867,15 @@ impl Agent {
     }
 
     async fn context_output_reader_offered(&self, tools: &[Tool]) -> bool {
-        self.extension_manager.is_extension_enabled("developer").await
-            && tools.iter().any(|tool| matches!(
-                tool.name.as_ref(),
-                "developer__shell" | "developer__text_editor" | "code_execution__execute_code"
-            ))
+        self.extension_manager
+            .is_extension_enabled("developer")
+            .await
+            && tools.iter().any(|tool| {
+                matches!(
+                    tool.name.as_ref(),
+                    "developer__shell" | "developer__text_editor" | "code_execution__execute_code"
+                )
+            })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -12262,7 +12275,13 @@ impl Agent {
         let result = DIRECT_REQUEST_LOOP_DISPATCH
             .scope(
                 self.mode(),
-                self.dispatch_model_tool_call(tool_call, request_id, cancellation_token, session, true),
+                self.dispatch_model_tool_call(
+                    tool_call,
+                    request_id,
+                    cancellation_token,
+                    session,
+                    true,
+                ),
             )
             .await;
         if result.1.is_err() {
@@ -12309,15 +12328,25 @@ impl Agent {
             if !collect_receipts || !self.context_tool_allowed(&session.id).await {
                 return (
                     request_id,
-                    Err(ErrorData::new(ErrorCode::INVALID_REQUEST, "Context is unavailable", None)),
+                    Err(ErrorData::new(
+                        ErrorCode::INVALID_REQUEST,
+                        "Context is unavailable",
+                        None,
+                    )),
                 );
             }
             match super::reply_parts::take_background_option(&mut tool_call) {
                 Ok(false) if tool_call.task.is_none() => {}
-                Ok(_) => return (
-                    request_id,
-                    Err(ErrorData::new(ErrorCode::INVALID_REQUEST, "Context requires a foreground call", None)),
-                ),
+                Ok(_) => {
+                    return (
+                        request_id,
+                        Err(ErrorData::new(
+                            ErrorCode::INVALID_REQUEST,
+                            "Context requires a foreground call",
+                            None,
+                        )),
+                    )
+                }
                 Err(error) => return (request_id, Err(error)),
             }
             let result = ACTIVE_CONTEXT_BATCH
@@ -12346,11 +12375,13 @@ impl Agent {
                 })
                 .ok()
                 .flatten()
-                .ok_or_else(|| ErrorData::new(
-                    ErrorCode::INVALID_REQUEST,
-                    "Context is available only as a direct tool in the active model reply.",
-                    None,
-                ))
+                .ok_or_else(|| {
+                    ErrorData::new(
+                        ErrorCode::INVALID_REQUEST,
+                        "Context is available only as a direct tool in the active model reply.",
+                        None,
+                    )
+                })
                 .map(|result| ToolCallResult::from(Ok(result)));
             return (request_id, result);
         }
@@ -15219,12 +15250,16 @@ impl Agent {
             &sizing_conversation,
             Some(auto_compact_threshold),
             &session,
-            cold_path_tools_and_prompt
-                .as_ref()
-                .map(|(tools, _, system_prompt, _, _, projection)| {
-                    let native_tools = if tools.is_empty() { &[] } else { projection.tools() };
+            cold_path_tools_and_prompt.as_ref().map(
+                |(tools, _, system_prompt, _, _, projection)| {
+                    let native_tools = if tools.is_empty() {
+                        &[]
+                    } else {
+                        projection.tools()
+                    };
                     (system_prompt.as_str(), native_tools)
-                }),
+                },
+            ),
         )
         .await?;
         if needs_auto_compact && cold_path_tools_and_prompt.is_none() {
@@ -15246,7 +15281,11 @@ impl Agent {
                 &session,
                 Some((
                     system_prompt.as_str(),
-                    if tools.is_empty() { &[] } else { projection.tools() },
+                    if tools.is_empty() {
+                        &[]
+                    } else {
+                        projection.tools()
+                    },
                 )),
             )
             .await?;
@@ -35585,12 +35624,23 @@ mod gate_c_dispatch_tests {
         let (_dir, agent, session) = agent_with_the_private_extension(public_provider()).await;
         let private = crate::privacy::CallCapability::for_test(ProviderTier::Private, true);
         let private_door = grant_for_test(&agent, &session, private, None).await;
-        assert!(private_door.tools().iter().any(|tool| tool.name == PRIVATE_TOOL));
+        assert!(private_door
+            .tools()
+            .iter()
+            .any(|tool| tool.name == PRIVATE_TOOL));
 
-        let door = grant_for_test(&agent, &session, agent.call_capability(&session.id).await, None)
-            .await;
+        let door = grant_for_test(
+            &agent,
+            &session,
+            agent.call_capability(&session.id).await,
+            None,
+        )
+        .await;
         assert!(door.tools().iter().all(|tool| tool.name != PRIVATE_TOOL));
-        let hidden = door.call_for_child(call(PRIVATE_TOOL), None).await.unwrap_err();
+        let hidden = door
+            .call_for_child(call(PRIVATE_TOOL), None)
+            .await
+            .unwrap_err();
         let unknown = door.call_for_child(call(UNKNOWN), None).await.unwrap_err();
         assert_eq!(hidden.replace(PRIVATE_TOOL, UNKNOWN), unknown);
         assert_eq!(
@@ -35606,7 +35656,10 @@ mod gate_c_dispatch_tests {
         let (_dir, agent, session) = agent_with_the_private_extension(public_provider()).await;
         let cap = crate::privacy::CallCapability::for_test(ProviderTier::Private, true);
         let unclamped = grant_for_test(&agent, &session, cap, None).await;
-        assert!(unclamped.tools().iter().any(|tool| tool.name == PRIVATE_TOOL));
+        assert!(unclamped
+            .tools()
+            .iter()
+            .any(|tool| tool.name == PRIVATE_TOOL));
         let clamp = ToolClamp::for_preset(SpawnPreset::NoTools, unclamped.tools(), &[]);
         let door = grant_for_test(&agent, &session, cap, Some(&clamp)).await;
         assert!(door.tools().iter().all(|tool| tool.name != PRIVATE_TOOL));

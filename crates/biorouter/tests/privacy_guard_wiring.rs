@@ -5800,9 +5800,15 @@ fn tool_bridge_grants_and_issuance_have_no_extra_paths() {
         "the chat bridge must carry its plan's sampled capability"
     );
 
-    let shell = compact(&function_text(&tree, AGENT, "async fn issue_shell_tool_door("));
+    let shell = compact(&function_text(
+        &tree,
+        AGENT,
+        "async fn issue_shell_tool_door(",
+    ));
     assert!(
-        shell.contains("tool_door::issue_for_shell(session,cap,self.config.biorouter_mode.handle(),"),
+        shell.contains(
+            "tool_door::issue_for_shell(session,cap,self.config.biorouter_mode.handle(),"
+        ),
         "the shell bridge must carry the admitted capability and live mode handle"
     );
 
@@ -5827,7 +5833,8 @@ fn tool_bridge_grants_and_issuance_have_no_extra_paths() {
     );
     let door_dispatch = compact(&function_text(&tree, DOOR, "async fn dispatch("));
     assert!(
-        door_dispatch.contains("self.manager.dispatch_tool_call(session_id,call,capability,cancel)"),
+        door_dispatch
+            .contains("self.manager.dispatch_tool_call(session_id,call,capability,cancel)"),
         "Gate C must use the capability carried by the grant"
     );
 

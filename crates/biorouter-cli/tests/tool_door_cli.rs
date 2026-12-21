@@ -299,8 +299,9 @@ async fn call_rejects_non_object_arguments_before_contacting_the_door() {
     )
     .await;
     assert_exit(&output, 1);
-    assert!(String::from_utf8_lossy(&output.stderr)
-        .contains("Tool arguments must be a JSON object."));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("Tool arguments must be a JSON object.")
+    );
     assert!(door.requests.lock().unwrap().is_empty());
 }
 

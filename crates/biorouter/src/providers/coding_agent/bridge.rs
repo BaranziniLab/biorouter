@@ -1733,7 +1733,9 @@ mod tests {
         const DENIED: &str = "fixture__denied";
         const ALLOWED: &str = "fixture__allowed";
         fn private_extension() -> &'static str {
-            crate::privacy::private_extension_ids().next().expect("private registry fixture")
+            crate::privacy::private_extension_ids()
+                .next()
+                .expect("private registry fixture")
         }
 
         fn relay_grant(

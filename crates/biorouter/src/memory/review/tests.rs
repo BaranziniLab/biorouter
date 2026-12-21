@@ -8,7 +8,11 @@ async fn fixture() -> (TempDir, SessionManager, String, NewDraft) {
     let dir = TempDir::new().unwrap();
     let sm = SessionManager::new(dir.path().to_owned());
     let id = sm
-        .create_session(dir.path().to_owned(), "memory test".to_owned(), SessionType::User)
+        .create_session(
+            dir.path().to_owned(),
+            "memory test".to_owned(),
+            SessionType::User,
+        )
         .await
         .unwrap()
         .id;
@@ -44,10 +48,17 @@ async fn the_same_revision_has_one_producer_and_pending_stays_private() {
     let mut claims = [first.unwrap(), second.unwrap()].into_iter().flatten();
     let claim = claims.next().unwrap();
     assert!(claims.next().is_none());
-    assert!(sm.publish_memory_scan(&claim, &[draft.clone()]).await.unwrap());
+    assert!(sm
+        .publish_memory_scan(&claim, &[draft.clone()])
+        .await
+        .unwrap());
     assert!(sm.claim_memory_scan(&id, revision).await.unwrap().is_none());
     assert_eq!(sm.memory_drafts(None, 10).await.unwrap().len(), 1);
-    assert!(sm.list_approved_memories(Some(&draft.scope), 10).await.unwrap().is_empty());
+    assert!(sm
+        .list_approved_memories(Some(&draft.scope), 10)
+        .await
+        .unwrap()
+        .is_empty());
     assert!(!sm.export_session(&id).await.unwrap().contains(FACT));
 }
 
@@ -55,11 +66,18 @@ async fn the_same_revision_has_one_producer_and_pending_stays_private() {
 async fn an_append_between_review_claim_and_write_prevents_the_write() {
     let (_dir, sm, id, draft) = fixture().await;
     let draft = publish(&sm, &id, draft).await;
-    let claim = sm.claim_memory_approval(&draft, "project").await.unwrap().unwrap();
+    let claim = sm
+        .claim_memory_approval(&draft, "project")
+        .await
+        .unwrap()
+        .unwrap();
     sm.add_message(&id, &Message::user().with_text("later"))
         .await
         .unwrap();
-    assert!(!sm.commit_memory_approval(&claim, || panic!("stale write")).await.unwrap());
+    assert!(!sm
+        .commit_memory_approval(&claim, || panic!("stale write"))
+        .await
+        .unwrap());
     assert!(sm.memory_drafts(None, 10).await.unwrap().is_empty());
 }
 
@@ -67,7 +85,11 @@ async fn an_append_between_review_claim_and_write_prevents_the_write() {
 async fn one_reviewer_writes_and_only_the_exact_project_can_read() {
     let (_dir, sm, id, draft) = fixture().await;
     let draft = publish(&sm, &id, draft).await;
-    assert!(sm.claim_memory_approval(&draft, "preferences").await.unwrap().is_none());
+    assert!(sm
+        .claim_memory_approval(&draft, "preferences")
+        .await
+        .unwrap()
+        .is_none());
     let (first, second) = tokio::join!(
         sm.claim_memory_approval(&draft, "project"),
         sm.claim_memory_approval(&draft, "project")
@@ -82,8 +104,18 @@ async fn one_reviewer_writes_and_only_the_exact_project_can_read() {
     let current = sm.memory_source_revision(&id).await.unwrap().unwrap();
     assert_ne!(current, draft.revision);
     assert!(current.retains(&draft.revision));
-    assert_eq!(sm.list_approved_memories(Some(&draft.scope), 10).await.unwrap().len(), 1);
-    assert!(sm.list_approved_memories(None, 10).await.unwrap().is_empty());
+    assert_eq!(
+        sm.list_approved_memories(Some(&draft.scope), 10)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(sm
+        .list_approved_memories(None, 10)
+        .await
+        .unwrap()
+        .is_empty());
     sm.delete_session(&id).await.unwrap();
     assert!(sm.memory_draft(&draft.id).await.unwrap().is_none());
 }

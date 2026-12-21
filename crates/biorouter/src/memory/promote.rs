@@ -2,7 +2,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::{Result, ensure};
+use anyhow::{ensure, Result};
 use chrono::Utc;
 use rmcp::model::Role;
 use serde::Deserialize;
@@ -11,10 +11,10 @@ use tokio_util::sync::CancellationToken;
 use super::review::{NewDraft, SourceRevision};
 use super::{ScanCounts, Scope, Trigger};
 use crate::conversation::message::{Message, MessageContent};
-use crate::guardrails::special_tokens::{SpecialTokenPolicy, neutralize_special_tokens};
-use crate::privacy::affiliation::{InstitutionId, owners_compatible};
+use crate::guardrails::special_tokens::{neutralize_special_tokens, SpecialTokenPolicy};
+use crate::privacy::affiliation::{owners_compatible, InstitutionId};
 use crate::providers::base::{Provider, ProviderUsage};
-use crate::session::session_manager::side_usage::{SideCall, record_with};
+use crate::session::session_manager::side_usage::{record_with, SideCall};
 use crate::session::session_manager::{Session, SessionManager, SessionType};
 
 const SYSTEM: &str = include_str!("../prompts/distill_memory.md");

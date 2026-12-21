@@ -3,8 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{ensure, Result};
 use biorouter_mcp::knowledge::{
-    affiliation::CallerAffiliation, caller::KbCaller, service::KnowledgeService,
-    types::KbFormat,
+    affiliation::CallerAffiliation, caller::KbCaller, service::KnowledgeService, types::KbFormat,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -162,19 +161,38 @@ mod tests {
         assert_eq!(svc.list_history(APPROVED_KB_ID, 10)?.len(), 2);
         assert!(visible(config.path(), &scope, ID, FACT, &caller, "reader")?);
         assert!(!visible(
-            config.path(), &scope, ID, FACT, &KbCaller::restricted(), "reader"
+            config.path(),
+            &scope,
+            ID,
+            FACT,
+            &KbCaller::restricted(),
+            "reader"
         )?);
         let other = KbCaller::new(true, CallerAffiliation::Institution("institution-b".into()));
         assert!(!visible(config.path(), &scope, ID, FACT, &other, "reader")?);
         assert!(write(config.path(), &scope, ID, "Different.", true, &institution).is_err());
 
         svc.set_hidden_for_session("reader", &[APPROVED_KB_ID.to_string()])?;
-        assert!(!visible(config.path(), &scope, ID, FACT, &caller, "reader")?);
+        assert!(!visible(
+            config.path(),
+            &scope,
+            ID,
+            FACT,
+            &caller,
+            "reader"
+        )?);
         svc.clear_hidden_for_session("reader")?;
         let page_path = page_path(ID)?;
         let base = svc.root().join(APPROVED_KB_ID);
         std::fs::write(base.join(page_path), "A local edit")?;
-        assert!(!visible(config.path(), &scope, ID, FACT, &caller, "reader")?);
+        assert!(!visible(
+            config.path(),
+            &scope,
+            ID,
+            FACT,
+            &caller,
+            "reader"
+        )?);
         revoke(config.path(), &scope, ID, FACT)?;
         assert_eq!(
             svc.read_page(APPROVED_KB_ID, &super::page_path(ID)?)?,
@@ -183,7 +201,14 @@ mod tests {
         std::fs::write(base.join(super::page_path(ID)?), page_body(FACT))?;
         revoke(config.path(), &scope, ID, FACT)?;
         revoke(config.path(), &scope, ID, FACT)?;
-        assert!(!visible(config.path(), &scope, ID, FACT, &caller, "reader")?);
+        assert!(!visible(
+            config.path(),
+            &scope,
+            ID,
+            FACT,
+            &caller,
+            "reader"
+        )?);
         Ok(())
     }
 

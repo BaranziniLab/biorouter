@@ -49,10 +49,10 @@
 
 use crate::agents::large_response_handler::{create_private_dir, write_private_file};
 use crate::config::Config;
-use crate::conversation::Conversation;
 use crate::conversation::message::{Message, MessageContent, ToolResponse};
+use crate::conversation::Conversation;
 use crate::session::extension_data::ExtensionState;
-use anyhow::{Result, anyhow, ensure};
+use anyhow::{anyhow, ensure, Result};
 use rmcp::model::{CallToolResult, Content, Role};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1214,16 +1214,14 @@ mod tests {
             "{planned:?}"
         );
         assert!(planned.iter().all(|c| c.id != "tiny" && c.id != "failed"));
-        assert!(
-            [
-                "todo__todo_update",
-                "skills__loadSkill",
-                "todo_add",
-                "workspace_watch"
-            ]
-            .iter()
-            .all(|t| is_exempt_tool(t))
-        );
+        assert!([
+            "todo__todo_update",
+            "skills__loadSkill",
+            "todo_add",
+            "workspace_watch"
+        ]
+        .iter()
+        .all(|t| is_exempt_tool(t)));
         assert!(!is_exempt_tool("developer__shell"));
         assert!(!is_exempt_tool("code_execution__execute_code"));
     }
@@ -1391,11 +1389,9 @@ mod tests {
                 "a fresh copy is written: {path}"
             );
             // And the fresh copy holds the result the model was given.
-            assert!(
-                std::fs::read_to_string(path)
-                    .unwrap()
-                    .contains(&planted.display().to_string())
-            );
+            assert!(std::fs::read_to_string(path)
+                .unwrap()
+                .contains(&planted.display().to_string()));
         }
     }
 
@@ -1416,12 +1412,10 @@ mod tests {
         let fallback = dir.path().join("fallback");
         let saved = save_candidates(planned, "s1", &blocker, &fallback);
         assert!(!saved.is_empty());
-        assert!(
-            saved
-                .iter()
-                .all(|(_, e)| e.path.starts_with(&fallback.display().to_string())
-                    && Path::new(&e.path).is_file())
-        );
+        assert!(saved
+            .iter()
+            .all(|(_, e)| e.path.starts_with(&fallback.display().to_string())
+                && Path::new(&e.path).is_file()));
 
         // And a state without an entry leaves every result alone.
         let applied = apply_elisions(
@@ -1570,13 +1564,11 @@ mod tests {
         };
         let content = &r.tool_result.as_ref().unwrap().content;
         assert_eq!(content.len(), 2);
-        assert!(
-            content[0]
-                .as_text()
-                .unwrap()
-                .text
-                .contains("[Earlier tool result")
-        );
+        assert!(content[0]
+            .as_text()
+            .unwrap()
+            .text
+            .contains("[Earlier tool result"));
         assert_eq!(content[1], person_only);
     }
 

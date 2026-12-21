@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rmcp::model::{CallToolRequestParams, ErrorData, Tool};
 use serde_json::Value;
 
-use super::reply_parts::{OfferedToolName, offered_tool_for_name};
+use super::reply_parts::{offered_tool_for_name, OfferedToolName};
 use crate::conversation::message::{Message, MessageContent, ToolRequest};
 
 const CAPTURE_ALIAS: &str = "workspace__workspace_capture_panel";

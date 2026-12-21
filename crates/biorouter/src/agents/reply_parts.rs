@@ -1,5 +1,5 @@
-use super::tool_families::FamilyProjection;
 use super::first_use::GuideSet;
+use super::tool_families::FamilyProjection;
 use anyhow::Result;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -1568,7 +1568,9 @@ impl Agent {
         let trusted_tools = if bridge_replaces_tool_surface {
             HashSet::new()
         } else {
-            self.extension_manager.trusted_bundled_tool_names(&tools).await
+            self.extension_manager
+                .trusted_bundled_tool_names(&tools)
+                .await
         };
         let projection = Arc::new(FamilyProjection::new(
             &tools,
@@ -1683,12 +1685,13 @@ impl Agent {
                 && info.name.eq_ignore_ascii_case("skills")
                 && !info.available_tools.is_empty()
         }) {
-            let inventory = crate::agents::skills_extension::session_skill_inventory_for_operations(
-                self.config.session_manager.as_ref(),
-                session_id,
-                &info.available_tools,
-            )
-            .await?;
+            let inventory =
+                crate::agents::skills_extension::session_skill_inventory_for_operations(
+                    self.config.session_manager.as_ref(),
+                    session_id,
+                    &info.available_tools,
+                )
+                .await?;
             attach_skill_inventory(&mut extensions_info, &inventory);
         }
 
@@ -1747,7 +1750,9 @@ impl Agent {
             .with_enable_subagents(enable_subagents)
             .with_prompt_variant(prompt_variant)
             .with_context_available(
-                tools.iter().any(|tool| tool.name == super::context_tool::CONTEXT_TOOL_NAME),
+                tools
+                    .iter()
+                    .any(|tool| tool.name == super::context_tool::CONTEXT_TOOL_NAME),
             )
             .with_biorouter_mode(biorouter_mode);
         let mut system_prompt = if crew_scoped || self.extension_manager.client_extensions_only() {
@@ -1769,7 +1774,14 @@ impl Agent {
             toolshim_tools = std::mem::take(&mut tools);
         }
 
-        Ok((tools, toolshim_tools, system_prompt, bridge_plan, guides, projection))
+        Ok((
+            tools,
+            toolshim_tools,
+            system_prompt,
+            bridge_plan,
+            guides,
+            projection,
+        ))
     }
 
     /// Stream a response from the LLM provider.
@@ -4530,7 +4542,10 @@ mod tests {
         ) -> Result<MessageStream, ProviderError> {
             if let Some(expected) = &self.expected_tools {
                 assert_eq!(
-                    tools.iter().map(|tool| tool.name.as_ref()).collect::<Vec<_>>(),
+                    tools
+                        .iter()
+                        .map(|tool| tool.name.as_ref())
+                        .collect::<Vec<_>>(),
                     expected.iter().map(String::as_str).collect::<Vec<_>>(),
                 );
             }
@@ -4562,17 +4577,15 @@ mod tests {
             items: std::sync::Mutex::new(Some(vec![Ok((Some(message), None, None))])),
             expected_tools: Some(vec!["todo__todo".into()]),
         });
-        let projection = Arc::new(FamilyProjection::new(std::slice::from_ref(&leaf), |_| true, true));
-        let mut stream = Agent::stream_response_from_provider(
-            provider,
-            "system",
-            &[],
-            projection,
-            None,
-            None,
-        )
-        .await
-        .unwrap();
+        let projection = Arc::new(FamilyProjection::new(
+            std::slice::from_ref(&leaf),
+            |_| true,
+            true,
+        ));
+        let mut stream =
+            Agent::stream_response_from_provider(provider, "system", &[], projection, None, None)
+                .await
+                .unwrap();
         let (Some(message), _, _) = stream.next().await.unwrap().unwrap() else {
             panic!("expected tool requests");
         };

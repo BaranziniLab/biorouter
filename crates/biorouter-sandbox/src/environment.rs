@@ -102,7 +102,10 @@ mod tests {
             .into_iter()
             .filter(|(key, _)| !is_daemon_private_env_key(key))
             .collect();
-        assert_eq!(retained, [("BIOROUTER_PORT", "synthetic-public-placeholder")]);
+        assert_eq!(
+            retained,
+            [("BIOROUTER_PORT", "synthetic-public-placeholder")]
+        );
     }
 
     #[test]

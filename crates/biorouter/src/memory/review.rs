@@ -204,7 +204,10 @@ fn encode_path(path: &Path) -> Vec<u8> {
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStrExt;
-        path.as_os_str().encode_wide().flat_map(u16::to_le_bytes).collect()
+        path.as_os_str()
+            .encode_wide()
+            .flat_map(u16::to_le_bytes)
+            .collect()
     }
 }
 
@@ -218,7 +221,8 @@ fn decode_path(bytes: Vec<u8>) -> Result<PathBuf> {
     let path = {
         use std::os::windows::ffi::OsStringExt;
         ensure!(bytes.len() % 2 == 0, "invalid stored memory project");
-        let wide: Vec<_> = bytes.chunks_exact(2)
+        let wide: Vec<_> = bytes
+            .chunks_exact(2)
             .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
             .collect();
         PathBuf::from(std::ffi::OsString::from_wide(&wide))
@@ -345,7 +349,11 @@ impl SessionManager {
         Ok(Some(conversation))
     }
 
-    pub async fn memory_scan_sources(&self, after: Option<&str>, limit: u32) -> Result<Vec<String>> {
+    pub async fn memory_scan_sources(
+        &self,
+        after: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<String>> {
         Ok(sqlx::query_scalar(
             "SELECT id FROM sessions WHERE id > ? AND session_type = 'user'
                 AND schedule_id IS NULL ORDER BY id LIMIT ?",
@@ -357,9 +365,11 @@ impl SessionManager {
     }
 
     pub async fn memory_scan_cursor(&self) -> Result<Option<String>> {
-        Ok(sqlx::query_scalar("SELECT source_id FROM memory_review_cursor WHERE singleton = 1")
-            .fetch_one(self.storage().pool().await?)
-            .await?)
+        Ok(
+            sqlx::query_scalar("SELECT source_id FROM memory_review_cursor WHERE singleton = 1")
+                .fetch_one(self.storage().pool().await?)
+                .await?,
+        )
     }
 
     pub async fn set_memory_scan_cursor(&self, cursor: Option<&str>) -> Result<()> {
@@ -376,7 +386,10 @@ impl SessionManager {
         revision: SourceRevision,
     ) -> Result<Option<ScanClaim>> {
         let mut tx = write_transaction(self.storage()).await?;
-        if !source_row(&mut tx, source_id).await?.is_some_and(|row| row.revision() == revision) {
+        if !source_row(&mut tx, source_id)
+            .await?
+            .is_some_and(|row| row.revision() == revision)
+        {
             return Ok(None);
         }
         let token = Uuid::new_v4().to_string();
@@ -407,17 +420,28 @@ impl SessionManager {
     }
 
     pub async fn release_memory_scan(&self, claim: &ScanClaim) -> Result<()> {
-        sqlx::query("DELETE FROM memory_scan_claims WHERE source_id = ? AND token = ? AND completed = 0")
-            .bind(&claim.source_id)
-            .bind(&claim.token)
-            .execute(self.storage().pool().await?)
-            .await?;
+        sqlx::query(
+            "DELETE FROM memory_scan_claims WHERE source_id = ? AND token = ? AND completed = 0",
+        )
+        .bind(&claim.source_id)
+        .bind(&claim.token)
+        .execute(self.storage().pool().await?)
+        .await?;
         Ok(())
     }
 
-    pub async fn publish_memory_scan(&self, claim: &ScanClaim, candidates: &[NewDraft]) -> Result<bool> {
+    pub async fn publish_memory_scan(
+        &self,
+        claim: &ScanClaim,
+        candidates: &[NewDraft],
+    ) -> Result<bool> {
         ensure!(
-            candidates.len() <= 8 && candidates.iter().map(|draft| draft.fact.chars().count()).sum::<usize>() <= 2_000,
+            candidates.len() <= 8
+                && candidates
+                    .iter()
+                    .map(|draft| draft.fact.chars().count())
+                    .sum::<usize>()
+                    <= 2_000,
             "memory draft exceeds review limit"
         );
         let mut tx = write_transaction(self.storage()).await?;
@@ -448,10 +472,16 @@ impl SessionManager {
             let Scope::Project(source_project) = &draft.source_scope else {
                 anyhow::bail!("memory draft requires a source project");
             };
-            ensure!(source_project.is_absolute() && !draft.fact.trim().is_empty(), "invalid memory draft");
+            ensure!(
+                source_project.is_absolute() && !draft.fact.trim().is_empty(),
+                "invalid memory draft"
+            );
             let project = match &draft.scope {
                 Scope::Project(project) => {
-                    ensure!(project == source_project, "memory draft project differs from source project");
+                    ensure!(
+                        project == source_project,
+                        "memory draft project differs from source project"
+                    );
                     Some(encode_path(project))
                 }
                 Scope::User => None,
@@ -515,7 +545,11 @@ impl SessionManager {
         rows.into_iter().map(Draft::try_from).collect()
     }
 
-    pub async fn list_approved_memories(&self, project: Option<&Scope>, limit: u32) -> Result<Vec<Draft>> {
+    pub async fn list_approved_memories(
+        &self,
+        project: Option<&Scope>,
+        limit: u32,
+    ) -> Result<Vec<Draft>> {
         let project = match project {
             Some(Scope::Project(path)) => Some(encode_path(path)),
             _ => None,
@@ -535,7 +569,11 @@ impl SessionManager {
         rows.into_iter().map(Draft::try_from).collect()
     }
 
-    pub async fn claim_memory_approval(&self, draft: &Draft, destination: &str) -> Result<Option<ApprovalClaim>> {
+    pub async fn claim_memory_approval(
+        &self,
+        draft: &Draft,
+        destination: &str,
+    ) -> Result<Option<ApprovalClaim>> {
         let expected = match draft.scope {
             Scope::Project(_) => "project",
             Scope::User => "preferences",
@@ -545,7 +583,9 @@ impl SessionManager {
         }
         let mut tx = write_transaction(self.storage()).await?;
         if load_draft(&mut tx, &draft.id).await?.as_ref() != Some(draft)
-            || !source_row(&mut tx, &draft.source_id).await?.is_some_and(|row| row.revision() == draft.revision)
+            || !source_row(&mut tx, &draft.source_id)
+                .await?
+                .is_some_and(|row| row.revision() == draft.revision)
         {
             return Ok(None);
         }

@@ -249,8 +249,11 @@ mod tests {
 
     #[test]
     fn inaccessible_approved_memory_can_be_revoked_without_exposing_source_details() {
-        let row = serde_json::to_value(ReviewDraft::redacted("review-id".into(), ReviewScope::Project))
-            .unwrap();
+        let row = serde_json::to_value(ReviewDraft::redacted(
+            "review-id".into(),
+            ReviewScope::Project,
+        ))
+        .unwrap();
         assert_eq!(
             row,
             serde_json::json!({

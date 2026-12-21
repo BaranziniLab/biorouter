@@ -144,8 +144,8 @@ pub(crate) mod subagent_runtime_profile;
 mod subagent_task_config;
 pub mod subagent_tool;
 pub(crate) mod todo_extension;
-mod tool_door;
 pub mod tool_dispatch_limits;
+mod tool_door;
 mod tool_execution;
 mod tool_families;
 #[cfg(test)]

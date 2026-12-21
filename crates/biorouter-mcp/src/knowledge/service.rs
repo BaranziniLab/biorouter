@@ -3785,7 +3785,10 @@ impl KnowledgeService {
         session_id: &str,
     ) -> Result<Option<(bool, std::collections::BTreeSet<String>)>> {
         let _root_lock = self.lock_root()?;
-        if self.hidden_for_scope_unlocked(Some(session_id))?.iter().any(|id| id == kb_id)
+        if self
+            .hidden_for_scope_unlocked(Some(session_id))?
+            .iter()
+            .any(|id| id == kb_id)
             || !caller.can_reach(&self.root, kb_id)
         {
             return Ok(None);
@@ -3793,12 +3796,17 @@ impl KnowledgeService {
         let kb_root = self.approved_page_base_unlocked(kb_id, path)?;
         match self.read_page(kb_id, path) {
             Ok(body) if body == content => {
-                if !GitRepo::open(&kb_root)?.head_file_matches(Path::new(path), content.as_bytes())? {
+                if !GitRepo::open(&kb_root)?
+                    .head_file_matches(Path::new(path), content.as_bytes())?
+                {
                     return Ok(None);
                 }
                 let private = super::tier::is_private(&self.root, kb_id);
                 let affiliation = super::tier::affiliation(&self.root, kb_id);
-                Ok(affiliation.owners().cloned().map(|owners| (private, owners)))
+                Ok(affiliation
+                    .owners()
+                    .cloned()
+                    .map(|owners| (private, owners)))
             }
             Ok(_) | Err(ReadPageError::NotFound(_)) => Ok(None),
             Err(error) => Err(error.into()),
@@ -3824,12 +3832,17 @@ impl KnowledgeService {
             }
             Err(error) => return Err(error.into()),
         }
-        repo.commit_all(super::types::ChangeKind::Manual, "Remove approved memory", None)?;
+        repo.commit_all(
+            super::types::ChangeKind::Manual,
+            "Remove approved memory",
+            None,
+        )?;
         self.rebuild_graph_cache(kb_id)
     }
 
     fn approved_page_base_unlocked(&self, kb_id: &str, path: &str) -> Result<PathBuf> {
-        let id = path.strip_prefix("knowledge/approved-memory-")
+        let id = path
+            .strip_prefix("knowledge/approved-memory-")
             .and_then(|file| file.strip_suffix(".md"))
             .and_then(|id| uuid::Uuid::parse_str(id).ok());
         anyhow::ensure!(id.is_some(), "invalid approved memory page path");
@@ -3840,7 +3853,9 @@ impl KnowledgeService {
             .iter()
             .filter(|entry| entry.id == kb_id || entry.path == kb_root);
         anyhow::ensure!(
-            matches.next().is_some_and(|entry| entry.id == kb_id && entry.path == kb_root)
+            matches
+                .next()
+                .is_some_and(|entry| entry.id == kb_id && entry.path == kb_root)
                 && matches.next().is_none()
                 && !std::fs::symlink_metadata(&kb_root)?.is_symlink(),
             "the approved destination is not a registered native base"

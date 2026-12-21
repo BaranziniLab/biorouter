@@ -1057,7 +1057,9 @@ tokio::task_local! {
 pub(super) fn is_foreground_shell(call: &CallToolRequestParams) -> bool {
     call.name == "developer__shell"
         && matches!(
-            call.arguments.as_ref().and_then(|args| args.get("background")),
+            call.arguments
+                .as_ref()
+                .and_then(|args| args.get("background")),
             None | Some(Value::Null | Value::Bool(false))
         )
 }
@@ -4137,7 +4139,7 @@ impl ExtensionManager {
                 (entry.trusted_bundled
                     && target.matches_config(&entry.config)
                     && entry.config.is_tool_available(leaf))
-                    .then(|| tool.name.to_string())
+                .then(|| tool.name.to_string())
             })
             .collect()
     }
@@ -4519,7 +4521,9 @@ impl ExtensionManager {
         session_id: Option<&str>,
     ) -> ExtensionResult<Vec<Tool>> {
         let snapshot = self.get_all_tools_cached().await?;
-        Ok(self.script_catalogue(&snapshot, exclude, admitted, session_id).await)
+        Ok(self
+            .script_catalogue(&snapshot, exclude, admitted, session_id)
+            .await)
     }
 
     pub(super) async fn tool_door_catalogue(
@@ -4529,7 +4533,9 @@ impl ExtensionManager {
         session_id: &str,
     ) -> ExtensionResult<Vec<(Tool, super::tool_door::DoorFamily, uuid::Uuid)>> {
         let snapshot = self.get_all_tools_cached().await?;
-        let tools = self.script_catalogue(&snapshot, exclude, Some(cap), Some(session_id)).await;
+        let tools = self
+            .script_catalogue(&snapshot, exclude, Some(cap), Some(session_id))
+            .await;
         let extensions = self.extensions.lock().await;
         let current_keys = extensions.keys().cloned().collect::<Vec<_>>();
         Ok(tools
@@ -4595,7 +4601,8 @@ impl ExtensionManager {
         // subagent's session), so a script is not handed a binding that is refused the moment
         // it is called. Told none, they stay dispatch's to refuse.
         if let Some(session_id) = session_id {
-            return crate::agents::crew_extension::offered_crew_tools(self, session_id, tools).await;
+            return crate::agents::crew_extension::offered_crew_tools(self, session_id, tools)
+                .await;
         }
         tools
     }
@@ -4889,9 +4896,11 @@ impl ExtensionManager {
                     ExtensionConfig::Platform { name, .. } if ext.trusted_bundled => {
                         Some(super::tool_door::DoorFamily::Bundled(name.clone()))
                     }
-                    ExtensionConfig::Builtin { .. } if ext.inprocess
-                        && biorouter_mcp::builtin_server(name).is_none()
-                        && !super::extension::PLATFORM_EXTENSIONS.contains_key(name.as_str()) =>
+                    ExtensionConfig::Builtin { .. }
+                        if ext.inprocess
+                            && biorouter_mcp::builtin_server(name).is_none()
+                            && !super::extension::PLATFORM_EXTENSIONS
+                                .contains_key(name.as_str()) =>
                     {
                         Some(super::tool_door::DoorFamily::Installed)
                     }
@@ -4900,7 +4909,13 @@ impl ExtensionManager {
                     | ExtensionConfig::Frontend { .. } => None,
                     _ => Some(super::tool_door::DoorFamily::Installed),
                 };
-                (name.clone(), ext.config.clone(), ext.get_client(), family, ext.registration)
+                (
+                    name.clone(),
+                    ext.config.clone(),
+                    ext.get_client(),
+                    family,
+                    ext.registration,
+                )
             })
             .collect();
         // Out of the SAME read that is about to form the `key__tool` names, so
@@ -4994,7 +5009,11 @@ impl ExtensionManager {
         // the Door which descriptor came from which peer if two peers emitted one name.
         door_owners.retain(|name, _| !shadowed.contains(name));
 
-        Ok(ToolsSnapshot { tools, keys, door_owners })
+        Ok(ToolsSnapshot {
+            tools,
+            keys,
+            door_owners,
+        })
     }
 
     /// Get the extension prompt including client instructions
@@ -5990,7 +6009,11 @@ impl ExtensionManager {
         if !is_renamed {
             return super::agent::boxed_off_frame(|| {
                 self.dispatch_resolved_tool_call(
-                    session_id, tool_call, cap, cancellation_token, collect_receipts,
+                    session_id,
+                    tool_call,
+                    cap,
+                    cancellation_token,
+                    collect_receipts,
                 )
             })
             .await;
@@ -6012,7 +6035,11 @@ impl ExtensionManager {
                 identities,
                 super::agent::boxed_off_frame(|| {
                     self.dispatch_resolved_tool_call(
-                        session_id, tool_call, cap, cancellation_token, collect_receipts,
+                        session_id,
+                        tool_call,
+                        cap,
+                        cancellation_token,
+                        collect_receipts,
                     )
                 }),
             )
@@ -8754,12 +8781,15 @@ mod tests {
             .unwrap();
         assert!(raw.iter().any(|tool| tool.name == "demo__available_tool"));
         let frontend_names = HashSet::from(["demo__available_tool".to_owned()]);
-        let roster = super::super::tool_door::roster(
-            &manager, "chat", cap, &frontend_names, None,
-        )
-        .await;
-        assert!(!roster.iter().any(|(tool, _)| tool.name == "demo__available_tool"));
-        let (_, registration) = roster.iter().find(|(tool, _)| tool.name == "demo__tool").unwrap();
+        let roster =
+            super::super::tool_door::roster(&manager, "chat", cap, &frontend_names, None).await;
+        assert!(!roster
+            .iter()
+            .any(|(tool, _)| tool.name == "demo__available_tool"));
+        let (_, registration) = roster
+            .iter()
+            .find(|(tool, _)| tool.name == "demo__tool")
+            .unwrap();
 
         let lookup = || async {
             super::super::tool_door::DOOR_REGISTRATION
@@ -11752,7 +11782,13 @@ mod tests {
         let url = "http://127.0.0.1:4321/tool_bridge/fixture";
         let cap = crate::privacy::CallCapability::for_test_restricted();
         for (name, arguments, trusted, same_owner, expected) in [
-            ("developer__shell", object!({"command": "pwd"}), true, true, Some(url)),
+            (
+                "developer__shell",
+                object!({"command": "pwd"}),
+                true,
+                true,
+                Some(url),
+            ),
             (
                 "developer__shell",
                 object!({"command": "pwd", "background": true}),
@@ -11761,8 +11797,20 @@ mod tests {
                 None,
             ),
             ("developer__shell_status", object!({}), true, true, None),
-            ("developer__shell", object!({"command": "pwd"}), false, true, None),
-            ("developer__shell", object!({"command": "pwd"}), true, false, None),
+            (
+                "developer__shell",
+                object!({"command": "pwd"}),
+                false,
+                true,
+                None,
+            ),
+            (
+                "developer__shell",
+                object!({"command": "pwd"}),
+                true,
+                false,
+                None,
+            ),
         ] {
             manager
                 .extensions

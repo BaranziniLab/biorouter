@@ -2827,7 +2827,6 @@ async fn execute_job(
         &workflow_content
     };
 
-
     // Item 8: read the file the way every other door reads a workflow
     // (`Workflow::from_content`; YAML reads JSON too), so a top-level key that
     // belongs inside `decision_settings` or `orchestration_plan` refuses the
@@ -5312,7 +5311,9 @@ mod tests {
             at("uses_meditation_memory_review(&job.id, &workflow_content)")
                 < at("Workflow::from_content(workflow_content)")
         );
-        assert!(at("runtime::install_prepared") < at("if stock_meditation {\n            let counts"));
+        assert!(
+            at("runtime::install_prepared") < at("if stock_meditation {\n            let counts")
+        );
         assert!(at("without_human_surface(async") < at("crate::memory::scan_and_draft("));
         assert!(at("crate::memory::Trigger::Nightly") < at("return Ok(None)"));
         assert!(at("return Ok(None)") < at(".reply(user_message, session_config"));
