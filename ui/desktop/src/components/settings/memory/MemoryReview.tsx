@@ -125,10 +125,10 @@ function ReviewList() {
       <ul className="br-rows-flat">
         {drafts.map((draft) => (
           <li key={draft.id} className="biorouter-settings-row br-setting-row flex-wrap gap-2">
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-[1_1_20rem]">
               <ReviewDetails draft={draft} />
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {(draft.state === 'pending' ? pendingActions : approvedActions).map((action) => (
                 <Button
                   key={action}
