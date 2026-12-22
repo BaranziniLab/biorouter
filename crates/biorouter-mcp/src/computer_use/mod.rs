@@ -19,7 +19,7 @@ mod windows_job;
 
 use contract::{Grant, Platform};
 use guard::{AppFacts, HostProbe, Identity};
-use render::RefRecord;
+use render::{Extent, HiddenFields, Look, RefRecord, Show};
 use rmcp::model::{CallToolResult, Content, ErrorData};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -33,6 +33,10 @@ use tokio_util::sync::CancellationToken;
 pub const LOOK_ONLY_REFUSAL: &str = "The person allowed Biorouter Copilot to look only for this \
 request. Do not ask again and do not try another tool; describe what you would change so the \
 person can do it or allow control in their next message.";
+
+/// How many windows a picture of a whole display is checked for: the system lists the front ones
+/// first, and each takes a look of its own.
+const MAX_DISPLAY_WINDOWS: usize = 12;
 
 const STALE_REFUSAL: &str = "computer_use_stale_state: observe this app first. Call get_app_state \
 (or find_elements) for it in this request, then act on a reference from that observation.";
@@ -90,6 +94,8 @@ impl Target {
 struct Owned {
     record: RefRecord,
     target: Target,
+    /// Counts up with every observation, so the newest references can be asked about first.
+    seen: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,6 +128,10 @@ impl Rect {
             && other.x < self.x + self.width
             && self.y < other.y + other.height
             && other.y < self.y + self.height
+    }
+
+    fn holds(&self, (x, y): (f64, f64)) -> bool {
+        (self.x..=self.x + self.width).contains(&x) && (self.y..=self.y + self.height).contains(&y)
     }
 }
 
@@ -157,9 +167,25 @@ struct Task {
     refs: HashMap<String, Owned>,
     observed: HashMap<String, Target>,
     shots: HashMap<String, Shot>,
+    /// Apps where an observation found a protected field, with the fields that hid what was
+    /// typed in them (AD-12). Kept for the whole request, also when an app is forgotten: a
+    /// "show password" button must not make a field ordinary.
+    guarded: HashMap<String, HiddenFields>,
+    observations: u64,
 }
 
 impl Task {
+    /// Read an observation with what this request knows about the app's fields, and keep what
+    /// it adds.
+    fn look(&mut self, key: &str, read: impl FnOnce(&mut HiddenFields) -> Look) -> Look {
+        let mut hidden = self.guarded.get(key).cloned().unwrap_or_default();
+        let look = read(&mut hidden);
+        if !look.protected.is_empty() || !hidden.is_empty() {
+            self.guarded.insert(key.to_owned(), hidden);
+        }
+        look
+    }
+
     /// After an uncertain outcome nothing about the app is trusted: its references and
     /// screenshot go, so the next action needs a new observation (AD-15).
     fn forget(&mut self, key: &str) {
@@ -343,6 +369,25 @@ pub async fn stop_session(session_id: &str, generation: &str) {
 
 fn refuse(message: impl Into<String>) -> ErrorData {
     ErrorData::invalid_request(message.into(), None)
+}
+
+/// A refusal about a protected field, marked as one no retry can change (AD-12).
+fn refuse_protected(message: impl Into<String>) -> Halt {
+    Halt::Tool(Box::new(crate::protected_fields::refusal(vec![
+        Content::text(message.into()),
+    ])))
+}
+
+/// Refuse an act on `owned` when it is a protected field.
+fn check_field(owned: &Owned, did_not: &str) -> Step<()> {
+    match owned.record.protection {
+        Some(protection) => Err(refuse_protected(guard::protected_refusal(
+            did_not,
+            &owned.record.name,
+            protection,
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// A call stops early either with a refusal (an error the host shows the model) or with a tool
@@ -551,6 +596,8 @@ impl SessionRuntime {
             refs: HashMap::new(),
             observed: HashMap::new(),
             shots: HashMap::new(),
+            guarded: HashMap::new(),
+            observations: 0,
         });
         Ok(())
     }
@@ -708,31 +755,30 @@ impl SessionRuntime {
         self.check_settings(target, cancel).await
     }
 
-    /// AD-12 on Windows and Linux, where `secure_input` is always false: `press_key` goes to the
-    /// app's focused element, so it is refused while a password field this task recorded in that
-    /// app holds the keyboard (any key, as macOS secure input refuses them all). One `is` read per
-    /// recorded password field, none when the observation held none. It sees only fields an
-    /// observation in this request recorded, and a read that fails (the field is gone, or no
-    /// longer proven unique) counts as not focused. `type_text` and `set_value` act on a
-    /// reference, which `write` refuses when it is a password field.
+    /// AD-12: `press_key` goes to the app's focused element, so any key is refused while a
+    /// protected field this request recorded in that app holds the keyboard. One `is` read per
+    /// recorded protected field, the newest first and at most eight, none when the observations
+    /// held none. It sees only recorded fields, and a read that fails (the field is gone, or no
+    /// longer proven unique) counts as not focused. macOS asks this too: its secure input flag
+    /// covers a field the app hides, not one it shows as text, and cannot say which field it is.
+    /// `type_text` and `set_value` act on a reference, which `write` refuses.
     async fn check_password_focus(&self, target: &Target, cancel: &CancellationToken) -> Step<()> {
-        if self.platform == Platform::MacOs {
-            return Ok(());
-        }
         let key = target.key();
-        let mut secure: Vec<String> = self
+        let mut recorded: Vec<(u64, String)> = self
             .task
             .as_ref()
             .map(|task| {
                 task.refs
                     .iter()
-                    .filter(|(_, owned)| owned.target.key() == key && owned.record.is_secure())
-                    .map(|(reference, _)| reference.clone())
+                    .filter(|(_, owned)| {
+                        owned.target.key() == key && owned.record.protection.is_some()
+                    })
+                    .map(|(reference, owned)| (owned.seen, reference.clone()))
                     .collect()
             })
             .unwrap_or_default();
-        secure.sort();
-        for reference in secure.iter().take(8) {
+        recorded.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.cmp(y)));
+        for (_, reference) in recorded.iter().take(8) {
             match self
                 .exec(&plan::is_focused(&self.ctx(), reference), cancel)
                 .await
@@ -741,11 +787,98 @@ impl SessionRuntime {
                     if envelope.ok
                         && envelope.data.get("result").and_then(Value::as_bool) == Some(true) =>
                 {
-                    return Err(Halt::Error(refuse(guard::FOCUSED_PASSWORD_REFUSAL)));
+                    return Err(refuse_protected(guard::FOCUSED_PASSWORD_REFUSAL));
                 }
                 Err(halt) if cancel.is_cancelled() => return Err(halt),
                 _ => {}
             }
+        }
+        Ok(())
+    }
+
+    /// Look at a window for its protected fields only: the model sees none of it. `None` when the
+    /// window could not be read.
+    async fn check_fields(
+        &mut self,
+        target: &Target,
+        window_id: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Step<Option<Look>> {
+        let request = plan::SnapshotRequest {
+            app: &target.name,
+            window_id,
+            bounds: true,
+            slow: target.slow_tree(),
+            ..Default::default()
+        };
+        let data = match self
+            .exec(&plan::snapshot(&self.ctx(), &request), cancel)
+            .await
+        {
+            Ok(envelope) if envelope.ok => envelope.data,
+            Err(halt) if cancel.is_cancelled() => return Err(halt),
+            _ => return Ok(None),
+        };
+        Ok(Some(self.task().look(&target.key(), |hidden| {
+            let nothing = Show {
+                limit: 0,
+                actionable: true,
+            };
+            render::snapshot(&data, &target.name, nothing, Extent::Window, hidden)
+        })))
+    }
+
+    /// Before a picture of a window: refuse it when a protected field shows what it holds, since
+    /// a picture has no way to leave that out (AD-12). A window that cannot be read is refused
+    /// when this app is known to have such a field, and allowed otherwise: a picture is how an
+    /// app without readable elements is used at all.
+    async fn check_picture(
+        &mut self,
+        target: &Target,
+        window_id: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Step<()> {
+        let look = self.check_fields(target, window_id, cancel).await?;
+        let refusal = match look {
+            Some(look) if look.shows_secret => refuse_protected(guard::SHOWN_SECRET_REFUSAL),
+            None if self.task().guarded.contains_key(&target.key()) => {
+                Halt::Error(refuse(guard::UNREAD_PICTURE_REFUSAL))
+            }
+            _ => return Ok(()),
+        };
+        // The older picture's pixels no longer describe what the person sees.
+        self.task().shots.remove(&target.key());
+        Err(refusal)
+    }
+
+    /// A drag that starts or ends at a pixel cannot start or end in a protected field either.
+    async fn check_point(
+        &mut self,
+        target: &Target,
+        point: Option<(f64, f64)>,
+        cancel: &CancellationToken,
+    ) -> Step<()> {
+        let Some(point) = point else {
+            return Ok(());
+        };
+        let window_id = self
+            .task()
+            .shots
+            .get(&target.key())
+            .map(|shot| shot.window_id.clone());
+        let on_field = match self
+            .check_fields(target, window_id.as_deref(), cancel)
+            .await?
+        {
+            // A protected field that does not say where it is could be anywhere.
+            Some(look) => look
+                .protected
+                .iter()
+                .any(|bounds| bounds.is_none_or(|bounds| bounds.holds(point))),
+            None => self.task().guarded.contains_key(&target.key()),
+        };
+        if on_field {
+            return Err(refuse_protected(guard::POINT_REFUSAL));
         }
         Ok(())
     }
@@ -899,7 +1032,7 @@ impl SessionRuntime {
         keys: &[String],
         envelope: runner::Envelope,
         what: &str,
-        secure: bool,
+        protected: bool,
     ) -> Step<CallToolResult> {
         let disposition = if envelope.ok {
             envelope
@@ -919,10 +1052,17 @@ impl SessionRuntime {
                 self.task().forget(key);
             }
         }
+        // What the engine read back can be the text of something around a protected field.
+        let mask = |text: String| {
+            keys.iter()
+                .filter_map(|key| self.task.as_ref()?.guarded.get(key.as_str()))
+                .fold(text, |text, hidden| hidden.mask(&text, false))
+        };
         if envelope.ok {
-            Ok(text_result(render::action(&envelope.data, what, secure)))
+            let done = mask(render::action(&envelope.data, what, protected));
+            Ok(text_result(done))
         } else {
-            Err(failed(render::error(&envelope.error)))
+            Err(failed(mask(render::error(&envelope.error))))
         }
     }
 
@@ -932,11 +1072,11 @@ impl SessionRuntime {
         keys: &[String],
         invocation: runner::Invocation,
         what: &str,
-        secure: bool,
+        protected: bool,
         cancel: &CancellationToken,
     ) -> Step<CallToolResult> {
         match self.exec(&invocation, cancel).await {
-            Ok(envelope) => self.acted(keys, envelope, what, secure),
+            Ok(envelope) => self.acted(keys, envelope, what, protected),
             Err(halt) => {
                 for key in keys {
                     self.task().forget(key);
@@ -1076,32 +1216,58 @@ impl SessionRuntime {
             surface: arg(arguments, "surface"),
             root,
             max_depth: arguments.get("max_depth").and_then(Value::as_u64),
-            interactive_only: arguments
-                .get("interactive_only")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
             slow: target.slow_tree(),
             ..Default::default()
         };
         let data = self
             .exec_ok(&plan::snapshot(&self.ctx(), &request), cancel)
             .await?;
-        let limit = arguments
-            .get("text_limit")
-            .and_then(Value::as_u64)
-            .map(|limit| (limit as usize).clamp(1000, render::MAX_TEXT_LIMIT))
-            .unwrap_or(render::DEFAULT_TEXT_LIMIT);
-        let text = self.record_snapshot(&mut target, &data, limit);
-        let mut content = vec![Content::text(text)];
+        let show = Show {
+            limit: arguments
+                .get("text_limit")
+                .and_then(Value::as_u64)
+                .map(|limit| (limit as usize).clamp(1000, render::MAX_TEXT_LIMIT))
+                .unwrap_or(render::DEFAULT_TEXT_LIMIT),
+            actionable: arguments
+                .get("interactive_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+        };
+        // Only a look at the whole window gives an element without a name the same place every time.
+        let usual = root.is_none() && request.surface.is_none() && request.max_depth.is_none();
+        let extent = if usual { Extent::Window } else { Extent::Part };
+        let look = self.record_snapshot(&mut target, &data, show, extent);
+        let mut content = vec![Content::text(look.text)];
         if arguments.get("screenshot").and_then(Value::as_bool) == Some(true) {
             let window = self.pick_window(&target, requested_window, cancel).await?;
-            content.push(self.capture_window(&target, &window, cancel).await?);
+            // This look is the check when it read the whole window the picture is of.
+            let checked =
+                usual && !look.shows_secret && target.window_id.as_deref() == window_id(&window);
+            let picture = if checked {
+                Ok(())
+            } else {
+                self.check_picture(&target, window_id(&window), cancel)
+                    .await
+            };
+            match picture {
+                Ok(()) => content.push(self.capture_window(&target, &window, cancel).await?),
+                Err(halt) if cancel.is_cancelled() => return Err(halt),
+                // The elements are still worth having.
+                Err(Halt::Error(refusal)) => content.push(Content::text(refusal.message)),
+                Err(Halt::Tool(refusal)) => content.extend(refusal.content),
+            }
         }
         Ok(CallToolResult::success(content))
     }
 
     /// Render a snapshot and remember its references, window and app for this task.
-    fn record_snapshot(&mut self, target: &mut Target, data: &Value, limit: usize) -> String {
+    fn record_snapshot(
+        &mut self,
+        target: &mut Target,
+        data: &Value,
+        show: Show,
+        extent: Extent,
+    ) -> Look {
         target.window_id = data
             .pointer("/window/id")
             .and_then(Value::as_str)
@@ -1110,20 +1276,23 @@ impl SessionRuntime {
             .pointer("/window/title")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let mut refs = HashMap::new();
-        let text = render::snapshot(data, &target.name, limit, &mut refs);
-        self.remember(target, refs);
-        text
+        let look = self.task().look(&target.key(), |hidden| {
+            render::snapshot(data, &target.name, show, extent, hidden)
+        });
+        self.remember(target, &look.refs);
+        look
     }
 
-    fn remember(&mut self, target: &Target, refs: HashMap<String, RefRecord>) {
+    fn remember(&mut self, target: &Target, refs: &HashMap<String, RefRecord>) {
         let task = self.task();
+        task.observations += 1;
         for (reference, record) in refs {
             task.refs.insert(
-                reference,
+                reference.clone(),
                 Owned {
-                    record,
+                    record: record.clone(),
                     target: target.clone(),
+                    seen: task.observations,
                 },
             );
         }
@@ -1155,10 +1324,16 @@ impl SessionRuntime {
         let data = self
             .exec_ok(&plan::find(&self.ctx(), &request), cancel)
             .await?;
-        let mut refs = HashMap::new();
-        let text = render::find(&data, &target.name, &mut refs);
-        self.remember(&target, refs);
-        Ok(text_result(text))
+        let window = if render::needs_the_window(&data) {
+            self.check_fields(&target, window_id, cancel).await?
+        } else {
+            None
+        };
+        let look = self.task().look(&target.key(), |hidden| {
+            render::find(&data, &target.name, window.as_ref(), hidden)
+        });
+        self.remember(&target, &look.refs);
+        Ok(text_result(look.text))
     }
 
     async fn wait_for(
@@ -1187,7 +1362,6 @@ impl SessionRuntime {
             let appear = arguments.contains_key("element");
             let request = plan::SnapshotRequest {
                 app: &target.name,
-                interactive_only: true,
                 wait_for: appear.then_some(element),
                 wait_for_gone: (!appear).then_some(element),
                 wait: Some(wait),
@@ -1197,7 +1371,17 @@ impl SessionRuntime {
             let data = self
                 .exec_ok(&plan::snapshot(&self.ctx(), &request), cancel)
                 .await?;
-            let text = self.record_snapshot(&mut target, &data, render::DEFAULT_TEXT_LIMIT);
+            let text = self
+                .record_snapshot(
+                    &mut target,
+                    &data,
+                    Show {
+                        limit: render::DEFAULT_TEXT_LIMIT,
+                        actionable: true,
+                    },
+                    Extent::Window,
+                )
+                .text;
             let said = if appear {
                 "It appeared."
             } else {
@@ -1286,6 +1470,8 @@ impl SessionRuntime {
             check_identity(&target, identity)?;
             (target, window)
         };
+        self.check_picture(&target, window_id(&window), cancel)
+            .await?;
         let image = self.capture_window(&target, &window, cancel).await?;
         let title = window.get("title").and_then(Value::as_str);
         Ok(CallToolResult::success(vec![
@@ -1389,11 +1575,10 @@ impl SessionRuntime {
             .ok_or_else(|| Halt::Error(refuse("computer_use_display_not_found: no display has that index. Call screen_capture with list_only.")))?;
         // A process the guard calls a security prompt (password stores included), by its
         // listed facts or, failing a listing, by the name the window itself reports.
-        let prompts: Vec<u32> = self
-            .apps(cancel)
-            .await?
-            .into_iter()
-            .filter(guard::is_security_prompt)
+        let apps = self.apps(cancel).await?;
+        let prompts: Vec<u32> = apps
+            .iter()
+            .filter(|app| guard::is_security_prompt(app))
             .map(|app| app.pid)
             .collect();
         let is_prompt = |window: &Value| {
@@ -1433,6 +1618,28 @@ impl SessionRuntime {
                 "computer_use_refused: a system security prompt or password window is on that display, and a display screenshot would capture it. Capture an app window instead (screen_capture with app or window_id), or ask the person to finish with the prompt first.",
             )));
         }
+        // The same look a picture of one window takes, for each window on the display.
+        let shown = windows
+            .iter()
+            .filter(|window| window_shown(window) && on_display(window) == Some(true));
+        for window in shown.take(MAX_DISPLAY_WINDOWS) {
+            let instances: Vec<AppFacts> = apps
+                .iter()
+                .filter(|app| window_pid(window) == Some(app.pid))
+                .cloned()
+                .collect();
+            let Some(first) = instances.first() else {
+                continue;
+            };
+            let target = Target {
+                name: first.name.clone(),
+                instances,
+                window_id: None,
+                window_title: None,
+            };
+            self.check_picture(&target, window_id(window), cancel)
+                .await?;
+        }
         let path = self
             .task()
             .folder
@@ -1471,11 +1678,21 @@ impl SessionRuntime {
                 )));
             }
             let owned = self.owned(reference)?;
+            if right {
+                check_field(&owned, "Did not open the menu of")?;
+            }
             self.check_act(&owned.target, false, cancel).await?;
+            let protected = owned.record.protection.is_some();
             let invocation = plan::click_ref(&self.ctx(), reference, count, right)
                 .map_err(|t| Halt::Error(refuse(t)))?;
             return self
-                .act(&[owned.target.key()], invocation, "Clicked", false, cancel)
+                .act(
+                    &[owned.target.key()],
+                    invocation,
+                    "Clicked",
+                    protected,
+                    cancel,
+                )
                 .await;
         }
         let (Some(app), Some(x), Some(y)) = (
@@ -1520,8 +1737,12 @@ impl SessionRuntime {
         let reference = arg(arguments, "ref").unwrap_or_default();
         let action = arg(arguments, "action").unwrap_or_default();
         let owned = self.owned(reference)?;
-        if action == "clear" && owned.record.is_secure() {
-            return Err(Halt::Error(refuse(guard::PASSWORD_FIELD_REFUSAL)));
+        match action {
+            "clear" => check_field(&owned, "Did not clear")?,
+            "select" => check_field(&owned, "Did not choose anything in")?,
+            // Its menu can copy what the field holds.
+            "show_menu" => check_field(&owned, "Did not open the menu of")?,
+            _ => {}
         }
         if contract::grant_for("perform_secondary_action", Some(arguments), self.platform)
             == Grant::Act
@@ -1535,7 +1756,7 @@ impl SessionRuntime {
             &[owned.target.key()],
             invocation,
             &what,
-            owned.record.is_secure(),
+            owned.record.protection.is_some(),
             cancel,
         )
         .await
@@ -1552,8 +1773,14 @@ impl SessionRuntime {
         let amount = arguments.get("amount").and_then(Value::as_u64).unwrap_or(3);
         let invocation = plan::scroll(&self.ctx(), reference, direction, amount)
             .map_err(|t| Halt::Error(refuse(t)))?;
-        self.act(&[owned.target.key()], invocation, "Scrolled", false, cancel)
-            .await
+        self.act(
+            &[owned.target.key()],
+            invocation,
+            "Scrolled",
+            owned.record.protection.is_some(),
+            cancel,
+        )
+        .await
     }
 
     /// One end of a drag: a reference from this task, or pixels of `app`'s latest screenshot.
@@ -1573,6 +1800,14 @@ impl SessionRuntime {
                 ))));
             }
             let owned = self.owned(reference)?;
+            check_field(
+                &owned,
+                if side == "from" {
+                    "Did not drag from"
+                } else {
+                    "Did not drop on"
+                },
+            )?;
             return Ok((owned.target, Some(reference.to_owned()), None));
         }
         let (Some(x), Some(y)) = (
@@ -1610,6 +1845,8 @@ impl SessionRuntime {
             }
             self.check_settings(target, cancel).await?;
         }
+        self.check_point(&from_target, from_point, cancel).await?;
+        self.check_point(&to_target, to_point, cancel).await?;
         let verify = arg(arguments, "verify");
         let invocation = plan::drag(
             &self.ctx(),
@@ -1657,9 +1894,14 @@ impl SessionRuntime {
     ) -> Step<CallToolResult> {
         let reference = arg(arguments, "ref").unwrap_or_default();
         let owned = self.owned(reference)?;
-        if owned.record.is_secure() {
-            return Err(Halt::Error(refuse(guard::PASSWORD_FIELD_REFUSAL)));
-        }
+        check_field(
+            &owned,
+            if name == "type_text" {
+                "Did not type in"
+            } else {
+                "Did not set"
+            },
+        )?;
         self.check_act(&owned.target, true, cancel).await?;
         let (invocation, what) = if name == "type_text" {
             let text = arg(arguments, "text").unwrap_or_default();
@@ -1689,8 +1931,11 @@ impl SessionRuntime {
             .resolve(arg(arguments, "app").unwrap_or_default(), identity, cancel)
             .await?;
         self.require_observed(&target)?;
+        // Which field it is comes before "somewhere on this computer".
+        if !target.any(guard::is_terminal) {
+            self.check_password_focus(&target, cancel).await?;
+        }
         self.check_act(&target, true, cancel).await?;
-        self.check_password_focus(&target, cancel).await?;
         let window = arg(arguments, "window_id");
         if let Some(requested) = window {
             self.pick_window(&target, Some(requested), cancel).await?;

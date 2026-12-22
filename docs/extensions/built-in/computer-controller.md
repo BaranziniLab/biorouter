@@ -44,14 +44,23 @@ Some actions use physical input: a double or triple click, a click at coordinate
 These are checked before anything runs, whatever the person allowed:
 
 - Biorouter's own windows and processes, including the terminal running the Biorouter CLI.
-- The lock screen, sign-in and secure desktops, system security and password prompts, and the system's own password stores (Keychain Access and Passwords on macOS, Seahorse on Linux).
-- A screenshot of a whole display while a Biorouter window, a security prompt or one of those password stores is on that display; capture an app window instead.
-- Password fields: Copilot never types into, sets or clears them, and never reads their values.
-- Keys and text while macOS secure keyboard input is on. Windows and Linux have no such flag, so there keys are refused while a password field Copilot has seen in that app during the request has the keyboard; a password field that appeared after its last look is not seen.
+- The lock screen, sign-in and secure desktops, system security and password prompts, and password managers: the system's own (Keychain Access and Passwords on macOS, Seahorse on Linux) and common ones such as 1Password, Bitwarden and KeePassXC.
+- A screenshot of a whole display while a Biorouter window, a security prompt or one of those password managers is on that display; capture an app window instead.
+- [Protected fields](#protected-fields): Copilot never types into, sets, clears or drags a password, one time code, payment card or API key field, never opens its menu, and never reads its value.
+- Keys while a protected field Copilot has seen in that app during the request holds the keyboard, on every system. A field that appeared after its last look is not seen.
+- Keys and text while macOS secure keyboard entry is on. macOS says that some app holds the keyboard, not which one, so this can come from a password field elsewhere, or from Terminal or a password manager that keeps it on. The message says so, and that the field Copilot was asked to fill is not the problem.
 - Text that looks like a secret (private keys, cloud keys, provider credentials).
 - Typing, keys or drops in terminal apps, which would run commands outside the Developer tools.
 - Changes in privacy, security, users and sign-in settings; Copilot can still read them.
 - The clipboard, notifications, quitting apps, rearranging windows and launching an app with options or a debugging port: none of these is in the tool set.
+
+### Protected fields
+
+A field is protected when the system marks it as a password field, when it was one earlier in the request and now shows its text (under another name or in another place too), or when its name asks for a password, a one time code, a card value or a key. For a field without a name, the text right before it counts as its name. The words are the ones the [Biorouter Browser](browser.md#protected-fields) uses, so "Quality", "Pin site infection" and "Token number" are ordinary fields in both. "PWd", "PW", "CVC", "CSC" and "MFA" count only when the window also shows a card, a user name, a password field or a sign-in button. A list to choose from is judged by the plain words only.
+
+An observation shows a protected field without its value, and shows `(hidden)` where the text of something else repeats it. Copilot looks again before it takes a picture of a window, and takes none while a protected field shows its contents as text. A refusal names the field and blocks only that one.
+
+**What this cannot stop.** An app whose elements cannot be read, and that never showed a protected field during the request, is still pictured. A picture of a whole display checks at most 12 windows. A password shown as text is not recognized when nothing names it and Copilot never saw it hidden in this request, or when the app changed most of what is written around it at the same moment.
 
 ## Approval and privacy
 

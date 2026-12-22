@@ -226,6 +226,11 @@ fn text(result: &CallToolResult) -> String {
 fn refused(result: Result<CallToolResult, ErrorData>) -> String {
     match result {
         Err(error) => error.message.to_string(),
+        // A protected field is refused with a result, which carries its kind.
+        Ok(result) if result.structured_content.is_some() => {
+            assert_eq!(result.is_error, Some(true));
+            text(&result)
+        }
         Ok(result) => panic!("expected a refusal, got {}", text(&result)),
     }
 }
@@ -361,7 +366,8 @@ async fn references_must_come_from_this_chats_current_task() {
         .unwrap();
     assert!(snapshot_call.contains("--app=TextEdit"));
     assert!(snapshot_call.contains("--session=task-1"));
-    assert!(snapshot_call.contains("--interactive-only"));
+    // The text beside a box says what the box is, so it is asked for and left out here.
+    assert!(!snapshot_call.contains("--interactive-only"));
     fx.clear_calls();
     let clicked = fx
         .call("click", json!({"ref":"@s1:e1"}), Grant::Act)
@@ -395,25 +401,411 @@ async fn references_must_come_from_this_chats_current_task() {
     assert!(next.contains("computer_use_stale_reference"));
 }
 
+/// Every way to put something in, take something out of or copy a protected field.
+async fn every_act_on_the_field_is_refused(fx: &mut Fixture, field: &str, because: &str) {
+    let secondary = |action: &str| json!({"ref":field,"action":action,"option":"x"});
+    for (tool, arguments, did_not) in [
+        (
+            "type_text",
+            json!({"ref":field,"text":"hunter2"}),
+            "Did not type in",
+        ),
+        (
+            "set_value",
+            json!({"ref":field,"value":"hunter2"}),
+            "Did not set",
+        ),
+        (
+            "perform_secondary_action",
+            secondary("clear"),
+            "Did not clear",
+        ),
+        (
+            "perform_secondary_action",
+            secondary("select"),
+            "Did not choose anything in",
+        ),
+        (
+            "perform_secondary_action",
+            secondary("show_menu"),
+            "Did not open the menu of",
+        ),
+        (
+            "click",
+            json!({"ref":field,"button":"right"}),
+            "Did not open the menu of",
+        ),
+        (
+            "drag",
+            json!({"from_ref":field,"to_ref":"@s1:e3"}),
+            "Did not drag from",
+        ),
+        (
+            "drag",
+            json!({"from_ref":"@s1:e3","to_ref":field}),
+            "Did not drop on",
+        ),
+    ] {
+        let refusal = fx.call(tool, arguments, Grant::Act).await.unwrap();
+        assert_eq!(refusal.is_error, Some(true));
+        assert_eq!(
+            text(&refusal),
+            format!(
+                "Protected field, left for the person: {did_not} \"Password\": {because}. Only \
+                 this field is blocked. Fill in the other fields, then ask the person to enter \
+                 this one. Do not use another tool for it."
+            )
+        );
+        assert_eq!(
+            refusal.structured_content,
+            Some(json!({"error":{"kind":"permission_denied","retryable":false}}))
+        );
+    }
+}
+
+/// A form with one field beside an ordinary one, as the engine reports it.
+fn form(field: Value) -> String {
+    envelope(
+        "snapshot",
+        json!({"app":"TextEdit","complete":true,"snapshot_id":"s1",
+        "window":{"id":"w1","title":"Untitled"},
+        "tree":{"role":"window","name":"Untitled","children":[
+            {"role":"button","name":"Show password","ref_id":"@s1:e1"},
+            field,
+            {"role":"textfield","name":"Quality","ref_id":"@s1:e3","value":"28",
+             "bounds":{"x":200.0,"y":100.0,"width":100.0,"height":20.0}}
+        ]}}),
+    )
+}
+
+fn shown_password() -> Value {
+    json!({"role":"textfield","name":"Password","ref_id":"@s1:e2","value":"invented",
+           "bounds":{"x":200.0,"y":200.0,"width":100.0,"height":20.0}})
+}
+
+#[tokio::test]
+async fn a_password_shown_as_text_is_still_left_to_the_person() {
+    let mut fx = Fixture::new(Platform::MacOs);
+    // Never seen hidden: its name says what it is.
+    fx.set("snapshot", &form(shown_password()));
+    fx.observe("TextEdit").await;
+    fx.clear_calls();
+    every_act_on_the_field_is_refused(&mut fx, "@s1:e2", "its name asks for a password").await;
+    // Seen hidden first.
+    fx.set(
+        "snapshot",
+        &form(json!({"role":"textfield","name":"Password","ref_id":"@s1:e2","states":["secure"]})),
+    );
+    fx.observe("TextEdit").await;
+    fx.set("snapshot", &form(shown_password()));
+    fx.observe("TextEdit").await;
+    fx.clear_calls();
+    every_act_on_the_field_is_refused(
+        &mut fx,
+        "@s1:e2",
+        "it is a password field, shown as text now",
+    )
+    .await;
+    assert!(fx.calls().is_empty());
+    // What the engine reads back after a click on it stays out of the answer too.
+    fx.set(
+        "click",
+        &envelope(
+            "click",
+            json!({"disposition":{"delivery":"delivered_verified"},"post_state":{"value":"invented"}}),
+        ),
+    );
+    let clicked = fx
+        .call("click", json!({"ref":"@s1:e2"}), Grant::Act)
+        .await
+        .unwrap();
+    assert!(!text(&clicked).contains("invented"), "{}", text(&clicked));
+}
+
+/// A box without a name is judged by the text beside it. A search does not return that text, so
+/// the window is read once more, and what the box holds stays out of every answer.
+#[tokio::test]
+async fn a_search_for_a_box_without_a_name_reads_the_window_too() {
+    let mut fx = Fixture::new(Platform::MacOs);
+    let boxes = |id: u8| {
+        json!([
+            {"role":"statictext","value":"Password:"},
+            {"role":"textfield","ref_id":format!("@s{id}:e1"),"value":"zebra-41"},
+            {"role":"statictext","value":"Quality:"},
+            {"role":"textfield","ref_id":format!("@s{id}:e2"),"value":"28"},
+            {"role":"row","ref_id":format!("@s{id}:e3"),"name":"zebra-41, edit"}
+        ])
+    };
+    let window = json!({"app":"TextEdit","complete":true,"window":{"id":"w1","title":"Untitled"},
+        "tree":{"role":"window","name":"Untitled","children":boxes(1)}});
+    fx.set("snapshot", &envelope("snapshot", window));
+    fx.set(
+        "find",
+        &envelope(
+            "find",
+            json!({"matches":boxes(2),"total_matches":5,"truncated":false}),
+        ),
+    );
+    let found = fx
+        .call(
+            "find_elements",
+            json!({"app":"TextEdit","role":"textfield"}),
+            Grant::Act,
+        )
+        .await
+        .unwrap();
+    assert!(!text(&found).contains("zebra-41"), "{}", text(&found));
+    assert!(text(&found).contains("value=\"28\""), "{}", text(&found));
+    let looks = |fx: &Fixture| {
+        let calls = fx.calls();
+        calls
+            .iter()
+            .filter(|call| call.starts_with("snapshot"))
+            .count()
+    };
+    assert_eq!(looks(&fx), 1);
+    let refusal = fx
+        .call("set_value", json!({"ref":"@s2:e1","value":"x"}), Grant::Act)
+        .await
+        .unwrap();
+    assert!(text(&refusal).starts_with(crate::protected_fields::REPLY));
+    let typed = fx
+        .call(
+            "set_value",
+            json!({"ref":"@s2:e2","value":"30"}),
+            Grant::Act,
+        )
+        .await
+        .unwrap();
+    assert_ne!(typed.is_error, Some(true), "{}", text(&typed));
+    // What the engine reads back after a click beside the field.
+    fx.set(
+        "click",
+        &envelope(
+            "click",
+            json!({"disposition":{"delivery":"delivered_verified"},
+                   "post_state":{"value":"zebra-41, edit"}}),
+        ),
+    );
+    let clicked = fx
+        .call("click", json!({"ref":"@s2:e3"}), Grant::Act)
+        .await
+        .unwrap();
+    assert!(
+        text(&clicked).contains("(hidden), edit"),
+        "{}",
+        text(&clicked)
+    );
+    assert!(!text(&clicked).contains("zebra-41"));
+}
+
+/// The person's own report: a measurement called "Quality" was refused as if it were a secret.
+#[tokio::test]
+async fn an_ordinary_field_beside_a_password_field_takes_text() {
+    let mut fx = Fixture::new(Platform::MacOs);
+    fx.set("snapshot", &form(shown_password()));
+    fx.observe("TextEdit").await;
+    fx.clear_calls();
+    for (tool, arguments) in [
+        ("type_text", json!({"ref":"@s1:e3","text":"28"})),
+        ("set_value", json!({"ref":"@s1:e3","value":"28"})),
+        (
+            "perform_secondary_action",
+            json!({"ref":"@s1:e3","action":"clear"}),
+        ),
+    ] {
+        let done = fx.call(tool, arguments, Grant::Act).await.unwrap();
+        assert_ne!(done.is_error, Some(true), "{tool}: {}", text(&done));
+    }
+    assert_eq!(fx.calls().len(), 3);
+}
+
+/// An abbreviation found by its name is judged with the window it is in, which is read for it.
+#[tokio::test]
+async fn a_measurement_called_pwd_takes_text_and_a_sign_in_box_called_pwd_does_not() {
+    for (beside, refused) in [("Quality", false), ("User name", true)] {
+        let mut fx = Fixture::new(Platform::MacOs);
+        let field = json!({"role":"textfield","name":"PWd","ref_id":"@s1:e1","value":""});
+        let window = json!({"app":"TextEdit","complete":true,"window":{"id":"w1","title":"Untitled"},
+        "tree":{"role":"window","name":"Untitled","children":[
+            field, {"role":"textfield","name":beside,"ref_id":"@s1:e2"}
+        ]}});
+        fx.set("snapshot", &envelope("snapshot", window));
+        fx.set(
+            "find",
+            &envelope(
+                "find",
+                json!({"matches":[field],"total_matches":1,"truncated":false}),
+            ),
+        );
+        let found = fx
+            .call(
+                "find_elements",
+                json!({"app":"TextEdit","name":"PWd"}),
+                Grant::Act,
+            )
+            .await
+            .unwrap();
+        assert_ne!(found.is_error, Some(true), "{}", text(&found));
+        let done = fx
+            .call("type_text", json!({"ref":"@s1:e1","text":"11"}), Grant::Act)
+            .await
+            .unwrap();
+        assert_eq!(
+            done.is_error == Some(true),
+            refused,
+            "{beside}: {}",
+            text(&done)
+        );
+    }
+}
+
+/// A picture has no way to leave a value out, so a window that shows one is not pictured.
+#[tokio::test]
+async fn a_window_that_shows_a_password_as_text_is_not_pictured() {
+    let images = |result: &CallToolResult| {
+        result
+            .content
+            .iter()
+            .filter(|content| content.as_image().is_some())
+            .count()
+    };
+    let mut fx = Fixture::new(Platform::MacOs);
+    let picture = json!({"app":"TextEdit"});
+    let state = json!({"app":"TextEdit","screenshot":true});
+    // A password field that hides what is typed in it can be pictured.
+    let hidden = fx
+        .call("screen_capture", picture.clone(), Grant::Observe)
+        .await
+        .unwrap();
+    assert_eq!(images(&hidden), 1);
+    // The app shows it: no picture, and the pixels of the older one are gone.
+    fx.set("snapshot", &form(shown_password()));
+    fx.clear_calls();
+    assert_eq!(
+        refused(
+            fx.call("screen_capture", picture.clone(), Grant::Observe)
+                .await
+        ),
+        guard::SHOWN_SECRET_REFUSAL
+    );
+    let read = fx
+        .call("get_app_state", state.clone(), Grant::Observe)
+        .await
+        .unwrap();
+    assert_eq!(images(&read), 0);
+    assert!(text(&read).contains("\"Quality\" value=\"28\""));
+    assert!(text(&read).contains(guard::SHOWN_SECRET_REFUSAL));
+    assert!(!text(&read).contains("invented"));
+    // Another display than Biorouter's own window is on, with this window on it.
+    set_windows(
+        &fx,
+        json!([window(
+            "w1",
+            100,
+            "TextEdit",
+            "Untitled",
+            (1500.0, 50.0, 1000.0, 500.0)
+        )]),
+    );
+    assert_eq!(
+        refused(
+            fx.call("screen_capture", json!({"display":1}), Grant::Observe)
+                .await
+        ),
+        guard::SHOWN_SECRET_REFUSAL
+    );
+    assert!(
+        !fx.calls().iter().any(|call| call.starts_with("screenshot")),
+        "{:?}",
+        fx.calls()
+    );
+    // The window cannot be read: no picture either, in an app known to have such a field.
+    let unread = json!({"version":"2.6","ok":false,"command":"snapshot","error":{"code":"TIMEOUT","message":"slow"}});
+    fx.set("snapshot", &unread.to_string());
+    assert_eq!(
+        refused(
+            fx.call("screen_capture", picture.clone(), Grant::Observe)
+                .await
+        ),
+        guard::UNREAD_PICTURE_REFUSAL
+    );
+    // An app that was never seen with one is still pictured: some have no readable elements.
+    let mut plain = Fixture::new(Platform::MacOs);
+    plain.set("snapshot", &unread.to_string());
+    let seen = plain
+        .call("screen_capture", picture, Grant::Observe)
+        .await
+        .unwrap();
+    assert_eq!(images(&seen), 1);
+}
+
+/// Pixels say nothing about a field, so the wrapper asks where the protected ones are.
+#[tokio::test]
+async fn a_drag_by_pixels_cannot_start_or_end_in_a_protected_field() {
+    let mut fx = Fixture::new(Platform::MacOs);
+    let empty = |bounds: Value| {
+        form(json!({"role":"textfield","name":"Password","ref_id":"@s1:e2","bounds":bounds}))
+    };
+    let place = json!({"x":200.0,"y":200.0,"width":100.0,"height":20.0});
+    fx.set("snapshot", &empty(place));
+    fx.call(
+        "get_app_state",
+        json!({"app":"TextEdit","screenshot":true}),
+        Grant::Observe,
+    )
+    .await
+    .unwrap();
+    // The window is at (100, 50), and its picture is 1568 pixels for 1000 points.
+    let pixel = |x: f64, y: f64| ((x - 100.0) * 1.568, (y - 50.0) * 1.568);
+    let drag = |from: (f64, f64), to: (f64, f64)| {
+        let (from, to) = (pixel(from.0, from.1), pixel(to.0, to.1));
+        json!({"app":"TextEdit","from_x":from.0,"from_y":from.1,"to_x":to.0,"to_y":to.1})
+    };
+    let (secret, ordinary, elsewhere) = ((250.0, 210.0), (250.0, 110.0), (600.0, 400.0));
+    fx.clear_calls();
+    for arguments in [drag(secret, elsewhere), drag(ordinary, secret)] {
+        assert_eq!(
+            refused(fx.call("drag", arguments, Grant::Act).await),
+            guard::POINT_REFUSAL
+        );
+    }
+    assert!(!fx.calls().iter().any(|call| call.starts_with("drag")));
+    let moved = fx
+        .call("drag", drag(ordinary, elsewhere), Grant::Act)
+        .await
+        .unwrap();
+    assert_ne!(moved.is_error, Some(true), "{}", text(&moved));
+    // A field that does not say where it is could be under the pointer.
+    fx.set("snapshot", &empty(Value::Null));
+    assert_eq!(
+        refused(fx.call("drag", drag(ordinary, elsewhere), Grant::Act).await),
+        guard::POINT_REFUSAL
+    );
+}
+
+/// The loop guards know a refusal about a protected field by its first words.
+#[test]
+fn every_refusal_about_a_protected_field_begins_with_the_same_words() {
+    for text in [
+        guard::FOCUSED_PASSWORD_REFUSAL,
+        guard::SHOWN_SECRET_REFUSAL,
+        guard::POINT_REFUSAL,
+    ] {
+        assert!(text.starts_with(crate::protected_fields::REPLY), "{text}");
+    }
+    // These two are about the computer or the look, not about a field.
+    for text in [guard::SECURE_INPUT_REFUSAL, guard::UNREAD_PICTURE_REFUSAL] {
+        assert!(!text.starts_with(crate::protected_fields::REPLY));
+    }
+}
+
 #[tokio::test]
 async fn password_fields_are_never_typed_into_set_or_cleared() {
     let mut fx = Fixture::new(Platform::MacOs);
     fx.observe("TextEdit").await;
     fx.clear_calls();
-    for (tool, arguments) in [
-        ("type_text", json!({"ref":"@s1:e2","text":"hunter2"})),
-        ("set_value", json!({"ref":"@s1:e2","value":"hunter2"})),
-        (
-            "perform_secondary_action",
-            json!({"ref":"@s1:e2","action":"clear"}),
-        ),
-    ] {
-        assert_eq!(
-            refused(fx.call(tool, arguments, Grant::Act).await),
-            guard::PASSWORD_FIELD_REFUSAL,
-            "{tool}"
-        );
-    }
+    every_act_on_the_field_is_refused(&mut fx, "@s1:e2", "it is a password field").await;
     assert!(fx.calls().is_empty());
     let typed = fx
         .call(
@@ -443,15 +835,16 @@ async fn secure_keyboard_input_stops_keys_and_text() {
             "{tool}"
         );
     }
+    assert!(guard::SECURE_INPUT_REFUSAL.contains("The field you named is not the problem"));
     assert!(fx
         .call("click", json!({"ref":"@s1:e1"}), Grant::Act)
         .await
         .is_ok());
 }
 
-/// Windows and Linux have no secure input flag, and `press_key` goes to the app's focused
-/// element, so a key is refused while a password field the observation recorded holds the
-/// keyboard. macOS asks its secure input flag instead and reads nothing more.
+/// `press_key` goes to the app's focused element, so a key is refused while a protected field
+/// the observation recorded holds the keyboard. macOS has a secure input flag too, but it says
+/// nothing about a field shown as text and cannot name the one that holds the keyboard.
 #[tokio::test]
 async fn keys_are_refused_while_a_recorded_password_field_holds_the_keyboard() {
     let focused = |result: bool| {
@@ -460,9 +853,10 @@ async fn keys_are_refused_while_a_recorded_password_field_holds_the_keyboard() {
             json!({"ref":"@s1:e2","property":"focused","result":result}),
         )
     };
-    for platform in [Platform::Windows, Platform::LinuxX11] {
+    for platform in [Platform::MacOs, Platform::Windows, Platform::LinuxX11] {
         let mut fx = Fixture::new(platform);
         fx.observe("TextEdit").await;
+        fx.probe.secure.store(true, Ordering::SeqCst);
         fx.set("is", &focused(true));
         fx.clear_calls();
         assert_eq!(
@@ -485,6 +879,7 @@ async fn keys_are_refused_while_a_recorded_password_field_holds_the_keyboard() {
             "{calls:?}"
         );
         // Focus moved elsewhere: the key goes.
+        fx.probe.secure.store(false, Ordering::SeqCst);
         fx.set("is", &focused(false));
         let pressed = fx
             .call("press_key", json!({"app":"TextEdit","key":"a"}), Grant::Act)
@@ -502,15 +897,20 @@ async fn keys_are_refused_while_a_recorded_password_field_holds_the_keyboard() {
             .await
             .is_ok());
     }
-    let mut mac = Fixture::new(Platform::MacOs);
-    mac.observe("TextEdit").await;
-    mac.set("is", &focused(true));
-    mac.clear_calls();
-    assert!(mac
+    // No protected field, nothing to ask.
+    let mut plain = Fixture::new(Platform::MacOs);
+    plain.set(
+        "snapshot",
+        &form(json!({"role":"textfield","name":"Signal strength","ref_id":"@s1:e2"})),
+    );
+    plain.observe("TextEdit").await;
+    plain.set("is", &focused(true));
+    plain.clear_calls();
+    assert!(plain
         .call("press_key", json!({"app":"TextEdit","key":"a"}), Grant::Act)
         .await
         .is_ok());
-    assert!(!mac.calls().iter().any(|call| call.starts_with("is ")));
+    assert!(!plain.calls().iter().any(|call| call.starts_with("is ")));
 }
 
 #[tokio::test]

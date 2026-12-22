@@ -155,8 +155,8 @@ pub fn list_displays(ctx: &Ctx) -> Invocation {
     Builder::observe(ctx, "list-displays", OBSERVE).build(None)
 }
 
-/// `is <ref> --property=focused`: whether a password field this task recorded holds the
-/// keyboard now, asked before keys on Windows and Linux, which have no secure input flag (AD-12).
+/// `is <ref> --property=focused`: whether a protected field this task recorded holds the
+/// keyboard now, asked before keys (AD-12).
 pub fn is_focused(ctx: &Ctx, reference: &str) -> Invocation {
     Builder::observe(ctx, "is", OBSERVE)
         .opt("property", "focused")
@@ -172,10 +172,11 @@ pub struct SnapshotRequest<'a> {
     pub surface: Option<&'a str>,
     pub root: Option<&'a str>,
     pub max_depth: Option<u64>,
-    pub interactive_only: bool,
     pub wait_for: Option<&'a str>,
     pub wait_for_gone: Option<&'a str>,
     pub wait: Option<Duration>,
+    /// Ask where each element is. Only Biorouter's own checks need it.
+    pub bounds: bool,
     pub slow: bool,
 }
 
@@ -190,8 +191,8 @@ pub fn snapshot(ctx: &Ctx, request: &SnapshotRequest<'_>) -> Invocation {
         .opt("max-depth", request.max_depth.unwrap_or(10).clamp(1, 50))
         .switch("compact")
         .opt("timeout-ms", ms(deadline));
-    if request.interactive_only {
-        builder = builder.switch("interactive-only");
+    if request.bounds {
+        builder = builder.switch("include-bounds");
     }
     if request.wait_for.is_some() || request.wait_for_gone.is_some() {
         builder = builder
@@ -474,7 +475,6 @@ mod tests {
                 &c,
                 &SnapshotRequest {
                     app: "TextEdit",
-                    interactive_only: true,
                     ..Default::default()
                 },
             ),
