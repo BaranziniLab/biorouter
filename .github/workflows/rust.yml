@@ -1492,18 +1492,33 @@ jobs:
       # #461: the hostname lookup once spawned a visible HOSTNAME.EXE console.
       # `--workspace` (not `-p biorouter`) so the build reuses the cached
       # dependency graph instead of resolving features for one package.
-      - name: Copilot hostname lookup never creates a Windows child console
+      #
+      # Built in a step of its own, under the job's limit alone. In the subset this
+      # is usually the first step to compile the whole workspace, so it also builds
+      # every dependency the restored cache lacks, and with no cache all of them.
+      # The probe's own limit is for a probe that hangs, not for a build. Cargo
+      # renders compile errors itself (`json-render-diagnostics`): plain `json`
+      # would leave them inside $messages, and the log with an exit code alone.
+      - name: Build the Copilot hostname test
+        id: hostname_test
         if: ${{ !cancelled() }}
-        timeout-minutes: 15
         shell: pwsh
         run: |
-          $messages = cargo test --workspace --test computer_use_hostname --locked --no-run --message-format=json
+          $messages = cargo test --workspace --test computer_use_hostname --locked --no-run --message-format=json-render-diagnostics
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $artifact = $messages | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
             $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'computer_use_hostname' -and $_.executable
           } | Select-Object -Last 1
           if (!$artifact) { throw 'Cargo did not produce the hostname regression executable' }
-          ./scripts/test-copilot-hostname-windows.ps1 -TestBinary $artifact.executable -OutputDirectory target/copilot-hostname-evidence
+          "binary=$($artifact.executable)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Copilot hostname lookup never creates a Windows child console
+        if: ${{ !cancelled() && steps.hostname_test.outcome == 'success' }}
+        timeout-minutes: 15
+        shell: pwsh
+        env:
+          TEST_BINARY: ${{ steps.hostname_test.outputs.binary }}
+        run: ./scripts/test-copilot-hostname-windows.ps1 -TestBinary $env:TEST_BINARY -OutputDirectory target/copilot-hostname-evidence
 
       - name: Upload Windows Copilot hostname process trace and screenshots
         if: always()
