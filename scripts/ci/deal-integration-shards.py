@@ -18,11 +18,11 @@ import sys
 
 # Seconds spent running each binary on ubuntu-latest: the mean over runs
 # 49938921771 (2026-12-17), 50907936622 (2026-12-21) and 50944550290
-# (2026-12-22), or over those that recorded it. The five marked "now" were made
+# (2026-12-22), or over those that recorded it. The six marked "now" were made
 # faster on 2026-12-21 and carry an estimate from a Mac beside what they took:
 # replace them with the seconds of the first hosted run.
 SECONDS = {
-    "privacy_guard_wiring": 153,
+    "privacy_guard_wiring": 21,  # now; 153 before
     "dictation_routes": 116,
     "quota_contract": 59,
     "vega_dry_run": 51,  # now; 243 before

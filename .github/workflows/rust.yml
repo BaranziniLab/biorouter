@@ -14,11 +14,12 @@ name: Rust
 # What runs when (docs/testing/continuous-integration.md has the measurements):
 #
 #   pull request   every ubuntu suite (lib, bins, every integration binary,
-#                  the serve browser contract, the generated API contract), the
-#                  windows-gnu compile, hostname and socket gates, and on macOS
-#                  and Windows the OS-specific subset: the sandbox suites, plus
-#                  on Windows the console-window regression test and the
-#                  transfer coordinator's test. A pull request that changes code
+#                  the serve browser contract, the generated API contract) in
+#                  five jobs at once, the windows-gnu compile, hostname and
+#                  socket gates, and on macOS and Windows the OS-specific
+#                  subset: the sandbox suites, plus on Windows the
+#                  console-window regression test and the transfer
+#                  coordinator's test. A pull request that changes code
 #                  specific to macOS or Windows gets that OS's FULL suite
 #                  instead (scripts/ci/choose-os-suite.sh).
 #   website only   a pull request whose every changed path is under landing/
@@ -216,11 +217,13 @@ jobs:
           python3 -I scripts/check-workflow-hardening.py
           python3 -I scripts/check-workflow-hardening.py --self-test
           python3 -I scripts/ci/test-protoc-retry.py
-      # Which suite the macOS and Windows jobs run, and which shard runs each
-      # integration binary. A wrong answer from either skips a test in silence.
-      - name: Suite choice and integration shards
+      # Which suite the macOS and Windows jobs run, which of the two lib jobs
+      # runs each library's tests, and which shard runs each integration
+      # binary. A wrong answer from any of them skips a test in silence.
+      - name: Suite choice, library parts and integration shards
         run: |
           bash scripts/ci/test-choose-os-suite.sh
+          python3 -I scripts/ci/test-run-lib-part.py
           python3 -I scripts/ci/test-deal-integration-shards.py
       # The `changes` job's decision. The self test proves each rule in a
       # throwaway repository (a rename out of crates/, a folder named like the
@@ -470,13 +473,14 @@ jobs:
   #      The cross jobs cover the gnu ABI, the Windows job covers the Windows
   #      behaviour. Both are load-bearing.
   #
-  # ubuntu runs the whole workspace on every pull request, split across four
-  # jobs that run at once: `lib-tests` (every library's unit tests) and three
-  # `integration` shards (bins, Ollama, sandbox, every `tests/*.rs` binary,
-  # and the serve and API contracts). Until 2026-11-13 one job ran all of it
-  # in sequence, 43 minutes median on a pull request; measured then, compiling
-  # the library tests took 7.7 minutes and running them 7.9, and the
-  # integration binaries 4.9 and 11.0.
+  # ubuntu runs the whole workspace on every pull request, split across five
+  # jobs that run at once: two `lib-tests` parts (every library's unit tests)
+  # and three `integration` shards (bins, Ollama, sandbox, every `tests/*.rs`
+  # binary, and the serve and API contracts). Until 2026-11-13 one job ran all
+  # of it in sequence, 43 minutes median on a pull request; measured then,
+  # compiling the library tests took 7.7 minutes and running them 7.9, and the
+  # integration binaries 4.9 and 11.0. Until 2026-12-22 it was four jobs, one
+  # for the libraries and three shards.
   #
   # Every ubuntu test job builds with `cargo test --workspace`, never `-p`, so
   # they resolve features the same way and share ONE dependency cache (the
@@ -484,8 +488,23 @@ jobs:
   # already holds keeps working). A `-p` build resolves features for that
   # package alone: the Ollama step's `-p biorouter` rebuilt 124 crates on every
   # run (3.6 minutes on ubuntu, 8 on macOS) for that reason alone.
+  #
+  # The two lib parts of a pull request keep to that rule. Both build every
+  # library's tests with the one command, and scripts/ci/run-lib-part.sh, which
+  # Cargo starts in place of each test binary, runs `biorouter` in one job and
+  # every other crate in the other. Choosing packages instead would leave
+  # main's cache: compared as unit graphs on 2026-12-22, `-p biorouter --lib`
+  # rebuilds 109 external crates and `--exclude biorouter` 9. It would not
+  # compile much sooner either, because the build is one chain (biorouter-mcp,
+  # then biorouter, then the biorouter or the server tests). What the split
+  # saves is running time: in job 157466614567 (run 51004841283, pull request
+  # #725, 2026-12-22) the libraries' tests took 640 seconds, 361 of them
+  # `biorouter`'s.
+  #
+  # Main, the nightly and a dispatch run one job, `all`, for the reason the
+  # integration job below gives.
   lib-tests:
-    name: lib tests (ubuntu)
+    name: lib tests (ubuntu, ${{ matrix.part }})
     # Sized for a COLD cache: main's first run after any change to the cache
     # key (a dependency in Cargo.lock, the toolchain, a CARGO_* env) is cold by
     # design, and an evicted cache makes it cold without one.
@@ -493,6 +512,10 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.website_only != 'true' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(github.event_name == 'pull_request' && '["biorouter", "others"]' || '["all"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -546,12 +569,13 @@ jobs:
       # two pushes to main found "No cache found" for an unchanged key and ran
       # cold). Every cache writer in .github/workflows/ saves from main only.
       #
-      # This job is the ONE ubuntu writer of the shared key: `cargo test
-      # --workspace --lib` compiles every member's normal and dev dependencies,
-      # a superset of what each integration shard needs, and on main it also
+      # This job is the ONE ubuntu writer of the shared key, and only on main,
+      # where it runs as the single part `all`: `cargo test --workspace --lib`
+      # compiles every member's normal and dev dependencies, a superset of what
+      # each lib part and each integration shard needs, and on main it also
       # runs the clippy and release-profile socket checks, so their artifacts
-      # are in the saved cache too. The shards read it and never write it,
-      # which would race four writers for one key.
+      # are in the saved cache too. A pull request's two parts and three shards
+      # read it and never write it, which would race five writers for one key.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ubuntu-latest-test
@@ -611,17 +635,30 @@ jobs:
       # a unit test however far it dials. `lapstone_test.rs` once made twelve
       # live requests per run to a third-party worker; gate such a test (it is
       # opt-in behind BIOROUTER_TEST_LAPSTONE_TUNNEL now), not the selector.
+      #
+      # ⚠ Keep the runner variable in THIS step. rust-cache hashes every
+      # CARGO_* variable it can see, so in the job's `env:` it would change the
+      # key and no pull request would find main's cache.
+      # scripts/ci/test-run-lib-part.py, in `guards`, holds that, and that
+      # every library runs in exactly one part.
       - name: cargo test (workspace, every library's unit tests)
         env:
           BIOROUTER_DISABLE_KEYRING: "true"
+          LIB_PART: ${{ matrix.part }}
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/scripts/ci/run-lib-part.sh
         run: cargo test --workspace --lib --locked --no-fail-fast
 
+      # Two gates for main, nightly, dispatches and `ci:full`. On a labelled
+      # pull request each lib part runs one of them, the longer one in the part
+      # that ends sooner (280 s and 452 s in run 50944550290, 2026-12-22). Each
+      # `if:` names the one part that skips the gate, so `all` runs both and so
+      # would a part added later.
+      #
       # The ubuntu leg of the socket gate (the `socket-gate` job runs the
-      # Windows leg on every pull request). Main, nightly, dispatches and
-      # `ci:full`: the gate guards a Windows property, and this leg compiles no
-      # `cfg(windows)` code.
+      # Windows leg on every pull request). The gate guards a Windows property,
+      # and this leg compiles no `cfg(windows)` code.
       - name: No production socket a Windows child process can inherit
-        if: ${{ !cancelled() && env.CI_FULL_SUITE == 'true' }}
+        if: ${{ !cancelled() && env.CI_FULL_SUITE == 'true' && matrix.part != 'others' }}
         run: ./scripts/check-non-inheritable-sockets.sh
 
       # Most of Clippy only warns here. The step fails on a compile error and on
@@ -631,7 +668,7 @@ jobs:
       # report them. So an unlabelled pull request can bring such a lint, and
       # main is where it shows.
       - name: clippy (host, informational until warnings are burned down)
-        if: ${{ !cancelled() && env.CI_FULL_SUITE == 'true' }}
+        if: ${{ !cancelled() && env.CI_FULL_SUITE == 'true' && matrix.part != 'biorouter' }}
         run: cargo clippy --workspace --all-targets --locked
 
   # Three shards on a pull request, where someone waits on the run; one job
@@ -639,7 +676,14 @@ jobs:
   # Each shard pays its own setup and library compile, and the organisation
   # runs at most 20 jobs at once: three main-branch shards would hold three of
   # those slots while pull requests queue (measured 2026-11-13: 20 of 20 busy
-  # for 20 minutes, mostly with main-branch runs).
+  # for 20 minutes, mostly with main-branch runs). Rust, Frontend and
+  # no-ai-coauthor alone can hold 18 of the 20 for one pull request, and the
+  # workflows that start by path (apps smoke, session storage, dictation
+  # accuracy, Copilot native) come on top. A fourth shard was worked out on
+  # 2026-12-22 and left out: it takes a slot and about 7 runner minutes, and the
+  # library jobs and the Windows job would then end last, by estimate half a
+  # minute to a minute sooner (docs/testing/continuous-integration.md, "What to
+  # expect").
   integration:
     name: integration (ubuntu, ${{ matrix.shard }}/${{ github.event_name == 'pull_request' && 3 || 1 }})
     timeout-minutes: 75
@@ -832,15 +876,15 @@ jobs:
 
       # ── `biorouter serve` end to end, and the generated API contract ───────
       #
-      # Shard 3 (the single job on main) carries what used to be two more jobs, each of which compiled
-      # the daemon on its own: `serve` here (11.6 minutes median, its own 2 GB
-      # cache) and `Generated API contract` in frontend.yml (5.8 minutes, a
-      # 1.3 GB cache). They now use the executables this job's cargo build
-      # already made. Asking for one integration test from each package builds
-      # that package's bin targets (cargo builds a package's binaries for its
-      # integration tests) in the unit graph above, so this is a no-op when the
-      # shard already ran them. A renamed test fails here ("no test target
-      # named"), not silently.
+      # Shard 3 of 3 (the single job on main) carries what used to be two more
+      # jobs, each of which compiled the daemon on its own: `serve` here (11.6
+      # minutes median, its own 2 GB cache) and `Generated API contract` in
+      # frontend.yml (5.8 minutes, a 1.3 GB cache). They now use the
+      # executables this job's cargo build already made. Asking for one
+      # integration test from each package builds that package's bin targets
+      # (cargo builds a package's binaries for its integration tests) in the
+      # unit graph above, so this is a no-op when the shard already ran them. A
+      # renamed test fails here ("no test target named"), not silently.
       - name: Build the command, the daemon and the schema generator
         if: ${{ !cancelled() && (matrix.shard == 3 || github.event_name != 'pull_request') }}
         env:
