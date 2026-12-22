@@ -5209,7 +5209,38 @@ impl SessionStorage {
         // default of 10.
         SqlitePoolOptions::new()
             .max_connections(4)
+            .after_release(|connection, _| Box::pin(Self::fit_for_reuse(connection)))
             .connect_lazy_with(options)
+    }
+
+    /// Whether the pool may use a connection it got back again; if not, it closes
+    /// it, and the next caller opens a new one.
+    ///
+    /// On a full disk or a failed write SQLite ends the transaction by itself. The
+    /// rollback sqlx sends next then fails, and sqlx goes on counting that
+    /// transaction as open. From there on this connection every "transaction" is a
+    /// savepoint: a later save can report success and never be committed, and the
+    /// write lock stays taken.
+    ///
+    /// So give that rollback a transaction to end. `BEGIN` needs no lock and no
+    /// space. Closing is only for when that fails: the last connection to close
+    /// takes the store's `-wal` and `-shm` files with it, and while the disk is
+    /// still full there may be no room for new ones, not even to read a chat.
+    async fn fit_for_reuse(
+        connection: &mut sqlx::SqliteConnection,
+    ) -> std::result::Result<bool, sqlx::Error> {
+        use sqlx::{Connection, TransactionManager};
+
+        // Also waits for a rollback that is still queued.
+        connection.ping().await?;
+        if !connection.is_in_transaction() {
+            return Ok(true);
+        }
+        let repaired = sqlx::query("BEGIN").execute(&mut *connection).await.is_ok()
+            && <Sqlite as sqlx::Database>::TransactionManager::rollback(connection)
+                .await
+                .is_ok();
+        Ok(repaired && !connection.is_in_transaction())
     }
 
     fn prepare_session_directory(path: &Path) -> Result<()> {
@@ -26301,3 +26332,6 @@ mod issue549_storage_full_tests {
         dir.close().unwrap();
     }
 }
+
+#[cfg(test)]
+mod busy_store_tests;
