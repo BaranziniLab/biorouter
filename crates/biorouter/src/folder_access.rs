@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 mod analysis;
 
+use crate::agents::extension_manager::GuardRefusal;
 use crate::pending_user_action::{
     FolderAccessRequest, PendingUserActions, UserActionOutcome, UserActionRequest,
 };
@@ -269,6 +270,15 @@ fn refused_over_acp(folder: &Path, access: AccessMode, cwd: &Path) -> ErrorData 
         data["recovery"] = recovery.into();
     }
     error
+}
+
+/// Whether `error` is an [`authorization_required`] one.
+pub(crate) fn needed_authorization(error: &ErrorData) -> bool {
+    error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("code"))
+        .is_some_and(|code| code == "authorization_required")
 }
 
 fn existing_containing_folder(path: &Path) -> std::io::Result<PathBuf> {
@@ -973,8 +983,8 @@ impl FolderAccessManager {
             scoped_enabled,
             tree: None,
         };
-        validate_plan(plan, &unplaced)?;
-        validate_plan(&actual_plan, &unplaced)?;
+        validate_plan(plan, &unplaced).map_err(GuardRefusal::mark)?;
+        validate_plan(&actual_plan, &unplaced).map_err(GuardRefusal::mark)?;
         let mut roots = self.roots(session_id, cwd)?;
         if let Some(filesystem) = self.skill_read_root() {
             roots.push(RootGrant::new(filesystem, AccessMode::Read));
@@ -1147,7 +1157,8 @@ impl FolderAccessManager {
                     ],
                 },
                 context,
-            )?;
+            )
+            .map_err(GuardRefusal::mark)?;
             let folder = existing_containing_folder(&target.actual)?;
             external_folders.insert(folder.clone());
             anyhow::ensure!(

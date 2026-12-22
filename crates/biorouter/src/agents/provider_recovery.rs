@@ -149,6 +149,11 @@ impl Repair {
     }
 }
 
+/// Added to what the model is told after its reply was cut during a tool call:
+/// the same long argument would probably be cut again.
+pub(super) const SMALLER_CALLS: &str =
+    "If that call carried long content, send the content in several smaller calls.";
+
 pub(super) fn failure_reason(error: &ProviderError) -> &'static str {
     match error {
         ProviderError::StreamDecode(_) => "the response stream contained malformed data",
@@ -193,6 +198,8 @@ pub(super) struct RequestRecovery {
     omit_implicit_images: bool,
     without_tools: bool,
     retry_reason: Option<&'static str>,
+    /// Whether [`Self::retry_reason`] is a reply cut during a tool call.
+    cut_tool_call: bool,
 }
 
 impl RequestRecovery {
@@ -202,6 +209,14 @@ impl RequestRecovery {
 
     pub(super) fn retry_before_output(&mut self, error: &ProviderError) {
         self.retry_reason = Some(failure_reason(error));
+        self.cut_tool_call = false;
+    }
+
+    /// [`Self::retry_before_output`] for a reply that was cut during a tool call.
+    pub(super) fn retry_cut_tool_call(&mut self) {
+        self.retry_reason =
+            Some("your last reply was cut off during a tool call, which did not run");
+        self.cut_tool_call = true;
     }
 
     /// Record identities, not positions: providers merge adjacent turns and
@@ -252,7 +267,8 @@ impl RequestRecovery {
         let mut messages = conversation.into_messages();
         // A transient failure before output needs no durable continuation.
         if let Some(reason) = self.retry_reason.take() {
-            add_retry_note(&mut messages, reason);
+            let advice = std::mem::take(&mut self.cut_tool_call).then_some(SMALLER_CALLS);
+            add_retry_note(&mut messages, reason, advice);
         }
         let mut remaining = self.tool_records.clone();
         for message in messages.iter_mut().filter(|m| m.is_agent_visible()) {
@@ -303,8 +319,12 @@ impl RequestRecovery {
     }
 }
 
-fn add_retry_note(messages: &mut [Message], reason: &str) {
-    let note = format!("Biorouter retried because {reason}. Continue the user's task without repeating completed actions.");
+fn add_retry_note(messages: &mut [Message], reason: &str, advice: Option<&str>) {
+    let mut note = format!("Biorouter retried because {reason}. Continue the user's task without repeating completed actions.");
+    if let Some(advice) = advice {
+        note.push(' ');
+        note.push_str(advice);
+    }
     let user = |m: &&mut Message| {
         m.is_agent_visible() && m.role == rmcp::model::Role::User && !m.is_tool_response()
     };

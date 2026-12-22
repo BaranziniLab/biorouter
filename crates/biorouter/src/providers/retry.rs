@@ -231,6 +231,30 @@ where
     }
 }
 
+/// How long one model request may take, for an endpoint that can stay silent
+/// until its reply is nearly complete, so that a long wait may be a long reply
+/// or nothing at all. See [`ProviderRetry::with_retry_within`].
+#[derive(Debug, Clone, Copy)]
+pub struct RequestTimeLimits {
+    /// The longest one attempt may take; `None` for no limit.
+    pub attempt: Option<Duration>,
+    /// The longest all attempts may take together, waits included. An attempt
+    /// gets at most what is left of it. With no `attempt` limit it only stops a
+    /// new attempt from starting.
+    pub total: Duration,
+    /// How many more attempts may follow one that timed out.
+    pub timeout_retries: usize,
+    /// Whether a failure means the time ran out, here or at a gateway.
+    pub timed_out: fn(&ProviderError) -> bool,
+    /// What the last failure is reported as, given the time spent on all
+    /// attempts.
+    pub give_up: fn(ProviderError, Duration) -> ProviderError,
+}
+
+/// An attempt shorter than this is not worth starting: a model that did not
+/// answer in minutes will not answer in seconds.
+const SHORTEST_ATTEMPT: Duration = Duration::from_secs(60);
+
 /// Trait for retry functionality to keep Provider dyn-compatible
 #[async_trait]
 pub trait ProviderRetry {
@@ -287,19 +311,7 @@ pub trait ProviderRetry {
                             _ => config.delay_for_attempt(attempts),
                         };
 
-                        let skip_backoff = std::env::var("BIOROUTER_PROVIDER_SKIP_BACKOFF")
-                            .unwrap_or_default()
-                            .parse::<bool>()
-                            .unwrap_or(false);
-
-                        if skip_backoff {
-                            tracing::info!(
-                                "Skipping backoff due to BIOROUTER_PROVIDER_SKIP_BACKOFF"
-                            );
-                        } else {
-                            tracing::info!("Backing off for {:?} before retry", delay);
-                            sleep(delay).await;
-                        }
+                        back_off(delay).await;
                         continue;
                     }
 
@@ -307,6 +319,84 @@ pub trait ProviderRetry {
                 }
             };
         }
+    }
+
+    /// [`Self::with_retry`] under [`RequestTimeLimits`]. `operation` is handed
+    /// the longest its attempt may take.
+    ///
+    /// A timeout has its own small budget, because each one costs minutes. Every
+    /// other passing failure keeps the provider's [`RetryConfig`]. Once the time
+    /// or the timeout budget is spent the answer is
+    /// [`ProviderError::RetryExhausted`], which the agent does not send again.
+    async fn with_retry_within<F, Fut, T>(
+        &self,
+        limits: RequestTimeLimits,
+        operation: F,
+    ) -> Result<T, ProviderError>
+    where
+        F: Fn(Option<Duration>) -> Fut + Send,
+        Fut: Future<Output = Result<T, ProviderError>> + Send,
+        T: Send,
+    {
+        let config = self.retry_config();
+        let timeout_retries = limits.timeout_retries.min(config.max_retries);
+        let started = tokio::time::Instant::now();
+        let mut attempts = 0;
+        let mut timeouts = 0;
+
+        loop {
+            let left = limits.total.saturating_sub(started.elapsed());
+            let error = match operation(limits.attempt.map(|limit| limit.min(left))).await {
+                Ok(result) => return Ok(result),
+                Err(error) => error,
+            };
+            attempts += 1;
+            let timed_out = (limits.timed_out)(&error);
+            if timed_out {
+                timeouts += 1;
+            } else if !should_retry(&error) || attempts > effective_max_retries(&error, &config) {
+                return Err(error);
+            }
+            let delay = match &error {
+                ProviderError::RateLimitExceeded {
+                    retry_delay: Some(provider_delay),
+                    ..
+                } => *provider_delay,
+                _ => config.delay_for_attempt(attempts),
+            };
+            let spent = started.elapsed();
+            let out_of_time = spent + delay + SHORTEST_ATTEMPT > limits.total;
+            if timeouts > timeout_retries || out_of_time {
+                return Err(ProviderError::RetryExhausted {
+                    source: Box::new((limits.give_up)(error, spent)),
+                    attempts,
+                });
+            }
+            tracing::warn!(
+                attempt = attempts,
+                timeouts,
+                spent_secs = spent.as_secs(),
+                error_type = error.telemetry_type(),
+                "Request failed, retrying"
+            );
+            back_off(delay).await;
+        }
+    }
+}
+
+/// Wait before the next attempt, unless `BIOROUTER_PROVIDER_SKIP_BACKOFF` says
+/// not to.
+async fn back_off(delay: Duration) {
+    let skip_backoff = std::env::var("BIOROUTER_PROVIDER_SKIP_BACKOFF")
+        .unwrap_or_default()
+        .parse::<bool>()
+        .unwrap_or(false);
+
+    if skip_backoff {
+        tracing::info!("Skipping backoff due to BIOROUTER_PROVIDER_SKIP_BACKOFF");
+    } else {
+        tracing::info!("Backing off for {:?} before retry", delay);
+        sleep(delay).await;
     }
 }
 

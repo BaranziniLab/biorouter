@@ -3,6 +3,7 @@
 //! place that shows them (`permission.rs`).
 
 use crate::server::format_tool_name;
+use biorouter::agents::tool_errors::InnerRefusal;
 use biorouter::conversation::message::ToolRequest;
 use biorouter::guardrails::secret_output::redact_text;
 use biorouter::utils::is_invisible_formatting;
@@ -10,7 +11,7 @@ use rmcp::model::CallToolResult;
 use sacp::schema::{
     Content, ContentBlock, TextContent, ToolCallContent, ToolCallLocation, ToolKind,
 };
-use serde_json::{Map, Value};
+use serde_json::{from_value, Map, Value};
 use std::sync::LazyLock;
 
 const EXECUTE_CODE: &str = "code_execution__execute_code";
@@ -75,23 +76,55 @@ pub(crate) fn is_plain_path(path: &str) -> bool {
         && redact_text(path).is_none()
 }
 
-/// One call a script made, as the person sees it: the tool, the files it named and whether it
-/// failed.
+/// How a script's call ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum End {
+    Worked,
+    Failed,
+    /// Refused, so the tool never ran. The words are Biorouter's own: what the record says about
+    /// it can quote the call.
+    NotRun(&'static str),
+}
+
+impl End {
+    fn read(record: &Value) -> Option<Self> {
+        match record.get("status")?.as_str()? {
+            "ok" => Some(Self::Worked),
+            "error" => Some(match record.get("refused").cloned().map(from_value) {
+                // A chat stored before refusals were marked says only that the call failed.
+                None => Self::Failed,
+                Some(Ok(InnerRefusal::Guard)) => Self::NotRun("not run: not allowed"),
+                Some(Ok(InnerRefusal::Approval)) => Self::NotRun("not run: not approved"),
+                Some(Ok(InnerRefusal::Repeated)) => {
+                    Self::NotRun("not run: stopped after repeated tries")
+                }
+                Some(Err(_)) => Self::NotRun("not run"),
+            }),
+            _ => None,
+        }
+    }
+
+    fn words(self) -> Option<&'static str> {
+        match self {
+            Self::Worked => None,
+            Self::Failed => Some("failed"),
+            Self::NotRun(words) => Some(words),
+        }
+    }
+}
+
+/// One call a script made, as the person sees it: the tool, the files it named and how it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Step {
     tool: String,
     files: Vec<String>,
-    failed: bool,
+    end: End,
 }
 
 impl Step {
     fn read(record: &Value) -> Option<Self> {
         let tool = record.get("tool")?.as_str()?;
-        let failed = match record.get("status")?.as_str()? {
-            "ok" => false,
-            "error" => true,
-            _ => return None,
-        };
+        let end = End::read(record)?;
         let name = format_tool_name(tool);
         Some(Self {
             tool: if redact_text(&name).is_none() {
@@ -100,7 +133,7 @@ impl Step {
                 "Tool".to_owned()
             },
             files: files(record.get("args").and_then(Value::as_str).unwrap_or("")),
-            failed,
+            end,
         })
     }
 
@@ -112,8 +145,8 @@ impl Step {
         if times > 1 {
             line.push_str(&format!(", {times} times"));
         }
-        if self.failed {
-            line.push_str(", failed");
+        if let Some(words) = self.end.words() {
+            line.push_str(&format!(", {words}"));
         }
         line
     }
@@ -209,10 +242,15 @@ impl Steps {
         Some(lines.join("\n"))
     }
 
-    /// Every file the script's own editor calls touched, once each.
+    /// Every file named by a step that ran, once each. A refused step touched none, and a client
+    /// may open what it finds here.
     pub(crate) fn locations(&self) -> Vec<ToolCallLocation> {
         let mut seen: Vec<&str> = Vec::new();
-        for file in self.steps.iter().flat_map(|step| &step.files) {
+        let ran = self
+            .steps
+            .iter()
+            .filter(|step| !matches!(step.end, End::NotRun(_)));
+        for file in ran.flat_map(|step| &step.files) {
             if seen.len() < MAX_STEP_LINES && !seen.contains(&file.as_str()) {
                 seen.push(file);
             }
@@ -352,6 +390,51 @@ mod tests {
             locations,
             ["out/table.csv", "a b.R"].map(std::path::PathBuf::from)
         );
+    }
+
+    #[test]
+    fn a_refused_step_reads_as_not_run_and_its_file_is_not_a_location() {
+        let view = |path: &str, more: Value| {
+            let mut record = json!({
+                "tool": "developer__text_editor",
+                "args": json!({"command": "view", "path": path}).to_string(),
+                "status": "error",
+                "error": "Refused: the words of the check, which can quote the call",
+                "failure": {"kind": "permission_denied", "retryable": false},
+            });
+            record
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            record
+        };
+        let result = script_result(json!({CALLS: [
+            view("keys.pem", json!({"refused": "guard"})),
+            view("keys.pem", json!({"refused": "guard"})),
+            view("other/a.csv", json!({"refused": "approval"})),
+            view("b.csv", json!({"refused": "repeated"})),
+            view("c.csv", json!({"refused": "a_kind_added_later"})),
+            view("d.csv", json!({"error_mark": "00ff"})),
+        ]}));
+        let steps = Steps::of(
+            Some(&request(EXECUTE_CODE, json!({"code": "1"}))),
+            Some(&result),
+        );
+        assert_eq!(
+            steps.text().unwrap(),
+            "Steps (6):\n\
+             - Developer: Text Editor (keys.pem), 2 times, not run: not allowed\n\
+             - Developer: Text Editor (other/a.csv), not run: not approved\n\
+             - Developer: Text Editor (b.csv), not run: stopped after repeated tries\n\
+             - Developer: Text Editor (c.csv), not run\n\
+             - Developer: Text Editor (d.csv), failed"
+        );
+        let locations: Vec<_> = steps
+            .locations()
+            .into_iter()
+            .map(|location| location.path)
+            .collect();
+        assert_eq!(locations, [std::path::PathBuf::from("d.csv")]);
     }
 
     #[test]

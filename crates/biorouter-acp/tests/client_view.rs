@@ -145,13 +145,17 @@ fn calls(id: &str, tool: &str, arguments: Value) -> Reply {
     )])
 }
 
-/// The connection dropped while a signed reply was still sending a tool call.
+/// The connection dropped while a signed reply was still sending a tool call. Biorouter asks again
+/// once by itself, so a turn ends with this only after two of them.
 fn dropped_connection() -> Reply {
     let id = "signed";
     Ok(vec![
         Message::assistant()
             .with_id(id)
-            .with_thinking("I will write the file.", "signature"),
+            .with_thinking("The file is missing.", "signature"),
+        Message::assistant()
+            .with_id(id)
+            .with_text("I will write the file."),
         Message::assistant().with_id(id).with_tool_request(
             "cut",
             Err(ErrorData::new(
@@ -376,13 +380,27 @@ mod extensions;
 #[test]
 fn a_turn_whose_connection_dropped_says_so_and_can_be_retried() {
     run(async {
-        let provider = Scripted::new(vec![dropped_connection()]);
-        let mut client = Client::open(provider, BioRouterMode::Auto, &[]).await;
+        let provider = Scripted::new(vec![dropped_connection(), dropped_connection()]);
+        let mut client = Client::open(provider.clone(), BioRouterMode::Auto, &[]).await;
         let ended = client.turn("Write the file").await;
+        provider.asked(2).await;
         assert_eq!(ended["stopReason"], "end_turn");
+        let words = client.words();
         assert!(
-            client.words().contains("connection to the model dropped"),
+            words.contains("cut off before it finished sending a tool call"),
             "the chat says nothing: {:#?}",
+            client.updates
+        );
+        assert!(words.contains("Biorouter tried twice"), "{words}");
+        assert_eq!(words.matches("cut off").count(), 1, "{words}");
+        // An earlier step of a turn may have written a file.
+        assert!(!words.contains("Nothing was"), "{words}");
+        assert!(
+            client
+                .row("cut")
+                .iter()
+                .all(|update| update["status"] == "failed"),
+            "{:#?}",
             client.updates
         );
         assert_eq!(
@@ -393,6 +411,31 @@ fn a_turn_whose_connection_dropped_says_so_and_can_be_retried() {
         let ended = client.turn("Try again").await;
         assert_eq!(ended, json!({"stopReason": "end_turn"}));
         assert!(client.words().ends_with("All done."));
+    });
+}
+
+#[test]
+fn a_dropped_connection_that_is_asked_again_ends_like_any_other_turn() {
+    run(async {
+        let provider = Scripted::new(vec![dropped_connection()]);
+        let mut client = Client::open(provider.clone(), BioRouterMode::Auto, &[]).await;
+        let ended = client.turn("Write the file").await;
+        provider.asked(2).await;
+        assert_eq!(ended, json!({"stopReason": "end_turn"}));
+        // A client keeps what it was shown of the reply that was cut. The row of the call that did
+        // not run stands between that and the next reply, so their words do not run together.
+        let shown: Vec<_> = client
+            .updates
+            .iter()
+            .filter(|update| {
+                update["sessionUpdate"] == "agent_message_chunk" || update["toolCallId"].is_string()
+            })
+            .map(|update| match update["content"]["text"].as_str() {
+                Some(words) => words,
+                None => update["status"].as_str().unwrap(),
+            })
+            .collect();
+        assert_eq!(shown, ["I will write the file.", "failed", "All done."]);
     });
 }
 
@@ -588,6 +631,95 @@ fn a_step_inside_a_script_asks_on_a_row_of_its_own() {
         );
         assert!(output.contains("finished"), "{output}");
         assert_eq!(last(&done, "locations"), json!([{"path": "made.txt"}]));
+    });
+}
+
+#[test]
+fn a_script_says_which_steps_were_not_run_and_which_failed() {
+    run(async {
+        let outside = tempfile::tempdir().unwrap();
+        let notes = outside.path().canonicalize().unwrap().join("notes.txt");
+        std::fs::write(&notes, "invented").unwrap();
+        let code = format!(
+            "import {{ text_editor }} from \"developer\";\n\
+             for (const path of [\".env\", {}, \"missing.txt\"]) {{\n\
+               try {{ text_editor({{ command: \"view\", path }}); }} catch (e) {{}}\n\
+             }}\n\
+             text_editor({{ command: \"write\", path: \"made.txt\", file_text: \"x\" }});\n\
+             record_result(\"finished\");",
+            json!(notes)
+        );
+        let provider = Scripted::new(vec![calls(
+            "script",
+            "code_execution__execute_code",
+            json!({"code": code, "tool_graph": []}),
+        )]);
+        let mut client = Client::open(
+            provider,
+            BioRouterMode::Auto,
+            &["code_execution", "developer"],
+        )
+        .await;
+        std::fs::write(client.folder.join(".env"), "NAME=protectedwords").unwrap();
+        client.turn("Run it").await;
+        assert!(client.asked.is_empty(), "{:#?}", client.asked);
+
+        let done = client.row("script");
+        assert_eq!(last(&done, "status"), "completed");
+        let output = last(&done, "rawOutput");
+        let output = output.as_str().unwrap();
+        let steps = format!(
+            "Steps (4):\n\
+             - Developer: Text Editor (.env), not run: not allowed\n\
+             - Developer: Text Editor ({}), not run: not approved\n\
+             - Developer: Text Editor (missing.txt), failed\n\
+             - Developer: Text Editor (made.txt)",
+            notes.display()
+        );
+        assert!(output.starts_with(&steps), "{output}\n\nexpected\n{steps}");
+        assert_eq!(
+            last(&done, "locations"),
+            json!([{"path": "missing.txt"}, {"path": "made.txt"}])
+        );
+    });
+}
+
+#[test]
+fn a_step_that_was_declined_is_listed_as_not_approved() {
+    run(async {
+        let code = "import { text_editor } from \"developer\";\n\
+                    try {\n\
+                      text_editor({ command: \"write\", path: \"made.txt\", file_text: \"x\" });\n\
+                    } catch (e) {}\n\
+                    record_result(\"finished\");";
+        let provider = Scripted::new(vec![calls(
+            "script",
+            "code_execution__execute_code",
+            json!({"code": code, "tool_graph": []}),
+        )]);
+        let mut client = Client::open(
+            provider,
+            BioRouterMode::Approve,
+            &["code_execution", "developer"],
+        )
+        .await;
+        client.say("turn", "Run it").await;
+        let script = client.permission().await;
+        client.choose(&script, "allow_once").await;
+        let step = client.permission().await;
+        client.choose(&step, "reject_once").await;
+        client.result("turn").await;
+
+        let done = client.row("script");
+        let output = last(&done, "rawOutput");
+        let output = output.as_str().unwrap();
+        assert!(
+            output.starts_with(
+                "Steps (1):\n- Developer: Text Editor (made.txt), not run: not approved"
+            ),
+            "{output}"
+        );
+        assert!(!client.folder.join("made.txt").exists());
     });
 }
 

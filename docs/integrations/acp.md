@@ -126,7 +126,7 @@ The last `tool_call_update` of a call carries its name, `kind`, `status`, `locat
 
 - `kind` is `read` or `edit` for the text editor, `execute` for the shell, and otherwise left at `other`.
 - `content` holds the whole output. `rawOutput` repeats its text, up to 20,000 characters, for clients that draw only that field.
-- For a script, `content` begins with the steps it took: the tool names, the files they named and which steps failed.
+- For a script, `content` begins with the steps it took: the tool names, the files they named, which steps failed and which were not run because they were not allowed or not approved. `locations` leaves out the files of steps that were not run.
 - Commands, scripts and edited text are left out. An approval card is the one place that shows them.
 - A call that could not run is `failed`, and `content` says why.
 - A call the model sent badly is already `failed` in its first message, titled "Tool call not accepted". Nothing ran, and no update has to follow.
@@ -145,6 +145,8 @@ Biorouter sends the call's whole input in `rawInput` before `session/request_per
 ### Waiting and turns that stop early
 
 After a minute with nothing to show, Biorouter sends one `tool_call` titled "Waiting for the model (1 min)" or "Waiting for your approval (1 min)". Its title counts up each minute, and it ends as `completed` when something arrives. The line is live only and `session/load` does not repeat it.
+
+When the connection drops while the model is still sending a tool call, Biorouter asks once more by itself. The start of the reply that was cut off stays in your view, followed by a `failed` call titled "Tool call not accepted". The next reply comes after it.
 
 Biorouter's own notices arrive as `agent_message_chunk` text on a line of their own. When a turn stops before it finishes, one of them says why. The prompt still answers `end_turn`, with this value beside it:
 

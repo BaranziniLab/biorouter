@@ -29,7 +29,7 @@ use tokio::{
     io::{AsyncBufReadExt, BufReader},
     sync::RwLock,
 };
-use tokio_stream::{wrappers::SplitStream, StreamExt as _};
+use tokio_stream::{wrappers::SplitStream, Stream as _, StreamExt as _};
 use tokio_util::sync::CancellationToken;
 
 use crate::developer::{
@@ -64,6 +64,10 @@ use std::time::Duration;
 /// Application Drafter servers read the same key.
 const SESSION_ID_META_KEY: &str = "biorouter-session-id";
 pub const TOOL_DOOR_META_KEY: &str = "biorouter-tool-door";
+/// The `_meta` key that asks a foreground `shell` call for its whole output
+/// instead of a preview. Biorouter's client sets it for a Code Execution
+/// script, which reads the output as data; the model never can.
+pub const FULL_OUTPUT_META_KEY: &str = "biorouter-full-output";
 
 /// The chat a tool call was dispatched from, when a Biorouter client sent it.
 ///
@@ -463,6 +467,16 @@ const BACKGROUND_EARLY_EXIT_WINDOW: std::time::Duration = std::time::Duration::f
 /// `background.rs`).
 const FOREGROUND_PIPE_GRACE: Duration = Duration::from_secs(2);
 
+/// How long the pipes must have been empty since the shell exited before a
+/// call that is still without end of file stops listening. The reader waits for
+/// the client on every line, so on a busy machine it can be behind when
+/// [`FOREGROUND_PIPE_GRACE`] ends, with the shell's own last output unread.
+const FOREGROUND_PIPE_EMPTY: Duration = Duration::from_millis(250);
+
+/// More than two pipes can hold (64 KiB each by default, 1 MiB at most on
+/// Linux without privileges). Output past this came after the shell's own.
+const FOREGROUND_PIPE_BACKLOG_MAX: usize = 2 * 1024 * 1024;
+
 /// How long a foreground call's pipes are still read, and what is read thrown
 /// away, after the call stopped listening while some process held them
 /// (issue #536). Counted from the moment the shell's exit (or its kill) was
@@ -489,6 +503,10 @@ struct CapturedOutput {
     text: String,
     /// Set once the call stopped listening. Lines read after this are dropped.
     frozen: bool,
+    /// How long the reader has found both pipes empty, up to `empty_since`.
+    empty_for: Duration,
+    /// Since when it has found them empty this time.
+    empty_since: Option<tokio::time::Instant>,
 }
 
 impl ForegroundCapture {
@@ -506,6 +524,27 @@ impl ForegroundCapture {
         }
         captured.text.push_str(line);
         true
+    }
+
+    /// Note whether the reader found the pipes empty when it last looked.
+    fn found_empty(&self, empty: bool) {
+        let mut captured = self.lock();
+        if empty {
+            captured
+                .empty_since
+                .get_or_insert_with(tokio::time::Instant::now);
+        } else if let Some(since) = captured.empty_since.take() {
+            captured.empty_for += since.elapsed();
+        }
+    }
+
+    /// How long the pipes have been empty in all, and how much was kept.
+    fn progress(&self) -> (Duration, usize) {
+        let captured = self.lock();
+        let empty = captured
+            .empty_since
+            .map_or(Duration::ZERO, |since| since.elapsed());
+        (captured.empty_for + empty, captured.text.len())
     }
 
     /// Stop keeping lines and take what was kept. Under the same lock as
@@ -625,6 +664,33 @@ impl ForegroundReader {
         })
     }
 
+    /// Wait for everything the shell itself printed, now that it is gone.
+    /// `None` when some process still holds a pipe after that.
+    ///
+    /// Everything the shell printed was in the pipes when it exited, so it is
+    /// all read once they have been found empty, or once more than they can
+    /// hold has been read.
+    async fn wait_for_printed(&mut self) -> Option<Result<(), ErrorData>> {
+        let (empty_before, kept_before) = self.capture.progress();
+        if let Some(read) = self.wait_for_eof(FOREGROUND_PIPE_GRACE).await {
+            return Some(read);
+        }
+        // The result carries every line; stop waiting for the client to take
+        // each of them first.
+        self.stop_streaming();
+        loop {
+            let (empty, kept) = self.capture.progress();
+            if empty.saturating_sub(empty_before) >= FOREGROUND_PIPE_EMPTY
+                || kept.saturating_sub(kept_before) > FOREGROUND_PIPE_BACKLOG_MAX
+            {
+                return None;
+            }
+            if let Some(read) = self.wait_for_eof(Duration::from_millis(20)).await {
+                return Some(read);
+            }
+        }
+    }
+
     /// Stop streaming and keeping lines, and take what was kept. A command
     /// whose pipes reached end of file within the grace has streamed every
     /// line by then.
@@ -653,14 +719,14 @@ impl ForegroundReader {
     }
 
     /// The output of a command whose shell exited at `exited`. If some
-    /// process still holds a pipe after the grace, the output ends with a
+    /// process still holds a pipe after [`Self::wait_for_printed`], it ends with a
     /// note saying so, and the reader drains until `exited` plus
     /// [`FOREGROUND_QUIET_DRAIN`].
     async fn finish_after_exit(
         &mut self,
         exited: tokio::time::Instant,
     ) -> Result<String, ErrorData> {
-        if let Some(read) = self.wait_for_eof(FOREGROUND_PIPE_GRACE).await {
+        if let Some(read) = self.wait_for_printed().await {
             read?;
             return Ok(self.freeze());
         }
@@ -680,7 +746,7 @@ impl ForegroundReader {
     /// descendant that left the group can hold the pipe with no end of file,
     /// so the wait is bounded.
     async fn finish_after_kill(&mut self, killed: tokio::time::Instant) -> String {
-        let _ = self.wait_for_eof(FOREGROUND_PIPE_GRACE).await;
+        let _ = self.wait_for_printed().await;
         let printed = self.freeze();
         self.release(killed + FOREGROUND_QUIET_DRAIN);
         printed
@@ -746,7 +812,13 @@ async fn read_foreground_output(
     let stderr = SplitStream::new(BufReader::new(stderr).split(b'\n')).map(|v| ("stderr", v));
     let mut merged = stdout.merge(stderr);
 
-    while let Some((stream_type, line)) = merged.next().await {
+    while let Some((stream_type, line)) = std::future::poll_fn(|cx| {
+        let next = std::pin::Pin::new(&mut merged).poll_next(cx);
+        capture.found_empty(next.is_pending());
+        next
+    })
+    .await
+    {
         let mut line = line?;
         // Re-add newline as clients expect it
         line.push(b'\n');
@@ -1772,6 +1844,12 @@ impl DeveloperServer {
             .0
             .get(TOOL_DOOR_META_KEY)
             .and_then(serde_json::Value::as_str);
+        let full_output = context
+            .meta
+            .0
+            .get(FULL_OUTPUT_META_KEY)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
         let peer = context.peer;
         let request_id = context.id;
         // rmcp's own request-scoped token. It is a descendant of the serve
@@ -1901,7 +1979,7 @@ impl DeveloperServer {
         self.validate_shell_output_size(command, &output_str)?;
 
         // Process and format the output
-        let (final_output, user_output) = self.process_shell_output(&output_str)?;
+        let (final_output, user_output) = self.process_shell_output(&output_str, full_output)?;
 
         // PAR-02: honour the documented contract — say whether the command
         // succeeded. A non-zero exit is appended as an explicit status line (so
@@ -2332,10 +2410,19 @@ impl DeveloperServer {
         let char_count = output.chars().count();
 
         if char_count > MAX_CHAR_COUNT {
+            // The command has run, perhaps for minutes and with effects of its
+            // own, so what it printed is kept rather than lost with the call.
+            let kept = match save_shell_output(output) {
+                Ok(path) => format!(
+                    "All of it is saved to {}. Read that file in parts; do not run the command again to see it.",
+                    path.display()
+                ),
+                Err(error) => format!("It could not be saved to a file ({error})."),
+            };
             return Err(ErrorData::new(
                 ErrorCode::INTERNAL_ERROR,
                 format!(
-                    "Shell output from command '{}' has too many characters ({}). Maximum character count is {}.",
+                    "Shell output from command '{}' has too many characters ({}). Maximum character count is {}. The command has already run. {kept}",
                     command,
                     char_count,
                     MAX_CHAR_COUNT
@@ -2864,7 +2951,16 @@ impl DeveloperServer {
     /// file, and the model gets the first and last lines plus the file path.
     /// Counting lines alone let a three-line, 300 KB result (one JSON blob, one
     /// wide row) through untouched, and every later request re-sent it.
-    fn process_shell_output(&self, output_str: &str) -> Result<(String, String), ErrorData> {
+    ///
+    /// `full_output` is a Code Execution script's call: the script gets all of
+    /// it, because a preview that a script writes back to a file replaces the
+    /// file's contents with a notice about them. What a person sees is still the
+    /// preview.
+    fn process_shell_output(
+        &self,
+        output_str: &str,
+        full_output: bool,
+    ) -> Result<(String, String), ErrorData> {
         let line_count = output_str.lines().count();
         let char_count = output_str.chars().count();
 
@@ -2874,44 +2970,39 @@ impl DeveloperServer {
             return Ok((output_str.to_string(), output_str.to_string()));
         }
 
-        let tmp_file = tempfile::NamedTempFile::new().map_err(|e| {
-            ErrorData::new(
-                ErrorCode::INTERNAL_ERROR,
-                format!("Failed to create temporary file: {}", e),
-                None,
-            )
-        })?;
-
-        std::fs::write(tmp_file.path(), output_str).map_err(|e| {
-            ErrorData::new(
-                ErrorCode::INTERNAL_ERROR,
-                format!("Failed to write to temporary file: {}", e),
-                None,
-            )
-        })?;
-
-        let (_, path) = tmp_file.keep().map_err(|e| {
-            ErrorData::new(
-                ErrorCode::INTERNAL_ERROR,
-                format!("Failed to persist temporary file: {}", e),
-                None,
-            )
-        })?;
-
-        // "remainder of lines in <path> do not show tmp file to user" is the
-        // phrase tests and the guardrail docs read the path between; keep it.
         let size = if too_many_chars {
             format!("{line_count} lines and {char_count} characters")
         } else {
             format!("{line_count} lines")
         };
         let preview = head_tail_preview(output_str);
-        let final_output = bounded_preview(&preview, &size, Ok(path), None);
         let user_output =
             format!("NOTE: Output was {size}, showing its first and last lines.\n\n{preview}");
+        if full_output {
+            return Ok((output_str.to_string(), user_output));
+        }
+
+        let path = save_shell_output(output_str)
+            .map_err(|error| ErrorData::new(ErrorCode::INTERNAL_ERROR, error, None))?;
+        // "remainder of lines in <path> do not show tmp file to user" is the
+        // phrase tests and the guardrail docs read the path between; keep it.
+        let final_output = bounded_preview(&preview, &size, Ok(path), None);
 
         Ok((final_output, user_output))
     }
+}
+
+/// Keep a command's whole output in a temporary file, readable only by the
+/// person, and return where it is.
+fn save_shell_output(output: &str) -> Result<PathBuf, String> {
+    let file = tempfile::NamedTempFile::new()
+        .map_err(|error| format!("Failed to create temporary file: {error}"))?;
+    std::fs::write(file.path(), output)
+        .map_err(|error| format!("Failed to write to temporary file: {error}"))?;
+    let (_, path) = file
+        .keep()
+        .map_err(|error| format!("Failed to persist temporary file: {error}"))?;
+    Ok(path)
 }
 
 #[cfg(test)]
@@ -6785,7 +6876,7 @@ mod tests {
 
         // Test with short output (< 100 lines)
         let short_output = "Line 1\nLine 2\nLine 3\nLine 4\nLine 5";
-        let result = server.process_shell_output(short_output).unwrap();
+        let result = server.process_shell_output(short_output, false).unwrap();
 
         // Both outputs should be the same for short outputs
         assert_eq!(result.0, short_output);
@@ -6802,7 +6893,7 @@ mod tests {
 
         // Test with empty output
         let empty_output = "";
-        let result = server.process_shell_output(empty_output).unwrap();
+        let result = server.process_shell_output(empty_output, false).unwrap();
 
         // Both outputs should be empty
         assert_eq!(result.0, "");
@@ -6826,7 +6917,7 @@ mod tests {
         assert!(wide.lines().count() <= SHELL_INLINE_MAX_LINES);
         assert!(wide.chars().count() > SHELL_INLINE_MAX_CHARS);
 
-        let (for_model, for_user) = server.process_shell_output(&wide).unwrap();
+        let (for_model, for_user) = server.process_shell_output(&wide, false).unwrap();
         assert!(
             for_model.contains(&format!(
                 "output was 3 lines and {} characters",
@@ -6854,6 +6945,85 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    /// CE-2: a script reads a command's output as data, so it gets every line.
+    /// The person still sees the short preview, and no file is written.
+    #[test]
+    fn a_script_gets_the_whole_output_and_the_person_a_preview() {
+        let server = create_test_server();
+        let output = (1..=341)
+            .map(|line| format!("line {line}\n"))
+            .collect::<String>();
+        let (for_script, for_person) = server.process_shell_output(&output, true).unwrap();
+        assert_eq!(for_script, output);
+        assert!(for_person.starts_with("NOTE: Output was 341 lines"));
+        assert!(!for_person.contains("line 171\n"));
+    }
+
+    /// CE-2: the flag that asks for the whole output is read from the call's
+    /// `_meta`, and a call without it still gets the preview.
+    #[cfg(unix)]
+    #[test]
+    #[serial]
+    fn only_a_call_that_asks_for_it_gets_the_whole_output() {
+        run_shell_test(|| async {
+            let dir = tempfile::tempdir().unwrap();
+            let server = create_test_server().with_working_dir(dir.path().to_path_buf());
+            let service = serve_directly(server.clone(), create_test_transport(), None);
+            let peer = service.peer().clone();
+            for whole in [true, false] {
+                let mut meta = rmcp::model::Meta::new();
+                if whole {
+                    meta.0.insert(FULL_OUTPUT_META_KEY.into(), true.into());
+                }
+                let result = server
+                    .shell(
+                        Parameters(ShellParams {
+                            command: "seq 1 341".into(),
+                            working_directory: None,
+                            background: None,
+                            timeout_secs: Some(30),
+                            label: None,
+                        }),
+                        RequestContext {
+                            ct: Default::default(),
+                            id: NumberOrString::Number(1),
+                            meta,
+                            extensions: Default::default(),
+                            peer: peer.clone(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+                let text = &result.content[0].as_text().unwrap().text;
+                assert_eq!(text.lines().any(|line| line == "171"), whole);
+                assert_eq!(text.contains("private note"), !whole);
+            }
+        });
+    }
+
+    /// CE-2: above the limit the call fails, but the command has run, so the
+    /// failure says so and names the file that holds everything it printed.
+    #[test]
+    fn output_over_the_limit_is_kept_in_a_file_the_failure_names() {
+        let server = create_test_server();
+        let output = "x".repeat(400_001);
+        let error = server
+            .validate_shell_output_size("print", &output)
+            .unwrap_err();
+        assert!(error.message.contains("already run"), "{}", error.message);
+        let path = error
+            .message
+            .split_once("saved to ")
+            .and_then(|(_, rest)| rest.split_once(". Read"))
+            .map(|(path, _)| path.to_owned())
+            .expect("the failure names the file");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), output);
+        let _ = std::fs::remove_file(path);
+        assert!(server
+            .validate_shell_output_size("print", &"x".repeat(400_000))
+            .is_ok());
+    }
+
     /// The character bound is inclusive: output at exactly the limit stays
     /// inline, one character more spills.
     #[tokio::test]
@@ -6864,12 +7034,12 @@ mod tests {
         let server = create_test_server();
 
         let at_limit = "x".repeat(SHELL_INLINE_MAX_CHARS);
-        let (model, user) = server.process_shell_output(&at_limit).unwrap();
+        let (model, user) = server.process_shell_output(&at_limit, false).unwrap();
         assert_eq!(model, at_limit);
         assert_eq!(user, at_limit);
 
         let over = "x".repeat(SHELL_INLINE_MAX_CHARS + 1);
-        let (model, _) = server.process_shell_output(&over).unwrap();
+        let (model, _) = server.process_shell_output(&over, false).unwrap();
         assert!(model.starts_with("private note: output was 1 lines and 40001 characters"));
         let start = model.find("remainder of lines in").unwrap() + "remainder of lines in".len();
         let end = model.find("do not show tmp file to user").unwrap();
@@ -6941,7 +7111,9 @@ mod tests {
 
             // Test the output processing logic that would be used by shell method
             let output_without_newline = "Content without newline";
-            let result = server.process_shell_output(output_without_newline).unwrap();
+            let result = server
+                .process_shell_output(output_without_newline, false)
+                .unwrap();
 
             // The output should contain the content even without a trailing newline
             assert!(
@@ -6975,7 +7147,7 @@ mod tests {
         // Test output truncation logic with content without trailing newlines
         let content_without_newline = "Content without newline";
         let result = server
-            .process_shell_output(content_without_newline)
+            .process_shell_output(content_without_newline, false)
             .unwrap();
 
         assert_eq!(result.0, content_without_newline);
@@ -6987,13 +7159,15 @@ mod tests {
 
         // Test with content that has trailing newlines
         let content_with_newline = "Content with newline\n";
-        let result = server.process_shell_output(content_with_newline).unwrap();
+        let result = server
+            .process_shell_output(content_with_newline, false)
+            .unwrap();
         assert_eq!(result.0, content_with_newline);
         assert_eq!(result.1, content_with_newline);
 
         // Test empty output handling
         let empty_output = "";
-        let result = server.process_shell_output(empty_output).unwrap();
+        let result = server.process_shell_output(empty_output, false).unwrap();
         assert_eq!(result.0, "");
         assert_eq!(result.1, "");
     }
@@ -7521,6 +7695,92 @@ mod tests {
                     .iter()
                     .all(|task| task.is_finished()));
 
+                cleanup_test_service(running_service, peer);
+            });
+        }
+
+        /// CE-2: the reader sends every line to the client as it reads, so a
+        /// client that takes them slowly holds it back. What the shell printed
+        /// is still read to its end, and no other process is blamed for it.
+        #[test]
+        #[serial]
+        #[cfg(unix)]
+        fn a_client_slow_to_take_live_lines_does_not_cut_the_output() {
+            run_shell_test(|| async {
+                let server = create_test_server();
+                // Nobody reads this client's end, so its buffer fills and stays full.
+                let (_unread, transport) = tokio::io::duplex(1024);
+                let running_service = serve_directly(server.clone(), transport, None);
+                let peer = running_service.peer().clone();
+
+                let mut child = tokio::process::Command::new("seq")
+                    .args(["1", "9000"])
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .stdin(std::process::Stdio::null())
+                    .kill_on_drop(true)
+                    .spawn()
+                    .unwrap();
+                let mut reader = ForegroundReader::spawn(
+                    child.stdout.take().unwrap(),
+                    child.stderr.take().unwrap(),
+                    peer,
+                    None,
+                    Arc::new(ForegroundDrains::default()),
+                );
+                timeout(Duration::from_secs(20), child.wait())
+                    .await
+                    .expect("what it prints fits the pipe")
+                    .unwrap();
+                let printed = timeout(
+                    Duration::from_secs(20),
+                    reader.finish_after_exit(tokio::time::Instant::now()),
+                )
+                .await
+                .expect("the wait is bounded")
+                .unwrap();
+                let expected: String = (1..=9000).map(|line| format!("{line}\n")).collect();
+                assert_eq!(printed.len(), expected.len());
+                assert_eq!(printed, expected);
+            });
+        }
+
+        /// A process left behind that never stops printing cannot hold the call:
+        /// only what the shell itself could have left in the pipe is waited for.
+        #[test]
+        #[serial]
+        #[cfg(unix)]
+        fn a_leftover_process_that_never_stops_printing_does_not_hold_the_call() {
+            run_shell_test(|| async {
+                let server = create_test_server();
+                let running_service = serve_directly(server.clone(), create_test_transport(), None);
+                let peer = running_service.peer().clone();
+                for script in ["yes", "while :; do echo tick; sleep 0.02; done"] {
+                    let mut child = tokio::process::Command::new("sh")
+                        .args(["-c", script])
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::piped())
+                        .stdin(std::process::Stdio::null())
+                        .kill_on_drop(true)
+                        .spawn()
+                        .unwrap();
+                    let mut reader = ForegroundReader::spawn(
+                        child.stdout.take().unwrap(),
+                        child.stderr.take().unwrap(),
+                        peer.clone(),
+                        None,
+                        Arc::new(ForegroundDrains::default()),
+                    );
+                    let printed = timeout(
+                        Duration::from_secs(20),
+                        reader.finish_after_exit(tokio::time::Instant::now()),
+                    )
+                    .await
+                    .expect("the wait is bounded")
+                    .unwrap();
+                    assert!(printed.contains("still holds its output pipe"), "{script}");
+                    child.kill().await.unwrap();
+                }
                 cleanup_test_service(running_service, peer);
             });
         }
