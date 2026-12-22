@@ -17,7 +17,8 @@ whole in quotes (or in a CSS `url()`) in the files the build starts from:
 
   - index.html, tsconfig.json, package.json, and the files the `npm ci` and `build:web` scripts
     name, which is how the Vite config and its plugins are reached;
-  - every source under ui/desktop/src that is not a test;
+  - every source under ui/desktop/src that is not a test, nor a module the browser tests share
+    (`figures.browser.kit.ts`), which counts only once the app itself imports it;
   - and every file those lead to, inside ui/desktop or outside it.
 
 So it does not matter whether a path is in an import, `import()`, `?raw`, `?url`, `new URL(...)`,
@@ -59,6 +60,8 @@ ENDINGS = (".mjs", ".js", ".mts", ".ts", ".jsx", ".tsx", ".json", "/index.ts", "
 # TypeScript lets an import name the JavaScript file its source would become.
 TYPESCRIPT = {".js": (".ts", ".tsx"), ".mjs": (".mts",), ".cjs": (".cts",), ".jsx": (".tsx",)}
 TEST = re.compile(r"\.(test|spec)\.|(^|/)(test|tests|__tests__|__mocks__|__fixtures__)/")
+# What the browser tests share, as `figures.browser.kit.ts` is. The build does not start from one.
+BROWSER_TEST_MODULE = re.compile(r"\.browser\.[^/]*$")
 
 QUOTED = re.compile(r"""(['"`])((?:file:)?\.\.?/[^'"`\n]*)\1""")
 CSS_URL = re.compile(r"""url\(\s*(\.\.?/[^'")\s]+)\s*\)""")
@@ -267,7 +270,12 @@ def starting_files(root, held):
                 start.append(path)
     source = f"{WEB}/src/"
     start += [
-        path for path in held.values() if path.startswith(source) and path.endswith(SOURCES) and not TEST.search(path)
+        path
+        for path in held.values()
+        if path.startswith(source)
+        and path.endswith(SOURCES)
+        and not TEST.search(path)
+        and not BROWSER_TEST_MODULE.search(path)
     ]
     return list(dict.fromkeys(start))
 
@@ -381,6 +389,7 @@ CLEAN = {
     "ui/desktop/src/style.css": "@import '../../../crates/a/templates/deep/two.css';\n",
     "ui/desktop/src/main.test.tsx": "import '../../../crates/a/unused.json';\n",
     "ui/desktop/src/test/setup.ts": "import '../../../../crates/a/unused.json';\n",
+    "ui/desktop/src/look.browser.kit.ts": "import '../../../crates/a/unused.json';\n",
 }
 DOCKERFILE, MAIN, STYLE = "Dockerfile", f"{WEB}/src/main.tsx", f"{WEB}/src/style.css"
 
@@ -445,6 +454,11 @@ def self_test():
         ("a tsconfig extends", f"{WEB}/tsconfig.json", '{"extends": "../../crates/a/unused.json"}', "unused.json"),
     ):
         expect(f"{name} that names an uncopied file fails", [f"(read by {file})", wanted], (file, None, line))
+    expect(
+        "a module the browser tests share fails once the app imports it",
+        ["(read by ui/desktop/src/look.browser.kit.ts)", "unused.json"],
+        (MAIN, None, "import './look.browser.kit';\n"),
+    )
     expect(
         "a file copied to the wrong place fails",
         ["crates/a/words.json", "to where the build looks for it"],
