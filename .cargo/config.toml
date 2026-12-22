@@ -21,3 +21,31 @@
 # `scripts/release.sh` (`build_mac_backends`, `verify`) run it, so a stray
 # export fails the build instead of shipping.
 MACOSX_DEPLOYMENT_TARGET = "12.0"
+
+# The JavaScript interpreter that draws figures and runs Code Execution, optimised in
+# test builds only. Unoptimised, it is what the slowest two integration binaries spend
+# their time on: `vega_dry_run` took 213 to 274 s and `plot_cases` 140 to 214 s on
+# GitHub's ubuntu runner (December 2026). With these lines the same tests used 87 s of
+# processor time instead of 417 and 61 instead of 227 on an Apple Silicon Mac
+# (2026-12-21). The first two crates alone gave 325 and 115: most of the rest is Boa's
+# strings, its garbage collector and the Unicode tables under them.
+#
+# `opt-level` changes nothing else: debug assertions and overflow checks stay on. The
+# test profile only, so `cargo build` and `just run-dev` are as before; the cost is that
+# `cargo build` and `cargo test` no longer share the `biorouter` library.
+[profile.test.package.boa_engine]
+opt-level = 1
+[profile.test.package.boa_parser]
+opt-level = 1
+[profile.test.package.boa_string]
+opt-level = 1
+[profile.test.package.boa_ast]
+opt-level = 1
+[profile.test.package.boa_gc]
+opt-level = 1
+[profile.test.package.boa_interner]
+opt-level = 1
+[profile.test.package.potential_utf]
+opt-level = 1
+[profile.test.package.zerovec]
+opt-level = 1
