@@ -56,7 +56,7 @@ use super::provider_recovery::{failure_reason, Repair, POLICY_STOP};
 use crate::agents::tool_errors::ToolErrorKind;
 use crate::config::Config;
 use crate::providers::errors::ProviderError;
-use crate::tool_monitor::ToolOutcome;
+use crate::tool_monitor::{is_protected_field_refusal, ToolOutcome};
 
 /// Consecutive failed tool calls that earn the reflect-and-replan nudge.
 ///
@@ -427,15 +427,16 @@ impl MistakeTracker {
 }
 
 /// Is this outcome a call refused at its approval rather than a failure of the
-/// model's? Either the *user* declined it, or it needed a person's approval in a
-/// run that had nobody to ask (#543). Each already tells the model, in the tool
+/// model's? Either the *user* declined it, it needed a person's approval in a
+/// run that had nobody to ask (#543), or the browser left one protected field
+/// to the person. Each already tells the model, in the tool
 /// result itself, what to do next; counting it as a mistake would nudge the
 /// model for a decision it did not make.
 pub fn is_approval_refusal(outcome: &ToolOutcome) -> bool {
     outcome.failure.as_deref().is_some_and(|signature| {
         signature.starts_with(DECLINE_SIGNATURE_PREFIX)
             || signature.starts_with(UNATTENDED_SIGNATURE_PREFIX)
-    })
+    }) || is_protected_field_refusal(outcome)
 }
 
 /// The structured reflect-and-replan nudge. It does not tell the model *what* to
