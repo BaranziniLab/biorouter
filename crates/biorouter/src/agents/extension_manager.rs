@@ -169,6 +169,38 @@ fn reachability_refusal(
         .map(|warning| crate::privacy::refusal::cross_affiliation_refusal(&warning, None))
 }
 
+/// Marks a dispatch error that one of Biorouter's own guards wrote before the
+/// tool ran: a privacy or affiliation refusal, the secret guard's, or a file or
+/// folder access refusal. Its words are Biorouter's, so a person may read them,
+/// which cannot be said of every dispatch error.
+///
+/// It wraps the error and changes nothing about it: the same words are shown,
+/// and the `ErrorData` inside is still found by `downcast`.
+#[derive(Debug)]
+pub(super) struct GuardRefusal(String);
+
+impl GuardRefusal {
+    fn mark(error: anyhow::Error) -> anyhow::Error {
+        let shown = Self(error.to_string());
+        error.context(shown)
+    }
+
+    /// What `error` tells a person when a guard wrote it, else `None`.
+    pub(super) fn reason(error: &anyhow::Error) -> Option<String> {
+        let refusal = error.downcast_ref::<Self>()?;
+        Some(match error.downcast_ref::<ErrorData>() {
+            Some(data) => data.message.to_string(),
+            None => refusal.0.clone(),
+        })
+    }
+}
+
+impl std::fmt::Display for GuardRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
 /// How an extension entry came to be loaded.
 ///
 /// BR-71 decision 21: the agent loads `workspace` for ITSELF whenever a session
@@ -233,10 +265,12 @@ impl AdmittedToolCall {
             progress_token,
             self.extension_origin,
         );
-        let tool_door = if self.tool_name == "shell"
+        let own_shell = self.tool_name == "shell"
             && is_foreground_shell(tool_call)
-            && is_bundled_developer(&self.client_config, self.trusted_bundled)
-        {
+            && is_bundled_developer(&self.client_config, self.trusted_bundled);
+        // A script gets the whole output; the model gets a preview.
+        meta.full_output = own_shell && SCRIPT_CALL.try_with(|()| ()).is_ok();
+        let tool_door = if own_shell {
             SHELL_TOOL_DOOR
                 .try_with(|(owner, url)| Arc::ptr_eq(owner, &self.client).then(|| url.clone()))
                 .ok()
@@ -1149,6 +1183,8 @@ fn dispatch_meta(
 
 tokio::task_local! {
     pub(super) static SHELL_TOOL_DOOR: (McpClientBox, String);
+    /// Set around a dispatch that a Code Execution script makes.
+    pub(super) static SCRIPT_CALL: ();
 }
 
 pub(super) fn is_foreground_shell(call: &CallToolRequestParams) -> bool {
@@ -6306,7 +6342,8 @@ impl ExtensionManager {
 
         let scanned = ScannedCall::new(tool_call, free_text);
         self.authorize_dispatch_boundaries(session_id, &client_name, &ext_class, cap, scanned)
-            .await?;
+            .await
+            .map_err(GuardRefusal::mark)?;
 
         let file_admission = self
             .admit_file_access(
@@ -6317,7 +6354,8 @@ impl ExtensionManager {
                 tool_call,
                 cancellation_token,
             )
-            .await?;
+            .await
+            .map_err(GuardRefusal::mark)?;
 
         // Issue #56, O5's second trigger. See [`Self::ratchet_for_private_extension`],
         // where the rationale lives. This runs before building the dispatch future.
@@ -11969,6 +12007,69 @@ mod tests {
             result.result.await.expect("mock tool result");
             let seen = owner.seen.lock().unwrap().take().expect("call metadata");
             assert_eq!(seen.tool_door.as_deref(), expected);
+        }
+    }
+
+    /// CE-2: only a script's foreground call to the built-in shell asks for the
+    /// whole output. A direct call from the model, a background job and an
+    /// extension that is not the built-in one do not.
+    #[tokio::test]
+    async fn only_a_scripts_call_to_the_built_in_shell_asks_for_whole_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ExtensionManager::new_without_provider(dir.path().to_path_buf());
+        let owner = Arc::new(MetaCapturingClient::default());
+        manager
+            .add_mock_extension("developer".into(), owner.clone())
+            .await;
+        let shell = || ("developer__shell", object!({"command": "pwd"}));
+        let background = (
+            "developer__shell",
+            object!({"command": "pwd", "background": true}),
+        );
+        let status = ("developer__shell_status", object!({}));
+        for ((name, arguments), trusted, from_script, expected) in [
+            (shell(), true, true, true),
+            (shell(), true, false, false),
+            (shell(), false, true, false),
+            (background, true, true, false),
+            (status, true, true, false),
+        ] {
+            manager
+                .extensions
+                .lock()
+                .await
+                .get_mut("developer")
+                .unwrap()
+                .trusted_bundled = trusted;
+            let dispatch = manager.dispatch_tool_call(
+                "sess-1",
+                CallToolRequestParams {
+                    task: None,
+                    name: name.into(),
+                    arguments: Some(arguments),
+                    meta: None,
+                },
+                crate::privacy::CallCapability::for_test_restricted(),
+                CancellationToken::default(),
+            );
+            let dispatched = if from_script {
+                SCRIPT_CALL.scope((), dispatch).await
+            } else {
+                dispatch.await
+            };
+            dispatched
+                .expect("dispatch")
+                .result
+                .await
+                .expect("mock tool result");
+            let seen = owner.seen.lock().unwrap().take().expect("call metadata");
+            assert_eq!(seen.full_output, expected, "{name} {trusted} {from_script}");
+            let key = biorouter_mcp::developer::rmcp_developer::FULL_OUTPUT_META_KEY;
+            let sent = seen.inject_into_extensions(Default::default());
+            assert_eq!(
+                sent.get::<rmcp::model::Meta>().unwrap().0.contains_key(key),
+                expected
+            );
         }
     }
 

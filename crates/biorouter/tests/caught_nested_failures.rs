@@ -7,7 +7,7 @@ use biorouter::agents::tool_errors::{self, ToolErrorKind};
 use biorouter::config::BioRouterMode;
 use biorouter::conversation::message::Message;
 use biorouter::conversation::Conversation;
-use biorouter::tool_inspection::{InspectionAction, ToolInspector};
+use biorouter::tool_inspection::{InspectionAction, InspectionResult, ToolInspector};
 use biorouter::tool_monitor::{
     failure_loop_nudge, tool_outcome, tool_outcomes_since_last_progress, FailureLoopConfig,
     RepetitionInspector, FAILURE_LOOP_HARD_FINDING_ID,
@@ -153,54 +153,111 @@ fn success_prose_and_malformed_typed_provenance_cannot_invent_a_retryable_failur
     }
 }
 
-#[tokio::test]
-async fn repeated_caught_failures_warn_then_stop_the_outer_dispatch_despite_varied_scripts() {
-    let name = "code_execution__execute_code";
-    let config = FailureLoopConfig {
-        deny_retryable: false,
-        ..FailureLoopConfig::default()
-    };
-    let inspector = RepetitionInspector::new(None).with_failure_loop(config.clone());
-    let mut history = Vec::new();
-    for index in 0..6 {
-        let id = format!("attempt-{index}");
-        history.push(request(&id, name));
-        history.push(
-            Message::user().with_tool_response(&id, Ok(nested_result(json!([typed_failure()])))),
-        );
-        if index == 2 {
-            let outcomes = tool_outcomes_since_last_progress(&history, &config);
-            assert!(failure_loop_nudge(&config, &outcomes, name).is_some());
-            let next = request("recovery", name);
-            let inspected = inspector
-                .inspect(
-                    &[next.content[0].as_tool_request().unwrap().clone()],
-                    &history,
-                    BioRouterMode::Approve,
-                    &biorouter::session::Session::default(),
-                )
-                .await
-                .unwrap();
-            assert!(inspected
-                .iter()
-                .all(|result| result.action != InspectionAction::Deny));
-        }
-    }
-    let next = request("after-recovery", name);
-    let inspected = inspector
+/// `count` scripts, each written differently, that all came back with `result`.
+fn different_scripts(name: &str, count: usize, result: &CallToolResult) -> Vec<Message> {
+    (0..count)
+        .flat_map(|index| {
+            let id = format!("attempt-{index}");
+            [
+                request(&id, name),
+                Message::user().with_tool_response(&id, Ok(result.clone())),
+            ]
+        })
+        .collect()
+}
+
+/// What the failure guard alone says of one more script after `history`.
+async fn next_script(name: &str, history: &[Message]) -> Vec<InspectionResult> {
+    let next = request("next", name);
+    RepetitionInspector::new(None)
+        .with_failure_loop(FailureLoopConfig::default())
         .inspect(
             &[next.content[0].as_tool_request().unwrap().clone()],
-            &history,
+            history,
             BioRouterMode::Approve,
             &biorouter::session::Session::default(),
         )
         .await
-        .unwrap();
-    assert!(inspected
-        .iter()
-        .any(|result| result.action == InspectionAction::Deny
-            && result.finding_id.as_deref() == Some(FAILURE_LOOP_HARD_FINDING_ID)));
-    let transcript = Conversation::new_unvalidated(history);
-    assert_eq!(failures_in(&transcript).1, 0);
-    assert_eq!(nested_failures_in(&transcript)[0].occurrences, 6);
+        .unwrap()
+}
+
+/// S4: a script that handled an error inside it worked. Six such scripts used
+/// to block the script tool, which is also the route to the shell and the
+/// editor, under a warning that said the script tool itself kept failing.
+#[tokio::test]
+async fn a_handled_error_warns_about_the_inner_tool_and_never_blocks_scripts() {
+    let config = FailureLoopConfig::default();
+    for name in ["code_execution__execute_code", "execute_code"] {
+        let handled = nested_result(json!([typed_failure()]));
+        for count in 1..=12 {
+            let history = different_scripts(name, count, &handled);
+            assert!(
+                next_script(name, &history)
+                    .await
+                    .iter()
+                    .all(|result| result.action != InspectionAction::Deny),
+                "{count} scripts that worked blocked the next one"
+            );
+            let outcomes = tool_outcomes_since_last_progress(&history, &config);
+            let nudge = failure_loop_nudge(&config, &outcomes, name);
+            if count < 3 {
+                assert!(nudge.is_none(), "{nudge:?}");
+                continue;
+            }
+            let nudge = nudge.expect("a repeated inner error is still worth a warning");
+            assert!(nudge.contains("'fixture__query_job_status'"), "{nudge}");
+            assert!(nudge.contains("returned"), "{nudge}");
+            for untrue in [
+                format!("'{name}' has"),
+                "blocked automatically".to_string(),
+                format!("Further calls to '{name}'"),
+            ] {
+                assert!(!nudge.contains(&untrue), "{nudge}");
+            }
+        }
+        let transcript = Conversation::new_unvalidated(different_scripts(name, 6, &handled));
+        assert_eq!(failures_in(&transcript).1, 0);
+        assert_eq!(nested_failures_in(&transcript)[0].occurrences, 6);
+    }
+}
+
+/// A script that itself fails still counts against the script tool, and the
+/// sixth failure of one kind in a row still stops the next.
+#[tokio::test]
+async fn scripts_that_fail_outright_are_still_stopped() {
+    let name = "code_execution__execute_code";
+    let mut failed = nested_result(json!([typed_failure()]));
+    failed.is_error = Some(true);
+    assert!(next_script(name, &different_scripts(name, 5, &failed))
+        .await
+        .is_empty());
+    let history = different_scripts(name, 6, &failed);
+    let stopped = next_script(name, &history).await;
+    assert_eq!(stopped.len(), 1);
+    assert_eq!(stopped[0].action, InspectionAction::Deny);
+    assert_eq!(
+        stopped[0].finding_id.as_deref(),
+        Some(FAILURE_LOOP_HARD_FINDING_ID)
+    );
+    let config = FailureLoopConfig::default();
+    let outcomes = tool_outcomes_since_last_progress(&history, &config);
+    let nudge = failure_loop_nudge(&config, &outcomes, name).unwrap();
+    assert!(
+        nudge.contains(&format!("'{name}' has failed 6 times")),
+        "{nudge}"
+    );
+}
+
+/// Handled errors before it do not count towards the stop of a script that fails.
+#[tokio::test]
+async fn handled_errors_are_not_counted_towards_an_outright_failure() {
+    let name = "code_execution__execute_code";
+    let mut history = different_scripts(name, 6, &nested_result(json!([typed_failure()])));
+    let mut failed = CallToolResult::error(vec![Content::text(
+        "Error: fixture__query_job_status: 404 permission denied; retry later",
+    )]);
+    failed.is_error = Some(true);
+    history.push(request("failed", name));
+    history.push(Message::user().with_tool_response("failed", Ok(failed)));
+    assert!(next_script(name, &history).await.is_empty());
 }

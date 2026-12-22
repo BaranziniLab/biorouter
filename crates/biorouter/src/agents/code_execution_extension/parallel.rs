@@ -133,14 +133,7 @@ impl DispatchContext {
     ) -> Self {
         let tools = catalogue
             .iter()
-            .map(|tool| {
-                let read_only = tool
-                    .annotations
-                    .as_ref()
-                    .and_then(|annotations| annotations.read_only_hint)
-                    == Some(true);
-                (tool.name.to_string(), read_only)
-            })
+            .map(|tool| (tool.name.to_string(), is_read_only(tool)))
             .collect();
         let working_dir = sessions
             .get_session(session_id, false)

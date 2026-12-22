@@ -217,6 +217,13 @@ pub struct ToolOutcome {
     pub kind: Option<ToolErrorKind>,
     /// Authoritative operation retryability; absent keeps the legacy kind-based behavior.
     pub retryable_override: Option<bool>,
+    /// The tool that failed INSIDE this call when the call itself returned: a
+    /// Code Execution script that handled an error from a tool it called.
+    ///
+    /// `failure` is then the inner tool's error, not this tool's. A run of them
+    /// earns a warning that names the inner tool; it never blocks this tool,
+    /// which worked every time, and is no mistake of the model's.
+    pub handled_inner_tool: Option<String>,
 }
 
 impl ToolOutcome {
@@ -287,26 +294,27 @@ fn failure_text(result: &ToolResult<CallToolResult>) -> Option<String> {
 /// off the header rather than re-guessed).
 pub fn tool_outcome(tool_name: &str, result: &ToolResult<CallToolResult>) -> ToolOutcome {
     if crate::agents::tool_errors::classify(result).is_none() {
-        if let Some(error) =
-            crate::agents::operation_outcome::observed_operations(tool_name, result)
-                .into_iter()
-                .find_map(|(_, operation)| operation.failure())
-                .or_else(|| {
-                    crate::agents::tool_errors::nested_tool_failures(tool_name, result)
-                        .into_iter()
-                        .next()
-                        .map(|failure| {
-                            let mut error = failure.error;
-                            error.message = format!("{}: {}", failure.tool_name, error.message);
-                            error
-                        })
-                })
-        {
+        let reported = crate::agents::operation_outcome::observed_operations(tool_name, result)
+            .into_iter()
+            .find_map(|(_, operation)| operation.failure())
+            .map(|error| (error, None))
+            .or_else(|| {
+                crate::agents::tool_errors::nested_tool_failures(tool_name, result)
+                    .into_iter()
+                    .next()
+                    .map(|failure| {
+                        let mut error = failure.error;
+                        error.message = format!("{}: {}", failure.tool_name, error.message);
+                        (error, Some(failure.tool_name))
+                    })
+            });
+        if let Some((error, handled_inner_tool)) = reported {
             return ToolOutcome {
                 tool_name: tool_name.to_string(),
                 failure: Some(error_signature(&error.message)),
                 kind: Some(error.kind),
                 retryable_override: Some(error.retryable),
+                handled_inner_tool,
             };
         }
     }
@@ -316,6 +324,7 @@ pub fn tool_outcome(tool_name: &str, result: &ToolResult<CallToolResult>) -> Too
         .filter(|signature| !signature.is_empty());
     ToolOutcome {
         retryable_override: None,
+        handled_inner_tool: None,
         tool_name: tool_name.to_string(),
         kind: failure
             .is_some()
@@ -378,24 +387,45 @@ pub fn tool_outcomes_since_last_user_turn(messages: &[Message]) -> Vec<ToolOutco
 /// tools neither resets nor hides the streak. A *success* of the tool ends the
 /// run (progress), and so does a failure with a materially different error — a
 /// new error is new information, which is the opposite of being stuck.
+///
+/// A call that handled an error inside it ([`ToolOutcome::handled_inner_tool`])
+/// and a call that failed never count towards the same run: the first returned.
 pub fn failing_streak(outcomes: &[ToolOutcome], tool_name: &str, threshold: f32) -> u32 {
     let mut own = outcomes
         .iter()
         .rev()
         .filter(|outcome| outcome.tool_name == tool_name);
 
-    let Some(signature) = own.next().and_then(|outcome| outcome.failure.as_deref()) else {
+    let Some(latest) = own.next() else {
+        return 0;
+    };
+    let Some(signature) = latest.failure.as_deref() else {
         return 0;
     };
 
     let mut streak = 1u32;
     for outcome in own {
         match outcome.failure.as_deref() {
-            Some(previous) if signatures_match(previous, signature, threshold) => streak += 1,
+            Some(previous)
+                if outcome.handled_inner_tool == latest.handled_inner_tool
+                    && signatures_match(previous, signature, threshold) =>
+            {
+                streak += 1
+            }
             _ => break,
         }
     }
     streak
+}
+
+/// The tool that failed inside `tool_name`'s most recent call, when that call
+/// itself returned ([`ToolOutcome::handled_inner_tool`]).
+fn latest_handled_inner_tool<'a>(outcomes: &'a [ToolOutcome], tool_name: &str) -> Option<&'a str> {
+    outcomes
+        .iter()
+        .rev()
+        .find(|outcome| outcome.tool_name == tool_name)
+        .and_then(|outcome| outcome.handled_inner_tool.as_deref())
 }
 
 fn signatures_match(a: &str, b: &str, threshold: f32) -> bool {
@@ -442,6 +472,11 @@ pub fn failure_loop_nudge(
     let kind = latest_failure_kind(outcomes, tool_name);
     let retryable = streak_is_retryable(outcomes, tool_name);
 
+    if let Some(inner) = latest_handled_inner_tool(outcomes, tool_name) {
+        return (fired(config.soft_warn_at) || fired(config.escalate_at))
+            .then(|| handled_failure_nudge(tool_name, inner, streak, kind, retryable));
+    }
+
     if fired(config.escalate_at) {
         Some(escalated_failure_nudge(
             tool_name,
@@ -484,6 +519,25 @@ fn failure_diagnosis(kind: Option<ToolErrorKind>, retryable: bool) -> String {
         ),
         None => String::new(),
     }
+}
+
+/// The warning for calls that each returned after handling the same error from
+/// a tool inside them. It names that tool, because nothing is wrong with the
+/// one that was called, and promises no block, because none will come.
+fn handled_failure_nudge(
+    tool_name: &str,
+    inner_tool: &str,
+    streak: u32,
+    kind: Option<ToolErrorKind>,
+    retryable: bool,
+) -> String {
+    let diagnosis = failure_diagnosis(kind, retryable);
+    format!(
+        "No progress on '{inner_tool}': your last {streak} '{tool_name}' calls returned, but \
+         inside each of them '{inner_tool}' reported the same error. Handling that error again \
+         will not clear it. Read what it says and fix its cause, call '{inner_tool}' \
+         differently, or do without it.{diagnosis}"
+    )
 }
 
 fn soft_failure_nudge(
@@ -1580,6 +1634,12 @@ impl RepetitionInspector {
             return None;
         }
         let hard_stop_at = self.failure.hard_stop_at.filter(|at| *at > 0)?;
+        // The calls returned; the error was a tool's inside them, and they
+        // handled it. Denying this tool would stop one that works, and for a
+        // script it is also the way to every tool the chat reaches through one.
+        if latest_handled_inner_tool(outcomes, tool_name).is_some() {
+            return None;
+        }
         let streak = failing_streak(outcomes, tool_name, self.failure.similarity_threshold);
         if streak < hard_stop_at {
             return None;
@@ -2024,6 +2084,7 @@ mod tests {
     fn failed(tool_name: &str, error: &str) -> ToolOutcome {
         ToolOutcome {
             retryable_override: None,
+            handled_inner_tool: None,
             tool_name: tool_name.to_string(),
             failure: Some(error_signature(error)),
             kind: Some(crate::agents::tool_errors::kind_from_text(error)),
@@ -2033,6 +2094,7 @@ mod tests {
     fn succeeded(tool_name: &str) -> ToolOutcome {
         ToolOutcome {
             retryable_override: None,
+            handled_inner_tool: None,
             tool_name: tool_name.to_string(),
             failure: None,
             kind: None,
@@ -2344,6 +2406,7 @@ mod tests {
         let outcomes = vec![
             ToolOutcome {
                 retryable_override: None,
+                handled_inner_tool: None,
                 tool_name: "fetch".to_string(),
                 failure: Some("timed out".to_string()),
                 kind: None,

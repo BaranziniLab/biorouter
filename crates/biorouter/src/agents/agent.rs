@@ -9373,6 +9373,7 @@ impl Agent {
                 }
                 Err(error) => outcomes.push(crate::tool_monitor::ToolOutcome {
                     retryable_override: None,
+                    handled_inner_tool: None,
                     tool_name: crate::agents::mistakes::MALFORMED_TOOL_NAME.to_string(),
                     failure: Some(error.message.to_string()),
                     // BR-51: a call the model emitted malformed never reached a

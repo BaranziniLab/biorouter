@@ -330,6 +330,12 @@ impl MistakeTracker {
         }
 
         for outcome in outcomes {
+            if outcome.handled_inner_tool.is_some() {
+                // The call returned and dealt with the error itself, so it is
+                // no mistake. Nor does it end a run of them: a tool inside it
+                // did fail. The no-progress warning names that tool.
+                continue;
+            }
             if outcome.failure.is_some() {
                 self.streak = self.streak.saturating_add(1);
                 if !self.tools.iter().any(|tool| tool == &outcome.tool_name) {
@@ -669,6 +675,7 @@ mod tests {
     fn failed(tool: &str) -> ToolOutcome {
         ToolOutcome {
             retryable_override: None,
+            handled_inner_tool: None,
             tool_name: tool.to_string(),
             failure: Some(format!("{tool} blew up")),
             kind: Some(ToolErrorKind::ToolFailure),
@@ -679,6 +686,7 @@ mod tests {
     fn failed_transiently(tool: &str) -> ToolOutcome {
         ToolOutcome {
             retryable_override: None,
+            handled_inner_tool: None,
             tool_name: tool.to_string(),
             failure: Some(format!("{tool} could not reach the server")),
             kind: Some(ToolErrorKind::Transient),
@@ -688,10 +696,49 @@ mod tests {
     fn succeeded(tool: &str) -> ToolOutcome {
         ToolOutcome {
             retryable_override: None,
+            handled_inner_tool: None,
             tool_name: tool.to_string(),
             failure: None,
             kind: None,
         }
+    }
+
+    /// The outcome of a script that returned normally after handling an error
+    /// from a tool it called.
+    fn script_that_handled_an_error() -> ToolOutcome {
+        let mut result = CallToolResult::success(vec![Content::text("Result: done")]);
+        result.meta = Some(rmcp::model::Meta(
+            serde_json::json!({"biorouter/tool-calls": [
+                {"tool": "fixture__insert", "args": "{}", "status": "error", "error": "no reply"}
+            ]})
+            .as_object()
+            .unwrap()
+            .clone(),
+        ));
+        tool_outcome("code_execution__execute_code", &Ok(result))
+    }
+
+    /// S4: scripts that worked are not a run of mistakes, however many of them
+    /// handled an error, so they never bring the reflect-and-replan note.
+    #[test]
+    fn a_script_that_handled_an_error_is_not_a_mistake() {
+        let config = MistakeConfig::default();
+        let mut tracker = MistakeTracker::default();
+        for _ in 0..20 {
+            assert_eq!(
+                tracker.observe_tool_outcomes(&config, &[script_that_handled_an_error()]),
+                None
+            );
+        }
+        assert_eq!(tracker.streak(), 0);
+
+        // It does not hide a run of real failures either.
+        tracker.observe_tool_outcomes(&config, &[failed("a"), failed("b")]);
+        let nudge = tracker
+            .observe_tool_outcomes(&config, &[script_that_handled_an_error(), failed("c")])
+            .expect("three real failures in a row");
+        assert!(nudge.contains('3'), "{nudge}");
+        assert!(!nudge.contains("execute_code"), "{nudge}");
     }
 
     #[test]
@@ -798,6 +845,7 @@ mod tests {
 
         let malformed = ToolOutcome {
             retryable_override: None,
+            handled_inner_tool: None,
             tool_name: MALFORMED_TOOL_NAME.to_string(),
             failure: Some("invalid json in arguments".to_string()),
             kind: Some(ToolErrorKind::InvalidArgs),
