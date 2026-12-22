@@ -5,6 +5,7 @@
 use crate::server::format_tool_name;
 use biorouter::conversation::message::ToolRequest;
 use biorouter::guardrails::secret_output::redact_text;
+use biorouter::utils::is_invisible_formatting;
 use rmcp::model::CallToolResult;
 use sacp::schema::{
     Content, ContentBlock, TextContent, ToolCallContent, ToolCallLocation, ToolKind,
@@ -62,19 +63,16 @@ pub(crate) fn named_file(request: &ToolRequest) -> Vec<ToolCallLocation> {
         .collect()
 }
 
-/// Whether `path` can be shown as it is: one line, no credential and no web address.
+/// Whether `path` can be shown as it is: one line, nothing a reader cannot see, no credential and
+/// no web address.
 pub(crate) fn is_plain_path(path: &str) -> bool {
     !path.trim().is_empty()
         && path.chars().count() <= MAX_PATH_CHARS
-        && !path.chars().any(hides_text)
+        && !path
+            .chars()
+            .any(|c| c.is_control() || is_invisible_formatting(c))
         && !path.contains("://")
         && redact_text(path).is_none()
-}
-
-/// Characters that break a line or make a path read as another one.
-fn hides_text(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 /// One call a script made, as the person sees it: the tool, the files it named and whether it
@@ -285,6 +283,23 @@ mod tests {
         let mut result = CallToolResult::success(vec![]);
         result.meta = Some(Meta(meta.as_object().cloned().unwrap()));
         result
+    }
+
+    #[test]
+    fn a_path_with_characters_nobody_can_see_is_not_shown() {
+        let shown = |path: &str| {
+            let arguments = json!({"command": "view", "path": path});
+            named_file(&request(TEXT_EDITOR, arguments)).len()
+        };
+        assert_eq!(shown("data/\u{e9}t\u{e9} 1.csv"), 1);
+        for path in [
+            "a\nb.csv",
+            "a\u{200b}b.csv",
+            "a\u{2060}b.csv",
+            "a\u{feff}b.csv",
+        ] {
+            assert_eq!(shown(path), 0, "{path:?}");
+        }
     }
 
     #[test]

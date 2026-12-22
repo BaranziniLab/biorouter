@@ -1626,6 +1626,8 @@ impl BioRouterAcpAgent {
             .await
     }
 
+    // One turn from its first notice to its answer, with every agent event named in one match.
+    #[allow(clippy::too_many_lines)]
     async fn on_prompt(
         &self,
         args: PromptRequest,
