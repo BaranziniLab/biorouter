@@ -921,9 +921,14 @@ fn unescape_json_values_in_place(value: &mut Value) {
 /// is "what leaves the machine?". `<state>/logs/llm_request.*.jsonl` is zipped
 /// into the diagnostics bundle a user emails to support believing they sent a
 /// bug report, so a prompt written here is a prompt disclosed to a third party.
+///
+/// Every provider that ships writes [`MetadataOnly`](Self::MetadataOnly), for a
+/// public model as for a private one, because each opens its log with
+/// [`RequestLog::start`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PayloadPolicy {
     /// The prompt, the response and every streamed chunk are written verbatim.
+    /// Nothing outside this module's tests writes a log like this today.
     Full,
     /// Only metadata: the model config, the session, timings, token usage and
     /// redacted errors. No prompt, completion, tool arguments, or upstream error text.
@@ -956,13 +961,16 @@ impl PayloadPolicy {
     }
 }
 
-/// Per-request debug log of the LLM exchange (`<state>/logs/llm_request.N.jsonl`).
+/// Per-request debug log of a call to a model (`<state>/logs/llm_request.N.jsonl`):
+/// the chat, the model, the timing, the sizes, the token counts and the class of
+/// an error. The request and the reply are not in it, whichever model it is; see
+/// [`start`](Self::start).
 ///
-/// BR-57: this is written on **every** request and, while streaming, once per
-/// decoded chunk — interleaved between token batches on the async runtime. To
+/// BR-57: a provider calls this on **every** request and, while streaming, once
+/// per decoded chunk, interleaved between token batches on the async runtime. To
 /// keep blocking file I/O off that runtime the lines are buffered in memory
-/// ([`write`](Self::write) does no syscalls) and the whole exchange is flushed
-/// and rotated in a single `spawn_blocking` at [`finish`](Self::finish) time.
+/// ([`write`](Self::write) does no syscalls) and all of them are flushed and
+/// rotated in a single `spawn_blocking` at [`finish`](Self::finish) time.
 ///
 /// ⚠ **Every log records the session it belongs to, and a log that cannot name
 /// one is unattributable.** `generate_diagnostics` ships only the logs whose
@@ -1004,9 +1012,10 @@ impl RequestLog {
     /// costs prompt text in a debug file and can never disclose a private
     /// transcript.
     ///
-    /// A provider that knows its own tier should call
-    /// [`start_with_tier`](Self::start_with_tier) with `self.tier()` — that is
-    /// the seam, and it lives in the provider modules, not here.
+    /// So no request log holds a request or a reply, for a public model either,
+    /// and `provider_tier` in its header reads `private` for every model.
+    /// `docs/security/log-files.md` and the website's Request logs section tell
+    /// people so.
     pub fn start<Payload>(model_config: &ModelConfig, payload: &Payload) -> Result<Self>
     where
         Payload: Serialize,
@@ -1014,7 +1023,13 @@ impl RequestLog {
         Self::start_with_tier(ProviderTier::Private, model_config, payload)
     }
 
-    /// Open a log for a request whose provider tier **is** known.
+    /// Open a log for a request whose provider tier **is** known. For a public
+    /// tier it holds the whole exchange.
+    ///
+    /// No provider calls this, and
+    /// `no_provider_opens_a_request_log_that_holds_the_exchange` (in
+    /// `crate::logging`) fails when one does: the pages that
+    /// [`start`](Self::start) names would then be wrong.
     pub fn start_with_tier<Payload>(
         tier: ProviderTier,
         model_config: &ModelConfig,
@@ -1191,7 +1206,7 @@ fn flush_request_log(lines: Vec<String>, temp_path: PathBuf) -> Result<()> {
         .map(Path::to_path_buf)
         .unwrap_or_else(|| Paths::in_state_dir("logs"));
     // `start` no longer opens a file, so ensure the directory exists here.
-    // The exchange is in it, so the folder and the file are this account's alone.
+    // It says which chat asked which model, so the folder and the file are this account's alone.
     let _ = crate::logging::create_private_dir(&logs_dir);
 
     let mut writer = BufWriter::new(
@@ -2699,7 +2714,8 @@ mod tests {
         assert!(contents.contains("\"error_redacted\":true"));
     }
 
-    /// The other half of the same gate: Public keeps the debug log useful.
+    /// The other half of the same gate, which no provider reaches today: a log
+    /// opened for a public tier holds the exchange.
     #[test]
     fn a_public_tier_log_still_writes_the_exchange() {
         let dir = tempfile::tempdir().unwrap();
@@ -2790,7 +2806,8 @@ mod tests {
         );
     }
 
-    /// A request log is the whole exchange, so no other account on the computer may read it.
+    /// A request log says which chat asked which model, so no other account on the computer may read
+    /// it.
     #[cfg(unix)]
     #[test]
     fn a_request_log_is_this_accounts_alone() {

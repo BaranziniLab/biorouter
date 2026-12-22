@@ -12,9 +12,9 @@
 //! - export of a Crew chat, with the person's proof, answers 403 with the plain sentence the
 //!   terminal prints for the same chat, and a chat no grant restricts still exports;
 //! - the diagnostics bundle for a Crew chat, which the desktop's Diagnostics button asks for with
-//!   the person's proof, carries neither the transcript nor the chat's request logs (full request
-//!   payloads, `<crew_context>` included), and says why; a chat no grant restricts still ships
-//!   both;
+//!   the person's proof, carries neither the transcript nor the chat's request logs (seeded here as
+//!   full request payloads, `<crew_context>` included), and says why; a chat no grant restricts
+//!   still ships both;
 //! - `POST /workflows/create` for a Crew chat answers 403 with its own plain sentence, before the
 //!   chat is loaded or a model is asked, so no workflow and none of the chat comes back;
 //! - a caller without the person's proof is refused by the reach gate first at every door and
@@ -314,7 +314,8 @@ async fn a_chat_no_grant_restricts_still_exports() {
 }
 
 /// Write a request log for `chat` where the bundle reads them, in the shape `RequestLog` writes
-/// under `PayloadPolicy::Full`: a header naming the chat, then the whole request.
+/// under `PayloadPolicy::Full`: a header naming the chat, then the whole request. No provider writes
+/// that form today. It is the one that would carry a chat's text.
 fn seed_request_log(chat: &str, file: &str, text: &str) {
     let logs = Paths::in_state_dir("logs");
     std::fs::create_dir_all(&logs).unwrap();
@@ -360,9 +361,9 @@ async fn diagnostics_bundle(state: &Arc<AppState>, chat: &str) -> Vec<(String, S
 }
 
 /// THE CROSSCUT-2 CASE, at the desktop's other door. A diagnostics bundle used to refuse only
-/// `session.json` for a Crew chat and ship the chat's request logs beside it: full payloads for
-/// this public model, the `<crew_context>` message included. Now it carries neither, and its
-/// notes say why in the sentence every export door uses. The rest of the bundle still ships.
+/// `session.json` for a Crew chat and ship the chat's request logs beside it, whatever they held.
+/// Now it carries neither, and its notes say why in the sentence every export door uses. The rest
+/// of the bundle still ships.
 #[tokio::test(flavor = "multi_thread")]
 #[serial]
 async fn a_crew_chat_s_diagnostics_bundle_carries_none_of_its_context() {

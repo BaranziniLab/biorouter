@@ -12,7 +12,7 @@ Biorouter keeps its logs in `~/.local/state/biorouter/logs` on macOS and Linux, 
 |---|---|---|
 | `server/<date>/` | the desktop app's daemon and `biorouter serve` | What the program did, as text |
 | `cli/<date>/` | `biorouter` in a terminal, and ACP clients (`…-acp.log`) | The same, as one JSON object a line |
-| `llm_request.0.jsonl` to `llm_request.9.jsonl` | every chat | The last ten requests to a model |
+| `llm_request.0.jsonl` to `llm_request.9.jsonl` | chats on most model providers, but not on Claude Code, Codex, Venice or a decision model | Facts about the last ten requests to a model, without their text |
 
 ## What a log leaves out
 
@@ -46,7 +46,7 @@ and gives a kind, a place or a code, and the words themselves are kept nowhere. 
 | What a hook writes to stderr, unless it blocks with it (exit code 2) | Run the hook's command by hand, with an input like the one in the [hooks reference](../agent-loop/hooks/hooks-reference.md#command-hook-contract) |
 | Why a hooks file does not load | Look at the place the log names: the event, the group and the hook, or the line and column |
 | Why a model provider's sign-in could not be refreshed | Read the HTTP status in the log, and the error code when there is one, and sign in again |
-| Why a provider did not give its list of models | Read the HTTP status or the class of the error in the log, then check the provider's address and key |
+| Why a provider did not give the app its list of models | Read the HTTP status or the class of the error in the log, then check the provider's address and key |
 
 Other messages are in the log as they were written, these among them:
 
@@ -55,14 +55,19 @@ Other messages are in the log as they were written, these among them:
 - what the database of the chats says, such as that it is locked or full, which can name a table or a
   column.
 
-The ten request logs are different: they are the record of what was sent to a model. For a public
-model they hold the whole request and the reply. For a private model they hold the model, the times
-and the token counts, and neither the request nor the reply.
+The ten request logs hold no request and no reply either, whichever model the chat uses. Each one holds
+the chat's id, the model and its settings, how long the request took, the token counts, and the sizes of
+the request and the reply. When the request failed, it can also hold the class of the error and, for a
+failed connection, the host and the cause.
 
-Logs written before version 1.96.1 can hold chat text. Biorouter starts each newer log with the line
-`{"biorouter_log_format":2}`, and [Diagnostics](../troubleshooting/diagnostics-and-bug-reports.md)
-leaves out every `server` and `cli` log without it. To remove the older ones sooner than Biorouter
-does, see [How long the files stay](#how-long-the-files-stay).
+A request log from before version 1.89.0 holds the whole request and the reply. It stays until ten newer
+ones have replaced it, and Diagnostics leaves it out.
+
+A `server` or `cli` log from before version 1.96.1 can hold chat text. Biorouter starts each newer one
+with the line `{"biorouter_log_format":2}`, and
+[Diagnostics](../troubleshooting/diagnostics-and-bug-reports.md) leaves out every one without it. To
+remove the older ones sooner than Biorouter does, see
+[How long the files stay](#how-long-the-files-stay).
 
 `RUST_LOG` replaces the default filter. With a wide setting such as `RUST_LOG=debug`, libraries that
 Biorouter uses write lines of their own, and some of those quote messages. Remove the setting when
@@ -90,7 +95,7 @@ you are done, and treat the logs from that time as you would the chats.
 - The eleventh request log replaces the oldest.
 
 These limits are the only thing that removes a log. To remove older logs yourself, quit Biorouter and
-delete the `server` and `cli` folders.
+delete the `server` and `cli` folders and the `llm_request` files.
 
 ## For developers
 
@@ -114,15 +119,20 @@ delete the `server` and `cli` folders.
 - `#[instrument]` records every argument it is not told to skip, on every line written while the
   function runs. Use `skip_all` and name what a line needs in `fields(..)`. A test reads every
   `#[instrument]` in the workspace.
+- A provider opens its request log with `RequestLog::start`. That is not told the model's tier, so it
+  leaves the text out for every model, and `provider_tier` in the file always reads `private`.
+  `RequestLog::start_with_tier` would write the text for a public model. No provider calls it, and a test
+  holds that, because this page and the website's section on request logs
+  (`docs/website/pages/providers.html`) say that the text is not there.
 - `Session` prints its id, its type and its number of messages, whatever the format.
 - A library's warnings reach the log too. `LIBRARY_DIRECTIVES` leaves out those that quote a tool.
 
 The tests send a real `biorouter run`, a real `biorouter acp` and a real `biorouterd` through a chat
 with marked words in the prompt, the tool arguments, the tool results and the answer, then look for
-the words in every log file and in what `biorouterd` prints. They also run a schedule by hand on a
-real `biorouterd`, with a workflow command that prints a marked word and fails, and hold a chat with a
-provider whose error quotes the request. The library tests give a parser, a setting, a hook or a
-provider's reply a marked word, and hold that the log line is written without it:
+the words in every log file, the request logs included, and in what `biorouterd` prints. They also run
+a schedule by hand on a real `biorouterd`, with a workflow command that prints a marked word and fails,
+and hold a chat with a provider whose error quotes the request. The library tests give a parser, a
+setting, a hook or a provider's reply a marked word, and hold that the log line is written without it:
 
 ```bash
 cargo test -p biorouter-cli --test chat_text_stays_out_of_logs

@@ -48,9 +48,10 @@
 //! # Biorouter's own logs are the second place
 //!
 //! `<state>/logs` is one folder for every conversation too: the daemon's, the command line's and
-//! ACP's logs, and the request logs, which hold whole prompts. So the same three doors refuse it the
-//! same way, for every tier, and only the sentence differs: what helps with a log is Diagnostics,
-//! which collects one conversation's part of them for the person to look at and send.
+//! ACP's logs, and the request logs. None of them is meant to hold what a chat said, but one that an
+//! earlier version wrote can, and each names other chats. So the same three doors refuse it the same
+//! way, for every tier, and only the sentence differs: what helps with a log is Diagnostics, which
+//! collects one conversation's part of them for the person to look at and send.
 //!
 //! # Refusing to read it, not refusing to talk about it
 //!

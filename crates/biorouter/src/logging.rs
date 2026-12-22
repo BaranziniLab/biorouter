@@ -1059,20 +1059,8 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn the_span_census_reads_an_attribute_and_a_signature() {
-        let signature = "&self, mut call: Call<A, B>, id: String,";
-        assert!(recorded_parameters("skip_all, fields(id = %id)", signature).is_empty());
-        assert!(recorded_parameters("skip(self, call, id), fields(x)", signature).is_empty());
-        assert_eq!(recorded_parameters("skip(self, id)", signature), ["call"]);
-        assert_eq!(recorded_parameters("", signature), ["self", "call", "id"]);
-    }
-
-    /// `#[instrument]` puts every argument it is not told to skip into the log, in full, on every
-    /// line written while the function runs. So each one in the workspace skips them all, and a
-    /// line that needs one names it in `fields(..)`.
-    #[test]
-    fn no_span_records_the_arguments_of_its_function() {
+    /// Every Rust file under the `src` folder of every crate in the workspace.
+    fn workspace_sources() -> Vec<PathBuf> {
         fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
             for entry in fs::read_dir(dir).unwrap().flatten() {
                 let path = entry.path();
@@ -1092,10 +1080,53 @@ mod tests {
                 sources(&src, &mut files);
             }
         }
+        files
+    }
 
+    /// `docs/security/log-files.md` and the website say that a request log holds no request and no
+    /// reply, whichever model a chat uses. That is so because every provider opens its log with
+    /// `RequestLog::start`, which leaves the text out; `RequestLog::start_with_tier` writes it for a
+    /// public tier. A provider that needs that one changes both pages.
+    #[test]
+    fn no_provider_opens_a_request_log_that_holds_the_exchange() {
+        // Where the two are defined, and this file, which names them.
+        let not_callers = ["providers/utils.rs", "biorouter/src/logging.rs"];
+        let mut without_text = 0;
+        let mut callers = Vec::new();
+        for file in workspace_sources() {
+            if not_callers.iter().any(|known| file.ends_with(known)) {
+                continue;
+            }
+            let text = fs::read_to_string(&file).unwrap();
+            without_text += text.matches("RequestLog::start(").count();
+            if text.contains("start_with_tier") {
+                callers.push(file.display().to_string());
+            }
+        }
+        assert!(
+            without_text > 20,
+            "found only {without_text} request logs, so the files were not read"
+        );
+        assert!(callers.is_empty(), "{callers:#?}");
+    }
+
+    #[test]
+    fn the_span_census_reads_an_attribute_and_a_signature() {
+        let signature = "&self, mut call: Call<A, B>, id: String,";
+        assert!(recorded_parameters("skip_all, fields(id = %id)", signature).is_empty());
+        assert!(recorded_parameters("skip(self, call, id), fields(x)", signature).is_empty());
+        assert_eq!(recorded_parameters("skip(self, id)", signature), ["call"]);
+        assert_eq!(recorded_parameters("", signature), ["self", "call", "id"]);
+    }
+
+    /// `#[instrument]` puts every argument it is not told to skip into the log, in full, on every
+    /// line written while the function runs. So each one in the workspace skips them all, and a
+    /// line that needs one names it in `fields(..)`.
+    #[test]
+    fn no_span_records_the_arguments_of_its_function() {
         let mut spans = 0;
         let mut recorded = Vec::new();
-        for file in files {
+        for file in workspace_sources() {
             let text = fs::read_to_string(&file).unwrap();
             for marker in ["#[instrument", "#[tracing::instrument"] {
                 let mut pieces = text.split(marker);

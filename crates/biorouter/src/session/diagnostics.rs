@@ -427,12 +427,12 @@ struct ComponentLogSweep {
 /// Why this chat's own content stays out of the bundle, or `None` when it ships.
 ///
 /// A diagnostics bundle is an export: `session.json` is the transcript, and the
-/// chat's `llm_request.*.jsonl` files are its full request payloads under
+/// chat's `llm_request.*.jsonl` files would be its full request payloads under
 /// `PayloadPolicy::Full`, which for a Crew chat means the agent-only
-/// `<crew_context>` message and every `crew__` result. So a chat a Crew grant
-/// restricts gets neither, the same answer every export door gives, and the
-/// note says so, so whoever reads the report does not conclude the chat was
-/// empty.
+/// `<crew_context>` message and every `crew__` result. No provider writes that
+/// form today, and the answer here is the same if one does: a chat a Crew grant
+/// restricts gets neither, as at every export door, and the note says so, so
+/// whoever reads the report does not conclude the chat was empty.
 ///
 /// ⚠ Fails closed. A registry that cannot be read withholds exactly what a
 /// grant would: "could not check" is never "no grant". The rest of the bundle
@@ -1532,9 +1532,9 @@ mod tests {
     }
 
     /// A chat a Crew grant restricts ships neither its transcript nor its
-    /// request logs. Those logs are full request payloads for a public model
-    /// (`PayloadPolicy::Full`), so they carry the agent-only `<crew_context>`
-    /// message and every `crew__` result; the bundle used to refuse only
+    /// request logs. The logs here are full request payloads
+    /// (`PayloadPolicy::Full`, which no provider writes today), so they carry the
+    /// agent-only `<crew_context>` message; the bundle used to refuse only
     /// `session.json` (through `export_session`) and ship the logs beside it,
     /// to the desktop's Diagnostics button and to `biorouter session
     /// diagnostics` alike. The control: a chat no grant restricts still ships

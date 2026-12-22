@@ -4,11 +4,8 @@
 //! chat: a prompt, a tool call that succeeds, a tool call that fails, and an answer. The prompt, the
 //! tool arguments, the tool result and the answer each carry a word of their own, so a failure names
 //! which part of a chat reached a log. The folder is then read back: no word may be in a component
-//! log (`logs/cli/`, `logs/server/`), and on Unix only the person may open the folder and its files.
-//!
-//! `logs/llm_request.*.jsonl` is not part of the sweep. Those ten files are the request record a
-//! diagnostics bundle carries for the chat being reported, and they keep only counts for a private
-//! model; their permissions are checked with the rest.
+//! log (`logs/cli/`, `logs/server/`) or in a request log (`logs/llm_request.*.jsonl`), and on Unix
+//! only the person may open the folder and its files.
 //!
 //! Included by path from `biorouter-cli` and `biorouter-server`, so it uses only dependencies both
 //! have.
@@ -282,9 +279,9 @@ pub fn logs_folder(root: &Path) -> PathBuf {
     root.join("state").join("logs")
 }
 
-/// Hold the component logs a run left in `root` to the rule in this module's header. `component` is
-/// the folder this surface writes, and it must hold at least one line that says the chat ran, or
-/// the sweep would pass on an empty file.
+/// Hold the logs a run left in `root` to the rule in this module's header. `component` is the folder
+/// this surface writes, and it must hold at least one line that says the chat ran, or the sweep
+/// would pass on an empty file. The chat must have left a request log too.
 pub fn assert_no_chat_text(root: &Path, component: &str) {
     let logs = logs_folder(root);
     let written = files_under(&logs.join(component));
@@ -303,6 +300,16 @@ pub fn assert_no_chat_text(root: &Path, component: &str) {
         saw_the_tool_call |= text.contains("TOOL_EXEC_END");
         found.extend(words_in(&text, &file.display().to_string()));
     }
+    let mut requests = 0;
+    for entry in std::fs::read_dir(&logs).unwrap().flatten() {
+        let file = entry.path();
+        if file.is_file() {
+            let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+            requests += usize::from(text.contains("\"model_config\""));
+            found.extend(words_in(&text, &file.display().to_string()));
+        }
+    }
+    assert!(requests > 0, "the chat left no request log to read");
     assert!(
         saw_the_tool_call,
         "the {component} log has no debug line for the tool call, so it is not the debug log this \
