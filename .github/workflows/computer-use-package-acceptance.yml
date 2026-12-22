@@ -134,15 +134,30 @@ jobs:
   mac-packages:
     name: Install packages (${{ matrix.target }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 100
+    # Longer than the script's MAC_BUILD_TIMEOUT plus the checks after it, so a
+    # slow build fails with its own message (scripts/test-computer-use-packaging.py).
+    timeout-minutes: 210
     strategy:
       fail-fast: false
       matrix:
+        # The Intel runner has 4 cores and 14 GB, the arm64 one 3 cores and 7 GB.
+        # Memory sets the Intel count, not cores. Measured on the Intel build
+        # (2026-12-21, on an Apple Silicon Mac): two jobs peak at 10.0 GiB; four peak
+        # at 11.7 GiB from an empty cache but 15.2 GiB from a warm one, more than the
+        # runner has, in 60% of the time two jobs take. Three is the step between; its
+        # own peak was not measured. The arm64 runner stays at two.
         include:
           - target: darwin-arm64
             runner: macos-26
+            jobs: '2'
           - target: darwin-x64
             runner: macos-26-intel
+            jobs: '3'
+    env:
+      BIOROUTER_BUILD_JOBS: ${{ matrix.jobs }}
+      # rust-cache hashes every CARGO_* value into its key, so changing the count
+      # starts that runner's cache afresh.
+      CARGO_BUILD_JOBS: ${{ matrix.jobs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
