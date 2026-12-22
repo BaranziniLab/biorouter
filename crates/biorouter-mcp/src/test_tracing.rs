@@ -132,6 +132,55 @@ pub fn inert_dispatchers_registered() -> bool {
     INERT_DISPATCHERS.get().is_some()
 }
 
+/// The word a test puts where a key, a setting or a chat's text would be.
+#[doc(hidden)]
+pub const MARKED: &str = "zebraword";
+
+/// What this thread logs, at DEBUG and above.
+#[derive(Clone, Default)]
+struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Run `work` and hold that this thread logged each of `lines` and never the marked word.
+#[doc(hidden)]
+pub fn unmarked<T>(lines: &[&str], work: impl FnOnce() -> T) -> T {
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || writer.clone())
+        .finish();
+    let answer = tracing::subscriber::with_default(subscriber, work);
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    for line in lines {
+        assert!(text.contains(line), "no line with {line:?} in:\n{text}");
+    }
+    assert!(!text.contains(MARKED), "{text}");
+    answer
+}
+
+/// [`unmarked`] for a future.
+#[doc(hidden)]
+pub fn unmarked_after<T>(lines: &[&str], work: impl std::future::Future<Output = T>) -> T {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    unmarked(lines, || runtime.block_on(work))
+}
+
 /// This crate's own lib test binary, which holds one of the captures
 /// (`knowledge::service`'s unreadable-manifest warning).
 #[cfg(test)]

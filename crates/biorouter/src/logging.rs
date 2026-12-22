@@ -55,6 +55,111 @@ pub(crate) fn has_current_format(log: &Path) -> io::Result<bool> {
 /// Biorouter logs that outcome itself, without the text (target `tool_result`).
 pub const LIBRARY_DIRECTIVES: &[&str] = &["rmcp::service=error"];
 
+pub use biorouter_mcp::log_text::{json_error, task_error, yaml_error, Unreadable};
+
+/// The kind of a failure, for a log: the first of its causes whose type tells, else `unknown`. Never
+/// a word of its text, which can quote a reply, a setting or what a chat said. A failure that stops
+/// what a person asked for is shown to them in its own words, and any other is only in the log.
+pub fn error_kind(error: &anyhow::Error) -> String {
+    error
+        .chain()
+        .find_map(known_kind)
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+fn known_kind(error: &(dyn std::error::Error + 'static)) -> Option<String> {
+    use crate::providers::errors::ProviderError;
+
+    if let Some(error) = error.downcast_ref::<ProviderError>() {
+        Some(provider_error(error))
+    } else if let Some(error) = error.downcast_ref::<crate::config::ConfigError>() {
+        Some(error.for_log())
+    } else if let Some(error) = error.downcast_ref::<crate::model::ConfigError>() {
+        Some(error.for_log())
+    } else if let Some(error) = error.downcast_ref::<crate::workflow::ParseError>() {
+        Some(yaml_error(&error.error))
+    } else if let Some(error) = error.downcast_ref::<reqwest::Error>() {
+        Some(request_error(error))
+    } else if let Some(error) = error.downcast_ref::<sqlx::Error>() {
+        Some(match error {
+            sqlx::Error::Database(error) => format!(
+                "a database error (code {})",
+                error.code().as_deref().unwrap_or("-")
+            ),
+            sqlx::Error::RowNotFound | sqlx::Error::PoolTimedOut | sqlx::Error::PoolClosed => {
+                error.to_string()
+            }
+            _ => "a database error".to_owned(),
+        })
+    } else {
+        biorouter_mcp::log_text::known_kind(error)
+    }
+}
+
+/// A provider's failure by its class. Its text can be the provider's whole reply.
+pub fn provider_error(error: &crate::providers::errors::ProviderError) -> String {
+    format!("a provider error ({})", error.kind().wire_code())
+}
+
+/// A web request's failure without its address, which can carry a key.
+pub fn request_error(error: &reqwest::Error) -> String {
+    if let Some(status) = error.status() {
+        format!("HTTP {}", status.as_u16())
+    } else if error.is_timeout() {
+        "the request timed out".to_owned()
+    } else if error.is_connect() {
+        "the connection failed".to_owned()
+    } else if error.is_decode() || error.is_body() {
+        "the reply could not be read".to_owned()
+    } else {
+        "the request failed".to_owned()
+    }
+}
+
+/// Why a prompt of the person's own could not be rendered, and where. The text of the error quotes
+/// the prompt.
+pub fn template_error(error: &minijinja::Error) -> String {
+    match error.line() {
+        Some(line) => format!("{} at line {line}", error.kind()),
+        None => error.kind().to_string(),
+    }
+}
+
+/// The code a web service gives for an error, from the body of its reply. The rest of the body can
+/// quote the request, and a key is one word too, so a word with a digit in it is no code.
+pub fn reply_code(body: &serde_json::Value) -> Option<String> {
+    let code = |value: &serde_json::Value| {
+        if value.is_number() {
+            return Some(value.to_string());
+        }
+        let word = value.as_str()?;
+        let is_a_code = word.parse::<u32>().is_ok()
+            || (1..=64).contains(&word.len())
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_alphabetic() || matches!(c, '_' | '-' | '.'));
+        is_a_code.then(|| word.to_owned())
+    };
+    [
+        "/error/code",
+        "/error/type",
+        "/code",
+        "/error_code",
+        "/error",
+    ]
+    .iter()
+    .filter_map(|place| body.pointer(place))
+    .find_map(code)
+}
+
+/// A web service's refusal by its status and [`reply_code`].
+pub fn refusal(status: u16, body: &serde_json::Value) -> String {
+    match reply_code(body) {
+        Some(code) => format!("HTTP {status} (code {code})"),
+        None => format!("HTTP {status}"),
+    }
+}
+
 /// Returns the directory where log files should be stored for a specific component.
 /// Creates the directory structure if it doesn't exist, readable by this account alone.
 ///
@@ -443,6 +548,40 @@ mod tests {
             log_dir.display(),
             swept.display()
         );
+    }
+
+    #[test]
+    fn a_failure_is_logged_by_its_kind_and_never_by_its_text() {
+        use crate::config::ConfigError;
+        use crate::providers::errors::ProviderError;
+
+        let parsed = |text: &str| serde_json::from_str::<Vec<u8>>(text).unwrap_err();
+        for (error, kind) in [
+            (
+                anyhow::Error::from(ProviderError::ServerError("zebraword".into())),
+                "a provider error (server)",
+            ),
+            (
+                anyhow::Error::from(ConfigError::from(parsed("\"zebraword\""))),
+                "a value is not of the kind it should be (invalid type: string) at line 1 column 11",
+            ),
+            (
+                anyhow::Error::from(parsed("\"zebraword\"")),
+                "a value of the wrong kind at line 1 column 11",
+            ),
+            (
+                anyhow::Error::from(sqlx::Error::ColumnDecode {
+                    index: "0".into(),
+                    source: Box::new(parsed("\"zebraword\"")),
+                }),
+                "a database error",
+            ),
+            (anyhow::anyhow!("zebraword"), "unknown"),
+        ] {
+            assert!(format!("{error:#}").contains("zebraword"), "{error:#}");
+            assert_eq!(error_kind(&error), kind);
+            assert_eq!(error_kind(&error.context("a zebraword")), kind);
+        }
     }
 
     #[test]

@@ -157,6 +157,22 @@ pub enum ConfigError {
     ReservedExtensionName(String),
 }
 
+impl ConfigError {
+    /// What a log may say of it. The text of a value that could not be read quotes the value, which
+    /// can be a key, so a log gets the place alone.
+    pub fn for_log(&self) -> String {
+        match self {
+            ConfigError::DeserializeError(text) => {
+                use biorouter_mcp::log_text::{found_in, place_in};
+                let found = found_in(text).map_or_else(String::new, |found| format!(" ({found})"));
+                let place = place_in(text);
+                format!("a value is not of the kind it should be{found}{place}")
+            }
+            other => other.to_string(),
+        }
+    }
+}
+
 impl From<serde_json::Error> for ConfigError {
     fn from(err: serde_json::Error) -> Self {
         ConfigError::DeserializeError(err.to_string())
@@ -1281,8 +1297,11 @@ impl Config {
         };
 
         if let Err(still_failing) = self.probe_config_write(on_disk.as_bytes()) {
+            tracing::debug!(
+                "config.yaml loads but still cannot be written: {}",
+                still_failing.for_log()
+            );
             let error = still_failing.to_string();
-            tracing::debug!("config.yaml loads but still cannot be written: {}", error);
             let mut slot = self
                 .last_write_error
                 .lock()
@@ -1332,10 +1351,10 @@ impl Config {
                  settings changed in this session will not persist.",
                 what,
                 self.config_path.display(),
-                message
+                error.for_log()
             );
         } else {
-            tracing::debug!("Failed to write {} again: {}", what, message);
+            tracing::debug!("Failed to write {} again: {}", what, error.for_log());
         }
         slot.error = Some(message);
         slot.recorded += 1;
@@ -1552,7 +1571,7 @@ impl Config {
             Err(parse_error) => {
                 tracing::warn!(
                     "Config file appears corrupted, attempting recovery: {}",
-                    parse_error
+                    parse_error.for_log()
                 );
 
                 // Try to recover from backup
@@ -1568,7 +1587,10 @@ impl Config {
                 }
 
                 // Last resort: create a fresh default config file
-                tracing::error!("Could not recover config file, creating fresh default configuration. Original error: {}", parse_error);
+                tracing::error!(
+                    "Could not recover config file, creating fresh default configuration. Original error: {}",
+                    parse_error.for_log()
+                );
 
                 let default_config = self.load_init_config_if_exists().unwrap_or_default();
 
@@ -1609,7 +1631,7 @@ impl Config {
                                             tracing::info!(
                                                 "Could not restore the backup ({}), but another \
                                                  writer installed a usable config; adopting it",
-                                                write_error
+                                                write_error.for_log()
                                             );
                                             return Ok(existing);
                                         }
@@ -1636,7 +1658,7 @@ impl Config {
                                 tracing::warn!(
                                     "Backup file {:?} is also corrupted: {}",
                                     backup_path,
-                                    e
+                                    e.for_log()
                                 );
                                 continue;
                             }
@@ -7088,5 +7110,22 @@ mod tests {
         assert_eq!(mode(&real), 0o600);
         assert!(std::fs::read_to_string(&real)?.contains("after"));
         Ok(())
+    }
+
+    /// The parser quotes what it found, and a configuration can hold a key.
+    #[test]
+    fn a_configuration_that_does_not_parse_stays_out_of_the_log() {
+        use crate::test_tracing::{config_of, unmarked, MARKED};
+
+        let (config, dir) = config_of(MARKED);
+        std::fs::write(dir.path().join("config.yaml.bak"), MARKED).unwrap();
+        unmarked(
+            &[
+                "attempting recovery: a value is not of the kind it should be",
+                "is also corrupted: a value is not of the kind it should be",
+                "Original error: a value is not of the kind it should be",
+            ],
+            || config.load_values_with_recovery().unwrap(),
+        );
     }
 }

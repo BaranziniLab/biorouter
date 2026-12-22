@@ -49,6 +49,96 @@ impl Captured {
     }
 }
 
+/// What `work` answers and what it logs.
+pub(crate) fn logged_by<T>(work: impl std::future::Future<Output = T>) -> (T, String) {
+    let captured = Captured::default();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let answer =
+        tracing::subscriber::with_default(captured.subscriber(), || runtime.block_on(work));
+    (answer, captured.text())
+}
+
+pub(crate) use biorouter_mcp::test_tracing::{unmarked, unmarked_after, MARKED};
+
+/// A configuration that holds `yaml`.
+pub(crate) fn config_of(yaml: &str) -> (crate::config::Config, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("config.yaml");
+    std::fs::write(&file, yaml).unwrap();
+    let config =
+        crate::config::Config::new_with_file_secrets(&file, dir.path().join("secrets.yaml"));
+    (config.unwrap(), dir)
+}
+
+/// A provider that fails every request with the marked word, as one that sends the request back does.
+pub(crate) struct Refusing;
+
+#[async_trait::async_trait]
+impl crate::providers::base::Provider for Refusing {
+    fn metadata() -> crate::providers::base::ProviderMetadata {
+        crate::providers::base::ProviderMetadata::empty()
+    }
+
+    fn get_name(&self) -> &str {
+        "refusing"
+    }
+
+    fn get_model_config(&self) -> crate::model::ModelConfig {
+        crate::model::ModelConfig::new_or_fail("refusing-model")
+    }
+
+    async fn complete_with_model(
+        &self,
+        _model_config: &crate::model::ModelConfig,
+        _system: &str,
+        _messages: &[crate::conversation::message::Message],
+        _tools: &[rmcp::model::Tool],
+    ) -> Result<
+        (
+            crate::conversation::message::Message,
+            crate::providers::base::ProviderUsage,
+        ),
+        crate::providers::errors::ProviderError,
+    > {
+        Err(crate::providers::errors::ProviderError::RequestFailed(
+            format!("no {MARKED}"),
+        ))
+    }
+}
+
+/// What a provider logs when its service refuses the list of its models, once with an error of the
+/// service and once with a page. Both replies hold the marked word, and the log may not.
+pub(crate) fn logged_when_the_model_list_is_refused<P>(provider: impl Fn(String) -> P) -> String
+where
+    P: crate::providers::base::Provider,
+{
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let ((), text) = logged_by(async {
+        let refused = serde_json::json!({
+            "error": {"code": "no_access", "message": "zebraword is not valid"},
+            "message": "zebraword is not valid",
+        });
+        for reply in [
+            ResponseTemplate::new(403).set_body_json(refused),
+            ResponseTemplate::new(502).set_body_string("<p>zebraword</p>"),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(wiremock::matchers::method("GET"))
+                .respond_with(reply)
+                .mount(&server)
+                .await;
+            let listed = provider(server.uri()).fetch_supported_models().await;
+            assert_eq!(listed.unwrap(), None);
+        }
+    });
+    assert!(!text.contains("zebraword"), "{text}");
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::Captured;
