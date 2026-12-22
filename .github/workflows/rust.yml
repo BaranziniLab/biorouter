@@ -212,6 +212,7 @@ jobs:
         run: |
           python3 -I scripts/check-workflow-hardening.py
           python3 -I scripts/check-workflow-hardening.py --self-test
+          python3 -I scripts/ci/test-protoc-retry.py
       # The `changes` job's decision. The self test proves each rule in a
       # throwaway repository (a rename out of crates/, a folder named like the
       # site's, a website file the Rust build reads, no base commit). --check
@@ -536,6 +537,13 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install protoc (build-script dep)
+        id: install_protoc
+        continue-on-error: true
+        uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Retry protoc installation once
+        if: ${{ !cancelled() && steps.install_protoc.outcome == 'failure' }}
         uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -645,6 +653,13 @@ jobs:
           shared-key: ubuntu-latest-test
           save-if: "false"
       - name: Install protoc (build-script dep)
+        id: install_protoc
+        continue-on-error: true
+        uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Retry protoc installation once
+        if: ${{ !cancelled() && steps.install_protoc.outcome == 'failure' }}
         uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -1136,6 +1151,13 @@ jobs:
           cache-on-failure: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install protoc (build-script dep)
+        id: install_protoc
+        continue-on-error: true
+        uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Retry protoc installation once
+        if: ${{ !cancelled() && steps.install_protoc.outcome == 'failure' }}
         uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -1332,6 +1354,13 @@ jobs:
           cache-on-failure: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install protoc (build-script dep)
+        id: install_protoc
+        continue-on-error: true
+        uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Retry protoc installation once
+        if: ${{ !cancelled() && steps.install_protoc.outcome == 'failure' }}
         uses: arduino/setup-protoc@c65c819552d16ad3c9b72d9dfd5ba5237b9c906b # v3.0.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
