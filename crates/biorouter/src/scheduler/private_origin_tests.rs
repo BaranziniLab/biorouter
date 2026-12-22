@@ -1,0 +1,679 @@
+//! Issue #56: a schedule that belongs to private work does not run on a public
+//! model unless the person decided that it should.
+//!
+//! The chats live in `SessionManager::instance()`, because `execute_job` reads its
+//! schedule's chat through `Agent::new()`, which reads that store. Every schedule
+//! has an id of its own, so its run's chat is found by name.
+
+use super::*;
+use crate::privacy::SessionClassification;
+use tempfile::{tempdir, TempDir};
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+/// The refusal, word for word: people read it, and it is listed with the job.
+const REFUSED: &str =
+    "This run was not started. This schedule belongs to private work, and the model the run would \
+     have used is public. Nothing was run. To run it on this model from now on, resume it or save \
+     it again on the Scheduler page of the desktop app.";
+
+/// A skill no install has, so a run that passes the privacy checks stops at its
+/// workflow's own setup, before its model is asked anything.
+const MISSING_SKILL: &str = "no-such-skill-private-origin";
+
+/// A loopback server standing in for the configured default model.
+struct DefaultModel {
+    server: MockServer,
+    settings: HashMap<String, String>,
+}
+
+impl DefaultModel {
+    /// A commercial provider: public whatever its address.
+    async fn public() -> Self {
+        let server = MockServer::start().await;
+        let chunk = |delta: serde_json::Value, finish: serde_json::Value| {
+            serde_json::json!({
+                "id": "private-origin-fixture",
+                "object": "chat.completion.chunk",
+                "model": "gpt-4o-mini",
+                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+            })
+        };
+        let text = chunk(
+            serde_json::json!({"role": "assistant", "content": "Done."}),
+            serde_json::Value::Null,
+        );
+        let end = chunk(serde_json::json!({}), serde_json::json!("stop"));
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "text/event-stream")
+                    .set_body_string(format!("data: {text}\n\ndata: {end}\n\ndata: [DONE]\n\n")),
+            )
+            .mount(&server)
+            .await;
+        let settings = settings(&[
+            ("BIOROUTER_PROVIDER", "openai"),
+            ("BIOROUTER_MODEL", "gpt-4o-mini"),
+            ("OPENAI_API_KEY", "synthetic-fixture-key"),
+            ("OPENAI_HOST", &server.uri()),
+            ("OPENAI_BASE_PATH", "v1/chat/completions"),
+        ]);
+        Self { server, settings }
+    }
+
+    /// A model on this machine: private.
+    async fn private() -> Self {
+        let server = MockServer::start().await;
+        for (route, body) in [
+            ("/api/version", serde_json::json!({"version": "0.40.13"})),
+            (
+                "/api/tags",
+                serde_json::json!({"models": [{"name": "llama3.1:8b"}]}),
+            ),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("POST"))
+            .and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "capabilities": ["completion", "tools"],
+                "model_info": {"general.architecture": "llama", "llama.context_length": 131072}
+            })))
+            .mount(&server)
+            .await;
+        let settings = settings(&[
+            ("BIOROUTER_PROVIDER", "ollama"),
+            ("BIOROUTER_MODEL", "llama3.1:8b"),
+            ("OLLAMA_HOST", &server.uri()),
+        ]);
+        Self { server, settings }
+    }
+
+    async fn requests(&self) -> usize {
+        self.server.received_requests().await.unwrap().len()
+    }
+}
+
+fn settings(entries: &[(&str, &str)]) -> HashMap<String, String> {
+    entries
+        .iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect()
+}
+
+/// What is left of the chat a schedule was made from.
+#[derive(Debug, Clone, Copy)]
+enum Maker {
+    /// The schedule names no chat.
+    Nobody,
+    Deleted,
+    /// Still there, private or not, recording no model.
+    NoModel {
+        private: bool,
+    },
+    /// Still there and private, and recording a public model.
+    PrivateOnAPublicModel,
+}
+
+async fn chat(name: &str, model: Option<(&str, &str)>, private: bool) -> String {
+    let sessions = SessionManager::instance();
+    let id = sessions
+        .create_session(std::env::temp_dir(), name.to_string(), SessionType::User)
+        .await
+        .unwrap()
+        .id;
+    let mut update = sessions.update(&id);
+    if let Some((provider, model)) = model {
+        update = update
+            .provider_name(provider)
+            .model_config(crate::model::ModelConfig::new(model).unwrap());
+    }
+    if private {
+        update = update.raise_privacy(SessionClassification::Private, "turn:versa_azure");
+    }
+    update.apply().await.unwrap();
+    id
+}
+
+/// One schedule and the folder its workflow lives in.
+struct Fixture {
+    dir: TempDir,
+    job: ScheduledJob,
+}
+
+impl Fixture {
+    async fn new(maker: Maker, armed: Option<bool>, earlier_run: Option<bool>) -> Self {
+        let dir = tempdir().unwrap();
+        let workflow = dir.path().join("origin.yaml");
+        fs::write(
+            &workflow,
+            "version: 1.0.0\ntitle: Origin\ndescription: probe\nprompt: Say done.\nextensions: []\n",
+        )
+        .unwrap();
+        let id = format!("origin-{}", uuid::Uuid::new_v4().simple());
+        let creator_session_id = match maker {
+            Maker::Nobody => None,
+            Maker::Deleted => {
+                let id = chat("a chat that is deleted", None, armed == Some(true)).await;
+                SessionManager::instance()
+                    .delete_session(&id)
+                    .await
+                    .unwrap();
+                Some(id)
+            }
+            Maker::NoModel { private } => Some(chat("a chat with no model", None, private).await),
+            Maker::PrivateOnAPublicModel => Some(
+                chat(
+                    "a private chat on a public model",
+                    Some(("openai", "gpt-4o-mini")),
+                    true,
+                )
+                .await,
+            ),
+        };
+        if let Some(private) = earlier_run {
+            let sessions = SessionManager::instance();
+            let run = chat("an earlier run", None, private).await;
+            sessions
+                .update(&run)
+                .session_type(SessionType::Scheduled)
+                .schedule_id(Some(id.clone()))
+                .apply()
+                .await
+                .unwrap();
+        }
+        let job = ScheduledJob {
+            id,
+            source: workflow.to_string_lossy().into_owned(),
+            cron: "0 0 0 1 1 *".to_string(),
+            last_run: None,
+            currently_running: false,
+            paused: false,
+            current_session_id: None,
+            process_start_time: None,
+            run_count: 0,
+            max_runs: None,
+            creator_session_id,
+            last_error: None,
+            last_attempt: None,
+            owns_source: None,
+            armed_with_private_reach: armed,
+            accepted_public_model: None,
+        };
+        Self { dir, job }
+    }
+
+    /// A run of it that passes every privacy check stops at a missing skill.
+    fn stopping_at_setup(self) -> Self {
+        fs::write(
+            &self.job.source,
+            format!(
+                "version: 1.0.0\ntitle: Origin\ndescription: probe\nprompt: Say done.\n\
+                 extensions: []\nskills:\n- {MISSING_SKILL}\n"
+            ),
+        )
+        .unwrap();
+        self
+    }
+
+    async fn run(&self, settings: &HashMap<String, String>) -> Result<String> {
+        run(self.job.clone(), settings).await
+    }
+
+    async fn preflight(
+        &self,
+        settings: &HashMap<String, String>,
+        enforced: bool,
+    ) -> Option<&'static str> {
+        crate::config::with_config_overrides(
+            settings.clone(),
+            scheduled_run_preflight(
+                &self.job,
+                &SessionManager::instance(),
+                enforced,
+                self.job.armed_with_private_reach,
+            ),
+        )
+        .await
+    }
+
+    /// The chats runs of this schedule started, whatever became of them.
+    async fn chats_started(&self) -> Vec<String> {
+        SessionManager::instance()
+            .list_sessions_by_types_including_empty(&[SessionType::Scheduled])
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|chat| chat.name == format!("Scheduled job: {}", self.job.id))
+            .map(|chat| chat.id)
+            .collect()
+    }
+}
+
+/// One run, on a task of its own as a timer tick and Run now have it, so a whole
+/// turn is not polled on top of the test's own frame.
+async fn run(job: ScheduledJob, settings: &HashMap<String, String>) -> Result<String> {
+    let id = job.id.clone();
+    let standing = job.armed_with_private_reach;
+    let run = tokio::spawn(crate::config::with_config_overrides(
+        settings.clone(),
+        Box::pin(execute_job(
+            job,
+            standing,
+            Arc::new(Mutex::new(JobsMap::new())),
+            id,
+            CancellationToken::new(),
+        )),
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(60), run)
+        .await
+        .expect("a loopback run settles")
+        .expect("the run does not panic")
+}
+
+/// The refusal a run ended with, when it was one.
+fn refusal(result: &Result<String>) -> Option<&'static str> {
+    result
+        .as_ref()
+        .err()?
+        .downcast_ref::<ScheduledRunRefused>()
+        .map(|refused| refused.0)
+}
+
+/// Every schedule that belongs to private work, by the evidence that says so.
+fn private_work() -> [(&'static str, Maker, Option<bool>, Option<bool>); 6] {
+    [
+        (
+            "its private chat was deleted",
+            Maker::Deleted,
+            Some(true),
+            None,
+        ),
+        (
+            "its private chat records no model",
+            Maker::NoModel { private: true },
+            Some(true),
+            None,
+        ),
+        (
+            "its private chat records no model, saved before the record",
+            Maker::NoModel { private: true },
+            None,
+            None,
+        ),
+        (
+            "its chat was deleted, saved before the record, with a private run",
+            Maker::Deleted,
+            None,
+            Some(true),
+        ),
+        (
+            "its public chat records no model, with a private run",
+            Maker::NoModel { private: false },
+            None,
+            Some(true),
+        ),
+        (
+            "its private chat records a public model",
+            Maker::PrivateOnAPublicModel,
+            None,
+            None,
+        ),
+    ]
+}
+
+/// Refused, with nothing built, nothing sent and no chat left behind, by the run
+/// and by the question `/schedule run` asks first.
+#[tokio::test(flavor = "current_thread")]
+async fn private_work_does_not_run_on_a_public_model() {
+    let model = DefaultModel::public().await;
+    // The same model with a header no request can carry: building it fails, so a
+    // run that is refused in the sentence's words did not get as far as building it.
+    let mut unbuildable = model.settings.clone();
+    unbuildable.insert("OPENAI_ORGANIZATION".to_string(), "two\nlines".to_string());
+    let built = crate::config::with_config_overrides(
+        unbuildable.clone(),
+        crate::providers::create(
+            "openai",
+            crate::model::ModelConfig::new("gpt-4o-mini").unwrap(),
+        ),
+    )
+    .await;
+    assert!(built.is_err(), "precondition: this model cannot be built");
+    for (label, maker, armed, earlier) in private_work() {
+        let fixture = Fixture::new(maker, armed, earlier).await;
+        for settings in [&unbuildable, &model.settings] {
+            let result = fixture.run(settings).await;
+            assert_eq!(refusal(&result), Some(REFUSED), "{label}: {result:?}");
+            assert_eq!(
+                fixture.preflight(settings, true).await,
+                Some(REFUSED),
+                "{label}"
+            );
+        }
+        assert_eq!(model.requests().await, 0, "{label}: the model was asked");
+        assert!(
+            fixture.chats_started().await.is_empty(),
+            "{label}: a chat was left behind"
+        );
+        // The master switch off: nothing here is refused.
+        assert_eq!(fixture.preflight(&model.settings, false).await, None);
+    }
+}
+
+/// The same schedules when the default is private: what each did before.
+#[tokio::test(flavor = "current_thread")]
+async fn private_work_on_a_private_default_runs_as_it_did() {
+    let model = DefaultModel::private().await;
+    for (label, maker, armed, earlier) in private_work() {
+        if matches!(maker, Maker::PrivateOnAPublicModel) {
+            continue;
+        }
+        let fixture = Fixture::new(maker, armed, earlier)
+            .await
+            .stopping_at_setup();
+        let result = fixture.run(&model.settings).await;
+        if armed == Some(true) {
+            let error = format!("{:#}", result.expect_err("the skill is missing"));
+            assert!(error.contains(MISSING_SKILL), "{label}: {error}");
+        } else {
+            // Nobody who could reach private work armed it.
+            assert_eq!(
+                refusal(&result),
+                Some(SCHEDULED_RUN_CREATOR_GONE),
+                "{label}"
+            );
+        }
+        assert!(fixture.chats_started().await.is_empty(), "{label}");
+    }
+}
+
+/// Deleting an old public chat does not stop the schedules made in it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_public_schedule_whose_chat_is_gone_still_runs_on_a_public_default() {
+    let model = DefaultModel::public().await;
+    for (maker, earlier) in [
+        (Maker::Deleted, None),
+        (Maker::Deleted, Some(false)),
+        (Maker::NoModel { private: false }, Some(false)),
+    ] {
+        let fixture = Fixture::new(maker, None, earlier).await;
+        let before = model.requests().await;
+        assert_eq!(fixture.preflight(&model.settings, true).await, None);
+        let result = fixture.run(&model.settings).await;
+        assert!(result.is_ok(), "{maker:?}: {result:?}");
+        assert!(
+            model.requests().await > before,
+            "{maker:?}: its model was never asked"
+        );
+        assert_eq!(fixture.chats_started().await.len(), 1, "{maker:?}");
+    }
+}
+
+/// A schedule no chat made runs on the configured default, as it always has.
+#[tokio::test(flavor = "current_thread")]
+async fn a_schedule_no_chat_made_is_unchanged() {
+    let model = DefaultModel::public().await;
+    let fixture = Fixture::new(Maker::Nobody, Some(true), Some(true))
+        .await
+        .stopping_at_setup();
+    assert_eq!(fixture.preflight(&model.settings, true).await, None);
+    let error = format!(
+        "{:#}",
+        fixture
+            .run(&model.settings)
+            .await
+            .expect_err("the skill is missing")
+    );
+    assert!(error.contains(MISSING_SKILL), "{error}");
+}
+
+/// A store that cannot say where a schedule came from is no reason to run it.
+#[tokio::test]
+async fn an_unreadable_store_is_a_refusal() {
+    let dir = tempdir().unwrap();
+    let sessions = SessionManager::new(dir.path().to_path_buf());
+    let id = sessions
+        .create_session(
+            dir.path().to_path_buf(),
+            "a chat".to_string(),
+            SessionType::User,
+        )
+        .await
+        .unwrap()
+        .id;
+    let mut fixture = Fixture::new(Maker::Nobody, None, None).await;
+    fixture.job.creator_session_id = Some(id);
+    let model = settings(&[
+        ("BIOROUTER_PROVIDER", "openai"),
+        ("BIOROUTER_MODEL", "gpt-4o-mini"),
+    ]);
+    let ask = || {
+        crate::config::with_config_overrides(
+            model.clone(),
+            scheduled_run_preflight(&fixture.job, &sessions, true, None),
+        )
+    };
+    assert_eq!(ask().await, None, "precondition: a readable public chat");
+    sqlx::query("ALTER TABLE sessions RENAME TO sessions_away")
+        .execute(sessions.storage().pool().await.unwrap())
+        .await
+        .unwrap();
+    assert_eq!(ask().await, Some(REFUSED));
+}
+
+/// A `/loop` whose runs are refused keeps its firings, through the real timer and
+/// through Run now, and says why on the job.
+#[serial_test::serial]
+#[tokio::test]
+async fn a_refused_loop_keeps_its_firings_and_run_now_says_the_same() {
+    let storage = tempdir().unwrap();
+    let storage_path = storage.path().join("schedule.json");
+    let scheduler = Scheduler::new(storage_path.clone(), Arc::new(SessionManager::instance()))
+        .await
+        .unwrap();
+    let mut fixture = Fixture::new(Maker::PrivateOnAPublicModel, Some(true), None).await;
+    fixture.job.cron = "* * * * * *".to_string();
+    fixture.job.max_runs = Some(1);
+    let id = fixture.job.id.clone();
+    scheduler
+        .add_scheduled_job(fixture.job.clone(), false)
+        .await
+        .unwrap();
+    let on_disk = || -> ScheduledJob {
+        serde_json::from_str::<Vec<ScheduledJob>>(&fs::read_to_string(&storage_path).unwrap())
+            .unwrap()
+            .remove(0)
+    };
+    let mut refused = false;
+    for _ in 0..100 {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        if on_disk().last_error.as_deref() == Some(REFUSED) {
+            refused = true;
+            break;
+        }
+    }
+    assert!(refused, "the tick was not refused: {:?}", on_disk());
+    // More ticks, each refused, none counted.
+    tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+    let mut settled = on_disk();
+    for _ in 0..40 {
+        if !settled.currently_running {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        settled = on_disk();
+    }
+    assert_eq!(settled.run_count, 0, "a refused tick spent a firing");
+    assert!(
+        !settled.paused,
+        "refused ticks paused a loop that never ran"
+    );
+
+    // Run now, by a person: the same sentence, and no decision recorded.
+    scheduler
+        .update_schedule(&id, "0 0 0 1 1 *".to_string())
+        .await
+        .unwrap();
+    let pressed = scheduler.run_now_armed(&id, Some(true)).await;
+    assert!(
+        pressed
+            .as_ref()
+            .is_err_and(|error| error.to_string().contains(REFUSED)),
+        "{pressed:?}"
+    );
+    let again = scheduler.run_now(&id).await;
+    assert!(
+        again
+            .as_ref()
+            .is_err_and(|error| error.to_string().contains(REFUSED)),
+        "Run now was taken as the person's decision: {again:?}"
+    );
+    assert!(fixture.chats_started().await.is_empty());
+    scheduler.remove_scheduled_job(&id, false).await.unwrap();
+    drop(fixture.dir);
+}
+
+/// Every corner of the decision, written out.
+#[test]
+fn private_work_is_refused_only_on_a_public_model_nobody_accepted() {
+    use crate::privacy::ProviderTier::{Private, Public};
+    for enforced in [true, false] {
+        for private_work in [true, false] {
+            for accepted in [None, Some(false), Some(true)] {
+                for tier in [Some(Private), Some(Public), None] {
+                    let refused =
+                        enforced && private_work && accepted != Some(true) && tier == Some(Public);
+                    assert_eq!(
+                        private_work_refusal(enforced, private_work, accepted, tier),
+                        refused.then_some(REFUSED),
+                        "{enforced} {private_work} {accepted:?} {tier:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The way out: the person's decision lets the next run go, on this model, from
+/// then on, and a restart keeps it. Nothing else records it.
+#[tokio::test(flavor = "current_thread")]
+async fn the_persons_decision_lets_private_work_run_and_survives_a_restart() {
+    let model = DefaultModel::public().await;
+    let private = DefaultModel::private().await;
+    for (label, maker, armed, earlier) in private_work() {
+        let fixture = Fixture::new(maker, armed, earlier).await;
+        let id = fixture.job.id.clone();
+        let file = fixture.dir.path().join("schedule.json");
+        let open = || async {
+            Scheduler::new(file.clone(), Arc::new(SessionManager::instance()))
+                .await
+                .unwrap()
+        };
+        let stored = || -> ScheduledJob {
+            serde_json::from_str::<Vec<ScheduledJob>>(&fs::read_to_string(&file).unwrap())
+                .unwrap()
+                .remove(0)
+        };
+        let scheduler = open().await;
+        scheduler
+            .add_scheduled_job(fixture.job.clone(), false)
+            .await
+            .unwrap();
+
+        // A resume and a re-time by anyone else, and by the person while the
+        // schedule's own model is private and nothing is refused.
+        for reach in [None, Some(true)] {
+            scheduler.unpause_schedule_armed(&id, reach).await.unwrap();
+            scheduler
+                .update_schedule_armed(&id, "0 0 0 1 1 *".to_string(), reach)
+                .await
+                .unwrap();
+        }
+        if !matches!(maker, Maker::PrivateOnAPublicModel) {
+            crate::config::with_config_overrides(
+                private.settings.clone(),
+                scheduler.accept_public_model(&id),
+            )
+            .await
+            .unwrap();
+        }
+        assert_eq!(stored().accepted_public_model, None, "{label}");
+        assert_eq!(
+            refusal(&run(stored(), &model.settings).await),
+            Some(REFUSED),
+            "{label}"
+        );
+
+        // The person, after the refusal.
+        crate::config::with_config_overrides(
+            model.settings.clone(),
+            scheduler.accept_public_model(&id),
+        )
+        .await
+        .unwrap();
+        drop(scheduler);
+        let restarted = open().await;
+        let job = restarted.list_scheduled_jobs().await.remove(0);
+        assert_eq!(job.accepted_public_model, Some(true), "{label}");
+        assert_eq!(job.max_runs, None);
+        for _ in 0..2 {
+            let before = model.requests().await;
+            let result = run(job.clone(), &model.settings).await;
+            assert!(result.is_ok(), "{label}: {result:?}");
+            assert!(
+                model.requests().await > before,
+                "{label}: no model was asked"
+            );
+        }
+        // An older program writes the row again without the decision: refused.
+        let mut row = serde_json::to_value(&job).unwrap();
+        row.as_object_mut().unwrap().remove("accepted_public_model");
+        let older: ScheduledJob = serde_json::from_value(row).unwrap();
+        assert_eq!(older.accepted_public_model, None);
+        assert_eq!(
+            refusal(&run(older, &model.settings).await),
+            Some(REFUSED),
+            "{label}"
+        );
+    }
+}
+
+/// A schedule file saved before any of these records existed still loads, and what
+/// it holds says where the schedule came from.
+#[tokio::test(flavor = "current_thread")]
+async fn an_older_schedule_file_loads_and_is_held_to_the_same_rule() {
+    let model = DefaultModel::public().await;
+    for (earlier, want) in [(Some(true), Some(REFUSED)), (None, None)] {
+        let fixture = Fixture::new(Maker::Deleted, None, earlier)
+            .await
+            .stopping_at_setup();
+        let file = fixture.dir.path().join("schedule.json");
+        fs::write(
+            &file,
+            serde_json::json!([{
+                "id": fixture.job.id,
+                "source": fixture.job.source,
+                "cron": "0 0 0 1 1 *",
+                "last_run": null,
+                "creator_session_id": fixture.job.creator_session_id,
+            }])
+            .to_string(),
+        )
+        .unwrap();
+        let scheduler = Scheduler::new(file, Arc::new(SessionManager::instance()))
+            .await
+            .unwrap();
+        let job = scheduler.list_scheduled_jobs().await.remove(0);
+        assert_eq!(job.armed_with_private_reach, None);
+        assert_eq!(job.accepted_public_model, None);
+        assert_eq!(refusal(&run(job, &model.settings).await), want);
+    }
+}

@@ -632,6 +632,7 @@ impl Agent {
             // (`scheduler::scheduled_run_refusal`) rather than silently taking it.
             // Never `Some(false)` — see `Agent::private_reach_of_this_chat`.
             armed_with_private_reach: (cap.enforced() && cap.tier().is_private()).then_some(true),
+            accepted_public_model: None,
         };
 
         match scheduler.add_scheduled_job(job, true).await {
@@ -1165,6 +1166,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }
     }
 

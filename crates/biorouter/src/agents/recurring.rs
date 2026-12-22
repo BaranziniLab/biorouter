@@ -322,6 +322,7 @@ impl Agent {
             // public chat's `/loop` records nothing, so deleting that chat — which
             // takes only the daemon secret — cannot turn its runs private.
             armed_with_private_reach: Self::private_reach_of_this_chat(cap),
+            accepted_public_model: None,
         };
         if let Err(e) = scheduler.add_scheduled_job(job, false).await {
             let _ = tokio::fs::remove_file(&path).await;
@@ -772,6 +773,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         };
         assert!(format_job_line(&job).contains("3/100 runs"));
 
@@ -1049,6 +1051,7 @@ mod standing_tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         };
         chat.scheduler.add_scheduled_job(job, false).await.unwrap();
     }

@@ -410,6 +410,21 @@ pub struct ScheduledJob {
     /// named above; every other writer leaves it as it found it.
     #[serde(default)]
     pub armed_with_private_reach: Option<bool>,
+    /// Issue #56. Did the person decide that this schedule, which belongs to
+    /// private work, runs on a public model from now on?
+    ///
+    /// `Some(true)` comes from [`Scheduler::accept_public_model`] alone: the
+    /// daemon's routes ask for it after a resume or a save that carried the
+    /// person's own proof, and it records only when the schedule's runs would be
+    /// refused without it ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a
+    /// chat, an approval card and a caller that states a private model never
+    /// record it.
+    ///
+    /// `None` decides nothing, and such a run is refused. It is what every row
+    /// written before this field reads as, and every row an older program wrote
+    /// again.
+    #[serde(default)]
+    pub accepted_public_model: Option<bool>,
 }
 
 /// Where the model a scheduled run binds came from — the half of
@@ -456,9 +471,19 @@ pub const SCHEDULED_RUN_CREATOR_GONE: &str =
      run it on this model, resume or re-save the schedule in the desktop app, or from a session \
      running a private model.";
 
-/// A run [`scheduled_run_refusal`] refused, as the error [`execute_job`] ends
-/// with. Its text is the refusal's, word for word, so `last_error` reads exactly
-/// as it did.
+/// What a scheduled run is told when its schedule belongs to private work and the
+/// model it would run on is public ([`private_work_refusal`]).
+///
+/// Fixed text, for the reason [`SCHEDULED_RUN_NEEDS_PRIVATE_REACH`] is: it names
+/// no model, chat or schedule.
+pub const SCHEDULED_RUN_PRIVATE_WORK: &str =
+    "This run was not started. This schedule belongs to private work, and the model the run would \
+     have used is public. Nothing was run. To run it on this model from now on, resume it or save \
+     it again on the Scheduler page of the desktop app.";
+
+/// A run [`scheduled_run_refusal`] or [`private_work_refusal`] refused, as the
+/// error [`execute_job`] ends with. Its text is the refusal's, word for word, so
+/// `last_error` reads exactly as it did.
 ///
 /// A TYPE rather than an `anyhow!` string for one reader: a timer tick that was
 /// refused did not run, and must not spend a `/loop`'s `max_runs` budget
@@ -524,6 +549,30 @@ pub fn scheduled_run_refusal(
         (None, RunModelSource::DefaultInPlaceOfCreator) => Some(SCHEDULED_RUN_CREATOR_GONE),
         (None, RunModelSource::CreatorChat | RunModelSource::ConfiguredDefault) => None,
     }
+}
+
+/// Issue #56, the other direction: may a run of a schedule that belongs to private
+/// work ([`belongs_to_private_work`]) use a model of `run_tier`? `None` when it
+/// may; the refusal otherwise.
+///
+/// A schedule's own chat can go, or stop naming a model, and its runs then take the
+/// configured default. When that default is public, what the schedule asks for would
+/// be sent to a model nobody chose for it, with nobody present. So the run waits for
+/// the person ([`ScheduledJob::accepted_public_model`]).
+///
+/// [`execute_job`] asks it beside [`scheduled_run_refusal`] and twice for the same
+/// reason: first of what is known before a provider is built, where a `run_tier` of
+/// `None` is "only the instance can say" and refuses nothing, and then of the
+/// instance the bind uses.
+pub fn private_work_refusal(
+    enforced: bool,
+    private_work: bool,
+    accepted_public_model: Option<bool>,
+    run_tier: Option<crate::privacy::ProviderTier>,
+) -> Option<&'static str> {
+    let on_a_public_model = run_tier.is_some_and(|tier| !tier.is_private());
+    (enforced && private_work && on_a_public_model && accepted_public_model != Some(true))
+        .then_some(SCHEDULED_RUN_PRIVATE_WORK)
 }
 
 /// DR-33 (design §1.8, §3.7): whether a scheduled run may make its chat public
@@ -1286,8 +1335,10 @@ async fn run_cron_tick(
     }
 
     // Boxed, as in `run_now_armed`: see `execute_job`'s note on the stack.
+    let standing = job_to_execute.armed_with_private_reach;
     let result = Box::pin(execute_job(
         job_to_execute,
+        standing,
         current_jobs_arc.clone(),
         task_job_id.clone(),
         cancel_token.clone(),
@@ -1855,6 +1906,7 @@ impl Scheduler {
                         last_attempt: None,
                         owns_source: None,
                         armed_with_private_reach,
+                        accepted_public_model: None,
                     };
                     self.add_scheduled_job(job, false).await
                 }
@@ -2070,8 +2122,9 @@ impl Scheduler {
     ///
     /// ⚠ **Not recorded on the job.** Pressing "Run now" starts one run; it has
     /// never changed what the schedule does on its own, and it does not start
-    /// now. `Some(_)` is applied to the snapshot this run executes and to nothing
-    /// else, so the check the run makes is about the request that started it —
+    /// now. `Some(_)` is handed to the run beside its job and to nothing else, so
+    /// the job still says who armed it, which is what [`belongs_to_private_work`]
+    /// reads, while the check the run makes is about the request that started it —
     /// including a public-only caller admitted to public work whose model then
     /// resolves private before the run binds it. `None` leaves the job's record
     /// in charge, as a timer tick does.
@@ -2101,11 +2154,7 @@ impl Scheduler {
                     // window in which `kill_running_job` could see a running job
                     // and find no token to cancel.
                     register_running_task(&self.running_tasks, sched_id, cancel_token.clone());
-                    let mut snapshot = job.clone();
-                    if armed_with_private_reach.is_some() {
-                        snapshot.armed_with_private_reach = armed_with_private_reach;
-                    }
-                    snapshot
+                    job.clone()
                 }
                 None => return Err(SchedulerError::JobNotFound(sched_id.to_string())),
             }
@@ -2140,8 +2189,10 @@ impl Scheduler {
 
             // Boxed: a run's whole setup and turn is one large future, and inline its debug
             // copies sit in this task's frame under the agent loop (`execute_job`'s note).
+            let standing = armed_with_private_reach.or(job_to_run.armed_with_private_reach);
             let result = Box::pin(execute_job(
                 job_to_run,
+                standing,
                 jobs.clone(),
                 job_id.clone(),
                 cancel_token,
@@ -2360,6 +2411,45 @@ impl Scheduler {
         if !found {
             forget_job(&self.jobs, &self.tokio_scheduler, sched_id).await;
             return Err(SchedulerError::JobNotFound(sched_id.to_string()));
+        }
+        Ok(())
+    }
+
+    /// The person resumed or saved this schedule again. When that is what its runs
+    /// were waiting for, record it ([`ScheduledJob::accepted_public_model`]).
+    ///
+    /// ⚠ **Call it only for a request that carried the person's own proof**, after
+    /// the resume or the save. Nothing else decides this: a caller stating a private
+    /// model, a chat and an approval card could reach the schedule, and none of them
+    /// is the person saying where private work may go.
+    ///
+    /// Records nothing for a schedule that would run as it is, so a private schedule
+    /// resumed while its model is private is still refused if that model later turns
+    /// public. A schedule that is gone has nothing to record.
+    pub async fn accept_public_model(&self, sched_id: &str) -> Result<(), SchedulerError> {
+        self.sync_if_unknown(sched_id).await;
+        let job = self
+            .jobs
+            .lock()
+            .await
+            .get(sched_id)
+            .map(|(_, job)| job.clone());
+        let Some(job) = job else {
+            return Ok(());
+        };
+        if !waits_for_the_person(&job, &self.session_manager).await {
+            return Ok(());
+        }
+        let _sync = self.file_sync.lock().await;
+        let id = sched_id.to_string();
+        persist_change(&self.storage_path, move |list| {
+            Ok(edit_job(list, &id, |stored| {
+                stored.accepted_public_model = Some(true);
+            }))
+        })
+        .await?;
+        if let Some((_, job)) = self.jobs.lock().await.get_mut(sched_id) {
+            job.accepted_public_model = Some(true);
         }
         Ok(())
     }
@@ -2630,22 +2720,115 @@ pub async fn scheduled_run_provider_name(
     scheduled_run_model(job, session_manager).await.0
 }
 
-/// [`scheduled_run_provider_name`] and the [`RunModelSource`] it came from, off
-/// ONE creator read — the pair [`scheduled_run_refusal`] needs, resolved the way
-/// [`resolve_scheduled_provider`] resolves it.
+/// [`scheduled_run_provider_name`], the model beside it and the [`RunModelSource`]
+/// both came from, off ONE creator read — what [`scheduled_run_refusal`] and
+/// [`private_work_refusal`] need, resolved the way [`resolve_scheduled_provider`]
+/// resolves it. The model is empty when none is configured.
 async fn scheduled_run_model(
     job: &ScheduledJob,
     session_manager: &SessionManager,
-) -> (Option<String>, RunModelSource) {
+) -> (Option<String>, String, RunModelSource) {
     let binding = creator_binding(job, session_manager).await;
     let source = binding.source();
-    let name = match binding {
-        CreatorBinding::Bound { provider_name, .. } => Some(provider_name),
+    let (name, model) = match binding {
+        CreatorBinding::Bound {
+            provider_name,
+            model_config,
+        } => (
+            Some(provider_name),
+            model_config.map(|config| config.model_name),
+        ),
         CreatorBinding::NoCreator
         | CreatorBinding::NoProvider(_)
-        | CreatorBinding::Unreadable(..) => Config::global().get_biorouter_provider().ok(),
+        | CreatorBinding::Unreadable(..) => (Config::global().get_biorouter_provider().ok(), None),
     };
-    (name, source)
+    let model = model
+        .or_else(|| Config::global().get_biorouter_model().ok())
+        .unwrap_or_default();
+    (name, model, source)
+}
+
+/// Does this schedule belong to private work?
+///
+/// A schedule no chat made does not. One a chat made does when any of these holds:
+///
+/// * that chat is private;
+/// * that chat is gone, and whoever last armed the schedule could reach private
+///   work. A private chat's schedule records that, and nothing else is left to ask.
+///   A caller that could not reach private work cannot clear the record after the
+///   chat went: [`schedule_work`] refuses it a chat that cannot be read;
+/// * an earlier run of it started a chat that is private. This is what a schedule
+///   saved before the record existed has to show for itself.
+///
+/// A store that cannot answer is a yes. The reverse, a public schedule taken for a
+/// private one, costs the person one press ([`Scheduler::accept_public_model`]).
+///
+/// `armed_with_private_reach` is read off the JOB, never off the request that
+/// started this run: a person pressing Run now says nothing about where the
+/// schedule came from.
+async fn belongs_to_private_work(job: &ScheduledJob, session_manager: &SessionManager) -> bool {
+    let Some(creator_id) = job.creator_session_id.as_deref() else {
+        return false;
+    };
+    match session_manager.schedule_origin(creator_id, &job.id).await {
+        Ok(origin) => {
+            origin.private_run
+                || match origin.creator {
+                    Some(tier) => tier.is_private(),
+                    None => job.armed_with_private_reach == Some(true),
+                }
+        }
+        Err(error) => {
+            tracing::warn!(
+                job = %job.id,
+                "could not read where this schedule came from, so it counts as private work: \
+                 {error:#}"
+            );
+            true
+        }
+    }
+}
+
+/// The tier the model of a run has, from metadata alone: what
+/// `Provider::tier` will answer of the instance, asked before one is built. `None`
+/// when only the instance can say.
+///
+/// Not [`crate::workflow::privacy::declared_provider_tier`], which is the tier a
+/// provider ships at. A local provider can be configured at a public address, and a
+/// provider the person added can be a private one.
+async fn run_tier_before_building(
+    provider_name: &str,
+    model: &str,
+    source: RunModelSource,
+) -> Option<crate::privacy::ProviderTier> {
+    let (metadata, provider_type) = crate::providers::providers()
+        .await
+        .into_iter()
+        .find(|(metadata, _)| metadata.name == provider_name)?;
+    let tier = crate::model_setup::preview::preview_axes(&metadata, provider_type, model).tier;
+    // A chat's own model is restored at the address the chat saved, not the
+    // configured one.
+    let saved_address = source == RunModelSource::CreatorChat && metadata.tier.is_private();
+    (tier.is_private() || !saved_address).then_some(tier)
+}
+
+/// Would a run of `job` started now be refused for [`SCHEDULED_RUN_PRIVATE_WORK`],
+/// so that the person's resume or save is the decision it asks for?
+async fn waits_for_the_person(job: &ScheduledJob, session_manager: &SessionManager) -> bool {
+    if job.accepted_public_model == Some(true)
+        || !belongs_to_private_work(job, session_manager).await
+    {
+        return false;
+    }
+    let (name, model, source) = scheduled_run_model(job, session_manager).await;
+    let Some(name) = name else {
+        return false;
+    };
+    match run_tier_before_building(&name, &model, source).await {
+        Some(tier) => !tier.is_private(),
+        // Only a built model can say, and the last run built one.
+        None => job.last_error.as_deref() == Some(SCHEDULED_RUN_PRIVATE_WORK),
+    }
 }
 
 /// Would a run of `job` started NOW, on the standing `armed_with_private_reach`
@@ -2655,7 +2838,7 @@ async fn scheduled_run_model(
 /// Asked by a surface that answers "started" to a person before the run exists
 /// — `/schedule run` — so that it does not say a run began that
 /// [`execute_job`] is about to refuse. The same resolution and the same pure
-/// decision [`execute_job`] asks first, on the DECLARED tier. It is not the gate:
+/// decisions [`execute_job`] asks before it builds a provider. It is not the gate:
 /// the run asks again, of the model it resolves when it starts.
 pub async fn scheduled_run_preflight(
     job: &ScheduledJob,
@@ -2663,15 +2846,24 @@ pub async fn scheduled_run_preflight(
     enforced: bool,
     armed_with_private_reach: Option<bool>,
 ) -> Option<&'static str> {
-    let (name, source) = scheduled_run_model(job, session_manager).await;
+    let private_work = belongs_to_private_work(job, session_manager).await;
+    let (name, model, source) = scheduled_run_model(job, session_manager).await;
     // No provider anywhere: the run fails on its own, and that is not a
     // privacy refusal to predict.
     let name = name?;
-    scheduled_run_refusal(
+    if let Some(refusal) = scheduled_run_refusal(
         enforced,
         armed_with_private_reach,
         source,
         crate::workflow::privacy::declared_provider_tier(&name).await,
+    ) {
+        return Some(refusal);
+    }
+    private_work_refusal(
+        enforced,
+        private_work,
+        job.accepted_public_model,
+        run_tier_before_building(&name, &model, source).await,
     )
 }
 
@@ -2806,9 +2998,12 @@ async fn monthly_usage_limit_refusal(
         .map(|_| crate::agents::usage_limit::SCHEDULED_RUN_MONTH_LIMIT)
 }
 
+/// `standing` is the reach THIS run is held to: the job's own record for a timer
+/// tick, the request's for a Run now ([`Scheduler::run_now_armed`]).
 #[allow(clippy::too_many_lines)]
 async fn execute_job(
     job: ScheduledJob,
+    standing: Option<bool>,
     jobs: Arc<Mutex<JobsMap>>,
     job_id: String,
     cancel_token: CancellationToken,
@@ -2850,6 +3045,14 @@ async fn execute_job(
         return Err(ScheduledRunRefused(refusal).into());
     }
 
+    // Issue #56: whose work this is, read before the model is resolved, so a chat
+    // that goes in between still counts for what it was.
+    let private_work = Box::pin(belongs_to_private_work(
+        &job,
+        agent.config.session_manager.as_ref(),
+    ))
+    .await;
+
     // Issue #56 (§9.3 C2 / R5). The creating chat's model first, the global
     // default only as a fallback — see [`resolve_scheduled_provider`].
     let (provider_name, model_config, model_source) =
@@ -2871,9 +3074,24 @@ async fn execute_job(
     let tiers_enforced = crate::privacy::privacy_tiers_enabled();
     if let Some(refusal) = scheduled_run_refusal(
         tiers_enforced,
-        job.armed_with_private_reach,
+        standing,
         model_source,
         crate::workflow::privacy::declared_provider_tier(&provider_name).await,
+    ) {
+        return Err(ScheduledRunRefused(refusal).into());
+    }
+    // And the other direction: private work does not move to a public model
+    // because its chat went, unless the person said so.
+    if let Some(refusal) = private_work_refusal(
+        tiers_enforced,
+        private_work,
+        job.accepted_public_model,
+        Box::pin(run_tier_before_building(
+            &provider_name,
+            &model_config.model_name,
+            model_source,
+        ))
+        .await,
     ) {
         return Err(ScheduledRunRefused(refusal).into());
     }
@@ -2907,13 +3125,21 @@ async fn execute_job(
         }
     })
     .await?;
-    // The same question of the instance the bind below will use, before any
+    // The same two questions of the instance the bind below will use, before any
     // extension is added or any chat is made.
     if let Some(refusal) = scheduled_run_refusal(
         tiers_enforced,
-        job.armed_with_private_reach,
+        standing,
         model_source,
         agent_provider.tier(),
+    ) {
+        return Err(ScheduledRunRefused(refusal).into());
+    }
+    if let Some(refusal) = private_work_refusal(
+        tiers_enforced,
+        private_work,
+        job.accepted_public_model,
+        Some(agent_provider.tier()),
     ) {
         return Err(ScheduledRunRefused(refusal).into());
     }
@@ -3504,6 +3730,10 @@ impl SchedulerTrait for Scheduler {
         self.update_schedule_armed(sched_id, new_cron, armed_with_private_reach)
             .await
     }
+
+    async fn accept_public_model(&self, id: &str) -> Result<(), SchedulerError> {
+        self.accept_public_model(id).await
+    }
 }
 
 #[cfg(test)]
@@ -3581,6 +3811,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }
     }
 
@@ -3661,6 +3892,7 @@ mod tests {
                 overrides,
                 Box::pin(execute_job(
                     dormant_job(&job_id, &workflow_path),
+                    None,
                     Arc::new(Mutex::new(JobsMap::new())),
                     job_id.clone(),
                     CancellationToken::new(),
@@ -3988,6 +4220,7 @@ mod tests {
         let job = |source: &Path, owns: Option<bool>| ScheduledJob {
             owns_source: owns,
             armed_with_private_reach: None,
+            accepted_public_model: None,
             ..dormant_job("probe", source)
         };
 
@@ -4223,6 +4456,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         };
 
         scheduler.add_scheduled_job(job, true).await.unwrap();
@@ -4268,6 +4502,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         };
 
         scheduler.add_scheduled_job(job, true).await.unwrap();
@@ -4304,6 +4539,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }];
         fs::write(&storage_path, serde_json::to_string(&stored).unwrap()).unwrap();
 
@@ -4640,6 +4876,7 @@ mod tests {
             overrides,
             execute_job(
                 dormant_job(&job_id, &workflow),
+                None,
                 Arc::new(Mutex::new(JobsMap::new())),
                 job_id.clone(),
                 CancellationToken::new(),
@@ -4730,6 +4967,7 @@ mod tests {
             overrides,
             Box::pin(execute_job(
                 dormant_job(&job_id, &workflow),
+                None,
                 Arc::new(Mutex::new(JobsMap::new())),
                 job_id.clone(),
                 CancellationToken::new(),
@@ -4845,6 +5083,7 @@ mod tests {
                 overrides,
                 Box::pin(execute_job(
                     dormant_job(&job_id, &workflow),
+                    None,
                     Arc::new(Mutex::new(JobsMap::new())),
                     job_id.clone(),
                     CancellationToken::new(),
@@ -5354,6 +5593,7 @@ mod tests {
             overrides,
             Box::pin(execute_job(
                 dormant_job(MEDITATION_SCHEDULE_ID, &workflow),
+                None,
                 Arc::new(Mutex::new(JobsMap::new())),
                 MEDITATION_SCHEDULE_ID.to_string(),
                 CancellationToken::new(),
@@ -6243,6 +6483,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         };
         let prompt = scheduled_prompt(&job, &workflow);
         assert!(prompt.contains("2026-08-28T10:11:12+00:00"), "{prompt}");
@@ -6504,6 +6745,7 @@ mod privacy_c2_tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }
     }
 
@@ -6712,6 +6954,7 @@ mod file_watch_tests {
             last_attempt: None,
             owns_source: Some(false),
             armed_with_private_reach: None,
+            accepted_public_model: None,
         };
         write_jobs_file(&storage_path, &[job]).unwrap();
 
@@ -6786,6 +7029,7 @@ mod armed_standing_tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }
     }
 
@@ -6929,6 +7173,7 @@ mod armed_standing_tests {
         for text in [
             SCHEDULED_RUN_NEEDS_PRIVATE_REACH,
             SCHEDULED_RUN_CREATOR_GONE,
+            SCHEDULED_RUN_PRIVATE_WORK,
         ] {
             let text = text.to_lowercase();
             // Fixed text with no placeholder, and no provider's name in it.
@@ -7149,6 +7394,42 @@ mod armed_standing_tests {
         );
     }
 
+    /// The person's decision is recorded through the trait object too, and only on
+    /// a schedule that is waiting for it.
+    #[tokio::test]
+    async fn the_scheduler_records_the_persons_decision_through_its_trait_object() {
+        let temp_dir = tempdir().unwrap();
+        let storage_path = temp_dir.path().join("schedule.json");
+        let scheduler: Arc<dyn SchedulerTrait> = Scheduler::new(
+            storage_path.clone(),
+            Arc::new(SessionManager::new(temp_dir.path().to_path_buf())),
+        )
+        .await
+        .unwrap();
+        let workflow = create_test_workflow(temp_dir.path(), "trait-accepted");
+        let mut job = dormant_job("trait-accepted", &workflow);
+        job.creator_session_id = Some("20000101_1".to_string());
+        job.armed_with_private_reach = Some(true);
+        scheduler.add_scheduled_job(job, false).await.unwrap();
+        for (provider, recorded) in [("versa_azure", None), ("anthropic", Some(true))] {
+            crate::config::with_config_overrides(
+                HashMap::from([
+                    ("BIOROUTER_PROVIDER".to_string(), provider.to_string()),
+                    ("BIOROUTER_MODEL".to_string(), "probe-model".to_string()),
+                ]),
+                scheduler.accept_public_model("trait-accepted"),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                jobs_on_disk(&storage_path)[0].accepted_public_model,
+                recorded,
+                "default {provider}"
+            );
+        }
+        scheduler.accept_public_model("no-such-job").await.unwrap();
+    }
+
     /// Where the run asks, which no behavioural test here can see: a run that
     /// gets as far as a provider needs credentials a unit test does not have.
     /// Both questions must be asked before the run adds an extension, makes its
@@ -7195,6 +7476,15 @@ mod armed_standing_tests {
             at("resolve_scheduled_provider(") < asks[0],
             "the standing is asked of the model the run resolved"
         );
+        // And whose work it is, beside each of them.
+        let origin: Vec<usize> = body
+            .match_indices("private_work_refusal(")
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(origin.len(), 2, "execute_job asks whose work it is twice");
+        assert!(at("belongs_to_private_work(") < at("resolve_scheduled_provider("));
+        assert!(origin[0] < at("create_from_persisted("));
+        assert!(origin[0] < asks[1] && asks[1] < origin[1] && origin[1] < first_act);
     }
 
     /// A chat row in `sessions`: `provider` recorded on it, and classified
@@ -7484,6 +7774,9 @@ mod armed_standing_tests {
         assert_eq!(never_counted.run_count, 0, "saturates rather than wrapping");
     }
 }
+
+#[cfg(test)]
+mod private_origin_tests;
 
 #[cfg(test)]
 mod usage_limit_tests {

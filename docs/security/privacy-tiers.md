@@ -133,8 +133,18 @@ this section is the ledger.
     private model. Independent QA measured the gap each closes: with only the secret, re-time a
     schedule made from a public chat, delete that chat, and the next tick started a private chat
     on the default model; and, against the first repair, the same with the re-time left out.
+    The other direction is held too (2026-12-22). A run of a schedule that belongs to private work
+    never starts on a public model by itself: the chat it was made from is private, or that chat is
+    gone and the last standing recorded is `Some(true)`, or one of its earlier runs is a private
+    chat, or the store cannot say (`scheduler::private_work_refusal`). The run is refused before a
+    provider is built, and again of the built one before a chat exists. The person decides otherwise
+    by resuming or saving the schedule on the Scheduler page: those two routes, on the user-action
+    proof alone, record `ScheduledJob::accepted_public_model`, and only when the runs would be
+    refused without it. Run now, `/schedule resume`, an approval card and a stated private
+    capability record nothing. A row without the field, from an older file or an older program,
+    decides nothing, so its runs are refused. A public schedule whose chat is gone keeps running.
     ⚠ The daemon follows `schedule.json`, which a chat's shell can write, so the file remains a way
-    around these routes, the recorded standing included.
+    around these routes, the recorded standing and that decision included.
   - **The `/schedule` and `/loop` commands** answer to the same definition, with the chat they are
     typed into as the caller (2026-09-14). `Agent::reply` runs a slash command before any model
     call, and a public chat accepts a message from anything holding the secret, so the commands

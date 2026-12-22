@@ -8427,6 +8427,22 @@ export type ScheduleWorkflowRequest = {
 
 export type ScheduledJob = {
     /**
+     * Issue #56. Did the person decide that this schedule, which belongs to
+     * private work, runs on a public model from now on?
+     *
+     * `Some(true)` comes from [`Scheduler::accept_public_model`] alone: the
+     * daemon's routes ask for it after a resume or a save that carried the
+     * person's own proof, and it records only when the schedule's runs would be
+     * refused without it ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a
+     * chat, an approval card and a caller that states a private model never
+     * record it.
+     *
+     * `None` decides nothing, and such a run is refused. It is what every row
+     * written before this field reads as, and every row an older program wrote
+     * again.
+     */
+    accepted_public_model?: boolean | null;
+    /**
      * Issue #56. Could whoever last ARMED this schedule — created it, re-timed
      * it, resumed it, or scheduled its workflow — reach private work? A run
      * reads it back ([`scheduled_run_refusal`]).

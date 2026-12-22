@@ -139,6 +139,26 @@ settings:
   biorouter_model: "claude-sonnet-4-20250514"
 ```
 
+## Which model a run uses
+
+A schedule made in a chat runs on that chat's model. When the chat is deleted, or records no model, its runs use your default model instead. A schedule that no chat made always uses your default model.
+
+**A schedule that belongs to private work does not move to a public model on its own.** It belongs to private work when any of these is true:
+
+- The chat that made it is private.
+- That chat is gone, and the schedule was last set going from private work.
+- One of its earlier runs is a private chat.
+
+If the model a run would use is public, the run does not start and nothing is sent. The Scheduler page shows the reason on the job, and a schedule with a limited number of runs does not lose one.
+
+To let it run on your default model from then on, open the **Scheduler** page in the desktop app and resume the schedule, or choose **Edit** and save it, even without a change. Only you can decide this, so three things do not:
+
+- **Run now** is refused for the same reason.
+- `/schedule resume`, and resuming from an approval card in a chat, start the timer again but the runs are still refused.
+- A page opened with `biorouter serve` cannot do it, because the server cannot check that the request is yours.
+
+If you resumed or saved a public schedule on the Scheduler page and later delete the chat that made it, its next run is refused once in the same way, because Biorouter can no longer tell what that chat was. Resume it or save it again.
+
 ## Environment and credentials
 
 Scheduled jobs run in the same environment as the Biorouter server process. Make sure:
