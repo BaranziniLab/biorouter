@@ -118,6 +118,10 @@ struct Observation {
     pending: Option<Message>,
     note: String,
     outcome: Option<TerminalOutcome>,
+    /// The tier of the call that set the watch. A record saved before this was
+    /// written reads as public, so it wakes no chat that is on a private model.
+    #[serde(default)]
+    started_on: ProviderTier,
 }
 
 struct Record {
@@ -377,9 +381,9 @@ pub(super) async fn start(
     note: String,
     max_wait: u64,
     turn: &CancellationToken,
-    supplier: (String, [u8; 32]),
+    source: (String, [u8; 32], ProviderTier),
 ) -> Result<WatchStarted, String> {
-    let result = start_record(manager, session_id, plan, supplier, note, max_wait, turn).await;
+    let result = start_record(manager, session_id, plan, source, note, max_wait, turn).await;
     result.map_err(|_| "watch_job could not store the observation for this chat.".into())
 }
 
@@ -387,7 +391,7 @@ async fn start_record(
     manager: Arc<SessionManager>,
     session_id: &str,
     plan: WaitPlan,
-    (job_id, supplier): (String, [u8; 32]),
+    (job_id, supplier, started_on): (String, [u8; 32], ProviderTier),
     note: String,
     max_wait: u64,
     turn: &CancellationToken,
@@ -421,6 +425,7 @@ async fn start_record(
             pending: None,
             note: safe_text(&note),
             outcome: None,
+            started_on,
         },
     };
     record.event("Observation queued.");
@@ -803,6 +808,13 @@ async fn continue_chat(
         if stop.is_cancelled()
             || host.incarnation(session).await != Some(record.incarnation)
             || host.limit_notice(session).await.is_some()
+            || withheld(
+                host,
+                session,
+                record.observation.started_on,
+                Some(record.incarnation),
+            )
+            .await
         {
             return;
         }
@@ -811,7 +823,10 @@ async fn continue_chat(
                 return;
             }
         } else if !host.approvals_would_go_unseen(session).await {
-            match host.start_turn(session, &text).await {
+            match host
+                .start_turn(session, &text, record.observation.started_on)
+                .await
+            {
                 Err(error) if is_busy(&error) => continue,
                 _ => return,
             }
@@ -1373,6 +1388,7 @@ mod tests {
                 pending: None,
                 note: String::new(),
                 outcome: None,
+                started_on: ProviderTier::Public,
             },
         };
         sqlx::query(
@@ -1659,6 +1675,47 @@ mod tests {
                 "{prefix}Job observation {} ended with outcome matched. Transcript notice ID: {evidence}.",
                 record.id,
             )]);
+        }
+    }
+
+    /// The saved record carries the tier the watch was set on. One saved without
+    /// it reads as public, so it wakes no chat that is on a private model.
+    #[tokio::test]
+    async fn a_saved_watch_wakes_a_chat_only_on_the_tier_it_was_set_on() {
+        async fn continues(manager: &SessionManager, id: &str, active: bool) -> FakeHost {
+            let mut record = load_one(manager, id).await.unwrap().unwrap();
+            record.incarnation = 7;
+            let host = FakeHost::default();
+            host.set_turn_state(active, 0);
+            host.set_on_a_private_model();
+            let stop = CancellationToken::new();
+            continue_chat(&host, &record, &TerminalOutcome::Completed, &stop).await;
+            host
+        }
+        use super::super::watch_tests::FakeHost;
+        let dir = tempfile::tempdir().unwrap();
+        let manager = SessionManager::new(dir.path().to_path_buf());
+        let mut record = fixture(&manager).await;
+        record.observation.started_on = ProviderTier::Private;
+        record.save(open(&manager).await.unwrap()).await.unwrap();
+        for active in [false, true] {
+            let host = continues(&manager, &record.id, active).await;
+            assert_eq!(host.actions().len(), 1);
+            assert!(host.notices().is_empty());
+        }
+
+        let mut saved = serde_json::to_value(&record.observation).unwrap();
+        saved.as_object_mut().unwrap().remove("started_on").unwrap();
+        sqlx::query("UPDATE durable_job_watches SET observation = ? WHERE id = ?")
+            .bind(saved.to_string())
+            .bind(&record.id)
+            .execute(open(&manager).await.unwrap())
+            .await
+            .unwrap();
+        for active in [false, true] {
+            let host = continues(&manager, &record.id, active).await;
+            assert!(host.actions().is_empty(), "{:?}", host.actions());
+            assert_eq!(host.notices(), [NOT_RESUMED]);
         }
     }
 

@@ -1413,6 +1413,7 @@ async fn call_paced_tool(
             incarnation,
             prefixed_name,
             arguments.as_ref(),
+            cap.tier(),
             &cancellation_token,
             &mut result,
         )

@@ -1964,7 +1964,9 @@ async fn record_workflow_run(state: &Arc<AppState>, session_id: &str, request: &
         (status = 403, description = "Refused by a privacy boundary (issue #56 Task 58 / #47): \
                                       the named chat is private (or absent, and an unproven caller \
                                       is told the same thing for both) and the request carried no \
-                                      proof it came from the user (body = plain text). Or the \
+                                      proof it came from the user (body = plain text). A chat not \
+                                      marked private is answered the same way when a new turn there \
+                                      would run on a private model. Or the \
                                       request carried `conversation_so_far` for a chat whose Crew \
                                       access has ended: nothing was written, and the body is the \
                                       plain sentence the chat's next turn would be refused with"),
@@ -2063,6 +2065,17 @@ pub async fn reply(
         .turn_id
         .as_deref()
         .is_some_and(|id| state.knows_turn(&session_id, id));
+    let public_only = match crate::routes::session_reach::new_turn_reach(
+        &state,
+        &session_id,
+        known_turn,
+        &headers,
+    )
+    .await
+    {
+        Ok(public_only) => public_only,
+        Err(refusal) => return refusal.into_response(),
+    };
     let intent = (!known_turn && !initializing_child)
         .then(|| composer_intent(&request, &headers, proof))
         .flatten();
@@ -2295,7 +2308,7 @@ pub async fn reply(
             // Supplies the `session_type = "app"` telemetry label the three
             // completion counters have always reported.
             kind: crate::workspace::turn::TurnKind::Interactive,
-            public_only: false,
+            public_only,
         },
     };
 

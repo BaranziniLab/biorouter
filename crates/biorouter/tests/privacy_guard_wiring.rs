@@ -357,6 +357,21 @@ const REGISTRY: &[Guard] = &[
                        caller checked first. Plus its import",
             },
             Site {
+                file: SESSION_REACH,
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`new_turn_reach`, asked by `POST /reply` of a new turn before anything is \
+                       written. Plus its import",
+            },
+            Site {
+                file: "crates/biorouter/src/agents/code_execution_extension/watch.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`LiveHost::may_wake`, asked before a finished job or a job watch steers, \
+                       starts a turn in or adds a note to its own chat, on the tier the work \
+                       was started on",
+            },
+            Site {
                 file: "crates/biorouter/src/agents/workspace_extension.rs",
                 counts: c(1, 0, 0),
                 kind: SiteKind::Guard,
@@ -421,8 +436,36 @@ const REGISTRY: &[Guard] = &[
             },
         ],
     },
+    Guard {
+        ident: "has_no_model",
+        defined_in: "crates/biorouter/src/privacy/next_turn.rs",
+        decides: "whether a chat has no model at all, so a turn there can only say that no \
+                  provider is set. It lets a caller past `next_turn_is_public`, and only where \
+                  the turn then runs under `public_only`, which Gate B holds",
+        status: Status::Wired,
+        sites: &[Site {
+            file: SESSION_REACH,
+            counts: c(1, 0, 1),
+            kind: SiteKind::Guard,
+            what: "`new_turn_reach`, whose `Ok(true)` is the public-only limit. Plus its import",
+        }],
+    },
     // ------------------------------------------------------- the HTTP reach
     // gate. `session_id` is a request parameter, not a credential.
+    Guard {
+        ident: "new_turn_reach",
+        defined_in: SESSION_REACH,
+        decides: "whether an HTTP caller may start a new turn in a chat it reaches: a chat not \
+                  marked private whose next turn runs on a private model takes what a private \
+                  chat takes",
+        status: Status::Wired,
+        sites: &[Site {
+            file: "crates/biorouter-server/src/routes/reply.rs",
+            counts: c(1, 0, 0),
+            kind: SiteKind::Guard,
+            what: "`POST /reply`, for a request that names no turn the daemon knows",
+        }],
+    },
     Guard {
         ident: "session_reach",
         defined_in: SESSION_REACH,
@@ -579,9 +622,10 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/reply.rs",
-                counts: c(3, 5, 0),
+                counts: c(3, 6, 0),
                 kind: SiteKind::Guard,
-                what: "Two additional module qualifiers name incarnation checks. \
+                what: "Three additional module qualifiers name the incarnation checks and \
+                       `new_turn_reach`, its own row. \
                        `POST /reply`, which runs an agent turn with tools inside the named \
                        session, plus the explicit continuation takeover and group-abandon \
                        recovery mutation. `/agent/cancel` and `/agent/continuation/abandon` reach \
@@ -994,9 +1038,10 @@ const REGISTRY: &[Guard] = &[
         status: Status::WiredThrough("session_reach"),
         sites: &[Site {
             file: SESSION_REACH,
-            counts: c(8, 0, 0),
+            counts: c(9, 0, 0),
             kind: SiteKind::Guard,
-            what: "`session_reach` itself, which is this predicate plus the two lookups that \
+            what: "`new_turn_reach`, on the tier a new turn would run with; and \
+                   `session_reach` itself, which is this predicate plus the two lookups that \
                    feed it; and since QA's 2026-09-10 sweep `HttpCaller::admits` (a listing is \
                    the rows this decision admits, one at a time — the one spelling that both \
                    `lists_session` and, for running work, `lists_work` are) and \

@@ -869,13 +869,14 @@ pub fn turn_refusal(session: &Session) -> String {
     )
 }
 
-/// Gate B, for a turn another chat started on a reach that covers public work
-/// only: the chat uses a private model now, so the turn did not run. Shown in the
-/// chat it was started in; the caller gets [`workspace_out_of_reach`].
+/// Gate B, for a turn started on a reach that covers public work only, by another
+/// chat or by a caller outside this one: the chat uses a private model now, so the
+/// turn did not run. Shown in the chat it was started in; another chat gets
+/// [`workspace_out_of_reach`].
 pub fn public_only_turn_refusal() -> String {
     format!(
-        "Another chat, which can reach only public work, started a turn here. This chat now uses \
-         a private model, so {TURN_REFUSAL_MARKER}. Nothing about the chat has been changed."
+        "This turn was started by work that can reach only public models. This chat now uses a \
+         private model, so {TURN_REFUSAL_MARKER}. Nothing about the chat has been changed."
     )
 }
 

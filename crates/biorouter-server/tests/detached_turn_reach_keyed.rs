@@ -9,11 +9,13 @@ mod support;
 #[path = "../src/test_sandbox.rs"]
 mod test_sandbox;
 
+use axum::http::StatusCode;
 use biorouter::config::with_config_overrides;
 use biorouter::conversation::message::Message;
 use biorouter::privacy::refusal::workspace_out_of_reach;
 use biorouter::privacy::CallCapability;
 use biorouter::workspace_services::{DetachedTurnReach, WorkspaceServices};
+use biorouter_server::routes::session_reach::SESSION_OUT_OF_REACH;
 use biorouter_server::state::AppState;
 use biorouter_server::workspace::services::ServerWorkspaceServices;
 use support::*;
@@ -55,6 +57,23 @@ async fn a_public_caller_starts_no_private_turn_on_a_daemon_with_a_key() {
     .await;
     assert_eq!(answer, Err(workspace_out_of_reach()));
     assert_untouched(&state, &switched, &stub, Some("ollama")).await;
+
+    // `POST /reply` follows the same rule, and the person's own proof starts it.
+    for (id, provider) in [(&unbound, None), (&switched, Some("ollama"))] {
+        let answer =
+            with_config_overrides(configured(&stub, PRIVATE), reply(&state, id, None)).await;
+        assert_eq!(
+            answer,
+            (StatusCode::FORBIDDEN, SESSION_OUT_OF_REACH.to_string())
+        );
+        assert_untouched(&state, id, &stub, provider).await;
+    }
+    let proof = Some(("X-User-Action", USER_KEY));
+    let (status, body) =
+        with_config_overrides(configured(&stub, PRIVATE), reply(&state, &switched, proof)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    turn_ends(&state, &switched).await;
+    assert!(asked(&stub).await > 0);
 
     discard(&state, &unbound).await;
     discard(&state, &switched).await;

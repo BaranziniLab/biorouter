@@ -6,6 +6,9 @@
 //! caller that forgot to ask is refused as well: a caller that can reach only
 //! public work may not start a turn that runs on a private model.
 //!
+//! `POST /reply` starts a turn too, for a caller outside the daemon, and follows
+//! the same rule: the last tests here.
+//!
 //! ⚠ **Its own test binary**, for the reason `new_chat_no_user_key.rs` gives: the
 //! digest is a process-global `OnceLock`, and nothing here installs one. The
 //! keyed half is `detached_turn_reach_keyed.rs`.
@@ -17,14 +20,14 @@ mod test_sandbox;
 
 use std::sync::Arc;
 
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use biorouter::config::with_config_overrides;
 use biorouter::conversation::message::Message;
-use biorouter::model::ModelConfig;
 use biorouter::privacy::refusal::workspace_out_of_reach;
-use biorouter::privacy::{CallCapability, SessionClassification};
+use biorouter::privacy::{CallCapability, ProviderTier, SessionClassification};
 use biorouter::workspace_services::{DetachedTurnReach, WorkspaceServices};
 use biorouter_server::auth::{user_action_proof, UserActionProof};
+use biorouter_server::routes::session_reach::SESSION_REACH_NO_KEY;
 use biorouter_server::state::AppState;
 use biorouter_server::workspace::services::ServerWorkspaceServices;
 use biorouter_server::workspace::turn::{run_turn, TurnRequest};
@@ -90,14 +93,7 @@ async fn a_public_caller_starts_no_turn_in_a_cold_chat_that_records_a_private_mo
     let state = AppState::new().await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let id = chat(&state, dir.path(), "reach: cold private model").await;
-    state
-        .session_manager()
-        .update(&id)
-        .provider_name("ollama")
-        .model_config(ModelConfig::new_or_fail(PRIVATE))
-        .apply()
-        .await
-        .unwrap();
+    record(&state, &id, PRIVATE).await;
 
     assert_eq!(
         start(&state, &id, &stub, a_public_caller()).await,
@@ -186,7 +182,7 @@ async fn the_other_callers_still_start_their_turns() {
         (
             "a chat its own job watch wakes",
             PRIVATE,
-            DetachedTurnReach::OwnChat,
+            DetachedTurnReach::OwnChat(ProviderTier::Private),
             SessionClassification::Private,
         ),
     ] {
@@ -206,6 +202,118 @@ async fn the_other_callers_still_start_their_turns() {
         assert_eq!(row.privacy_tier, ends, "{label}");
         discard(&state, &id).await;
     }
+}
+
+/// A chat's own work wakes it on the tier that work was started on, so work that
+/// could reach only public models starts no turn on a private one.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn a_chats_own_public_work_starts_no_turn_on_a_private_model() {
+    assert_the_daemon_is_keyless();
+    let stub = stub_model_server().await;
+    let state = AppState::new().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let id = chat(&state, dir.path(), "reach: own public work").await;
+    bind(&state, &id, &stub, PRIVATE).await;
+
+    let reach = DetachedTurnReach::OwnChat(ProviderTier::Public);
+    assert_eq!(
+        start(&state, &id, &stub, reach).await,
+        Err(workspace_out_of_reach())
+    );
+    assert_untouched(&state, &id, &stub, Some("ollama")).await;
+
+    discard(&state, &id).await;
+}
+
+/// `POST /reply` with the daemon secret alone: a chat marked public whose next
+/// turn would run on a private model gets the answer a private chat gives.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn a_reply_with_no_private_reach_starts_no_turn_on_a_private_model() {
+    assert_the_daemon_is_keyless();
+    let state = AppState::new().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for (label, provider) in [
+        ("reply: live private model", Some("ollama")),
+        ("reply: recorded private model", Some("ollama")),
+        ("reply: private default", None),
+    ] {
+        let stub = stub_model_server().await;
+        let id = chat(&state, dir.path(), label).await;
+        match label {
+            "reply: live private model" => bind(&state, &id, &stub, PRIVATE).await,
+            "reply: recorded private model" => record(&state, &id, PRIVATE).await,
+            _ => {}
+        }
+        for header in [None, Some(("X-Caller-Provider", "anthropic"))] {
+            let answer =
+                with_config_overrides(configured(&stub, PRIVATE), reply(&state, &id, header)).await;
+            assert_eq!(
+                answer,
+                (StatusCode::FORBIDDEN, SESSION_REACH_NO_KEY.to_string()),
+                "{label}"
+            );
+            assert_untouched(&state, &id, &stub, provider).await;
+        }
+        discard(&state, &id).await;
+    }
+}
+
+/// The callers the rule leaves alone: one that states a private model, and any
+/// caller on a chat whose model is public.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn a_reply_within_reach_starts_its_turn() {
+    assert_the_daemon_is_keyless();
+    let state = AppState::new().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for (label, model, header, ends) in [
+        (
+            "reply: a caller on a private model",
+            PRIVATE,
+            Some(("X-Caller-Provider", "ollama")),
+            SessionClassification::Private,
+        ),
+        (
+            "reply: a public model",
+            PUBLIC,
+            None,
+            SessionClassification::Public,
+        ),
+    ] {
+        let stub = stub_model_server().await;
+        let id = chat(&state, dir.path(), label).await;
+        bind(&state, &id, &stub, model).await;
+        let (status, body) =
+            with_config_overrides(configured(&stub, PRIVATE), reply(&state, &id, header)).await;
+        assert_eq!(status, StatusCode::OK, "{label}: {body}");
+        turn_ends(&state, &id).await;
+        assert!(asked(&stub).await > 0, "{label}: no model ran");
+        let row = state
+            .session_manager()
+            .get_session(&id, false)
+            .await
+            .unwrap();
+        assert_eq!(row.privacy_tier, ends, "{label}");
+        discard(&state, &id).await;
+    }
+}
+
+/// A chat with no model bound, recorded or configured is not refused as private:
+/// the turn starts and says that no provider is set.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn a_reply_in_a_chat_with_no_model_says_that_none_is_set() {
+    assert_the_daemon_is_keyless();
+    let state = AppState::new().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let id = chat(&state, dir.path(), "reply: no model").await;
+    let (status, body) = reply(&state, &id, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Provider not set"), "{body}");
+    turn_ends(&state, &id).await;
+    discard(&state, &id).await;
 }
 
 /// With privacy tiers off nothing is refused.
@@ -233,7 +341,13 @@ async fn with_privacy_tiers_off_a_public_caller_starts_the_turn() {
         .await
         .unwrap();
     turn_ends(&state, &id).await;
-    assert!(asked(&stub).await > 0);
+    let first = asked(&stub).await;
+    assert!(first > 0);
+    let (status, body) =
+        with_config_overrides(configured(&stub, PRIVATE), reply(&state, &id, None)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    turn_ends(&state, &id).await;
+    assert!(asked(&stub).await > first);
 
     discard(&state, &id).await;
 }

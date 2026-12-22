@@ -12,7 +12,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::body::{to_bytes, Body};
+use axum::http::{Request, StatusCode};
 use biorouter::config::with_config_overrides;
+use biorouter::conversation::message::Message;
 use biorouter::execution::manager::AgentManager;
 use biorouter::model::ModelConfig;
 use biorouter::privacy::SessionClassification;
@@ -21,6 +24,7 @@ use biorouter::session::extension_data::{EnabledExtensionsState, ExtensionState}
 use biorouter::session::SessionType;
 use biorouter_server::state::AppState;
 use serde_json::json;
+use tower::ServiceExt;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -148,6 +152,40 @@ pub async fn turn_ends(state: &Arc<AppState>, id: &str) {
     })
     .await
     .expect("the turn did not end within a minute");
+}
+
+/// `POST /reply` with a new turn, holding the daemon secret alone or with
+/// `header` beside it.
+pub async fn reply(
+    state: &Arc<AppState>,
+    id: &str,
+    header: Option<(&str, &str)>,
+) -> (StatusCode, String) {
+    let mut request = Request::post("/reply").header("content-type", "application/json");
+    if let Some((name, value)) = header {
+        request = request.header(name, value);
+    }
+    let message = Message::user().with_text("hello");
+    let body = json!({ "session_id": id, "user_message": message }).to_string();
+    let response = biorouter_server::routes::reply::routes(state.clone())
+        .oneshot(request.body(Body::from(body)).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+/// Record a model in the chat's row and bind nothing.
+pub async fn record(state: &Arc<AppState>, id: &str, model: &str) {
+    state
+        .session_manager()
+        .update(id)
+        .provider_name("ollama")
+        .model_config(ModelConfig::new_or_fail(model))
+        .apply()
+        .await
+        .unwrap();
 }
 
 pub async fn discard(state: &Arc<AppState>, id: &str) {

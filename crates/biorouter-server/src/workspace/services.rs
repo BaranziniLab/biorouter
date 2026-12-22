@@ -814,6 +814,7 @@ impl biorouter::workspace_services::WorkspaceTurnLease for ServerTurnLease {
 mod tests {
     use super::*;
     use biorouter::model::ModelConfig;
+    use biorouter::privacy::ProviderTier;
     use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage};
     use biorouter::providers::errors::ProviderError;
     use biorouter::session::session_manager::SessionType;
@@ -1502,7 +1503,7 @@ mod tests {
             .start_detached_turn(
                 &session.id,
                 Message::user().with_text("hello"),
-                DetachedTurnReach::OwnChat,
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
             )
             .await
             .unwrap_err();
@@ -1558,7 +1559,7 @@ mod tests {
             services.start_detached_turn(
                 &session.id,
                 Message::user().with_text("hello"),
-                DetachedTurnReach::OwnChat,
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
             ),
         )
         .await
@@ -1604,7 +1605,7 @@ mod tests {
             .start_detached_turn(
                 &session.id,
                 Message::user().with_text("hello"),
-                DetachedTurnReach::OwnChat,
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
             )
             .await
             .unwrap();
@@ -1646,7 +1647,7 @@ mod tests {
             .start_detached_turn(
                 &child.id,
                 Message::user().with_text("steer"),
-                DetachedTurnReach::OwnChat,
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
             )
             .await
             .unwrap_err();
@@ -1693,7 +1694,7 @@ mod tests {
             .start_detached_turn(
                 &child_id,
                 Message::user().with_text("steer"),
-                DetachedTurnReach::OwnChat,
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
             )
             .await
             .unwrap_err();
@@ -1749,7 +1750,7 @@ mod tests {
             .start_detached_turn(
                 &child_id,
                 Message::user().with_text("steer"),
-                DetachedTurnReach::OwnChat,
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
             )
             .await
             .unwrap_err();
@@ -1816,7 +1817,7 @@ mod tests {
             .start_detached_turn(
                 &session_id,
                 Message::user().with_text("steer"),
-                DetachedTurnReach::OwnChat,
+                DetachedTurnReach::OwnChat(ProviderTier::Private),
             )
             .await
             .unwrap_err();

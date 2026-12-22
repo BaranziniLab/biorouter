@@ -76,15 +76,22 @@ pub enum DetachedTurnReach {
     /// Another chat starts the turn, on the capability its tool call was
     /// admitted with.
     Caller(crate::privacy::CallCapability),
-    /// The chat wakes itself (a job it is watching ended). Its own model decides
-    /// what it may reach, as on any turn of its own.
-    OwnChat,
+    /// The chat wakes itself: work it started earlier, such as a job it was
+    /// watching, has ended. The tier is the one that work was started on, not the
+    /// one the chat has now. A direct tool call can start such work too, and it
+    /// reaches public work only, whatever model the chat uses.
+    OwnChat(crate::privacy::ProviderTier),
 }
 
 impl DetachedTurnReach {
     /// Whether the turn may run only as a public one.
     pub fn is_public_only(&self) -> bool {
-        matches!(self, Self::Caller(cap) if cap.restricts_private_data())
+        match self {
+            Self::Caller(cap) => cap.restricts_private_data(),
+            Self::OwnChat(started_on) => {
+                !started_on.is_private() && crate::privacy::privacy_tiers_enabled()
+            }
+        }
     }
 }
 

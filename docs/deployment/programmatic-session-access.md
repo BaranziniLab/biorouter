@@ -149,7 +149,11 @@ curl -sN -H "X-Secret-Key: $SECRET" -H "X-Caller-Provider: $CALLER" \
 ### Drive the run as well as watch it
 
 `POST /reply` is gated by the same rule, so a script that starts a turn in a private chat needs the
-header too — not only the one that watches it:
+header too — not only the one that watches it. Since 1.96.1 the same holds for a chat that is not
+marked private yet but whose next turn would run on a private model: a chat you started or switched
+onto one and have not used, or one with no model of its own on a machine whose default is private.
+That model's first turn is what marks the chat private, so starting it needs the same header as a
+chat that is already marked. A refusal comes before anything is written or sent:
 
 ```bash
 curl -sN -H "Content-Type: application/json" \
@@ -176,7 +180,7 @@ one of them resolves the target's tier **before** it touches the session, so a r
 | `GET /sessions/{id}/export` | The same transcript, as a download. |
 | `GET /sessions/{id}/events` | The same transcript plus a live tail (SSE). |
 | `GET /diagnostics/{id}` | The same transcript in a zip, with this session's logs. |
-| `POST /reply` | Runs an agent turn, with tools, in the named session. |
+| `POST /reply` | Runs an agent turn, with tools, in the named session. A new turn is judged by the model it would run on as well as by the chat's mark. Attaching to a turn that is already known is a read and is judged by the mark alone. |
 | `POST /agent/continuation/recover` | Resumes a parked continuation. |
 | `POST /agent/resume` · `restart` · `stop` | Lifecycle control of the session's agent. |
 | `POST /agent/cancel` · `POST /agent/continuation/abandon` · `recover` | Stops or settles the session's running turn — **on a daemon that holds no user-action key only**, such as `biorouter serve` or a hand-run `biorouterd` ([SD-11](serve-decisions.md#sd-11--stop-works-on-a-daemon-with-no-key-steering-does-not-and-a-subagents-tab-stays-the-persons)). There they admit exactly the callers `POST /agent/stop` admits, a subagent's session excepted. `POST /interrupt` is **not** among them: it takes the proof on either kind of daemon, because injecting text into a turn already running is the one thing no other route on a keyless daemon can do. |

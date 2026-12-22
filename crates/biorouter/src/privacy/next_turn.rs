@@ -1,5 +1,5 @@
 //! What a chat's next turn runs with, for a caller that would start it from
-//! another chat (issue #56).
+//! outside the chat (issue #56).
 //!
 //! A chat's stored mark says what the chat holds. It is raised when a private
 //! model runs a turn there, not when that model is chosen, so a chat can be
@@ -56,6 +56,25 @@ pub async fn next_turn_is_public(row: &Session, live: Option<&Agent>) -> bool {
 /// configured default model is public.
 pub async fn default_model_is_public() -> bool {
     recorded_model_is_public(None, None).await
+}
+
+/// Whether the chat `row` describes has no model to run a turn on: none is bound,
+/// recorded or configured.
+///
+/// [`next_turn_is_public`] is false there, since it has no answer. A caller that
+/// starts the turn under [`public_only`] may treat such a chat as public: the turn
+/// ends saying that no provider is set, and Gate B ends it if a private one was
+/// set in the meantime.
+pub async fn has_no_model(row: &Session, live: Option<&Agent>) -> bool {
+    let bound = match live {
+        Some(agent) => agent.bound_model_provider().await.is_some(),
+        None => false,
+    };
+    !bound
+        && row.provider_name.is_none()
+        && crate::config::Config::global()
+            .get_biorouter_provider()
+            .is_err()
 }
 
 /// The tier of a model known only by name, from its provider's metadata. Nothing

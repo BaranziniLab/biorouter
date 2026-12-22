@@ -656,6 +656,20 @@ this section is the ledger.
   `workspace_send_prompt` with `wait` and `workspace_watch` judge the target again before they
   return anything. A private caller, and any caller with tiers off, is unchanged.
 
+  **Two more doors that start a turn ask the same question (1.96.1).** `POST /reply` asks
+  `routes::session_reach::new_turn_reach` of every new turn, before it writes, queues or locks anything:
+  a caller with neither the user-action proof nor a private capability gets a private chat's answer
+  when the turn would run on a private model, and a turn it may start carries the same limit to
+  Gate B. A chat's own finished job or job watch wakes it on the tier of the call that started that
+  work (`DetachedTurnReach::OwnChat(tier)`, `WatchHost::may_wake`), recorded with the job and in the
+  saved watch. A record with no tier reads as public. Work that may not wake the chat starts no
+  turn, steers none and adds nothing the model reads, and the person gets one notice
+  ([waiting on jobs](../agent-loop/waiting-on-jobs.md#get-a-finish-note)).
+
+  Unchanged by this: the HTTP routes that change a chat's model, tools or folder, or restart it,
+  without starting a turn. They judge the stored mark, and some share their gate with Stop on a
+  daemon that holds no key (SD-11), so they are a decision of their own.
+
   **Still open:**
 
   1. ~~**§7's WRITE row is implemented nowhere, so every wired write enforces VIS only.**~~
@@ -668,25 +682,21 @@ this section is the ledger.
      and never had). Widening the write rule is what settled the operator decision that had been
      outstanding against it: the public targets a private caller can reach are no longer only the
      ones it spawned itself, so the disclosure went from nice-to-have to load-bearing.
-  2. **`workspace_open { new: … }` implements none of §8.2's spawn matrix, and `new.prompt`
-     is now the sharpest edge of it.** A new session is minted PUBLIC (the schema default), so
-     a private-capability caller passing `new: { prompt: … }` puts private-origin text in front
-     of a public model with no first-crossing approval — the disclosure covers
-     `workspace_send_prompt` and `workspace_set_tools`, both of which name an existing
-     `session_id`, and a session that does not exist yet has no (caller, target) pair to key on.
-     `workspace_open` is not in the delegation tier's injected tool list, so this needs the
-     explicit Workspace Control opt-in.
+  2. **`workspace_open { new: … }` answers §8.2's spawn matrix for the prompt it carries, and not
+     for a chat opened without one.** Both directions of a seeded new chat are now asked about.
+     A private caller passing `new: { prompt: … }` raises the first-crossing approval showing the
+     text: `workspace_inspector`'s crossing check treats the call as a crossing outright, because
+     its target does not exist yet, and `record_new_session_crossing` records the pair once the
+     turn has started. Since 1.96.1 a public caller's `new.prompt` is refused, before the chat is
+     made, when the configured default model is private. The extensions it names are gated too
+     (above).
 
-     The older half of this item stands unchanged. §7's last row defers that form to §8.2. The extension dimension is now gated (above), but the **model** dimension
-     is not: `open_new_session` creates the session through `WorkspaceServices::start_session`,
-     which takes no capability and binds the machine default provider, and then optionally seeds it
-     with a detached turn carrying prompt text the model wrote. Since 1.96.1 a public caller's
-     `new.prompt` is refused, before the chat is made, when that default is private; the opposite
-     direction is still not asked about. §8.2's hard refusal (public parent,
-     private child) and its approval (private parent, public child) live in `subagent_tool.rs` and
-     are reached only by the `subagent` tool. This is the exact route DR-19's own refusal names —
-     *"they can start a new chat on it and give it the task directly"* — with the model, rather than
-     the user, taking it.
+     What stays open is the form with **no prompt**: `open_new_session` creates the chat through
+     `WorkspaceServices::start_session`, which takes no capability and binds the machine default, so
+     a public caller can still open an empty chat on a private default. It can start no turn in that
+     chat, change it or steer it, because each of those is judged as above. The model a new chat
+     gets is the configured default whatever the caller's own model is; only the `subagent` tool
+     chooses a child's model, under §8.2's refusal and approval in `subagent_tool.rs`.
   3. **DR-16's upward capability raise was HTTP-only. Both model-facing halves are now closed —
      as refusals, not as proof checks.** ⚠ **This item asserted the opposite until 2026-09-12 and
      was, by then, wrong twice over**; it is kept rather than deleted because the *shape* of the
