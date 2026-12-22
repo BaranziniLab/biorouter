@@ -401,8 +401,8 @@ jobs:
   # did, and refuses a hostname call in what it compiles. The hostname clippy
   # also saw a few production branches that the tests' features turn off; the
   # `socket-gate` job below refuses the call there. On a Mac the one pass used
-  # 0.70 of the processor time of the two, so expect 11 to 12 minutes here. That
-  # is an estimate until a hosted run gives the number.
+  # 0.70 of the processor time of the two. Here it took 11.2 of the job's 12.7
+  # minutes in run 51072592747 (2026-12-22), against 16.1 for the job before.
   cross-check:
     timeout-minutes: 40
     needs: changes
@@ -649,8 +649,8 @@ jobs:
         run: cargo test --workspace --lib --locked --no-fail-fast
 
       # Two gates for main, nightly, dispatches and `ci:full`. On a labelled
-      # pull request each lib part runs one of them, the longer one in the part
-      # that ends sooner (280 s and 452 s in run 50944550290, 2026-12-22). Each
+      # pull request each lib part runs one of them, so that neither runs both
+      # (280 s and 452 s in run 50944550290, 2026-12-22). Each
       # `if:` names the one part that skips the gate, so `all` runs both and so
       # would a part added later.
       #
@@ -679,11 +679,11 @@ jobs:
   # for 20 minutes, mostly with main-branch runs). Rust, Frontend and
   # no-ai-coauthor alone can hold 18 of the 20 for one pull request, and the
   # workflows that start by path (apps smoke, session storage, dictation
-  # accuracy, Copilot native) come on top. A fourth shard was worked out on
-  # 2026-12-22 and left out: it takes a slot and about 7 runner minutes, and the
-  # library jobs and the Windows job would then end last, by estimate half a
-  # minute to a minute sooner (docs/testing/continuous-integration.md, "What to
-  # expect").
+  # accuracy, Copilot native) come on top. A fourth shard was left out: it
+  # takes a slot and one more build of about 10 minutes, and in run 51072592747
+  # (2026-12-22) a library job took 17.9 minutes, against 18.3 for the longest
+  # shard, so the last required check would hardly come sooner
+  # (docs/testing/continuous-integration.md, "What the first run took").
   integration:
     name: integration (ubuntu, ${{ matrix.shard }}/${{ github.event_name == 'pull_request' && 3 || 1 }})
     timeout-minutes: 75
