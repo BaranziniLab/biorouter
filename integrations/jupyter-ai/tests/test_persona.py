@@ -1,7 +1,6 @@
 import asyncio
 import os
 import sys
-import tomllib
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -91,11 +90,10 @@ class BioRouterPersonaTest(unittest.TestCase):
 
     def test_manifest_registers_persona(self):
         manifest = Path(__file__).parents[1] / "pyproject.toml"
-        project = tomllib.loads(manifest.read_text())["project"]
-
-        self.assertEqual(
-            project["entry-points"]["jupyter_ai.personas"]["biorouter-acp"],
-            "jupyter_ai_biorouter.persona:BioRouterAcpPersona",
+        self.assertRegex(
+            manifest.read_text(),
+            r'(?m)^\[project\.entry-points\."jupyter_ai\.personas"\]\n'
+            r'biorouter-acp = "jupyter_ai_biorouter\.persona:BioRouterAcpPersona"$',
         )
 
 

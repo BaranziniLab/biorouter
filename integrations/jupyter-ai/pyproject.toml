@@ -4,12 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jupyter-ai-biorouter"
-version = "0.1.0"
+version = "0.2.0"
 description = "Jupyter AI persona for the Biorouter ACP (Agent Client Protocol) agent"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
-  "jupyter-ai-acp-client>=0.1.5,<0.2.0",
+  "jupyter-ai-acp-client==0.1.5",
   "jupyter-ai-persona-manager>=0.0.11,<0.1.0",
 ]
 
