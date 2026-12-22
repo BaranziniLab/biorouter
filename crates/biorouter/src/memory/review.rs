@@ -80,15 +80,30 @@ pub struct ApprovalClaim {
     pub write_id: String,
 }
 
-pub(crate) async fn ensure_schema(pool: &Pool<Sqlite>) -> Result<()> {
-    let mut tx = pool.begin().await?;
-    for statement in [
+async fn prepare_review_cursor(tx: &mut Transaction<'_, Sqlite>) -> Result<()> {
+    // On reopen the cursor table already exists, so CREATE IF NOT EXISTS
+    // can pin a read snapshot. Reserve the writer before a concurrent startup
+    // can commit and make our first insert fail with SQLITE_BUSY_SNAPSHOT.
+    sqlx::query("UPDATE schema_version SET version = version WHERE 0")
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query(
         r#"
         CREATE TABLE IF NOT EXISTS memory_review_cursor (
             singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
             source_id TEXT
         )
         "#,
+    )
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+pub(crate) async fn ensure_schema(pool: &Pool<Sqlite>) -> Result<()> {
+    let mut tx = pool.begin().await?;
+    prepare_review_cursor(&mut tx).await?;
+    for statement in [
         "INSERT OR IGNORE INTO memory_review_cursor(singleton) VALUES (1)",
         r#"
         CREATE TABLE IF NOT EXISTS memory_source_versions (

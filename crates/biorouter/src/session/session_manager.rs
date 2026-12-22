@@ -20049,33 +20049,41 @@ mod tests {
 
     #[tokio::test]
     async fn reopen_repairs_sparse_memory_triggers_before_message_id_backfill() -> Result<()> {
+        const EDIT_SQL: &str = "SELECT sql FROM sqlite_master
+             WHERE type = 'trigger' AND name = 'memory_revision_edit'";
+
         let temp = TempDir::new()?;
         let sm = SessionManager::new(temp.path().into());
         let chat = sm
             .create_session(temp.path().into(), "Sparse".into(), SessionType::User)
             .await?;
-        let pool = sm.storage.pool().await?;
-        // Reproduce the precise trigger a previous build left on a sparse table.
-        let edit: String = sqlx::query_scalar(
-            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'memory_revision_edit'",
-        )
-        .fetch_one(pool)
-        .await?;
+        // Keep the schema changes on one connection. Another pool connection
+        // may still know the original trigger when preparing its replacement.
+        let mut tx = sm.storage.pool().await?.begin().await?;
+        let edit: String = sqlx::query_scalar(EDIT_SQL).fetch_one(&mut *tx).await?;
         sqlx::query("DROP TRIGGER memory_revision_edit")
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
         sqlx::query("ALTER TABLE messages DROP COLUMN role")
-            .execute(pool)
+            .execute(&mut *tx)
             .await?;
         sqlx::query(
             "INSERT INTO messages (session_id, content_json, created_timestamp) VALUES (?, '[]', 0)",
         )
         .bind(&chat.id)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
-        sqlx::query(&edit).execute(pool).await?;
+        sqlx::query(&edit).execute(&mut *tx).await?;
+        tx.commit().await?;
         let revision = sm.memory_source_revision(&chat.id).await?.unwrap();
         sm.close().await;
+
+        let db = temp.path().join(SESSIONS_FOLDER).join(DB_NAME);
+        let staged = raw_pool(&db).await;
+        assert!(!SessionStorage::table_has_column(&staged, "messages", "role").await?);
+        let restored: String = sqlx::query_scalar(EDIT_SQL).fetch_one(&staged).await?;
+        assert_eq!(restored, edit);
+        staged.close().await;
 
         let reopened = SessionManager::new(temp.path().into());
         let updated = reopened.memory_source_revision(&chat.id).await?.unwrap();

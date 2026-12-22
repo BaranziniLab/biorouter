@@ -38,6 +38,45 @@ async fn publish(sm: &SessionManager, id: &str, draft: NewDraft) -> Draft {
 }
 
 #[tokio::test]
+async fn schema_start_reserves_the_writer_before_reading_an_existing_cursor() -> Result<()> {
+    use sqlx::{ConnectOptions, Connection};
+
+    let dir = TempDir::new()?;
+    let sm = SessionManager::new(dir.path().to_owned());
+    let options = sm.storage().pool().await?.connect_options();
+    let mut opener = options.connect().await?;
+    let mut other = options
+        .as_ref()
+        .clone()
+        .busy_timeout(std::time::Duration::ZERO)
+        .connect()
+        .await?;
+    for conn in [&mut opener, &mut other] {
+        let rows = sqlx::query_scalar::<_, i64>("SELECT singleton FROM memory_review_cursor")
+            .fetch_all(conn)
+            .await?;
+        assert_eq!(rows, [1]);
+    }
+
+    let mut tx = opener.begin().await?;
+    prepare_review_cursor(&mut tx).await?;
+    let attempt = sqlx::query("BEGIN IMMEDIATE").execute(&mut other).await;
+    if attempt.is_ok() {
+        sqlx::query("ROLLBACK").execute(&mut other).await?;
+    }
+    tx.rollback().await?;
+
+    let error = attempt.expect_err("a second writer slipped into memory schema setup");
+    let db = error.as_database_error().expect("SQLite lock error");
+    assert_eq!(db.code().as_deref(), Some("5"), "{error}");
+
+    // The same connection can write as soon as setup releases its reservation.
+    sqlx::query("BEGIN IMMEDIATE").execute(&mut other).await?;
+    sqlx::query("ROLLBACK").execute(&mut other).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_same_revision_has_one_producer_and_pending_stays_private() {
     let (_dir, sm, id, draft) = fixture().await;
     let revision = sm.memory_source_revision(&id).await.unwrap().unwrap();
