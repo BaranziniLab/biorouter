@@ -364,7 +364,10 @@ describe('DocumentPreview', () => {
         ) {}
 
         observe() {
-          resize.push((width) => this.callback([{ contentRect: { width } }]));
+          const measure = (width: number) => this.callback([{ contentRect: { width } }]);
+          resize.push(measure);
+          // The preview can be visible before a page subscribes to its initial measurement.
+          measure(480);
         }
 
         disconnect() {}
@@ -373,7 +376,6 @@ describe('DocumentPreview', () => {
     );
     render(<DocumentPreview file={documentFile('pdf')} resolvedTheme="light" isResizing={false} />);
     await screen.findByLabelText('preview.pdf PDF preview');
-    act(() => resize.forEach((to) => to(480)));
     const page = screen.getByLabelText('Page 1 of 2');
     await waitFor(() => expect(page.querySelector('.textLayer')).toHaveTextContent('Page text'));
     const span = page.querySelector('.textLayer span');
