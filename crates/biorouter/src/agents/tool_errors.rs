@@ -56,6 +56,8 @@
 //! keeps the classification for the detectors while leaving the model's view of
 //! the text byte-identical.
 
+use std::collections::HashSet;
+
 use once_cell::sync::Lazy;
 use regex::Regex;
 use rmcp::model::{CallToolResult, Content, ErrorCode, ErrorData, RawContent};
@@ -422,11 +424,43 @@ pub fn classify_original(result: &ToolResult<CallToolResult>) -> Option<ToolErro
     }
 }
 
+/// Why a tool call inside a script never ran.
+///
+/// Written on the call's record in the script's result as `refused`, beside the
+/// typed `failure`, because a refusal and a failure of the tool ask different
+/// things of the model: a refused call must not be written another way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InnerRefusal {
+    /// One of Biorouter's own rules, or a standing choice of the person's or
+    /// their organization's, does not allow it. What the rule looks at can
+    /// change, as when a chat that was not on screen is opened.
+    Guard,
+    /// It needed a person's approval and did not get it: they said no, did not
+    /// answer, or could not be asked.
+    Approval,
+    /// It kept getting nowhere in script after script
+    /// (`tool_monitor::stopped_inner_tools`).
+    Repeated,
+}
+
+impl InnerRefusal {
+    /// Did Biorouter refuse the call by itself, with nobody asked?
+    pub fn is_biorouters_own(self) -> bool {
+        matches!(self, Self::Guard | Self::Repeated)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct NestedToolFailure {
     pub tool_name: String,
     pub arguments: Option<String>,
     pub error: ToolError,
+    /// Set when the call was refused and never ran. Absent on a record written
+    /// before refusals were marked.
+    pub refused: Option<InnerRefusal>,
+    /// Tells two errors apart when their text is kept out of the record.
+    pub error_mark: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -499,8 +533,39 @@ pub fn nested_tool_failures(
                     .and_then(Value::as_str)
                     .map(|args| args.chars().take(2048).collect()),
                 error,
+                refused: record
+                    .get("refused")
+                    .and_then(|refused| InnerRefusal::deserialize(refused).ok()),
+                error_mark: record
+                    .get("error_mark")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
             })
         })
+        .collect()
+}
+
+/// The tools that answered at least one of a script's calls, whether or not the
+/// script itself returned.
+pub fn nested_tools_that_worked(
+    tool_name: &str,
+    result: &ToolResult<CallToolResult>,
+) -> HashSet<String> {
+    let Ok(call) = result else {
+        return HashSet::new();
+    };
+    if !super::code_execution_extension::is_execute_code_call(tool_name) {
+        return HashSet::new();
+    }
+    call.meta
+        .as_ref()
+        .and_then(|meta| meta.get("biorouter/tool-calls"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|record| record.get("status").and_then(Value::as_str) == Some("ok"))
+        .filter_map(|record| record.get("tool").and_then(Value::as_str))
+        .map(|name| name.trim().chars().take(256).collect())
         .collect()
 }
 

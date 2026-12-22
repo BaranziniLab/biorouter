@@ -9,6 +9,7 @@ use tokio_util::sync::CancellationToken;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::agents::extension_manager::GuardRefusal;
 use crate::agents::types::SharedProvider;
 
 /// The ONE refusal from [`ComputerUseConsent::status`] that re-asking can never
@@ -62,8 +63,8 @@ pub(crate) fn refuse_unless_a_window_holds(session_id: &str) -> Result<()> {
         .and_then(|services| services.browser_route_refusal(session_id))
     {
         None => Ok(()),
-        Some(BrowserChannelError::NoDesktop) => bail!(NO_WINDOW),
-        Some(_) => bail!(CHAT_NOT_ON_SCREEN),
+        Some(BrowserChannelError::NoDesktop) => Err(GuardRefusal::approval(NO_WINDOW)),
+        Some(_) => Err(GuardRefusal::approval(CHAT_NOT_ON_SCREEN)),
     }
 }
 
@@ -94,7 +95,7 @@ without Copilot, and tell the person if the task needs the desktop.";
 
 /// Refuse before a card is raised where nobody could ever answer it.
 pub(crate) fn refuse_without_an_approver(available: bool) -> Result<()> {
-    ensure!(available, NO_APPROVER);
+    ensure!(available, GuardRefusal::approval(NO_APPROVER));
     Ok(())
 }
 
@@ -170,11 +171,11 @@ pub fn refuse_secret_text(tool: &str, arguments: Option<&rmcp::model::JsonObject
         .and_then(serde_json::Value::as_str)
         .unwrap_or_default();
     if let Some((_, kinds)) = crate::guardrails::secret_output::redact_text(text) {
-        bail!(
+        return Err(GuardRefusal::guard(format!(
             "This text looks like a secret ({}), so Biorouter Copilot will not type it into an \
              app. Ask the person to enter it themselves.",
             kinds.join(", ")
-        );
+        )));
     }
     Ok(())
 }
@@ -405,7 +406,7 @@ impl ComputerUseConsent {
         provider: &SharedProvider,
     ) -> Result<ComputerUseStatus> {
         if !self.execution_allowed.load(Ordering::Acquire) {
-            return Err(ModeForbidsComputerUse.into());
+            return Err(GuardRefusal::mark(ModeForbidsComputerUse.into()));
         }
         let scope = Self::scope(session, provider).await?;
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -624,22 +625,22 @@ impl ComputerUseConsent {
         needed: ComputerUseGrant,
         cancel: &CancellationToken,
     ) -> Result<ComputerUsePermit> {
-        ensure!(!crate::user_surface::no_human_surface(), "{APPROVAL_REQUIRED}: Biorouter Copilot must run within its approved chat request; an identity-free API call cannot consume a chat's grant");
+        ensure!(!crate::user_surface::no_human_surface(), GuardRefusal::approval(format!("{APPROVAL_REQUIRED}: Biorouter Copilot must run within its approved chat request; an identity-free API call cannot consume a chat's grant")));
         if !self.execution_allowed.load(Ordering::Acquire) {
-            return Err(ModeForbidsComputerUse.into());
+            return Err(GuardRefusal::mark(ModeForbidsComputerUse.into()));
         }
         let status = self.status(session, provider).await?;
         let (expected_scope, expected_task) = {
             let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
             ensure!(
                 state.task.is_some(),
-                "Biorouter Copilot requires an active chat request"
+                GuardRefusal::guard("Biorouter Copilot requires an active chat request")
             );
             ensure!(
                 !state.stopped,
-                "Biorouter Copilot is stopped. Use the chat's Allow control button to start a new task."
+                GuardRefusal::approval("Biorouter Copilot is stopped. Use the chat's Allow control button to start a new task.")
             );
-            ensure!(state.task_binding == state.scope, "The model changed during this request. Start a new request before using Biorouter Copilot.");
+            ensure!(state.task_binding == state.scope, GuardRefusal::guard("The model changed during this request. Start a new request before using Biorouter Copilot."));
             state.requested = true;
             state.activity_id = state.task.clone();
             (state.scope.clone(), state.task.clone())
@@ -651,24 +652,36 @@ impl ComputerUseConsent {
                 notified.as_mut().enable();
                 {
                     let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
-                    ensure!(!state.stopped, "Biorouter Copilot was stopped or declined");
+                    ensure!(
+                        !state.stopped,
+                        GuardRefusal::approval("Biorouter Copilot was stopped or declined")
+                    );
                     ensure!(
                         state.scope == expected_scope,
-                        "Biorouter Copilot destination changed while awaiting approval"
+                        GuardRefusal::approval(
+                            "Biorouter Copilot destination changed while awaiting approval"
+                        )
                     );
                     ensure!(
                         state.task == expected_task,
-                        "Biorouter Copilot request changed while awaiting approval"
+                        GuardRefusal::approval(
+                            "Biorouter Copilot request changed while awaiting approval"
+                        )
                     );
                     if let Some(grant) = state.grant.as_ref().filter(|g| !g.cancel.is_cancelled()) {
-                        ensure!(grant.level.covers(needed), "{LOOK_ONLY_REFUSAL}");
+                        ensure!(
+                            grant.level.covers(needed),
+                            GuardRefusal::approval(LOOK_ONLY_REFUSAL)
+                        );
                         let desktop = desktop().lock().unwrap_or_else(|e| e.into_inner());
                         ensure!(
                             desktop
                                 .owner
                                 .as_ref()
                                 .is_some_and(|(owner, _)| owner == &self.identity),
-                            "Biorouter Copilot control belongs to another task"
+                            GuardRefusal::guard(
+                                "Biorouter Copilot control belongs to another task"
+                            )
                         );
                         return Ok(ComputerUsePermit {
                             generation: grant.generation.clone(),
@@ -679,7 +692,10 @@ impl ComputerUseConsent {
                     }
                 }
                 tokio::select! {
-                    _ = cancel.cancelled() => { self.revoke(); bail!("Biorouter Copilot cancelled while awaiting consent") },
+                    _ = cancel.cancelled() => {
+                        self.revoke();
+                        return Err(GuardRefusal::approval("Biorouter Copilot cancelled while awaiting consent"));
+                    },
                     _ = &mut notified => {}
                 }
             }
@@ -688,10 +704,10 @@ impl ComputerUseConsent {
             Ok(result) => result,
             Err(_) => {
                 self.revoke();
-                bail!(
+                Err(GuardRefusal::approval(format!(
                     "{APPROVAL_REQUIRED}: Timed out waiting for approval. {}",
                     status.disclosure
-                )
+                )))
             }
         }
     }
@@ -791,6 +807,7 @@ pub(crate) fn collect_endpoints(value: &serde_json::Value, endpoints: &mut Vec<S
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::agents::tool_errors::InnerRefusal;
     use crate::privacy::ProviderTier;
     use crate::providers::base::{Provider, ProviderMetadata, ProviderUsage};
 
@@ -1110,7 +1127,10 @@ pub(crate) mod tests {
         let refused =
             crate::user_surface::without_human_surface(consent.permit("chat", &provider, &cancel))
                 .await;
-        assert!(refused.is_err());
+        assert_eq!(
+            GuardRefusal::refused(&refused.err().unwrap()),
+            Some(InnerRefusal::Approval)
+        );
         assert!(!consent.status("chat", &provider).await.unwrap().requested);
         grant(&consent, "chat", &provider).await;
         assert!(crate::user_surface::without_human_surface(
@@ -1119,7 +1139,13 @@ pub(crate) mod tests {
         .await
         .is_err());
         consent.set_mode(crate::config::BioRouterMode::Chat);
-        assert!(consent.permit("chat", &provider, &cancel).await.is_err());
+        let permit = consent.permit("chat", &provider, &cancel).await;
+        // What dispatch reads first, before it asks for the permit.
+        let status = consent.status("chat", &provider).await;
+        for refused in [permit.err().unwrap(), status.err().unwrap()] {
+            assert_eq!(GuardRefusal::refused(&refused), Some(InnerRefusal::Guard));
+            assert!(refused.downcast_ref::<ModeForbidsComputerUse>().is_some());
+        }
     }
 
     #[tokio::test]
@@ -1203,7 +1229,12 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(waiting.await.err().unwrap().to_string(), LOOK_ONLY_REFUSAL);
+        let refused = waiting.await.err().unwrap();
+        assert_eq!(refused.to_string(), LOOK_ONLY_REFUSAL);
+        assert_eq!(
+            GuardRefusal::refused(&refused),
+            Some(InnerRefusal::Approval)
+        );
         drop(_task);
         let _task = consent.task_guard();
         consent.bind_task("chat", &provider).await.unwrap();
@@ -1304,11 +1335,14 @@ pub(crate) mod tests {
                 .is_err()
         );
         consent.revoke();
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
-                .await
-                .unwrap()
-                .is_err()
+        let declined = tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+            .await
+            .unwrap()
+            .err()
+            .unwrap();
+        assert_eq!(
+            GuardRefusal::refused(&declined),
+            Some(InnerRefusal::Approval)
         );
     }
     #[test]

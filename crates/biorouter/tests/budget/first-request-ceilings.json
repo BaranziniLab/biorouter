@@ -3,9 +3,9 @@
   "rosters": {
     "cli-default": {
       "macos": {
-        "total": 28206,
+        "total": 28230,
         "system": 9857,
-        "tools": 18349,
+        "tools": 18373,
         "tool_count": 21,
         "blocks": {
           "identity": 76,
@@ -92,7 +92,7 @@
         },
         "per_tool": {
           "a2ui__present_surface": 229,
-          "code_execution__execute_code": 795,
+          "code_execution__execute_code": 819,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -115,9 +115,9 @@
         }
       },
       "linux": {
-        "total": 28205,
+        "total": 28229,
         "system": 9856,
-        "tools": 18349,
+        "tools": 18373,
         "tool_count": 21,
         "blocks": {
           "identity": 76,
@@ -204,7 +204,7 @@
         },
         "per_tool": {
           "a2ui__present_surface": 229,
-          "code_execution__execute_code": 795,
+          "code_execution__execute_code": 819,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -227,9 +227,9 @@
         }
       },
       "windows": {
-        "total": 28160,
+        "total": 28184,
         "system": 9811,
-        "tools": 18349,
+        "tools": 18373,
         "tool_count": 21,
         "blocks": {
           "identity": 76,
@@ -316,7 +316,7 @@
         },
         "per_tool": {
           "a2ui__present_surface": 229,
-          "code_execution__execute_code": 795,
+          "code_execution__execute_code": 819,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -847,9 +847,9 @@
     },
     "cli-small-local": {
       "macos": {
-        "total": 28661,
+        "total": 28685,
         "system": 10469,
-        "tools": 18192,
+        "tools": 18216,
         "tool_count": 20,
         "blocks": {
           "identity": 76,
@@ -956,7 +956,7 @@
         },
         "per_tool": {
           "a2ui__present_surface": 229,
-          "code_execution__execute_code": 795,
+          "code_execution__execute_code": 819,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -978,9 +978,9 @@
         }
       },
       "linux": {
-        "total": 28660,
+        "total": 28684,
         "system": 10468,
-        "tools": 18192,
+        "tools": 18216,
         "tool_count": 20,
         "blocks": {
           "identity": 76,
@@ -1087,7 +1087,7 @@
         },
         "per_tool": {
           "a2ui__present_surface": 229,
-          "code_execution__execute_code": 795,
+          "code_execution__execute_code": 819,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -1109,9 +1109,9 @@
         }
       },
       "windows": {
-        "total": 28615,
+        "total": 28639,
         "system": 10423,
-        "tools": 18192,
+        "tools": 18216,
         "tool_count": 20,
         "blocks": {
           "identity": 76,
@@ -1218,7 +1218,7 @@
         },
         "per_tool": {
           "a2ui__present_surface": 229,
-          "code_execution__execute_code": 795,
+          "code_execution__execute_code": 819,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -1242,9 +1242,9 @@
     },
     "subagent": {
       "macos": {
-        "total": 15536,
+        "total": 15560,
         "system": 2324,
-        "tools": 13212,
+        "tools": 13236,
         "tool_count": 32,
         "blocks": {
           "identity": 48,
@@ -1283,7 +1283,7 @@
         },
         "per_tool": {
           "a2ui__present_surface": 226,
-          "code_execution__execute_code": 792,
+          "code_execution__execute_code": 816,
           "code_execution__job": 343,
           "code_execution__modules": 563,
           "code_execution__wait_for": 921,
@@ -1317,9 +1317,9 @@
         }
       },
       "linux": {
-        "total": 15536,
+        "total": 15560,
         "system": 2324,
-        "tools": 13212,
+        "tools": 13236,
         "tool_count": 32,
         "blocks": {
           "identity": 48,
@@ -1358,7 +1358,7 @@
         },
         "per_tool": {
           "a2ui__present_surface": 226,
-          "code_execution__execute_code": 792,
+          "code_execution__execute_code": 816,
           "code_execution__job": 343,
           "code_execution__modules": 563,
           "code_execution__wait_for": 921,
@@ -1392,9 +1392,9 @@
         }
       },
       "windows": {
-        "total": 15536,
+        "total": 15560,
         "system": 2324,
-        "tools": 13212,
+        "tools": 13236,
         "tool_count": 32,
         "blocks": {
           "identity": 48,
@@ -1433,7 +1433,7 @@
         },
         "per_tool": {
           "a2ui__present_surface": 226,
-          "code_execution__execute_code": 792,
+          "code_execution__execute_code": 816,
           "code_execution__job": 343,
           "code_execution__modules": 563,
           "code_execution__wait_for": 921,
@@ -1469,9 +1469,9 @@
     },
     "desktop": {
       "macos": {
-        "total": 39127,
+        "total": 39151,
         "system": 13095,
-        "tools": 26032,
+        "tools": 26056,
         "tool_count": 60,
         "blocks": {
           "identity": 76,
@@ -1588,7 +1588,7 @@
           "browser__browser_tabs": 133,
           "browser__browser_type": 101,
           "browser__browser_wait": 254,
-          "code_execution__execute_code": 849,
+          "code_execution__execute_code": 873,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -1634,9 +1634,9 @@
         }
       },
       "linux": {
-        "total": 39126,
+        "total": 39150,
         "system": 13094,
-        "tools": 26032,
+        "tools": 26056,
         "tool_count": 60,
         "blocks": {
           "identity": 76,
@@ -1753,7 +1753,7 @@
           "browser__browser_tabs": 133,
           "browser__browser_type": 101,
           "browser__browser_wait": 254,
-          "code_execution__execute_code": 849,
+          "code_execution__execute_code": 873,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -1799,9 +1799,9 @@
         }
       },
       "windows": {
-        "total": 39080,
+        "total": 39104,
         "system": 13048,
-        "tools": 26032,
+        "tools": 26056,
         "tool_count": 60,
         "blocks": {
           "identity": 76,
@@ -1918,7 +1918,7 @@
           "browser__browser_tabs": 133,
           "browser__browser_type": 101,
           "browser__browser_wait": 254,
-          "code_execution__execute_code": 849,
+          "code_execution__execute_code": 873,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -1966,9 +1966,9 @@
     },
     "desktop-copilot-not-allowed": {
       "macos": {
-        "total": 35955,
+        "total": 35979,
         "system": 12592,
-        "tools": 23363,
+        "tools": 23387,
         "tool_count": 47,
         "blocks": {
           "identity": 76,
@@ -2084,7 +2084,7 @@
           "browser__browser_tabs": 133,
           "browser__browser_type": 101,
           "browser__browser_wait": 254,
-          "code_execution__execute_code": 849,
+          "code_execution__execute_code": 873,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -2117,9 +2117,9 @@
         }
       },
       "linux": {
-        "total": 35954,
+        "total": 35978,
         "system": 12591,
-        "tools": 23363,
+        "tools": 23387,
         "tool_count": 47,
         "blocks": {
           "identity": 76,
@@ -2235,7 +2235,7 @@
           "browser__browser_tabs": 133,
           "browser__browser_type": 101,
           "browser__browser_wait": 254,
-          "code_execution__execute_code": 849,
+          "code_execution__execute_code": 873,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,
@@ -2268,9 +2268,9 @@
         }
       },
       "windows": {
-        "total": 35908,
+        "total": 35932,
         "system": 12545,
-        "tools": 23363,
+        "tools": 23387,
         "tool_count": 47,
         "blocks": {
           "identity": 76,
@@ -2386,7 +2386,7 @@
           "browser__browser_tabs": 133,
           "browser__browser_type": 101,
           "browser__browser_wait": 254,
-          "code_execution__execute_code": 849,
+          "code_execution__execute_code": 873,
           "code_execution__job": 351,
           "code_execution__modules": 563,
           "code_execution__wait_for": 924,

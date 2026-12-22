@@ -9298,7 +9298,8 @@ mod dictionary_script_route_tests {
     use super::*;
     use axum::body::Body;
     use axum::http::Request;
-    use biorouter::security::dictionary_store::{open_store, store};
+    use biorouter::security::dictionary_store::{open_store, store, uninspected_boundary_refusal};
+    use biorouter::security::UninspectedBoundary;
     use tower::ServiceExt;
 
     /// The code execution result's record of each call its script made.
@@ -9359,6 +9360,25 @@ mod dictionary_script_route_tests {
             .unwrap_or_else(|| panic!("the result records no script calls: {body}"));
         assert_eq!(calls.len(), 1, "{body}");
         calls[0].clone()
+    }
+
+    /// The script's one call was refused by the dictionary's own boundary and never ran. A
+    /// failure of the tool carries no `refused`, a call that lacked approval carries another
+    /// one, and every other guard has words of its own, so both fields are asked for.
+    fn assert_refused_by_the_dictionary_boundary(body: &Value, tool: &str) {
+        let call = only_call(body);
+        assert_eq!(call["tool"], tool, "{body}");
+        assert_eq!(call["status"], "error", "{body}");
+        assert_eq!(call["refused"], "guard", "{tool} was not refused: {body}");
+        let sentence =
+            uninspected_boundary_refusal(tool, None, UninspectedBoundary::ExecuteCodeScript)
+                .unwrap_or_else(|| panic!("the dictionary boundary does not refuse {tool}"));
+        assert!(sentence.contains(tool), "{sentence}");
+        assert_eq!(
+            call["error"].as_str(),
+            Some(sentence.as_str()),
+            "{tool} was not refused by the dictionary store's boundary: {body}"
+        );
     }
 
     /// The written forms of every row in the store.
@@ -9445,15 +9465,7 @@ mod dictionary_script_route_tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["is_error"], serde_json::json!(true), "{body}");
-        let call = only_call(&body);
-        assert_eq!(call["tool"], "dictionary__add_terms", "{body}");
-        assert_eq!(call["status"], "error", "{body}");
-        assert!(
-            call["error"]
-                .as_str()
-                .is_some_and(|error| error.contains("dictionary_store")),
-            "the add was not refused by the dictionary store's boundary: {body}"
-        );
+        assert_refused_by_the_dictionary_boundary(&body, "dictionary__add_terms");
         let text = text_of(&body);
         assert!(
             text.contains("dictionary__add_terms") && text.contains("biorouter dictionary add"),
@@ -9476,15 +9488,7 @@ mod dictionary_script_route_tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["is_error"], serde_json::json!(true), "{body}");
-        let call = only_call(&body);
-        assert_eq!(call["tool"], "dictionary__remove_added_terms", "{body}");
-        assert_eq!(call["status"], "error", "{body}");
-        assert!(
-            call["error"]
-                .as_str()
-                .is_some_and(|error| error.contains("dictionary_store")),
-            "the removal was not refused by the dictionary store's boundary: {body}"
-        );
+        assert_refused_by_the_dictionary_boundary(&body, "dictionary__remove_added_terms");
         assert!(
             text_of(&body).contains("dictionary__remove_added_terms"),
             "{body}"

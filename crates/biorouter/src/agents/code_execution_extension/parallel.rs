@@ -133,14 +133,7 @@ impl DispatchContext {
     ) -> Self {
         let tools = catalogue
             .iter()
-            .map(|tool| {
-                let read_only = tool
-                    .annotations
-                    .as_ref()
-                    .and_then(|annotations| annotations.read_only_hint)
-                    == Some(true);
-                (tool.name.to_string(), read_only)
-            })
+            .map(|tool| (tool.name.to_string(), is_read_only(tool)))
             .collect();
         let working_dir = sessions
             .get_session(session_id, false)
@@ -179,18 +172,13 @@ impl DispatchContext {
                 *used_calls += 1;
                 let classification = self.tools.get(&call.tool).copied();
                 let verdict = if *used_calls > MAX_JS_TOOL_CALLS {
-                    Err(PreDispatchRefusal {
-                        kind: "call_limit",
-                        user_note: None,
-                        error: format!(
-                            "JavaScript exceeded the {MAX_JS_TOOL_CALLS} tool-call limit"
-                        ),
-                    })
+                    Err(past_the_call_limit())
                 } else if classification.is_none() {
                     Err(PreDispatchRefusal {
                         kind: "not_found",
                         user_note: None,
                         error: "parallel requires an imported tool function".to_owned(),
+                        refused: None,
                     })
                 } else {
                     CodeExecutionClient::admit_sub_call(
@@ -214,8 +202,7 @@ impl DispatchContext {
                             parts.collected,
                             &call.tool,
                             &call.arguments,
-                            refusal.kind,
-                            refusal.user_note,
+                            &refusal,
                         )
                         .await;
                         Err(Answer::error(refusal.kind, refusal.error))

@@ -5,7 +5,7 @@ use crate::agents::mcp_client::{Error, McpClientTrait, McpMeta};
 use crate::agents::operation_outcome::{OperationOutcome, OperationStatus};
 use crate::agents::platform_tools;
 use crate::agents::tool_errors::{
-    classify_call_result, classify_error_data, ToolError, ToolErrorKind,
+    classify_call_result, classify_error_data, InnerRefusal, ToolError, ToolErrorKind,
 };
 use crate::tool_monitor::job_status::{self, JobActivity};
 use crate::tool_monitor::poll_pacing::{self, PacingMode};
@@ -77,6 +77,8 @@ pub(crate) fn confidential_page_admission() -> bool {
 }
 
 mod parallel;
+#[cfg(test)]
+mod script_failure_tests;
 mod transfer;
 mod wait;
 mod watch;
@@ -120,6 +122,11 @@ const MAX_TOOL_CALL_RECORD_TEXT_BYTES: usize = 2048;
 /// Byte cap for a recorded tool NAME — names are wire data from the script,
 /// so they need a bound of their own (real prefixed names are well under it).
 const MAX_TOOL_CALL_RECORD_NAME_BYTES: usize = 256;
+/// How much of one completed call's answer a failed script quotes back
+/// ([`CollectedArtifacts::quote`]), and how much it quotes in all. An id or a
+/// file path fits; a table does not.
+const MAX_QUOTED_ANSWER_BYTES: usize = 300;
+const MAX_QUOTED_ANSWERS_TOTAL_BYTES: usize = 3_000;
 const MAX_TODO_TASK_TITLE_BYTES: usize = 512;
 const MAX_TODO_TASK_ID_BYTES: usize = 64;
 const MAX_TODO_TASK_INPUT_BYTES: usize = 16 * 1024;
@@ -183,17 +190,22 @@ impl From<ToolError> for ErrorProvenance {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ScriptFailure {
     message: String,
     provenance: Option<ErrorProvenance>,
+    /// What the script had last given `record_result` when it stopped, set by
+    /// [`run_js_script`] alone.
+    recorded: Option<String>,
+    /// Set when a tool call failed because it was refused and never ran.
+    refused: Option<InnerRefusal>,
 }
 
 impl From<String> for ScriptFailure {
     fn from(message: String) -> Self {
         Self {
             message,
-            provenance: None,
+            ..Self::default()
         }
     }
 }
@@ -267,9 +279,22 @@ struct PreDispatchRefusal {
     /// The executed-calls record's failure class.
     kind: &'static str,
     /// User-safe text for the executed-calls view; `None` shows only `kind`.
-    user_note: Option<&'static str>,
+    user_note: Option<Cow<'static, str>>,
     /// What the script is told.
     error: String,
+    /// `None` when the call was not refused for what it asks, but for how the
+    /// script made it: past the call limit, or a wait only a direct call can do.
+    refused: Option<InnerRefusal>,
+}
+
+/// The refusal of a script's call past `MAX_JS_TOOL_CALLS`.
+fn past_the_call_limit() -> PreDispatchRefusal {
+    PreDispatchRefusal {
+        kind: "call_limit",
+        user_note: None,
+        error: format!("JavaScript exceeded the {MAX_JS_TOOL_CALLS} tool-call limit"),
+        refused: None,
+    }
 }
 
 /// Boa's `toFixed` (ryu-js 1.0.2) reads the byte before its buffer when rounding adds a digit, as in
@@ -2451,6 +2476,67 @@ fn serialize_json_limited<T: Serialize>(
     String::from_utf8(writer.bytes).map_err(|error| error.to_string())
 }
 
+/// `value` as JSON, with its whole numbers written as whole numbers.
+///
+/// JavaScript has one number type, and Boa keeps some whole values (`-1`,
+/// `parseInt("131")`, `6 / 2`) as floats, which serialise as `-1.0`. A server
+/// whose parameter is an integer refuses that. Every value that leaves a script
+/// goes through here.
+fn script_json(value: &JsValue, ctx: &mut Context) -> JsResult<Option<Value>> {
+    let mut json = value.to_json(ctx)?;
+    if let Some(json) = &mut json {
+        whole_numbers_as_integers(json);
+    }
+    Ok(json)
+}
+
+/// The limits a script is written around, as `execute_code`'s description ends.
+/// A script that meets one half way has already done part of its work. They are
+/// said once, here, because the description is sent with every request.
+fn script_limits() -> String {
+    format!(
+        "\nScript limits: {MAX_JS_TOOL_CALLS} tool calls, {} MiB of arguments per call, {} s for \
+         sleep(seconds) plus wait_for. Read large data in big pages.\n",
+        MAX_JS_TOOL_ARGUMENT_BYTES / (1024 * 1024),
+        wait::SCRIPT_WAIT_BUDGET_SECS,
+    )
+}
+
+/// The names of the tools `catalogue` annotates as read-only.
+fn read_only_tools(catalogue: &[McpTool]) -> BTreeSet<String> {
+    catalogue
+        .iter()
+        .filter(|tool| is_read_only(tool))
+        .map(|tool| tool.name.to_string())
+        .collect()
+}
+
+/// Whether the server says that calling `tool` changes nothing.
+fn is_read_only(tool: &McpTool) -> bool {
+    tool.annotations
+        .as_ref()
+        .and_then(|annotations| annotations.read_only_hint)
+        == Some(true)
+}
+
+/// Rewrite every float that holds a whole number a double represents exactly
+/// (`Number.MAX_SAFE_INTEGER`) as an integer; `-0` becomes `0`.
+fn whole_numbers_as_integers(value: &mut Value) {
+    const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
+    match value {
+        Value::Number(number) if number.is_f64() => {
+            if let Some(float) = number.as_f64() {
+                if float.fract() == 0.0 && float.abs() <= MAX_SAFE_INTEGER {
+                    *number = serde_json::Number::from(float as i64);
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(whole_numbers_as_integers),
+        Value::Object(fields) => fields.values_mut().for_each(whole_numbers_as_integers),
+        _ => {}
+    }
+}
+
 fn tool_arguments(value: &JsValue, ctx: &mut Context) -> JsResult<String> {
     if js_string_exceeds_limit(value, MAX_JS_TOOL_ARGUMENT_BYTES) {
         return Err(JsNativeError::error()
@@ -2459,8 +2545,7 @@ fn tool_arguments(value: &JsValue, ctx: &mut Context) -> JsResult<String> {
             ))
             .into());
     }
-    let arguments = value
-        .to_json(ctx)
+    let arguments = script_json(value, ctx)
         .map_err(|error| JsNativeError::error().with_message(error.to_string()))?
         .unwrap_or(Value::Object(JsonObject::new()));
     serialize_json_limited(
@@ -2579,11 +2664,8 @@ fn register_wait_functions(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), 
     let importable: Vec<String> = tools.iter().map(|tool| tool.full_name.clone()).collect();
     let wait_for = NativeFunction::from_copy_closure_with_captures(
         |_this, args, importable: &Vec<String>, ctx| {
-            let spec = args
-                .first()
-                .cloned()
-                .unwrap_or(JsValue::undefined())
-                .to_json(ctx)
+            let spec = args.first().cloned().unwrap_or(JsValue::undefined());
+            let spec = script_json(&spec, ctx)
                 .map_err(|e| JsNativeError::error().with_message(e.to_string()))?
                 .unwrap_or(Value::Null);
             let tool = spec.get("tool").and_then(Value::as_str).unwrap_or_default();
@@ -2617,6 +2699,8 @@ fn register_wait_functions(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), 
                 let error = ScriptFailure {
                     message: message.to_owned(),
                     provenance,
+                    recorded: None,
+                    refused: None,
                 }
                 .into_js_error(ctx);
                 if let Some(object) = error.to_opaque(ctx).as_object() {
@@ -2637,11 +2721,8 @@ fn register_watch_job_function(ctx: &mut Context, tools: &[ToolInfo]) -> Result<
     let importable: Vec<String> = tools.iter().map(|tool| tool.full_name.clone()).collect();
     let watch_job = NativeFunction::from_copy_closure_with_captures(
         |_this, args, importable: &Vec<String>, ctx| {
-            let spec = args
-                .first()
-                .cloned()
-                .unwrap_or(JsValue::undefined())
-                .to_json(ctx)
+            let spec = args.first().cloned().unwrap_or(JsValue::undefined());
+            let spec = script_json(&spec, ctx)
                 .map_err(|e| JsNativeError::error().with_message(e.to_string()))?
                 .unwrap_or(Value::Null);
             let tool = spec.get("tool").and_then(Value::as_str).unwrap_or_default();
@@ -2813,9 +2894,12 @@ fn run_js_script(
         }
     });
     CALL_TX.with(|tx| *tx.borrow_mut() = None);
-    RESULT_CELL.with(|cell| *cell.borrow_mut() = None);
+    let recorded = RESULT_CELL.with(|cell| cell.borrow_mut().take());
     clear_result_records();
-    result
+    result.map_err(|failure| ScriptFailure {
+        recorded,
+        ..failure
+    })
 }
 
 /// Forget what the last run's tools returned and what it recorded.
@@ -2884,7 +2968,7 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
                 ))
                 .into());
         }
-        let result_str = match value.to_json(ctx).ok().flatten() {
+        let result_str = match script_json(&value, ctx).ok().flatten() {
             Some(json) => {
                 serialize_json_limited(&json, MAX_JS_RESULT_BYTES, "JavaScript result", true)
                     .map_err(|error| JsNativeError::error().with_message(error))?
@@ -2963,6 +3047,8 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
                 )
             ),
             provenance: rejected_tool_error_provenance(&err),
+            recorded: None,
+            refused: None,
         }),
         PromiseState::Pending => Err("Module evaluation did not complete".to_string().into()),
     }
@@ -3157,6 +3243,14 @@ struct ToolCallRecord {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<ErrorProvenance>,
+    /// Set when the call was refused and the tool never ran, which the error
+    /// text alone does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refused: Option<InnerRefusal>,
+    /// `tool_monitor::error_mark` of an error whose text `error` withholds, so
+    /// that two different ones are not taken for one repeated failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_mark: Option<String>,
     /// Size of the result handed back to the script on success.
     #[serde(skip_serializing_if = "Option::is_none")]
     result_bytes: Option<usize>,
@@ -3181,6 +3275,8 @@ impl ToolCallRecord {
             status: "ok",
             error: None,
             failure: None,
+            refused: None,
+            error_mark: None,
             result_bytes: Some(result_bytes),
             todo_task: None,
             todo_tasks: Vec::new(),
@@ -3211,6 +3307,8 @@ impl ToolCallRecord {
                 kind: ToolErrorKind::parse(kind).unwrap_or(ToolErrorKind::ToolFailure),
                 retryable: ToolErrorKind::parse(kind).is_some_and(ToolErrorKind::retryable),
             }),
+            refused: None,
+            error_mark: None,
             result_bytes: None,
             todo_task: None,
             todo_tasks: Vec::new(),
@@ -3219,18 +3317,36 @@ impl ToolCallRecord {
         }
     }
 
-    fn failed_with_provenance(
+    /// [`Self::failed`] for a dispatched call, with what else is known of its
+    /// error beside the text.
+    fn failed_as(
         tool: &str,
         args_json: &str,
         user_error: Option<&str>,
         kind: &'static str,
-        provenance: Option<ErrorProvenance>,
+        error: &ScriptFailure,
     ) -> Self {
         let mut record = Self::failed(tool, args_json, user_error, kind);
-        if let Some(provenance) = provenance {
+        if let Some(provenance) = error.provenance {
             record.failure = Some(provenance);
         }
-        record
+        if user_error.is_none() {
+            record.error_mark = Some(crate::tool_monitor::error_mark(&error.message));
+        }
+        record.refused_by(error.refused)
+    }
+
+    /// Mark a call that was refused. Its tool never ran, so the failure is the
+    /// refusal and not one of the tool's.
+    fn refused_by(mut self, refused: Option<InnerRefusal>) -> Self {
+        if refused.is_some() {
+            self.refused = refused;
+            self.failure = Some(ErrorProvenance {
+                kind: ToolErrorKind::PermissionDenied,
+                retryable: false,
+            });
+        }
+        self
     }
 
     /// Serialized size this record contributes to the `biorouter/tool-calls`
@@ -3269,6 +3385,14 @@ struct CollectedArtifacts {
     /// The tools whose results put something in `content`, in the order they
     /// first did. A script that fails shows none of it ([`Self::unshown_note`]).
     shown_by: Vec<String>,
+    /// The tools the chat's catalogue annotates as read-only.
+    read_only_tools: BTreeSet<String>,
+    /// What the completed calls that were not read-only answered, cut short,
+    /// for a script that fails ([`Self::quote`]).
+    quoted_answers: Vec<String>,
+    quoted_answer_bytes: usize,
+    /// Answers left out because the ones above filled the space.
+    unquoted_answers: usize,
 }
 
 impl CollectedArtifacts {
@@ -3333,7 +3457,8 @@ impl CollectedArtifacts {
     /// threw on its own `result5.stdout.trim()`, and the model — told only
     /// "TypeError: cannot convert 'null' or 'undefined' to object" — rewrote
     /// the correct file with escaped newlines and destroyed it. Names and
-    /// counts only: what the calls returned is the script's, and may be large.
+    /// counts, then the short quotes [`Self::quote`] kept: the id of a job that
+    /// was accepted is needed again, and only the script had it.
     fn completed_calls_note(&self) -> Option<String> {
         let mut counts: Vec<(&str, usize)> = Vec::new();
         for record in self
@@ -3365,8 +3490,53 @@ impl CollectedArtifacts {
             "Before the script stopped, these tool calls it made had completed successfully: \
              {listed}{unrecorded}. They ran and their effects (files written, commands run) are \
              in place, so the error above is not theirs: fix what failed and run only what \
-             still needs to run, rather than redoing their work."
+             still needs to run, rather than redoing their work.{}",
+            self.quoted_answers_note()
         ))
+    }
+
+    /// Keep the start of what a completed call answered, in case the script
+    /// fails later and its own copy is lost with it.
+    ///
+    /// Only for a tool that is not annotated read-only, because a read can be
+    /// made again and work that was started cannot be started again without a
+    /// second effect. Bounded twice ([`MAX_QUOTED_ANSWER_BYTES`] each,
+    /// [`MAX_QUOTED_ANSWERS_TOTAL_BYTES`] in all) and without repeats, so a loop
+    /// or a status check adds little. `answer` is the text the script received,
+    /// which the dispatch already screened for credentials.
+    fn quote(&mut self, tool: &str, answer: &str) {
+        if self.read_only_tools.contains(tool) || answer.trim().is_empty() {
+            return;
+        }
+        let start = truncate_record_text(answer.trim(), MAX_QUOTED_ANSWER_BYTES);
+        let one_line = start.split_whitespace().collect::<Vec<_>>().join(" ");
+        let tool = truncate_record_text(tool, MAX_TOOL_CALL_RECORD_NAME_BYTES);
+        let line = format!("- {tool}: {one_line}");
+        if self.quoted_answers.contains(&line) {
+            return;
+        }
+        let bytes = self.quoted_answer_bytes.saturating_add(line.len());
+        if bytes > MAX_QUOTED_ANSWERS_TOTAL_BYTES {
+            self.unquoted_answers += 1;
+            return;
+        }
+        self.quoted_answer_bytes = bytes;
+        self.quoted_answers.push(line);
+    }
+
+    /// The quotes as the end of [`Self::completed_calls_note`], or nothing.
+    fn quoted_answers_note(&self) -> String {
+        if self.quoted_answers.is_empty() {
+            return String::new();
+        }
+        let more = match self.unquoted_answers {
+            0 => String::new(),
+            more => format!("\n({more} more not shown.)"),
+        };
+        format!(
+            " What they answered begins:\n{}{more}",
+            self.quoted_answers.join("\n")
+        )
     }
 
     /// Record that `tool`'s result put something to show in `content`.
@@ -4020,7 +4190,10 @@ impl CodeExecutionClient {
         // park an ask nobody can answer until its time-to-live, where every other
         // ask in that run is refused at once (`user_surface`).
         let no_human_surface = crate::user_surface::no_human_surface();
-        let collected_artifacts = Arc::new(Mutex::new(CollectedArtifacts::default()));
+        let collected_artifacts = Arc::new(Mutex::new(CollectedArtifacts {
+            read_only_tools: read_only_tools(&catalogue),
+            ..CollectedArtifacts::default()
+        }));
         let (call_tx, call_rx) = mpsc::unbounded_channel();
         let sessions = &self.context.session_manager;
         let watch_host = watch::host_for(session_id, sessions);
@@ -4097,6 +4270,13 @@ impl CodeExecutionClient {
                 if let Some(note) = collected.unshown_note() {
                     text.push('\n');
                     text.push_str(&note);
+                }
+                // Last, because it may be long: a long result is saved to a
+                // file with its first and last lines shown, and the error is
+                // in the first.
+                if let Some(recorded) = &error.recorded {
+                    text.push_str("\nRecorded before the script stopped: ");
+                    text.push_str(recorded);
                 }
                 let mut result = CallToolResult::error(vec![Content::text(text)]);
                 result.structured_content = error.envelope();
@@ -4478,6 +4658,8 @@ impl CodeExecutionClient {
                 Ok(message) => Err(ScriptFailure {
                     message: format!("Tool error from {tool_name}: {message}"),
                     provenance,
+                    recorded: None,
+                    refused: None,
                 }),
                 Err(error) => Err(error.into()),
             };
@@ -4526,27 +4708,18 @@ impl CodeExecutionClient {
     /// order, and all must record *before* answering the script — a refusal the
     /// record misses is a call the transparency view never shows.
     ///
-    /// `user_note` is what the executed-calls view shows. It must already be safe
-    /// to show the user — see [`ToolCallRecord::failed`]; `None` shows only the
-    /// failure class.
+    /// The refusal's `user_note` is what the executed-calls view shows. It must
+    /// already be safe to show the user — see [`ToolCallRecord::failed`]; `None`
+    /// shows only the failure class.
     async fn refuse_sub_call(
         collected_artifacts: &Arc<Mutex<CollectedArtifacts>>,
         tool_name: &str,
         arguments: &str,
-        failure_kind: &'static str,
-        user_note: Option<&str>,
-        error: String,
+        refusal: PreDispatchRefusal,
         response_tx: tokio::sync::oneshot::Sender<Result<String, ScriptFailure>>,
     ) {
-        Self::record_refusal(
-            collected_artifacts,
-            tool_name,
-            arguments,
-            failure_kind,
-            user_note,
-        )
-        .await;
-        let _ = response_tx.send(Err(error.into()));
+        Self::record_refusal(collected_artifacts, tool_name, arguments, &refusal).await;
+        let _ = response_tx.send(Err(refusal.error.into()));
     }
 
     /// The executed-calls record of a refused sub-call (see
@@ -4555,18 +4728,16 @@ impl CodeExecutionClient {
         collected_artifacts: &Arc<Mutex<CollectedArtifacts>>,
         tool_name: &str,
         arguments: &str,
-        failure_kind: &'static str,
-        user_note: Option<&str>,
+        refusal: &PreDispatchRefusal,
     ) {
-        collected_artifacts
-            .lock()
-            .await
-            .push_tool_call(ToolCallRecord::failed(
-                tool_name,
-                arguments,
-                user_note,
-                failure_kind,
-            ));
+        let record = ToolCallRecord::failed(
+            tool_name,
+            arguments,
+            refusal.user_note.as_deref(),
+            refusal.kind,
+        )
+        .refused_by(refusal.refused);
+        collected_artifacts.lock().await.push_tool_call(record);
     }
 
     /// QA finding F7: put one script call to the agent's judge, if there is one.
@@ -4716,8 +4887,13 @@ impl CodeExecutionClient {
             arguments: serde_json::from_str(arguments).ok(),
             meta: None,
         };
-        match manager
-            .dispatch_tool_call(session_id, tool_call, cap, cancellation_token.clone())
+        // Marked as a script's call, so the built-in shell hands over a command's
+        // whole output: a preview the script writes back to a file would replace
+        // what the file held.
+        let dispatch =
+            manager.dispatch_tool_call(session_id, tool_call, cap, cancellation_token.clone());
+        match super::extension_manager::SCRIPT_CALL
+            .scope((), dispatch)
             .await
         {
             // Awaited on this task, so the pacing mode scopes the dispatch's
@@ -4746,6 +4922,8 @@ impl CodeExecutionClient {
                             Err(ScriptFailure {
                                 message: format!("Tool error from {tool_name}: {}", e.message),
                                 provenance: Some(provenance),
+                                recorded: None,
+                                refused: None,
                             }),
                             provenance.kind.as_str(),
                             None,
@@ -4759,9 +4937,15 @@ impl CodeExecutionClient {
             },
             Err(e) => (
                 (
-                    Err(format!("Dispatch error from {tool_name}: {e}").into()),
+                    Err(ScriptFailure {
+                        message: format!("Dispatch error from {tool_name}: {e}"),
+                        refused: super::extension_manager::GuardRefusal::refused(&e),
+                        ..ScriptFailure::default()
+                    }),
                     "dispatch_error",
-                    None,
+                    // A guard's refusal is Biorouter's own sentence. Any other
+                    // dispatch error stays out of the person's view.
+                    super::extension_manager::GuardRefusal::reason(&e),
                     Vec::new(),
                     None,
                     false,
@@ -4994,7 +5178,8 @@ impl CodeExecutionClient {
         .await
         .map_err(|refusal| PreDispatchRefusal {
             kind: refusal.kind,
-            user_note: Some(refusal.user_note),
+            user_note: Some(refusal.user_note.into()),
+            refused: Some(refusal.refused()),
             error: attribute_sub_call_error(tool_name, refusal.message),
         })?;
         // …and that holds for what actually RUNS. A PreToolUse hook may have
@@ -5028,10 +5213,13 @@ impl CodeExecutionClient {
         )
         .await
         {
+            // Biorouter's own words about its own rule, so the person reads
+            // the same reason the script gets.
             Some((kind, refusal)) => Err(PreDispatchRefusal {
                 kind,
-                user_note: None,
+                user_note: Some(refusal.clone().into()),
                 error: refusal,
+                refused: Some(InnerRefusal::Guard),
             }),
             // After every refusal above, so a policy that denies the tool is the one the model
             // hears: "call it directly" would only lead it to the same denial. Here and not at the
@@ -5039,8 +5227,9 @@ impl CodeExecutionClient {
             // the view, and only a script's is dropped before anyone sees it.
             None if waits_for_an_answer(tool_name, evaluated) => Err(PreDispatchRefusal {
                 kind: WAIT_IN_SCRIPT,
-                user_note: Some(WAIT_IN_SCRIPT_NOTE),
+                user_note: Some(WAIT_IN_SCRIPT_NOTE.into()),
                 error: WAIT_IN_SCRIPT_REFUSAL.to_owned(),
+                refused: None,
             }),
             None => Ok(()),
         }
@@ -5105,15 +5294,18 @@ impl CodeExecutionClient {
                     record.builtin_file_writer = builtin_file_writer;
                     record
                 }
-                Err(error) => ToolCallRecord::failed_with_provenance(
+                Err(error) => ToolCallRecord::failed_as(
                     tool_name,
                     arguments,
                     user_error.as_deref(),
                     failure_kind,
-                    error.provenance,
+                    error,
                 ),
             };
             let mut collected = collected_artifacts.lock().await;
+            if let Ok(value) = &result {
+                collected.quote(tool_name, value);
+            }
             if let Some(held) = reading.held_secs {
                 collected.held_checks += 1;
                 collected.held_seconds = collected.held_seconds.saturating_add(held);
@@ -5430,9 +5622,7 @@ impl CodeExecutionClient {
                     &collected_artifacts,
                     &tool_name,
                     &arguments,
-                    "call_limit",
-                    None,
-                    format!("JavaScript exceeded the {MAX_JS_TOOL_CALLS} tool-call limit"),
+                    past_the_call_limit(),
                     response_tx,
                 )
                 .await;
@@ -5465,16 +5655,8 @@ impl CodeExecutionClient {
         {
             Ok(admitted) => admitted,
             Err(refusal) => {
-                Self::refuse_sub_call(
-                    collected,
-                    &tool_name,
-                    &arguments,
-                    refusal.kind,
-                    refusal.user_note,
-                    refusal.error,
-                    response_tx,
-                )
-                .await;
+                Self::refuse_sub_call(collected, &tool_name, &arguments, refusal, response_tx)
+                    .await;
                 return;
             }
         };
@@ -5584,6 +5766,8 @@ impl CodeExecutionClient {
             let failure = ScriptFailure {
                 message: message.clone(),
                 provenance: report.error_provenance,
+                recorded: None,
+                refused: None,
             };
             if let Some(Value::Object(envelope)) = failure.envelope() {
                 if let Some(fields) = structured.as_object_mut() {
@@ -5656,8 +5840,7 @@ impl wait::StatusCheck for ManagedCheck<'_> {
                         self.collected_artifacts,
                         self.tool,
                         &self.arguments,
-                        refusal.kind,
-                        refusal.user_note,
+                        &refusal,
                     )
                     .await;
                     return wait::ObservedCheck {
@@ -5795,13 +5978,14 @@ impl McpClientTrait for CodeExecutionClient {
                         Always supply tool_graph for the UI. Each node has tool ("server/name"), description, and depends_on (zero-based dependency indices, [] for none).
 
                         Tool results may be parsed objects. Check with typeof before calling string methods. Use record_result to inspect values or JSON.stringify for string output.
-                        Job IDs come from tool results. Use wait_for({ job_id }) to wait, or watch_job for other tools' jobs. Finish notes arrive automatically. sleep(seconds) and wait_for share a 270 s budget.
+                        Job IDs come from tool results. Use wait_for({ job_id }) to wait, or watch_job for other tools' jobs. Finish notes arrive automatically.
 
                         Import only listed, case-sensitive capability or extension names. Node.js, browser APIs, require, and the code_execution module are unavailable. Use listed capabilities for files or commands. Outside the script, call code_execution__search_modules for unknown tools or code_execution__read_module for missing signatures in a known module. Reuse signatures already returned.
 
                         String.raw preserves backslashes. Template literals still parse ${...} and backticks. For shell expansion or fences, use a quoted string with \n escapes or a direct tool. For a literal dollar-brace sequence, write ${"$"}{. Prefer one scripting language.
                     "#}
-                    .to_string(),
+                    .to_string()
+                        + &script_limits(),
                     schema::<ExecuteCodeParams>(),
                 )
                 .annotate(ToolAnnotations {
@@ -6364,10 +6548,9 @@ mod tests {
                     if denied {
                         assert_eq!(calls[0]["status"], "error", "{tier:?}: {tool}");
                         assert!(
-                            calls[0]["error"]
-                                .as_str()
-                                .unwrap()
-                                .contains("managed_policy"),
+                            calls[0]["error"].as_str().unwrap().contains(
+                                crate::permission::managed_inspector::MANAGED_DENY_REASON
+                            ),
                             "{tier:?}: {tool}"
                         );
                         assert!(
@@ -6386,7 +6569,7 @@ mod tests {
                             calls[0]["error"]
                                 .as_str()
                                 .unwrap()
-                                .contains("dictionary_store"),
+                                .contains("records terms with the privacy tier"),
                             "{tier:?}: {tool}"
                         );
                         assert!(
@@ -7885,6 +8068,8 @@ mod tests {
                             kind,
                             retryable: false,
                         }),
+                        recorded: None,
+                        refused: None,
                     }))
                     .unwrap();
             }
@@ -7919,6 +8104,8 @@ mod tests {
                 kind: ToolErrorKind::ToolFailure,
                 retryable: false,
             }),
+            recorded: None,
+            refused: None,
         };
         let envelope = error.envelope().unwrap();
         let message = envelope["error"]["message"].as_str().unwrap();
@@ -9139,7 +9326,8 @@ record_result({ status: out.trim() });"#,
                     .unwrap()
             };
             let text = description("execute_code");
-            assert!(text.len() <= 1_650, "{}", text.len());
+            // 1,600, and the line that states a script's limits.
+            assert!(text.len() <= 1_730, "{}", text.len());
             assert!(!text.contains("answers with TEXT"));
             assert!(text.contains("wait_for({ job_id })"));
             assert!(text.contains("parallel([["));
@@ -12232,7 +12420,7 @@ mod crew_catalogue_tests {
             for claim in ["No answer yet", "stays open", "still open"] {
                 assert!(!refusal.error.contains(claim), "{}", refusal.error);
             }
-            assert_eq!(refusal.user_note, Some(WAIT_IN_SCRIPT_NOTE));
+            assert_eq!(refusal.user_note.as_deref(), Some(WAIT_IN_SCRIPT_NOTE));
         }
         for (tool, arguments) in [
             (
