@@ -11854,7 +11854,7 @@
         "operationId": "list_schedules",
         "responses": {
           "200": {
-            "description": "A list of scheduled jobs. Every schedule is listed, including idle and paused ones — but `current_session_id` and `creator_session_id` are omitted from any row naming a chat this caller could not open, i.e. a private chat or one that cannot be read, for a caller carrying neither the user-action proof nor a private capability. Fields are redacted, ROWS are never dropped: a schedule is not a chat, and an idle one names none",
+            "description": "A list of scheduled jobs. Every schedule is listed, including idle and paused ones — but `current_session_id` and `creator_session_id` are omitted from any row naming a chat this caller could not open, i.e. a private chat or one that cannot be read, for a caller carrying neither the user-action proof nor a private capability. For that caller `last_attempt` and `last_error` are omitted too, when the schedule's work is private or `last_attempt` names a chat it could not open. Fields are redacted, ROWS are never dropped: a schedule is not a chat, and an idle one names none",
             "content": {
               "application/json": {
                 "schema": {
@@ -11898,7 +11898,7 @@
         },
         "responses": {
           "200": {
-            "description": "Scheduled job updated successfully. The job as `GET /schedule/list` shows it to this caller: `current_session_id` and `creator_session_id` are omitted when they name a chat the caller could not open",
+            "description": "Scheduled job updated successfully. The job as `GET /schedule/list` shows it to this caller: `current_session_id` and `creator_session_id` are omitted when they name a chat the caller could not open, and `last_attempt` and `last_error` when that listing omits them",
             "content": {
               "application/json": {
                 "schema": {

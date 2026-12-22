@@ -28,6 +28,14 @@ use super::Agent;
 pub(crate) const LOOP_ID_PREFIX: &str = "loop-";
 pub(crate) const SCHEDULE_ID_PREFIX: &str = "task-";
 
+/// How every list of schedules ends in a chat that is not on a private model
+/// (issue #56): the `/schedule` and `/loop` lists and the schedule tool's.
+///
+/// Fixed: no count, and added whether or not a schedule was left out, because a
+/// sentence that came and went would itself say whether there is a private one.
+const PRIVATE_SCHEDULES_NOT_LISTED: &str =
+    "Schedules that use private chats or models are not listed here.";
+
 /// Default firing cap for `/loop` jobs — the backstop that keeps a loop from
 /// running forever. Overridable with `BIOROUTER_LOOP_MAX_RUNS`. Durable
 /// `/schedule` jobs are unbounded by design. (`/schedule` is the tool for
@@ -238,7 +246,15 @@ impl Agent {
     ///   whose work is public, by `scheduler::schedule_work` — THE definition the
     ///   daemon's schedule routes answer with. An id that names no schedule is
     ///   answered as private work, as those routes answer it.
-    async fn slash_verb_reaches(&self, cap: CallCapability, job: Option<&ScheduledJob>) -> bool {
+    ///
+    /// It decides what a chat may be TOLD of a schedule too, so the two cannot
+    /// differ: which schedules a list names ([`Self::listed_schedules`]), and what
+    /// `platform__manage_schedule` says of one (`agents::schedule_tool`).
+    pub(super) async fn slash_verb_reaches(
+        &self,
+        cap: CallCapability,
+        job: Option<&ScheduledJob>,
+    ) -> bool {
         if !cap.enforced() || cap.tier().is_private() {
             return true;
         }
@@ -250,8 +266,40 @@ impl Agent {
         }
     }
 
+    /// The schedules of `jobs` a list in this chat may name: the ones its verbs
+    /// may manage. The rest are left out, not shown with fields missing, because
+    /// an id, a workflow path and the times of its runs are already about private
+    /// work. [`Self::end_schedule_list`] says so on every such list.
+    pub(super) async fn listed_schedules(
+        &self,
+        cap: CallCapability,
+        jobs: Vec<ScheduledJob>,
+    ) -> Vec<ScheduledJob> {
+        let mut listed = Vec::with_capacity(jobs.len());
+        for job in jobs {
+            if self.slash_verb_reaches(cap, Some(&job)).await {
+                listed.push(job);
+            }
+        }
+        listed
+    }
+
+    /// A finished list as this chat is shown it: with
+    /// [`PRIVATE_SCHEDULES_NOT_LISTED`] at the end where
+    /// [`Self::listed_schedules`] leaves private work out, and as it is elsewhere.
+    pub(super) fn end_schedule_list(cap: CallCapability, list: String) -> String {
+        if cap.restricts_private_data() {
+            format!("{list}\n\n{PRIVATE_SCHEDULES_NOT_LISTED}")
+        } else {
+            list
+        }
+    }
+
     /// The schedule `id` names, as the scheduler holds it now.
-    async fn named_schedule(scheduler: &Arc<dyn SchedulerTrait>, id: &str) -> Option<ScheduledJob> {
+    pub(super) async fn named_schedule(
+        scheduler: &Arc<dyn SchedulerTrait>,
+        id: &str,
+    ) -> Option<ScheduledJob> {
         scheduler
             .list_scheduled_jobs()
             .await
@@ -409,6 +457,11 @@ impl Agent {
                              `5m`, `2h`, `1d`.\nManage with `/loop` (list) and \
                              `/loop stop <id|all>`.";
 
+        // Issue #56: ONE sample of this chat's capability for the whole command —
+        // what it lists, what it may stop and what a new loop records are read off
+        // the same one.
+        let cap = CallCapability::sample(&self.provider).await;
+
         if arg.is_empty() || arg == "list" {
             let loops: Vec<ScheduledJob> = self
                 .scheduler()
@@ -418,6 +471,7 @@ impl Agent {
                 .into_iter()
                 .filter(|j| j.id.starts_with(LOOP_ID_PREFIX))
                 .collect();
+            let loops = self.listed_schedules(cap, loops).await;
             let text = if loops.is_empty() {
                 format!("No active loops.\n\n{USAGE}")
             } else {
@@ -428,12 +482,9 @@ impl Agent {
                     lines.join("\n")
                 )
             };
+            let text = Self::end_schedule_list(cap, text);
             return Ok(Some(Message::assistant().with_text(text)));
         }
-
-        // Issue #56: ONE sample of this chat's capability for the whole command —
-        // what it may stop and what a new loop records are read off the same one.
-        let cap = CallCapability::sample(&self.provider).await;
 
         if let Some(target) = arg
             .strip_prefix("stop")
@@ -499,8 +550,13 @@ impl Agent {
     ) -> Result<Option<Message>> {
         let arg = params_str.trim();
 
+        // Issue #56: ONE sample of this chat's capability for the whole command,
+        // its list included.
+        let cap = CallCapability::sample(&self.provider).await;
+
         if arg.is_empty() || arg == "list" {
             let jobs = self.scheduler().await?.list_scheduled_jobs().await;
+            let jobs = self.listed_schedules(cap, jobs).await;
             let text = if jobs.is_empty() {
                 format!("No scheduled tasks.\n\n{SCHEDULE_USAGE}")
             } else {
@@ -510,11 +566,9 @@ impl Agent {
                     lines.join("\n")
                 )
             };
+            let text = Self::end_schedule_list(cap, text);
             return Ok(Some(Message::assistant().with_text(text)));
         }
-
-        // Issue #56: ONE sample of this chat's capability for the whole command.
-        let cap = CallCapability::sample(&self.provider).await;
 
         let (verb, rest) = arg
             .split_once(char::is_whitespace)
@@ -1237,6 +1291,132 @@ mod standing_tests {
         );
         let job = only_job(&chat.scheduler).await;
         assert!(!job.currently_running && job.last_error.is_none() && job.run_count == 0);
+    }
+
+    /// The sentence every list ends with in a chat that is not on a private
+    /// model, spelled out here so that a reworded constant is a deliberate change.
+    const NOT_LISTED: &str = "Schedules that use private chats or models are not listed here.";
+
+    /// A chat that is not on a private model is listed exactly the schedules its
+    /// verbs may manage, and one sentence says that others are not listed. The
+    /// sentence is the same whether or not one was left out, so a list that leaves
+    /// some out equals the list without them. Listing writes nothing, and calls no
+    /// model: `TieredProvider` panics on the first call.
+    #[tokio::test]
+    async fn a_public_chats_lists_name_only_schedules_whose_work_is_public() {
+        for tier in [Some(ProviderTier::Public), None] {
+            let chat = chat(tier).await;
+            let no_loops = say(&chat, "/loop list").await;
+            let no_schedules = say(&chat, "/schedule list").await;
+            assert!(no_loops.starts_with("No active loops."), "{no_loops}");
+            assert!(
+                no_schedules.starts_with("No scheduled tasks."),
+                "{no_schedules}"
+            );
+
+            let private_creator = row(&chat, Some("br-public-probe"), true).await;
+            let bound_private = row(&chat, Some("versa_azure"), false).await;
+            for (id, creator) in [
+                ("loop-private", private_creator.as_str()),
+                ("loop-private-model", bound_private.as_str()),
+                ("loop-chat-gone", "no-such-chat"),
+                ("task-private", private_creator.as_str()),
+                ("task-private-model", bound_private.as_str()),
+                ("task-chat-gone", "no-such-chat"),
+            ] {
+                seed(&chat, id, creator, false).await;
+            }
+            let stored = || std::fs::read(chat._dir.path().join("schedule.json")).unwrap();
+            let before = stored();
+            assert_eq!(say(&chat, "/loop list").await, no_loops, "on {tier:?}");
+            assert_eq!(
+                say(&chat, "/schedule list").await,
+                no_schedules,
+                "on {tier:?}"
+            );
+            assert_eq!(stored(), before, "a list changed the stored schedules");
+            for empty in [&no_loops, &no_schedules] {
+                assert!(empty.ends_with(&format!("\n\n{NOT_LISTED}")), "{empty}");
+            }
+
+            let public_creator = row(&chat, Some("br-public-probe"), false).await;
+            seed(&chat, "loop-public", &public_creator, false).await;
+            let line = format_job_line(&job(&chat, "loop-public").await.unwrap());
+            assert_eq!(
+                say(&chat, "/loop list").await,
+                format!(
+                    "🔁 Active loops:\n{line}\n\nStop with `/loop stop <id|all>`; view runs with \
+                     `/schedule sessions <id>`.\n\n{NOT_LISTED}"
+                ),
+                "on {tier:?}"
+            );
+            assert_eq!(
+                say(&chat, "/schedule list").await,
+                format!("📅 Scheduled tasks:\n{line}\n\n{SCHEDULE_USAGE}\n\n{NOT_LISTED}"),
+                "on {tier:?}"
+            );
+        }
+    }
+
+    /// The other half: a chat on a private model is listed every schedule, with
+    /// no sentence added, as before.
+    #[tokio::test]
+    async fn a_private_chats_lists_name_every_schedule() {
+        let chat = chat(Some(ProviderTier::Private)).await;
+        assert!(!say(&chat, "/loop list").await.contains(NOT_LISTED));
+        assert!(!say(&chat, "/schedule list").await.contains(NOT_LISTED));
+        let private_creator = row(&chat, Some("versa_azure"), true).await;
+        let public_creator = row(&chat, Some("br-public-probe"), false).await;
+        seed(&chat, "loop-private", &private_creator, false).await;
+        seed(&chat, "loop-public", &public_creator, false).await;
+        seed(&chat, "loop-chat-gone", "no-such-chat", false).await;
+        let lines: Vec<String> = chat
+            .scheduler
+            .list_scheduled_jobs()
+            .await
+            .iter()
+            .map(format_job_line)
+            .collect();
+        assert_eq!(lines.len(), 3);
+        let lines = lines.join("\n");
+        assert_eq!(
+            say(&chat, "/loop list").await,
+            format!(
+                "🔁 Active loops:\n{lines}\n\nStop with `/loop stop <id|all>`; view runs with \
+                 `/schedule sessions <id>`."
+            )
+        );
+        assert_eq!(
+            say(&chat, "/schedule list").await,
+            format!("📅 Scheduled tasks:\n{lines}\n\n{SCHEDULE_USAGE}")
+        );
+    }
+
+    /// With the master switch off a list is what it was: every schedule, and no
+    /// sentence. The switch is one process-wide value, so the capability is stated
+    /// here rather than turned off under every other test in this binary.
+    #[tokio::test]
+    async fn a_switched_off_install_lists_every_schedule_as_before() {
+        let chat = chat(Some(ProviderTier::Public)).await;
+        let private_creator = row(&chat, Some("versa_azure"), true).await;
+        seed(&chat, "loop-private", &private_creator, false).await;
+        seed(&chat, "task-chat-gone", "no-such-chat", false).await;
+        let jobs = chat.scheduler.list_scheduled_jobs().await;
+        let ids = |jobs: &[ScheduledJob]| jobs.iter().map(|j| j.id.clone()).collect::<Vec<_>>();
+        for (enforced, listed, end) in [
+            (false, ids(&jobs), String::new()),
+            (true, Vec::new(), format!("\n\n{NOT_LISTED}")),
+        ] {
+            let cap = CallCapability::for_test(ProviderTier::Public, enforced);
+            assert_eq!(
+                ids(&chat.agent.listed_schedules(cap, jobs.clone()).await),
+                listed
+            );
+            assert_eq!(
+                Agent::end_schedule_list(cap, "the list".to_string()),
+                format!("the list{end}")
+            );
+        }
     }
 
     /// `/schedule sessions <id>` filters rather than refuses, as `GET

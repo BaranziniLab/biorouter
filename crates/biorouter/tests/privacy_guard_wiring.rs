@@ -291,10 +291,13 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter/src/agents/schedule_tool.rs",
-                counts: c(1, 0, 0),
+                counts: c(2, 0, 0),
                 kind: SiteKind::Guard,
                 what: "`platform__manage_schedule`'s `session_content` action, which returns \
-                       a named session's entire transcript",
+                       a named session's entire transcript; and, from 2026-12-22, \
+                       `Agent::clear_unreadable_run`, asked of each chat the record of a \
+                       schedule's last run names before `list` shows that record to a chat that \
+                       is not on a private model",
             },
             Site {
                 file: "crates/biorouter/src/agents/workspace_extension.rs",
@@ -1297,11 +1300,15 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/schedule.rs",
-                counts: c(2, 0, 0),
+                counts: c(4, 0, 0),
                 kind: SiteKind::Guard,
-                what: "`redact_unreachable_chats`, twice: `GET /schedule/list` asks once for a \
-                       row's `current_session_id` and once for its `creator_session_id`, \
-                       because the two can name DIFFERENT chats. ⚠ Reusing this predicate \
+                what: "`redact_unreachable_chats`, four times: `GET /schedule/list` asks once for \
+                       a row's `current_session_id` and once for its `creator_session_id`, \
+                       because the two can name DIFFERENT chats. The other two, from 2026-12-22, \
+                       decide whether the row keeps the record of its last run (`last_attempt`, \
+                       `last_error`): once with no chat, which only a caller with private \
+                       standing is admitted to, and once for each chat that record names. \
+                       ⚠ Reusing this predicate \
                        rather than writing a `may_name_chat` beside it is the point — 'may this \
                        caller be told this chat exists' must have ONE spelling, and a second \
                        one is the drift this census exists to catch. What differs is only what \
@@ -1387,8 +1394,9 @@ const REGISTRY: &[Guard] = &[
         decides: "THE definition of a schedule's private work: a chat it names (creator, \
                   current run) is private or unreadable, or the model its runs bind — \
                   `scheduled_run_provider_name`'s declared tier — is private. Every door that \
-                  changes a schedule answers with this one function, so the HTTP routes and \
-                  the slash verbs cannot drift into two definitions",
+                  changes a schedule, and every list that describes one, answers with this one \
+                  function, so the HTTP routes, the slash commands and the schedule tool cannot \
+                  drift into two definitions",
         status: Status::Wired,
         sites: &[
             Site {
@@ -1397,6 +1405,15 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Guard,
                 what: "`schedule_reach`, for an unproven public caller naming a schedule that \
                        exists — the six `/schedule/…` writes and `POST /workflows/schedule`",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/schedule.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`redact_unreachable_chats`, for a caller without private standing: `GET \
+                       /schedule/list` and the answer of `PUT /schedule/{id}` keep every row, \
+                       and a row whose work is private loses the record of its last run (the \
+                       model, the chat and the error)",
             },
             Site {
                 file: "crates/biorouter/src/agents/recurring.rs",
@@ -1408,8 +1425,13 @@ const REGISTRY: &[Guard] = &[
                        2026-09-14: `Agent::reply` runs `execute_command` before any model \
                        call, and a public chat accepts `POST /reply` from any holder of the \
                        daemon secret, so the verbs paused, ran and removed a private chat's \
-                       schedule for a caller the HTTP routes refused. The import is the \
-                       module's `use` of it",
+                       schedule for a caller the HTTP routes refused. From 2026-12-22 the same \
+                       method decides what such a chat is TOLD: which schedules the `/loop` and \
+                       `/schedule` lists and `platform__manage_schedule`'s `list` name \
+                       (`Agent::listed_schedules`), what `inspect` answers, and whether the \
+                       tool reports the outcome of a change the person allowed. The tool asks \
+                       this method, not `schedule_work` itself, so it has no row of its own. \
+                       The import is the module's `use` of it",
             },
         ],
     },
