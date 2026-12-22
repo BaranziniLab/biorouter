@@ -1155,7 +1155,18 @@ recognises credential material in a tool result and replaces the value with a ma
   JSON shape is, and `PGPASSWORD`, `MYSQL_PWD`, `REDISCLI_AUTH`, `SSHPASS` and
   `RCLONE_CONFIG_PASS` count as secret names beside the suffix rule;
 - provider tokens with unambiguous prefixes (`sk-ant-`, `sk-proj-`, `AIza`, `ghp_`,
-  `github_pat_`, `xox?-`, `hf_`);
+  `github_pat_`, `xox?-`, `hf_`, and since 2026-12-22 `glpat-`, `gsk_`, `xai-`, `sk_live_` and
+  `rk_live_`), and a signed web token (JWT);
+- since 2026-12-22, the same secret names assigned in R (`API_KEY <- "…"`), and a REDCap API token:
+  32 or 64 upper-case hex digits under a name that ends in `token`;
+- since 2026-12-22, a value that looks generated under a name that ends in `password`, `passwd`,
+  `passphrase`, `api key` or `private key`, in any case and spelling (`Password:`, `db_password`,
+  `x-api-key:`, `apiKey`), and under `Pwd` in a connection string (`;Pwd=…`). Generated means 8 to
+  200 characters with a letter and a digit. A value without quotes also has to mix three kinds of
+  characters or be 20 letters and digits;
+- since 2026-12-22, a value of 20 or more characters that mixes capitals, small letters and digits
+  under a name that ends in `client_secret`, `access_token`, `refresh_token` or `id_token` (`accessToken`
+  too);
 - since 2026-11-28, the password in a URL's user information (`https://user:token@host`,
   `postgres://app:pass@db`, and with its slashes JSON-escaped, `https:\/\/user:token@host`),
   keeping the user name and host, unless it is a placeholder (`password`, `${TOKEN}`, `<pass>`);
@@ -1167,6 +1178,19 @@ recognises credential material in a tool result and replaces the value with a ma
   front of a line: the file's name and a `:` or a context line's `-`, and a line number, as `grep
   -n` and `grep -rno` write it). A hex `key` beside other fields on one line, as in a cache entry,
   is left alone.
+
+Study data can have the shape of a credential, and a value withheld by mistake is a wrong answer
+nobody can see. Since 2026-12-22 these pass: a peptide that begins with the letters of an AWS key
+id (on a line that does not speak of AWS, a key or a credential), degrees under `CREDENTIALS`
+(`"MD, PhD"`, from a fixed list), and a subject number under a name that is only a study word and
+`TOKEN`, when it is written as that word or one letter and a number (`SUBJECT_TOKEN=SUBJ-0042`).
+Anything else under such a name is withheld. Quoted text under a name that is exactly `TOKEN` passes
+when it is a word, a phrase, a term such as `interleukin-6`, a date or a dose, because tables of
+clinical text name a column so. A `password` in lower or title case keeps a value that is a word, a
+reference, a placeholder, a file name or a sentence. The paired tests are
+`study_data_and_code_pass_untouched` and `secrets_in_the_shapes_research_code_uses_are_withheld`; the
+strings of a structured result are read by the same names
+(`a_structured_result_loses_the_same_values`).
 
 It runs inside the future `dispatch_tool_call` returns, so the agent loop, the Claude Code and
 Codex tool bridge (whose results never pass the agent loop's own output guardrail),
@@ -1185,6 +1209,21 @@ This is a safety net against mistakes and against a cooperative model being stee
 boundary against a determined adversary — the same ruling that governs
 [privacy tiers](privacy-tiers.md).
 
+- **A `client_secret`, `access_token`, `refresh_token` or `id_token` in lower or mixed case** is
+  still shown when its value is under 20 characters, or has no capital, no small letter or no digit,
+  as a key of only hex digits has. In JSON the three tokens are withheld from 40 characters whatever
+  they are made of. What such OAuth fields show was decided on its own
+  (`oauth_shaped_values_main_shows_pass_untouched`).
+- **A password, passphrase, API key or private key in lower or title case that does not look
+  generated** is still shown, because code and prose say it in the same shape: one under 8
+  characters (`password: hunter2`), without a digit (`Password: correct horse`), with a space, with a
+  word such as "test", "key" or "pass" in it, or without quotes and made of only two kinds of
+  characters (`password: zebra-41` has three, `password: zebra4141` two).
+- **Other names** are not read: `auth`, and `pwd` outside a connection string, in any case; and
+  `secret`, `passcode`, `credentials` and `token` in lower or title case, unless a `token` is a
+  REDCap one in capitals.
+- **A secret told in a sentence** ("the password is …") is not read in a tool result. A bug report
+  leaves it out ([Reporting a bug](../agent-loop/bug-reporting.md)).
 - **An array assignment** (`A=(~/.aws/cred*)`, then `cat "$A"`) is not read as one. Its
   parentheses are read as a zsh glob qualifier and dropped, so the elements are never judged,
   though bash and zsh glob them and `$A` names the first. Found by reading on 2026-12-03, not yet

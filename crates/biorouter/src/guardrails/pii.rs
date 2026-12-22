@@ -13,6 +13,8 @@
 
 use once_cell::sync::Lazy;
 use regex::Regex;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 /// A category of detected personal / protected information.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,7 +63,73 @@ static EMAIL: Lazy<Regex> =
 // 9-digit ids. The `regex` crate has no lookahead, so structural validity
 // (area not 000/666/900-999, group not 00, serial not 0000) is checked in code
 // by `ssn_valid` rather than in the pattern.
-static SSN: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b\d{3}[- ]\d{2}[- ]\d{4}\b").unwrap());
+//
+// Without its label only the dashed form counts, because `287 30 1024` is a row of measurements. A
+// study's own numbering can have the same shape: [`numbered_by_a_study`].
+static SSN: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b\d{3}-\d{2}-\d{4}\b").unwrap());
+
+// The label is a signal of its own, so nine digits in a row count after it.
+static SSN_LABELED: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r#"(?i)\b(?:ssn|social security(?: (?:number|no\.?))?)\b["']?\s*(?:is|was)?\s*[:=#]?\s*["']?(\d{9}|\d{3}[- ]\d{2}[- ]\d{4})\b"#,
+    )
+    .unwrap()
+});
+
+// What stands right before a number a study gave out itself. A word for a person is not enough:
+// "Subject 123-45-6789" can be a person's own number.
+static STUDY_LABEL: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r#"(?i)(?:^|[^a-z])(?:(?:accession|specimen|sample)|(?:subject|participant|record|study|site|sample|specimen|screening|accession|enrol?lment)[ _]?(?:id|no\.?|number|code))["']?[ \t]*[:=#]?[ \t]*["']?$"#,
+    )
+    .unwrap()
+});
+
+static SSN_WORD: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)\bssn\b|\bsocial security\b").unwrap());
+
+/// The numbers of an SSN's shape that a study gave out: each one follows its label for an id, and
+/// the text has another that begins as it does (`record_id: 104-12-0031`, `record_id:
+/// 104-12-0032`), which two people's own numbers hardly ever do. One such number alone counts as
+/// an SSN whatever stands before it, and so does one on a line that says SSN.
+fn numbered_by_a_study(text: &str) -> HashSet<usize> {
+    let mut by_site: HashMap<&str, Vec<regex::Match>> = HashMap::new();
+    for m in SSN.find_iter(text) {
+        let line = [before(text, m.start(), 80), after(text, m.end(), 80)];
+        if STUDY_LABEL.is_match(before(text, m.start(), 40))
+            && !line.iter().any(|part| SSN_WORD.is_match(part))
+        {
+            let site = m.as_str().get(..3).unwrap_or_default();
+            by_site.entry(site).or_default().push(m);
+        }
+    }
+    by_site
+        .into_values()
+        .filter(|all| all.iter().any(|m| m.as_str() != all[0].as_str()))
+        .flatten()
+        .map(|m| m.start())
+        .collect()
+}
+
+/// The text on the same line after `at`, at most `len` bytes of it.
+fn after(text: &str, at: usize, len: usize) -> &str {
+    let mut end = text.len().min(at + len);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let tail = text.get(at..end).unwrap_or_default();
+    tail.split('\n').next().unwrap_or_default()
+}
+
+/// The text on the same line before `at`, at most `len` bytes of it.
+fn before(text: &str, at: usize, len: usize) -> &str {
+    let mut start = at.saturating_sub(len);
+    while !text.is_char_boundary(start) {
+        start += 1;
+    }
+    let head = text.get(start..at).unwrap_or_default();
+    head.rsplit('\n').next().unwrap_or_default()
+}
 
 /// Reject structurally-invalid SSNs (never-issued area/group/serial values).
 fn ssn_valid(s: &str) -> bool {
@@ -161,24 +229,172 @@ fn not_inside_a_longer_number(text: &str, start: usize, end: usize) -> bool {
     (start == 0 || !b[start - 1].is_ascii_digit()) && (end >= b.len() || !b[end].is_ascii_digit())
 }
 
-// MRN: keyword-anchored (MRNs have no universal format), capturing the id.
-static MRN: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)\bMRN\s*[:#]?\s*([A-Z0-9]{5,12})\b").unwrap());
-
-// Date of birth: a date adjacent to a DOB/born keyword, capturing the date.
-static DOB: Lazy<Regex> = Lazy::new(|| {
+// MRN: keyword-anchored (MRNs have no universal format), capturing the id. The id holds a digit:
+// "MRN column" and "MRN is missing" name no patient.
+static MRN: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
-        r"(?i)\b(?:dob|d\.o\.b\.?|date of birth|born)\b\s*[:\-]?\s*\(?(\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4})\)?",
+        r#"(?i)\b(?:MRN|medical record (?:number|no\.?|#))["']?\s*(?:is\b|was\b)?\s*[:#=]?\s*["']?([A-Z0-9]{5,12})\b"#,
     )
     .unwrap()
 });
 
-// Candidate card numbers (13–19 digits, optional space/dash separators);
-// validated with Luhn before being reported.
-static CC_CANDIDATE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(?:\d[ -]?){13,19}\b").unwrap());
+// Date of birth: a date adjacent to a DOB/born keyword, capturing the date.
+static DOB: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r#"(?i)\b(?:dob|d\.o\.b\.?|date of birth|birth ?date|born)\b["']?\s*(?:is\b|was\b|on\b)?\s*[:=\-]?\s*["'(]?(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4})\b"#,
+    )
+    .unwrap()
+});
+
+// Digits in groups on one line. A card number is some of them in a row: [`card_at`].
+static DIGIT_GROUPS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b\d+(?:[ -]\d+)*\b").unwrap());
+
+// Words that say the number beside them is a card's. "cc" and "exp" alone are a volume and an
+// experiment.
+static CARD_WORD: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"(?i)(?:^|[^a-z])(?:cards?|cardholder|visa|master ?card|amex|american express|diners|jcb|maestro|union ?pay|debit|credit|ccn|cc[ _]?(?:number|num|no)|cvv2?|cvc2?|expiry|expires|expiration|exp\.? date|valid thru)(?:$|[^a-z])",
+    )
+    .unwrap()
+});
+
+/// Every card number in `text`, as byte ranges.
+fn cards(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    for run in DIGIT_GROUPS.find_iter(text) {
+        if run.len() < 13 {
+            continue;
+        }
+        let mut groups: Vec<Range<usize>> = Vec::new();
+        let mut start = run.start();
+        for part in run.as_str().split([' ', '-']) {
+            groups.push(start..start + part.len());
+            start += part.len() + 1;
+        }
+        let mut first = 0;
+        while first < groups.len() {
+            match card_at(text, &groups, first) {
+                Some(last) => {
+                    found.push(groups[first].start..groups[last].end);
+                    first = last + 1;
+                }
+                None => first += 1,
+            }
+        }
+    }
+    found
+}
+
+/// The last of the groups from `first` on that make up a card number: a length and a beginning
+/// that a card network gives out, a valid Luhn check, and digits together or grouped as people
+/// write cards. A row of measurements (`287 301 295 310 302`) is digits and spaces too, and one in
+/// ten passes Luhn, so any other grouping needs a word for a card beside it.
+fn card_at(text: &str, groups: &[Range<usize>], first: usize) -> Option<usize> {
+    let mut digits = String::new();
+    let mut found = None;
+    for (last, group) in groups.iter().enumerate().skip(first) {
+        if digits.len() + group.len() > 19 {
+            break;
+        }
+        digits.push_str(text.get(group.clone()).unwrap_or_default());
+        if luhn_ok(&digits) && is_card(text, groups, first, last, &digits) {
+            found = Some(last);
+        }
+    }
+    found
+}
+
+fn is_card(text: &str, groups: &[Range<usize>], first: usize, last: usize, digits: &str) -> bool {
+    let (start, end) = (groups[first].start, groups[last].end);
+    let named =
+        || CARD_WORD.is_match(before(text, start, 40)) || CARD_WORD.is_match(after(text, end, 40));
+    let shown = text.get(start..end).unwrap_or_default();
+    let sizes: Vec<usize> = groups[first..=last].iter().map(Range::len).collect();
+    let printed = matches!(
+        sizes[..],
+        [_] | [4, 4, 4, 4] | [4, 6, 4 | 5] | [8, 8] | [4, 4, 4, 2 | 3] | [4, 4, 4, 4, 3]
+    ) && !(shown.contains(' ') && shown.contains('-'));
+    // One more group of the same size: a longer row of numbers, unless it can be the expiry.
+    let more = |beside: Option<&Range<usize>>, size: usize| {
+        beside.is_some_and(|group| {
+            group.len() == size && !is_expiry(text.get(group.clone()).unwrap_or_default())
+        })
+    };
+    let part_of_something_else = if let [_] = sizes[..] {
+        // `accession 4000123412341234`: a long id the study gave out.
+        STUDY_LABEL.is_match(before(text, start, 40))
+    } else {
+        more(groups.get(last + 1), groups[last].len())
+            || first
+                .checked_sub(1)
+                .is_some_and(|i| more(groups.get(i), groups[first].len()))
+    };
+    if printed && !part_of_something_else && issued(digits) {
+        return true;
+    }
+    matches!(digits.as_bytes().first(), Some(b'2'..=b'6' | b'8')) && named()
+}
+
+/// `1228`: a month and a year a card can run out in.
+fn is_expiry(group: &str) -> bool {
+    group.len() == 4
+        && group
+            .parse::<u32>()
+            .is_ok_and(|n| (1..=12).contains(&(n / 100)) && (20..=49).contains(&(n % 100)))
+}
+
+/// The beginning and the length are ones a card network gives out.
+fn issued(digits: &str) -> bool {
+    let first = |n: usize| {
+        digits
+            .get(..n)
+            .and_then(|d| d.parse::<u32>().ok())
+            .unwrap_or(0)
+    };
+    match digits.len() {
+        13 => first(1) == 4,
+        14 => matches!(first(2), 36 | 38 | 39) || matches!(first(3), 300..=305),
+        15 => matches!(first(2), 34 | 37),
+        16..=19 => {
+            first(1) == 4
+                || matches!(first(2), 62 | 65)
+                || matches!(first(3), 644..=649)
+                || matches!(first(4), 6011 | 3528..=3589)
+                // Maestro.
+                || matches!(first(4), 5018 | 5020 | 5038 | 5893 | 6304 | 6759 | 6761..=6763)
+                || digits.len() == 16
+                    && (matches!(first(2), 51..=55) || matches!(first(4), 2221..=2720))
+        }
+        _ => false,
+    }
+}
 
 static IPV4: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b").unwrap()
+});
+
+// Four numbers with dots after these words are a version or a place in a document.
+static NUMBERED: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"(?i)(?:\b(?:version|ver|v|release|build|firmware|section|sections|sec|chapter|appendix|clause|item|step)\b\.?[:#]?[ \t]*|§[ \t]*)$",
+    )
+    .unwrap()
+});
+
+// After "patient" or "name": the words of a questionnaire, a form or a measurement, not a person.
+static NOT_A_PERSON: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"\b(?:Health|Questionnaires?|Global|Impressions?|Reported|Outcomes?|Activity|Scales?|Index|Scores?|Inventory|Surveys?|Assessments?|Forms?|Tests?|Status|Identifiers?|Numbers?|Study|Visits?|Information|Demographics|Registry|Safety|Data|Records?|Education|Portal|Care|Satisfaction|Summary|Quality|Thickness|Volume|Pressure|Eye|Eyes|Determined|Specific|Consent|Enrol?lment|Population|Characteristics)\b",
+    )
+    .unwrap()
+});
+
+// "Field name: Quality" names a field.
+static NAME_OF_A_THING: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"(?i)\b(?:field|file|folder|variable|column|study|form|instrument|test|drug|brand|trade|generic|gene|protein|site|event|project|host|class|function|device|model|display|table|sheet|dataset|sample|assay)[ _]?$",
+    )
+    .unwrap()
 });
 
 // Conservative person-name pass: a title or explicit "name:"/"patient" keyword
@@ -239,9 +455,18 @@ impl PiiDetector {
         for m in EMAIL.find_iter(text) {
             push_full(&mut raw, PiiKind::Email, m);
         }
+        let study = numbered_by_a_study(text);
         for m in SSN.find_iter(text) {
-            if ssn_valid(m.as_str()) {
+            if ssn_valid(m.as_str()) && !study.contains(&m.start()) {
                 push_full(&mut raw, PiiKind::Ssn, m);
+            }
+        }
+        for g in SSN_LABELED
+            .captures_iter(text)
+            .filter_map(|caps| caps.get(1))
+        {
+            if ssn_valid(g.as_str()) {
+                push_full(&mut raw, PiiKind::Ssn, g);
             }
         }
         for m in PHONE_CANDIDATE.find_iter(text) {
@@ -259,12 +484,16 @@ impl PiiDetector {
             }
         }
         for m in IPV4.find_iter(text) {
-            push_full(&mut raw, PiiKind::IpAddress, m);
+            if !NUMBERED.is_match(before(text, m.start(), 24)) {
+                push_full(&mut raw, PiiKind::IpAddress, m);
+            }
         }
         // Keyword-anchored kinds: redact the captured identifier, not the keyword.
         for caps in MRN.captures_iter(text) {
             if let Some(g) = caps.get(1) {
-                push_full(&mut raw, PiiKind::Mrn, g);
+                if g.as_str().bytes().any(|b| b.is_ascii_digit()) {
+                    push_full(&mut raw, PiiKind::Mrn, g);
+                }
             }
         }
         for caps in DOB.captures_iter(text) {
@@ -273,15 +502,25 @@ impl PiiDetector {
             }
         }
         for caps in PERSON_NAME.captures_iter(text) {
-            if let Some(g) = caps.get(1) {
-                push_full(&mut raw, PiiKind::PersonName, g);
+            if let (Some(all), Some(g)) = (caps.get(0), caps.get(1)) {
+                let word = all.as_str().to_ascii_lowercase();
+                // A title is always a person's.
+                let thing = (word.starts_with("patient") || word.starts_with("name"))
+                    && NOT_A_PERSON.is_match(g.as_str())
+                    || word.starts_with("name")
+                        && NAME_OF_A_THING.is_match(before(text, all.start(), 24));
+                if !thing {
+                    push_full(&mut raw, PiiKind::PersonName, g);
+                }
             }
         }
-        // Credit cards: only Luhn-valid candidates.
-        for m in CC_CANDIDATE.find_iter(text) {
-            if luhn_ok(m.as_str()) {
-                push_full(&mut raw, PiiKind::CreditCard, m);
-            }
+        for card in cards(text) {
+            raw.push(PiiMatch {
+                kind: PiiKind::CreditCard,
+                start: card.start,
+                end: card.end,
+                text: text.get(card).unwrap_or_default().to_string(),
+            });
         }
 
         // Resolve overlaps: earliest start first, then longest span wins.
@@ -331,6 +570,114 @@ mod tests {
             .into_iter()
             .map(|m| m.kind)
             .collect()
+    }
+
+    /// Study data that looks like an identifier, each line invented.
+    #[test]
+    fn study_data_is_not_personal_information() {
+        // Every window of a row of retinal thickness numbers, so one that passes Luhn is among
+        // them whatever the numbers are.
+        let row: Vec<String> = (0..60).map(|i| (260 + (i * 37) % 90).to_string()).collect();
+        for size in 4..=6 {
+            for window in row.windows(size) {
+                let line = window.join(" ");
+                assert_eq!(kinds(&line), [], "{line}");
+            }
+        }
+        for line in [
+            "Thickness 4287 4301 4295 4310 4302 4299",
+            "OD 287 30 1024, OS 301 28 1019",
+            // A study's own numbers, which begin alike: a site, then an arm, then a person.
+            "Subject ID 104-12-0031 enrolled, subject ID 104-12-0032 withdrew",
+            "record_id: 104-12-0031\nrecord_id: 104-13-0007",
+            "Study number: \"104-12-0031\", study number: \"104-12-0040\"",
+            "4287 4301 4295 4310 1530 980",
+            "volume 300 cc, 4 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1",
+            "OCT software version 6.0.13.4",
+            "see section 4.2.1.3 of the protocol",
+            "protocol § 10.1.2.3",
+            "Patient Health Questionnaire 9",
+            "Patient Global Impression of Change",
+            "Field name: Quality",
+            "Name: Central Macular Thickness",
+            "MRN column was empty",
+            "MRN is missing",
+            "accession 4000123412341234",
+            "visit on 2026-03-14",
+        ] {
+            assert_eq!(kinds(line), [], "{line}");
+        }
+    }
+
+    /// The other half: the same shapes when they do identify a person. All invented.
+    #[test]
+    fn identifiers_in_the_ways_records_write_them_are_found() {
+        for (line, kind) in [
+            ("his medical record number is 00123456", PiiKind::Mrn),
+            ("{\"mrn\": \"A1234567\"}", PiiKind::Mrn),
+            ("DOB: 1968-07-22", PiiKind::Dob),
+            ("date of birth is 1968-07-22", PiiKind::Dob),
+            ("{\"dob\": \"1968-07-22\"}", PiiKind::Dob),
+            ("SSN 123456789", PiiKind::Ssn),
+            ("social security number is 123 45 6789", PiiKind::Ssn),
+            ("Patient record, SSN: 123-45-6789", PiiKind::Ssn),
+            ("123-45-6789", PiiKind::Ssn),
+            ("paid with 4111111111111111 today", PiiKind::CreditCard),
+            ("4111-1111-1111-1111 exp 12/28", PiiKind::CreditCard),
+            ("4111 1111 1111 1111 123", PiiKind::CreditCard),
+            ("3782 822463 10005", PiiKind::CreditCard),
+            ("5555 5555 5555 4444", PiiKind::CreditCard),
+            (
+                "participant paid by card 4111111111111111",
+                PiiKind::CreditCard,
+            ),
+            // With the expiry and the code after it, and in the other groups people write.
+            ("Visa 4111 1111 1111 1111 1228", PiiKind::CreditCard),
+            ("4111 1111 1111 1111 1228 123", PiiKind::CreditCard),
+            ("card 4111-1111-1111-1111-1228", PiiKind::CreditCard),
+            ("card 4111 1111 1111 1111 9999", PiiKind::CreditCard),
+            ("41111111 11111111", PiiKind::CreditCard),
+            ("3782 8224 6310 005", PiiKind::CreditCard),
+            ("3782 822463 10005 1234", PiiKind::CreditCard),
+            ("6759 6498 2643 8453", PiiKind::CreditCard),
+            ("credit_card: 41 11 11 11 11 11 11 11", PiiKind::CreditCard),
+            ("4111 1111-1111 1111 (Visa)", PiiKind::CreditCard),
+            ("Study card number 4111111111111111", PiiKind::CreditCard),
+            ("Subject 4111111111111111", PiiKind::CreditCard),
+            // A study's word before a number does not make it the study's.
+            ("Subject 123-45-6789", PiiKind::Ssn),
+            ("Subject ID 123-45-6789", PiiKind::Ssn),
+            ("Patient record 123-45-6789", PiiKind::Ssn),
+            ("Study participant 123-45-6789 (SSN)", PiiKind::Ssn),
+            (
+                "Participant ID 123-45-6789, participant ID 123-46-6789 (their SSNs or SSN)",
+                PiiKind::Ssn,
+            ),
+            ("Record 123-45-6789\nRecord 123-99-6789", PiiKind::Ssn),
+            ("Patient Maria Garcia", PiiKind::PersonName),
+            ("Name: Maria Garcia", PiiKind::PersonName),
+            ("Dr Health", PiiKind::PersonName),
+            ("reached the server at 10.1.2.3", PiiKind::IpAddress),
+        ] {
+            assert!(kinds(line).contains(&kind), "{kind:?} missed in {line}");
+        }
+    }
+
+    /// All of a card's digits go, however they are grouped, and what follows it stays.
+    #[test]
+    fn a_whole_card_number_is_masked() {
+        let mask = |text: &str| PiiDetector::new().mask(text).0;
+        for (line, masked) in [
+            ("4111 1111 1111 1111 1228 123", "[REDACTED:CC] 1228 123"),
+            ("41111111 11111111 paid", "[REDACTED:CC] paid"),
+            (
+                "4111111111111111 5555555555554444",
+                "[REDACTED:CC] [REDACTED:CC]",
+            ),
+            ("Visa 4111-1111-1111-1111", "Visa [REDACTED:CC]"),
+        ] {
+            assert_eq!(mask(line), masked, "{line}");
+        }
     }
 
     #[test]

@@ -36,13 +36,24 @@
 //!     Python's `{'NAME': 'value'}`, a `NAME=value` pair anywhere on a line (a
 //!     `ps eww` listing, `docker inspect`'s `"Env"`), and in NUL-separated text
 //!     (`/proc/*/environ`) a value that runs to its NUL whatever it holds;
+//!   * the same pairs written in R (`API_KEY <- "…"`), and a lower-case
+//!     `password` or `api_key` whose value looks generated;
+//!   * a REDCap API token: 32 or 64 upper-case hex digits under a `token` name;
 //!   * provider token prefixes that are unambiguous (`sk-ant-`, `sk-proj-`,
-//!     `AIza…`, `ghp_…`, `github_pat_`, `xox?-`, `hf_`);
+//!     `AIza…`, `ghp_…`, `github_pat_`, `glpat-`, `xox?-`, `hf_`, `gsk_`,
+//!     `xai-`, `sk_live_`) and signed web tokens (JWT);
 //!   * the password in a URL's user information (`https://user:token@host`);
 //!   * the token of a private reviewer or embargo link
 //!     (`biorouter_mcp::secret_guard::REVIEW_LINK_PATTERNS`);
 //!   * the shared daemon's user-action key record;
 //!   * the bearer in a tool bridge URL.
+//!
+//! # What it leaves alone
+//!
+//! Study data that has the shape of a credential: a peptide that begins with the
+//! letters of an AWS key id, a person's degrees under `CREDENTIALS`, a short
+//! subject number under `SUBJECT_TOKEN`. A withheld value the person needed is a
+//! wrong answer they cannot see.
 //!
 //! # What it does not do
 //!
@@ -233,6 +244,208 @@ fn is_credential_value(value: &str, quoted: bool) -> bool {
     }) && (v.chars().any(|c| c.is_ascii_digit()) || v.chars().count() >= 20)
 }
 
+/// Does the value of a pair called `name` hold its secret? A name that is exactly `TOKEN` is also a
+/// column of a table of words (`{"TOKEN": "hypertension"}`), so quotes alone do not make its value
+/// a secret: it takes a digit or real length, and is not a term, a date or a dose.
+fn is_secret_pair(name: &str, value: &str, quoted: bool) -> bool {
+    static WORD_OF_A_TEXT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:(?:[A-Za-z]+-)+\d{1,3}|\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}|\d+(?:\.\d+)?[A-Za-z]{1,4}/[A-Za-z]{1,8})$",
+        )
+        .expect("static regex")
+    });
+    if name != "TOKEN" || !quoted {
+        return is_credential_value(value, quoted);
+    }
+    let value = value.trim();
+    is_credential_value(value, false)
+        && !value.contains(char::is_whitespace)
+        && !WORD_OF_A_TEXT.is_match(value)
+}
+
+/// Twenty or more letters that each stand for an amino acid: a peptide, which can begin with
+/// `AKIA` or `ASIA` as an AWS key id does. One AWS key id in about 1,800 has only these letters,
+/// and it is not the secret half of the pair.
+fn is_peptide(value: &str) -> bool {
+    value.len() >= 20
+        && value.bytes().all(|b| {
+            b.is_ascii_uppercase() && !matches!(b, b'B' | b'J' | b'O' | b'U' | b'X' | b'Z')
+        })
+}
+
+/// The line that holds `at` speaks of AWS or of keys, so what looks like a key id is one.
+fn line_names_a_key(text: &str, at: usize) -> bool {
+    let start = text
+        .get(..at)
+        .and_then(|t| t.rfind('\n'))
+        .map_or(0, |i| i + 1);
+    let end = text
+        .get(at..)
+        .and_then(|t| t.find('\n'))
+        .map_or(text.len(), |i| at + i);
+    let line = text.get(start..end).unwrap_or("").to_ascii_lowercase();
+    ["aws", "key", "access", "credential", "secret"]
+        .iter()
+        .any(|word| line.contains(word))
+}
+
+/// Degrees and certificates, in upper case without their dots and dashes.
+const DEGREES: &[&str] = &[
+    "ABPP", "ACNP", "APRN", "ASCP", "ATC", "BA", "BAO", "BCBA", "BCH", "BCPS", "BM", "BMBCH", "BS",
+    "BSC", "BSN", "CCC", "CCCSLP", "CCRC", "CCRN", "CCRP", "CDCES", "CDE", "CGC", "CIP", "CNM",
+    "CNMT", "CNS", "COA", "COMT", "COT", "CPH", "CPHQ", "CRA", "CRC", "CRNA", "DC", "DDS", "DMD",
+    "DNP", "DO", "DPHIL", "DPM", "DPT", "DRPH", "DSC", "DVM", "EDD", "FAAN", "FAAO", "FAAP",
+    "FACC", "FACEP", "FACOG", "FACP", "FACS", "FAHA", "FARVO", "FEBO", "FNP", "FNPBC", "FNPC",
+    "FRANZCO", "FRCOPHTH", "FRCP", "FRCPC", "FRCS", "FRCSC", "FRCSED", "JD", "LCGC", "LCSW", "LLM",
+    "LMFT", "LPC", "LPN", "MA", "MAS", "MB", "MBA", "MBBCH", "MBBS", "MBCHB", "MD", "MED", "MHA",
+    "MHS", "MLS", "MMSC", "MPA", "MPH", "MPHIL", "MPP", "MRCP", "MRCS", "MS", "MSC", "MSCE",
+    "MSCI", "MSCR", "MSN", "MSPH", "MSW", "MT", "NP", "OD", "OT", "OTR", "OTRL", "PA", "PAC",
+    "PHARMD", "PHD", "PMP", "PSYD", "PT", "RD", "RDMS", "RDN", "RN", "RPH", "RRT", "RT", "RVT",
+    "SCD", "SLP",
+];
+
+/// A secret's name over a value that is study data: `CREDENTIALS="MD, PhD"`, and
+/// `SUBJECT_TOKEN=SUBJ-0012`. Narrow on purpose: `SITE_TOKEN=dev-123456` can be a real token, so
+/// the name is the study's word and TOKEN alone, and the value says what it numbers.
+fn is_study_value(name: &str, value: &str) -> bool {
+    if name == "CREDENTIALS" || name.ends_with("_CREDENTIALS") {
+        let degree = |word: &str| {
+            let plain = word.replace(['.', '-'], "").to_ascii_uppercase();
+            DEGREES.contains(&plain.as_str())
+        };
+        let mut words = value
+            .split([',', ' ', ';', '/'])
+            .filter(|word| !word.is_empty())
+            .peekable();
+        return words.peek().is_some() && words.all(degree);
+    }
+    const STUDY: &[&str] = &[
+        "SUBJECT",
+        "PARTICIPANT",
+        "PATIENT",
+        "RECORD",
+        "STUDY",
+        "SAMPLE",
+        "SPECIMEN",
+        "VISIT",
+        "SITE",
+    ];
+    // `SUBJ-0012`, and `A-1042-07`: one letter for a site or an arm.
+    static STUDY_ID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:(?P<word>[A-Za-z]{3,11})[-_]?\d{1,6}|[A-Z]-\d{1,4})(?:[-_](?:\d{1,3}|[A-Z]))?$",
+        )
+        .expect("static regex")
+    });
+    let Some(study) = name
+        .strip_suffix("_TOKEN")
+        .filter(|head| STUDY.contains(head))
+    else {
+        return false;
+    };
+    STUDY_ID.captures(value).is_some_and(|found| {
+        found
+            .name("word")
+            .is_none_or(|word| study.starts_with(&word.as_str().to_ascii_uppercase()))
+    })
+}
+
+/// The end of a name for a password or a key as code, configuration and headers spell it:
+/// `password`, `Password`, `db_password`, `x-api-key`, `apiKey`, `passphrase`.
+const GENERATED_NAME: &str = "(?i:password|passwd|passphrase|api[_ -]?key|private[_ -]?key)";
+/// The same for what an OAuth server gives a program.
+const OAUTH_NAME: &str = "(?i:client[_-]?secret|(?:access|refresh|id)[_-]?token)";
+static GENERATED_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("{GENERATED_NAME}$")).expect("static regex"));
+static OAUTH_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!("{OAUTH_NAME}$")).expect("static regex"));
+
+/// Words that say a value is a placeholder or the name of something.
+const NOT_GENERATED: &[&str] = &[
+    "pass",
+    "secret",
+    "token",
+    "key",
+    "example",
+    "test",
+    "dummy",
+    "sample",
+    "change",
+    "your",
+    "fake",
+    "placeholder",
+    "xxx",
+    "redacted",
+    "user",
+    "demo",
+    "string",
+];
+
+/// `db_field_2`, `settings.value1`, `id_ed25519`, `deploy-2024.pem`: a name for something or its
+/// file, not the thing.
+fn is_a_name(value: &str) -> bool {
+    static KEY_FILE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?i)^[\w.-]+\.(?:pem|key|p8|p12|pfx|ppk|pub|crt|cer|der|gpg|asc|txt|json|ya?ml)$",
+        )
+        .expect("static regex")
+    });
+    let word = |part: &str| {
+        part.bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    };
+    value.contains(['_', '.']) && value.split('.').all(word) || KEY_FILE.is_match(value)
+}
+
+/// A value under `client_secret` or `access_token` that is long and mixes capitals, small letters
+/// and digits. A shorter or plainer one is shown, so that a sign-in can be debugged.
+fn looks_opaque(value: &str) -> bool {
+    let has = |test: fn(&u8) -> bool| value.bytes().any(|b| test(&b));
+    let lower = value.to_ascii_lowercase();
+    value.len() >= 20
+        && value.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(b, b'-' | b'_' | b'.' | b'~' | b'+' | b'/' | b'=' | b'%')
+        })
+        && has(u8::is_ascii_uppercase)
+        && has(u8::is_ascii_lowercase)
+        && has(u8::is_ascii_digit)
+        // In a long value such a word is chance.
+        && (value.len() >= 40 || !NOT_GENERATED.iter().any(|word| lower.contains(word)))
+        && !looks_like_a_path(value)
+        && !(value.len() < 40 && is_a_name(value))
+}
+
+/// A value under `password`, `api_key` or a name like them that looks generated. Code and prose
+/// say these names all day (`password = read_password()`, `password: required`), so a word, a
+/// reference and a placeholder pass, and a bare value must look the part more than a quoted one.
+fn looks_generated(value: &str, quoted: bool) -> bool {
+    let has = |test: fn(&u8) -> bool| value.bytes().any(|b| test(&b));
+    let lower = value.to_ascii_lowercase();
+    if !(8..=200).contains(&value.len())
+        || !value.bytes().all(|b| b.is_ascii_graphic())
+        || value.contains(['(', ')', '[', ']', '{', '}', '<', '>', '`', '$', '\\'])
+        || !has(u8::is_ascii_digit)
+        || !has(u8::is_ascii_alphabetic)
+        || NOT_GENERATED.iter().any(|word| lower.contains(word))
+        || looks_like_a_path(value)
+        || is_a_name(value)
+    {
+        return false;
+    }
+    let kinds = [
+        has(u8::is_ascii_lowercase),
+        has(u8::is_ascii_uppercase),
+        has(u8::is_ascii_digit),
+        has(u8::is_ascii_punctuation),
+    ];
+    quoted
+        || value.len() >= 20 && value.bytes().all(|b| b.is_ascii_alphanumeric())
+        || kinds.into_iter().filter(|&kind| kind).count() >= 3
+}
+
 /// What a detector's match must also satisfy before its value is withheld.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Check {
@@ -243,6 +456,32 @@ enum Check {
     SecretName,
     /// The value group is a password in a URL, not a placeholder ([`is_url_password`]).
     UrlPassword,
+    /// The match is an AWS key id and not a peptide ([`is_peptide`]).
+    AwsKeyId,
+    /// The 40 characters after an AWS key id are its secret, not more of a protein.
+    AwsPair,
+    /// The value of a name that code and prose use too looks generated ([`looks_generated`]).
+    Generated,
+    /// The value of an OAuth field is a long, mixed one ([`looks_opaque`]).
+    Opaque,
+}
+
+impl Check {
+    /// Is `value`, found at `at`, the secret its shape suggests? [`Check::SecretName`] needs the
+    /// name beside the value, so [`credential_spans`] decides that one itself.
+    fn holds_for(&self, value: &str, text: &str, at: usize) -> bool {
+        match self {
+            Self::Always | Self::SecretName => true,
+            Self::UrlPassword => is_url_password(value),
+            Self::AwsKeyId => !is_peptide(value) || line_names_a_key(text, at),
+            Self::AwsPair => !is_peptide(value),
+            Self::Opaque => looks_opaque(value.trim_matches(['"', '\''])),
+            Self::Generated => {
+                let quotes = ['"', '\''];
+                looks_generated(value.trim_matches(quotes), value.starts_with(quotes))
+            }
+        }
+    }
 }
 
 struct Detector {
@@ -260,6 +499,9 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
         group,
         check,
     };
+    // Between a name and its value: `name = value`, `"name": "value"`, `name <- "value"`.
+    const PAIR: &str = r#"["']?[ \t]*(?:=>|=|:|<<?-)[ \t]*"#;
+    const BARE: &str = r#"[^\s"'#,;&|<>(){}\[\]]"#;
     let mut detectors = vec![
         d(
             "aws-secret-access-key",
@@ -271,7 +513,7 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "aws-secret-access-key",
             r#"\b(?:AKIA|ASIA)[A-Z0-9]{16}[\s,;:|"'=]+([A-Za-z0-9/+]{40})(?:[^A-Za-z0-9/+=]|$)"#,
             1,
-            Check::Always,
+            Check::AwsPair,
         ),
         d(
             "aws-session-token",
@@ -283,7 +525,7 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             "aws-access-key-id",
             r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
             0,
-            Check::Always,
+            Check::AwsKeyId,
         ),
         // `NAME: value` / `NAME=value` / `export NAME=value`, one per line. A value ends at
         // a NUL, which separates the variables of `/proc/*/environ`.
@@ -323,6 +565,48 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             r#"'(?P<name>[A-Za-z_][A-Za-z0-9_]*)'\s*:\s*'(?P<value>(?:[^'\\\n]|\\.)*)'"#,
             2,
             Check::SecretName,
+        ),
+        // R assigns with `<-`: `API_KEY <- "…"`. Only a quoted value is a literal there.
+        d(
+            "secret-value",
+            r#"(?:^|[^A-Za-z0-9_.])(?P<name>[A-Za-z_][A-Za-z0-9_]*)[ \t]*<<?-[ \t]*(?P<value>"[^"\n]*"|'[^'\n]*')"#,
+            2,
+            Check::SecretName,
+        ),
+        // `password`, `Password`, `db_password`, `x-api-key`, `passphrase`, in code, headers and
+        // configuration. In upper case the name alone says enough, and is read above.
+        d(
+            "secret-value",
+            &format!(
+                r#"(?:^|[^A-Za-z0-9_])(?P<name>[A-Za-z0-9_-]*?{GENERATED_NAME}){PAIR}(?P<value>"[^"\n]*"|'[^'\n]*'|{BARE}+)"#
+            ),
+            2,
+            Check::Generated,
+        ),
+        // `client_secret`, `access_token`. What a sign-in shows of itself stays readable unless
+        // the value is plainly the token (SCOPE 3.8,
+        // `oauth_shaped_values_main_shows_pass_untouched`).
+        d(
+            "secret-value",
+            &format!(
+                r#"(?:^|[^A-Za-z0-9_])(?P<name>[A-Za-z0-9_-]*?{OAUTH_NAME}){PAIR}(?P<value>"[^"\n]*"|'[^'\n]*'|{BARE}+)"#
+            ),
+            2,
+            Check::Opaque,
+        ),
+        // A database connection string: `Uid=reader;Pwd=…;`. In a shell `PWD` is a folder.
+        d(
+            "secret-value",
+            &format!(r#";[ \t]*(?P<name>(?i:pwd))[ \t]*=[ \t]*(?P<value>[^/~]{BARE}+)"#),
+            2,
+            Check::Generated,
+        ),
+        // A REDCap API token, in R, Python, a curl form or JSON.
+        d(
+            "api-token",
+            r#"(?:^|[^A-Za-z0-9_])(?:[A-Za-z0-9]+_)*(?i:token)["']?[ \t]*(?:=>|=|:|<<?-)[ \t]*["']?([0-9A-F]{64}|[0-9A-F]{32})(?:[^0-9A-Za-z]|$)"#,
+            1,
+            Check::Always,
         ),
         // The shared daemon's user-action key record (`daemon_runtime::UserActionKeyRecord`,
         // written compact by `write_private`), recognised by its own fields so a recursive
@@ -398,6 +682,28 @@ static DETECTORS: LazyLock<Vec<Detector>> = LazyLock::new(|| {
             Check::Always,
         ),
         d("api-token", r"\bhf_[A-Za-z0-9]{30,}\b", 0, Check::Always),
+        d("api-token", r"\bgsk_[A-Za-z0-9]{40,}\b", 0, Check::Always),
+        d("api-token", r"\bxai-[A-Za-z0-9]{40,}\b", 0, Check::Always),
+        d(
+            "api-token",
+            r"\bglpat-[A-Za-z0-9_\-]{20,}",
+            0,
+            Check::Always,
+        ),
+        d(
+            "api-token",
+            r"\b[rs]k_live_[A-Za-z0-9]{20,}\b",
+            0,
+            Check::Always,
+        ),
+        // A signed web token: a header and claims that both begin as JSON does in base64, and a
+        // signature. It lets whoever holds it in until it expires.
+        d(
+            "web-token",
+            r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{20,}",
+            0,
+            Check::Always,
+        ),
         d(
             "tool-bridge-url",
             r"(?:\\?/)tool_bridge(?:\\?/)([0-9A-Fa-f]{32})",
@@ -501,7 +807,7 @@ fn nested_secret_pair(text: &str, start: usize, end: usize) -> Option<(usize, us
         let Some(value) = inner.get(at + 1..) else {
             continue;
         };
-        if is_credential_value(value, quoted) {
+        if is_secret_pair(name, value, quoted) {
             return Some((inner_start + at + 1, inner_end));
         }
     }
@@ -671,7 +977,6 @@ fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
                     .map_or(text.len() + 1, |c| whole.end() + c.len_utf8())
             };
             match detector.check {
-                Check::Always => {}
                 Check::SecretName => {
                     let (Some(name), Some(value)) = (caps.name("name"), caps.name("value")) else {
                         continue;
@@ -693,7 +998,9 @@ fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
                     } else {
                         raw.trim_matches(|c| c == '"' || c == '\'')
                     };
-                    if !is_secret_name(name.as_str()) || !is_credential_value(unquoted, quoted) {
+                    if !is_secret_name(name.as_str())
+                        || !is_secret_pair(name.as_str(), unquoted, quoted)
+                    {
                         // A pair whose name is no secret's may hold one in its value.
                         if raw.contains('=') {
                             if let Some((start, end)) =
@@ -704,12 +1011,13 @@ fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
                         }
                         continue;
                     }
+                    if is_study_value(name.as_str(), unquoted.trim()) {
+                        continue;
+                    }
                 }
-                Check::UrlPassword => {
-                    if !caps
-                        .get(detector.group)
-                        .is_some_and(|m| is_url_password(m.as_str()))
-                    {
+                check => {
+                    let value = caps.get(detector.group).map_or("", |m| m.as_str());
+                    if !check.holds_for(value, text, whole.start()) {
                         continue;
                     }
                 }
@@ -819,6 +1127,9 @@ pub fn redaction_of(result: &CallToolResult) -> Option<Redaction> {
                 "user-action-key",
                 "url-credential",
                 "review-link",
+                "web-token",
+                "codex-token",
+                "tool-bridge-url",
             ]
             .into_iter()
             .find(|known| *known == k)
@@ -959,7 +1270,10 @@ fn redact_value(value: &mut Value, redaction: &mut Redaction) {
                 // arrives here as a bare string value, without the quotes the
                 // text detector keys on.
                 if let Value::String(s) = item {
-                    if is_secret_name(key) && is_credential_value(s, true) {
+                    if is_secret_name(key) && is_secret_pair(key, s, true)
+                        || GENERATED_KEY.is_match(key) && looks_generated(s, true)
+                        || OAUTH_KEY.is_match(key) && looks_opaque(s)
+                    {
                         *s = "[REDACTED:secret-value]".to_string();
                         redaction.absorb(&["secret-value"]);
                         continue;
@@ -1264,6 +1578,239 @@ mod tests {
             mangled.len(),
             mangled.join("\n")
         );
+    }
+
+    /// Study data with the shape of a credential, and code that names one. Each is invented.
+    /// The other half is `secrets_in_the_shapes_research_code_uses_are_withheld`.
+    #[test]
+    fn study_data_and_code_pass_untouched() {
+        for text in [
+            // Peptides that begin as an AWS key id does, alone and beside a longer protein.
+            "ASIAGTLVEEDRKNQWFYHM 2145.8\n",
+            "peptide,mass\nAKIAGSTLVDERKQNFWYHM,2310.2\n",
+            "AKIAGSTLVDERKQNFWYHM\tMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSR\n",
+            // Degrees, in a file of people.
+            "CREDENTIALS=\"MD, PhD, FACS\"\n",
+            "{\"CREDENTIALS\": \"M.D., Ph.D.\", \"SITE\": \"02\"}\n",
+            "PI_CREDENTIALS: \"PharmD, MPH\"\n",
+            "COORDINATOR_CREDENTIALS=\"BSN; RN; CCRC\"\n",
+            // Subject numbers.
+            "SUBJECT_TOKEN=SUBJ-0012\n",
+            "STUDY_TOKEN: \"A-1042-07\"\n",
+            "PARTICIPANT_TOKEN=participant_0012\n",
+            // Code and prose around a password that is not there.
+            "password = read_password(prompt)\n",
+            "password: str = Field(min_length=8)\n",
+            "api_key = config.get(\"service.v2\")\n",
+            "api_key = settings.service_v2\n",
+            "\"password\": \"password123\"\n",
+            "db_password = \"your-password-1\"\n",
+            "password: required, at least 8 characters\n",
+            "if password == \"\":\n",
+            "<input type=\"password\" name=\"password\" id=\"field_2b\">\n",
+            "password <- readline(\"Password: \")\n",
+            "token <- 32\n",
+            "\"token\": \"d41d8cd98f00b204e9800998ecf8427e\"\n",
+            "x <- \"quality 7.5\"\n",
+            // A table of words, as clinical text is cut into them.
+            "{\"TOKEN\":\"hypertension\"}\n",
+            "{\"TOKEN\": \"interleukin-6\", \"POS\": \"NOUN\"}\n",
+            "{\"TOKEN\": \"SARS-CoV-2\"}\n",
+            "{\"TOKEN\": \"chronic kidney disease\"}\n",
+            "{\"TOKEN\": \"2031-04-12\"}\n",
+            "TOKEN=\"500mg/day\"\n",
+            // The same names over a word, a file, a rule or a call.
+            "Password: at least 8 characters\n",
+            "passphrase: none\n",
+            "private_key = \"deploy-2031.pem\"\n",
+            "private_key: id_ed25519\n",
+            "private_key = load_key(\"site2\")\n",
+            "headers = {\"x-api-key\": settings.service_v2}\n",
+            "X-API-Key: <your key 1>\n",
+            "access_token = \"YourAccessToken1234567\"\n",
+            "client_secret = config.oauth2.ClientSecretValue\n",
+            "cd /tmp;PWD=/Users/Reader1/visits-2\n",
+        ] {
+            assert_eq!(
+                redact_text(text),
+                None,
+                "redacted study data or code: {text}"
+            );
+        }
+        let table = serde_json::json!({"TOKEN": "hypertension", "password": "required", "access_token": "short-one"});
+        let mut same = table.clone();
+        redact_value(&mut same, &mut Redaction::default());
+        assert_eq!(same, table);
+    }
+
+    /// What a stamp may name is every kind a detector gives.
+    #[test]
+    fn every_kind_is_read_back_from_a_stamp() {
+        for detector in DETECTORS.iter() {
+            let mut result = CallToolResult::success(vec![]);
+            result.meta = Some(rmcp::model::Meta(
+                serde_json::json!({REDACTION_META_KEY: {"count": 1, "kinds": [detector.kind]}})
+                    .as_object()
+                    .cloned()
+                    .unwrap(),
+            ));
+            let kinds = redaction_of(&result).unwrap().kinds;
+            assert_eq!(kinds, [detector.kind]);
+        }
+    }
+
+    /// A study's word in the name, or capitals under `CREDENTIALS`, does not make a value study
+    /// data. All invented.
+    #[test]
+    fn a_token_that_only_names_a_study_is_withheld() {
+        for (name, value) in [
+            ("PATIENT_PORTAL_TOKEN", "pp-123456-abcd"),
+            ("SAMPLE_API_TOKEN", "key-123456"),
+            ("SITE_TOKEN", "dev-123456"),
+            ("SITE_TOKEN", "abc123456"),
+            ("STUDY_TOKEN", "prod-1234-ab12"),
+            ("STUDY_ACCESS_TOKEN", "STUDY-1234"),
+            ("STUDY_AUTH_TOKEN", "STUDY-1234"),
+            ("SITE_KEY_TOKEN", "SITE-1234"),
+            ("SUBJECT_TOKEN", "subj-0012-abcdef"),
+            ("SUBJECT_TOKEN", "SITE-0012"),
+            ("RECORD_TOKEN", "A1B2-C3D4"),
+            ("CREDENTIALS", "ADMIN PASSW"),
+            ("CREDENTIALS", "MD, hunter2x99"),
+            ("DB_CREDENTIALS", "ADMIN/SECRET"),
+        ] {
+            for text in [
+                format!("{name}=\"{value}\"\n"),
+                format!("{{\"{name}\": \"{value}\"}}"),
+            ] {
+                let (out, _) = redact_text(&text).unwrap_or_else(|| panic!("shown: {text}"));
+                assert!(!out.contains(value), "{out}");
+            }
+        }
+    }
+
+    /// The same shapes when they do hold a secret. Values are assembled, so none sits in the
+    /// source whole.
+    #[test]
+    fn secrets_in_the_shapes_research_code_uses_are_withheld() {
+        let generated = ["Tr4il", "Mix9", "qZ"].concat();
+        let hex = ["9A81", "C268", "476645C4E5F03428B8AC3AA7"].concat();
+        let jwt = [
+            "eyJhbGciOiJIUzI1NiJ9",
+            "eyJzdWIiOiJpbnZlbnRlZCJ9",
+            "c2lnbmF0dXJlLWludmVudGVk",
+        ]
+        .join(".");
+        assert_eq!(hex.len(), 32);
+        let small_hex = hex.to_lowercase();
+        let short = ["Zq8Lm2", "Xv9Kd4"].concat();
+        let long = [&short, "Rt6Yb1Nc7Wf3", "Hj5Pg0Vs2Ae8Qz4Mx1"].concat();
+        assert_eq!(long.len(), 42);
+        let typed = ["Hunter", "2023!x"].concat();
+        for (text, secret) in [
+            // The same names in title case, as headers and as options.
+            (format!("Password: {typed}\n"), typed.clone()),
+            (format!("Password = \"{long}\"\n"), long.clone()),
+            (format!("Passwd: {typed}\n"), typed.clone()),
+            (format!("dbPassword: '{typed}',\n"), typed.clone()),
+            (format!("--password={typed} --db visits\n"), typed.clone()),
+            (format!("api-key: {small_hex}\n"), small_hex.clone()),
+            (format!("x-api-key: {small_hex}\n"), small_hex.clone()),
+            (
+                format!("curl -H 'X-Api-Key: {small_hex}' https://api.example.org\n"),
+                small_hex.clone(),
+            ),
+            (format!("apiKey: \"{small_hex}\"\n"), small_hex.clone()),
+            (format!("API key: {small_hex}\n"), small_hex),
+            (format!("passphrase: {short}\n"), short),
+            (format!("private_key: {long}\n"), long.clone()),
+            (format!("client_secret = \"{long}\"\n"), long.clone()),
+            (format!("access_token={long}\n"), long.clone()),
+            (
+                format!("https://example.org/cb?access_token={long}&state=demo\n"),
+                long.clone(),
+            ),
+            (format!("\"refreshToken\": \"{long}\"\n"), long),
+            (
+                format!("Driver=SQL;Server=db.example.org;Uid=reader;Pwd={typed};\n"),
+                typed,
+            ),
+            // A token is one under TOKEN too.
+            (
+                "{\"TOKEN\": \"dev-123456\"}\n".to_string(),
+                "dev-123456".to_string(),
+            ),
+            (
+                format!("{{\"TOKEN\": \"{generated}\"}}\n"),
+                generated.clone(),
+            ),
+            // A key id with only peptide letters is a key id where the line says so.
+            (
+                "aws_access_key_id = AKIAGSTLVDERKQNFWYHM\n".to_string(),
+                "AKIAGSTLVDERKQNFWYHM".to_string(),
+            ),
+            (
+                format!("CREDENTIALS=\"{generated}, MD\"\n"),
+                generated.clone(),
+            ),
+            (
+                format!("SUBJECT_TOKEN={generated}{generated}\n"),
+                generated.clone(),
+            ),
+            (
+                "SERVICE_TOKEN=dev-123456\n".to_string(),
+                "dev-123456".to_string(),
+            ),
+            (format!("API_KEY <- \"{generated}\"\n"), generated.clone()),
+            (format!("db_password <- '{generated}'\n"), generated.clone()),
+            (format!("password = \"{generated}\"\n"), generated.clone()),
+            (format!("password: {generated}\n"), generated.clone()),
+            (
+                format!("{{\"api_key\": \"{generated}\"}}\n"),
+                generated.clone(),
+            ),
+            (
+                format!("https://api.example.org/q?api_key={hex}&db=gene\n"),
+                hex.clone(),
+            ),
+            (format!("redcap_api_token <- \"{hex}\"\n"), hex.clone()),
+            (
+                format!("data = {{'token': '{hex}', 'content': 'record'}}\n"),
+                hex.clone(),
+            ),
+            (format!("curl -d token={hex} -d content=record\n"), hex),
+            (format!("gsk_{}\n", "a1".repeat(24)), "a1a1a1".to_string()),
+            (format!("xai-{}\n", "b2".repeat(30)), "b2b2b2".to_string()),
+            (format!("glpat-{}\n", "c3".repeat(10)), "c3c3c3".to_string()),
+            (
+                format!("{}_live_{}\n", "sk", "d4".repeat(12)),
+                "d4d4d4".to_string(),
+            ),
+            (format!("Set-Cookie: session={jwt}; Path=/\n"), jwt),
+        ] {
+            let after = redacted(&text);
+            assert!(!after.contains(&secret), "not withheld: {after}");
+            assert_eq!(
+                redact_text(&after),
+                None,
+                "a second pass found more: {after}"
+            );
+        }
+    }
+
+    /// A structured result has no text to match, so its names are read by the same rule.
+    #[test]
+    fn a_structured_result_loses_the_same_values() {
+        let short = ["Zq8Lm2", "Xv9Kd4"].concat();
+        let long = [&short, "Rt6Yb1Nc7Wf3"].concat();
+        let mut value = serde_json::json!({
+            "password": short, "Password": short, "x-api-key": long,
+            "nested": [{"client_secret": long, "accessToken": long}], "TOKEN": long
+        });
+        let mut found = Redaction::default();
+        redact_value(&mut value, &mut found);
+        assert_eq!(found.count, 6, "{value}");
+        assert!(!value.to_string().contains("Zq8"), "{value}");
     }
 
     /// The path exclusion above can only ever *permit*, so it needs the
