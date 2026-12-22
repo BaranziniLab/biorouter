@@ -828,7 +828,10 @@ where
                         if e.is_eof() {
                             continue;
                         }
-                        tracing::warn!("Failed to parse streaming chunk: {}", e);
+                        tracing::warn!(
+                            "Failed to parse streaming chunk: {}",
+                            crate::logging::json_error(&e)
+                        );
                         incomplete_data = None;
                         continue;
                     }
@@ -841,7 +844,10 @@ where
                             incomplete_data = Some(data_part.to_string());
                             continue;
                         }
-                        tracing::warn!("Failed to parse streaming chunk: {}", e);
+                        tracing::warn!(
+                            "Failed to parse streaming chunk: {}",
+                            crate::logging::json_error(&e)
+                        );
                         continue;
                     }
                 }
@@ -2125,6 +2131,19 @@ data: [DONE]"#;
         assert!(
             json_str.contains("\"BASE64DATA\""),
             "expected base64 body in {json_str}"
+        );
+    }
+
+    /// A chunk that does not parse is a piece of the reply.
+    #[test]
+    fn a_chunk_that_does_not_parse_stays_out_of_the_log() {
+        use futures::StreamExt;
+
+        let lines = futures::stream::iter([Ok("data: {\"candidates\": zebraword}".to_owned())]);
+        let read = response_to_streaming_message(lines).collect::<Vec<_>>();
+        crate::test_tracing::unmarked_after(
+            &["Failed to parse streaming chunk: not valid JSON at line 1"],
+            read,
         );
     }
 }

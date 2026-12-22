@@ -169,7 +169,10 @@ Exit codes:
 - anything else — non-blocking error; the event proceeds (failure-open). The log
   records the exit code and how many bytes the hook wrote to stderr, not the text,
   because a hook can print the call or the prompt it was given. To see the text, run
-  the command yourself with a payload like the one above on stdin.
+  the command yourself with a payload like the one above on stdin. A hook that fails
+  is logged by the event and its number, such as `hook 2 of 3`, not by its command,
+  because a command can hold a key. The number counts every hook of that event in this
+  order: the administrator's, those in `config.yaml`, the project's, then the chat's.
 
 Optional JSON on stdout, with camelCase keys:
 

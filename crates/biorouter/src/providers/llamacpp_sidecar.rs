@@ -1965,8 +1965,13 @@ fn sanitize_extra_args(extra: &str) -> Vec<String> {
             None
         };
         let Some(arity) = allowed else {
+            // A value can be a key, so only a flag is named, and without its value.
+            let ignored = match tok.strip_prefix('-') {
+                Some(_) => format!("'{flag}'"),
+                None => "a word that is not a flag".to_owned(),
+            };
             tracing::warn!(
-                "Ignoring '{tok}' in LLAMACPP_EXTRA_ARGS: only performance and sampling flags \
+                "Ignoring {ignored} in LLAMACPP_EXTRA_ARGS: only performance and sampling flags \
                  may be passed to the managed llama-server"
             );
             i += 1;
@@ -1987,7 +1992,7 @@ fn sanitize_extra_args(extra: &str) -> Vec<String> {
         match inline_value {
             Some(value) if takes(value) => out.extend([flag, value.to_string()]),
             Some(_) => tracing::warn!(
-                "Ignoring '{tok}' in LLAMACPP_EXTRA_ARGS: {flag} does not take that value"
+                "Ignoring '{flag}' in LLAMACPP_EXTRA_ARGS: it does not take the value given"
             ),
             None => match next {
                 Some(value) if takes(value) => {
@@ -1995,7 +2000,7 @@ fn sanitize_extra_args(extra: &str) -> Vec<String> {
                     i += 1;
                 }
                 _ if matches!(arity, Arity::One) => tracing::warn!(
-                    "Ignoring '{tok}' in LLAMACPP_EXTRA_ARGS: it needs a value after it"
+                    "Ignoring '{flag}' in LLAMACPP_EXTRA_ARGS: it needs a value after it"
                 ),
                 _ => out.push(flag),
             },
@@ -2366,10 +2371,10 @@ fn spawn_child_with_launch_source(
         );
     }
     tracing::info!(
-        "Starting llama-server ({}) on port {port}: {} {}",
-        LLAMA_SERVER_BUILD,
+        "Starting llama-server ({LLAMA_SERVER_BUILD}) for {model} on port {port} with a context \
+         window of {ctx_size}: {} and {} arguments",
         binary.display(),
-        args.join(" ")
+        args.len()
     );
 
     if let Ok(mut t) = inner.log_tail.lock() {
@@ -3234,7 +3239,10 @@ impl LlamaSidecar {
         let tail = log_tail_joined(&inner.log_tail, 12);
         let window = inner.context_size.or(inner.requested_context_size);
         let message = backend_failure_message(&model, window, &tail);
-        tracing::warn!("llama-server's compute backend failed; discarded it. Log tail:\n{tail}");
+        tracing::warn!(
+            "llama-server's compute backend failed on {model}; discarded it. The error the chat \
+             shows has its last lines"
+        );
         inner.last_error = Some(message.clone());
         inner.context_size = None;
         inner.warmed_model = None;
@@ -5200,5 +5208,19 @@ mod tests {
     #[test]
     fn free_port_is_nonzero() {
         assert!(free_port().unwrap() > 0);
+    }
+
+    /// A value of a refused argument can be a key.
+    #[test]
+    fn an_ignored_extra_argument_is_logged_without_its_value() {
+        for (extra, line) in [
+            ("--api-key zebraword", "Ignoring '--api-key'"),
+            ("--api-key=zebraword", "Ignoring '--api-key'"),
+            ("--flash-attn=zebraword", "Ignoring '--flash-attn'"),
+            ("zebraword", "Ignoring a word that is not a flag"),
+        ] {
+            let kept = crate::test_tracing::unmarked(&[line], || sanitize_extra_args(extra));
+            assert_eq!(kept, Vec::<String>::new(), "{extra}");
+        }
     }
 }

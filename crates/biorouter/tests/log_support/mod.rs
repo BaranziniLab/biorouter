@@ -110,6 +110,8 @@ impl ScriptedModel {
                 }
             }),
         );
+        // Venice's address on this host.
+        let router = router.route("/api/v1/chat/completions", axum::routing::post(refusal));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let stop = tokio_util::sync::CancellationToken::new();
@@ -162,6 +164,41 @@ impl ScriptedModel {
             ("DO_NOT_TRACK", PathBuf::from("1")),
         ]
     }
+
+    /// The same, for a chat on Venice, whose requests this model refuses.
+    pub fn refusing_environment(
+        &self,
+        root: &Path,
+        scratch: &Path,
+    ) -> Vec<(&'static str, PathBuf)> {
+        let mut environment = self.environment(root, scratch);
+        environment.retain(|(key, _)| *key != "BIOROUTER_PROVIDER");
+        environment.extend([
+            ("BIOROUTER_PROVIDER", PathBuf::from("venice")),
+            ("VENICE_HOST", PathBuf::from(&self.endpoint)),
+            (
+                "VENICE_API_KEY",
+                PathBuf::from("synthetic-loopback-log-key".to_string()),
+            ),
+        ]);
+        environment
+    }
+}
+
+/// The code of [`refusal`].
+pub const REFUSAL_CODE: &str = "scripted_refusal";
+
+/// Refuse a request the way a provider that quotes it back does.
+async fn refusal(
+    axum::Json(request): axum::Json<Value>,
+) -> (axum::http::StatusCode, axum::Json<Value>) {
+    (
+        axum::http::StatusCode::BAD_REQUEST,
+        axum::Json(json!({
+            "error": {"code": REFUSAL_CODE, "message": "The request is not valid."},
+            "details": {"request": request},
+        })),
+    )
 }
 
 fn tool_results(request: &Value) -> usize {

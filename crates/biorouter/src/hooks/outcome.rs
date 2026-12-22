@@ -353,10 +353,10 @@ fn interpret_stdout(event: HookEvent, stdout: &str) -> HookOutcome {
                 }),
                 "ask" => Some(HookDecision::Ask { reason }),
                 "allow" => Some(HookDecision::Allow { reason }),
-                other => {
+                _ => {
                     push_error(
                         &mut outcome,
-                        format!("unknown permissionDecision '{}'", other),
+                        "its permissionDecision is not `allow`, `deny` or `ask`".to_owned(),
                     );
                     None
                 }
@@ -376,8 +376,11 @@ fn interpret_stdout(event: HookEvent, stdout: &str) -> HookOutcome {
                 "approve" | "allow" => Some(HookDecision::Allow {
                     reason: output.reason.clone(),
                 }),
-                other => {
-                    push_error(&mut outcome, format!("unknown decision '{}'", other));
+                _ => {
+                    push_error(
+                        &mut outcome,
+                        "its decision is not `block`, `approve` or `allow`".to_owned(),
+                    );
                     None
                 }
             };

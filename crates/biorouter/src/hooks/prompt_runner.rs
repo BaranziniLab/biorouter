@@ -105,9 +105,13 @@ pub async fn run_prompt_hook_in_session(
         }
         Ok(Err(e)) => {
             return HookOutcome {
-                error: Some(format!("prompt hook provider error: {e}")),
+                // Logged by the dispatcher, and a provider's text can quote the request.
+                error: Some(format!(
+                    "prompt hook: {}",
+                    crate::logging::provider_error(&e)
+                )),
                 ..Default::default()
-            }
+            };
         }
         Err(_) => {
             return HookOutcome {
@@ -184,5 +188,23 @@ mod tests {
     #[test]
     fn garbage_is_none() {
         assert!(parse_verdict("I think it's fine").is_none());
+    }
+
+    #[test]
+    fn a_refused_judge_is_reported_by_its_class() {
+        let judged = run_prompt_hook(
+            Arc::new(crate::test_tracing::Refusing),
+            HookEvent::PreToolUse,
+            "allow",
+            "{}",
+            Duration::from_secs(5),
+        );
+        let outcome = crate::test_tracing::unmarked_after(&[], judged);
+        let error = outcome.error.unwrap();
+        assert!(
+            error.starts_with("prompt hook: a provider error ("),
+            "{error}"
+        );
+        assert!(!error.contains(crate::test_tracing::MARKED), "{error}");
     }
 }

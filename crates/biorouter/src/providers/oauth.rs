@@ -87,6 +87,12 @@ impl TokenCache {
     }
 }
 
+/// What is wrong with a host's sign-in configuration, in Biorouter's own words. Of the host's answer
+/// they hold its status and error code, and of its address no key, so a log may have them as they are.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct OidcConfigurationError(String);
+
 async fn get_workspace_endpoints(host: &str) -> Result<OidcEndpoints> {
     let base_url = Url::parse(host).expect("Invalid host URL");
     let oidc_url = base_url
@@ -97,29 +103,27 @@ async fn get_workspace_endpoints(host: &str) -> Result<OidcEndpoints> {
     let resp = client.get(oidc_url.clone()).send().await?;
 
     if !resp.status().is_success() {
-        return Err(anyhow::anyhow!(
-            "Failed to get OIDC configuration from {}",
-            oidc_url
-        ));
+        let status = resp.status().as_u16();
+        let body = resp.json().await.unwrap_or_default();
+        return Err(OidcConfigurationError(format!(
+            "Failed to get OIDC configuration from {}: {}",
+            oidc_url.origin().ascii_serialization(),
+            crate::logging::refusal(status, &body)
+        ))
+        .into());
     }
 
     let oidc_config: Value = resp.json().await?;
-
-    let authorization_endpoint = oidc_config
-        .get("authorization_endpoint")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("authorization_endpoint not found in OIDC configuration"))?
-        .to_string();
-
-    let token_endpoint = oidc_config
-        .get("token_endpoint")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("token_endpoint not found in OIDC configuration"))?
-        .to_string();
+    let endpoint = |name: &str| {
+        let endpoint = oidc_config.get(name).and_then(|v| v.as_str());
+        endpoint.map(str::to_string).ok_or_else(|| {
+            OidcConfigurationError(format!("{name} not found in OIDC configuration"))
+        })
+    };
 
     Ok(OidcEndpoints {
-        authorization_endpoint,
-        token_endpoint,
+        authorization_endpoint: endpoint("authorization_endpoint")?,
+        token_endpoint: endpoint("token_endpoint")?,
     })
 }
 
@@ -270,20 +274,25 @@ impl OAuthFlow {
 
         tracing::debug!("Refreshing token using refresh_token");
 
+        // The only reader of a failure here is the log, and the server's reply can quote the request,
+        // which holds the refresh token.
+        let request_error = |e: reqwest::Error| anyhow::anyhow!(crate::logging::request_error(&e));
         let client = reqwest::Client::new();
         let resp = client
             .post(&self.endpoints.token_endpoint)
             .header("Content-Type", "application/x-www-form-urlencoded")
             .form(&params)
             .send()
-            .await?;
+            .await
+            .map_err(request_error)?;
 
         if !resp.status().is_success() {
-            let err_text = resp.text().await?;
-            return Err(anyhow::anyhow!("Failed to refresh token: {}", err_text));
+            let status = resp.status().as_u16();
+            let body = resp.json().await.unwrap_or_default();
+            return Err(anyhow::anyhow!(crate::logging::refusal(status, &body)));
         }
 
-        let token_response: Value = resp.json().await?;
+        let token_response: Value = resp.json().await.map_err(request_error)?;
         self.extract_token_data(&token_response, Some(refresh_token))
     }
 
@@ -371,6 +380,48 @@ impl OAuthFlow {
     }
 }
 
+/// A new access token for a cached refresh token, or `None` when only signing in again gives one.
+async fn refresh_cached(
+    token_cache: &TokenCache,
+    refresh_token: &str,
+    host: &str,
+    client_id: &str,
+    redirect_url: &str,
+    scopes: &[String],
+) -> Option<String> {
+    use crate::logging::error_kind;
+
+    let endpoints = get_workspace_endpoints(host)
+        .await
+        .inspect_err(|e| {
+            let why = match e.downcast_ref::<OidcConfigurationError>() {
+                Some(e) => e.to_string(),
+                None => error_kind(e),
+            };
+            tracing::warn!("Failed to get endpoints for token refresh: {why}")
+        })
+        .ok()?;
+    let flow = OAuthFlow::new(
+        endpoints,
+        client_id.to_string(),
+        redirect_url.to_string(),
+        scopes.to_vec(),
+    );
+    let new_token = flow
+        .refresh_token(refresh_token)
+        .await
+        .inspect_err(|e| tracing::warn!("Failed to refresh token, will try new auth flow: {e}"))
+        .ok()?;
+    // NOTE: Per OAuth 2.0 RFC 6749, the authorization server MAY issue a new refresh_token. We save
+    // the entire token response so that we capture all updated token data, even if no new
+    // refresh_token is returned.
+    if let Err(e) = token_cache.save_token(&new_token) {
+        tracing::warn!("Failed to save refreshed token: {}", error_kind(&e));
+    }
+    tracing::info!("Successfully refreshed token");
+    Some(new_token.access_token)
+}
+
 pub(crate) async fn get_oauth_token_async(
     host: &str,
     client_id: &str,
@@ -401,41 +452,16 @@ pub(crate) async fn get_oauth_token_async(
 
         // Token is expired or has no expiration, try to refresh if we have a refresh token
         if let Some(refresh_token) = token.refresh_token {
-            // Get endpoints for token refresh
-            match get_workspace_endpoints(host).await {
-                Ok(endpoints) => {
-                    let flow = OAuthFlow::new(
-                        endpoints,
-                        client_id.to_string(),
-                        redirect_url.to_string(),
-                        scopes.to_vec(),
-                    );
-
-                    // Try to refresh the token
-                    match flow.refresh_token(&refresh_token).await {
-                        Ok(new_token) => {
-                            // NOTE: Per OAuth 2.0 RFC 6749, the authorization server MAY issue
-                            // a new refresh_token. We save the entire token response so that we
-                            // capture all updated token data, even if no new refresh_token is returned.
-                            if let Err(e) = token_cache.save_token(&new_token) {
-                                tracing::warn!("Failed to save refreshed token: {}", e);
-                            }
-                            tracing::info!("Successfully refreshed token");
-                            return Ok(new_token.access_token);
-                        }
-                        Err(e) => {
-                            tracing::warn!(
-                                "Failed to refresh token, will try new auth flow: {}",
-                                e
-                            );
-                            // Continue to new auth flow
-                        }
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!("Failed to get endpoints for token refresh: {}", e);
-                    // Continue to new auth flow
-                }
+            let refreshed = refresh_cached(
+                &token_cache,
+                &refresh_token,
+                host,
+                client_id,
+                redirect_url,
+                scopes,
+            );
+            if let Some(access_token) = refreshed.await {
+                return Ok(access_token);
             }
         }
     }
@@ -489,6 +515,111 @@ mod tests {
         assert_eq!(endpoints.token_endpoint, "https://example.com/oauth2/token");
 
         Ok(())
+    }
+
+    /// A refused refresh is followed by a new sign-in, so the log is the only place that says why. The
+    /// server's reply can quote the request, which holds the refresh token.
+    #[test]
+    fn a_refused_refresh_is_logged_by_its_status_and_code() {
+        let ((), text) = crate::test_tracing::logged_by(async {
+            let server = MockServer::start().await;
+            let host = server.uri();
+            let token_endpoint = format!("{host}/token");
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "authorization_endpoint": "https://example.com/authorize",
+                    "token_endpoint": token_endpoint,
+                })))
+                .mount(&server)
+                .await;
+            for reply in [
+                ResponseTemplate::new(400).set_body_json(serde_json::json!({
+                    "error": "invalid_grant",
+                    "error_description": "refresh token zebraword is not valid",
+                })),
+                ResponseTemplate::new(503).set_body_string("no room for zebraword"),
+                ResponseTemplate::new(200).set_body_string("not a token: zebraword"),
+            ] {
+                Mock::given(method("POST"))
+                    .respond_with(reply)
+                    .up_to_n_times(1)
+                    .mount(&server)
+                    .await;
+            }
+            let folder = tempfile::tempdir().unwrap();
+            let cache = TokenCache {
+                cache_path: folder.path().join("token.json"),
+            };
+            for _ in 0..3 {
+                let token = refresh_cached(&cache, "zebraword", &host, "client", "", &[]).await;
+                assert_eq!(token, None);
+            }
+        });
+        for why in [
+            "HTTP 400 (code invalid_grant)",
+            "HTTP 503",
+            "the reply could not be read",
+        ] {
+            let line = format!("Failed to refresh token, will try new auth flow: {why}");
+            assert!(text.contains(&line), "no {line:?} in:\n{text}");
+        }
+        assert!(!text.contains("zebraword"), "{text}");
+    }
+
+    /// The sign-in addresses come from the host, and what it answers can quote the request. The log
+    /// says which host and what was wrong with its answer.
+    #[test]
+    fn a_failed_discovery_is_logged_by_its_host_and_what_was_wrong() {
+        let (host, text) = crate::test_tracing::logged_by(async {
+            let server = MockServer::start().await;
+            let replies = [
+                ResponseTemplate::new(500).set_body_string("no room for zebraword"),
+                ResponseTemplate::new(403).set_body_json(serde_json::json!({
+                    "error_code": "PERMISSION_DENIED",
+                    "message": "zebraword is not allowed",
+                })),
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "token_endpoint": "https://zebraword.example.com/token",
+                })),
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "authorization_endpoint": "https://zebraword.example.com/authorize",
+                })),
+                ResponseTemplate::new(200).set_body_string("not a configuration: zebraword"),
+            ];
+            let requests = replies.len();
+            for reply in replies {
+                Mock::given(method("GET"))
+                    .respond_with(reply)
+                    .up_to_n_times(1)
+                    .mount(&server)
+                    .await;
+            }
+            let folder = tempfile::tempdir().unwrap();
+            let cache = TokenCache {
+                cache_path: folder.path().join("token.json"),
+            };
+            let host = server.uri();
+            let with_a_key = host.replace("http://", "http://zebraword:zebraword@");
+            for _ in 0..requests {
+                let token =
+                    refresh_cached(&cache, "zebraword", &with_a_key, "client", "", &[]).await;
+                assert_eq!(token, None);
+            }
+            host
+        });
+        for why in [
+            &*format!("Failed to get OIDC configuration from {host}: HTTP 500"),
+            &*format!("from {host}: HTTP 403 (code PERMISSION_DENIED)"),
+            "authorization_endpoint not found in OIDC configuration",
+            "token_endpoint not found in OIDC configuration",
+            "Failed to get endpoints for token refresh: the reply could not be read",
+        ] {
+            assert!(text.contains(why), "no {why:?} in:\n{text}");
+        }
+        let lines = text.matches("Failed to get endpoints for token refresh: ");
+        assert_eq!(lines.count(), 5, "{text}");
+        assert!(!text.contains("unknown"), "{text}");
+        assert!(!text.contains("zebraword"), "{text}");
     }
 
     #[test]

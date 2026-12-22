@@ -8,7 +8,6 @@ use std::time::Duration;
 use anyhow::Result;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use tracing::debug;
 
 use crate::subprocess::prepare_agent_child_command;
 
@@ -46,7 +45,8 @@ fn shell_command(command: &str) -> Command {
 /// Run a hook command, piping `payload_json` to its stdin.
 ///
 /// Errors (spawn failure, timeout) are returned as `Err` — callers treat
-/// them as non-blocking hook failures (failure-open).
+/// them as non-blocking hook failures (failure-open). The caller logs them, so
+/// they do not name the command: it can hold a key.
 pub async fn run_command_hook(
     command: &str,
     payload_json: &str,
@@ -54,11 +54,6 @@ pub async fn run_command_hook(
     envs: &[(String, String)],
     timeout: Duration,
 ) -> Result<CommandHookResult> {
-    debug!(
-        "hooks: running command hook (timeout {:?}): {}",
-        timeout, command
-    );
-
     let mut cmd = shell_command(command);
     cmd.current_dir(cwd)
         .stdin(Stdio::piped())
@@ -94,11 +89,7 @@ pub async fn run_command_hook(
 
     match tokio::time::timeout(timeout, run).await {
         Ok(result) => result,
-        Err(_) => Err(anyhow::anyhow!(
-            "hook command timed out after {:?}: {}",
-            timeout,
-            command
-        )),
+        Err(_) => Err(anyhow::anyhow!("timed out after {timeout:?}")),
     }
 }
 
@@ -272,6 +263,9 @@ mod tests {
         .await;
         assert!(result.is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
+        // The dispatcher logs this error, and a command can hold a key.
+        let error = result.err().unwrap().to_string();
+        assert!(!error.contains(slow_command()), "{error}");
     }
 
     #[tokio::test]

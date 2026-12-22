@@ -649,9 +649,8 @@ fn keep_alive_setting(value: Option<Value>) -> Option<Value> {
         None => keep_alive_value(OLLAMA_DEFAULT_KEEP_ALIVE),
         Some(Value::Number(seconds)) => Some(Value::Number(seconds)),
         Some(Value::String(raw)) => keep_alive_value(&raw),
-        Some(other) => {
+        Some(_) => {
             tracing::warn!(
-                value = %other,
                 "OLLAMA_KEEP_ALIVE is neither a number of seconds nor a duration such as \
                  \"30m\"; using {OLLAMA_DEFAULT_KEEP_ALIVE}"
             );
@@ -5811,5 +5810,12 @@ mod tests {
             assert!(start.elapsed() >= Duration::from_millis(5600));
             assert!(start.elapsed() <= Duration::from_millis(8400));
         }
+    }
+
+    #[test]
+    fn a_keep_alive_of_another_kind_stays_out_of_the_log() {
+        crate::test_tracing::unmarked(&["OLLAMA_KEEP_ALIVE is neither"], || {
+            keep_alive_setting(Some(json!(["zebraword"])))
+        });
     }
 }

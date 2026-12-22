@@ -396,6 +396,11 @@ impl GcpVertexAIProvider {
                 )));
             } else {
                 let response_text = response.text().await.unwrap_or_default();
+                let body = serde_json::from_str(&response_text).unwrap_or_default();
+                tracing::warn!(
+                    "Vertex AI refused a request: {}",
+                    crate::logging::refusal(status.as_u16(), &body)
+                );
                 return Err(ProviderError::RequestFailed(format!(
                     "Request failed with status {status}: {response_text}"
                 )));
@@ -430,10 +435,10 @@ impl GcpVertexAIProvider {
         let result = self.post_with_location(payload, context, &primary).await;
 
         match (&result, fallback) {
-            (Err(ProviderError::RequestFailed(msg)), Some(fallback)) => {
+            (Err(ProviderError::RequestFailed(_)), Some(fallback)) => {
                 let model_name = context.model.to_string();
                 tracing::warn!(
-                    "Trying known location {fallback} for {model_name} instead of {primary}: {msg}"
+                    "Trying known location {fallback} for {model_name} instead of {primary}"
                 );
                 self.post_with_location(payload, context, &fallback).await
             }
@@ -465,10 +470,10 @@ impl GcpVertexAIProvider {
             .await;
 
         match (&result, fallback) {
-            (Err(ProviderError::RequestFailed(msg)), Some(fallback)) => {
+            (Err(ProviderError::RequestFailed(_)), Some(fallback)) => {
                 let model_name = context.model.to_string();
                 tracing::warn!(
-                    "Trying known location {fallback} for {model_name} instead of {primary}: {msg}"
+                    "Trying known location {fallback} for {model_name} instead of {primary}"
                 );
                 self.post_stream_with_location(payload, context, &fallback)
                     .await
@@ -502,7 +507,10 @@ impl GcpVertexAIProvider {
         {
             Ok(r) => r,
             Err(e) => {
-                tracing::debug!("Failed to fetch org policy: {e}, returning all models");
+                tracing::debug!(
+                    "Failed to fetch org policy: {}, returning all models",
+                    crate::logging::request_error(&e)
+                );
                 return models;
             }
         };
@@ -510,7 +518,10 @@ impl GcpVertexAIProvider {
         let json = match response.json::<Value>().await {
             Ok(j) => j,
             Err(e) => {
-                tracing::debug!("Failed to parse org policy response: {e}, returning all models");
+                tracing::debug!(
+                    "Failed to parse org policy response: {}, returning all models",
+                    crate::logging::request_error(&e)
+                );
                 return models;
             }
         };
@@ -917,6 +928,34 @@ mod tests {
             retry_config: RetryConfig::new(0, 1, 1.0, 1),
             name: "gcp_vertex_ai".to_string(),
         }
+    }
+
+    /// What the service says of a refused request can quote the request.
+    #[test]
+    fn a_refused_request_is_logged_by_its_status_and_code() {
+        use serde_json::json;
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let lines = ["refused a request: HTTP 400 (code 400)"];
+        crate::test_tracing::unmarked_after(&lines, async {
+            let server = MockServer::start().await;
+            let refusal = json!({"error": {"code": 400, "message": "zebraword"}});
+            let token = json!({"access_token": "t", "token_type": "Bearer", "expires_in": 3600});
+            for (at, status, body) in [("/token", 200, token), ("/refused", 400, refusal)] {
+                Mock::given(path(at))
+                    .respond_with(ResponseTemplate::new(status).set_body_json(body))
+                    .mount(&server)
+                    .await;
+            }
+            let provider = GcpVertexAIProvider {
+                auth: GcpAuth::for_test_at(&server.uri()),
+                ..provider_bound_to("gemini-3.8-flash", "us-central1")
+            };
+            let url = Url::parse(&format!("{}/refused", server.uri())).unwrap();
+            let refused = provider.send_request_with_retry(url, &json!({})).await;
+            assert!(refused.unwrap_err().to_string().contains("zebraword"));
+        });
     }
 
     /// The URL is what names the model on Vertex (a Claude body carries

@@ -51,6 +51,16 @@ pub use logprob::LogprobAdapter;
 pub use system_one::SystemOneAdapter;
 pub use verbalized::VerbalizedAdapter;
 
+/// The innermost cause in the library's own words, but a web request's own error by its kind, because
+/// that one names the address, which can carry a key.
+fn root_cause_for_log(error: &anyhow::Error) -> String {
+    let cause = error.root_cause();
+    match cause.downcast_ref::<reqwest::Error>() {
+        Some(error) => crate::logging::request_error(error),
+        None => cause.to_string(),
+    }
+}
+
 /// A request that never reached the model, as a person reads it: "joey-1 on
 /// Baseten could not be reached because its server's certificate did not
 /// match". No full stop, so it reads inside the sentences that quote it (a
@@ -61,7 +71,7 @@ pub use verbalized::VerbalizedAdapter;
 pub(crate) fn unreachable_sentence(name: &str, error: &anyhow::Error) -> String {
     tracing::warn!(
         model = name,
-        error = %error.root_cause(),
+        error = root_cause_for_log(error),
         "decision model could not be reached"
     );
     format!(
@@ -132,5 +142,20 @@ mod unreachable_tests {
             assert!(!sentence.contains('`'), "{sentence}");
             assert!(!sentence.contains("DnsName"), "{sentence}");
         }
+    }
+
+    /// A request's own error names the address, and an address can carry a key.
+    #[test]
+    fn an_unreachable_address_stays_out_of_the_log() {
+        crate::test_tracing::unmarked_after(
+            &["decision model could not be reached", "HTTP 404"],
+            async {
+                let server = wiremock::MockServer::start().await;
+                let reply = reqwest::get(format!("{}/?key=zebraword", server.uri())).await;
+                let error = reply.unwrap().error_for_status().unwrap_err();
+                assert!(error.to_string().contains("zebraword"), "{error}");
+                unreachable_sentence("m", &error.into())
+            },
+        );
     }
 }

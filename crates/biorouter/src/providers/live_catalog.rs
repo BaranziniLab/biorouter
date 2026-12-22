@@ -557,7 +557,7 @@ fn apply_fetched(
 async fn rebuild_registry() -> Result<(), LiveCatalogError> {
     let result = crate::providers::refresh_custom_providers().await;
     REGISTRY_STALE.store(result.is_err(), Ordering::Relaxed);
-    result.map_err(|error| LiveCatalogError::Registry(error.to_string()))
+    result.map_err(|error| LiveCatalogError::Registry(crate::logging::error_kind(&error)))
 }
 
 async fn fetch() -> Result<Vec<u8>, LiveCatalogError> {

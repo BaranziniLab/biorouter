@@ -536,36 +536,34 @@ impl HooksManager {
         // installs): it may still block or ask, so a second install never
         // lifts a restriction, but it never approves or rewrites the call
         // (`restricting_only`).
-        let mut definitions: Vec<(HookDefinition, bool)> = groups
-            .iter()
-            .filter_map(|group| {
-                if group.matches(matcher_key, tool_input) {
-                    Some((group, false))
-                } else if group.matches_any_id(matcher_key, tool_input) {
-                    Some((group, true))
-                } else {
-                    None
-                }
-            })
-            .flat_map(|(group, restricting)| {
+        // The number counts every hook of the event, in the order they are configured, and is what
+        // names a hook that failed: its command or prompt can hold a key.
+        let mut configured = 0;
+        let mut definitions: Vec<(usize, HookDefinition, bool)> = Vec::new();
+        for group in &groups {
+            let restricting = if group.matches(matcher_key, tool_input) {
+                Some(false)
+            } else {
                 group
-                    .hooks
-                    .iter()
-                    .cloned()
-                    .map(move |hook| (hook, restricting))
-            })
-            .collect();
+                    .matches_any_id(matcher_key, tool_input)
+                    .then_some(true)
+            };
+            for hook in &group.hooks {
+                configured += 1;
+                if let Some(restricting) = restricting {
+                    definitions.push((configured, hook.clone(), restricting));
+                }
+            }
+        }
 
         // Runtime session-scoped hooks always match (no matcher).
-        definitions.extend(
-            self.session_definitions(&payload.session_id, event)
-                .await
-                .into_iter()
-                .map(|hook| (hook, false)),
-        );
+        for hook in self.session_definitions(&payload.session_id, event).await {
+            configured += 1;
+            definitions.push((configured, hook, false));
+        }
         if !model_hooks {
             definitions
-                .retain(|(definition, _)| !matches!(definition, HookDefinition::Prompt { .. }));
+                .retain(|(_, definition, _)| !matches!(definition, HookDefinition::Prompt { .. }));
         }
 
         if definitions.is_empty() {
@@ -583,10 +581,13 @@ impl HooksManager {
         let payload_json = payload_json.as_str();
         let futures = definitions
             .into_iter()
-            .map(|(definition, restricting)| async move {
-                let outcome = self
+            .map(|(number, definition, restricting)| async move {
+                let mut outcome = self
                     .run_one(definition, event, payload_json, payload, working_dir)
                     .await;
+                if let Some(error) = &mut outcome.error {
+                    *error = format!("hook {number} of {configured}: {error}");
+                }
                 if restricting {
                     restricting_only(outcome)
                 } else {
@@ -671,7 +672,10 @@ impl HooksManager {
             match tokio::time::timeout_at(deadline, &mut handle).await {
                 Ok(Ok(())) => joined += 1,
                 Ok(Err(e)) => {
-                    warn!("hooks: fired hook task failed: {e}");
+                    warn!(
+                        "hooks: fired hook task failed: {}",
+                        crate::logging::task_error(&e)
+                    );
                     joined += 1;
                 }
                 Err(_) => unfinished.push(handle),
@@ -950,6 +954,9 @@ impl HooksManager {
                         working_dir.to_string_lossy().to_string(),
                     ),
                 ];
+                // The length, not the command, which can hold a key. The error below leaves the
+                // command out too: `dispatch` logs it, by the hook's number.
+                debug!(%event, ?timeout, command_bytes = command.len(), "hooks: running command hook");
                 match command_runner::run_command_hook(
                     &command,
                     payload_json,
@@ -966,7 +973,7 @@ impl HooksManager {
                         &result.stderr,
                     ),
                     Err(e) => HookOutcome {
-                        error: Some(format!("'{command}': {e}")),
+                        error: Some(format!("the command could not finish: {e}")),
                         ..Default::default()
                     },
                 }
@@ -1061,17 +1068,19 @@ impl HooksManager {
             Some(provider) => provider,
             None => {
                 let model_config = crate::model::ModelConfig::new(&model).map_err(|e| {
-                    warn!("hooks: invalid prompt hook model '{}': {}", model, e);
-                    format!("prompt hook: invalid model '{model}': {e}")
+                    let reason = format!("prompt hook: invalid model '{model}': {}", e.for_log());
+                    warn!("hooks: {reason}");
+                    reason
                 })?;
                 let provider = crate::providers::create(&name, model_config)
                     .await
                     .map_err(|e| {
-                        warn!(
-                            "hooks: failed to create prompt hook provider '{}': {}",
-                            name, e
+                        let reason = format!(
+                            "prompt hook: the provider '{name}' is not available: {}",
+                            crate::logging::error_kind(&e)
                         );
-                        format!("prompt hook: no provider available: {e}")
+                        warn!("hooks: {reason}");
+                        reason
                     })?;
                 self.custom_providers
                     .lock()
@@ -2132,6 +2141,52 @@ PreToolUse:
             .await;
         assert!(aggregate.decision.is_none());
         assert!(!aggregate.errors.is_empty());
+    }
+
+    /// A hook's command can hold a key. The log says which event it ran for, how long it may take
+    /// and how long the command is, and names a hook that could not run by its place among the
+    /// hooks of the event, those that did not match included.
+    #[test]
+    fn a_hooks_command_stays_out_of_the_log() {
+        let captured = crate::test_tracing::Captured::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let manager = manager_with_yaml(
+            r#"
+PreToolUse:
+  - matcher: other
+    hooks:
+      - type: command
+        command: "echo zebraword other"
+  - hooks:
+      - type: command
+        command: "echo zebraword"
+        timeout: 45
+"#,
+        );
+
+        tracing::subscriber::with_default(captured.subscriber(), || {
+            runtime.block_on(async {
+                let input = serde_json::json!({});
+                let ran = manager.pre_tool_use("s1", test_cwd(), "any", &input).await;
+                assert!(ran.errors.is_empty(), "{:?}", ran.errors);
+                // No such folder, so the command cannot start.
+                let missing = test_cwd().join("no-such-folder");
+                let failed = manager.pre_tool_use("s1", &missing, "any", &input).await;
+                assert_eq!(failed.errors.len(), 1, "{:?}", failed.errors);
+            });
+        });
+
+        let text = captured.text();
+        for line in [
+            "hooks: running command hook event=PreToolUse timeout=45s command_bytes=14",
+            "hooks: non-blocking hook failure on PreToolUse: hook 2 of 2: the command could not finish",
+        ] {
+            assert!(text.contains(line), "no {line:?} in:\n{text}");
+        }
+        assert!(!text.contains("zebraword"), "{text}");
     }
 
     #[tokio::test]
