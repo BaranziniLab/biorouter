@@ -626,8 +626,8 @@ async fn declassify_in_one_transaction(
     // error.
     //
     // A plain `BEGIN IMMEDIATE` on a pooled connection would be the other way
-    // to say this, and is what the schema helpers do — but they are not
-    // cancellable. This function runs under an axum handler that is dropped
+    // to say this, but it is not cancellable (`SessionStorage::begin_write`
+    // says more). This function runs under an axum handler that is dropped
     // when the client disconnects, and sqlx 0.8's pool only *pings* a returned
     // connection, so a hand-rolled `BEGIN` would hand the pool a connection
     // still holding the write lock. A real `Transaction` rolls back on drop.
