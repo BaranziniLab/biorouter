@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MODIFIER_BITS, parseChord, strokeForCharacter } from './keys';
+import { onlyMoves, MODIFIER_BITS, parseChord, strokeForCharacter } from './keys';
 
 describe('parseChord', () => {
   it('maps named keys to what CDP needs', () => {
@@ -60,5 +60,31 @@ describe('strokeForCharacter', () => {
     });
     expect(strokeForCharacter('\n')).toMatchObject({ key: 'Enter', text: '\r' });
     expect(strokeForCharacter('é').keyCode).toBe(0);
+  });
+});
+
+describe('onlyMoves (BB-13)', () => {
+  const press = (chord: string) => {
+    const parsed = parseChord(chord, 'darwin');
+    if (!parsed.ok) throw new Error(parsed.error);
+    return parsed.stroke;
+  };
+  const text = { tag: 'input', type: 'password' };
+
+  it('lets the keys through that leave the field as it is', () => {
+    for (const chord of ['Tab', 'Shift+Tab', 'Escape', 'Enter', 'ArrowLeft', 'Home', 'PageDown'])
+      expect(onlyMoves(press(chord), text), chord).toBe(true);
+  });
+
+  it('stops every key that types, deletes, selects, copies or pastes', () => {
+    for (const chord of ['a', 'Space', 'Backspace', 'Delete', 'Meta+A', 'Control+V', 'Shift+Home'])
+      expect(onlyMoves(press(chord), text), chord).toBe(false);
+  });
+
+  it('stops an arrow where it changes the value, and Enter where it writes a line', () => {
+    expect(onlyMoves(press('ArrowDown'), { tag: 'select', type: '' })).toBe(false);
+    expect(onlyMoves(press('ArrowUp'), { tag: 'input', type: 'number' })).toBe(false);
+    expect(onlyMoves(press('Enter'), { tag: 'textarea', type: '' })).toBe(false);
+    expect(onlyMoves(press('Tab'), { tag: 'select', type: '' })).toBe(true);
   });
 });

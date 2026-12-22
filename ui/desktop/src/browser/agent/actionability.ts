@@ -23,7 +23,6 @@ export type ElementFacts = {
   href: string | null;
   download: boolean;
   type: string;
-  autocomplete: string;
   editable: boolean;
   readOnly: boolean;
   role: string;
@@ -36,7 +35,7 @@ export type ElementFacts = {
  */
 export const ELEMENT_FACTS_FUNCTION = `function () {
   const el = this && this.nodeType === 1 ? this : this && this.parentElement;
-  if (!el) return { connected: false, tag: '', visibility: 'hidden', display: 'none', disabled: false, href: null, download: false, type: '', autocomplete: '', editable: false, readOnly: false, role: '', pageUrl: location.href };
+  if (!el) return { connected: false, tag: '', visibility: 'hidden', display: 'none', disabled: false, href: null, download: false, type: '', editable: false, readOnly: false, role: '', pageUrl: location.href };
   const style = getComputedStyle(el);
   const tag = el.tagName.toLowerCase();
   const formControl = /^(button|input|select|textarea|option|optgroup|fieldset)$/.test(tag);
@@ -52,7 +51,6 @@ export const ELEMENT_FACTS_FUNCTION = `function () {
     href: anchor ? anchor.href : null,
     download: anchor ? anchor.hasAttribute('download') : false,
     type: (el.getAttribute('type') || '').toLowerCase(),
-    autocomplete: (el.getAttribute('autocomplete') || '').toLowerCase(),
     editable: el.isContentEditable === true,
     readOnly: el.readOnly === true,
     role: (el.getAttribute('role') || '').toLowerCase(),
@@ -85,14 +83,46 @@ export const CONTAINS_FUNCTION = `function (hit) {
   return false;
 }`;
 
-/** A short description of what covers the target: `[dialog] "Cookie consent"`. */
+/**
+ * A short description of what covers the target: `[dialog] "Alert" ("The value is out of range.")`.
+ * A dialog says its first sentence. When the cover is only the grey sheet a page draws behind a
+ * dialog, the open dialog is named instead, because that is what has to be answered.
+ */
 export const DESCRIBE_COVER_FUNCTION = `function () {
   const start = this && this.nodeType === 1 ? this : this && this.parentElement;
   if (!start) return 'something';
-  const named = start.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true],[role],button,a,[aria-label],[id]') || start;
-  const role = named.getAttribute('role') || (named.tagName === 'DIALOG' ? 'dialog' : named.tagName.toLowerCase());
-  const label = (named.getAttribute('aria-label') || named.getAttribute('title') || named.textContent || named.id || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
-  return label ? '[' + role + '] "' + label.replace(/"/g, "'") + '"' : '[' + role + ']';
+  const DIALOG = 'dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]';
+  const clean = (text, max) => String(text || '').replace(/\\s+/g, ' ').trim().replace(/"/g, "'").slice(0, max);
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  const titleOf = (el) => {
+    const by = (el.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && el.ownerDocument.getElementById(id)).find(Boolean);
+    return clean(el.getAttribute('aria-label') || (by && by.textContent) || el.getAttribute('title'), 60);
+  };
+  const words = (el) => {
+    let out = '';
+    const visit = (node) => {
+      if (out.length > 400) return;
+      if (node.nodeType === 3) { out += ' ' + node.data; return; }
+      if (node.nodeType !== 1 || /^(SCRIPT|STYLE|BUTTON|SELECT|TEXTAREA|INPUT)$/.test(node.tagName) || node.isContentEditable) return;
+      for (const child of node.childNodes) visit(child);
+    };
+    visit(el);
+    return out.replace(/\\s+/g, ' ').trim();
+  };
+  let dialog = start.closest(DIALOG);
+  const named = dialog || start.closest('[role],button,a,[aria-label]');
+  if (!named) dialog = Array.from(document.querySelectorAll(DIALOG)).filter(shown).pop() || null;
+  if (dialog) {
+    const title = titleOf(dialog);
+    let said = words(dialog);
+    if (title && said.replace(/"/g, "'").startsWith(title)) said = said.slice(title.length).trim();
+    const first = clean((said.match(/^.*?[.!?](?=\\s|$)/) || [said])[0], 160);
+    return '[dialog]' + (title ? ' "' + title + '"' : '') + (first ? ' ("' + first + '")' : '');
+  }
+  const cover = named || start.closest('[id]') || start;
+  const role = cover.getAttribute('role') || cover.tagName.toLowerCase();
+  const label = clean(cover.getAttribute('aria-label') || cover.getAttribute('title') || cover.textContent || cover.id, 60);
+  return label ? '[' + role + '] "' + label + '"' : '[' + role + ']';
 }`;
 
 export type ActionCheck = { ok: true } | { ok: false; reason: string };
@@ -226,24 +256,6 @@ export function isPlainLinkClick(
   const sameDocument = target.pathname === page.pathname && target.search === page.search;
   return !sameDocument;
 }
-
-const PROTECTED_AUTOCOMPLETE =
-  /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/;
-
-/** A field the agent never types into (BB-13 step 2). */
-export function isProtectedInput(
-  facts: Pick<ElementFacts, 'tag' | 'type' | 'autocomplete'>
-): boolean {
-  if (facts.tag === 'input' && facts.type === 'password') return true;
-  return PROTECTED_AUTOCOMPLETE.test(facts.autocomplete);
-}
-
-export const PROTECTED_FIELD_REFUSAL =
-  'This is a password, verification code or card field. The Biorouter Browser never types into one: ask the person to enter it in the panel themselves.';
-
-/** A drop types the dragged text into a field, so a drag never starts or ends on one. */
-export const PROTECTED_DRAG_REFUSAL =
-  'That is a password, verification code or card field. The Biorouter Browser never drags into or out of one: ask the person to do it in the panel themselves.';
 
 /**
  * Finds the one visible element a `browser_drag` locator names (AD-17), in the main document

@@ -54,7 +54,7 @@ Page: Request a sample  https://site-a.test/agent/form
 Tab t1, opened by Biorouter. References last until this page navigates.
 @e2 [textbox] "Full name"
 @e5 [combobox] "Country" value="Choose" options="Choose|Canada|Mexico|United States"
-@e15 [textbox] "Password" value="(hidden)"
+@e15 [textbox] "Password" [person fills this: password field, empty]
 @e17 [button] "Send request"
 ```
 
@@ -121,8 +121,9 @@ keyboard focus or raises the window.
 
 ### What the agent never does
 
-- It never types into a password, verification code or card number field, and their values
-  never appear in a snapshot or in `browser_read`. When a page needs a login, the agent asks the
+- It never types into a password, one time code, payment card or API key field, never sends keys to
+  one, and its value never appears in a snapshot, in `browser_read` or in a screenshot
+  ([how a field is judged](#protected-fields)). When a page needs a login, the agent asks the
   person to sign in in the panel. A drag never starts or ends on one either, since a drop types
   the dragged text into the field. The point where a drag presses and the point where it drops
   are checked as well, so a form named as the destination is refused when its drop point is its
@@ -131,6 +132,43 @@ keyboard focus or raises the window.
   into it.
 - It never types text that looks like a credential (a private key, a cloud key, a provider key).
 - It has no tool to run page JavaScript, read cookies or storage, or upload a file.
+
+### Protected fields
+
+A protected field is one only the person fills in. One rule decides it for typing, keys, drags,
+snapshots, page text and screenshots, and the first evidence that applies wins:
+
+1. **Facts about the field.** It is a password input now, or it was one earlier on this page, so a
+   password shown with a **Show password** button stays protected. The page masks what is typed. The
+   page marks it for a one time code, a payment card or the current password (`autocomplete`).
+2. **Words that name a secret**: "Password", "Verification code", "Card number", "API token", in the
+   label, the description, the placeholder or the field's name.
+3. **Short words that can mean something else** ("PIN", "Token", "Security code") count only when
+   they are the whole label. "Pin site infection" and "Token number" are ordinary fields. "PWd",
+   "PW", "CVC", "CSC" and "MFA" are also a heart measurement, a catheter and a scan, so they count
+   only in a form that has a card, a user name, a password box or a sign-in button as well.
+4. **Words around a box that has none.** A box under "We sent a code to your phone", or one of four
+   boxes in a group called "Card number".
+
+A field marked `autocomplete="new-password"` is not protected for that alone. REDCap and other
+research forms put that mark on ordinary text and number boxes to stop the browser from filling them
+in. Before 1.96.1 Biorouter took the mark as proof of a password and refused fields such as
+"Quality". Now the mark counts only beside a show or hide control, on a field the page itself names
+as a password, or in a sign-in form.
+
+A snapshot says what the person has to enter, and whether it is filled in, never the value or its
+length: `[person fills this: password field, filled]`. When other text on the page repeats the value,
+that text shows `(hidden)` in its place. A refusal names the field, says why, and
+blocks only that field; the agent fills in the rest of the form and lists what is left. A
+screenshot is taken with protected fields drawn empty.
+
+No setting, model, page or tool argument turns this off, and it is the same for private and public
+models. When the page cannot be asked about a field, the snapshot says `[value not read]` and typing
+and screenshots are refused.
+
+**What this cannot stop.** A page that shows a secret as plain text from the start, under a label that
+says nothing about it, looks like any other text. So does a password inside a frame from another site
+that was already shown as text before the agent first looked at the page.
 
 ## Permission
 

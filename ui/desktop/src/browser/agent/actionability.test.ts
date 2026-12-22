@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  DESCRIBE_COVER_FUNCTION,
   DESCRIBE_TARGET_FUNCTION,
   LOCATE_FUNCTION,
   boxOfQuads,
@@ -7,7 +8,6 @@ import {
   clickPoint,
   dropPointIn,
   isPlainLinkClick,
-  isProtectedInput,
   isStable,
   type ElementFacts,
 } from './actionability';
@@ -21,7 +21,6 @@ const facts = (extra: Partial<ElementFacts> = {}): ElementFacts => ({
   href: null,
   download: false,
   type: '',
-  autocomplete: '',
   editable: false,
   readOnly: false,
   role: '',
@@ -136,20 +135,37 @@ describe('isPlainLinkClick (BB-17: the observe grant follows plain links only)',
   });
 });
 
-describe('isProtectedInput (BB-13 step 2)', () => {
-  it('protects passwords, one time codes and card fields', () => {
-    expect(isProtectedInput({ tag: 'input', type: 'password', autocomplete: '' })).toBe(true);
-    expect(isProtectedInput({ tag: 'input', type: 'text', autocomplete: 'one-time-code' })).toBe(
-      true
+describe('DESCRIBE_COVER_FUNCTION', () => {
+  const describeCover = new Function(`return (${DESCRIBE_COVER_FUNCTION})`)() as (
+    this: Element
+  ) => string;
+  const original = Element.prototype.getBoundingClientRect;
+  beforeEach(() => {
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const size = this.closest('[data-hidden]') ? 0 : 10;
+      return { width: size, height: size } as DOMRect;
+    };
+  });
+  afterEach(() => {
+    Element.prototype.getBoundingClientRect = original;
+  });
+
+  it('names the open dialog and its first sentence when only its grey sheet is in the way', () => {
+    document.body.innerHTML = `
+      <div data-hidden role="dialog"><p>An older one.</p></div>
+      <div role="dialog" aria-labelledby="t"><span id="t">Alert</span>
+        <div>The value you provided is outside the suggested range. Please verify.</div>
+        <button>Close</button></div>
+      <div class="ui-widget-overlay" id="sheet"></div>`;
+    expect(describeCover.call(document.getElementById('sheet')!)).toBe(
+      '[dialog] "Alert" ("The value you provided is outside the suggested range.")'
     );
-    expect(
-      isProtectedInput({ tag: 'input', type: 'text', autocomplete: 'section-pay cc-number' })
-    ).toBe(true);
-    expect(isProtectedInput({ tag: 'input', type: 'text', autocomplete: 'new-password' })).toBe(
-      true
-    );
-    expect(isProtectedInput({ tag: 'input', type: 'text', autocomplete: 'email' })).toBe(false);
-    expect(isProtectedInput({ tag: 'textarea', type: '', autocomplete: '' })).toBe(false);
+  });
+
+  it('names an ordinary cover by its role and words', () => {
+    document.body.innerHTML = '<nav role="banner">Lab  menu</nav><div id="shade"></div>';
+    expect(describeCover.call(document.querySelector('nav')!)).toBe('[banner] "Lab menu"');
+    expect(describeCover.call(document.getElementById('shade')!)).toBe('[div] "shade"');
   });
 });
 

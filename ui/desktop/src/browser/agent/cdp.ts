@@ -20,6 +20,8 @@ export class CdpError extends Error {
   }
 }
 
+export type IsolatedWorld = { contextId: number; sessionId: string | undefined; frameId: string };
+
 export class TabCdp {
   private attached = false;
   private listeners = new Set<(event: CdpEvent) => void>();
@@ -27,9 +29,21 @@ export class TabCdp {
   readonly frameSessions = new Map<string, string>();
   /** Session id -> the frame id it drives. */
   readonly sessionFrames = new Map<string, string>();
+  /**
+   * The isolated worlds of the page and of its cross-site frames, made before the debugger
+   * attached or after. Keyed by session and context id: each process counts its own contexts.
+   */
+  readonly isolatedWorlds = new Map<string, IsolatedWorld>();
   private detachedReason: string | null = null;
 
-  constructor(private readonly contents: WebContents) {}
+  /**
+   * `everyDocument` runs in its named isolated world in every document of the page and its frames,
+   * the ones already loaded included, for as long as the debugger is attached.
+   */
+  constructor(
+    private readonly contents: WebContents,
+    private readonly everyDocument?: { source: string; worldName: string }
+  ) {}
 
   get isAttached(): boolean {
     return this.attached && !this.contents.isDestroyed();
@@ -55,6 +69,7 @@ export class TabCdp {
     dbg.on('message', this.onMessage);
     dbg.on('detach', this.onDetach);
     await this.send('Page.enable');
+    await this.runInEveryDocument();
     await this.send('DOM.enable');
     await this.send('Runtime.enable');
     await this.send('Accessibility.enable').catch(() => undefined);
@@ -66,6 +81,15 @@ export class TabCdp {
       waitForDebuggerOnStart: false,
       flatten: true,
     }).catch((error) => log.info('[BiorouterBrowser] no frame auto-attach:', String(error)));
+  }
+
+  private async runInEveryDocument(sessionId?: string): Promise<void> {
+    if (!this.everyDocument) return;
+    await this.send(
+      'Page.addScriptToEvaluateOnNewDocument',
+      { ...this.everyDocument, runImmediately: true },
+      sessionId
+    ).catch((error) => log.info('[BiorouterBrowser] no document script:', String(error)));
   }
 
   detach(): void {
@@ -81,6 +105,7 @@ export class TabCdp {
     }
     this.frameSessions.clear();
     this.sessionFrames.clear();
+    this.isolatedWorlds.clear();
   }
 
   on(listener: (event: CdpEvent) => void): () => void {
@@ -127,7 +152,9 @@ export class TabCdp {
       const frame = this.sessionFrames.get(child);
       if (frame) this.frameSessions.delete(frame);
       this.sessionFrames.delete(child);
+      this.forgetWorlds(child);
     }
+    this.trackWorld(method, params, sessionId || undefined);
     for (const listener of this.listeners) {
       try {
         listener({ method, params, sessionId: sessionId || undefined });
@@ -137,9 +164,39 @@ export class TabCdp {
     }
   };
 
+  private trackWorld(
+    method: string,
+    params: Record<string, unknown>,
+    sessionId: string | undefined
+  ): void {
+    const keyOf = (contextId: number) => `${sessionId ?? ''}|${contextId}`;
+    if (method === 'Runtime.executionContextCreated') {
+      const context = params.context as
+        | { id: number; auxData?: { frameId?: string; type?: string } }
+        | undefined;
+      if (context?.auxData?.type === 'isolated' && context.auxData.frameId)
+        this.isolatedWorlds.set(keyOf(context.id), {
+          contextId: context.id,
+          sessionId,
+          frameId: context.auxData.frameId,
+        });
+    } else if (method === 'Runtime.executionContextDestroyed') {
+      this.isolatedWorlds.delete(keyOf(Number(params.executionContextId)));
+    } else if (method === 'Runtime.executionContextsCleared') {
+      this.forgetWorlds(sessionId);
+    }
+  }
+
+  private forgetWorlds(sessionId: string | undefined): void {
+    for (const [key, world] of this.isolatedWorlds)
+      if (world.sessionId === sessionId) this.isolatedWorlds.delete(key);
+  }
+
   private async prepareChild(sessionId: string): Promise<void> {
     await Promise.all([
-      this.send('Page.enable', {}, sessionId).catch(() => undefined),
+      this.send('Page.enable', {}, sessionId)
+        .catch(() => undefined)
+        .then(() => this.runInEveryDocument(sessionId)),
       this.send('DOM.enable', {}, sessionId).catch(() => undefined),
       this.send('Runtime.enable', {}, sessionId).catch(() => undefined),
       this.send('Accessibility.enable', {}, sessionId).catch(() => undefined),
@@ -160,5 +217,6 @@ export class TabCdp {
         : `The browser lost control of this tab (${reason}).`;
     this.frameSessions.clear();
     this.sessionFrames.clear();
+    this.isolatedWorlds.clear();
   };
 }

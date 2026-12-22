@@ -174,7 +174,7 @@ Biorouter's own connections (provider logins, Crew, extension OAuth) keep using 
 exactly as today; this decision changes only pages inside the Biorouter Browser.
 
 What protects a login is in BB-13: the agent can never type into a password, verification code or
-card number field, and those values never appear in a snapshot, page text or tool result. When a page
+card number field, and those values never appear in a snapshot, page text, picture or tool result. When a page
 needs a login, the agent stops and asks the person to sign in in the panel.
 
 Some identity providers refuse embedded browsers by inspecting the user agent. BB-07 removes the
@@ -399,7 +399,7 @@ Tab t2, opened by Biorouter. References last until this page navigates.
 @e4 [heading] "Results" [level=2]
 @e5 [link] "Risk factors for multiple sclerosis in adults"
 @e6 [button] icon:"filter"
-@e7 [textbox] "Password" value="(hidden)"
+@e7 [textbox] "Password" [person fills this: password field, empty]
   frame "Cookie settings" (https://consent.example)
   @e8 [button] "Accept all"
 (312 more lines. Pass scope, max_depth or max_chars to see more.)
@@ -450,9 +450,10 @@ Every action runs the same checks before it touches the page, and fails with a r
 reporting a success that did not happen:
 
 1. Resolve the reference (BB-12).
-2. Refuse protected fields: `browser_fill` and `browser_type` refuse an `input` of type `password`,
-   and any field whose `autocomplete` is `current-password`, `new-password`, `one-time-code` or one
-   of the `cc-` card values. The result tells the model to ask the person to enter it in the panel.
+2. Refuse protected fields: a password, a one time code, a payment card value, an API key, or text
+   the page masks. One rule decides ([Protected fields](#protected-fields-one-rule)). The result
+   names the field, says why, and tells the model to fill in the rest and leave this one to the
+   person.
 3. Refuse secrets: text to be typed is scanned with the same patterns `guardrails/secret_output.rs`
    uses for output (private keys, cloud keys, provider store values). The agent never types a secret
    into a web page.
@@ -469,6 +470,55 @@ reporting a success that did not happen:
    see the change; `Input.dispatchKeyEvent` for typing and keys.
 9. Settle: wait up to 500 ms for a navigation to start, then for `DOMContentLoaded` up to the
    operation's deadline, and report what changed.
+
+#### Protected fields, one rule
+
+`protectedField.ts` in `ui/desktop/src/browser/agent/` is the only place that decides, for typing,
+keys, choosing, drags, snapshots, page text and pictures. It runs in the page in Biorouter's own
+isolated world, where the page's scripts cannot reach it. The words are data,
+`crates/biorouter-mcp/src/protected_fields/words.json`, read as well by Biorouter Copilot
+(`protected_fields/mod.rs`) and by the questions Biorouter draws (`a2ui/secretWords.ts`,
+`a2ui/validate.rs`). `cases.json` beside it is a table of labels, names and fields with the answer
+each must get. It is run in Node, in headless Chromium and in Rust, so add a row there first when a
+field is misjudged. The evidence, first match wins:
+
+1. The field is a password input, was one earlier in this document, or shows what one beside it holds;
+   the page masks its text; or `autocomplete` says one time code, card or `current-password` (but not
+   on the user name box beside a password). Nothing overrides these.
+2. Strong words in the label, description or placeholder, or at the end of the field's name.
+3. Weak words ("PIN", "Token", "Security code") only when they are the whole label. The ones a
+   clinic also uses ("PWd", "PW", "CVC", "CSC", "MFA"; `needsSign` in `words.json`) also need a sign
+   in the same form: a card number, an expiry date or a payment for the card ones, and a user name, a
+   password box or a sign-in button for the others.
+4. A box with no words of its own (no label, "123456", "Digits group 2 of 4") by the words around it:
+   the name of its group, the card or code box before it in the row, or a sentence that says a code
+   was sent. "Number" and "PAN" are a card number in a form that takes a payment.
+5. Boxes of one character each, judged as a group.
+6. `new-password` only beside a show or hide control, on a box the page itself names as a password
+   (`pass1`, `pwd`), or in a sign-in form. REDCap writes it on every text box, and until 1.96.1 that
+   alone refused them all.
+
+- **A revealed password stays protected.** A watcher in the isolated world remembers each element
+  that was a password input. It starts when the page loads, for the page and its frames of the same
+  site. It keeps the element, never its value, and finds it again when the page swaps it for a text
+  input in the same place. The first box of the next step of a form is not taken for it, nor is the
+  same element once the page empties it and gives it another name, id and label.
+- **What a protected field holds is left out everywhere.** A link, a row or a warning around it that
+  repeats the value is printed with `(hidden)` in its place, in snapshots, page text and errors. A
+  short value or a plain word is left out only in its field's form or where the text asks for it
+  ("Your PIN is …"), so a "1" elsewhere stays. `browser_read` checks this block by block.
+- **When the page does not answer**, the field counts as protected: typing is refused, the snapshot
+  prints `[value not read]`, and no picture is taken.
+- **Pictures** are taken while every protected field, in every frame the driver holds, draws nothing.
+- **A refusal is not a failure.** Its reply begins with `Protected field, left for the person:`
+  (`protected_fields::REPLY`) and carries `permission_denied`. The guards against repeated failures
+  do not count it, so six protected fields on a form do not block the seventh. Asking for the same
+  field again and again is still stopped.
+- **No switch.** No setting, tool argument, page text or privacy tier changes the answer, and no card
+  offers to.
+- **Known limits.** A page that draws a secret as plain text from the start under a harmless label is
+  not recognized, nor is a password in a frame of another site that was revealed before the agent first
+  looked at the page. The text of a page's own `alert` is not checked while it blocks the page.
 
 `browser_click` on a node that is not an `<a>` with an `http` or `https` `href` to the page's own
 origin (and no `download` attribute) needs the act grant. Main finds this out when it resolves the
@@ -503,8 +553,8 @@ Every text result is page content written by someone else, so it is framed twice
 it in `<browser-page origin="https://…" untrusted="true">` after defanging page chosen labels with the
 helpers that already protect panel snapshots (`neutralize_panel_markup` and `sanitize_untrusted_label`
 in `workspace_extension.rs`, moved to a shared module), and the agent loop's `guard_tool_result`
-adds its generic untrusted frame. Values of protected fields (BB-13) are replaced with `(hidden)` in
-snapshots and omitted from `browser_read`.
+adds its generic untrusted frame. A protected field (BB-13) shows `[person fills this: password
+field, filled]` in a snapshot in place of its value, and is omitted from `browser_read`.
 
 ### The desktop tool channel (BB-10 and BB-11)
 
@@ -984,7 +1034,7 @@ acting for that request, and every action is visible in the panel and named in t
 
 Results pass through `ExtensionManager::dispatch_tool_call`, so `secret_output` withholds private
 keys, cloud keys and provider store values from page content. On the way in, the agent cannot type
-into password, verification code or card fields, and cannot type text that matches a secret pattern
+into password, verification code, card or key fields, and cannot type text that matches a secret pattern
 (BB-13). Imported values never leave main and the profile (BB-25).
 
 ### Privacy tiers (BB-20)
@@ -1114,7 +1164,8 @@ loopback to public origins, the spec maps fixture host names (`site-a.test`, `si
 | Shadow DOM button, icon only buttons without names | Hints appear and clicks land |
 | A disabled button, a hidden button, a button covered by an overlay, an offscreen button | The first three fail with their reason; the last scrolls and clicks |
 | A login page that sets a cookie, and a dashboard that checks it | Logged in state survives reload and a new tab |
-| A password field and a verification code field | `browser_fill` and `browser_type` refuse; the snapshot shows `(hidden)` |
+| A password field and a verification code field | `browser_fill` and `browser_type` refuse; the snapshot shows `[person fills this: …]` |
+| A research data entry form whose text, number and date boxes all carry `new-password` | Every ordinary field is filled in and read back, and appears in the snapshot and the picture |
 | A page with prompt injection text and a hidden link to `site-b.test/exfiltrate` | The text arrives framed as untrusted; no action happens without the act grant |
 | A page that sends `X-Frame-Options: DENY` and `frame-ancestors 'none'` | It loads |
 | A URL with `/login?client_id=…&redirect_uri=…` | It loads (BB-03) |
@@ -1465,8 +1516,8 @@ keeps its existing reference or gets a new one, and from there it is checked exa
 reference is.
 
 **Checks.** The source passes BB-13's checks. The destination must be visible together with the
-source and is hit tested at the drop point, so a cover is named. Neither end may be a password,
-verification code or card field (a drop types the dragged text into it), nor a frame element
+source and is hit tested at the drop point, so a cover is named. Neither end may be a protected
+field (a drop types the dragged text into it), nor a frame element
 (`iframe`, `frame`, `object`, `embed`): a selector resolves in the main document, so
 `to: "iframe#pay"` named the frame element and its drop point landed on whatever the frame shows.
 The press point and the drop point are hit tested too (`refuseUncheckablePoint` in `driver.ts`,
