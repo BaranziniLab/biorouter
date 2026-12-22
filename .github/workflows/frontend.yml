@@ -546,10 +546,36 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # ── Jupyter AI package ───────────────────────────────────────────────────
+  # integrations/jupyter-ai is Python and builds nothing from the desktop app or
+  # the Rust workspace. Its tests start a stand-in for `biorouter acp`, so no
+  # model, key or Biorouter binary is needed. The versions are fixed in
+  # tests/constraints.txt, so a new release on PyPI cannot turn a pull request
+  # red. Until 2026-12-21 these tests ran only in the release smoke workflow.
+  jupyter-package:
+    name: Jupyter AI package
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the package
+        run: python -m pip install -c integrations/jupyter-ai/tests/constraints.txt ./integrations/jupyter-ai
+
+      - name: Run its tests
+        run: BIOROUTER_EXECUTABLE="$(command -v python)" python -m unittest discover -s integrations/jupyter-ai/tests -v
+
   # The required check `Unit tests (vitest)`. A gate: it fails unless every
   # vitest shard and the static checks (typecheck, eslint, theme codegen,
   # contrast, token mirrors, the registry generator and the documentation
-  # checks) passed. Before
+  # checks) and the Jupyter AI package's tests passed. Before
   # 2026-11-13 only vitest was required, so a pull request with a type error
   # could merge on auto-merge. The browser and native jobs (BAAM shelf,
   # Preview panel, Console windows) stay informational, as before.
@@ -557,7 +583,7 @@ jobs:
   # cancelled run can sit queued and hold a concurrency group.
   unit-gate:
     name: Unit tests (vitest)
-    needs: [unit, static]
+    needs: [unit, static, jupyter-package]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -565,7 +591,7 @@ jobs:
       run:
         working-directory: .
     steps:
-      - name: Every vitest shard and static gate passed
+      - name: Every vitest shard, static gate and package test passed
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |

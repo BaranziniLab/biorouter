@@ -57,7 +57,8 @@ organisation's plan runs 20 jobs at once, 5 of them on macOS.
 | `vitest (N/3)` | a third of the vitest files each (`--shard=N/3`) | 10.0 to 11.3 |
 | `Static checks` | typecheck, eslint, theme, contrast, token gates, plus the registry generator, documentation and site SEO checks (one job since 2026-11-13; they were measured at 2.4 and 2.9 apart), and since 2026-12-17 the derived figure libraries re-derived offline with the esbuild `npm ci` installed (`node scripts/vendor-figure-libraries.mjs --check-derived` and its `--self-test`) | about 4 *estimated* |
 | `BAAM shelf (browser)`, `Preview panel (Electron)`, `Console windows (Windows)` | unchanged | 1.4 to 2.5 |
-| `Unit tests (vitest)` | gate: the three vitest shards and `Static checks` passed | 0.1 |
+| `Jupyter AI package` | since 2026-12-21: the Python tests of `integrations/jupyter-ai` against a stand-in for `biorouter acp`, with the versions in `tests/constraints.txt` | about 2 *estimated* |
+| `Unit tests (vitest)` | gate: the three vitest shards, `Static checks` and `Jupyter AI package` passed | 0.1 |
 | `no-ai-coauthor` | unchanged | 0.4 |
 
 The slowest job sets the floor: about 13.5 minutes for Rust and 13 for Frontend when every job
@@ -379,8 +380,8 @@ reports leaves the pull request waiting forever.
 
 Two of the five are now gate jobs rather than test jobs. `test (ubuntu-latest)` fails unless
 `Changed paths`, `guards`, both cross jobs, `lib tests (ubuntu)` and every integration job passed;
-`Unit tests (vitest)` fails unless every vitest job and `Static checks` (which carries the
-registry generator checks) passed. Before, only the test jobs themselves were required, so a pull request with a
+`Unit tests (vitest)` fails unless every vitest job, `Static checks` (which carries the
+registry generator checks) and, since 2026-12-21, `Jupyter AI package` passed. Before, only the test jobs themselves were required, so a pull request with a
 red retired-name guard, a red cross check or a type error could merge as soon as auto-merge saw
 the five required names green. A gate uses `if: ${{ !cancelled() }}`, not `always()`, so a
 cancelled run does not leave it queued holding a concurrency group, and it counts as passing a
