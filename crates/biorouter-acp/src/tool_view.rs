@@ -50,8 +50,9 @@ fn field<'a>(arguments: Option<&'a Map<String, Value>>, name: &str) -> Option<&'
     arguments?.get(name)?.as_str()
 }
 
-/// The file a text editor call works on, known before it runs.
-pub(crate) fn named_file(request: &ToolRequest) -> Vec<ToolCallLocation> {
+/// The path a text editor call works on, unless it cannot be shown as it is. The first message of
+/// a call and its last one both read it here.
+pub(crate) fn editor_path(request: &ToolRequest) -> Option<&str> {
     request
         .tool_call
         .as_ref()
@@ -59,6 +60,11 @@ pub(crate) fn named_file(request: &ToolRequest) -> Vec<ToolCallLocation> {
         .filter(|call| call.name == TEXT_EDITOR)
         .and_then(|call| field(call.arguments.as_ref(), "path"))
         .filter(|path| is_plain_path(path))
+}
+
+/// The file a text editor call works on, known before it runs.
+pub(crate) fn named_file(request: &ToolRequest) -> Vec<ToolCallLocation> {
+    editor_path(request)
         .map(ToolCallLocation::new)
         .into_iter()
         .collect()

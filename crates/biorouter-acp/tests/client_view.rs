@@ -789,6 +789,46 @@ fn a_finished_call_shows_its_tool_its_file_and_its_output_but_not_the_command() 
     });
 }
 
+/// A client may open what it finds in `locations`, so a path the first message leaves out stays
+/// out when the call ends.
+#[test]
+fn a_path_that_cannot_be_shown_is_not_a_location_when_the_call_ends() {
+    let shown = "notes 1.csv";
+    let hidden = [
+        "a\u{200b}b.csv".to_owned(),
+        "a\u{202e}vsc.exe".to_owned(),
+        "https://host.example/a.csv".to_owned(),
+        format!("{}{}.csv", "AKIA", "FAKEFAKEFAKE0000"),
+    ];
+    run(async {
+        let paths = std::iter::once(shown).chain(hidden.iter().map(String::as_str));
+        let replies = paths.enumerate().map(|(n, path)| {
+            let arguments = json!({"command": "write", "path": path, "file_text": "x"});
+            calls(&format!("call-{n}"), "developer__text_editor", arguments)
+        });
+        let provider = Scripted::new(replies.collect());
+        let mut client = Client::open(provider, BioRouterMode::Auto, &["developer"]).await;
+        client.turn("Work").await;
+
+        let row = client.row("call-0");
+        assert_eq!(last(&row, "status"), "completed");
+        assert_eq!(last(&row, "locations"), json!([{"path": shown, "line": 1}]));
+        for (n, path) in hidden.iter().enumerate() {
+            let row = client.row(&format!("call-{}", n + 1));
+            let status = last(&row, "status");
+            assert!(status == "completed" || status == "failed", "{row:#?}");
+            assert_eq!(
+                row[0]["rawInput"],
+                json!({"path": "[redacted]"}),
+                "{path:?}"
+            );
+            for update in row {
+                assert!(update.get("locations").is_none(), "{path:?}: {update:#}");
+            }
+        }
+    });
+}
+
 #[test]
 fn a_call_the_model_sent_badly_is_closed_at_once_without_its_diagnostics() {
     run(async {

@@ -383,19 +383,8 @@ fn extract_tool_locations(
 
     // Get the tool call details
     if let Ok(tool_call) = &tool_request.tool_call {
-        // Only process text_editor tool
-        if tool_call.name != "developer__text_editor" {
-            return locations;
-        }
-
-        // Extract the path from arguments
-        let path_str = tool_call
-            .arguments
-            .as_ref()
-            .and_then(|args| args.get("path"))
-            .and_then(|p| p.as_str());
-
-        if let Some(path_str) = path_str {
+        // Only a text_editor call whose path can be shown has one
+        if let Some(path_str) = crate::tool_view::editor_path(tool_request) {
             // Get the command type
             let command = tool_call
                 .arguments
