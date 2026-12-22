@@ -589,10 +589,7 @@ fn process_response_part_impl(
     if let Some(text) = text_value.and_then(|v| v.as_str()) {
         process_response_text(part, text, signature, signed_text_handling)
     } else if text_value.is_some() {
-        tracing::warn!(
-            "Google response part has 'text' field but it's not a string: {:?}",
-            text_value
-        );
+        tracing::warn!("Google response part has 'text' field but it's not a string");
         None
     } else if let Some(function_call) = part.get("functionCall") {
         let id = if gemini4 {

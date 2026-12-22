@@ -117,8 +117,14 @@ pub async fn run_prompt_hook_in_session(
         }
     };
 
-    debug!("hooks: prompt hook verdict for {}: {}", event, response);
-    match parse_verdict(&response) {
+    let verdict = parse_verdict(&response);
+    // The verdict, not the reply: a judge explains itself by quoting the chat.
+    debug!(
+        ok = ?verdict.as_ref().map(|verdict| verdict.ok),
+        response_chars = response.chars().count(),
+        "hooks: prompt hook verdict for {event}"
+    );
+    match verdict {
         Some(JudgeVerdict { ok: true, .. }) => HookOutcome::default(),
         Some(JudgeVerdict { ok: false, reason }) => HookOutcome {
             decision: Some(HookDecision::Deny {
@@ -127,9 +133,10 @@ pub async fn run_prompt_hook_in_session(
             ..Default::default()
         },
         None => HookOutcome {
+            // Logged by the dispatcher, so it says how much came back and not what.
             error: Some(format!(
-                "prompt hook returned unparseable verdict: {}",
-                response.chars().take(200).collect::<String>()
+                "prompt hook returned unparseable verdict ({} characters)",
+                response.chars().count()
             )),
             ..Default::default()
         },

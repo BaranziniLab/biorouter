@@ -957,7 +957,7 @@ async fn process_message_streaming(
                         // error rather than letting the stream finish normally.
                         // The preceding Message has already preserved the
                         // human-readable explanation for the user.
-                        error!(abort = code.wire_code(), "Turn aborted: {message}");
+                        error!(abort = code.wire_code(), "Turn aborted");
                         send_error(&sender, &format!("{}: {message}", code.wire_code())).await;
                         return Err(TurnFailed::new(code, message).into());
                     }

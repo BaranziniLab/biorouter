@@ -384,6 +384,15 @@ type ZipOut<'a> = ZipWriter<Cursor<&'a mut Vec<u8>>>;
 /// failure being reported is, and a report nobody can open helps nobody.
 const COMPONENT_LOG_BUDGET_BYTES: usize = 256 * 1024;
 
+/// How many of a component's newest log files the bundle looks through for warnings, and how many it
+/// ships. More than one, because every command and every ACP client writes a file of its own, and the
+/// newest is often the very command that makes the bundle, which has nothing to say.
+const COMPONENT_LOG_FILES_READ: usize = 40;
+const COMPONENT_LOG_FILES_SHIPPED: usize = 5;
+
+/// How much of the end of one log file is read. A log from before the size limit can be gigabytes.
+const COMPONENT_LOG_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+
 /// Which component log directories are swept, and what each is called in the
 /// bundle. `debug/` is deliberately absent: it is written only under an
 /// explicit debug flag and carries whole payloads.
@@ -515,15 +524,79 @@ fn push_session_logs(
 /// large reduction in exposure, not a redactor. The bundle is saved to disk by
 /// a native dialog and attached by the user deliberately; the *issue body* the
 /// bug-report tool posts is scrubbed separately and never carries these lines.
-fn is_diagnostic_level_line(line: &str) -> bool {
-    // `2026-09-05T17:34:53.579160Z  WARN biorouter::…: message`
-    let Some(rest) = line.split_once('Z').map(|(_, rest)| rest.trim_start()) else {
-        return false;
-    };
-    rest.starts_with("WARN") || rest.starts_with("ERROR")
+///
+/// The answer is the line as it ships, in one shape for both kinds of log:
+///
+/// ```text
+/// 2026-09-05T17:34:53.579160Z  WARN biorouter::…: message          the daemon's text
+/// {"timestamp":"…","level":"WARN","fields":{…},"target":"…",…}     the CLI's and ACP's JSON
+/// ```
+///
+/// ⚠ The spans a line was written inside never ship. A span carries the arguments of the function it
+/// is on, and a log from before 1.96.1 carries the whole conversation there. Nor does a library
+/// warning that quotes a tool's error, which that same log holds (see
+/// [`crate::logging::LIBRARY_DIRECTIVES`]).
+fn diagnostic_line(line: &str) -> Option<String> {
+    shipped_form(line).filter(|line| !line.contains(" WARN rmcp::service: "))
 }
 
-/// The tail of the newest `cli/` and `server/` log, filtered to WARN/ERROR.
+fn shipped_form(line: &str) -> Option<String> {
+    if line.starts_with('{') {
+        return diagnostic_json_line(line);
+    }
+    let (time, rest) = line.split_once('Z')?;
+    let rest = rest.trim_start();
+    let level = ["WARN", "ERROR"]
+        .into_iter()
+        .find(|level| rest.starts_with(level))?;
+    let event = rest.get(level.len()..)?.trim_start();
+    // `span{field=value}:inner{…}: target: message`. The target of a line outside any span comes
+    // before its first brace, and is followed by a colon and a space.
+    let in_a_span = event
+        .split_once('{')
+        .is_some_and(|(before, _)| !before.contains(": "));
+    let event = if in_a_span {
+        // The last place a span can end. A message that holds the same characters loses its start,
+        // which is the side to err on.
+        event
+            .rsplit_once("}: ")
+            .map_or("(not shown)", |(_, event)| event)
+    } else {
+        event
+    };
+    Some(format!("{time}Z {level:>5} {event}"))
+}
+
+/// [`shipped_form`] for a line of the JSON log the command line and ACP write.
+fn diagnostic_json_line(line: &str) -> Option<String> {
+    // Asked of the text first: most lines are DEBUG, and one can be long.
+    if !line.contains("\"WARN\"") && !line.contains("\"ERROR\"") {
+        return None;
+    }
+    let event: serde_json::Value = serde_json::from_str(line).ok()?;
+    let text = |key: &str| event.get(key).and_then(serde_json::Value::as_str);
+    let level = text("level").filter(|level| matches!(*level, "WARN" | "ERROR"))?;
+    let mut out = format!(
+        "{} {level:>5} {}:",
+        text("timestamp").unwrap_or("-"),
+        text("target").unwrap_or("-")
+    );
+    let fields = event.get("fields").and_then(serde_json::Value::as_object);
+    // The message first, as the daemon's text has it. It stays on one line.
+    if let Some(message) = fields.and_then(|fields| fields.get("message")?.as_str()) {
+        out.push_str(&format!(" {}", message.replace('\n', "\\n")));
+    }
+    for (name, value) in fields.into_iter().flatten() {
+        if name != "message" {
+            out.push_str(&format!(" {name}={value}"));
+        }
+    }
+    Some(out)
+}
+
+/// The tail of the newest `cli/` and `server/` logs, filtered to WARN/ERROR.
+///
+/// `cli/` holds what `biorouter` writes, ACP's log included (`…-acp.log`).
 ///
 /// ⚠ **These were absent from every bundle ever produced**, and not by policy:
 /// the sweep above walks the ROOT of `logs/` for `*.jsonl` only, so
@@ -539,38 +612,67 @@ fn push_component_logs(
 ) -> anyhow::Result<usize> {
     let mut shipped = 0usize;
     for component in COMPONENT_LOG_DIRS {
-        let Some(path) = newest_component_log(&logs_dir.join(component)) else {
-            continue;
-        };
-        let raw = match fs::read_to_string(&path) {
-            Ok(raw) => raw,
-            Err(error) => {
-                notes.push(format!(
-                    "logs/{component}: could not read {}: {error}",
-                    path.display()
-                ));
+        let mut budget = COMPONENT_LOG_BUDGET_BYTES;
+        let mut from_here = 0usize;
+        let newest = newest_component_logs(&logs_dir.join(component));
+        for path in newest.iter().take(COMPONENT_LOG_FILES_READ) {
+            if from_here == COMPONENT_LOG_FILES_SHIPPED || budget == 0 {
+                break;
+            }
+            let raw = match read_tail(path, COMPONENT_LOG_TAIL_BYTES) {
+                Ok(raw) => raw,
+                Err(error) => {
+                    notes.push(format!(
+                        "logs/{component}: could not read {}: {error}",
+                        path.display()
+                    ));
+                    continue;
+                }
+            };
+            let filtered = tail_diagnostic_lines(&raw, budget);
+            if filtered.is_empty() {
                 continue;
             }
-        };
-        let filtered = tail_diagnostic_lines(&raw, COMPONENT_LOG_BUDGET_BYTES);
-        if filtered.is_empty() {
-            continue;
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| format!("{component}.log"));
+            zip.start_file(format!("logs/{component}/{name}"), options)?;
+            zip.write_all(filtered.as_bytes())?;
+            budget = budget.saturating_sub(filtered.len());
+            from_here += 1;
         }
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("{component}.log"));
-        zip.start_file(format!("logs/{component}/{name}"), options)?;
-        zip.write_all(filtered.as_bytes())?;
-        shipped += 1;
+        shipped += from_here;
     }
     Ok(shipped)
 }
 
-/// The most recently modified `*.log` under `<component>/<date>/`.
-fn newest_component_log(component_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let mut newest: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
-    for day in fs::read_dir(component_dir).ok()?.filter_map(Result::ok) {
+/// The last `limit` bytes of a file, from the start of a line.
+fn read_tail(path: &std::path::Path, limit: u64) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(path)?;
+    let skipped = file.metadata()?.len().saturating_sub(limit);
+    file.seek(SeekFrom::Start(skipped))?;
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    if skipped == 0 {
+        return Ok(text);
+    }
+    // Cut inside a line, which is not shipped in part.
+    Ok(text
+        .split_once('\n')
+        .map(|(_, rest)| rest.to_owned())
+        .unwrap_or_default())
+}
+
+/// The `*.log` files under `<component>/<date>/`, the most recently modified first.
+fn newest_component_logs(component_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut logs: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
+    let Ok(days) = fs::read_dir(component_dir) else {
+        return Vec::new();
+    };
+    for day in days.filter_map(Result::ok) {
         let day_path = day.path();
         if !day_path.is_dir() {
             continue;
@@ -586,13 +688,12 @@ fn newest_component_log(component_dir: &std::path::Path) -> Option<std::path::Pa
                     .ok()
                     .and_then(|meta| meta.modified().ok())
                     .unwrap_or(std::time::UNIX_EPOCH);
-                if newest.as_ref().is_none_or(|(best, _)| modified > *best) {
-                    newest = Some((modified, path));
-                }
+                logs.push((modified, path));
             }
         }
     }
-    newest.map(|(_, path)| path)
+    logs.sort_by(|a, b| b.cmp(a));
+    logs.into_iter().map(|(_, path)| path).collect()
 }
 
 /// The WARN/ERROR lines of `raw`, newest last, within `budget` bytes.
@@ -601,12 +702,12 @@ fn newest_component_log(component_dir: &std::path::Path) -> Option<std::path::Pa
 /// so because the daemon ran for a long time, and the failure being reported
 /// happened at the end of it.
 fn tail_diagnostic_lines(raw: &str, budget: usize) -> String {
-    let mut kept: Vec<&str> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
     let mut size = 0usize;
     for line in raw.lines().rev() {
-        if !is_diagnostic_level_line(line) {
+        let Some(line) = diagnostic_line(line) else {
             continue;
-        }
+        };
         size += line.len() + 1;
         if size > budget {
             break;
@@ -618,7 +719,7 @@ fn tail_diagnostic_lines(raw: &str, budget: usize) -> String {
         return String::new();
     }
     format!(
-        "# Only WARN and ERROR lines are included; INFO/DEBUG carry other chats' content.\n\
+        "# Only WARN and ERROR lines are included: this log is shared by every chat.\n\
          # Newest last, tail-limited to {budget} bytes.\n{}\n",
         kept.join("\n")
     )
@@ -664,8 +765,9 @@ fn log_summary(sweep: &RequestLogSweep, component_logs: usize) -> String {
     if component_logs > 0 {
         out.push_str(
             "  Filtered to WARN and ERROR lines only, newest last. INFO and DEBUG lines are \n\
-             \x20 excluded because they carry content from every chat on this machine, not just \n\
-             \x20 the one being reported.\n",
+             \x20 excluded because these logs are shared by every chat on this machine, not just \n\
+             \x20 the one being reported, and one from before 1.96.1 can hold what a chat said.\n\
+             \x20 logs/cli/ holds the command line's logs and, as *-acp.log, those of ACP clients.\n",
         );
     }
     if !sweep.withheld && sweep.shipped == 0 && sweep.excluded == 0 && component_logs == 0 {
@@ -1564,6 +1666,139 @@ mod tests {
         assert!(filtered.contains("failure number 499"), "{filtered}");
         assert!(!filtered.contains("failure number 0\n"), "{filtered}");
         assert!(filtered.len() < 1024, "{}", filtered.len());
+    }
+
+    /// The command line and ACP write JSON, one object a line. Their warnings ship in the shape of
+    /// the daemon's, and what the line was written inside does not ship.
+    #[test]
+    fn a_json_log_keeps_its_warnings_and_not_its_spans() {
+        let raw = concat!(
+            r#"{"timestamp":"2026-12-21T17:34:53.579160Z","level":"DEBUG","fields":{"message":"a \"WARN\" in the text"},"target":"biorouter::a"}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-21T17:34:54.000000Z","level":"WARN","fields":{"message":"first line\nsecond line","attempt":2,"extension":"files"},"target":"biorouter::b","span":{"session":"what the chat said","name":"reply"},"spans":[{"session":"what the chat said","name":"reply"}]}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-21T17:34:55.000000Z","level":"ERROR","fields":{"message":"the provider returned 429"},"target":"biorouter_acp::server"}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-21T17:34:56.000000Z","level":"WARN","fields":{"message":"response error","error":"what a tool said"},"target":"rmcp::service"}"#,
+            "\n",
+            "{\"level\":\"WARN\", cut off\n",
+        );
+        let filtered = tail_diagnostic_lines(raw, 64 * 1024);
+        let lines: Vec<&str> = filtered.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(
+            lines,
+            [
+                "2026-12-21T17:34:54.000000Z  WARN biorouter::b: first line\\nsecond line \
+                 attempt=2 extension=\"files\"",
+                "2026-12-21T17:34:55.000000Z ERROR biorouter_acp::server: the provider returned 429",
+            ]
+        );
+    }
+
+    /// The daemon's text puts the spans before the target, with the arguments they were opened
+    /// with. Only what comes after them ships.
+    #[test]
+    fn a_text_log_keeps_its_warnings_and_not_its_spans() {
+        for (line, kept) in [
+            (
+                "2026-12-21T17:34:53.579160Z  WARN reply{said=\"a: b}: c\"}:call{id=1}: \
+                 biorouter::x: the tool is gone",
+                "2026-12-21T17:34:53.579160Z  WARN biorouter::x: the tool is gone",
+            ),
+            (
+                "2026-12-21T17:34:53.579160Z ERROR biorouter::x: bad answer {\"code\": 5}",
+                "2026-12-21T17:34:53.579160Z ERROR biorouter::x: bad answer {\"code\": 5}",
+            ),
+            // A span whose value runs over the end of the line.
+            (
+                "2026-12-21T17:34:53.579160Z  WARN reply{said=the first line",
+                "2026-12-21T17:34:53.579160Z  WARN (not shown)",
+            ),
+        ] {
+            assert_eq!(diagnostic_line(line).as_deref(), Some(kept));
+        }
+        let quoted = "2026-12-21T17:34:53.579160Z  WARN call{id=1}: rmcp::service: response error \
+                      error=ErrorData { message: \"what a tool said\" }";
+        assert_eq!(diagnostic_line(quoted), None);
+    }
+
+    /// The end of a large log is read, and the line the cut falls in is dropped.
+    #[test]
+    fn only_the_end_of_a_large_log_is_read() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("a.log");
+        fs::write(&path, "first line\nsecond line\nthird line\n").unwrap();
+        assert_eq!(read_tail(&path, 1024).unwrap().lines().count(), 3);
+        assert_eq!(read_tail(&path, 16).unwrap(), "third line\n");
+    }
+
+    /// Every command and every ACP client writes a log of its own, and the newest is often the
+    /// command that makes the bundle. The warnings are in one of the others.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_warnings_of_an_acp_log_reach_the_bundle() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        let day = sources.logs_dir.clone().join("cli").join("2026-12-21");
+        fs::create_dir_all(&day).unwrap();
+        let line = |level: &str, message: &str| {
+            format!(
+                "{{\"timestamp\":\"2026-12-21T09:00:00.000000Z\",\"level\":\"{level}\",\
+                 \"fields\":{{\"message\":\"{message}\"}},\"target\":\"biorouter::x\"}}\n"
+            )
+        };
+        let now = std::time::SystemTime::now();
+        for (age, name, text) in [
+            (
+                300,
+                "20261221_085500-acp.log",
+                line("WARN", "the server went away"),
+            ),
+            (200, "20261221_085600.log", line("ERROR", "no such model")),
+            (
+                100,
+                "20261221_085700.log",
+                line("DEBUG", "nothing to report"),
+            ),
+            (0, "20261221_090000.log", String::new()),
+        ] {
+            fs::write(day.join(name), text).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(day.join(name))
+                .unwrap()
+                .set_modified(now - std::time::Duration::from_secs(age))
+                .unwrap();
+        }
+
+        let sm = SessionManager::new(temp.path().join("sessions"));
+        let session = sm
+            .create_session(
+                temp.path().to_path_buf(),
+                "diagnostics".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let entries = bundle_entries(
+            generate_diagnostics_from(&sm, &session.id, &sources)
+                .await
+                .unwrap(),
+        );
+        let text = |name: &str| {
+            entries
+                .iter()
+                .find(|(entry, _)| entry == name)
+                .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+                .unwrap_or_else(|| panic!("{name} is not in the bundle"))
+        };
+        assert!(text("logs/cli/20261221_085500-acp.log").contains("the server went away"));
+        assert!(text("logs/cli/20261221_085600.log").contains("no such model"));
+        let logs = entries
+            .iter()
+            .filter(|(name, _)| name.starts_with("logs/cli/"))
+            .count();
+        assert_eq!(logs, 2, "a log with nothing to say is not shipped");
+        assert!(text("logs-summary.txt").contains("logs/server/): 2"));
     }
 
     /// Every bundle carries the summary, whatever the sweep found.

@@ -62,7 +62,7 @@ async fn async_main() -> ExitCode {
     // the one earlier releases used; the daemon does, as it starts. While this
     // process uses that folder it holds its lock (`platform_dirs`), so no
     // move happens under the paths it freezes here and below.
-    if let Err(e) = biorouter_cli::logging::setup_logging(None, None) {
+    if let Err(e) = biorouter_cli::logging::setup_logging(command_line.log_name(), None) {
         eprintln!("Warning: Failed to initialize logging: {}", e);
     }
 

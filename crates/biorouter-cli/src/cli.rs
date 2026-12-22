@@ -4797,6 +4797,14 @@ fn needs_tool_bridge(command: &Option<Command>) -> bool {
 /// The command line, read and checked.
 pub struct CommandLine(Cli);
 
+impl CommandLine {
+    /// What this process's log file is named after. ACP has a name of its own, so that the log an
+    /// ACP client's chats wrote can be told from the many one command each leaves.
+    pub fn log_name(&self) -> Option<&'static str> {
+        matches!(self.0.command, Some(Command::Acp { .. })).then_some("acp")
+    }
+}
+
 fn check_command_line(cli: Cli) -> Result<CommandLine, clap::Error> {
     if matches!(
         &cli.command,

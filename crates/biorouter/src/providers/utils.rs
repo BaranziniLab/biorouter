@@ -18,7 +18,6 @@ use rmcp::model::{AnnotateAble, ImageContent, RawImageContent};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::fmt::Display;
-use std::fs::File;
 use std::io;
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -1192,10 +1191,11 @@ fn flush_request_log(lines: Vec<String>, temp_path: PathBuf) -> Result<()> {
         .map(Path::to_path_buf)
         .unwrap_or_else(|| Paths::in_state_dir("logs"));
     // `start` no longer opens a file, so ensure the directory exists here.
-    let _ = std::fs::create_dir_all(&logs_dir);
+    // The exchange is in it, so the folder and the file are this account's alone.
+    let _ = crate::logging::create_private_dir(&logs_dir);
 
     let mut writer = BufWriter::new(
-        File::options()
+        crate::logging::private_file_options()
             .write(true)
             .create(true)
             .truncate(true)
@@ -2788,6 +2788,23 @@ mod tests {
                 .logs_dir()
                 .display()
         );
+    }
+
+    /// A request log is the whole exchange, so no other account on the computer may read it.
+    #[cfg(unix)]
+    #[test]
+    fn a_request_log_is_this_accounts_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let logs_dir = temp.path().join("logs");
+        flush_request_log(
+            vec!["{}".to_string()],
+            logs_dir.join("llm_request.new.jsonl"),
+        )
+        .unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&logs_dir), 0o700);
+        assert_eq!(mode(&logs_dir.join("llm_request.0.jsonl")), 0o600);
     }
 
     #[test]

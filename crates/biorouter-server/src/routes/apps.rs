@@ -6611,8 +6611,9 @@ async fn handle_signal(
         // narrowing `ui_subscribe`), queue it as context for the next turn rather
         // than throwing the user's gesture away. Only an *undeclared* signal — one
         // outside the contract entirely — is refused.
-        Err(msg) if ui_bridge.signal_decl(&name).is_some() => {
-            debug!(signal = %name, "declared but unsubscribed signal queued: {msg}");
+        Err(_) if ui_bridge.signal_decl(&name).is_some() => {
+            // Not the reason, which can quote the payload it checked.
+            debug!(signal = %name, "declared signal queued for the next turn");
             signals.push(name, payload);
             SignalHandled {
                 socket_ok: true,
@@ -7946,7 +7947,7 @@ async fn handle_agent_socket_inner(
                                 {
                                     debug!(
                                         app = %manifest.id,
-                                        notice = %notice.msg,
+                                        notice_chars = notice.msg.chars().count(),
                                         "daemon notice in an app turn"
                                     );
                                     turn_notices.push(notice.msg.clone());

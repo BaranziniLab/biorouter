@@ -325,3 +325,49 @@ async fn every_computed_route_to_the_store_inside_execute_code_is_refused() {
         "a script overwrote the session database"
     );
 }
+
+/// Biorouter's own logs cover every conversation as well, so a script may not open them either, and
+/// is told what does work: the person saves Diagnostics.
+#[tokio::test]
+#[serial_test::serial]
+async fn a_script_may_not_open_biorouters_logs() {
+    let (root, _env) = sandbox();
+    const MARKER_IN_A_LOG: &str = "A-LINE-OF-A-LOG-3318";
+    let day = root
+        .path()
+        .join("state")
+        .join("logs")
+        .join("cli")
+        .join("2026-12-21");
+    std::fs::create_dir_all(&day).unwrap();
+    std::fs::write(day.join("20261221_090000-acp.log"), MARKER_IN_A_LOG).unwrap();
+    let m = manager(root.path()).await;
+
+    let state_dir = root.path().join("state");
+    let base = format!(
+        "const f = {state_dir:?} + \"/\" + \"logs\" + \"/cli/2026-12-21/20261221_090000-acp.log\";"
+    );
+    for (what, code) in [
+        (
+            "a command",
+            format!(
+                r#"import {{ shell }} from "developer";
+                   {base}
+                   record_result(shell({{ command: "cat " + f }}));"#
+            ),
+        ),
+        (
+            "a path",
+            format!(
+                r#"import {{ text_editor }} from "developer";
+                   {base}
+                   record_result(text_editor({{ command: "view", path: f }}));"#
+            ),
+        ),
+    ] {
+        let out = exec(&m, &code).await;
+        assert!(!out.contains(MARKER_IN_A_LOG), "{what}: {out}");
+        assert!(out.contains("log folder"), "{what}: {out}");
+        assert!(out.contains("Diagnostics"), "{what}: {out}");
+    }
+}

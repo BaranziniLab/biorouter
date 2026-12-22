@@ -366,7 +366,6 @@ impl GithubCopilotProvider {
             .error_for_status()?
             .text()
             .await?;
-        tracing::trace!("copilot token response: {}", resp);
         let info: CopilotTokenInfo = serde_json::from_str(&resp)?;
         Ok(info)
     }
@@ -451,9 +450,6 @@ impl GithubCopilotProvider {
                 .json::<AccessTokenResponse>()
                 .await
                 .context("failed to parse response while polling for access token")?;
-            if resp.access_token.is_some() {
-                tracing::trace!("successful authorization: {:#?}", resp,);
-            }
             if let Some(access_token) = resp.access_token {
                 return Ok(access_token);
             } else if resp
@@ -467,7 +463,7 @@ impl GithubCopilotProvider {
                     MAX_ATTEMPTS
                 );
             } else {
-                tracing::debug!("unexpected response: {:#?}", resp);
+                tracing::debug!(error = ?resp.error, "unexpected response while waiting for authorization");
             }
             tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
         }

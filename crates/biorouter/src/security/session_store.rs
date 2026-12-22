@@ -45,6 +45,13 @@
 //! future journal suffix (`-journal`, a `.bak` a user drops there) is the same
 //! disclosure, and nothing legitimate reads that directory through a tool.
 //!
+//! # Biorouter's own logs are the second place
+//!
+//! `<state>/logs` is one folder for every conversation too: the daemon's, the command line's and
+//! ACP's logs, and the request logs, which hold whole prompts. So the same three doors refuse it the
+//! same way, for every tier, and only the sentence differs: what helps with a log is Diagnostics,
+//! which collects one conversation's part of them for the person to look at and send.
+//!
 //! # Refusing to read it, not refusing to talk about it
 //!
 //! [`crate::security::global_memory`] learned this the expensive way and its
@@ -152,13 +159,18 @@ fn session_store_paths() -> Vec<PathBuf> {
     vec![dir, db.clone(), sidecar(WAL_SUFFIX), sidecar(SHM_SUFFIX)]
 }
 
+/// Biorouter's log folder, resolved the way everything that writes there does.
+fn log_paths() -> Vec<PathBuf> {
+    vec![Paths::in_state_dir("logs")]
+}
+
 /// Every spelling of those places a tool argument might carry: the absolute
 /// path, and — when the store is under the user's home — the `~`, `$HOME` and
 /// `${HOME}` abbreviations a shell command normally uses.
-fn session_store_path_forms() -> Vec<String> {
+fn path_forms(paths: Vec<PathBuf>) -> Vec<String> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
     let mut forms = Vec::new();
-    for path in session_store_paths() {
+    for path in paths {
         forms.push(path.to_string_lossy().into_owned());
         if let Some(home) = home.as_ref() {
             if let Ok(tail) = path.strip_prefix(std::path::Path::new(home)) {
@@ -277,12 +289,12 @@ fn shell_command_names_store(command: &str, forms: &[String]) -> bool {
         || redirect_targets(command).iter().any(|t| token_is_store(t))
 }
 
-/// Does `args` name the session store *in an argument that would open it*?
+/// Does `args` name one of `forms` *in an argument that would open it*?
 ///
 /// Walks nested objects and arrays, because a path arrives as
 /// `{"opts": {"paths": ["…"]}}` as readily as a top-level `path`; the walk
 /// descends through keys with no role of their own, looking for one that has.
-fn references_session_store(args: &Map<String, Value>) -> bool {
+fn references(args: &Map<String, Value>, forms: &[String]) -> bool {
     fn in_map(map: &Map<String, Value>, forms: &[String]) -> bool {
         map.iter().any(|(key, value)| match argument_role(key) {
             Some(role) => in_role(value, forms, role),
@@ -312,8 +324,7 @@ fn references_session_store(args: &Map<String, Value>) -> bool {
         }
     }
 
-    let forms = session_store_path_forms();
-    in_map(args, &forms)
+    in_map(args, forms)
 }
 
 /// What the model is told. Naming the route that *does* work is the
@@ -333,10 +344,25 @@ fn session_store_refusal() -> String {
         .to_string()
 }
 
-/// Classify a tool call against the session store. `None` means "this call does
-/// not name it" — which is every call but a handful.
+/// What the model is told about the log folder. Like [`session_store_refusal`], it names what does
+/// work, and that is something the person does.
+fn log_refusal() -> String {
+    "Refused: this call names Biorouter's log folder by path. Those logs cover every \
+     conversation on this computer, so no conversation may read them, whichever model it uses. \
+     To look into a problem, ask the user to save Diagnostics for this conversation: Diagnostics \
+     in the chat summary of the desktop app, or `biorouter session diagnostics` in a terminal. \
+     It collects this conversation's own part of the logs, and the user decides who sees it. \
+     This project's own files are not affected."
+        .to_string()
+}
+
+/// Classify a tool call against the session store and Biorouter's logs. `None` means "this call
+/// names neither" — which is every call but a handful.
 pub fn session_store_gate(args: &Map<String, Value>) -> Option<String> {
-    references_session_store(args).then(session_store_refusal)
+    if references(args, &path_forms(session_store_paths())) {
+        return Some(session_store_refusal());
+    }
+    references(args, &path_forms(log_paths())).then(log_refusal)
 }
 
 /// The refusal a dispatch boundary that never reaches a [`ToolInspector`] must
@@ -374,7 +400,7 @@ pub fn uninspected_boundary_refusal(
         counter.biorouter.session_store_uninspected_refused = 1,
         tool_name = %tool_name,
         boundary = ?boundary,
-        "Refused a tool that named the session database at a boundary no inspector sees"
+        "Refused a tool that named the session database or the logs at a boundary no inspector sees"
     );
     Some(reason)
 }
@@ -422,7 +448,7 @@ impl ToolInspector for SessionStoreInspector {
                 counter.biorouter.session_store_read_refused = 1,
                 tool_name = %tool_call.name,
                 tool_request_id = %request.id,
-                "Refused a tool that named the session database by path"
+                "Refused a tool that named the session database or the logs by path"
             );
             results.push(InspectionResult {
                 tool_request_id: request.id.clone(),
@@ -697,6 +723,129 @@ mod tests {
                     "{arguments} points at the session store and must be refused"
                 );
             }
+        }
+    }
+
+    // --- the log folder ---------------------------------------------------
+
+    /// Built without the production helper, like [`store_files`].
+    fn log_files() -> Vec<String> {
+        let logs = Paths::state_dir().join("logs");
+        [
+            logs.clone(),
+            logs.join("llm_request.0.jsonl"),
+            logs.join("cli")
+                .join("2026-12-21")
+                .join("20261221_090000-acp.log"),
+            logs.join("server").join("2026-12-21"),
+        ]
+        .map(|path| path.to_string_lossy().into_owned())
+        .to_vec()
+    }
+
+    /// Biorouter's logs cover every conversation, so a tool may not open them either, and the
+    /// refusal sends the reader to Diagnostics rather than to `chatrecall`.
+    #[test]
+    fn every_read_of_a_biorouter_log_is_refused() {
+        for file in log_files() {
+            for arguments in [
+                json!({ "command": format!("cat {file}") }),
+                json!({ "command": format!("grep -r error {file} | head") }),
+                json!({ "command": format!("cd {file} && ls") }),
+                json!({ "command": "view", "path": file.clone() }),
+                json!({ "working_directory": file.clone() }),
+                json!({ "code": format!("shell({{command: 'cat {file}'}})") }),
+                json!({ "command": format!("echo x > {file}") }),
+            ] {
+                let refusal = session_store_gate(&args(arguments.clone()));
+                assert_eq!(refusal, Some(log_refusal()), "{arguments}");
+            }
+        }
+        let refusal = log_refusal();
+        assert!(refusal.contains("log folder"), "{refusal}");
+        assert!(refusal.contains("Diagnostics"), "{refusal}");
+        assert!(
+            refusal.contains("biorouter session diagnostics"),
+            "{refusal}"
+        );
+    }
+
+    /// Both boundaries no inspector sees answer in the same words.
+    #[test]
+    fn both_uninspected_boundaries_refuse_the_logs() {
+        for boundary in [
+            crate::security::UninspectedBoundary::ExecuteCodeScript,
+            crate::security::UninspectedBoundary::AgentCallToolRoute,
+        ] {
+            for file in log_files() {
+                assert_eq!(
+                    uninspected_boundary_refusal(
+                        "developer__text_editor",
+                        Some(&args(json!({ "command": "view", "path": file.clone() }))),
+                        boundary,
+                    ),
+                    Some(log_refusal()),
+                    "{file} at {boundary:?}"
+                );
+            }
+        }
+    }
+
+    /// The agent loop refuses it in every mode that runs tools, for a private conversation as for a
+    /// public one.
+    #[tokio::test]
+    async fn the_inspector_refuses_the_logs_for_every_tier() {
+        for tier in [
+            SessionClassification::Public,
+            SessionClassification::Private,
+        ] {
+            for mode in [
+                BioRouterMode::Auto,
+                BioRouterMode::Approve,
+                BioRouterMode::SmartApprove,
+            ] {
+                let results = SessionStoreInspector
+                    .inspect(
+                        &[request(
+                            "r1",
+                            "developer__shell",
+                            json!({ "command": format!("tail -n 50 {}", log_files()[2]) }),
+                        )],
+                        &[],
+                        mode,
+                        &session_at(tier),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(results.len(), 1, "{mode:?}");
+                assert_eq!(results[0].action, InspectionAction::Deny);
+                assert_eq!(results[0].reason, log_refusal());
+            }
+        }
+    }
+
+    /// A project's own logs, a folder that only looks like Biorouter's, and text that mentions the
+    /// folder are all ordinary work.
+    #[test]
+    fn other_logs_and_prose_about_the_folder_are_not_refused() {
+        let state = Paths::state_dir().to_string_lossy().into_owned();
+        for arguments in [
+            json!({ "command": "tail -f ./logs/server/app.log" }),
+            json!({ "command": "view", "path": "logs/cli/run.log" }),
+            json!({ "command": format!("ls {state}") }),
+            json!({ "command": format!("cat {state}/logs-archive/old.log") }),
+            json!({ "command": format!("git commit -m \"docs: logs live in {state}/logs\"") }),
+            json!({
+                "command": "write",
+                "path": "docs/logs.md",
+                "file_text": format!("Biorouter writes its logs to `{state}/logs`.\n"),
+            }),
+        ] {
+            assert_eq!(
+                session_store_gate(&args(arguments.clone())),
+                None,
+                "{arguments}"
+            );
         }
     }
 

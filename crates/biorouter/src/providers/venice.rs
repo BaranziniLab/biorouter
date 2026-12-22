@@ -123,8 +123,11 @@ impl VeniceProvider {
             // Read response body for more details on error
             let error_body = response.text().await.unwrap_or_default();
 
-            // Log full error response for debugging
-            tracing::debug!("Full Venice error response: {}", error_body);
+            tracing::debug!(
+                %status,
+                bytes = error_body.len(),
+                "Venice returned an error"
+            );
 
             // Try to parse the error response
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&error_body) {

@@ -173,8 +173,9 @@ fn parsed_extensions_map(raw: Mapping) -> IndexMap<String, ExtensionEntry> {
             (serde_yaml::Value::String(key), Ok(entry)) => {
                 extensions_map.insert(key, entry);
             }
-            (k, v) => {
-                warn!(key = ?k, value = ?v, "Skipping malformed extension config entry");
+            // Not the entry, whose `envs` can hold a credential, nor the error, which can quote it.
+            (k, _) => {
+                warn!(key = ?k, "Skipping malformed extension config entry");
             }
         }
     }

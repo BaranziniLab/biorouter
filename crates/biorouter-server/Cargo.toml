@@ -29,7 +29,6 @@ serde_json = { workspace = true, features = ["preserve_order"] }
 futures = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json", "time"] }
-tracing-appender = "0.2"
 tokio-stream = "0.1"
 anyhow = { workspace = true }
 bytes = "1.5"

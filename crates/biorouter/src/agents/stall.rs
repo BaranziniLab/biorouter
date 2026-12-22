@@ -524,8 +524,8 @@ pub async fn check_progress_in_session(
         Some(_) => None,
         None => {
             debug!(
-                "stall check: unparseable verdict, assuming progress: {}",
-                response.chars().take(200).collect::<String>()
+                response_chars = response.chars().count(),
+                "stall check: unparseable verdict, assuming progress"
             );
             None
         }

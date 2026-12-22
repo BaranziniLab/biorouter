@@ -70,8 +70,7 @@ use crate::conversation::message::{
 };
 use crate::conversation::tool_result_serde::call_tool_result;
 use crate::conversation::{
-    debug_conversation_fix, fix_conversation, has_native_replay_content, has_signed_reasoning,
-    Conversation,
+    fix_conversation, has_native_replay_content, has_signed_reasoning, Conversation,
 };
 use crate::managed::ManagedPolicy;
 use crate::mcp_utils::ToolResult;
@@ -9484,19 +9483,10 @@ impl Agent {
         working_dir: &std::path::Path,
         provider: &Arc<dyn Provider>,
     ) -> Result<ReplyContext> {
-        // BR-56: the pre-fix copy exists only to render the debug diff, so only pay
-        // for it when that log line will actually be emitted. The `Conversation`
-        // clone itself is now a refcount bump.
-        let unfixed_messages =
-            tracing::enabled!(tracing::Level::DEBUG).then(|| unfixed_conversation.clone());
         let (conversation, issues) = self.normalizer.normalize(unfixed_conversation);
         if !issues.is_empty() {
-            if let Some(unfixed) = &unfixed_messages {
-                debug!(
-                    "Conversation issue fixed: {}",
-                    debug_conversation_fix(unfixed.messages(), conversation.messages(), &issues)
-                );
-            }
+            // The issues name what was wrong and where, never what a message said.
+            debug!(session_id, ?issues, "Conversation issue fixed");
         }
         // Cheap now that the transcript is Arc-shared: this is the pre-turn
         // snapshot the retry path restores from.
@@ -12853,7 +12843,8 @@ impl Agent {
     }
 
     /// [`Self::dispatch_tool_call`] once the checklist sidecar is off the call.
-    #[instrument(skip(self, tool_call, request_id), fields(input, output))]
+    // `skip_all`: a span writes every argument it does not skip into the debug log.
+    #[instrument(skip_all, fields(session_id = %session.id))]
     #[allow(clippy::too_many_lines)]
     async fn dispatch_tool_call_after_sidecar(
         &self,
@@ -13470,12 +13461,13 @@ impl Agent {
                     // Single, always-on, structured record of every tool result:
                     // one info line per tool call keyed `target: "tool_result"`,
                     // carrying tool name, ok/error, and (on failure) the error
-                    // text. This is the one place every dispatched tool call's
-                    // outcome is inspectable regardless of extension, error
-                    // surface (a hard `Err(ErrorData)` OR an `Ok` result flagged
-                    // `is_error`), or interface (GUI/CLI). Kept cheap: the error
-                    // string is only materialised on the failure path. See
-                    // docs/agent-loop/tool-routing.md ("Tool-result logging").
+                    // code and how long its text is. The text itself is a tool
+                    // result, so it stays in the chat and out of the log. This
+                    // is the one place every dispatched tool call's outcome is
+                    // inspectable regardless of extension, error surface (a hard
+                    // `Err(ErrorData)` OR an `Ok` result flagged `is_error`), or
+                    // interface (GUI/CLI). See docs/agent-loop/tool-routing.md
+                    // ("Tool-result logging").
                     match &inner_result {
                         Err(e) => tracing::info!(
                             target: "tool_result",
@@ -13483,23 +13475,23 @@ impl Agent {
                             id = %exec_request_id,
                             ok = false,
                             dur_ms,
-                            error = %e.message,
+                            code = e.code.0,
+                            error_chars = e.message.chars().count(),
                             "tool call failed",
                         ),
                         Ok(r) if r.is_error == Some(true) => {
-                            let error_text = r
+                            let error_chars: usize = r
                                 .content
                                 .iter()
-                                .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
-                                .collect::<Vec<_>>()
-                                .join(" ");
+                                .filter_map(|c| c.as_text().map(|t| t.text.chars().count()))
+                                .sum();
                             tracing::info!(
                                 target: "tool_result",
                                 tool = %exec_tool_name,
                                 id = %exec_request_id,
                                 ok = false,
                                 dur_ms,
-                                error = %error_text,
+                                error_chars,
                                 "tool call returned error result",
                             );
                         }
@@ -14607,7 +14599,7 @@ impl Agent {
         }
     }
 
-    #[instrument(skip(self, user_message, session_config), fields(user_message))]
+    #[instrument(skip_all, fields(session_id = %session_config.id))]
     #[allow(clippy::too_many_lines)]
     pub async fn reply(
         &self,
@@ -21867,8 +21859,12 @@ impl Agent {
             .and_then(|json| json.get("parameters"))
             .map(crate::workflow::parse_generated_parameters)
             .and_then(|(parameters, notes)| {
-                for note in notes {
-                    tracing::warn!("Generated workflow parameters: {note}");
+                if !notes.is_empty() {
+                    // Not the notes: one can quote the value the model wrote.
+                    tracing::warn!(
+                        parameters = notes.len(),
+                        "Generated workflow parameters were repaired or dropped"
+                    );
                 }
                 (!parameters.is_empty()).then_some(parameters)
             });

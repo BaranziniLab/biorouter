@@ -1226,9 +1226,7 @@ fn get_agent_messages(
         let mut in_flight = Conversation::new_unvalidated(Vec::new());
 
         if let Some(activities) = workflow.activities {
-            for activity in activities {
-                info!("Workflow activity: {}", activity);
-            }
+            info!(activities = activities.len(), "Workflow activities");
         }
         let session_config = SessionConfig {
             id: session_id.clone(),
@@ -1424,7 +1422,8 @@ fn get_agent_messages(
                             // sees *what* happened — but as prose
                             // indistinguishable from a real summary. Carry the
                             // abort out so the envelope can say `error`.
-                            tracing::error!(abort = code.wire_code(), "Subagent turn aborted: {message}");
+                            // The message is the child's to show; the log keeps the code.
+                            tracing::error!(abort = code.wire_code(), "Subagent turn aborted");
                             aborted = Some((code.wire_code().to_string(), message));
                             break;
                         }
@@ -1504,8 +1503,9 @@ fn get_agent_messages(
             )
             .await
         {
-            for message in &outcome.aggregate.system_messages {
-                info!("hooks: {} systemMessage: {}", outcome.event, message);
+            let messages = outcome.aggregate.system_messages.len();
+            if messages > 0 {
+                info!(messages, "hooks: {} left a systemMessage", outcome.event);
             }
         }
 

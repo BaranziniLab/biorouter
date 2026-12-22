@@ -154,7 +154,7 @@ impl RetryManager {
         }
 
         if let Some(on_failure_cmd) = &retry_config.on_failure {
-            info!("Executing on_failure command: {}", on_failure_cmd);
+            info!("Executing the on_failure command");
             execute_on_failure_command(on_failure_cmd, retry_config).await?;
         }
 
@@ -408,15 +408,27 @@ pub async fn execute_success_checks(
     for check in checks {
         match run_success_check(check, timeout, None).await? {
             CheckOutcome::Pass => {
-                info!("Success check passed: {check:?}");
+                info!(check = check_kind(check), "Success check passed");
             }
-            CheckOutcome::Fail(reason) => {
-                warn!("Success check failed: {reason}");
+            // The reason quotes the command and what it printed.
+            CheckOutcome::Fail(_) => {
+                warn!(check = check_kind(check), "Success check failed");
                 return Ok(false);
             }
         }
     }
     Ok(true)
+}
+
+/// The kind of a check, for a log line: a check carries commands and paths.
+fn check_kind(check: &SuccessCheck) -> &'static str {
+    match check {
+        SuccessCheck::Shell { .. } => "shell",
+        SuccessCheck::FileExists { .. } => "file_exists",
+        SuccessCheck::FileNonEmpty { .. } => "file_non_empty",
+        SuccessCheck::OutputContains { .. } => "output_contains",
+        SuccessCheck::JsonSchema { .. } => "json_schema",
+    }
 }
 
 /// Run every check and collect the reasons of those that failed (empty = all
@@ -459,9 +471,11 @@ pub async fn execute_shell_command_in(
     timeout: std::time::Duration,
     cwd: Option<&std::path::Path>,
 ) -> Result<std::process::Output> {
+    // Neither the command nor its output is logged: both can carry the chat's data.
     debug!(
-        "Executing shell command with timeout {:?} (cwd={:?}): {}",
-        timeout, cwd, command
+        ?timeout,
+        command_chars = command.chars().count(),
+        "Executing shell command"
     );
 
     let future = async {
@@ -497,10 +511,10 @@ pub async fn execute_shell_command_in(
             .await?;
 
         debug!(
-            "Shell command completed with status: {}, stdout: {}, stderr: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            status = %output.status,
+            stdout_bytes = output.stdout.len(),
+            stderr_bytes = output.stderr.len(),
+            "Shell command completed"
         );
 
         Ok(output)
@@ -510,7 +524,7 @@ pub async fn execute_shell_command_in(
         Ok(result) => result,
         Err(_) => {
             let error_msg = format!("Shell command timed out after {:?}: {}", timeout, command);
-            warn!("{}", error_msg);
+            warn!(?timeout, "Shell command timed out");
             Err(anyhow::anyhow!("{}", error_msg))
         }
     }
@@ -519,10 +533,7 @@ pub async fn execute_shell_command_in(
 /// Execute an on_failure command and return an error if it fails
 pub async fn execute_on_failure_command(command: &str, retry_config: &RetryConfig) -> Result<()> {
     let timeout = get_on_failure_timeout(retry_config);
-    info!(
-        "Executing on_failure command with timeout {:?}: {}",
-        timeout, command
-    );
+    info!(?timeout, "Executing on_failure command");
 
     let output = match execute_shell_command(command, timeout).await {
         Ok(output) => output,
@@ -532,7 +543,7 @@ pub async fn execute_on_failure_command(command: &str, retry_config: &RetryConfi
                     "On_failure command timed out after {:?}: {}",
                     timeout, command
                 );
-                warn!("{}", error_msg);
+                warn!(?timeout, "On_failure command timed out");
                 return Err(anyhow::anyhow!(error_msg));
             } else {
                 warn!("On_failure command execution error: {}", e);
@@ -548,10 +559,10 @@ pub async fn execute_on_failure_command(command: &str, retry_config: &RetryConfi
             output.status,
             String::from_utf8_lossy(&output.stderr)
         );
-        warn!("{}", error_msg);
+        warn!(status = %output.status, "On_failure command failed");
         return Err(anyhow::anyhow!(error_msg));
     } else {
-        info!("On_failure command completed successfully: {}", command);
+        info!("On_failure command completed successfully");
     }
 
     Ok(())

@@ -346,17 +346,17 @@ impl LeadWorkerProvider {
                     // Check if tool request itself failed (malformed, etc.)
                     if tool_request.tool_call.is_err() {
                         failure_indicators += 1;
-                        tracing::debug!(
-                            "Failed tool request detected: {:?}",
-                            tool_request.tool_call
-                        );
+                        tracing::debug!("Failed tool request detected");
                     }
                 }
                 MessageContent::ToolResponse(tool_response) => {
                     // Check if tool execution failed
                     if let Err(tool_error) = &tool_response.tool_result {
                         failure_indicators += 1;
-                        tracing::debug!("Tool execution failure detected: {:?}", tool_error);
+                        tracing::debug!(
+                            code = tool_error.code.0,
+                            "Tool execution failure detected"
+                        );
                     } else if let Ok(result) = &tool_response.tool_result {
                         // Check tool output for error indicators
                         if self.contains_error_indicators(&result.content) {

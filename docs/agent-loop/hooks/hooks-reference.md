@@ -166,7 +166,10 @@ Exit codes:
 - **2** — block. stderr is used as the reason: for `PreToolUse` it is fed back to
   the model, for `UserPromptSubmit` it is shown to the user, for `Stop` it becomes
   feedback the agent must address before finishing.
-- anything else — non-blocking error; the event proceeds (failure-open).
+- anything else — non-blocking error; the event proceeds (failure-open). The log
+  records the exit code and how many bytes the hook wrote to stderr, not the text,
+  because a hook can print the call or the prompt it was given. To see the text, run
+  the command yourself with a payload like the one above on stdin.
 
 Optional JSON on stdout, with camelCase keys:
 

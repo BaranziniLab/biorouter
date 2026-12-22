@@ -251,11 +251,13 @@ pub fn interpret_command_result(
             }
         }
         code => HookOutcome {
+            // Logged by the dispatcher. A hook is given the call or the prompt and can print it
+            // back, so this says how much it wrote and not what.
             error: Some(format!(
-                "hook exited with {} (stderr: {})",
+                "hook exited with {} ({} bytes on stderr)",
                 code.map(|c| c.to_string())
                     .unwrap_or_else(|| "signal".to_string()),
-                stderr.trim()
+                stderr.trim().len()
             )),
             ..Default::default()
         },

@@ -47,6 +47,18 @@ pub enum InspectionAction {
     Warn,
 }
 
+impl InspectionAction {
+    /// The action without the text it carries, which can quote the call it is about.
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+            Self::RequireApproval(_) => "require_approval",
+            Self::Warn => "warn",
+        }
+    }
+}
+
 /// Trait for all tool inspectors
 #[async_trait]
 pub trait ToolInspector: Send + Sync {
@@ -461,9 +473,8 @@ pub fn apply_inspection_results_to_permissions(
         tracing::info!(
             inspector_name = result.inspector_name,
             tool_request_id = %result.tool_request_id,
-            action = ?result.action,
+            action = result.action.label(),
             confidence = result.confidence,
-            reason = %result.reason,
             finding_id = ?result.finding_id,
             applied = ?strongest.get(result.tool_request_id.as_str()),
             "Applying inspection result"

@@ -798,7 +798,8 @@ pub enum SessionOrigin {
     Acp,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+// `Debug` is written by hand below, so that no log line can print a conversation.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct Session {
     pub id: String,
     #[schema(value_type = String)]
@@ -4256,6 +4257,18 @@ fn role_to_string(role: &Role) -> &'static str {
     match role {
         Role::User => "user",
         Role::Assistant => "assistant",
+    }
+}
+
+/// The chat by its id, its type and its size. A `Session` carries the whole conversation, its
+/// workflow values and its extensions' state, and a log line that names a chat must not write them.
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("id", &self.id)
+            .field("session_type", &self.session_type)
+            .field("message_count", &self.message_count)
+            .finish_non_exhaustive()
     }
 }
 
@@ -26309,5 +26322,36 @@ mod issue549_storage_full_tests {
         drop(provider);
         drop(manager);
         dir.close().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod session_debug_tests {
+    use super::*;
+
+    /// A log line may print a chat, and must not print what is in it. Neither may anything that
+    /// holds one.
+    #[test]
+    fn a_chat_prints_its_id_and_not_what_was_said() {
+        let said = "zebra";
+        let session = Session {
+            id: "20261221_7".to_string(),
+            name: format!("a chat about a {said}"),
+            message_count: 1,
+            conversation: Some(Conversation::new_unvalidated(vec![
+                crate::conversation::message::Message::user().with_text(format!("the {said} said")),
+            ])),
+            user_workflow_values: Some(HashMap::from([("animal".to_string(), said.to_string())])),
+            ..Default::default()
+        };
+        for printed in [
+            format!("{session:?}"),
+            format!("{session:#?}"),
+            format!("{:?}", Some(&session)),
+        ] {
+            assert!(printed.contains("20261221_7"), "{printed}");
+            assert!(printed.contains("message_count: 1"), "{printed}");
+            assert!(!printed.contains(said), "{printed}");
+        }
     }
 }
