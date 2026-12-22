@@ -455,8 +455,13 @@ impl WatchHost for LiveHost {
 
     async fn start_turn(&self, session_id: &str, text: &str) -> Result<String, String> {
         let services = crate::workspace_services::get().ok_or("no Biorouter daemon is running")?;
+        // The chat wakes itself, so its own reach is the one that applies.
         services
-            .start_detached_turn(session_id, Self::message(session_id, text))
+            .start_detached_turn(
+                session_id,
+                Self::message(session_id, text),
+                crate::workspace_services::DetachedTurnReach::OwnChat,
+            )
             .await
     }
 

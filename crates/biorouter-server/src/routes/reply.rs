@@ -2295,6 +2295,7 @@ pub async fn reply(
             // Supplies the `session_type = "app"` telemetry label the three
             // completion counters have always reported.
             kind: crate::workspace::turn::TurnKind::Interactive,
+            public_only: false,
         },
     };
 

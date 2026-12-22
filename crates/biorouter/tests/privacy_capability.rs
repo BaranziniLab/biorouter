@@ -326,7 +326,7 @@ const EXPECTED: &[Site] = &[
     Site {
         needle: "CallCapability::sample(",
         file: "crates/biorouter/src/agents/agent.rs",
-        count: 4,
+        count: 5,
         what: "(1) `reply`'s turn ceiling: the capability a turn starts with, sampled \
                right after Gate B's repair and ratchet. The reply loop pins the provider \
                a turn's requests run on for the whole turn, so a call on that turn is \
@@ -354,7 +354,11 @@ const EXPECTED: &[Site] = &[
                `issue_tool_bridge` carries that capability in the lease, which is what \
                fixes a bridged call's capability BEFORE it runs, the whole reason this \
                type exists; re-reading per callback would be the two-reads race with a \
-               process boundary through the middle",
+               process boundary through the middle. \
+               (5) Gate B's check on a turn that may run only as a public one \
+               (`privacy::next_turn::public_only`), before the ratchet of (1) can mark \
+               the chat: a private sample ends the turn, and a public one is kept as the \
+               most (1) may be, so the two samples cannot disagree in the turn's favour",
     },
     Site {
         needle: "CallCapability::sample(",

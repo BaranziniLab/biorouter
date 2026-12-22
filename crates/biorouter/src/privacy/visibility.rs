@@ -100,6 +100,11 @@ pub fn may_read(c: ProviderTier, t: SessionClassification) -> bool {
 ///
 /// A private-capability caller writing into a public target is permitted and
 /// **discloses itself**: see [`requires_first_crossing_approval`].
+///
+/// ⚠ This judges the target's stored mark, which a private model's first turn
+/// raises and choosing that model does not. A gate on a write also asks
+/// [`super::next_turn::next_turn_is_public`] for a caller that can reach only
+/// public work.
 pub fn may_write(c: ProviderTier, t: SessionClassification) -> bool {
     visible_to(c, t)
 }

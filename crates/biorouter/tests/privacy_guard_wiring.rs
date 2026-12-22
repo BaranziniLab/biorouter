@@ -208,6 +208,14 @@ const REGISTRY: &[Guard] = &[
                        two hits alone would satisfy a census that only counted matches",
             },
             Site {
+                file: "crates/biorouter/src/agents/workspace_extension.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`handle_read_conversation`, on the row that was loaded with the \
+                       transcript: `refuse_unless_visible` read the row before that load, and a \
+                       turn can mark the chat private in between",
+            },
+            Site {
                 file: VISIBILITY,
                 counts: c(2, 0, 0),
                 kind: SiteKind::Guard,
@@ -326,6 +334,31 @@ const REGISTRY: &[Guard] = &[
                 counts: c(1, 0, 0),
                 kind: SiteKind::Guard,
                 what: "the shared writable adapter used by send_prompt, set_tools and close",
+            },
+        ],
+    },
+    Guard {
+        ident: "next_turn_is_public",
+        defined_in: "crates/biorouter/src/privacy/next_turn.rs",
+        decides: "whether a chat's next turn runs with public capability, asked beside \
+                  `may_write` for a caller that can reach only public work: the stored mark is \
+                  raised by a private model's first turn, not when that model is chosen",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: "crates/biorouter-server/src/workspace/services.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`refuse_a_private_turn`, asked by `start_detached_turn` with the turn \
+                       lock held, before and after the chat's model is restored, whatever the \
+                       caller checked first. Plus its import",
+            },
+            Site {
+                file: "crates/biorouter/src/agents/workspace_extension.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`refuse_unless_writable`, the one write gate of send_prompt (every \
+                       mode), set_tools, close and monitor",
             },
         ],
     },
@@ -2423,12 +2456,14 @@ const REGISTRY: &[Guard] = &[
         sites: &[
             Site {
                 file: "crates/biorouter/src/agents/agent.rs",
-                counts: c(0, 5, 0),
+                counts: c(0, 7, 0),
                 kind: SiteKind::Unrelated,
                 what: "a LOCAL VARIABLE named `privacy_refusal` in the turn barrier. The second \
                        standing proof that a name match is not a call site. The count went 4 -> 5 \
                        when Gate B began stating what every turn runs on: the frame is built only \
-                       for a turn that is not being refused, so the local is read once more. Still \
+                       for a turn that is not being refused, so the local is read once more; \
+                       and 5 -> 7 when it began ending a turn that may run only as a public one \
+                       on a chat whose model is now private (read once, set once). Still \
                        ZERO calls — the guard function itself gained no caller here",
             },
             Site {
@@ -2656,7 +2691,7 @@ const REGISTRY: &[Guard] = &[
         status: Status::Wired,
         sites: &[Site {
             file: "crates/biorouter/src/agents/agent.rs",
-            counts: c(2, 0, 0),
+            counts: c(3, 0, 0),
             kind: SiteKind::Guard,
             what: "`Agent::capped_to_turn`, which every call on a running turn is admitted \
                    through (`sample_turn_call`: the loop's tool calls, the schedule branch, the \
@@ -2664,6 +2699,8 @@ const REGISTRY: &[Guard] = &[
                    knowledge-ingest branches in `knowledge_tool.rs` and \
                    `knowledge_source_tool.rs`), and `TurnCeilings::lower`, \
                    which narrows a turn's ceiling to the slot as the loop pinned its provider. \
+                   And `reply`, where a turn that may run only as a public one opens its \
+                   ceiling no wider than the public sample that let it run. \
                    Losing either caller leaves every behavioural gate test green on a turn \
                    that never switches model, which is all of them but one",
         }],
@@ -2727,6 +2764,15 @@ const DECISION_AXES_SITES: &[(&str, &str, usize, &str)] = &[
         "explains, installs nothing: `GET /sessions/{id}`'s `privacyBasis`, the decision model \
          that made the chat public, from the stored row with the bound model's tier (design §5), \
          so no renderer recomputes the fold",
+    ),
+    (
+        "decision_axes::from_row(",
+        "crates/biorouter/src/privacy/next_turn.rs",
+        1,
+        "a prediction that installs nothing: `next_turn_is_public`, whether a chat's stored \
+         decision models or its subagent ceiling make its next turn public whatever its model, \
+         asked before a caller that can reach only public work writes to it or starts a turn in \
+         it. From the row, because a slot takes the row's decision models only as a turn starts",
     ),
 ];
 

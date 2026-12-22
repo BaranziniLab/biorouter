@@ -1009,6 +1009,7 @@ mod tests {
         }
         let target = rows.pop().unwrap();
         let caller = rows.pop().unwrap();
+        crate::agents::workspace_extension::tests::on_a_public_model(&sm, &target.id).await;
         (sm, caller, target)
     }
 
@@ -1214,6 +1215,7 @@ mod tests {
             )
             .await
             .unwrap();
+        crate::agents::workspace_extension::tests::on_a_public_model(&sm, &target.id).await;
         // A skill grant, not `add_extensions: ["developer"]`: every mode must
         // confirm it just the same, and unlike an extension it resolves on
         // every machine — `developer`'s entry comes from the real config, where

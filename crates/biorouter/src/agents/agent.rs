@@ -3049,7 +3049,7 @@ pub(crate) enum BoundInstall {
     LowerOnly,
 }
 
-fn row_names_another_binding(row: &Session, bound: &dyn Provider) -> bool {
+pub(crate) fn row_names_another_binding(row: &Session, bound: &dyn Provider) -> bool {
     let Some(row_provider) = row.provider_name.as_deref() else {
         return false;
     };
@@ -14797,6 +14797,7 @@ impl Agent {
         // pre-fix diverge and every legacy row all land here.
         let privacy_row = self.binding_row(&session_config.id).await;
         let mut privacy_refusal: Option<String> = None;
+        let mut public_only_ceiling: Option<crate::privacy::CallCapability> = None;
         // The turn's own account of what it ran on: the effective binding plus
         // the POST-ratchet classification, built once below and yielded near the
         // front of the stream.
@@ -14949,6 +14950,23 @@ impl Agent {
                     _ => privacy_refusal = Some(crate::privacy::refusal::turn_refusal(row)),
                 }
             }
+            // A turn another chat started on a reach that covers public work only
+            // ends here when the model is private: the model may have been switched
+            // since that caller was checked. Asked after the repair above, which can
+            // change the model, and before the ratchet, so nothing is marked. The
+            // sample that let the turn run also caps it, where its ceiling is opened
+            // below, so a switch that lands after this waits for the next turn.
+            if privacy_enforced
+                && privacy_refusal.is_none()
+                && crate::privacy::next_turn::is_public_only()
+            {
+                let sampled = crate::privacy::CallCapability::sample(&self.provider).await;
+                if sampled.tier().is_private() {
+                    privacy_refusal = Some(crate::privacy::refusal::public_only_turn_refusal());
+                } else {
+                    public_only_ceiling = Some(sampled);
+                }
+            }
             // 1. The ratchet. It fires HERE and on a permitted private-extension
             //    dispatch (Gate C) — never on the bind (O5).
             //
@@ -15078,9 +15096,13 @@ impl Agent {
         // to the slot it pins from, for that case). A raw sample and not
         // `call_capability`: a new turn's ceiling is never capped by a previous
         // turn's.
+        let started_with = crate::privacy::CallCapability::sample(&self.provider).await;
         let turn_ceiling_held = self.turn_ceilings.open(
             &session_config.id,
-            crate::privacy::CallCapability::sample(&self.provider).await,
+            match public_only_ceiling {
+                Some(public) => started_with.no_wider_than(public),
+                None => started_with,
+            },
         );
 
         // A daemon restart drops the in-memory goal registry and its Stop-hook
@@ -23736,6 +23758,7 @@ mod tests {
             );
         }
         let (caller, target) = (&rows[0], &rows[1]);
+        crate::agents::workspace_extension::tests::on_a_public_model(&sm, &target.id).await;
         let request = ToolRequest {
             id: "call-f4".to_string(),
             tool_call: Ok(CallToolRequestParams {
@@ -29512,6 +29535,7 @@ mod tests {
             &self,
             _session_id: &str,
             _message: Message,
+            _reach: crate::workspace_services::DetachedTurnReach,
         ) -> std::result::Result<String, String> {
             Err("the test service starts no turns".into())
         }
@@ -34512,6 +34536,74 @@ mod gate_b_turn_tests {
             rendered(&events)
         );
         assert_eq!(agent.provider().await.unwrap().get_name(), "versa_azure");
+    }
+
+    /// A turn started by a caller that can reach only public work, in a chat whose
+    /// model became private after that was checked. It ends here: no request, no
+    /// stored message, and no mark on the chat.
+    #[tokio::test]
+    async fn a_public_only_turn_ends_when_the_chat_now_uses_a_private_model() {
+        let (provider, completions) = counted("versa_azure", "gpt-5.5", ProviderTier::Private);
+        let (_dir, agent, s) = agent_on(provider).await;
+        let sm = manager(&agent);
+
+        let stream = crate::privacy::next_turn::public_only(agent.reply(
+            Message::user().with_text("from another chat"),
+            cfg(&s),
+            None,
+        ))
+        .await
+        .unwrap();
+        let events = drain(stream).await;
+
+        assert_eq!(
+            completions.load(Ordering::SeqCst),
+            0,
+            "the turn reached the private model:\n{}",
+            rendered(&events)
+        );
+        assert!(
+            pinned(&events).is_empty(),
+            "a turn that did not run reported a model"
+        );
+        let row = sm.get_session(&s.id, true).await.unwrap();
+        assert_eq!(row.privacy_tier, SessionClassification::Public);
+        assert_eq!(row.conversation.unwrap().messages().len(), 0);
+        assert_eq!(events.len(), 1, "{}", rendered(&events));
+
+        // The limit ended with that turn: the person's own next turn runs.
+        drain(
+            agent
+                .reply(Message::user().with_text("mine"), cfg(&s), None)
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(completions.load(Ordering::SeqCst) > 0);
+        assert_eq!(
+            reread(&sm, &s.id).await.privacy_tier,
+            SessionClassification::Private
+        );
+    }
+
+    /// The same limit on a chat that is still on a public model changes nothing.
+    #[tokio::test]
+    async fn a_public_only_turn_runs_on_a_public_model() {
+        let (provider, completions) = counted("anthropic", "claude-opus-4", ProviderTier::Public);
+        let (_dir, agent, s) = agent_on(provider).await;
+        let stream = crate::privacy::next_turn::public_only(agent.reply(
+            Message::user().with_text("from another chat"),
+            cfg(&s),
+            None,
+        ))
+        .await
+        .unwrap();
+        drain(stream).await;
+        assert!(completions.load(Ordering::SeqCst) > 0);
+        assert_eq!(
+            reread(&manager(&agent), &s.id).await.privacy_tier,
+            SessionClassification::Public
+        );
     }
 
     #[tokio::test]

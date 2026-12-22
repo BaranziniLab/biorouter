@@ -643,6 +643,19 @@ this section is the ledger.
   thing it watches is refactored out of that file, and it cannot tell that case from the
   regression it was written to catch. Whoever finishes that refactor owes the scan a new anchor.
 
+  **WRITE also asks what the target would run with (1.96.1).** The stored mark is raised by a
+  private model's first turn, not when the model is chosen, so a chat can be marked public while
+  its next turn would have private capability. For a caller that can reach only public work,
+  `refuse_unless_writable` also asks `privacy::next_turn::next_turn_is_public` and refuses such a
+  chat in the same sentence, before anything starts or is stored: the live binding counts, else the
+  model the row records, else the configured default, and no answer is a refusal. A chat a
+  confirmed decision model made public (DR-33) and a public chat's own subagent stay in reach,
+  because their turns run with public capability. `WorkspaceServices::start_detached_turn` takes
+  the caller's reach as a required argument and the daemon asks again with the turn lock held; the
+  limit then travels with the turn to Gate B, which ends it if the model has become private.
+  `workspace_send_prompt` with `wait` and `workspace_watch` judge the target again before they
+  return anything. A private caller, and any caller with tiers off, is unchanged.
+
   **Still open:**
 
   1. ~~**§7's WRITE row is implemented nowhere, so every wired write enforces VIS only.**~~
@@ -667,7 +680,9 @@ this section is the ledger.
      The older half of this item stands unchanged. §7's last row defers that form to §8.2. The extension dimension is now gated (above), but the **model** dimension
      is not: `open_new_session` creates the session through `WorkspaceServices::start_session`,
      which takes no capability and binds the machine default provider, and then optionally seeds it
-     with a detached turn carrying prompt text the model wrote. §8.2's hard refusal (public parent,
+     with a detached turn carrying prompt text the model wrote. Since 1.96.1 a public caller's
+     `new.prompt` is refused, before the chat is made, when that default is private; the opposite
+     direction is still not asked about. §8.2's hard refusal (public parent,
      private child) and its approval (private parent, public child) live in `subagent_tool.rs` and
      are reached only by the `subagent` tool. This is the exact route DR-19's own refusal names —
      *"they can start a new chat on it and give it the task directly"* — with the model, rather than
