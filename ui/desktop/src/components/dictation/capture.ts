@@ -30,7 +30,7 @@
  * as `data:` URLs, which the renderer's content security policy blocks, and
  * dictation would then die on the first click with `AbortError: Unable to load
  * a worklet's module` (measured in Electron, Chromium and Firefox). A source
- * guard pins both, and the `dictation-capture-electron` job loads the built
+ * guard pins both, and the `dictation-capture-electron` CI step loads the built
  * worklet from `app.asar` under the real policy.
  *
  * Fallbacks, in order: a `NotSupportedError` from `createMediaStreamSource`
