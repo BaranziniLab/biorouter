@@ -234,7 +234,9 @@ jobs:
       # vendor-qualified. The internal `computercontroller` identifier is
       # deliberately exempt; see the script.
       - name: Biorouter Copilot naming consistency
-        run: ./scripts/check-computer-use-naming.sh
+        run: |
+          bash scripts/ci/test-copilot-naming.sh
+          ./scripts/check-computer-use-naming.sh
 
       # Biorouter Copilot's engine, agent-desktop, is vendored at
       # vendor/agent-desktop (AD-02). Its source must match its manifest both
