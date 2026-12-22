@@ -18,6 +18,9 @@ Biorouter keeps its logs in `~/.local/state/biorouter/logs` on macOS and Linux, 
 
 The `server` and `cli` logs hold no conversation, message, tool argument or tool result. A line can
 name a chat's id, a folder, a tool, a length, a time or an error code. The text stays in the chat.
+When a workflow's own command fails, the log says how it ended. The chat shows the command and what it
+printed, and a schedule keeps them as its last error.
+
 When a model provider or an extension reports a failure of its own, such as a wrong key or a server
 that did not start, its message can be in the log as it was sent.
 
@@ -25,8 +28,10 @@ The ten request logs are different: they are the record of what was sent to a mo
 model they hold the whole request and the reply. For a private model they hold the model, the times
 and the token counts, and neither the request nor the reply.
 
-Logs written before version 1.96.1 can hold chat text. See [How long the files
-stay](#how-long-the-files-stay).
+Logs written before version 1.96.1 can hold chat text. Biorouter starts each newer log with the line
+`{"biorouter_log_format":2}`, and [Diagnostics](../troubleshooting/diagnostics-and-bug-reports.md)
+leaves out every `server` and `cli` log without it. To remove the older ones sooner than Biorouter
+does, see [How long the files stay](#how-long-the-files-stay).
 
 `RUST_LOG` replaces the default filter. With a wide setting such as `RUST_LOG=debug`, libraries that
 Biorouter uses write lines of their own, and some of those quote messages. Remove the setting when
@@ -61,7 +66,10 @@ delete the `server` and `cli` folders.
 - `LogFile` in `crates/biorouter/src/logging.rs` writes both logs. Use `private_file_options` and
   `create_private_dir` from the same file for anything else that goes in the folder.
 - Log an id, a kind, a count or a length. Do not log an error's text where the error can quote what
-  it could not read, as a JSON error does.
+  it could not read, as a JSON error does, or what it ran, as the error of a workflow's command does.
+  That holds for every caller that passes the error on.
+- Change `FORMAT_LINE` in the same file when what a log may hold changes. Diagnostics then leaves out
+  the logs written before.
 - `#[instrument]` records every argument it is not told to skip, on every line written while the
   function runs. Use `skip_all` and name what a line needs in `fields(..)`. A test reads every
   `#[instrument]` in the workspace.
@@ -75,7 +83,7 @@ the words in every log file:
 ```bash
 cargo test -p biorouter-cli --test chat_text_stays_out_of_logs
 cargo test -p biorouter-server --test chat_text_stays_out_of_logs
-cargo test -p biorouter --lib -- logging:: session_store diagnostics
+cargo test -p biorouter --lib -- logging:: session_store diagnostics scheduler:: recurring
 ```
 
 ## Related documentation

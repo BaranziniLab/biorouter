@@ -1,6 +1,7 @@
 use crate::config::base::Config;
 use crate::config::extensions::get_enabled_extensions;
 use crate::config::paths::Paths;
+use crate::logging::has_current_format;
 use crate::providers::utils::LOGS_TO_KEEP;
 use crate::session::session_manager::{
     crew_restricts, ModelUsageRow, UsageTotals, CREW_EXPORT_REFUSAL,
@@ -390,7 +391,7 @@ const COMPONENT_LOG_BUDGET_BYTES: usize = 256 * 1024;
 const COMPONENT_LOG_FILES_READ: usize = 40;
 const COMPONENT_LOG_FILES_SHIPPED: usize = 5;
 
-/// How much of the end of one log file is read. A log from before the size limit can be gigabytes.
+/// How much of the end of one log file is read. A file can be five times this.
 const COMPONENT_LOG_TAIL_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Which component log directories are swept, and what each is called in the
@@ -412,6 +413,15 @@ struct RequestLogSweep {
     /// The sweep never ran, because a Crew grant restricts the chat (or that
     /// could not be ruled out). See [`crew_withholding`].
     withheld: bool,
+}
+
+/// What [`push_component_logs`] did with the logs it found.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct ComponentLogSweep {
+    /// Files written into the bundle.
+    shipped: usize,
+    /// Files an earlier version of Biorouter wrote, which are not read past their first line.
+    older: usize,
 }
 
 /// Why this chat's own content stays out of the bundle, or `None` when it ships.
@@ -532,10 +542,9 @@ fn push_session_logs(
 /// {"timestamp":"…","level":"WARN","fields":{…},"target":"…",…}     the CLI's and ACP's JSON
 /// ```
 ///
-/// ⚠ The spans a line was written inside never ship. A span carries the arguments of the function it
-/// is on, and a log from before 1.96.1 carries the whole conversation there. Nor does a library
-/// warning that quotes a tool's error, which that same log holds (see
-/// [`crate::logging::LIBRARY_DIRECTIVES`]).
+/// ⚠ The spans a line was written inside never ship: a span carries the arguments of the function it
+/// is on. Nor does a library warning that quotes a tool's error, which a log holds when `RUST_LOG`
+/// asked for it (see [`crate::logging::LIBRARY_DIRECTIVES`]).
 fn diagnostic_line(line: &str) -> Option<String> {
     shipped_form(line).filter(|line| !line.contains(" WARN rmcp::service: "))
 }
@@ -598,6 +607,9 @@ fn diagnostic_json_line(line: &str) -> Option<String> {
 ///
 /// `cli/` holds what `biorouter` writes, ACP's log included (`…-acp.log`).
 ///
+/// A log an earlier version wrote stays out whole, because a warning in it can quote a chat, a file
+/// or a setting. Logs are kept for two weeks, so such a log can still be there after an update.
+///
 /// ⚠ **These were absent from every bundle ever produced**, and not by policy:
 /// the sweep above walks the ROOT of `logs/` for `*.jsonl` only, so
 /// `logs/server/<date>/*.log` and `logs/cli/<date>/*.log` were never candidates.
@@ -609,12 +621,28 @@ fn push_component_logs(
     options: FileOptions,
     logs_dir: &std::path::Path,
     notes: &mut Vec<String>,
-) -> anyhow::Result<usize> {
-    let mut shipped = 0usize;
+) -> anyhow::Result<ComponentLogSweep> {
+    let mut sweep = ComponentLogSweep::default();
     for component in COMPONENT_LOG_DIRS {
         let mut budget = COMPONENT_LOG_BUDGET_BYTES;
         let mut from_here = 0usize;
-        let newest = newest_component_logs(&logs_dir.join(component));
+        let mut unreadable = |path: &std::path::Path, error| {
+            notes.push(format!(
+                "logs/{component}: could not read {}: {error}",
+                path.display()
+            ));
+        };
+        let mut newest = newest_component_logs(&logs_dir.join(component));
+        newest.retain(|path| match has_current_format(path) {
+            Ok(current) => {
+                sweep.older += usize::from(!current);
+                current
+            }
+            Err(error) => {
+                unreadable(path, error);
+                false
+            }
+        });
         for path in newest.iter().take(COMPONENT_LOG_FILES_READ) {
             if from_here == COMPONENT_LOG_FILES_SHIPPED || budget == 0 {
                 break;
@@ -622,10 +650,7 @@ fn push_component_logs(
             let raw = match read_tail(path, COMPONENT_LOG_TAIL_BYTES) {
                 Ok(raw) => raw,
                 Err(error) => {
-                    notes.push(format!(
-                        "logs/{component}: could not read {}: {error}",
-                        path.display()
-                    ));
+                    unreadable(path, error);
                     continue;
                 }
             };
@@ -642,9 +667,9 @@ fn push_component_logs(
             budget = budget.saturating_sub(filtered.len());
             from_here += 1;
         }
-        shipped += from_here;
+        sweep.shipped += from_here;
     }
-    Ok(shipped)
+    Ok(sweep)
 }
 
 /// The last `limit` bytes of a file, from the start of a line.
@@ -728,7 +753,7 @@ fn tail_diagnostic_lines(raw: &str, budget: usize) -> String {
 /// What the log sweep found, in a sentence a person can act on.
 ///
 /// Pure, so the wording is testable without building a zip.
-fn log_summary(sweep: &RequestLogSweep, component_logs: usize) -> String {
+fn log_summary(sweep: &RequestLogSweep, component_logs: ComponentLogSweep) -> String {
     let mut out = String::from("Log files in this bundle\n========================\n\n");
     if sweep.withheld {
         // Not "0": a zero reads as "this chat made no requests", and the
@@ -760,17 +785,27 @@ fn log_summary(sweep: &RequestLogSweep, component_logs: usize) -> String {
         }
     }
     out.push_str(&format!(
-        "\nComponent logs (logs/cli/, logs/server/): {component_logs}\n"
+        "\nComponent logs (logs/cli/, logs/server/): {}\n",
+        component_logs.shipped
     ));
-    if component_logs > 0 {
+    if component_logs.older > 0 {
+        out.push_str(&format!(
+            "Component logs left out because an earlier version of Biorouter wrote them: {}\n\
+             \x20 Such a log can hold what a chat said.\n",
+            component_logs.older
+        ));
+    }
+    if component_logs.shipped > 0 {
         out.push_str(
             "  Filtered to WARN and ERROR lines only, newest last. INFO and DEBUG lines are \n\
              \x20 excluded because these logs are shared by every chat on this machine, not just \n\
-             \x20 the one being reported, and one from before 1.96.1 can hold what a chat said.\n\
+             \x20 the one being reported.\n\
              \x20 logs/cli/ holds the command line's logs and, as *-acp.log, those of ACP clients.\n",
         );
     }
-    if !sweep.withheld && sweep.shipped == 0 && sweep.excluded == 0 && component_logs == 0 {
+    let nothing_found =
+        sweep.shipped == 0 && sweep.excluded == 0 && component_logs == ComponentLogSweep::default();
+    if !sweep.withheld && nothing_found {
         out.push_str("\nNo log files were found on this machine at all.\n");
     }
     out
@@ -1043,6 +1078,7 @@ async fn generate_diagnostics_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::logging::FORMAT_LINE;
     use crate::session::session_manager::{SessionType, UsageLedgerEntry};
     use tempfile::TempDir;
 
@@ -1434,7 +1470,7 @@ mod tests {
     /// concluded the app had made no requests.
     #[test]
     fn the_log_summary_separates_absent_logs_from_unattributable_ones() {
-        let none = log_summary(&RequestLogSweep::default(), 0);
+        let none = log_summary(&RequestLogSweep::default(), ComponentLogSweep::default());
         assert!(
             none.contains("No log files were found on this machine at all"),
             "{none}"
@@ -1447,7 +1483,7 @@ mod tests {
                 excluded: 7,
                 withheld: false,
             },
-            0,
+            ComponentLogSweep::default(),
         );
         assert!(
             all_excluded.contains("names none at all: 7"),
@@ -1469,7 +1505,7 @@ mod tests {
                 withheld: true,
                 ..RequestLogSweep::default()
             },
-            0,
+            ComponentLogSweep::default(),
         );
         assert!(withheld.contains("this session: withheld"), "{withheld}");
         assert!(!withheld.contains("this session: 0"), "{withheld}");
@@ -1747,19 +1783,24 @@ mod tests {
             )
         };
         let now = std::time::SystemTime::now();
+        let log = |lines: String| format!("{FORMAT_LINE}{lines}");
         for (age, name, text) in [
             (
                 300,
                 "20261221_085500-acp.log",
-                line("WARN", "the server went away"),
+                log(line("WARN", "the server went away")),
             ),
-            (200, "20261221_085600.log", line("ERROR", "no such model")),
+            (
+                200,
+                "20261221_085600.log",
+                log(line("ERROR", "no such model")),
+            ),
             (
                 100,
                 "20261221_085700.log",
-                line("DEBUG", "nothing to report"),
+                log(line("DEBUG", "nothing to report")),
             ),
-            (0, "20261221_090000.log", String::new()),
+            (0, "20261221_090000.log", log(String::new())),
         ] {
             fs::write(day.join(name), text).unwrap();
             fs::File::options()
@@ -1798,7 +1839,64 @@ mod tests {
             .filter(|(name, _)| name.starts_with("logs/cli/"))
             .count();
         assert_eq!(logs, 2, "a log with nothing to say is not shipped");
-        assert!(text("logs-summary.txt").contains("logs/server/): 2"));
+        let summary = text("logs-summary.txt");
+        assert!(summary.contains("logs/server/): 2"), "{summary}");
+        assert!(!summary.contains("an earlier version"), "{summary}");
+    }
+
+    /// A log an earlier version wrote can hold what a chat said on a warning too, so none of it
+    /// ships, whichever program wrote it, and the summary says that it was left out.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_log_from_an_earlier_version_stays_out_of_the_bundle() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        for (component, name, line) in [
+            (
+                "cli",
+                "20261201_085500-acp.log",
+                r#"{"timestamp":"2026-12-01T08:55:00.000000Z","level":"WARN","fields":{"message":"Skipping malformed extension config entry","value":"zebraword"},"target":"biorouter::config::extensions"}"#,
+            ),
+            (
+                "server",
+                "20261201_085600-biorouterd.log",
+                "2026-12-01T08:56:00.000000Z  WARN biorouter::agents::retry: Success check \
+                 failed: zebraword",
+            ),
+        ] {
+            let day = sources.logs_dir.join(component).join("2026-12-01");
+            fs::create_dir_all(&day).unwrap();
+            fs::write(day.join(name), format!("{line}\n")).unwrap();
+        }
+
+        let sm = SessionManager::new(temp.path().join("sessions"));
+        let session = sm
+            .create_session(
+                temp.path().to_path_buf(),
+                "diagnostics".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let entries = bundle_entries(
+            generate_diagnostics_from(&sm, &session.id, &sources)
+                .await
+                .unwrap(),
+        );
+        for (name, bytes) in &entries {
+            let text = String::from_utf8_lossy(bytes);
+            assert!(!text.contains("zebraword"), "{name}: {text}");
+            assert!(!name.starts_with("logs/"), "{name} was shipped");
+        }
+        let summary = entries
+            .iter()
+            .find(|(name, _)| name == "logs-summary.txt")
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap();
+        assert!(
+            summary.contains("left out because an earlier version of Biorouter wrote them: 2"),
+            "{summary}"
+        );
+        assert!(!summary.contains("No log files were found"), "{summary}");
     }
 
     /// Every bundle carries the summary, whatever the sweep found.
@@ -1841,8 +1939,11 @@ mod tests {
         fs::create_dir_all(&day).unwrap();
         fs::write(
             day.join("20260905_103453-biorouterd.log"),
-            "2026-09-05T17:34:53.579160Z  INFO biorouterd::x: listening\n\
-             2026-09-05T17:34:55.000000Z ERROR biorouter::z: the extension did not load\n",
+            format!(
+                "{FORMAT_LINE}\
+                 2026-09-05T17:34:53.579160Z  INFO biorouterd::x: listening\n\
+                 2026-09-05T17:34:55.000000Z ERROR biorouter::z: the extension did not load\n"
+            ),
         )
         .unwrap();
 

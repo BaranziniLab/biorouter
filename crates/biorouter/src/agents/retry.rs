@@ -521,7 +521,13 @@ pub async fn execute_shell_command_in(
     };
 
     match tokio::time::timeout(timeout, future).await {
-        Ok(result) => result,
+        Ok(result) => {
+            if let Err(e) = &result {
+                warn!("Shell command could not run: {e}");
+            }
+            result
+        }
+        // The error names the command, for the chat. A caller must not log it.
         Err(_) => {
             let error_msg = format!("Shell command timed out after {:?}: {}", timeout, command);
             warn!(?timeout, "Shell command timed out");
@@ -530,7 +536,10 @@ pub async fn execute_shell_command_in(
     }
 }
 
-/// Execute an on_failure command and return an error if it fails
+/// Execute an on_failure command and return an error if it fails.
+///
+/// The error names the command and holds what it wrote to stderr, for the chat and for the schedule
+/// that ran it. What a log may say of it is logged here, so a caller must not log the error.
 pub async fn execute_on_failure_command(command: &str, retry_config: &RetryConfig) -> Result<()> {
     let timeout = get_on_failure_timeout(retry_config);
     info!(?timeout, "Executing on_failure command");
@@ -546,7 +555,6 @@ pub async fn execute_on_failure_command(command: &str, retry_config: &RetryConfi
                 warn!(?timeout, "On_failure command timed out");
                 return Err(anyhow::anyhow!(error_msg));
             } else {
-                warn!("On_failure command execution error: {}", e);
                 return Err(e);
             }
         }

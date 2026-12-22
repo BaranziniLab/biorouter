@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use log_support::{prompt, ScriptedModel};
+use log_support::{prompt, ScriptedModel, ARGUMENT_WORD, RESULT_WORD};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -111,6 +111,80 @@ async fn a_command_line_chat_leaves_no_text_in_the_logs() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_command_line_chat_without_code_execution_leaves_no_text_in_the_logs() {
     run_one_chat(Some(CODE_EXECUTION_OFF)).await;
+}
+
+/// Run a workflow whose retry settings are `retry`, and answer what the person was shown.
+async fn run_a_workflow(retry: Value) -> String {
+    let scene = Scene::new(None).await;
+    let workflow = scene.work.join("retry.json");
+    let document = json!({
+        "version": "1.0.0",
+        "title": "Retry",
+        "description": "A workflow with a check",
+        "prompt": "Say that you are done.",
+        "extensions": [],
+        "retry": retry,
+    });
+    std::fs::write(&workflow, document.to_string()).unwrap();
+    let output = tokio::time::timeout(
+        Duration::from_secs(180),
+        scene
+            .command(&["run", "--workflow"])
+            .arg(&workflow)
+            .stdin(Stdio::null())
+            .output(),
+    )
+    .await
+    .expect("biorouter run did not finish within three minutes")
+    .unwrap();
+    let shown = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mut logs = String::new();
+    for file in log_support::files_under(&log_support::logs_folder(&scene.root).join("cli")) {
+        logs.push_str(&std::fs::read_to_string(file).unwrap());
+    }
+    assert!(
+        logs.contains("Retry logic failed"),
+        "the log does not say that the retry failed, so it was not put to the test. The run \
+         showed:\n{shown}"
+    );
+    let found = log_support::words_in(&logs, "logs/cli");
+    assert!(found.is_empty(), "{}", found.join("\n"));
+    scene.model.stop().await;
+    shown
+}
+
+/// What a workflow's own command is and what it prints is the chat's, as a tool call is: the chat
+/// shows it, and the log says only how the command ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_on_failure_command_is_shown_and_not_logged() {
+    let shown = run_a_workflow(json!({
+        "max_retries": 1,
+        "checks": [{"type": "file_exists", "path": "never-written.txt"}],
+        "on_failure": format!("echo {RESULT_WORD} {ARGUMENT_WORD} 1>&2 && exit 7"),
+    }))
+    .await;
+    assert!(shown.contains(RESULT_WORD), "{shown}");
+}
+
+/// The same for a check that runs out of time, whose error names the command.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_check_that_runs_out_of_time_is_shown_and_not_logged() {
+    let slow = if cfg!(target_os = "windows") {
+        "ping -n 30 127.0.0.1 >NUL"
+    } else {
+        "sleep 30"
+    };
+    let shown = run_a_workflow(json!({
+        "max_retries": 1,
+        "checks": [{"type": "shell", "command": format!("echo {ARGUMENT_WORD} && {slow}")}],
+        "timeout_seconds": 1,
+    }))
+    .await;
+    assert!(shown.contains(ARGUMENT_WORD), "{shown}");
 }
 
 /// One ACP connection over the child's standard input and output.

@@ -20257,7 +20257,8 @@ impl Agent {
                                 }
                             }
                             Err(e) => {
-                                error!("Retry logic failed: {}", e);
+                                // The reason quotes the command and what it printed: for the chat.
+                                error!(session_id = %session_config.id, "Retry logic failed");
                                 yield AgentEvent::Message(
                                     assistant_text(format!("Retry logic encountered an error: {}", e))
                                 );

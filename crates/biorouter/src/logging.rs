@@ -10,7 +10,9 @@
 //!   permissions already keep other accounts out);
 //! - a process that has written [`MAX_FILE_BYTES`], or has run past midnight, goes on in a new file,
 //!   and removes its own oldest file past [`MAX_PROCESS_BYTES`] or [`MAX_AGE`];
-//! - a day's folder is removed two weeks after its last file was opened, when a process starts.
+//! - a day's folder is removed two weeks after its last file was opened, when a process starts;
+//! - each file starts with [`FORMAT_LINE`], which a log written before 1.96.1 does not have. Such a
+//!   log can hold what a chat said, so the diagnostics bundle carries none of it.
 //!
 //! An agent may not open the folder: see [`crate::security::session_store`].
 
@@ -18,7 +20,7 @@ use crate::config::paths::Paths;
 use anyhow::{Context, Result};
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -32,6 +34,19 @@ const MAX_PROCESS_BYTES: u64 = 100 * 1024 * 1024;
 
 /// How long one process keeps a file it has finished, as [`cleanup_old_logs`] does a day's folder.
 const MAX_AGE: Duration = Duration::from_secs(14 * 24 * 60 * 60);
+
+/// The first line of every log file, in the form of the command line's own JSON lines. Change it when
+/// what a log may hold changes, so that [`has_current_format`] tells the older files apart.
+pub(crate) const FORMAT_LINE: &str = "{\"biorouter_log_format\":2}\n";
+
+/// Was this log written under the rule at the top of this module?
+pub(crate) fn has_current_format(log: &Path) -> io::Result<bool> {
+    let mut first = Vec::new();
+    File::open(log)?
+        .take(FORMAT_LINE.len() as u64)
+        .read_to_end(&mut first)?;
+    Ok(first == FORMAT_LINE.as_bytes())
+}
 
 /// Filter directives for libraries whose warnings quote what they carry. Both default filters add
 /// them to "everything else at WARN". `RUST_LOG` replaces the default filter, these included.
@@ -268,7 +283,8 @@ impl LogFile {
             // Another process of the same name started in the same second.
             stem = format!("{stem}-{}", std::process::id());
             path = dir.join(format!("{stem}.log"));
-            opened = private_file_options().create(true).append(true).open(&path);
+            let mut options = private_file_options();
+            opened = options.create(true).append(true).open(&path).map(marked);
         }
         let file = opened.with_context(|| format!("Failed to open log file: {path:?}"))?;
         Ok(Arc::new(Self {
@@ -301,6 +317,18 @@ fn open_new(path: &Path) -> io::Result<File> {
         .create_new(true)
         .append(true)
         .open(path)
+        .map(marked)
+}
+
+/// Start an empty log file with [`FORMAT_LINE`]. The line is no part of what a limit counts, so a
+/// line longer than a file still goes in the file that was opened for it.
+fn marked(mut file: File) -> File {
+    if file.metadata().is_ok_and(|metadata| metadata.len() == 0) {
+        // Without the line the file reads as an older one and is left out of a bundle, which is the
+        // side to err on. A full disk must not keep Biorouter from starting.
+        let _ = file.write_all(FORMAT_LINE.as_bytes());
+    }
+    file
 }
 
 impl LogState {
@@ -550,6 +578,29 @@ mod tests {
         files
     }
 
+    /// What was logged to a file, after the line that every file starts with.
+    fn logged(file: &Path) -> String {
+        let text = fs::read_to_string(file).unwrap();
+        assert!(has_current_format(file).unwrap(), "{text}");
+        text.strip_prefix(FORMAT_LINE).unwrap().to_owned()
+    }
+
+    /// The bundle tells a log an earlier version wrote by its first line.
+    #[test]
+    fn a_log_without_the_format_line_is_an_older_one() {
+        let (temp, logs) = scratch_logs();
+        let old = temp.path().join("old.log");
+        for text in ["", "{\"level\":\"WARN\"}\n", "{\"biorouter_log"] {
+            fs::write(&old, text).unwrap();
+            assert!(!has_current_format(&old).unwrap(), "{text:?}");
+        }
+        let log = LogFile::create_in(&logs, "cli", None, small(1024, 4096)).unwrap();
+        (&*log).write_all(b"a line\n").unwrap();
+        assert_eq!(logged(&files_in(&logs)[0]), "a line\n");
+        // The line is JSON, as the rest of a command line log is.
+        serde_json::from_str::<serde_json::Value>(FORMAT_LINE).unwrap();
+    }
+
     fn small(file: u64, process: u64) -> Limits {
         Limits {
             file,
@@ -642,7 +693,7 @@ mod tests {
         );
         let mut total = 0;
         for file in &own {
-            let text = fs::read_to_string(file).unwrap();
+            let text = logged(file);
             assert!(text.len() <= 100, "{}: {}", file.display(), text.len());
             assert!(
                 text.ends_with('\n') && text.starts_with("line "),
@@ -651,9 +702,7 @@ mod tests {
             total += text.len();
         }
         assert!(total <= 300, "{total} bytes in {own:?}");
-        let newest = own
-            .iter()
-            .any(|file| fs::read_to_string(file).unwrap().contains("line 059"));
+        let newest = own.iter().any(|file| logged(file).contains("line 059"));
         assert!(newest, "the newest line is the one a report needs");
     }
 
@@ -669,10 +718,7 @@ mod tests {
         ] {
             (&*log).write_all(line.as_bytes()).unwrap();
         }
-        let mut texts: Vec<String> = files_in(&logs)
-            .iter()
-            .map(|file| fs::read_to_string(file).unwrap())
-            .collect();
+        let mut texts: Vec<String> = files_in(&logs).iter().map(|file| logged(file)).collect();
         texts.sort();
         assert_eq!(
             texts,
@@ -697,7 +743,7 @@ mod tests {
         let read = |day: &str| {
             let files = files_in(&logs.join("server").join(day));
             assert_eq!(files.len(), 1, "{files:?}");
-            fs::read_to_string(&files[0]).unwrap()
+            logged(&files[0])
         };
         assert_eq!(read(&today()), "today\n");
         assert_eq!(read("2999-01-02"), "tomorrow\nstill tomorrow\n");
@@ -737,31 +783,13 @@ mod tests {
         use crate::conversation::message::{Message, ToolRequest};
         use crate::conversation::tool_result_serde::call_tool_result;
 
-        #[derive(Clone, Default)]
-        struct Captured(Arc<Mutex<Vec<u8>>>);
-        impl Write for Captured {
-            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(bytes);
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-
-        let captured = Captured::default();
-        let writer = captured.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_max_level(tracing::Level::DEBUG)
-            .with_writer(move || writer.clone())
-            .finish();
+        let captured = crate::test_tracing::Captured::default();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
 
-        tracing::subscriber::with_default(subscriber, || {
+        tracing::subscriber::with_default(captured.subscriber(), || {
             let retry = RetryConfig {
                 max_retries: 1,
                 checks: Vec::new(),
@@ -786,6 +814,11 @@ mod tests {
                 execute_on_failure_command("echo zebraword", &retry)
                     .await
                     .unwrap();
+                // The error names the command, for the chat; what the log says is written here.
+                let failed = execute_on_failure_command("echo zebraword 1>&2 && exit 7", &retry)
+                    .await
+                    .unwrap_err();
+                assert!(failed.to_string().contains("zebraword"), "{failed}");
             });
 
             call_tool_result::deserialize(serde_json::json!({
@@ -809,11 +842,12 @@ mod tests {
             assert_eq!(loaded.as_concat_text(), "zebraword");
         });
 
-        let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let text = captured.text();
         for line in [
             "Success check passed",
             "Success check failed",
             "On_failure command completed",
+            "On_failure command failed",
             "Failed to deserialize call_tool_result",
             "check_permission on malformed tool request",
             "removed_count",

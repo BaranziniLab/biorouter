@@ -18,21 +18,40 @@ fn register_inert_tracing_dispatchers_before_main() {
     let _ = REGISTERED_BEFORE_MAIN.set(biorouter_mcp::test_tracing::inert_dispatchers_registered());
 }
 
+/// What the current thread logs, at DEBUG and above, while [`Captured::subscriber`] is its default.
+#[derive(Clone, Default)]
+pub(crate) struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Captured {
+    pub(crate) fn subscriber(&self) -> impl tracing::Subscriber + Send + Sync {
+        let writer = self.clone();
+        tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish()
+    }
+
+    pub(crate) fn text(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().clone()).unwrap()
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    #[derive(Clone, Default)]
-    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-    impl std::io::Write for Captured {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
+    use super::Captured;
 
     /// A callsite nothing else in the binary reaches, so the thread below is
     /// the first to register it — the event every capture here depends on.
@@ -67,22 +86,14 @@ mod tests {
     #[test]
     fn a_capture_sees_a_callsite_another_thread_reached_first() {
         let captured = Captured::default();
-        let writer = captured.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .without_time()
-            .with_ansi(false)
-            .with_max_level(tracing::Level::DEBUG)
-            .with_writer(move || writer.clone())
-            .finish();
-
-        tracing::subscriber::with_default(subscriber, || {
+        tracing::subscriber::with_default(captured.subscriber(), || {
             std::thread::spawn(emit_the_probe_warning)
                 .join()
                 .expect("the probe thread exits cleanly");
             emit_the_probe_warning();
         });
 
-        let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        let text = captured.text();
         assert_eq!(
             text.matches("test_tracing probe 7c1e").count(),
             1,

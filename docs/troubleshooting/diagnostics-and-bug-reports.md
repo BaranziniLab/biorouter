@@ -92,7 +92,7 @@ Broken out by kind:
 - **System information**: app version, operating system, architecture, provider, model, enabled extensions, timestamp.
 - **Session data**: your conversation, including every tool call and every tool response.
 - **Configuration**: your [configuration file](../configuration/config-file-reference.md), with any value whose key looks like a credential — and every value inside an extension's `envs` map — replaced.
-- **Log files**: this session's own LLM request logs, plus the end of the newest command line, ACP and daemon logs that have a `WARN` or `ERROR` line, and only those lines. `logs-summary.txt` always says how many of each were included and why any were left out, so an empty `logs/` is never ambiguous.
+- **Log files**: this session's own LLM request logs, plus the end of the newest command line, ACP and daemon logs that have a `WARN` or `ERROR` line, and only those lines. A log that a version before 1.96.1 wrote stays out, because it [can hold what a chat said](../security/log-files.md). To report a problem from before an update, make it happen again first. `logs-summary.txt` always says how many of each were included and why any were left out, so an empty `logs/` is never ambiguous.
 
 > **Warning.** `session.json` is **not** redacted. It carries your whole conversation — every message, every tool call, every tool response — and your working directory path. Only `config.yaml` is scrubbed. Read the bundle before sharing it, and treat it as you would the conversation itself.
 
