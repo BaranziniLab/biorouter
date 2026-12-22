@@ -627,7 +627,21 @@ mod tests {
     async fn a_second_concurrent_update_is_busy() {
         let _serial = UPDATE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
-        let exe = fake(dir.path(), "touch \"$D/started\"; sleep 5; exit 0");
+        let hold = dir.path().join("hold");
+        let started = dir.path().join("started");
+        std::fs::write(&hold, b"").unwrap();
+        let exe = fake(
+            dir.path(),
+            r#"mkdir "$D/started" || exit 2
+tries=0
+while [ -f "$D/hold" ]; do
+    [ "$tries" -lt 400 ] || exit 3
+    sleep 0.05 || exit 4
+    tries=$((tries + 1))
+done
+echo "fixture released"
+exit 0"#,
+        );
         let first = tokio::spawn(with_binary_for_tests(
             exe.clone(),
             update_cli_bounded(
@@ -637,11 +651,12 @@ mod tests {
             ),
         ));
         for _ in 0..100 {
-            if dir.path().join("started").exists() {
+            if started.is_dir() {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+        let first_started = started.is_dir() && !first.is_finished();
         let second = with_binary_for_tests(
             exe,
             update_cli_bounded(
@@ -651,10 +666,22 @@ mod tests {
             ),
         )
         .await;
+        // Observe the claim while the updater is held. Release and join it
+        // before asserting, even if the second call unexpectedly ran.
+        let claim_held = catalog::begin_update(CodingAgentKind::Codex).is_none();
+        let release = std::fs::remove_file(hold);
+        let result = first.await.unwrap().result;
+        release.unwrap();
+
+        assert!(first_started, "the first updater must reach the gate");
         assert_eq!(second.result, UpdateOutcome::Busy);
-        // The busy answer leaves the running update's claim in place.
-        assert!(catalog::begin_update(CodingAgentKind::Codex).is_none());
-        assert!(first.await.unwrap().result.succeeded());
+        assert!(claim_held, "the busy answer must preserve the first claim");
+        assert!(result.succeeded(), "{result:?}");
+        assert!(
+            matches!(&result, UpdateOutcome::Unchanged { output_tail, .. }
+                if output_tail.contains("fixture released")),
+            "the first updater must exit successfully after release: {result:?}"
+        );
         // And the finished update gives it back.
         assert!(catalog::begin_update(CodingAgentKind::Codex).is_some());
     }
