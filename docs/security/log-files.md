@@ -21,8 +21,39 @@ name a chat's id, a folder, a tool, a length, a time or an error code. The text 
 When a workflow's own command fails, the log says how it ended. The chat shows the command and what it
 printed, and a schedule keeps them as its last error.
 
-When a model provider or an extension reports a failure of its own, such as a wrong key or a server
-that did not start, its message can be in the log as it was sent.
+An extension's launch arguments and a hook's command can hold a key. When Biorouter checks an extension
+for malware before it starts, the log gives the extension's name and either where its packages come from
+(npm or PyPI) or its program and the number of arguments. It names a package only when the check
+blocks it. For a hook the log names the event, the time limit and the length of the command. A hook
+that fails is named by its number among the hooks of that event, for example `hook 2 of 3`.
+
+Where the text of a failure can quote what was being read or sent, Biorouter's own lines give its kind
+instead:
+
+| What failed | What the log gives |
+|---|---|
+| A request to a model provider or a sign-in service | The class of the error, or the HTTP status and the error code. For a sign-in service it can also be its host, or the entry its answer lacks |
+| A file or setting that does not parse (configuration, hooks, a workflow, a schedule) | The name of the file or setting, the kind of mistake, and the line and column where they are known |
+| A task inside Biorouter that stopped | That it was cancelled or that it panicked |
+| A kind of error Biorouter does not know | `unknown` |
+
+A failed request in a chat or a failed run is still shown in the app or the terminal, and a schedule
+keeps its last error. The reasons for some other failures are not shown there. The log says what failed
+and gives a kind, a place or a code, and the words themselves are kept nowhere. These are among them:
+
+| Not shown anywhere else | What to do |
+|---|---|
+| What a hook writes to stderr, unless it blocks with it (exit code 2) | Run the hook's command by hand, with an input like the one in the [hooks reference](../agent-loop/hooks/hooks-reference.md#command-hook-contract) |
+| Why a hooks file does not load | Look at the place the log names: the event, the group and the hook, or the line and column |
+| Why a model provider's sign-in could not be refreshed | Read the HTTP status in the log, and the error code when there is one, and sign in again |
+| Why a provider did not give its list of models | Read the HTTP status or the class of the error in the log, then check the provider's address and key |
+
+Other messages are in the log as they were written, these among them:
+
+- what an extension says about its own failure, such as a server that did not start;
+- what the operating system or the network says, which can name a file or a host;
+- what the database of the chats says, such as that it is locked or full, which can name a table or a
+  column.
 
 The ten request logs are different: they are the record of what was sent to a model. For a public
 model they hold the whole request and the reply. For a private model they hold the model, the times
@@ -69,8 +100,15 @@ delete the `server` and `cli` folders.
   it could not read, as a JSON error does, or what it ran, as the error of a workflow's command does.
   That holds for every caller that passes the error on. For a run started by hand, log
   `SchedulerError::run_failure_for_log`.
-- Write with `tracing`, never `eprintln!`. The desktop app keeps the daemon's error output in a log of
-  its own.
+- `biorouter::logging` turns an error into what a log may say of it: `error_kind` for an
+  `anyhow::Error`, `json_error`, `yaml_error` and `template_error` for a parser's, `provider_error`,
+  `request_error` and `refusal` for a provider's, and `task_error` for a task that did not finish.
+  `ConfigError::for_log` does the same for a setting.
+  `biorouter-mcp` has `error_kind`, `json_error` and `yaml_error` in `log_text`.
+- Where an error is turned into a string on its way to a log, keep the original as its cause, or wrap it
+  in `Unreadable`. `error_kind` cannot name a string, and writes `unknown`.
+- Write with `tracing`, never `println!` or `eprintln!`. The desktop app keeps what the daemon prints in
+  a log of its own. A panic prints its message there, so do not put a person's text in one.
 - Change `FORMAT_LINE` in the same file when what a log may hold changes. Diagnostics then leaves out
   the logs written before.
 - `#[instrument]` records every argument it is not told to skip, on every line written while the
@@ -81,13 +119,16 @@ delete the `server` and `cli` folders.
 
 The tests send a real `biorouter run`, a real `biorouter acp` and a real `biorouterd` through a chat
 with marked words in the prompt, the tool arguments, the tool results and the answer, then look for
-the words in every log file. They also run a schedule by hand on a real `biorouterd`, with a workflow
-command that prints a marked word and fails:
+the words in every log file and in what `biorouterd` prints. They also run a schedule by hand on a
+real `biorouterd`, with a workflow command that prints a marked word and fails, and hold a chat with a
+provider whose error quotes the request. The library tests give a parser, a setting, a hook or a
+provider's reply a marked word, and hold that the log line is written without it:
 
 ```bash
 cargo test -p biorouter-cli --test chat_text_stays_out_of_logs
 cargo test -p biorouter-server --test chat_text_stays_out_of_logs
-cargo test -p biorouter --lib -- logging:: session_store diagnostics scheduler:: recurring
+cargo test -p biorouter --lib -- logging:: session_store diagnostics scheduler:: recurring out_of_the_log is_logged_by is_logged_without is_reported_by
+cargo test -p biorouter-mcp -p biorouter-server -p biorouter-cli --lib -- log_text out_of_the_log is_logged_by
 ```
 
 ## Related documentation
