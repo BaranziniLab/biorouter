@@ -438,7 +438,17 @@ fn a_caught_guard_refusal_is_told_as_a_refusal() {
         assert!(nudge.contains("did not run"), "{nudge}");
         assert!(nudge.contains("another spelling"), "{nudge}");
         assert!(nudge.contains("tell the user"), "{nudge}");
-        for untrue in ["The tool ran", "differently", "fix its cause"] {
+        // Some reasons clear, such as a chat that is not on screen.
+        assert!(
+            nudge.contains("for as long as the reason it gave holds"),
+            "{nudge}"
+        );
+        for untrue in [
+            "The tool ran",
+            "differently",
+            "fix its cause",
+            "refuse them again",
+        ] {
             assert!(!nudge.contains(untrue), "{nudge}");
         }
     }

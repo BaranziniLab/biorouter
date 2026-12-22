@@ -433,7 +433,8 @@ pub fn classify_original(result: &ToolResult<CallToolResult>) -> Option<ToolErro
 #[serde(rename_all = "snake_case")]
 pub enum InnerRefusal {
     /// One of Biorouter's own rules, or a standing choice of the person's or
-    /// their organization's, does not allow it.
+    /// their organization's, does not allow it. What the rule looks at can
+    /// change, as when a chat that was not on screen is opened.
     Guard,
     /// It needed a person's approval and did not get it: they said no, did not
     /// answer, or could not be asked.

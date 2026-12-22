@@ -3063,9 +3063,8 @@ impl ExtensionManager {
             .session_manager
             .get_session(session_id, false)
             .await
-            .map_err(|_| {
-                GuardRefusal::guard(crate::agents::browser_extension::UNKNOWN_CHAT_REFUSAL)
-            })?;
+            // Not marked as a refusal: the read failed, and the next one may work.
+            .map_err(|_| anyhow::anyhow!(crate::agents::browser_extension::UNKNOWN_CHAT_REFUSAL))?;
         anyhow::ensure!(
             session.session_type != crate::session::session_manager::SessionType::SubAgent,
             GuardRefusal::guard(crate::agents::browser_extension::SUBAGENT_REFUSAL)
@@ -7691,7 +7690,8 @@ mod tests {
     }
 
     /// BB-16: the subagent refusal fails closed. A chat whose row cannot be read could be a
-    /// subagent, so no grant is asked for and nothing reaches the window.
+    /// subagent, so no grant is asked for and nothing reaches the window. The read failed, so a
+    /// script's record says that and not that a rule refused the call.
     #[tokio::test]
     #[serial_test::serial(workspace_services)]
     async fn a_browser_call_from_a_chat_that_cannot_be_found_is_refused() {
@@ -7717,12 +7717,13 @@ mod tests {
             )
             .await;
         crate::agents::browser_extension::set_available_for_tests(None);
-        let error = refused.expect_err("refused").to_string();
+        let error = refused.expect_err("refused");
         assert_eq!(
-            error,
+            error.to_string(),
             crate::agents::browser_extension::UNKNOWN_CHAT_REFUSAL,
-            "{error}"
         );
+        assert_eq!(GuardRefusal::refused(&error), None);
+        assert_eq!(GuardRefusal::reason(&error), None);
     }
 
     /// A desktop host on which no window holds any chat, answering `browser_route_refusal`

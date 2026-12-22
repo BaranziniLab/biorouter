@@ -632,9 +632,10 @@ fn handled_failure_nudge(
     match inner.refused {
         Some(InnerRefusal::Guard) => format!(
             "Biorouter refused '{inner_tool}' inside your last {streak} '{tool_name}' calls. The \
-             refused calls did not run, and Biorouter will refuse them again. If the refusal \
-             names a permitted way, use that. Otherwise do not try another spelling or another \
-             route: stop and tell the user what was refused and what you need.{stop_clause}"
+             refused calls did not run, and Biorouter will refuse them for as long as the reason \
+             it gave holds. If the refusal names a permitted way, use that. Otherwise do not try \
+             another spelling or another route: stop and tell the user what was refused and what \
+             you need.{stop_clause}"
         ),
         Some(InnerRefusal::Approval) => format!(
             "'{inner_tool}' needed the user's approval inside your last {streak} '{tool_name}' \
