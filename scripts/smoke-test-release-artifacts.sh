@@ -242,118 +242,22 @@ LINUX_DESKTOP_SMOKE="$ROOT/scripts/smoke-linux-desktop.sh"
 #   ceiling. The 885,098 B voice detector does not, and is left to the source test
 #   `no_model_is_embedded` in crates/biorouter-dictation, which finds it by its path.
 #
-# Each ceiling is the binary's shipped size in v1.94.1 (before the engine), plus the growth
-# since, plus slack. On macOS arm64 the growth is measured [M]: this branch's stripped
-# release build against v1.94.1 with its signature removed (164,049,820 B and 154,454,440
-# B unsigned), +12,711,092 B for biorouter and +11,023,544 B for biorouterd at PR-12b
-# (2026-11-07). That is PR-09's spike figure of 6.69 MB plus what the engine's spike left
-# out, PR-10's supervisor, PR-11's installer and 352,078 B bench clip (+9,613,412 B and
-# +8,306,152 B at PR-11), PR-12 to PERF-1's transcribe, dictionary and routes, which took
-# biorouter to +11,613,732 B and biorouterd to +11,107,928 B without raising these lines
-# (4ba336a3a, measured 2026-11-07: over the PR-11 ceilings by 611,804 B and 1,431,976 B
-# before signing, so a release from it would have failed here), and PR-12b's AAC decoder,
-# MP4 reader, Vorbis decoder and Ogg reader (O-39), +949,904 to +1,097,360 B to biorouter
-# over three release builds as PR-12b grew (the first had neither the MPEG-2 ADTS reader
-# nor the M4A trim, the last both, +982,992 B: builds of nearly the same tree differ by
-# about 150 KB here, so the ceiling takes the largest), while
-# biorouterd, which reads no file, moved by -84,384 B. Its slack is 1 MiB, which also
-# holds the code signature's growth with the binary (339,940 B on v1.94.1's biorouter
-# [M]). No Linux or Intel macOS build of this branch was measured, so their growth is
-# inferred [I]: PR-09's figure for the target (Linux 2.17 MB, macOS x86_64 1.69 MB) plus
-# the same non-spike growth as arm64 (biorouter 6,021,092 B, biorouterd 4,333,544 B), with
-# 32 MiB of slack so an estimate off by a few MB does not fail the release; 32 MiB still
-# hides no speech model. The four codecs alone add 1,115,736 B to a stripped Linux x86_64
-# probe built in the release image [M, PR-12], 1,081,624 B to a macOS x86_64 probe and
-# 1,048,096 B to a macOS arm64 one [M, PR-12b], so arm64's growth, which the inferred legs
-# take, already holds them. Replace an inferred leg with a measured one, and its slack with
-# 1 MiB, from the first CI cross build of these binaries. A pull request that grows other
-# code raises its ceiling here, in the same change, and says why.
-#
-# Re-measured 2026-11-13, before #485 merged, on main through #486 merged into this branch
-# with O-41's Apple Lossless decoder: the stripped release builds on macOS arm64 were
-# 183,819,696 B (biorouter) and 173,710,224 B (biorouterd), +19,769,876 B and +19,255,784 B
-# over v1.94.1 unsigned [M]. The PR-12b lines above had been passed by about 5.7 MB and
-# 6.9 MB, by this branch's later pull requests (PR-13 to PR-33) and by main's own growth
-# since v1.94.1, so a release would have failed here; the arm64 lines take the new growth,
-# and the inferred legs its part outside PR-09's spike (more_cli, more_daemon). The ALAC
-# decoder itself adds 11,924 B of sections to biorouter, 96 B of file size because it fit
-# in the segments' page padding.
-#
-# Re-measured 2026-11-22 on the 1.94.6 release build (76e10934e), whose verify failed here:
-# the shipped, signed macOS arm64 binaries were 186,244,432 B (biorouter) and 176,158,176 B
-# (biorouterd), +21,854,672 B and +21,382,512 B over v1.94.1's shipped binaries [M], past
-# the 2026-11-13 lines by 1,036,220 B and 1,078,152 B. The growth is the 1.94.6 work merged
-# since that measurement (the built-in browser and its Chrome import, Biorouter Copilot on
-# agent-desktop, the elicitation checks); no speech model, which would be 264 MB or more.
-# The arm64 lines take the new growth, with the same 1 MiB of slack. The inferred legs were
-# measured on the same release for the first time [M]: Linux x86_64 206,560,736 B and
-# 195,105,208 B, macOS x86_64 194,884,576 B and 183,727,264 B, each about 29 MiB under its
-# ceiling, so they keep their 32 MiB of slack for now.
-#
-# Re-measured 2026-12-02 on the 1.94.7 release build, whose verify failed here: the
-# shipped, signed macOS arm64 binaries were 186,507,664 B (biorouter) and 180,175,888 B
-# (biorouterd), +22,117,904 B and +25,400,224 B over v1.94.1's shipped binaries [M]; the
-# daemon was past its 2026-11-22 line by 3,017,712 B. The growth is the work merged since
-# 1.94.6 (#561, #572, #573, #575, #578, #579, #581, #582, #583, #584, #590 to #598, #599,
-# #600); no speech model, which would be 264 MB or more. The arm64 lines take the new
-# growth, with the same 1 MiB of slack. The other legs were measured again [M]: Linux
-# x86_64 206,634,424 B and 200,151,560 B, macOS x86_64 195,498,944 B and 189,181,584 B,
-# each still more than 24 MiB under its ceiling, so they keep their 32 MiB of slack.
-#
-# Re-measured 2026-12-03 on the 1.94.8 release build, whose verify would have failed
-# here: the shipped, signed macOS arm64 binaries were 190,017,216 B (biorouter) and
-# 188,559,712 B (biorouterd), +25,627,456 B and +33,784,048 B over v1.94.1's shipped
-# binaries [M], past the 2026-12-02 lines by 2,460,976 B and 7,335,248 B. The growth is
-# the Rust work merged since 1.94.7 (#603 to #606, #608, #609); #609, the agent operation
-# lifecycle (background tool jobs, transfers, durable watches), is by far the largest.
-# No speech model, which would be 264 MB or more. The arm64 lines take the new growth,
-# with the same 1 MiB of slack. The other legs were measured on this release's local
-# builds [M], the Intel macOS ones before signing: Linux x86_64 211,038,136 B and
-# 209,691,720 B, macOS x86_64 197,645,632 B and 196,325,124 B, each still more than
-# 14 MiB under its ceiling, so they keep their 32 MiB of slack.
-#
-# Re-measured 2026-12-09 on the 1.95.0 release build, whose verify failed here: the
-# shipped, signed macOS arm64 binaries were 196,395,968 B (biorouter) and 195,434,352 B
-# (biorouterd), +32,006,208 B and +40,658,688 B over v1.94.1's shipped binaries [M], past
-# the 2026-12-03 lines by 5,330,176 B and 5,826,064 B. The growth is the work merged since
-# 1.94.9 (#614 and #623 to #696), chiefly the two campaign merges: #649 (the Models page
-# and model setup from a chat, the settings registry, skill auto-update, live Claude Code
-# and Codex model lists) and #695 (agent settings read and changed from a chat, provider
-# accounts, local decision models, Biorouter tools for Claude Code and Codex subagents, the
-# freeze fixes). Every binary on every platform grew by 3.4 to 3.7% since 1.94.9 and
-# Cargo.lock adds no package, so no speech model, which would be 264 MB or more. The arm64
-# lines take the new growth, with the same 1 MiB of slack. The other legs were measured on
-# this release's builds [M]: Linux x86_64 218,135,608 B and 217,047,816 B, macOS x86_64
-# 206,004,000 B and 205,074,048 B shipped and signed, so biorouter is 17 to 18 MiB under
-# its ceiling and biorouterd 7.8 MiB (Linux) and 8.6 MiB (macOS). They keep their 32 MiB of
-# slack, but one more release growing like this one would bring the Linux daemon within
-# 1 MiB of its line.
-#
-# On 2026-12-14 the signed 1.96.0 arm64 DMG (5f094b4e2) failed this check. Its CLI
-# measured 202,641,728 B [M], 6,245,760 B above 1.95.0 and 5,197,184 B over the limit.
-# This release adds ACP session handling, interactive answers and text rendering for
-# the CLI and TUI. In the two pre-signing builds, Mach-O __text alone grew 4,407,176 B.
-# Both the embedded-model source scan and its negative control passed. The signed
-# daemon shrank to 195,322,848 B. Update only the arm64 CLI measurement over 1.94.1
-# (+38,251,968 B), keeping its 1 MiB allowance and every other limit unchanged.
-#
-# Measured 2026-12-17 for the vendored figure libraries (Vega, the lowered Vega-Lite and the
-# expression interpreter), which crates/biorouter-mcp/build.rs embeds brotli compressed for the
-# figure worker that both binaries host: 338,648 B of compressed libraries plus the code that
-# decodes them, 380,544 B in all on a stripped macOS arm64 release probe that already carried a
-# brotli stream decoder, as both binaries do through reqwest [M, probe]. Every line takes it
-# (`figures`), and the inferred legs keep their 32 MiB of slack. The linker drops the libraries
-# until the figure worker reads them, so the first release whose worker loads them is the one that
-# confirms this figure on the real binaries.
+# Measured for 1.96.1 at 160dc5e27 on 2026-12-22. Linux uses the x64 release
+# binaries from Actions run 50933279286. The Mac baselines are copies of both
+# release builds signed with the packaging entitlements and timestamp. The
+# smoke checks below still measure the actual installed files and signed apps.
+# These sizes include the agent changes, chart worker and SVG rendering and
+# text shaping libraries. Allow 1 MiB for build and signing variation on each
+# target. When other code grows, measure again and document the cause here.
 dictation_size_ceiling() { # <platform> <binary>
-  local slack=1048576 inferred=$((32 << 20)) more_cli=13079876 more_daemon=12565784 figures=380544
+  local slack=1048576
   case "$1/$2" in
-    linux-x64/biorouter) echo $((187413248 + 2170000 + more_cli + figures + inferred)) ;;
-    linux-x64/biorouterd) echo $((176920720 + 2170000 + more_daemon + figures + inferred)) ;;
-    darwin-arm64/biorouter) echo $((164389760 + 38251968 + figures + slack)) ;;
-    darwin-arm64/biorouterd) echo $((154775664 + 40658688 + figures + slack)) ;;
-    darwin-x64/biorouter) echo $((176538336 + 1690000 + more_cli + figures + inferred)) ;;
-    darwin-x64/biorouterd) echo $((166285184 + 1690000 + more_daemon + figures + inferred)) ;;
+    linux-x64/biorouter) echo $((237862968 + slack)) ;;
+    linux-x64/biorouterd) echo $((229714392 + slack)) ;;
+    darwin-arm64/biorouter) echo $((213813472 + slack)) ;;
+    darwin-arm64/biorouterd) echo $((206170848 + slack)) ;;
+    darwin-x64/biorouter) echo $((225309968 + slack)) ;;
+    darwin-x64/biorouterd) echo $((217371072 + slack)) ;;
     *) die "no dictation size ceiling for $1/$2" ;;
   esac
 }
