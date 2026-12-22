@@ -1386,6 +1386,7 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-swift",
  "umya-spreadsheet",
+ "unicode-normalization",
  "url",
  "utoipa",
  "uuid",

@@ -31,6 +31,7 @@ pub mod mcp_server_runner;
 mod memory;
 pub mod paths;
 pub mod privacy_toggle;
+pub mod protected_fields;
 pub mod safe_fetch;
 pub mod secret_guard;
 /// Test binaries only; see the module docs.
