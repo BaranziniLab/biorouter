@@ -4313,18 +4313,110 @@ pub(crate) const STEER_RESTART_NOTE: &str =
      start over or repeat what you already wrote.";
 
 /// The terminal text for a signed turn the provider cut off before its tool
-/// arguments were complete.
+/// arguments were complete, after the request was sent again `retries` times.
 ///
 /// It deliberately does NOT say "start a new chat", because for this case that
 /// is wrong advice: the partial response is discarded rather than persisted, so
-/// the chat is back where the turn started and re-running it is the fix. The
-/// decoder's own message already says "Please retry"; this is where that
-/// promise is kept.
-pub(crate) const SIGNED_STREAM_TRUNCATED_NOTICE: &str =
-    "The connection to the model dropped before it finished sending a tool call. \
-     BioRouter did not run the incomplete call, and discarded the partial response \
-     rather than keeping a signed message the model never finished. Nothing was \
-     changed — retry to run the turn again.";
+/// the chat is back where the request started and re-running it is the fix. The
+/// decoder's own message already says "Please retry"; Biorouter does that by
+/// itself first ([`after_cut_tool_call`]), and this is what is said when that
+/// did not help.
+fn signed_stream_truncated_notice(retries: u32) -> String {
+    let tried = match retries {
+        0 => String::new(),
+        1 => " Biorouter tried twice.".to_owned(),
+        more => format!(" Biorouter tried {} times.", more.saturating_add(1)),
+    };
+    format!(
+        "The model's reply was cut off before it finished sending a tool call.{tried} The \
+         unfinished call did not run, and the unfinished reply was removed. You can retry, or \
+         ask for the work in smaller steps."
+    )
+}
+
+/// A cut reply that is about to be asked for again ([`after_cut_tool_call`]).
+struct CutToolCallRetry {
+    /// Shown while the second request runs; never stored.
+    waiting: Message,
+    /// What the model is told, when the request ended on tool results. Before
+    /// any tool ran, [`RequestRecovery::retry_cut_tool_call`] tells it instead,
+    /// and nothing is stored.
+    note: Option<Message>,
+    point: crate::agents::mistakes::RetryPoint,
+}
+
+/// What follows a signed reply that was cut during a tool call when nothing of
+/// it ran ([`signed_stream_truncation_is_recoverable`]). The cut reply is
+/// dropped either way. The request is sent again under the budget a failed
+/// provider call has (one retry unless configured otherwise, and only a
+/// completed call refills it), and `Err` is the text the turn ends with once
+/// that budget is spent.
+///
+/// A plain function, so the `reply_internal` generator does not carry it: see
+/// [`ToolBatchMaps`].
+fn after_cut_tool_call(
+    mistakes: &mut crate::agents::mistakes::MistakeTracker,
+    config: &crate::agents::mistakes::MistakeConfig,
+    recovery: &mut RequestRecovery,
+    conversation: &Conversation,
+    session_id: &str,
+) -> Result<Box<CutToolCallRetry>, String> {
+    use crate::agents::mistakes::ProviderErrorAction;
+
+    let error = ProviderError::StreamIncomplete(
+        "the reply was cut off during a tool call, which did not run".to_owned(),
+    );
+    let point = crate::agents::mistakes::retry_point(conversation.messages(), &[]);
+    let spent = mistakes.provider_errors();
+    match mistakes.observe_provider_error(config, &error, point) {
+        ProviderErrorAction::Recover {
+            notice,
+            attempt,
+            limit,
+        } => {
+            warn!(
+                attempt,
+                limit,
+                ?point,
+                "The model's reply was cut off during a tool call; asking again"
+            );
+            emit_loop_safety(
+                LoopSafetyKind::ProviderErrorRecover,
+                session_id,
+                attempt,
+                Some(limit),
+                None,
+            );
+            let note = match notice {
+                Some(notice) => Some(model_only_user_text_with_new_id(
+                    crate::tool_inspection::frame_loop_warnings(&[format!(
+                        "{notice} {}",
+                        super::provider_recovery::SMALLER_CALLS
+                    )]),
+                )),
+                None => {
+                    recovery.retry_cut_tool_call();
+                    None
+                }
+            };
+            Ok(Box::new(CutToolCallRetry {
+                waiting: thinking_notice(provider_retry_notice(&error, attempt, limit)),
+                note,
+                point,
+            }))
+        }
+        ProviderErrorAction::Stop { .. } => {
+            emit_loop_safety(
+                LoopSafetyKind::ProviderErrorStop,
+                session_id,
+                spent,
+                None,
+                None,
+            );
+            Err(signed_stream_truncated_notice(spent))
+        }
+    }
+}
 
 /// The decoder's classification of a tool request it refused to make callable.
 ///
@@ -17122,6 +17214,37 @@ impl Agent {
         }
     }
 
+    /// Remember the note a provider retry is stored behind, so a stop while that
+    /// retry waits can hide it ([`Self::retire_unanswered_retry_note`]).
+    fn remember_retry_note(&self, session_id: &str, note: &Message) {
+        *self
+            .pending_retry_note
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            note.id.clone().map(|id| (session_id.to_owned(), id));
+    }
+
+    /// What the store holds after a cut reply was dropped, for a
+    /// [`AgentEvent::HistoryReplaced`]. `None` when it cannot be read: the frame
+    /// must agree with what a reload would show, so nothing is said then.
+    async fn stored_conversation_after_rollback(&self, session_id: &str) -> Option<Conversation> {
+        match self
+            .config
+            .session_manager
+            .get_session(session_id, true)
+            .await
+        {
+            Ok(session) => session.conversation,
+            Err(e) => {
+                warn!(
+                    "Could not re-read the conversation after dropping a reply that was cut off; \
+                     live transcripts keep the dropped rows until reload: {e}"
+                );
+                None
+            }
+        }
+    }
+
     /// Hide from the model a retry note nothing answered. A provider retry is
     /// stored behind a note telling the model to continue its cut-off reply, or
     /// to go on after the tool results; when the turn is settled with that note
@@ -18592,6 +18715,9 @@ impl Agent {
                 // failure. The terminal event is emitted only after usage and
                 // conversation state are durable.
                 let mut pending_turn_abort: Option<(TurnAbortCode, String)> = None;
+                // Set when a signed reply was cut during a tool call before
+                // anything of it ran, and the request is about to be sent again.
+                let mut cut_tool_call_retry: Option<Box<CutToolCallRetry>> = None;
                 // Text a local provider held back as a possible tool call and
                 // released only because an error cut it. It waits for that
                 // error, the stream's next item: see `released_at_error_outcome`.
@@ -19555,19 +19681,34 @@ impl Agent {
                                     // provider was called with.
                                     //
                                     // The response is deliberately neither yielded
-                                    // nor pushed: the terminal frame carries the
-                                    // explanation, and an assistant row at the tail
-                                    // of the transcript would leave the desktop's
-                                    // Retry with no user message to re-send.
+                                    // nor pushed: the waiting line or the terminal
+                                    // frame carries the explanation, and an assistant
+                                    // row at the tail of the transcript would leave
+                                    // the desktop's Retry with no user message to
+                                    // re-send.
                                     //
                                     // Deliberately NOT setting
                                     // `signed_replay_invalidated_this_iteration`:
                                     // no signed content entered the conversation,
                                     // so there is nothing to strip out of it.
-                                    pending_turn_abort = Some((
-                                        TurnAbortCode::SignedStreamTruncated,
-                                        SIGNED_STREAM_TRUNCATED_NOTICE.to_string(),
-                                    ));
+                                    //
+                                    // Nothing ran, so the request is sent again
+                                    // once by itself before the person is asked to.
+                                    match after_cut_tool_call(
+                                        &mut mistakes,
+                                        &mistake_config,
+                                        &mut request_recovery,
+                                        &conversation,
+                                        &session_config.id,
+                                    ) {
+                                        Ok(retry) => cut_tool_call_retry = Some(retry),
+                                        Err(notice) => {
+                                            pending_turn_abort = Some((
+                                                TurnAbortCode::SignedStreamTruncated,
+                                                notice,
+                                            ));
+                                        }
+                                    }
                                 } else if signed_provider_turn || native_provider_turn {
                                     // Bedrock signatures and native provider history
                                     // require the original assistant block list,
@@ -19667,7 +19808,7 @@ impl Agent {
                                 );
 
                                 no_tools_called = false;
-                                if matches!(
+                                if cut_tool_call_retry.is_some() || matches!(
                                     pending_turn_abort,
                                     Some((TurnAbortCode::SignedStreamTruncated, _))
                                 ) {
@@ -19681,6 +19822,27 @@ impl Agent {
                                     // transcript whose whole point is that the
                                     // user's prompt is still the last thing in it.
                                     messages_to_add.clear();
+                                }
+                                if let Some(retry) = cut_tool_call_retry.take() {
+                                    // Live views were shown the half reply that was
+                                    // just dropped, so they are put back in step
+                                    // with the store before the second request.
+                                    if let Some(stored) = boxed_off_frame(|| {
+                                        self.stored_conversation_after_rollback(&session_config.id)
+                                    })
+                                    .await
+                                    {
+                                        yield AgentEvent::HistoryReplaced(stored);
+                                    }
+                                    let CutToolCallRetry { waiting, note, point } = *retry;
+                                    yield AgentEvent::Message(waiting);
+                                    if let Some(note) = note {
+                                        self.remember_retry_note(&session_config.id, &note);
+                                        messages_to_add.push(note);
+                                    }
+                                    transient_retry = Some(point);
+                                    did_recover_provider_error_this_iteration = true;
+                                    break;
                                 }
                                 if pending_turn_abort.is_some() {
                                     break;
@@ -19930,11 +20092,7 @@ impl Agent {
                                                 std::slice::from_ref(&notice),
                                             )
                                         );
-                                        *self
-                                            .pending_retry_note
-                                            .lock()
-                                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                                            note.id.clone().map(|id| (session_config.id.clone(), id));
+                                        self.remember_retry_note(&session_config.id, &note);
                                         messages_to_add.push(note);
                                     }
                                     did_recover_provider_error_this_iteration = true;
@@ -20417,16 +20575,12 @@ impl Agent {
                     // conversation: the frame's standing rule is that a reload
                     // must agree with it, so a read failure means saying nothing
                     // rather than claiming a history no reload would reproduce.
-                    match session_manager.get_session(&session_config.id, true).await {
-                        Ok(session) => {
-                            if let Some(stored) = session.conversation {
-                                yield AgentEvent::HistoryReplaced(stored);
-                            }
-                        }
-                        Err(e) => warn!(
-                            "Could not re-read the conversation after rolling back a truncated \
-                             signed turn; live transcripts keep the abandoned rows until reload: {e}"
-                        ),
+                    if let Some(stored) = boxed_off_frame(|| {
+                        self.stored_conversation_after_rollback(&session_config.id)
+                    })
+                    .await
+                    {
+                        yield AgentEvent::HistoryReplaced(stored);
                     }
                 }
 
@@ -22913,8 +23067,19 @@ mod tests {
     /// chat is usable and re-running it is the fix.
     #[test]
     fn the_truncation_notice_offers_a_retry_instead_of_a_new_chat() {
-        assert!(!SIGNED_STREAM_TRUNCATED_NOTICE.contains("Start a new chat"));
-        assert!(SIGNED_STREAM_TRUNCATED_NOTICE.contains("retry"));
+        for (retries, tried) in [
+            (0, None),
+            (1, Some("tried twice")),
+            (2, Some("tried 3 times")),
+        ] {
+            let notice = signed_stream_truncated_notice(retries);
+            assert!(!notice.contains("Start a new chat"), "{notice}");
+            assert!(notice.contains("retry"), "{notice}");
+            match tried {
+                Some(tried) => assert!(notice.contains(tried), "{notice}"),
+                None => assert!(!notice.contains("tried"), "{notice}"),
+            }
+        }
     }
 
     /// Extract the elicitation id from a queued request message.

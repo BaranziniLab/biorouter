@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::time::Duration;
 
 use crate::mcp_utils::ToolResult;
 use anyhow::{anyhow, bail, Result};
@@ -22,6 +23,7 @@ use serde_json::{json, Value};
 
 use super::super::base::{tool_call_batching_enabled, Usage};
 use super::super::errors::{policy_code, policy_payload, policy_rejection, ProviderError};
+use super::super::retry::RequestTimeLimits;
 use super::audience;
 use crate::conversation::message::{Message, MessageContent};
 use crate::model::ModelConfig;
@@ -1125,24 +1127,149 @@ pub fn from_bedrock_json(document: &Document) -> Result<Value> {
     })
 }
 
-/// Default overall timeout (seconds) for a single Bedrock `Converse` call,
-/// including any SDK-internal retries. Without an operation timeout a stalled
-/// endpoint (a proxy that accepts the connection but never answers) hangs the
-/// whole agent turn forever — the user sees a spinner that never resolves and no
-/// error is ever surfaced. This bounds that case while staying generous enough to
-/// never abort a legitimate slow completion. Override with
-/// `BEDROCK_OPERATION_TIMEOUT_SECS` (0 disables the timeout entirely).
+/// The time limit (seconds) of a Bedrock call that is not a model reply (a
+/// credential check), and the shortest limit a model reply gets
+/// ([`BedrockTimeLimit::SizedToReply`]).
+///
+/// Without a limit, an endpoint that accepts the connection and never answers
+/// would hold a turn for ever with nothing shown.
+///
+/// The limit covers the wait for the response headers. Bedrock itself sends them
+/// at once and streams what follows, but a gateway in front of it may send them
+/// only when the reply is nearly complete, so for a long reply this wait IS the
+/// reply. A flat 300 seconds used to cut such a reply off and send the same
+/// request again from the start.
 pub const BEDROCK_DEFAULT_OPERATION_TIMEOUT_SECS: u64 = 300;
 
-/// Build the [`TimeoutConfig`] for a Bedrock client, reading
-/// `BEDROCK_OPERATION_TIMEOUT_SECS` (config param first, then process env),
-/// defaulting to [`BEDROCK_DEFAULT_OPERATION_TIMEOUT_SECS`]. Returns `None` when
-/// the timeout is explicitly disabled (`0`), leaving the SDK default (no overall
-/// timeout) in place.
-pub fn bedrock_timeout_config(
-    config: &crate::config::Config,
-) -> Option<aws_smithy_types::timeout::TimeoutConfig> {
-    let secs = config
+/// The longest one model request may take, attempts included, unless
+/// `BEDROCK_OPERATION_TIMEOUT_SECS` asks for more.
+const BEDROCK_REQUEST_TOTAL: Duration = Duration::from_secs(20 * 60);
+
+/// How many more attempts follow one that timed out.
+const BEDROCK_TIMEOUT_RETRIES: usize = 2;
+
+/// The output speed a reply's time limit allows for, in tokens a second. Low on
+/// purpose: the limit is there to notice an endpoint that never answers, not a
+/// slow model.
+const BEDROCK_SLOW_REPLY_TOKENS_PER_SEC: u64 = 75;
+
+/// What the time limit allows for before the first token.
+const BEDROCK_REPLY_START: Duration = Duration::from_secs(60);
+
+/// How long a Bedrock model request may take: `BEDROCK_OPERATION_TIMEOUT_SECS`,
+/// or a limit sized to the reply when that is not set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BedrockTimeLimit {
+    /// Sized to the most the request may write, so a long reply is not cut off
+    /// and a short one is still given up on in good time.
+    SizedToReply,
+    /// `BEDROCK_OPERATION_TIMEOUT_SECS`, per attempt.
+    Fixed(Duration),
+    /// `BEDROCK_OPERATION_TIMEOUT_SECS=0`.
+    Unlimited,
+}
+
+impl BedrockTimeLimit {
+    pub fn from_config(config: &crate::config::Config) -> Self {
+        match configured_operation_timeout_secs(config) {
+            None => Self::SizedToReply,
+            Some(0) => Self::Unlimited,
+            Some(secs) => Self::Fixed(Duration::from_secs(secs)),
+        }
+    }
+
+    /// The limit a saved chat recorded. The default was, and still is, recorded
+    /// as 300 seconds, so that value means whatever the setting says now.
+    pub fn from_saved(saved: Option<u64>, config: &crate::config::Config) -> Self {
+        match saved {
+            None | Some(0) => Self::Unlimited,
+            Some(BEDROCK_DEFAULT_OPERATION_TIMEOUT_SECS) => Self::from_config(config),
+            Some(secs) => Self::Fixed(Duration::from_secs(secs)),
+        }
+    }
+
+    /// What a chat records; [`Self::from_saved`] reads it.
+    pub fn saved_secs(self) -> Option<u64> {
+        match self {
+            Self::SizedToReply => Some(BEDROCK_DEFAULT_OPERATION_TIMEOUT_SECS),
+            Self::Fixed(limit) => Some(limit.as_secs()),
+            Self::Unlimited => None,
+        }
+    }
+
+    /// The limits of one request that may write up to `max_tokens`.
+    pub fn for_reply(self, max_tokens: Option<i32>) -> RequestTimeLimits {
+        let attempt = match self {
+            Self::Unlimited => None,
+            Self::Fixed(limit) => Some(limit),
+            Self::SizedToReply => {
+                let tokens = max_tokens
+                    .and_then(|tokens| u64::try_from(tokens).ok())
+                    .unwrap_or(BEDROCK_GENERIC_DEFAULT_MAX_TOKENS as u64);
+                let writing = Duration::from_secs(tokens / BEDROCK_SLOW_REPLY_TOKENS_PER_SEC);
+                Some((BEDROCK_REPLY_START + writing).clamp(
+                    Duration::from_secs(BEDROCK_DEFAULT_OPERATION_TIMEOUT_SECS),
+                    BEDROCK_REQUEST_TOTAL,
+                ))
+            }
+        };
+        RequestTimeLimits {
+            attempt,
+            total: BEDROCK_REQUEST_TOTAL.max(attempt.unwrap_or_default()),
+            timeout_retries: BEDROCK_TIMEOUT_RETRIES,
+            timed_out: bedrock_timed_out,
+            give_up: bedrock_gave_up,
+        }
+    }
+}
+
+/// `limit` as a setting for one request, in place of the client's own.
+pub fn bedrock_request_timeout(limit: Option<Duration>) -> aws_sdk_bedrockruntime::config::Builder {
+    let timeout = aws_smithy_types::timeout::TimeoutConfig::builder();
+    let timeout = match limit {
+        Some(limit) => timeout.operation_timeout(limit),
+        None => timeout.disable_operation_timeout(),
+    };
+    aws_sdk_bedrockruntime::config::Config::builder().timeout_config(timeout.build())
+}
+
+/// The start of every error text here for a request Biorouter stopped waiting
+/// for.
+const BEDROCK_NO_RESPONSE: &str = "Bedrock request timed out";
+
+/// Whether a classified Bedrock failure means the time ran out: here, in the
+/// model, or at a gateway that answered with a timeout of its own (408, 504).
+fn bedrock_timed_out(error: &ProviderError) -> bool {
+    matches!(error, ProviderError::ServerError(text) if [
+        BEDROCK_NO_RESPONSE,
+        "Bedrock model timed out",
+        "Bedrock endpoint returned HTTP 408",
+        "Bedrock endpoint returned HTTP 504",
+    ]
+    .iter()
+    .any(|timeout| text.starts_with(timeout)))
+}
+
+/// What a request is reported as once its time or its attempts are spent. A
+/// gateway's own answer is kept.
+fn bedrock_gave_up(error: ProviderError, waited: Duration) -> ProviderError {
+    match error {
+        ProviderError::ServerError(text) if text.starts_with(BEDROCK_NO_RESPONSE) => {
+            let minutes = ((waited.as_secs() + 30) / 60).max(1);
+            let unit = if minutes == 1 { "minute" } else { "minutes" };
+            ProviderError::IdleTimeout(format!(
+                "The model did not answer within {minutes} {unit}. A long reply takes longer to \
+                 arrive, so ask for a shorter one or for the work in smaller steps. \
+                 BEDROCK_OPERATION_TIMEOUT_SECS changes how long one attempt may take"
+            ))
+        }
+        other => other,
+    }
+}
+
+/// `BEDROCK_OPERATION_TIMEOUT_SECS`, config first, then the process environment.
+fn configured_operation_timeout_secs(config: &crate::config::Config) -> Option<u64> {
+    config
         .get_param::<u64>("BEDROCK_OPERATION_TIMEOUT_SECS")
         .ok()
         .or_else(|| {
@@ -1150,7 +1277,17 @@ pub fn bedrock_timeout_config(
                 .ok()
                 .and_then(|s| s.trim().parse::<u64>().ok())
         })
-        .unwrap_or(BEDROCK_DEFAULT_OPERATION_TIMEOUT_SECS);
+}
+
+/// The [`TimeoutConfig`] of a Bedrock client: `BEDROCK_OPERATION_TIMEOUT_SECS`,
+/// or [`BEDROCK_DEFAULT_OPERATION_TIMEOUT_SECS`]. `None` when it is set to `0`,
+/// which leaves the SDK's own default (no limit). A model request sets its own
+/// limit over this one ([`bedrock_request_timeout`]).
+pub fn bedrock_timeout_config(
+    config: &crate::config::Config,
+) -> Option<aws_smithy_types::timeout::TimeoutConfig> {
+    let secs =
+        configured_operation_timeout_secs(config).unwrap_or(BEDROCK_DEFAULT_OPERATION_TIMEOUT_SECS);
 
     if secs == 0 {
         return None;
@@ -1158,7 +1295,7 @@ pub fn bedrock_timeout_config(
 
     Some(
         aws_smithy_types::timeout::TimeoutConfig::builder()
-            .operation_timeout(std::time::Duration::from_secs(secs))
+            .operation_timeout(Duration::from_secs(secs))
             .build(),
     )
 }
@@ -1232,11 +1369,10 @@ pub fn classify_bedrock_converse_error(err: SdkError<ConverseError>) -> Provider
     // a TimeoutError once an operation timeout is configured on the client.)
     match &err {
         SdkError::TimeoutError(_) => {
-            return ProviderError::ServerError(
-                "Bedrock request timed out with no response from the endpoint \
-                 (network stall or gateway hang). This is usually transient."
-                    .to_string(),
-            );
+            return ProviderError::ServerError(format!(
+                "{BEDROCK_NO_RESPONSE} with no response from the endpoint (network stall or \
+                     gateway hang). This is usually transient."
+            ));
         }
         SdkError::DispatchFailure(_) => {
             return ProviderError::ServerError(
@@ -1390,11 +1526,10 @@ pub fn classify_bedrock_converse_stream_error(err: SdkError<ConverseStreamError>
 
     match &err {
         SdkError::TimeoutError(_) => {
-            return ProviderError::ServerError(
-                "Bedrock streaming request timed out with no response from the endpoint \
-                 (network stall or gateway hang). This is usually transient."
-                    .to_string(),
-            );
+            return ProviderError::ServerError(format!(
+                "{BEDROCK_NO_RESPONSE} with no response from the endpoint (network stall or \
+                     gateway hang). This is usually transient."
+            ));
         }
         SdkError::DispatchFailure(_) => {
             return ProviderError::ServerError(
@@ -3657,6 +3792,79 @@ mod bedrock_error_tests {
         assert_eq!(parse("nope"), None);
         // Default is a bounded, generous value (never infinite).
         const { assert!(BEDROCK_DEFAULT_OPERATION_TIMEOUT_SECS >= 60) };
+    }
+
+    /// TURN-2: the wait for the response headers can be the whole reply, so it
+    /// is sized to the reply, and all attempts together stay under twenty
+    /// minutes unless the setting asks for more.
+    #[test]
+    fn a_reply_gets_time_for_its_size() {
+        let limits = |limit: BedrockTimeLimit, tokens| {
+            let limits = limit.for_reply(tokens);
+            (
+                limits.attempt.map(|limit| limit.as_secs()),
+                limits.total.as_secs(),
+            )
+        };
+        let sized = BedrockTimeLimit::SizedToReply;
+        assert_eq!(limits(sized, Some(4_096)), (Some(300), 1_200));
+        assert_eq!(limits(sized, Some(64_000)), (Some(913), 1_200));
+        assert_eq!(limits(sized, Some(128_000)), (Some(1_200), 1_200));
+        assert_eq!(limits(sized, None), (Some(300), 1_200));
+
+        let fixed = |secs| BedrockTimeLimit::Fixed(Duration::from_secs(secs));
+        assert_eq!(limits(fixed(45), Some(64_000)), (Some(45), 1_200));
+        assert_eq!(limits(fixed(3_600), Some(4_096)), (Some(3_600), 3_600));
+        assert_eq!(
+            limits(BedrockTimeLimit::Unlimited, Some(4_096)),
+            (None, 1_200)
+        );
+    }
+
+    /// A chat saved by an earlier release recorded the old default as 300
+    /// seconds. It must not bring that limit back.
+    #[test]
+    fn a_saved_time_limit_is_read_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = crate::config::Config::new_with_file_secrets(
+            dir.path().join("config.yaml"),
+            dir.path().join("secrets.yaml"),
+        )
+        .unwrap();
+        let read = |saved| BedrockTimeLimit::from_saved(saved, &config);
+        assert_eq!(read(Some(300)), BedrockTimeLimit::SizedToReply);
+        for limit in [
+            BedrockTimeLimit::SizedToReply,
+            BedrockTimeLimit::Fixed(Duration::from_secs(90)),
+            BedrockTimeLimit::Unlimited,
+        ] {
+            assert_eq!(read(limit.saved_secs()), limit);
+        }
+
+        for (setting, expected) in [
+            (300, BedrockTimeLimit::Fixed(Duration::from_secs(300))),
+            (0, BedrockTimeLimit::Unlimited),
+        ] {
+            config
+                .set_param("BEDROCK_OPERATION_TIMEOUT_SECS", setting)
+                .unwrap();
+            assert_eq!(BedrockTimeLimit::from_config(&config), expected);
+            assert_eq!(read(Some(300)), expected);
+        }
+    }
+
+    /// Only a timeout has the small retry budget; a gateway's own 408 or 504 is
+    /// one, and any other failure is not.
+    #[test]
+    fn a_gateways_timeout_counts_as_a_timeout() {
+        for (status, expected) in [(408u16, true), (504, true), (500, false), (429, false)] {
+            let error = classify_bedrock_converse_error(proxy_unhandled(status, ""));
+            assert_eq!(bedrock_timed_out(&error), expected, "{status}: {error}");
+        }
+        let error = classify_bedrock_converse_error(SdkError::timeout_error("stalled"));
+        assert!(bedrock_timed_out(&error), "{error}");
+        let error = classify_bedrock_converse_stream_error(SdkError::timeout_error("stalled"));
+        assert!(bedrock_timed_out(&error), "{error}");
     }
 }
 
