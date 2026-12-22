@@ -1132,14 +1132,8 @@
   },
   "retired": ["Decision", "ParameterForm", "TextField", "CheckBox", "ChoicePicker", "Button"],
   "neverAsked": {
-    "labelParts": [
-      "password", "passwd", "passphrase", "passcode", "apikey", "privatekey", "secretkey",
-      "sshkey", "accesstoken", "refreshtoken", "apitoken", "authtoken", "bearertoken",
-      "clientsecret", "credential", "seedphrase", "recoveryphrase", "recoverycode",
-      "verificationcode", "securitycode", "onetimecode", "cardnumber", "socialsecurity",
-      "bankaccount", "accountnumber", "routingnumber"
-    ],
-    "labelWords": ["secret", "pin", "ssn", "cvv", "otp", "pw", "pwd", "mfa", "2fa", "totp"],
+    "labelParts": ["socialsecurity", "routingnumber"],
+    "labelWords": ["ssn"],
     "keys": "(?:^|[^A-Za-z0-9_])(?:sk-[A-Za-z0-9_-]{20}|AIza[A-Za-z0-9_-]{30}|gsk_[A-Za-z0-9]{20}|xai-[A-Za-z0-9]{20}|hf_[A-Za-z0-9]{30}|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22}|(?:AKIA|ASIA)[A-Z0-9]{16}(?:$|[^A-Za-z0-9_]))",
     "paths": "(?:^|[/\\\\])(?:\\.(?:ssh|aws|gnupg)(?:$|[/\\\\].*)|id_(?:rsa|dsa|ecdsa|ed25519)|\\.env(?:\\.(?:local|production|development|staging|test))?|secrets\\.[^/\\\\]*|[^/\\\\]*\\.(?:pem|p12|pfx)|[._]netrc|\\.pgpass|\\.git-credentials|\\.credentials\\.json|\\.codex[/\\\\]auth\\.json|\\.docker[/\\\\]config\\.json|\\.kube[/\\\\]config|gh[/\\\\]hosts\\.yml)$"
   },

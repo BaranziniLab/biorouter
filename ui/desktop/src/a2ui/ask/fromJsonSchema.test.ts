@@ -90,6 +90,39 @@ describe("another server's question", () => {
     expect(ask.fields).toEqual([]);
   });
 
+  it('asks for measurements, and draws no box for a password, a code, a card or a key', () => {
+    const ask = build({
+      quality: { type: 'number', title: 'Quality' },
+      site: { type: 'string', title: 'Pin site infection' },
+      card: { type: 'string', title: 'Study card number' },
+      login: { type: 'string', title: 'Password' },
+      extra: { type: 'string', title: 'Second word', format: 'password' },
+      apiToken: { type: 'string', title: 'Paste it here' },
+      code: { type: 'integer', title: 'Verification code' },
+    });
+    expect(ask.fields.map(({ label }) => label)).toEqual([
+      'Quality',
+      'Pin site infection',
+      'Study card number',
+    ]);
+    expect(ask.skipOnly).toBeUndefined();
+    expect(ask.note).toBe(
+      'Not asked here: Password, Second word, Paste it here, Verification code. An answer is kept in ' +
+        'this chat, so Biorouter takes no passwords, codes or keys in one. Enter it in the ' +
+        "extension's own settings."
+    );
+  });
+
+  it('can only be skipped when it needs a secret', () => {
+    const login = { type: 'string', title: 'Password' };
+    const name = { type: 'string', title: 'User name' };
+    expect(build({ name, login }, ['login'])).toMatchObject({ fields: [], skipOnly: true });
+    expect(build({ login })).toMatchObject({ fields: [], skipOnly: true });
+    const optional = build({ name, login }, ['name']);
+    expect(optional.fields.map(({ label }) => label)).toEqual(['User name']);
+    expect(optional.skipOnly).toBeUndefined();
+  });
+
   it('draws what it does not know as a text field, and never trusts its shape', () => {
     expect(build({ odd: { type: 'object' }, gone: null }).fields.map(({ type }) => type)).toEqual([
       'text',

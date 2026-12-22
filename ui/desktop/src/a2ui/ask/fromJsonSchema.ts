@@ -1,5 +1,6 @@
 import { foldProse } from '../../utils/proseFold';
 import { record } from '../data';
+import { labelAsksForSecret, nameAsksForSecret } from '../secretWords';
 import { choicesOf, chosen, cleanField, isOther, shownFields } from './ask';
 import { plainText } from '../plainText';
 import type { Answer, Ask, AskField } from './types';
@@ -105,7 +106,24 @@ function fieldFrom(name: string, property: Property, required: boolean): AskFiel
   }
 }
 
+/**
+ * A field for a password, a code, a card value or a key. Biorouter draws no box for one: the answer
+ * would be kept in the chat, in clear.
+ */
+const isSecret = (name: string, property: Property) =>
+  !accepted(property) &&
+  property.type !== 'boolean' &&
+  property.format !== 'date' &&
+  (property.format === 'password' ||
+    nameAsksForSecret(name) ||
+    labelAsksForSecret(text(property.title) || text(name)));
+
+const leftOut = (labels: string[]) =>
+  `Not asked here: ${labels.join(', ')}. An answer is kept in this chat, so Biorouter takes no ` +
+  "passwords, codes or keys in one. Enter it in the extension's own settings.";
+
 const MAX_SERVER_NAME = 40;
+const MAX_SECRET_LABEL = 60;
 
 /** `server` is the extension's name as Biorouter knows it, never one the server gives itself. */
 export function askFromJsonSchema(message: string, schema: unknown, server?: string): Ask {
@@ -113,16 +131,28 @@ export function askFromJsonSchema(message: string, schema: unknown, server?: str
   const required = record(schema) && Array.isArray(schema.required) ? schema.required : [];
   const { lead, rest } = foldProse(plainText(message), 160);
   const name = text(server).slice(0, MAX_SERVER_NAME).trim();
+  const entries = Object.entries(properties).filter((entry): entry is [string, Property] =>
+    record(entry[1])
+  );
+  const secrets = entries.filter(([key, property]) => isSecret(key, property));
+  // Without a value it requires, the extension could use no answer, so the rest is not asked either.
+  const skipOnly =
+    secrets.length > 0 &&
+    (secrets.length === entries.length || secrets.some(([key]) => required.includes(key)));
+  const left = secrets.map(([key, property]) =>
+    (text(property.title) || text(key)).slice(0, MAX_SECRET_LABEL).trim()
+  );
   return {
     key: lead,
     title: lead || undefined,
-    note: rest || undefined,
+    note: [rest, left.length > 0 && leftOut(left)].filter(Boolean).join(' ') || undefined,
     server: name || undefined,
-    fields: Object.entries(properties)
-      .filter((entry): entry is [string, Property] => record(entry[1]))
+    fields: (skipOnly ? [] : entries)
+      .filter((entry) => !secrets.includes(entry))
       .map(([key, property]) => fieldFrom(key, property, required.includes(key)))
       .filter((field) => field !== undefined),
     kind: 'form',
+    ...(skipOnly && { skipOnly }),
   };
 }
 

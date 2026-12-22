@@ -1,5 +1,6 @@
 use super::answer::{cell, choices, label_for};
 use super::{Checked, CATALOG, MAX_DEPTH};
+use crate::protected_fields;
 use crate::untrusted_text::plain_text;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -169,7 +170,11 @@ pub(super) fn resolve(component: &mut Value, model: &Value, budget: &mut usize) 
     semantic_checks(component)
 }
 
-/// What no question asks for or suggests: the catalog's `neverAsked`, which the app reads too. An
+/// What no question asks for or suggests. The words for a password, a code, a card and a key are
+/// [`crate::protected_fields`], the ones the Biorouter Browser and Biorouter Copilot go by, so
+/// "Pin site infection" and "Study card number" are questions like any other. A form has only its
+/// labels to go by, so they are read more strictly than a page's. The catalog's `neverAsked`, which
+/// the app reads too, adds identity numbers and the shapes of keys and secret files. This is an
 /// extra check for what is plainly a secret. A model that asks in other words is why a key shape in
 /// an answer is held back as well, and the secret guard still refuses to read a protected file.
 struct NeverAsked {
@@ -194,16 +199,33 @@ static NEVER_ASKED: LazyLock<NeverAsked> = LazyLock::new(|| {
 });
 
 const CREDENTIALS: &str = "A2UI cannot request credentials.";
+const ASKS_FOR_CREDENTIALS: &str = "A2UI cannot request credentials: a label asks for a password, \
+a code, a payment card, a key or an account number. The person enters those where they belong, \
+never in a chat. Ask for the rest without that field.";
 
+/// Words a person reads: a label, a question, a note.
 fn input_label(value: &Value) -> Checked<()> {
-    let label = plain_text(value.as_str().unwrap_or_default(), false).to_lowercase();
-    let words: Vec<&str> = label.split(|c: char| !c.is_ascii_alphanumeric()).collect();
+    asked(value, protected_fields::form_asks_for_secret)
+}
+
+/// The name a model gives a field, which can say more than its label.
+fn input_name(value: &Value) -> Checked<()> {
+    asked(value, |name| {
+        protected_fields::protected_identifier(name).is_some()
+    })
+}
+
+fn asked(value: &Value, is_secret: fn(&str) -> bool) -> Checked<()> {
+    let label = plain_text(value.as_str().unwrap_or_default(), false);
+    let lower = label.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphanumeric()).collect();
     let joined = words.concat();
     let never = &*NEVER_ASKED;
-    if never.label_parts.iter().any(|&part| joined.contains(part))
+    if is_secret(&label)
+        || never.label_parts.iter().any(|&part| joined.contains(part))
         || words.iter().any(|word| never.label_words.contains(word))
     {
-        return Err(CREDENTIALS);
+        return Err(ASKS_FOR_CREDENTIALS);
     }
     Ok(())
 }
@@ -242,7 +264,7 @@ fn form(fields: &[Value]) -> Checked<()> {
         match field["type"].as_str() {
             Some("text") => {
                 input_label(&field["label"])?;
-                input_label(&field["name"])?;
+                input_name(&field["name"])?;
             }
             Some("number") => {
                 let min = field["min"].as_f64().unwrap_or(f64::NEG_INFINITY);
@@ -380,9 +402,9 @@ fn file(c: &Value) -> Checked<()> {
 fn fields(c: &Value) -> Checked<()> {
     let mut names = HashSet::new();
     for field in list(&c["fields"]) {
-        for key in ["name", "label", "help"] {
-            input_label(&field[key])?;
-        }
+        input_name(&field["name"])?;
+        input_label(&field["label"])?;
+        input_label(&field["help"])?;
         if cell(&field["label"]).is_empty() {
             return Err("A field needs a label.");
         }
@@ -488,7 +510,7 @@ fn semantic_checks(c: &Value) -> Checked<()> {
         "Controls" => fields(c)?,
         "TextField" => {
             input_label(&c["label"])?;
-            input_label(&c["id"])?;
+            input_name(&c["id"])?;
         }
         "ParameterForm" => form(list(&c["fields"]))?,
         "Button" => {
@@ -551,8 +573,47 @@ fn semantic_checks(c: &Value) -> Checked<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::NEVER_ASKED;
+    use super::{input_label, input_name, NEVER_ASKED};
     use crate::secret_guard::SecretGuard;
+    use serde_json::{json, Value};
+
+    /// The table every reader of `protected_fields/words.json` passes, and what only a form adds.
+    #[test]
+    fn a_form_asks_for_measurements_and_never_for_a_secret() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../protected_fields/cases.json")).unwrap();
+        let rows = |key: &str| cases["words"][key].as_array().unwrap().clone();
+        for label in rows("ordinary") {
+            assert_eq!(input_label(&label), Ok(()), "{label}");
+        }
+        for row in rows("protected") {
+            assert!(input_label(&row["text"]).is_err(), "{}", row["text"]);
+        }
+        let form = |key: &str| cases["words"]["form"][key].as_array().unwrap().clone();
+        for label in form("ordinary") {
+            assert_eq!(input_label(&label), Ok(()), "{label}");
+        }
+        for label in form("protected") {
+            assert!(input_label(&label).is_err(), "{label}");
+        }
+        for row in rows("protectedNames") {
+            assert!(input_name(&row["text"]).is_err(), "{}", row["text"]);
+        }
+        for name in rows("ordinaryNames") {
+            assert_eq!(input_name(&name), Ok(()), "{name}");
+        }
+        for label in [
+            "Your credentials",
+            "SSN",
+            "Social security number",
+            "Bank account number",
+            "Routing number",
+            "Wallet seed phrase",
+            "Your OTP code from the app",
+        ] {
+            assert!(input_label(&json!(label)).is_err(), "{label}");
+        }
+    }
 
     /// A path the secret guard would refuse to read is not one to suggest either, and an ordinary
     /// data file is.

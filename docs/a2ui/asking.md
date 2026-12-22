@@ -32,9 +32,15 @@ components and their limits are in the embedded catalog,
 - In the desktop app a file field opens the system's file chooser. In a `biorouter serve` page you
   type the path (`FileField.tsx`).
 - No question asks for a secret. A question, label or note that names a password, a passcode, an
-  API key, a token, a PIN or a card or account number, text shaped like a provider key, and a
+  API key, a card PIN or a card or account number, text shaped like a provider key, and a
   suggested path to a credentials file such as `~/.ssh` or `.env` are refused with "A2UI cannot
-  request credentials." (`neverAsked` in `catalog.json`, `input_label`, `no_key` and `file` in
+  request credentials". The words for passwords, codes, cards and keys are the ones the
+  [Biorouter Browser](../extensions/built-in/browser.md#protected-fields) goes by
+  (`protected_fields/words.json`), so "Pin site infection" and "Zip code" are questions like any
+  other. The part named `form` there holds words that count only in a question ("card number",
+  "bank account number") and the study words that look like them ("Library card number", "Hospital
+  account number"). Social security and bank routing numbers are
+  in `neverAsked` in `catalog.json` (`input_label`, `no_key` and `file` in
   [`validate.rs`](../../crates/biorouter-mcp/src/a2ui/validate.rs)).
 - An A2UI question can be answered when it is in the agent's own prose or in a result of
   `a2ui__present_surface`. One inside any other tool's result, such as a figure's, is shown as
@@ -165,6 +171,11 @@ the extension has in your Biorouter configuration, never the name its server giv
 
 - Its fields come from the extension's schema: a list of values is a choice, and yes or no,
   numbers with bounds, text and dates draw as their own fields (`fromJsonSchema.ts`).
+- In the app, a field that asks for a password, a code, a card value or a key is left out, and a
+  note says so:
+  "Not asked here: Password. An answer is kept in this chat, so Biorouter takes no passwords, codes
+  or keys in one. Enter it in the extension's own settings." When that field is required, or is the
+  only one, the question can only be skipped. When it is optional, you can answer the rest.
 - It can be answered only while it waits, and its answers never stand above the message box.
 - Its **Skip** is MCP's `decline` too.
 
