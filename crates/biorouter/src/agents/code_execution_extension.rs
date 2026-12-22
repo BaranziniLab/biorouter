@@ -2491,12 +2491,14 @@ fn script_json(value: &JsValue, ctx: &mut Context) -> JsResult<Option<Value>> {
 }
 
 /// The limits a script is written around, as `execute_code`'s description ends.
-/// A script that meets one half way has already done part of its work.
+/// A script that meets one half way has already done part of its work. They are
+/// said once, here, because the description is sent with every request.
 fn script_limits() -> String {
     format!(
-        "\nLimits: {MAX_JS_TOOL_CALLS} tool calls, {} MiB of arguments per call. Read large data \
-         in big pages; write each page as it arrives.\n",
-        MAX_JS_TOOL_ARGUMENT_BYTES / (1024 * 1024)
+        "\nScript limits: {MAX_JS_TOOL_CALLS} tool calls, {} MiB of arguments per call, {} s for \
+         sleep(seconds) plus wait_for. Read large data in big pages.\n",
+        MAX_JS_TOOL_ARGUMENT_BYTES / (1024 * 1024),
+        wait::SCRIPT_WAIT_BUDGET_SECS,
     )
 }
 
@@ -5976,7 +5978,7 @@ impl McpClientTrait for CodeExecutionClient {
                         Always supply tool_graph for the UI. Each node has tool ("server/name"), description, and depends_on (zero-based dependency indices, [] for none).
 
                         Tool results may be parsed objects. Check with typeof before calling string methods. Use record_result to inspect values or JSON.stringify for string output.
-                        Job IDs come from tool results. Use wait_for({ job_id }) to wait, or watch_job for other tools' jobs. Finish notes arrive automatically. sleep(seconds) and wait_for share a 270 s budget.
+                        Job IDs come from tool results. Use wait_for({ job_id }) to wait, or watch_job for other tools' jobs. Finish notes arrive automatically.
 
                         Import only listed, case-sensitive capability or extension names. Node.js, browser APIs, require, and the code_execution module are unavailable. Use listed capabilities for files or commands. Outside the script, call code_execution__search_modules for unknown tools or code_execution__read_module for missing signatures in a known module. Reuse signatures already returned.
 
@@ -9324,8 +9326,8 @@ record_result({ status: out.trim() });"#,
                     .unwrap()
             };
             let text = description("execute_code");
-            // 1,650, and the line that states a script's limits.
-            assert!(text.len() <= 1_770, "{}", text.len());
+            // 1,600, and the line that states a script's limits.
+            assert!(text.len() <= 1_730, "{}", text.len());
             assert!(!text.contains("answers with TEXT"));
             assert!(text.contains("wait_for({ job_id })"));
             assert!(text.contains("parallel([["));
