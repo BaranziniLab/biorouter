@@ -544,7 +544,6 @@ struct FakeClaude {
 #[cfg(unix)]
 impl FakeClaude {
     fn install() -> Self {
-        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("claude");
         let script = format!(
@@ -569,21 +568,7 @@ exit 2
 "#,
             calls = dir.path().join("calls").display()
         );
-        // Written by a child `sh`, never with `fs::write` from this process, so a fork on
-        // another thread cannot hold the file open for writing when it is run (`ETXTBSY`).
-        let mut writer = std::process::Command::new("/bin/sh")
-            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-            .arg(&path)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn sh");
-        writer
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(script.as_bytes())
-            .unwrap();
-        assert!(writer.wait().unwrap().success());
+        test_sandbox::write_executable(&path, script, 0o755).unwrap();
         biorouter::config::Config::global()
             .set_param("CLAUDE_CODE_COMMAND", path.display().to_string())
             .unwrap();

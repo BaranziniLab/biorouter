@@ -21,7 +21,8 @@ mod test_sandbox;
 
 #[cfg(unix)]
 mod keyed {
-    use std::path::{Path, PathBuf};
+    use crate::test_sandbox::write_executable;
+    use std::path::PathBuf;
 
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
@@ -61,9 +62,9 @@ mod keyed {
             let version = dir.path().join("version.txt");
             let starts = dir.path().join("starts.txt");
             std::fs::write(&version, "codex-cli 1.0.0\n").unwrap();
-            write_script(
+            write_executable(
                 &exe,
-                &format!(
+                format!(
                     "#!/bin/sh\n\
                      case \"$1\" in\n\
                      --version) cat '{version}' ;;\n\
@@ -73,7 +74,9 @@ mod keyed {
                     version = version.display(),
                     starts = starts.display(),
                 ),
-            );
+                0o755,
+            )
+            .unwrap();
             Self {
                 _dir: dir,
                 exe,
@@ -86,27 +89,6 @@ mod keyed {
                 .map(|text| text.lines().count())
                 .unwrap_or(0)
         }
-    }
-
-    /// Written by a child `sh`, never with `fs::write` from this process: a test
-    /// on another thread that forks while this process holds the file open for
-    /// writing gives its child a copy of the descriptor, and an `exec` of the
-    /// file then fails with `ETXTBSY` on Linux.
-    fn write_script(path: &Path, body: &str) {
-        use std::io::Write;
-        let mut writer = std::process::Command::new("/bin/sh")
-            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-            .arg(path)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn sh");
-        writer
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(body.as_bytes())
-            .unwrap();
-        assert!(writer.wait().unwrap().success());
     }
 
     async fn post_update(

@@ -17,7 +17,8 @@ mod test_sandbox;
 
 #[cfg(unix)]
 mod keyless {
-    use std::path::{Path, PathBuf};
+    use crate::test_sandbox::write_executable;
+    use std::path::PathBuf;
 
     use axum::body::Body;
     use axum::http::{HeaderMap, Request, StatusCode};
@@ -39,9 +40,9 @@ mod keyless {
             let dir = tempfile::tempdir().unwrap();
             let exe = dir.path().join("codex");
             let starts = dir.path().join("starts.txt");
-            write_script(
+            write_executable(
                 &exe,
-                &format!(
+                format!(
                     "#!/bin/sh\n\
                      case \"$1\" in\n\
                      --version) echo 'codex-cli 1.0.0' ;;\n\
@@ -50,7 +51,9 @@ mod keyless {
                      esac\n",
                     starts = starts.display(),
                 ),
-            );
+                0o755,
+            )
+            .unwrap();
             Self {
                 _dir: dir,
                 exe,
@@ -63,25 +66,6 @@ mod keyless {
                 .map(|text| text.lines().count())
                 .unwrap_or(0)
         }
-    }
-
-    /// Written by a child `sh`, never with `fs::write` from this process, so no
-    /// forked child can inherit a writable descriptor (`ETXTBSY` on Linux).
-    fn write_script(path: &Path, body: &str) {
-        use std::io::Write;
-        let mut writer = std::process::Command::new("/bin/sh")
-            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-            .arg(path)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn sh");
-        writer
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(body.as_bytes())
-            .unwrap();
-        assert!(writer.wait().unwrap().success());
     }
 
     async fn post_update(

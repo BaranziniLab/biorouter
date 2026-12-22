@@ -7,7 +7,8 @@
 //! `#[cfg(test)]` attribute (a module, function, `impl`, field or statement),
 //! found with a small lexer that skips strings, character literals and
 //! comments. If an end is ever not found, [`shipped_rust_sources`] panics
-//! rather than guess.
+//! rather than guess. The census of the programs tests write
+//! (`written_executables_tests`) reads the same marked sources.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,7 +16,7 @@ use std::sync::{Arc, LazyLock, OnceLock};
 
 use regex::Regex;
 
-pub(super) fn repository_root() -> PathBuf {
+pub(crate) fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -36,25 +37,25 @@ pub(super) fn enclosing_rust_fn(lines: &[String], line: usize) -> String {
 }
 
 /// The zero-based line a byte offset of `code` falls on.
-pub(super) fn line_of(code: &str, byte: usize) -> usize {
+pub(crate) fn line_of(code: &str, byte: usize) -> usize {
     code.as_bytes()[..byte]
         .iter()
         .filter(|b| **b == b'\n')
         .count()
 }
 
-pub(super) struct RustSource {
+pub(crate) struct RustSource {
     /// Path from the repository root, `/`-separated.
-    pub(super) rel: String,
+    pub(crate) rel: String,
     /// The file's lines, comment lines blanked so the count is kept.
-    pub(super) lines: Vec<String>,
+    pub(crate) lines: Vec<String>,
     /// Per line: true when it is test-only.
-    pub(super) test_only: Vec<bool>,
+    pub(crate) test_only: Vec<bool>,
 }
 
 impl RustSource {
     /// The lines joined, so a call split across lines still matches.
-    pub(super) fn code(&self) -> String {
+    pub(crate) fn code(&self) -> String {
         self.lines.join("\n")
     }
 }
@@ -346,7 +347,7 @@ fn module_file(root: &Path, parent: &str, name: &str, path: Option<&str>) -> Opt
 
 /// Every `.rs` file under `crates/*/src`, each line marked shipped or
 /// test-only.
-pub(super) fn shipped_rust_sources(root: &Path) -> Arc<[RustSource]> {
+pub(crate) fn shipped_rust_sources(root: &Path) -> Arc<[RustSource]> {
     static SOURCES: OnceLock<Arc<[RustSource]>> = OnceLock::new();
     // Only the checkout is immutable for the duration of the test process.
     if root != repository_root() {
