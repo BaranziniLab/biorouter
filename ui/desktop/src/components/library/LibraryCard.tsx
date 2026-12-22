@@ -332,7 +332,7 @@ export function LibraryCard({
         {item.hint}
         {item.tier && (
           <p className="br-library-tier">
-            <PrivacyBadge tier={item.tier} />
+            <PrivacyBadge tier={item.tier} enforcementUnconfirmed={item.enforcementUnconfirmed} />
             <span>{tierSentence(item)}</span>
           </p>
         )}

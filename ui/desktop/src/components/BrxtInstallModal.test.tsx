@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { BrxtManifest } from '../types/brxt';
 
 /**
@@ -9,15 +9,17 @@ import type { BrxtManifest } from '../types/brxt';
  * closes over.
  */
 const getExtensions = vi.hoisted(() => vi.fn(async () => []));
+const tiers = vi.hoisted(() => ({ enabled: true }));
 vi.mock('./ConfigContext', () => ({
   useConfig: () => ({ getExtensions }),
   // `PrivacyBadge` reads the master switch off this same context and fails loudly
   // if the mock omits it — see the warning in `ui/PrivacyBadge.tsx`.
-  usePrivacyTiersEnabled: () => true,
+  usePrivacyTiersEnabled: () => tiers.enabled,
 }));
 
 import { BrxtInstallModal } from './BrxtInstallModal';
 import { BRXT_INSTALL_COPY as COPY } from './brxtInstallCopy';
+import { rememberPrivateExtensionKeys } from './baam/privateSet';
 import { toastService } from '../toasts';
 
 const MANIFEST: BrxtManifest = {
@@ -95,6 +97,40 @@ describe('BrxtInstallModal — issue #56 §13.5', () => {
     expect(await screen.findByText(/only private models/i)).toBeInTheDocument();
     expect(screen.queryByText(/always Public/i)).toBeNull();
   });
+
+  // With the master switch off the daemon runs no privacy gate, so the promise above is false and
+  // the badge beside it already reads "enforcement off".
+  it.each(['ucsfomopagent', 'studyreader'])(
+    'promises %s no limit while privacy tiers are off',
+    async (name) => {
+      rememberPrivateExtensionKeys(['studyreader']);
+      tiers.enabled = false;
+      onTestFinished(() => {
+        tiers.enabled = true;
+        localStorage.clear();
+      });
+      (window as unknown as { electron: unknown }).electron = {
+        validateBrxtBundle: vi.fn(async () => ({
+          manifest: { ...MANIFEST, name },
+          skillsPreview: [],
+        })),
+      };
+
+      render(
+        <BrxtInstallModal
+          onClose={() => {}}
+          onInstalled={() => {}}
+          preloadedFilePath={`/tmp/${name}.brxt`}
+        />
+      );
+
+      expect(
+        await screen.findByText('Privacy tiers are off, so any model can call this extension.')
+      ).toBeInTheDocument();
+      expect(screen.getByTestId('privacy-badge')).toHaveTextContent('Private (enforcement off)');
+      expect(screen.queryByText(/private models/i)).toBeNull();
+    }
+  );
 
   /**
    * Issue #116. The marketplace row's badge is the only tier available while
@@ -552,6 +588,9 @@ describe('BrxtInstallModal — the dialog', () => {
       name: COPY.installTitle('Playwright Agent'),
     });
     expect(dialog).toHaveAccessibleDescription('BaranziniLab · UCSF · v0.1.0');
+    // Only the listing's display name matches CDW. The manifest names a different extension.
+    expect(screen.getByTestId('privacy-badge')).toHaveTextContent('Private · unverified');
+    expect(screen.queryByText(/only private models/i)).toBeNull();
     // The summary's first line is the one statement of where it came from.
     expect(await screen.findAllByText(COPY.fromMarketplace)).toHaveLength(1);
   });
@@ -581,6 +620,8 @@ describe('BrxtInstallModal — the dialog', () => {
   it('has no dash in a sentence it says', () => {
     const sentences = [
       COPY.tierPrivate,
+      COPY.tierUnconfirmed,
+      COPY.tierPrivateOff,
       COPY.tierPublicMarketplace,
       COPY.tierPublicFile,
       COPY.noLocalPath,

@@ -1684,7 +1684,7 @@ describe('ProviderCatalog — anatomy', () => {
     clickTab('local');
     expect(screen.queryByRole('heading', { name: /Private · Local/ })).toBeNull();
     expect(document.querySelector('.br-provider-tier-note')).toHaveTextContent(
-      /^Private because inference runs on this machine/
+      /^Private when inference runs on this machine/
     );
   });
 

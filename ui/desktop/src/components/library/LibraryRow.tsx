@@ -159,7 +159,11 @@ export function LibraryRow({
       </Tooltip>
       {isPrivate && (
         <div className="br-library-badges" id={tierId}>
-          <PrivacyBadge tier="private" help={tierHelp(item)} />
+          <PrivacyBadge
+            tier="private"
+            enforcementUnconfirmed={item.enforcementUnconfirmed}
+            help={tierHelp(item)}
+          />
         </div>
       )}
       <div className="br-library-action" data-says={says || undefined}>

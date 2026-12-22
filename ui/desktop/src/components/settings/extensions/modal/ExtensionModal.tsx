@@ -14,7 +14,8 @@ import { upsertConfig } from '../../../../api';
 import { userActionHeaders } from '../../../../utils/userAction';
 import { ConfirmationModal } from '../../../ui/ConfirmationModal';
 import { PrivacyBadge } from '../../../ui/PrivacyBadge';
-import { classifyExtension } from '../extensionPrivacy';
+import { usePrivacyTiersEnabled } from '../../../ConfigContext';
+import { classifyExtension, isBundledPrivateExtension } from '../extensionPrivacy';
 import ExtensionCredentialsDialog from './ExtensionCredentialsDialog';
 import { EXTENSION_MODAL_COPY as COPY } from '../copy';
 import { ExtensionWriteRefused } from '../extensionWriteRefusal';
@@ -448,9 +449,18 @@ export default function ExtensionModal({
    * how" sentences would be guesses — a marketplace install is edited through
    * this same modal.
    */
+  const tiersEnabled = usePrivacyTiersEnabled();
   const resultingTier = classifyExtension(formData.name);
-  const tierNotice = resultingTier === 'private' ? COPY.tierPrivate : COPY.tierPublic;
-  const tierHelp = resultingTier === 'private' ? COPY.tierPrivateHelp : COPY.tierPublicHelp;
+  const enforcementUnconfirmed =
+    resultingTier === 'private' && !isBundledPrivateExtension(formData.name);
+  const [tierNotice, tierHelp] =
+    resultingTier === 'public'
+      ? [COPY.tierPublic, COPY.tierPublicHelp]
+      : !tiersEnabled
+        ? [COPY.tierPrivate, COPY.tierPrivateOffHelp]
+        : enforcementUnconfirmed
+          ? [COPY.tierUnconfirmed, COPY.tierUnconfirmedHelp]
+          : [COPY.tierPrivate, COPY.tierPrivateHelp];
   const notes = splitInstallationNotes(formData.installation_notes);
 
   return (
@@ -589,7 +599,10 @@ export default function ExtensionModal({
                   // the person commits. A badge and the one sentence, no box around either; what
                   // the tier lets a model do is the InfoTip beside the sentence.
                   <div className="br-ext-tier">
-                    <PrivacyBadge tier={resultingTier} />
+                    <PrivacyBadge
+                      tier={resultingTier}
+                      enforcementUnconfirmed={enforcementUnconfirmed}
+                    />
                     <p className="text-supporting text-text-muted">
                       {tierNotice} <InfoTip label={COPY.tierLabel} help={tierHelp} />
                     </p>

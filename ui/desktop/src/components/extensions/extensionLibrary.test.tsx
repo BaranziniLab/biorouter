@@ -44,7 +44,8 @@ function makeItems(
   entries: FixedExtensionEntry[],
   inventory: ExtensionUpdateRow[],
   listings: BaamRegistry = registry,
-  credits: Parameters<typeof extensionLibrary>[0]['credits'] = null
+  credits: Parameters<typeof extensionLibrary>[0]['credits'] = null,
+  defaultProvider: Parameters<typeof extensionLibrary>[0]['defaultProvider'] = null
 ) {
   const onRemove = vi.fn();
   const run = vi.fn();
@@ -52,7 +53,7 @@ function makeItems(
   const result = extensionLibrary(
     {
       extensions: entries,
-      defaultProvider: null,
+      defaultProvider,
       credits,
       dialogs: <></>,
       onConfigure: vi.fn(),
@@ -102,6 +103,51 @@ describe('extension library', () => {
     ]);
     expect(onRemove).toHaveBeenCalledWith(extension);
     expect(extensionItemId({ ...extension, removalId: 'gptr' })).not.toEqual(owned.id);
+  });
+
+  it.each([
+    ['StudyMarker', 'Private · unverified', 'unconfirmed'],
+    ['CDWAgent', 'Private', 'on'],
+    ['gptr', 'Public', 'on'],
+  ])('shows the protection of %s on installed and catalog rows and cards', (name, label, state) => {
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) =>
+        key === 'biorouter.baam.privateExtensionKeys' ? '["studymarker"]' : null,
+    });
+    const key = name.toLowerCase();
+    const local = {
+      ...extension,
+      name,
+      removalId: key,
+      args: ['run', '--directory', '/config/extensions/' + key, key],
+    };
+    const { items } = makeItems(
+      [local],
+      [{ ...row, name, registryId: key, folderName: key, entryPoint: key }],
+      { ...registry, extensions: [{ ...listing, id: key, extension_name: key, name: 'Example' }] },
+      null,
+      { name: 'Example provider', tier: 'public' }
+    );
+    expect(items.map((item) => item.source)).toEqual(['installed', 'market']);
+    for (const item of items) {
+      for (const view of [rowFor, cardFor]) {
+        const { unmount } = render(view(item));
+        if (label === 'Public' && view === rowFor) {
+          expect(screen.queryByTestId('privacy-badge')).toBeNull();
+        } else {
+          const badge = screen.getByTestId('privacy-badge');
+          expect(badge.textContent).toBe(label);
+          expect(badge).toHaveAttribute('data-enforcement', state);
+        }
+        if (state === 'unconfirmed') {
+          expect(document.body).toHaveTextContent(
+            /confirm that access is limited to private models/
+          );
+          expect(document.body).not.toHaveTextContent(/unavailable in new chats/i);
+        }
+        unmount();
+      }
+    }
   });
 
   it('marks a private row alone, and says on its chip where the tier comes from and whose it is', () => {

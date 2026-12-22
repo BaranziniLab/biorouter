@@ -12,6 +12,12 @@
  * (`EXTENSION_MODAL_COPY.tierPrivate` and `.tierPublic`). They stay visible; only the built-in
  * sentence, which is not one of the three, lives in an InfoTip.
  */
+export const PRIVATE_ACCESS_UNCONFIRMED =
+  'Biorouter can’t confirm that access is limited to private models.';
+
+/** With the master switch off the daemon runs no privacy gate, whatever an extension's tier is. */
+export const PRIVATE_ACCESS_OFF = 'Privacy tiers are off, so any model can call this extension.';
+
 export const EXTENSION_ROW_COPY = {
   /** The group labels. The caps style uppercases them; the count follows. */
   groups: {
@@ -40,8 +46,11 @@ export const EXTENSION_ROW_COPY = {
    * the provider the card judged against) is the badge's help and its hidden text.
    */
   unavailable: 'Unavailable in new chats',
-  unavailableHelp: (enabled: boolean, provider: string) =>
-    `${enabled ? 'Enabled, but unavailable' : 'Unavailable'} in new chats (default model is public). Judged against your default provider, ${provider}.`,
+  publicDefault: 'Public default model',
+  unavailableHelp: (enabled: boolean, provider: string, enforcementUnconfirmed = false) =>
+    enforcementUnconfirmed
+      ? `Your default provider, ${provider}, is public. ${PRIVATE_ACCESS_UNCONFIRMED}`
+      : `${enabled ? 'Enabled, but unavailable' : 'Unavailable'} in new chats (default model is public). Judged against your default provider, ${provider}.`,
 
   /** The marketplace catalogue's age, in the help of the first group's heading. */
   catalogName: 'Marketplace catalog',
@@ -99,6 +108,9 @@ export const EXTENSION_MODAL_COPY = {
   tierPrivate:
     'The Biorouter marketplace publishes this name as private, so this extension will be Private.',
   tierPrivateHelp: 'Only private models will be able to call it.',
+  tierPrivateOffHelp: PRIVATE_ACCESS_OFF,
+  tierUnconfirmed: PRIVATE_ACCESS_UNCONFIRMED,
+  tierUnconfirmedHelp: 'Use a private model and check access before sharing sensitive data.',
   tierPublic: 'Extensions you add by hand are always Public.',
   tierPublicHelp:
     'Any model, including commercial models hosted outside your institution, will be able to call this extension.',

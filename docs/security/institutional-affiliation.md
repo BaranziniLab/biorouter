@@ -47,7 +47,7 @@ A model has one of three states:
 
 | Value | Means | Examples |
 |---|---|---|
-| `Local` | Inference runs on this machine; nothing leaves it | Llama Server, or Ollama on a loopback address |
+| `Local` | Inference runs on this machine | Llama Server, or Ollama on a loopback address |
 | An institution | Covered by that institution's agreements | Versa (Azure and Bedrock) resolve to `ucsf` |
 | None | A public model — externally hosted, covered by no institutional agreement | Anthropic, OpenAI, Google direct |
 

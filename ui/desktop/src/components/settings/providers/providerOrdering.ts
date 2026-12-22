@@ -415,7 +415,7 @@ export function getOrderedProviderGroups(providers: ProviderDetails[]): OrderedP
       key: 'local',
       label: 'Private · Local',
       tabLabel: 'Local',
-      note: 'Private because inference runs on this machine. Nothing leaves it.',
+      note: 'Private when inference runs on this machine.',
       accentClassName: 'bg-background-success',
     }),
     withSections({
