@@ -130,8 +130,9 @@ impl ManagedPolicy {
             }
             Err(e) => {
                 warn!(
-                    "managed policy: failed to parse {}: {e}; dictation is off",
-                    path.display()
+                    "managed policy: failed to parse {}: {}; dictation is off",
+                    path.display(),
+                    crate::logging::yaml_error(&e)
                 );
                 Self {
                     load_failed: true,
@@ -548,5 +549,12 @@ mod tests {
         let policy = ManagedPolicy::from_file(file);
         assert!(policy.is_active());
         assert_eq!(policy.permission_for("x"), Some(ManagedVerdict::Allow));
+    }
+
+    #[test]
+    fn a_policy_that_does_not_parse_stays_out_of_the_log() {
+        crate::test_tracing::unmarked(&["managed policy: failed to parse"], || {
+            load_with_managed_yaml("zebraword\n")
+        });
     }
 }

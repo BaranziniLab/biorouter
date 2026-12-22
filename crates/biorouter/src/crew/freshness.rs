@@ -23,6 +23,7 @@
 //! while the file cannot be read, so it is never overwritten with less than it holds.
 
 use super::{carry_process_state, registry_digest, CrewManager, CrewRefusal, Registry};
+use crate::logging::json_error;
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::SystemTime;
@@ -141,7 +142,7 @@ pub(super) fn load(path: &Path) -> std::io::Result<Loaded> {
             Err(error) => {
                 tracing::error!(
                     path = %path.display(),
-                    %error,
+                    error = json_error(&error),
                     "Crew's saved settings can't be read; the chats they may restrict stay \
                      restricted, and nothing is saved over them"
                 );
@@ -242,7 +243,7 @@ impl CrewManager {
             Err(error) => {
                 if !self.is_unreadable() {
                     tracing::error!(
-                        %error,
+                        error = json_error(&error),
                         "Crew's saved settings can't be read; the chats they may restrict stay \
                          restricted, and nothing is saved over them"
                     );
@@ -315,5 +316,18 @@ impl CrewManager {
             .await
             .map(|sessions| sessions.into_iter().map(|session| session.id).collect())
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn saved_settings_that_do_not_parse_stay_out_of_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connections.json");
+        std::fs::write(&path, "\"zebraword\"").unwrap();
+        crate::test_tracing::unmarked(&["Crew's saved settings can't be read"], || {
+            assert!(super::load(&path).unwrap().unreadable.is_some());
+        });
     }
 }

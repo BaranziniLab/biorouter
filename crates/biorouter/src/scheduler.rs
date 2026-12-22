@@ -293,7 +293,8 @@ impl From<io::Error> for SchedulerError {
 
 impl From<serde_json::Error> for SchedulerError {
     fn from(err: serde_json::Error) -> Self {
-        SchedulerError::PersistError(err.to_string())
+        // Several of the log's lines hold this error.
+        SchedulerError::PersistError(crate::logging::json_error(&err))
     }
 }
 
@@ -783,10 +784,11 @@ fn read_jobs_file(storage_path: &Path) -> Result<Vec<ScheduledJob>, io::Error> {
             Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "{} is not a valid schedule list ({e}). Refusing to continue: the next write \
+                    "{} is not a valid schedule list ({}). Refusing to continue: the next write \
                      would replace it with an empty one. {kept} Repair or delete the file to \
                      resume scheduling.",
                     storage_path.display(),
+                    crate::logging::json_error(&e),
                 ),
             ))
         }
@@ -2571,8 +2573,9 @@ async fn resolve_scheduled_provider(
         CreatorBinding::Unreadable(creator_id, e) => tracing::warn!(
             job = %job.id,
             session = %creator_id,
-            "the chat this schedule was created from could not be read ({e}); \
-             using the global default"
+            "the chat this schedule was created from could not be read ({}); \
+             using the global default",
+            crate::logging::error_kind(&e)
         ),
         CreatorBinding::NoCreator => {}
     }
@@ -6466,6 +6469,22 @@ mod tests {
             held[0].cron, "0 0 9 * * *",
             "a schedule re-timed elsewhere must be re-timed here"
         );
+    }
+
+    /// The error of a schedule list that does not parse is on many of the log's lines.
+    #[test]
+    fn a_schedule_list_that_does_not_parse_is_reported_by_its_place() {
+        let temp_dir = tempdir().unwrap();
+        let storage_path = temp_dir.path().join("schedule.json");
+        fs::write(&storage_path, r#"[{"id": 1, "source": "zebraword"}]"#).unwrap();
+        let refused = crate::test_tracing::unmarked(&[], || read_jobs_file(&storage_path));
+        let error = refused.unwrap_err().to_string();
+        assert!(error.contains("at line 1 column 9"), "{error}");
+        assert!(!error.contains("zebraword"), "{error}");
+
+        let parsed = serde_json::from_str::<ScheduledJob>("\"zebraword\"").unwrap_err();
+        let error = SchedulerError::from(parsed).to_string();
+        assert!(!error.contains("zebraword"), "{error}");
     }
 }
 

@@ -891,7 +891,10 @@ async fn serve(
     match tokio::time::timeout(std::time::Duration::from_secs(2), &mut shutdown_task).await {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
-            tracing::warn!("owned task cancellation failed during daemon shutdown: {error}")
+            tracing::warn!(
+                "owned task cancellation failed during daemon shutdown: {}",
+                biorouter::logging::task_error(&error)
+            )
         }
         Err(_) => {
             shutdown_task.abort();

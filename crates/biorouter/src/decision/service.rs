@@ -1945,7 +1945,10 @@ impl DecisionService {
             // running.
             Ok(runtime) => {
                 if let Err(error) = runtime.spawn(write).await {
-                    tracing::warn!("decision log write failed: {error}");
+                    tracing::warn!(
+                        "decision log write failed: {}",
+                        crate::logging::task_error(&error)
+                    );
                 }
             }
             Err(_) => write.await,

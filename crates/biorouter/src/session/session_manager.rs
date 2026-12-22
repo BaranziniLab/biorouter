@@ -4,6 +4,7 @@ use crate::conversation::message::{
     new_message_id, Message, MessageContent, MessageMetadata, TokenState,
 };
 use crate::conversation::Conversation;
+use crate::logging::Unreadable;
 use crate::model::ModelConfig;
 use crate::privacy::SessionClassification;
 use crate::providers::base::{Provider, MSG_COUNT_FOR_SESSION_NAME_GENERATION};
@@ -4161,7 +4162,11 @@ impl SessionManager {
                 None
             }
             Err(e) => {
-                warn!("Session name generation for {} failed ({})", id, e);
+                warn!(
+                    "Session name generation for {} failed ({})",
+                    id,
+                    crate::logging::provider_error(&e)
+                );
                 None
             }
         };
@@ -4550,6 +4555,12 @@ pub struct HistorySessionFacts {
     pub tier: SessionClassification,
     pub affiliations:
         Result<std::collections::BTreeSet<crate::privacy::affiliation::InstitutionId>>,
+}
+
+/// A stored message's content. Its error is on many of the log's lines, and the parser's own would
+/// quote the message.
+fn stored_content(json: &str) -> Result<Vec<MessageContent>> {
+    serde_json::from_str(json).map_err(|e| Unreadable::json("a stored message", &e).into())
 }
 
 fn decode_session_affiliations(
@@ -5367,7 +5378,10 @@ impl SessionStorage {
                 } else {
                     Self::create_schema(&self.pool).await?;
                     if let Err(e) = Self::import_legacy(&self.pool, &self.session_dir).await {
-                        warn!("Failed to import some legacy sessions: {}", e);
+                        warn!(
+                            "Failed to import some legacy sessions: {}",
+                            crate::logging::error_kind(&e)
+                        );
                     }
                     // ⚠ Issue #56 finding 10 — **the classification backfill must
                     // run HERE too, and this branch is the reason it is not
@@ -5624,12 +5638,20 @@ impl SessionStorage {
                     }
                     Err(e) => {
                         failed_count += 1;
-                        info!("  ✗ Failed to import {}: {}", session_name, e);
+                        info!(
+                            "  ✗ Failed to import {}: {}",
+                            session_name,
+                            crate::logging::error_kind(&e)
+                        );
                     }
                 },
                 Err(e) => {
                     failed_count += 1;
-                    info!("  ✗ Failed to load {}: {}", session_name, e);
+                    info!(
+                        "  ✗ Failed to load {}: {}",
+                        session_name,
+                        crate::logging::error_kind(&e)
+                    );
                 }
             }
         }
@@ -8079,7 +8101,7 @@ impl SessionStorage {
     /// extension's state; refusing to write is the only safe answer.
     fn parse_extension_data(raw: &str) -> Result<ExtensionData> {
         serde_json::from_str(raw)
-            .map_err(|e| anyhow::anyhow!("session extension_data is not a JSON object: {e}"))
+            .map_err(|e| Unreadable::json("the chat's session extension_data", &e).into())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -8405,7 +8427,7 @@ impl SessionStorage {
                 _ => continue,
             };
 
-            let mut content: Vec<MessageContent> = serde_json::from_str(&content_json)?;
+            let mut content = stored_content(&content_json)?;
             message_blobs::hydrate(&mut content, &blobs);
             let metadata = metadata_json
                 .and_then(|json| serde_json::from_str(&json).ok())
@@ -8588,7 +8610,7 @@ impl SessionStorage {
             return Ok(row_content == serde_json::to_string(&message.content)?);
         }
 
-        let mut stored: Vec<MessageContent> = serde_json::from_str(row_content)?;
+        let mut stored = stored_content(row_content)?;
         let mut candidate = message.content.clone();
         let mut uids = message_blobs::referenced_uids(&stored);
         uids.extend(message_blobs::referenced_uids(&candidate));
@@ -8972,7 +8994,7 @@ impl SessionStorage {
             if known_uids.contains(id.as_str()) {
                 continue;
             }
-            let content: Vec<MessageContent> = serde_json::from_str(&content_json)?;
+            let content = stored_content(&content_json)?;
             let metadata = metadata_json
                 .and_then(|json| serde_json::from_str(&json).ok())
                 .unwrap_or_default();
@@ -9824,7 +9846,10 @@ impl SessionStorage {
                 dir = %dir.display(),
                 "could not remove a deleted chat's checkpoint repository"
             ),
-            Err(error) => warn!(%error, "the checkpoint repository removal task failed"),
+            Err(error) => warn!(
+                error = crate::logging::task_error(&error),
+                "the checkpoint repository removal task failed"
+            ),
         }
     }
 
@@ -11004,7 +11029,7 @@ impl SessionStorage {
                 if !message_blobs::content_json_has_stub(content_json) {
                     continue;
                 }
-                let content: Vec<MessageContent> = serde_json::from_str(content_json)?;
+                let content = stored_content(content_json)?;
                 live_blob_uids.extend(message_blobs::referenced_uids(&content));
             }
             Self::sweep_orphan_blobs(&mut tx, session_id, &live_blob_uids).await?;
@@ -26352,6 +26377,18 @@ mod session_debug_tests {
             assert!(printed.contains("20261221_7"), "{printed}");
             assert!(printed.contains("message_count: 1"), "{printed}");
             assert!(!printed.contains(said), "{printed}");
+        }
+    }
+
+    /// Every reader of a chat can log the error of a row that does not parse.
+    #[test]
+    fn a_stored_row_that_does_not_parse_is_reported_by_its_place() {
+        let message = stored_content(r#"[{"type": "zebraword"}]"#).unwrap_err();
+        let extensions = SessionStorage::parse_extension_data("\"zebraword\"").unwrap_err();
+        for error in [message, extensions] {
+            let error = format!("{error:?}");
+            assert!(error.contains(" at line 1 column "), "{error}");
+            assert!(!error.contains("zebraword"), "{error}");
         }
     }
 }

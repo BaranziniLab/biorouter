@@ -880,7 +880,8 @@ impl BioRouterAcpAgent {
                         Ok(())
                     }
                     Err(e) => {
-                        error!(error = ?e, "permission request failed");
+                        // Its data is what the client sent back.
+                        error!(code = ?e.code, "permission request failed");
                         agent
                             .handle_confirmation_for_session(
                                 &biorouter_session_id,

@@ -284,7 +284,7 @@ pub(crate) fn declared_renderer(value: Option<&str>) -> Option<DeclaredRenderer>
         Some(origin) => Some(DeclaredRenderer::LoopbackHttp(origin)),
         None => {
             tracing::warn!(
-                "{RENDERER_ORIGIN_ENV}={value:?} is neither {ELECTRON_FILE_ORIGIN:?} nor an http \
+                "{RENDERER_ORIGIN_ENV} is neither {ELECTRON_FILE_ORIGIN:?} nor an http \
                  origin on localhost or 127.0.0.1; no renderer origin is admitted"
             );
             None
@@ -993,6 +993,14 @@ mod origin_tests {
         // It is not `is_this_daemons`, which is what `routes::apps` asks — so
         // declaring an Electron renderer must not widen the apps socket's gate.
         assert!(!upgrade(Some("file://"), Some(&electron)).is_this_daemons());
+    }
+
+    /// An address can carry a name and a password.
+    #[test]
+    fn a_refused_renderer_stays_out_of_the_log() {
+        biorouter_mcp::test_tracing::unmarked(&["BIOROUTER_RENDERER_ORIGIN is neither"], || {
+            assert!(declared_renderer(Some("https://u:zebraword@example.org")).is_none());
+        });
     }
 }
 

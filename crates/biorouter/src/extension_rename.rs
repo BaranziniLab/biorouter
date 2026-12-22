@@ -286,8 +286,8 @@ pub(crate) fn keep_compatible_ids(
         }
         if old || current.len() != 1 || survivors.get(&rename.to) == Some(&rename.to) {
             for key in &current {
-                let entry: ExtensionEntry =
-                    serde_yaml::from_value(rows[key].clone()).map_err(std::io::Error::other)?;
+                let entry: ExtensionEntry = serde_yaml::from_value(rows[key].clone())
+                    .map_err(|error| std::io::Error::other(crate::logging::yaml_error(&error)))?;
                 record_identity_if_missing(records, &entry.config)?;
             }
             continue;
@@ -431,7 +431,10 @@ pub fn migrate_on_start() {
     let configured = match extension_renames::raw_configured_keys() {
         Ok(keys) => keys,
         Err(error) => {
-            tracing::warn!(%error, "Could not read persisted extension ids");
+            tracing::warn!(
+                error = error.for_log(),
+                "Could not read persisted extension ids"
+            );
             return;
         }
     };
@@ -514,7 +517,10 @@ pub fn migrate_on_start() {
         Ok(changed.then_some(()))
     });
     if let Err(error) = result {
-        tracing::error!(%error, "Could not establish compatible extension identities");
+        tracing::error!(
+            error = error.for_log(),
+            "Could not establish compatible extension identities"
+        );
     }
 }
 

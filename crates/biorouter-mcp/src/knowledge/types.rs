@@ -187,7 +187,7 @@ impl<'de> Deserialize<'de> for KbFormat {
         let raw = String::deserialize(d)?;
         Ok(Self::parse(&raw).unwrap_or_else(|| {
             tracing::warn!(
-                "knowledge: manifest.yaml declares an unknown format `{raw}`; reading the base \
+                "knowledge: manifest.yaml declares an unknown `format`; reading the base \
                  as plain OKF, which is every profile's common base"
             );
             Self::Okf
@@ -934,5 +934,15 @@ mod tests {
                 "{document:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_unknown_format_stays_out_of_the_log() {
+        crate::test_tracing::unmarked(&["declares an unknown `format`"], || {
+            assert_eq!(
+                serde_yaml::from_str::<KbFormat>("zebraword").unwrap(),
+                KbFormat::Okf
+            );
+        });
     }
 }

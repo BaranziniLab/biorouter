@@ -109,7 +109,10 @@ impl DoneGateConfig {
                 // NotFound is the common (unset) case; only note real parse
                 // errors so a typo in the config is discoverable.
                 if !matches!(e, crate::config::ConfigError::NotFound(_)) {
-                    tracing::warn!("BIOROUTER_DONE_GATE_CHECKS could not be parsed, ignoring: {e}");
+                    tracing::warn!(
+                        "BIOROUTER_DONE_GATE_CHECKS could not be parsed, ignoring: {}",
+                        e.for_log()
+                    );
                 }
                 Vec::new()
             }
@@ -375,5 +378,14 @@ mod tests {
         assert!(matches!(checks[1], SuccessCheck::FileExists { .. }));
         assert!(matches!(checks[2], SuccessCheck::OutputContains { .. }));
         assert!(matches!(checks[3], SuccessCheck::JsonSchema { .. }));
+    }
+
+    #[test]
+    fn checks_that_do_not_parse_stay_out_of_the_log() {
+        let (config, _dir) =
+            crate::test_tracing::config_of("BIOROUTER_DONE_GATE_CHECKS: zebraword\n");
+        crate::test_tracing::unmarked(&["BIOROUTER_DONE_GATE_CHECKS could not be parsed"], || {
+            assert!(DoneGateConfig::from(&config).checks.is_empty())
+        });
     }
 }

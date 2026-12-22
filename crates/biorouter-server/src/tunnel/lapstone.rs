@@ -182,7 +182,10 @@ async fn handle_streaming_response(
                 is_first_chunk = false;
             }
             Err(e) => {
-                error!("Error reading stream chunk: {}", e);
+                error!(
+                    "Error reading stream chunk: {}",
+                    biorouter::logging::request_error(&e)
+                );
                 break;
             }
         }
@@ -289,7 +292,11 @@ async fn handle_request(
     let response = match request_builder.send().await {
         Ok(resp) => resp,
         Err(e) => {
-            error!("✗ Request error [{}]: {}", request_id, e);
+            error!(
+                "✗ Request error [{}]: {}",
+                request_id,
+                biorouter::logging::request_error(&e)
+            );
             let error_response = TunnelResponse {
                 request_id,
                 status: 500,
@@ -425,7 +432,10 @@ async fn handle_websocket_messages(
                             )
                             .await
                             {
-                                error!("Error handling request: {}", e);
+                                error!(
+                                    "Error handling request: {}",
+                                    biorouter::logging::error_kind(&e)
+                                );
                             }
                         });
                         {
@@ -435,7 +445,10 @@ async fn handle_websocket_messages(
                         }
                     }
                     Err(e) => {
-                        error!("Error parsing tunnel message: {}", e);
+                        error!(
+                            "Error parsing tunnel message: {}",
+                            biorouter::logging::json_error(&e)
+                        );
                     }
                 }
             }

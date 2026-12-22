@@ -619,13 +619,19 @@ pub async fn elide_stale_tool_results_reporting(
         Ok(Some(value)) => match ToolResultElisions::from_value(&value) {
             Ok(state) => state,
             Err(e) => {
-                debug!("tool-result elision state unreadable ({e}); sending results in full");
+                debug!(
+                    "tool-result elision state unreadable ({}); sending results in full",
+                    crate::logging::error_kind(&e)
+                );
                 return (conversation, false);
             }
         },
         Ok(None) => ToolResultElisions::default(),
         Err(e) => {
-            debug!("could not read tool-result elision state ({e}); sending results in full");
+            debug!(
+                "could not read tool-result elision state ({}); sending results in full",
+                crate::logging::error_kind(&e)
+            );
             return (conversation, false);
         }
     };
@@ -1017,7 +1023,10 @@ async fn run_batch(
     {
         Ok(saved) => saved,
         Err(e) => {
-            warn!("tool-result elision: saving task failed ({e})");
+            warn!(
+                "tool-result elision: saving task failed ({})",
+                crate::logging::task_error(&e)
+            );
             return None;
         }
     };
@@ -1058,13 +1067,19 @@ async fn run_batch(
                 Some(state)
             }
             Err(e) => {
-                warn!("tool-result elision: stored state unreadable after write ({e})");
+                warn!(
+                    "tool-result elision: stored state unreadable after write ({})",
+                    crate::logging::error_kind(&e)
+                );
                 None
             }
         },
         Ok(None) => None,
         Err(e) => {
-            warn!("tool-result elision: could not persist the batch ({e}); not applying it");
+            warn!(
+                "tool-result elision: could not persist the batch ({}); not applying it",
+                crate::logging::error_kind(&e)
+            );
             None
         }
     }

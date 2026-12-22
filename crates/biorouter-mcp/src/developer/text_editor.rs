@@ -776,11 +776,9 @@ pub(crate) async fn text_editor_replace_bounded(
                         .with_priority(0.2),
                 ]);
             }
-            Err(e) => {
-                tracing::debug!(
-                    "Editor API call failed: {}, falling back to string replacement",
-                    e
-                );
+            // Its text can hold the editor service's address and what the service answered.
+            Err(_) => {
+                tracing::debug!("Editor API call failed, falling back to string replacement");
                 // Fall through to traditional path below
             }
         }

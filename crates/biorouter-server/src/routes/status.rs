@@ -96,7 +96,8 @@ async fn diagnostics(
         Err(error) => {
             tracing::error!(
                 session_id = %session_id,
-                "failed to generate the diagnostics bundle: {error:#}"
+                "failed to generate the diagnostics bundle: {}",
+                biorouter::logging::error_kind(&error)
             );
             (
                 StatusCode::INTERNAL_SERVER_ERROR,

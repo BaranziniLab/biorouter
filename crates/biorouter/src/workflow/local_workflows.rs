@@ -447,10 +447,14 @@ fn report_workflow_load_failure(path: &Path, error: &anyhow::Error, origin: Scan
         tracing::error!(
             "Failed to load workflow from file {}: {}",
             path.display(),
-            error
+            crate::logging::error_kind(error)
         );
     } else {
-        tracing::debug!("Skipping non-workflow file {}: {}", path.display(), error);
+        tracing::debug!(
+            "Skipping non-workflow file {}: {}",
+            path.display(),
+            crate::logging::error_kind(error)
+        );
     }
 }
 
@@ -1222,5 +1226,24 @@ mod tests {
         assert_eq!(workflows.len(), 1);
         assert_eq!(workflows[0].1.title, "Good");
         assert!(!logs.contains("ERROR"), "logs were:\n{logs}");
+    }
+
+    #[test]
+    fn a_workflow_that_does_not_parse_is_logged_by_its_place() {
+        let dir = tempfile::tempdir().unwrap();
+        write_file(
+            dir.path(),
+            "mine.yaml",
+            "title: t\ndescription: d\nsettings: zebraword\n",
+        );
+        for origin in [ScanOrigin::WorkflowLibrary, ScanOrigin::WorkingDirectory] {
+            let (found, logs) = scan_with_logs(dir.path(), origin);
+            assert!(found.is_empty());
+            assert!(
+                logs.contains("not the YAML it should be at line 3"),
+                "{logs}"
+            );
+            assert!(!logs.contains("zebraword"), "{logs}");
+        }
     }
 }

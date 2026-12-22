@@ -15,6 +15,7 @@ use base64::Engine;
 use biorouter::agents::turn_abort::TurnFailed;
 use biorouter::agents::{Agent, AgentEvent};
 use biorouter::conversation::message::Message as BioRouterMessage;
+use biorouter::logging::{error_kind, json_error, task_error};
 use biorouter::privacy::visibility::{may_read, may_write};
 use biorouter::privacy::{ProviderTier, SessionClassification};
 use biorouter::session::session_manager::{SessionManager, SessionType};
@@ -758,7 +759,7 @@ async fn handle_text_message(
         }
         Ok(_) => {}
         Err(e) => {
-            error!("Failed to parse WebSocket message: {}", e);
+            error!("Failed to parse WebSocket message: {}", json_error(&e));
         }
     }
 }
@@ -788,7 +789,7 @@ async fn handle_user_message(
         let result = process_message_streaming(&agent, session_id_clone, content, sender).await;
 
         if let Err(e) = result {
-            error!("Error processing message: {}", e);
+            error!("Error processing message: {}", error_kind(&e));
         }
     });
 
@@ -805,7 +806,7 @@ async fn handle_user_message(
             if e.is_cancelled() {
                 tracing::debug!("Task was cancelled");
             } else {
-                error!("Task error: {}", e);
+                error!("Task error: {}", task_error(&e));
             }
         }
 
@@ -962,7 +963,7 @@ async fn process_message_streaming(
                         return Err(TurnFailed::new(code, message).into());
                     }
                     Err(e) => {
-                        error!("Error in message stream: {}", e);
+                        error!("Error in message stream: {}", error_kind(&e));
                         send_error(&sender, &format!("Error: {}", e)).await;
                         return Err(e);
                     }
@@ -970,7 +971,7 @@ async fn process_message_streaming(
             }
         }
         Err(e) => {
-            error!("Error calling agent: {}", e);
+            error!("Error calling agent: {}", error_kind(&e));
             send_error(&sender, &format!("Error: {}", e)).await;
             return Err(e);
         }
@@ -1886,5 +1887,28 @@ mod tests {
             BioRouterMode::Auto,
         ));
         assert!(!agent.folds_decision_axes());
+    }
+
+    /// A frame that does not parse holds what the person typed.
+    #[test]
+    fn a_message_that_does_not_parse_stays_out_of_the_log() {
+        biorouter_mcp::test_tracing::unmarked_after(
+            &["Failed to parse WebSocket message: a value of the wrong kind at line 1"],
+            async {
+                let server = TestServer::start(ProviderTier::Public).await;
+                let url = format!("ws://{}/ws?token={WS_TOKEN}", server.addr);
+                let (mut socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+                for frame in [
+                    json!({ "type": "zebraword" }),
+                    // Answered, so the frame before it has been read.
+                    json!({ "type": "cancel", "session_id": "no such chat" }),
+                ] {
+                    let frame = Frame::Text(frame.to_string().into());
+                    socket.send(frame).await.unwrap();
+                }
+                let answered = tokio::time::timeout(Duration::from_secs(30), socket.next()).await;
+                answered.unwrap().unwrap().unwrap();
+            },
+        );
     }
 }

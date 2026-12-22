@@ -125,7 +125,8 @@ impl UsageLimits {
             Err(e) => {
                 warn_once(format!(
                     "the `{USAGE_LIMITS_CONFIG_KEY}` section of config.yaml could not be read, \
-                     so no usage limit from it is in force: {e}"
+                     so no usage limit from it is in force: {}",
+                    e.for_log()
                 ));
                 Self::default()
             }
@@ -151,7 +152,7 @@ impl UsageLimits {
             let number = number_of(value);
             if number.is_none() {
                 warn_once(format!(
-                    "`{USAGE_LIMITS_CONFIG_KEY}.{key}` in config.yaml is not a number ({value}), \
+                    "`{USAGE_LIMITS_CONFIG_KEY}.{key}` in config.yaml is not a number, \
                      so that limit is not in force"
                 ));
             }
@@ -372,5 +373,15 @@ mod tests {
         // A zero/negative limit never divides by zero.
         assert_eq!(percent_of(10.0, Some(0.0)), None);
         assert_eq!(percent_of(10.0, Some(-5.0)), None);
+    }
+
+    #[test]
+    fn a_limit_that_is_not_a_number_stays_out_of_the_log() {
+        let (config, _dir) =
+            crate::test_tracing::config_of("usage:\n  monthly_token_limit: zebraword\n");
+        crate::test_tracing::unmarked(
+            &["`usage.monthly_token_limit` in config.yaml is not a number"],
+            || assert_eq!(UsageLimits::load_from(&config), UsageLimits::default()),
+        );
     }
 }

@@ -174,9 +174,15 @@ impl AgentManager {
         {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                tracing::error!("failed to reconcile the Soul knowledge base: {error:#}");
+                tracing::error!(
+                    "failed to reconcile the Soul knowledge base: {}",
+                    crate::logging::error_kind(&error)
+                );
             }
-            Err(error) => tracing::error!("Soul knowledge reconciliation task failed: {error}"),
+            Err(error) => tracing::error!(
+                "Soul knowledge reconciliation task failed: {}",
+                crate::logging::task_error(&error)
+            ),
         }
 
         let capacity = NonZeroUsize::new(max_sessions.unwrap_or(DEFAULT_MAX_SESSION))
@@ -228,7 +234,10 @@ impl AgentManager {
         })
         .await
         {
-            tracing::warn!("Failed to seed built-in skills: {e}");
+            tracing::warn!(
+                "Failed to seed built-in skills: {}",
+                crate::logging::task_error(&e)
+            );
         }
         crate::knowledge::soul::install(&config_dir, &scheduler).await;
     }

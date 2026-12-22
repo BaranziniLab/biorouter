@@ -2094,7 +2094,10 @@ impl AppState {
                 match tokio::time::timeout(wait, handle).await {
                     Ok(Ok(results)) => return Some(results),
                     Ok(Err(e)) => {
-                        tracing::warn!("Background extension loading task failed: {}", e);
+                        tracing::warn!(
+                            "Background extension loading task failed: {}",
+                            biorouter::logging::task_error(&e)
+                        );
                     }
                     Err(_) => {
                         tracing::warn!(
@@ -2243,7 +2246,10 @@ impl AppState {
         self.remove_extension_loading_task(&session_id).await;
 
         self.get_agent(session_id).await.map_err(|e| {
-            tracing::error!("Failed to get agent: {}", e);
+            tracing::error!(
+                "Failed to get agent: {}",
+                biorouter::logging::error_kind(&e)
+            );
             StatusCode::INTERNAL_SERVER_ERROR
         })
     }

@@ -1430,7 +1430,10 @@ fn get_agent_messages(
                     }
                 }
                 Err(e) => {
-                    tracing::error!("Error receiving message from subagent: {}", e);
+                    tracing::error!(
+                        "Error receiving message from subagent: {}",
+                        crate::logging::error_kind(&e)
+                    );
                     aborted = Some(("stream_error".to_string(), e.to_string()));
                     // D19: keep the half-answer the child had streamed, BEFORE
                     // the steers settled below, so its transcript reads in the

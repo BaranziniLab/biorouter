@@ -174,7 +174,10 @@ pub(super) async fn context_part(
         .get_extension_state_json(session_id, STATE_KEY, STATE_VERSION)
         .await
         .unwrap_or_else(|error| {
-            tracing::debug!("could not read the figures' looks: {error}");
+            tracing::debug!(
+                "could not read the figures' looks: {}",
+                crate::logging::error_kind(&error)
+            );
             None
         })?;
     let looks = looks(serde_json::from_str(&state).ok().as_ref());

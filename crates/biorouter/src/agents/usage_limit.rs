@@ -167,7 +167,8 @@ pub async fn for_session_lenient(
         Err(e) => {
             tracing::warn!(
                 session_id,
-                "usage limit override ignored, using the default: {e:#}"
+                "usage limit override ignored, using the default: {}",
+                crate::logging::error_kind(&e)
             );
             None
         }

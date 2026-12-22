@@ -87,8 +87,7 @@ impl PromptVariant {
                 "default" | "strong" => return PromptVariant::Default,
                 "guided" => return PromptVariant::Guided,
                 "small_local" | "small" | "local" => return PromptVariant::SmallLocal,
-                other => tracing::warn!(
-                    variant = other,
+                _ => tracing::warn!(
                     "unknown BIOROUTER_SYSTEM_PROMPT_VARIANT; using the model-derived variant"
                 ),
             }
@@ -901,7 +900,8 @@ fn render_base_prompt(
         }) => prompt_template::render_inline_once(&sanitize_unicode_tags(template), context)
             .unwrap_or_else(|e| {
                 tracing::warn!(
-                    "failed to render the custom system prompt; using the fallback: {e}"
+                    "failed to render the custom system prompt; using the fallback: {}",
+                    crate::logging::template_error(&e)
                 );
                 FALLBACK_BASE_PROMPT.to_string()
             }),
@@ -979,7 +979,10 @@ fn compose_custom_prompt(template: &str, context: &SystemPromptContext) -> Strin
             }
         }
         Err(e) => {
-            tracing::warn!("failed to render the custom system prompt; using the fallback: {e}");
+            tracing::warn!(
+                "failed to render the custom system prompt; using the fallback: {}",
+                crate::logging::template_error(&e)
+            );
             format!("{FALLBACK_BASE_PROMPT}\n\n{core}")
         }
     }
@@ -3485,6 +3488,33 @@ mod tests {
             !p.contains("Running on a Smaller Model"),
             "the overlay must not be appended to a custom prompt override"
         );
+    }
+
+    /// A template error quotes the template, which is what a person or a workflow wrote.
+    #[test]
+    fn a_custom_prompt_that_does_not_render_stays_out_of_the_log() {
+        let template = "{{ 1 | zebraword }}".to_owned();
+        let mut replaced = PromptManager::new();
+        replaced.set_system_prompt_override(template.clone());
+        let mut composed = PromptManager::new();
+        composed.set_composed_system_prompt_override(template);
+        for manager in [replaced, composed] {
+            crate::test_tracing::unmarked(&["failed to render the custom system prompt"], || {
+                manager.builder().build()
+            });
+        }
+    }
+
+    #[test]
+    fn an_unknown_variant_stays_out_of_the_log() {
+        let runs = crate::config::with_config_overrides(
+            HashMap::from([(
+                "BIOROUTER_SYSTEM_PROMPT_VARIANT".to_owned(),
+                "zebraword".to_owned(),
+            )]),
+            async { PromptVariant::select("openai", "gpt-6-sol", false) },
+        );
+        crate::test_tracing::unmarked_after(&["unknown BIOROUTER_SYSTEM_PROMPT_VARIANT"], runs);
     }
 }
 

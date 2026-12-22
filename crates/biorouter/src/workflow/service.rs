@@ -370,7 +370,8 @@ pub fn drop_unreferenced_parameters(workflow: &mut Workflow) -> Vec<String> {
         Err(err) => {
             tracing::warn!(
                 "Keeping the generated parameters: the workflow would not serialize \
-                 for a reference check: {err}"
+                 for a reference check: {}",
+                crate::logging::error_kind(&err)
             );
             return Vec::new();
         }
@@ -380,7 +381,8 @@ pub fn drop_unreferenced_parameters(workflow: &mut Workflow) -> Vec<String> {
         Err(err) => {
             tracing::warn!(
                 "Keeping the generated parameters: the workflow would not parse \
-                 for a reference check: {err}"
+                 for a reference check: {}",
+                crate::logging::error_kind(&err)
             );
             return Vec::new();
         }

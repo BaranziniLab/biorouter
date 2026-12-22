@@ -117,6 +117,7 @@
 //! [`ToolInspector`]: crate::tool_inspection::ToolInspector
 //! [`Agent::dispatch_tool_call`]: crate::agents::Agent::dispatch_tool_call
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
@@ -496,13 +497,13 @@ impl ScriptCallGate {
             .await
         {
             Ok(inspections) => inspections,
-            Err(error) => return unjudged(&name, &error.to_string()),
+            Err(error) => return unjudged(&name, error.to_string()),
         };
         if let Err(error) = self
             .collect_hook_rewrites(&mut requests, &mut inspections, mode, capability, risks)
             .await
         {
-            return unjudged(&name, &error.to_string());
+            return unjudged(&name, error.to_string());
         }
 
         // No permission decision must never read as approval.
@@ -525,7 +526,7 @@ impl ScriptCallGate {
         if let Some(approved) = decision.approved.into_iter().next() {
             return match approved.tool_call {
                 Ok(call) => ScriptCallVerdict::Run(call),
-                Err(error) => unjudged(&name, &error.to_string()),
+                Err(error) => unjudged(&name, error.to_string()),
             };
         }
         let Some(pending) = decision.needs_approval.into_iter().next() else {
@@ -591,7 +592,7 @@ impl ScriptCallGate {
     ) -> ScriptCallVerdict {
         let call = match pending.tool_call {
             Ok(call) => call,
-            Err(error) => return unjudged("the call", &error.to_string()),
+            Err(error) => return unjudged("the call", error.to_string()),
         };
         let name = call.name.to_string();
         let arguments: JsonObject = call.arguments.clone().unwrap_or_default();
@@ -873,8 +874,14 @@ fn approval_ttl() -> Duration {
 }
 
 /// A call the machinery could not judge. Refused: no decision is not a yes.
-fn unjudged(name: &str, detail: &str) -> ScriptCallVerdict {
-    tracing::warn!(tool = %name, detail, "a script's tool call could not be judged; refusing it");
+fn unjudged(name: &str, detail: impl Into<Cow<'static, str>>) -> ScriptCallVerdict {
+    let detail = detail.into();
+    // An error can quote the call's arguments, so the log gets only a reason written here.
+    let reason = match detail {
+        Cow::Borrowed(reason) => reason,
+        Cow::Owned(_) => "an inspector or a hook answered with an error",
+    };
+    tracing::warn!(tool = %name, reason, "a script's tool call could not be judged; refusing it");
     ScriptCallVerdict::Refuse(ScriptCallRefusal::new(
         "permission_unavailable",
         format!(
@@ -2444,5 +2451,16 @@ mod tests {
         ] {
             assert!(!is_execute_code_call(other), "{other}");
         }
+    }
+
+    /// An inspector's error can quote the call it judged.
+    #[test]
+    fn a_call_that_could_not_be_judged_is_logged_without_the_error() {
+        crate::test_tracing::unmarked(&["an inspector or a hook answered with an error"], || {
+            super::unjudged(SHELL, "zebraword".to_owned())
+        });
+        crate::test_tracing::unmarked(&["nobody was asked"], || {
+            super::unjudged(SHELL, "nobody was asked")
+        });
     }
 }

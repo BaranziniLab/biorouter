@@ -3174,7 +3174,7 @@ async fn apply_sidecar_after_success(
     warn!(
         session_id,
         tool = tool_name,
-        "checklist update on a tool call was not applied in full: {e:#}"
+        "checklist update on a tool call was not applied in full"
     );
     // Every sidecar error already opens with "todo" and says what was and was
     // not applied.
@@ -3431,7 +3431,7 @@ fn configured_max_turns(raw: Option<serde_json::Value>) -> Option<u32> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if last.as_deref() != Some(shown.as_str()) {
         tracing::warn!(
-            "BIOROUTER_MAX_TURNS is set to {shown}, which is not a whole non-negative number; \
+            "BIOROUTER_MAX_TURNS is not a whole non-negative number; \
              using the unlimited default"
         );
         *last = Some(shown);
@@ -7305,7 +7305,10 @@ async fn run_background_compaction(
         }
         Ok(_) => {}
         Err(e) => {
-            warn!("BR-12: eager compaction failed for session {session_id}: {e}");
+            warn!(
+                "BR-12: eager compaction failed for session {session_id}: {}",
+                crate::logging::error_kind(&e)
+            );
         }
     }
 }
@@ -8746,7 +8749,8 @@ impl Agent {
             }
             Ok(Err(error)) => {
                 warn!(
-                    "provider rejected live steering; deferring to the next loop boundary: {error}"
+                    "provider rejected live steering; deferring to the next loop boundary: {}",
+                    crate::logging::provider_error(&error)
                 );
                 self.revert_in_flight_steers();
                 Ok(LiveAckLanding::Disabled)
@@ -10902,8 +10906,9 @@ impl Agent {
                 Err(e) => {
                     self.record_failed_compaction_spend(session_id, &e).await;
                     warn!(
-                        "Retry summarization for session {session_id} failed ({e}); continuing \
-                         in memory with the first compaction"
+                        "Retry summarization for session {session_id} failed ({}); continuing \
+                         in memory with the first compaction",
+                        crate::logging::error_kind(&e)
                     );
                     return Ok(OverflowCompactionSwap::unpersisted(compacted, usages));
                 }
@@ -11773,7 +11778,7 @@ impl Agent {
                      falling back to the session provider (exploration caps still apply)",
                     effort.as_str(),
                     provider.get_name(),
-                    e
+                    crate::logging::error_kind(&e)
                 );
                 Ok(None)
             }
@@ -14721,7 +14726,9 @@ impl Agent {
                 if let Some(invalid) =
                     e.downcast_ref::<crate::action_required_manager::InvalidElicitationAnswer>()
                 {
-                    tracing::info!("Elicitation response for {id} refused: {invalid}");
+                    tracing::info!(
+                        "Elicitation response for {id} refused: it does not fit the form"
+                    );
                     let notice = Message::assistant()
                         .with_system_notification(
                             SystemNotificationType::InlineMessage,
@@ -14896,8 +14903,9 @@ impl Agent {
                         ),
                         Err(e) => warn!(
                             session_id = %session_config.id,
-                            "could not rebind to the provider the session row names ({e}); \
-                             keeping the live provider"
+                            "could not rebind to the provider the session row names ({}); \
+                             keeping the live provider",
+                            crate::logging::error_kind(&e)
                         ),
                     }
                 }
@@ -17395,7 +17403,10 @@ impl Agent {
         {
             Ok(needed) => needed,
             Err(e) => {
-                debug!("mid-turn compaction check failed ({e}); not compacting");
+                debug!(
+                    "mid-turn compaction check failed ({}); not compacting",
+                    crate::logging::error_kind(&e)
+                );
                 false
             }
         };
@@ -17446,7 +17457,10 @@ impl Agent {
         {
             Ok(swap) => swap,
             Err(e) => {
-                warn!("mid-turn compaction failed for session {session_id}: {e}");
+                warn!(
+                    "mid-turn compaction failed for session {session_id}: {}",
+                    crate::logging::error_kind(&e)
+                );
                 events.push(AgentEvent::Message(inline_notice(
                     "Compaction did not complete. Continuing with the full history.",
                 )));
@@ -19848,7 +19862,10 @@ impl Agent {
                                     break;
                                 }
                                 Err(e) => {
-                                    error!("Compaction failed: {}", e);
+                                    error!(
+                                        "Compaction failed: {}",
+                                        crate::logging::error_kind(&e)
+                                    );
                                     break;
                                 }
                             }
@@ -20976,7 +20993,10 @@ impl Agent {
             .maybe_update_name(session_id, Arc::clone(&provider))
             .await
         {
-            warn!("Failed to generate session description: {}", e);
+            warn!(
+                "Failed to generate session description: {}",
+                crate::logging::error_kind(&e)
+            );
         }
         if let Some(generation) = composite_generation {
             match self
@@ -21672,9 +21692,11 @@ impl Agent {
         let (result, usage) = workflow_provider
             .complete(&system_prompt, &provider_messages, &tools)
             .await
-            .map_err(|e| {
-                tracing::error!("Provider completion failed during workflow creation: {}", e);
-                e
+            .inspect_err(|e| {
+                tracing::error!(
+                    "Provider completion failed during workflow creation: {}",
+                    crate::logging::provider_error(e)
+                );
             })?;
         if let Some(session_id) = session_id {
             self.record_workflow_usage(session_id, workflow_provider.get_name(), &usage)
@@ -36751,6 +36773,13 @@ mod max_turns_setting_tests {
         );
         assert_eq!(configured_max_turns(Some(json!(true))), None);
         assert_eq!(configured_max_turns(Some(json!(3))), Some(3));
+    }
+
+    #[test]
+    fn a_limit_that_is_not_a_number_stays_out_of_the_log() {
+        crate::test_tracing::unmarked(&["BIOROUTER_MAX_TURNS is not a whole"], || {
+            assert_eq!(configured_max_turns(Some("zebraword".into())), None);
+        });
     }
 }
 

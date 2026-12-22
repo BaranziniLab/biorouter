@@ -1960,7 +1960,7 @@ impl KnowledgeServer {
             // message is built from `next_ids` — the WHOLE set — and would put
             // every private id into a public caller's error on a race.
             .map_err(|e| {
-                tracing::warn!("kb_set_active: {e:#}");
+                tracing::warn!("kb_set_active: {}", crate::log_text::error_kind(&e));
                 ErrorData::invalid_params(not_a_member(kb_id, &visible, session_id), None)
             })?;
         Ok(self.selection_value(&selection, caller, true))
@@ -2319,7 +2319,8 @@ impl ServerHandler for KnowledgeServer {
                 // else's transaction failed; it will be retried next call.
                 Err(error) => {
                     tracing::warn!(
-                        "knowledge: could not roll back an abandoned transaction: {error:#}"
+                        "knowledge: could not roll back an abandoned transaction: {}",
+                        crate::log_text::error_kind(&error)
                     )
                 }
             }
