@@ -243,6 +243,8 @@ jobs:
         run: |
           ./scripts/ci/website-only.sh --self-test
           ./scripts/ci/website-only.sh --check
+      - name: macOS workspace test command and exit status
+        run: python3 -I scripts/ci/test-macos-workspace.py
       - name: Version consistency (CLI = daemon = GUI)
         run: ./scripts/check-version-consistency.sh
       # The capability is "Biorouter Copilot" wherever a person reads it -- never
@@ -1208,7 +1210,27 @@ jobs:
         if: ${{ !cancelled() && steps.suite.outputs.full == 'true' }}
         env:
           BIOROUTER_DISABLE_KEYRING: "true"
-        run: cargo test --workspace --lib --bins --locked --no-fail-fast
+        shell: bash
+        run: |
+          # On small runners, try fewer simultaneous compiles without changing test threads.
+          args=(cargo test --workspace --lib --bins --locked --no-fail-fast --timings)
+          ram=$(sysctl -n hw.memsize) || ram=unknown
+          cpus=$(sysctl -n hw.logicalcpu) || cpus=unknown
+          if [[ $ram =~ ^[1-9][0-9]*$ && $cpus =~ ^[1-9][0-9]*$ ]] &&
+             (( ram <= 8 * 1024 * 1024 * 1024 && cpus > 2 )); then
+            args+=(--jobs 2)
+          fi
+          echo "RAM in bytes $ram, logical CPUs $cpus, ${args[*]}"
+          /usr/bin/time -l "${args[@]}"
+
+      - name: Upload macOS Cargo timings
+        if: ${{ !cancelled() && steps.suite.outputs.full == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-cargo-timings
+          path: target/cargo-timings/cargo-timing.html
+          if-no-files-found: warn
+          retention-days: 14
 
       # Minimum macOS of the backends (dictation plan, DD-11). .cargo/config.toml
       # sets MACOSX_DEPLOYMENT_TARGET=12.0 for every cargo build; without it rustc
