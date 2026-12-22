@@ -438,12 +438,12 @@ jobs:
         run: node --test landing/scripts/baam-icons.browser.test.mjs
 
   # ── Unit tests ────────────────────────────────────────────────────────────
-  # On a pull request, three shards at once (`--shard=i/3`, vitest's own file
-  # partition). One job took 22 minutes median running vitest alone on
-  # 2026-11-13, the longest job in this workflow; per-file setup dominates (see
-  # below), so files split across runners scale close to linearly. On main,
-  # where nobody waits on the run, one job (shard 0, every file): three would
-  # hold three of the organisation's 20 runner slots while pull requests queue.
+  # On a pull request, three shards at once. ui/desktop/vitest.shard.config.mts
+  # deals the files out by the time they take; vitest's own `--shard` gives each
+  # runner the same number of files, which left one runner with twice the work of
+  # another (2026-12-21). On main, where nobody waits on the run, one job (shard
+  # 0, every file, the ordinary config): three would hold three of the
+  # organisation's 20 runner slots while pull requests queue.
   # The required check is the gate job `Unit tests (vitest)` below, not these.
   unit:
     name: ${{ matrix.shard == 0 && 'vitest (all files)' || format('vitest ({0}/3)', matrix.shard) }}
@@ -513,6 +513,7 @@ jobs:
         if: matrix.shard == 1
         run: |
           npx vitest run \
+            --config=vitest.shard.config.mts \
             --shard=1/3 \
             --testTimeout=30000 \
             --reporter=default \
@@ -522,6 +523,7 @@ jobs:
         if: matrix.shard == 2
         run: |
           npx vitest run \
+            --config=vitest.shard.config.mts \
             --shard=2/3 \
             --testTimeout=30000 \
             --reporter=default \
@@ -531,6 +533,7 @@ jobs:
         if: matrix.shard == 3
         run: |
           npx vitest run \
+            --config=vitest.shard.config.mts \
             --shard=3/3 \
             --testTimeout=30000 \
             --reporter=default \
