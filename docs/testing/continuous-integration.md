@@ -137,8 +137,13 @@ the full Windows suite (a Windows `cfg` in its change to `crew/authentication.rs
 interface, test-fix and cost pull requests to the subsets.
 
 **The transfer test on Windows.** "Transfer coordinator publication on Windows" builds the whole
-`biorouter` library's tests to run one of them, which was about half of the subset job: 6.0 to
-10.7 minutes in nine runs. `choose-os-suite.sh` writes a second answer, `transfer`, and the subset
+`biorouter` library's tests to run one of them: 6.0 to 10.7 minutes in nine runs, about half of the
+subset job. Not all of that is saved. It was the first step to compile the workspace, so it also
+built the dependencies the restored cache lacked, about 3 of the 10 minutes in the one run read
+crate by crate. "Build the Copilot hostname test" does that work now, in a step under the job's
+limit alone, so that a cold cache cannot use up the 15 minutes its probe has. Expect about 7
+minutes saved in a run like that one until a hosted subset run gives the number.
+`choose-os-suite.sh` writes a second answer, `transfer`, and the subset
 runs the step when the change touches `crates/biorouter/src/agents/code_execution_extension`
 (the module file or its folder), the `crates/biorouter-sandbox` crate, which holds the bounded
 file code, the dependency set or the toolchain, or when the change cannot be read. The full suite
@@ -165,11 +170,19 @@ dictation tests of one binary start one engine at a time, because whisper.cpp's 
 several engines on a small runner cost far more than their sum. The whole clip is still decoded
 in each suite that is about a whole recording.
 
+One browser `expect.poll` waits up to 10 seconds (`POLL_TIMEOUT_MS` in
+`ui/desktop/src/test/timeouts.ts`), where Vitest's default is 1. A poll ends as soon as its check
+passes, so the limit costs time only in a run that fails. It does not mend a test that asks too
+early: the figure tests ask for a picture once the figure is drawn, not after a fixed 50 ms,
+because a page asked before its first drawing never answers.
+
 `.cargo/config.toml` compiles the JavaScript interpreter that draws figures at `opt-level = 1` in
 the test profile. Unoptimised, `vega_dry_run` and `plot_cases` were the slowest binaries after
 the dictation CLI's, at 213 to 274 and 140 to 214 seconds on the hosted runner. On an Apple
 Silicon Mac the two then used 87 seconds of processor time instead of 417, and 61 instead of 227.
-Debug assertions stay on, and `cargo build` is unchanged.
+Debug assertions stay on, and `cargo build` is unchanged. Compiling the interpreter that way takes
+about 64 seconds more processor time on the same Mac, spent only when the cache is missed. A cold
+full macOS job needs about 123 of its 150 minutes, so the limit stays.
 
 ### A change to the website only
 
@@ -397,14 +410,16 @@ requests run `Changed paths`.
 one container, so the image is prepared once. Clippy runs even if the workspace check fails. The
 script logs both exit codes and returns the first failure. The socket gate runs separately.
 
-**Full macOS suite, a trial.** The library and binary step is most of this job (65.9 of 87.5
-minutes on 2026-12-22), and the hosted Mac has 3 cores and 7 GB of memory. On a runner with at
-most 8 GiB and more than two logical CPUs it now tries two build jobs, in case three compilers at
-once are short of memory. Other or unknown sizes keep Cargo's default, and test thread counts are
-unchanged. Whether it helps is not known: compare two full runs with the same cache state. Cargo's
-`Finished` line marks the end of compilation, `/usr/bin/time -l` reports elapsed time and peak
-memory, and the `macos-cargo-timings` artifact holds each crate's build time. Go back to Cargo's
-default if the step is not faster.
+**Full macOS suite, measured first.** The library and binary step is most of this job (65.9 of
+87.5 minutes on 2026-12-22), and the hosted Mac has 3 cores and 7 GB of memory. Nobody has
+recorded whether that step is short of processor or of memory, so since 2026-12-21 its log says,
+and it builds and tests as before. Cargo's `Finished` line marks the end of compilation. The
+`macos-cargo-timings` artifact holds each crate's build time. `sysctl vm.swapusage` before and
+after shows the swap in use. `/usr/bin/time -l` gives the elapsed time and the largest single
+process, not the memory of all of them together. Two build jobs instead of three (`--jobs 2`) is a
+trial to dispatch, not a default: it can help only if the step swaps, and it also leaves one
+crate's code generation two threads instead of three, which is slower when memory is not the
+limit.
 
 Check `main` after merging for failures that the macOS or Windows subset could have missed.
 
