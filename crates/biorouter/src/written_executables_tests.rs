@@ -8,14 +8,16 @@
 //! In the test code under `crates/` the census refuses:
 //!
 //! - `set_permissions` with an execute bit on a path the same function wrote with `fs::write`,
-//!   `File::create` or `fs::copy`, or on an open file;
-//! - `OpenOptions` creating a file with an execute bit;
+//!   `File::create` or `fs::copy`, or on an open file, whether the bit comes from `from_mode` in
+//!   the call or from `set_mode` on the permissions it is given;
+//! - `OpenOptions::new()` or `File::options()` creating a file with an execute bit;
 //! - `fs::copy` of a program: `current_exe()` or a `CARGO_BIN_EXE_*`;
 //! - a copy of the helper's shell script anywhere but in a helper.
 //!
 //! A fixture that is only marked executable and never started uses the helper too, so there is
-//! no list of exceptions. A folder's mode is never refused. The census reads literals: a mode in a variable, a path marked in another function
-//! than the one that wrote it, and a copy of some other program get past it.
+//! no list of exceptions. A folder's mode is never refused. The census reads literals: a mode
+//! number in a variable, a path marked in another function than the one that wrote it, and a copy
+//! of some other program get past it.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -103,7 +105,9 @@ fn programs_written_here(code: &str) -> Vec<(usize, &'static str)> {
         Regex::new(r"\b(fs::write|File::create(?:_new)?|fs::copy|create_dir(?:_all)?)\(").unwrap()
     });
     static OPENS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"OpenOptions::new\(\)[^;]*").unwrap());
+        LazyLock::new(|| Regex::new(r"(?:OpenOptions::new|File::options)\(\)[^;]*").unwrap());
+    static SET_MODE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b(\w+)\s*\.(set_mode\([^)]*\))").unwrap());
     static PROGRAM: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\bcurrent_exe\(\)|CARGO_BIN_EXE_").unwrap());
     static NAMES_A_PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
@@ -126,10 +130,17 @@ fn programs_written_here(code: &str) -> Vec<(usize, &'static str)> {
     for mark in MARKS.captures_iter(code) {
         let call = mark.get(0).unwrap();
         let given = arguments(code, call.end());
-        if !given
-            .last()
-            .is_some_and(|mode| sets_an_execute_bit(mode, "from_mode"))
-        {
+        let before = function_before(call.start());
+        // A mode in the call, or the last one set on the permissions the call is given.
+        let executable = given.last().is_some_and(|mode| {
+            let named = path_named(mode);
+            let set = SET_MODE.captures_iter(before).filter(|set| set[1] == named);
+            sets_an_execute_bit(mode, "from_mode")
+                || set
+                    .last()
+                    .is_some_and(|set| sets_an_execute_bit(&set[2], "set_mode"))
+        });
+        if !executable {
             continue;
         }
         if &mark[1] == "." {
@@ -140,7 +151,6 @@ fn programs_written_here(code: &str) -> Vec<(usize, &'static str)> {
             continue;
         }
         let marked = path_named(given[0]);
-        let before = function_before(call.start());
         // The last thing made at that path: a folder's mode is nobody's concern here.
         let made = WRITES.captures_iter(before).filter(|made| {
             let given = arguments(before, made.get(0).unwrap().end());
@@ -268,7 +278,14 @@ fn the_census_finds_each_way_to_write_a_program_and_nothing_else() {
            fs::set_permissions(path.as_path(), fs::Permissions::from_mode(0o700)).unwrap(); }"#,
         r#"fn a() { fs::copy(&from, &to).unwrap(); fs::set_permissions(&to, Permissions::from_mode(0o755)); }"#,
         r#"fn a() { file.set_permissions(Permissions::from_mode(0o755)).unwrap(); }"#,
+        r#"fn a() { fs::write(&path, script).unwrap(); let mut mode = fs::metadata(&path).unwrap().permissions();
+           mode.set_mode(0o755); fs::set_permissions(&path, mode).unwrap(); }"#,
+        r#"fn a() { let file = File::create(&path)?; let mut permissions = file.metadata()?.permissions();
+           permissions.set_mode(0o700); file.set_permissions(permissions.clone())?; }"#,
+        r#"fn a() { fs::copy(&from, &to)?; let mut p = fs::metadata(&to)?.permissions(); p.set_mode(0o644);
+           p.set_mode(0o100); fs::set_permissions(to.as_path(), p) }"#,
         r#"fn a() { OpenOptions::new().write(true).create(true).mode(0o755).open(&path).unwrap(); }"#,
+        r#"fn a() { std::fs::File::options().write(true).create_new(true).mode(0o711).open(&path)?; }"#,
         r#"const CLI: &str = env!("CARGO_BIN_EXE_biorouter"); fn a() { fs::copy(CLI, &cli).unwrap(); }"#,
         r#"fn a() { let exe = std::env::current_exe().unwrap(); fs::copy(&exe, &copy).unwrap(); }"#,
         r#"fn a() { std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap(); }"#,
@@ -286,6 +303,16 @@ fn the_census_finds_each_way_to_write_a_program_and_nothing_else() {
            fs::set_permissions(at, Permissions::from_mode(0o711)).unwrap(); } } }"#,
         r#"fn a() { fs::write(&path, "x").unwrap(); } fn b() { fs::set_permissions(&path, Permissions::from_mode(0o755)); }"#,
         r#"fn a() { OpenOptions::new().write(true).mode(0o600).open(&path); DirBuilder::new().mode(0o700).create(&dir); }"#,
+        r#"fn a() { File::options().append(true).mode(0o600).open(&path)?; DirBuilder::new().mode(0o700).create(&dir)?; }"#,
+        // The same through `set_mode`, the permissions of another path, and a chat's mode.
+        r#"fn a() { fs::create_dir(&dir)?; let mut p = fs::metadata(&dir)?.permissions(); p.set_mode(0o755);
+           fs::set_permissions(&dir, p) }"#,
+        r#"fn a() { fs::write(&key, "k")?; let mut p = fs::metadata(&key)?.permissions(); p.set_mode(0o700);
+           p.set_mode(0o600); fs::set_permissions(&key, p) }"#,
+        r#"fn a() { let mut p = fs::metadata(&found)?.permissions(); p.set_mode(0o755); fs::set_permissions(&found, p) }"#,
+        r#"fn a() { fs::write(&key, "k")?; let mut open = p.clone(); open.set_mode(0o755); fs::set_permissions(&dir, open)?;
+           fs::set_permissions(&key, private) }"#,
+        r#"fn a() { fs::write(&path, "x")?; agent.set_mode(BioRouterMode::Auto).await; }"#,
         // A program that is only started, a copy of data, and the helper itself.
         r#"fn a() { let exe = std::env::current_exe().unwrap(); Command::new(&exe); fs::copy(&data, &copy); }"#,
         r#"fn a() { let exe = std::env::current_exe().unwrap(); } fn b(exe: &Path) { fs::copy(exe, &copy); }"#,
