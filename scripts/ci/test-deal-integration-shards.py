@@ -71,7 +71,7 @@ class DealIntegrationShards(unittest.TestCase):
 
     def test_a_deal_that_cannot_be_right_is_refused(self):
         for names, args in ((NAMES, (0, 3)), (NAMES, (4, 3)), (NAMES, (1,)), (NAMES, ("one", 3)),
-                            ([], (1, 1)), (["a"], (1, 3)), (["a", "a"], (1, 1)), (["a b"], (1, 1))):
+                            ([], (1, 1)), (["a"], (3, 3)), (["a", "a"], (1, 1)), (["a b"], (1, 1))):
             with self.subTest(names=names[:2], args=args):
                 result = run(names, *args)
                 self.assertNotEqual(result.returncode, 0)

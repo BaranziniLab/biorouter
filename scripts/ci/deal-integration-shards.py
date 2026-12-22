@@ -16,50 +16,55 @@ that every binary is in exactly one shard and that no line here is stale.
 
 import sys
 
-# Seconds spent running each binary on ubuntu-latest: the mean over runs
-# 49938921771 (2026-12-17), 50907936622 (2026-12-21) and 50944550290
-# (2026-12-22), or over those that recorded it. The six marked "now" were made
-# faster on 2026-12-21 and carry an estimate from a Mac beside what they took:
-# replace them with the seconds of the first hosted run.
+# Seconds each binary took on ubuntu-latest in run 51072592747 (2026-12-22), the
+# first since the regex engine, the vault's key derivation and the JavaScript
+# interpreter are compiled optimised for tests. Earlier runs timed other builds.
 SECONDS = {
-    "privacy_guard_wiring": 21,  # now; 153 before
-    "dictation_routes": 116,
-    "quota_contract": 59,
-    "vega_dry_run": 51,  # now; 243 before
-    "plot_cases": 48,  # now; 177 before
+    "dictation_routes": 92,
     "crew_tools_signin": 47,
-    "dictate_cli": 38,
-    "crew_tools_vault": 36,
+    "quota_contract": 42,
+    "vega_dry_run": 37,
+    "dictate_cli": 36,
+    "plot_cases": 33,
     "delete_contract": 30,
-    "dictation_cli": 25,  # now; 286 before
-    "server_test": 24,
-    "non_interactive": 22,
-    "dictation_history_readers": 21,
+    "privacy_guard_wiring": 29,
+    "non_interactive": 27,
     "hooks_agent_loop_tests": 21,
-    "crew_tools_hostkey": 17,
-    "dictation_history_routes": 17,
+    "dictation_history_routes": 19,
+    "dictation_history_readers": 17,
+    "server_test": 17,
     "dictation_keyed": 16,
     "dictation_no_user_key": 16,
-    "dictation_worker": 16,
-    "models_tools": 16,
-    "crew_tools_actions": 15,
-    "no_console_window_census": 14,
-    "crew_tools_more": 13,
-    "dictation_terminal_frontends": 11,
-    "broker_contract": 10,  # now; 91 before
-    "knowledge_routes": 5,  # now; 43 before
+    "crew_tools_hostkey": 15,
+    "crew_tools_vault": 15,
+    "no_console_window_census": 15,
+    "models_tools": 14,
+    "crew_tools_actions": 13,
+    "crew_tools_more": 12,
+    "icon_cli": 12,
+    "dictation_cli": 11,
+    "first_request_budget_subagent": 10,
+    "dictation_terminal_frontends": 8,
+    "broker_contract": 7,
+    "nested_shell_cancellation": 7,
+    "output_recovery_agent_loop": 7,
+    "settings_watcher": 7,
 }
-# The other 312 binaries took 310 seconds between them.
+# The other 309 binaries took 285 seconds between them.
 DEFAULT = 1
 # Building and linking one more test binary: shard 1, whose bin targets step
-# has built everything else by then, spends about 160 seconds on 113 of them.
+# has built everything else by then, spent about 160 seconds on 113 of them in
+# the three runs before that one, and 125 on 114 in it.
 LINK = 1.4
-# What each of the three shards spends besides those two, in the same runs.
-# Shard 1 has the bin targets, Ollama and sandbox steps (360). Shards 2 and 3
-# compile the workspace inside the offline step instead (335 and 273), and
-# shard 3 then builds and drives the served interface (162). So shard 1's own
+# What each of the three shards spends besides those two: the mean over runs
+# 49938921771 (2026-12-17), 50907936622 (2026-12-21), 50944550290 and
+# 51072592747 (both 2026-12-22). Shard 1 has the bin targets, Ollama and sandbox
+# steps. Shards 2 and 3 compile the workspace inside the offline step instead,
+# and shard 3 then builds and drives the served interface. So shard 1's own
 # steps are no reason to give it less: the other two pay for the same compile.
-STARTS = (360, 335, 435)
+# A mean, because runners differ more than shards do: in the last of those runs
+# the same Cargo command took 9.7 minutes in one job and 12.2 in another.
+STARTS = (360, 370, 455)
 
 
 def seconds(name):
