@@ -1212,16 +1212,15 @@ jobs:
           BIOROUTER_DISABLE_KEYRING: "true"
         shell: bash
         run: |
-          # On small runners, try fewer simultaneous compiles without changing test threads.
-          args=(cargo test --workspace --lib --bins --locked --no-fail-fast --timings)
-          ram=$(sysctl -n hw.memsize) || ram=unknown
-          cpus=$(sysctl -n hw.logicalcpu) || cpus=unknown
-          if [[ $ram =~ ^[1-9][0-9]*$ && $cpus =~ ^[1-9][0-9]*$ ]] &&
-             (( ram <= 8 * 1024 * 1024 * 1024 && cpus > 2 )); then
-            args+=(--jobs 2)
-          fi
-          echo "RAM in bytes $ram, logical CPUs $cpus, ${args[*]}"
-          /usr/bin/time -l "${args[@]}"
+          # Measured, not tuned: compiling is most of this job, and no log says
+          # whether the 3-core, 7 GB runner is short of processor or of memory.
+          # `time -l` gives the elapsed time and the largest single process, not
+          # the total; the swap in use before and after says whether memory ran out.
+          sysctl vm.swapusage || true
+          status=0
+          /usr/bin/time -l cargo test --workspace --lib --bins --locked --no-fail-fast --timings || status=$?
+          sysctl vm.swapusage || true
+          exit "$status"
 
       - name: Upload macOS Cargo timings
         if: ${{ !cancelled() && steps.suite.outputs.full == 'true' }}
