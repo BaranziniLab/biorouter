@@ -133,7 +133,7 @@ run's compile times makes about 14.1, 15.8 and 16.1 minutes of work.
 | `lib tests (ubuntu, others)` | 13.1 to 14.5 | **17.9** | build 12.2, tests 4.2 |
 | `integration (ubuntu, 1/3)` | 16.3 | 14.9 | bin targets 6.3, offline build 2.1, offline tests 4.6 |
 | `integration (ubuntu, 2/3)` | 16.3 | **18.0** | build 10.5, tests 6.1 |
-| `integration (ubuntu, 3/3)` | 16.3 | **18.3** | build 8.8, tests 4.8, the API contract and the served interface 2.4 |
+| `integration (ubuntu, 3/3)` | 16.3 | **18.3** | build 8.8, tests 4.6, the API contract and the served interface 2.4 |
 | `cross-check (x86_64-pc-windows-gnu)` | 11 to 12 | **12.7** | Clippy 11.2 |
 | `test (windows-latest)`, subset | about 13.5 (12.5 to 15) | not measured | the run took the full suite |
 | **the last required check of an ordinary pull request**, without queue waits | about 17 | **18.6** | `Changed paths`, shard 3, the gate |
@@ -160,8 +160,9 @@ The four jobs in bold were slower than estimated, for two reasons the logs show:
 - **Hosted runners differ in speed.** The two library jobs ran the same build in 582 and 734 seconds.
 
 The five Ubuntu test jobs used 83.3 runner minutes, against 71.3 for the medians of the four before
-them, and the cross check 12.7 against 16.1. That is about 9 more runner minutes, before anything
-the Windows subset saves.
+them, and the cross check 12.7 against 16.1. Together those six jobs used about 9 more runner
+minutes. The socket gate took 11.7 against 10.3, which makes it about 10 for every Ubuntu job that
+builds the workspace. What the Windows subset saves is not counted.
 
 A fourth integration shard was left out. In this run `lib tests (ubuntu, others)` ended its work
 within half a minute of the longest shard, so shorter shards would have brought the last required
@@ -273,7 +274,7 @@ census tests wait on one regex scan of the source tree, which held all four test
 threads the library tests of `biorouter` then used 410 seconds of processor time instead of 490, and
 those of `biorouter-mcp` 122 instead of 178. On the hosted runner the tests of `biorouter` took 184
 seconds in run 51072592747, against 361 in run 51004841283. The cost is on a developer's own
-machine: `cargo build` and `cargo test` keep separate copies of 190 external crate targets, where
+machine: `cargo build` and `cargo test` keep separate copies of 186 external crate targets, where
 the interpreter alone made it 94. CI's test jobs build with `cargo test`, so they gain no second
 copy.
 

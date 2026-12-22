@@ -55,7 +55,7 @@ opt-level = 1
 # all four test threads for 30 to 38 s, and the vault tests spend their time in argon2.
 # With these lines the library tests of `biorouter` used 410 s of processor time instead
 # of 490, and those of `biorouter-mcp` 122 instead of 178, on an Apple Silicon Mac at four
-# test threads (2026-12-22). The cost: `cargo build` and `cargo test` build 190 external
+# test threads (2026-12-22). The cost: `cargo build` and `cargo test` build 186 external
 # crate targets separately, where the interpreter alone made it 94.
 [profile.test.package.regex-automata]
 opt-level = 1
