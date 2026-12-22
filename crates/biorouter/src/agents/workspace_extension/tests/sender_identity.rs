@@ -75,12 +75,9 @@ impl Delivered {
 
 /// Is `id` in `text` as a whole id? One id can be the start of a longer one.
 fn mentions(text: &str, id: &str) -> bool {
-    text.match_indices(id).any(|(at, _)| {
-        !text[at + id.len()..]
-            .chars()
-            .next()
-            .is_some_and(|next| next.is_ascii_digit())
-    })
+    text.split(id)
+        .skip(1)
+        .any(|rest| !rest.starts_with(|next: char| next.is_ascii_digit()))
 }
 
 /// Send [`PAYLOAD`] through `door` and collect what arrived in `target`.
