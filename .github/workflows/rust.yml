@@ -17,9 +17,11 @@ name: Rust
 #                  the serve browser contract, the generated API contract), the
 #                  windows-gnu compile, hostname and socket gates, and on macOS
 #                  and Windows the OS-specific subset: the sandbox suites, plus
-#                  on Windows the console-window regression test. A pull
-#                  request that changes code specific to macOS or Windows gets
-#                  that OS's FULL suite instead (scripts/ci/choose-os-suite.sh).
+#                  on Windows the console-window regression test, and the
+#                  transfer coordinator's test when the change concerns it. A
+#                  pull request that changes code specific to macOS or Windows
+#                  gets that OS's FULL suite instead; a release's version bump
+#                  alone does not (scripts/ci/choose-os-suite.sh).
 #   website only   a pull request whose every changed path is under landing/
 #                  or docs/website/, none of them a website file the Rust build
 #                  reads, a symbolic link or a submodule
@@ -213,6 +215,12 @@ jobs:
           python3 -I scripts/check-workflow-hardening.py
           python3 -I scripts/check-workflow-hardening.py --self-test
           python3 -I scripts/ci/test-protoc-retry.py
+      # Which suite the macOS and Windows jobs run, and which shard runs each
+      # integration binary. A wrong answer from either skips a test in silence.
+      - name: Suite choice and integration shards
+        run: |
+          bash scripts/ci/test-choose-os-suite.sh
+          python3 -I scripts/ci/test-deal-integration-shards.py
       # The `changes` job's decision. The self test proves each rule in a
       # throwaway repository (a rename out of crates/, a folder named like the
       # site's, a website file the Rust build reads, no base commit). --check
@@ -721,13 +729,13 @@ jobs:
       # lands, and one that cannot run hermetically gets a line saying why. A
       # line naming a target that no longer exists fails the step.
       #
-      # Sharding: the remaining targets, sorted by name, are dealt round-robin
-      # across the shards (target i goes to shard i mod SHARDS, plus one; on
-      # main SHARDS is 1 and one job runs them all).
-      # Every shard computes the same list and checks the same table, so every
-      # target runs in exactly one shard. Measured on 2026-11-13 the 208
-      # binaries then ran 11.0 minutes in sequence; dealt this way the shards
-      # take about 2.4, 5.4 and 3.3 of it.
+      # Sharding: scripts/ci/deal-integration-shards.py deals the remaining
+      # targets by their recorded seconds, slowest first, each to the shard
+      # with the least work so far (on main SHARDS is 1 and one job runs them
+      # all). Every shard computes the same list and checks the same table, so
+      # every target runs in exactly one shard, and a target nobody has timed
+      # costs a default. Dealt by name in turn, the 338 binaries' 29 minutes
+      # fell 12, 12 and 5 across the shards (measured 2026-12-22).
       #
       # ⚠ Never add `--ignored` or `--include-ignored`. The live tests (real
       # providers, the vendor CLIs, llama.cpp downloads, GitHub fetches) are
@@ -778,10 +786,11 @@ jobs:
           fi
           awk 'NF { t = $1; $1 = ""; printf "not run here: %s --%s\n", t, $0 }' <<<"$excluded"
           mapfile -t run < <(comm -23 <(echo "$all") <(echo "$skip"))
+          # A failed deal has to stop the step here: with no `--test` at all,
+          # Cargo would run every test in the workspace.
+          mine=$(printf '%s\n' "${run[@]}" | python3 -IB scripts/ci/deal-integration-shards.py "$SHARD" "$SHARDS")
           args=()
-          for i in "${!run[@]}"; do
-            if [ $(( i % SHARDS )) -eq $(( SHARD - 1 )) ]; then args+=(--test "${run[$i]}"); fi
-          done
+          while IFS= read -r name; do args+=(--test "$name"); done <<<"$mine"
           echo "shard $SHARD of $SHARDS runs $(( ${#args[@]} / 2 )) of ${#run[@]} integration binaries"
           # sudo-rs ignores -E. Pass the offline build profile after dropping
           # privileges, or Cargo rebuilds with debuginfo and fills the runner.
@@ -1294,8 +1303,9 @@ jobs:
         run: cargo test --workspace --test sandbox --locked --no-fail-fast
 
   # Windows (MSVC). On a pull request: the sandbox suites (unit, integration
-  # and bounded_fs's retained-handle and ACL fixtures), the directory probes
-  # and the console-window regression test. The full suite runs on main,
+  # and bounded_fs's retained-handle and ACL fixtures), the directory probes,
+  # the console-window regression test and, when the change concerns it, the
+  # transfer coordinator's test. The full suite runs on main,
   # nightly, on a pull request labelled ci:full, and on a pull request whose
   # change touches Windows code (a Windows cfg in a diff hunk, a path naming
   # Windows, the dependency set or the toolchain; scripts/ci/choose-os-suite.sh).
@@ -1384,8 +1394,12 @@ jobs:
           BIOROUTER_DISABLE_KEYRING: "true"
         run: cargo test -p biorouter-sandbox --lib --locked --no-fail-fast
 
+      # Only on a change that concerns it, or one that could not be read:
+      # building this one library's tests was about half of the subset job.
+      # scripts/ci/choose-os-suite.sh decides, and `!= 'false'` keeps the test
+      # when the answer is missing. The full suite runs it in lib + bins.
       - name: Transfer coordinator publication on Windows
-        if: steps.suite.outputs.full != 'true'
+        if: steps.suite.outputs.full != 'true' && steps.suite.outputs.transfer != 'false'
         env:
           BIOROUTER_DISABLE_KEYRING: "true"
         run: cargo test -p biorouter --lib --locked agents::code_execution_extension::transfer::tests::coordinator_publication_uses_live_sink_identity -- --exact
