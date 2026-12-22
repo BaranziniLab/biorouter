@@ -17,11 +17,10 @@ name: Rust
 #                  the serve browser contract, the generated API contract), the
 #                  windows-gnu compile, hostname and socket gates, and on macOS
 #                  and Windows the OS-specific subset: the sandbox suites, plus
-#                  on Windows the console-window regression test, and the
-#                  transfer coordinator's test when the change concerns it. A
-#                  pull request that changes code specific to macOS or Windows
-#                  gets that OS's FULL suite instead; a release's version bump
-#                  alone does not (scripts/ci/choose-os-suite.sh).
+#                  on Windows the console-window regression test and the
+#                  transfer coordinator's test. A pull request that changes code
+#                  specific to macOS or Windows gets that OS's FULL suite
+#                  instead (scripts/ci/choose-os-suite.sh).
 #   website only   a pull request whose every changed path is under landing/
 #                  or docs/website/, none of them a website file the Rust build
 #                  reads, a symbolic link or a submodule
@@ -30,17 +29,14 @@ name: Rust
 #                  A push to main of only such paths starts no run at all
 #                  (`on.push.paths` below). frontend.yml runs the site's checks.
 #   main, nightly  all of that, plus the FULL macOS and Windows suites (lib +
-#                  bins, Ollama readiness), the linux-gnu cross check, the
-#                  ubuntu socket gate, the MSVC hostname gate and the
-#                  informational host clippy.
-#   label ci:full  a pull request carrying it gets every test of the main set,
-#                  the full macOS and Windows suites included, and a website
-#                  only one runs every Rust job too. Three gates still wait for
-#                  main, because the windows-gnu jobs already ran them on this
-#                  change or because they only inform: the ubuntu socket gate,
-#                  the host clippy and the MSVC hostname clippy. GitHub
-#                  reads labels from the event that started the run, so add the
-#                  label and then push (or dispatch this workflow on the branch).
+#                  bins, Ollama readiness, and on Windows the MSVC hostname
+#                  gate), the linux-gnu cross check, the ubuntu socket gate and
+#                  the host clippy.
+#   label ci:full  a pull request carrying it gets the main set, those two
+#                  gates included, but not the linux-gnu cross check; a website
+#                  only one runs every Rust job too. GitHub reads labels from
+#                  the event that started the run, so add the label and then
+#                  push (or dispatch this workflow on the branch).
 #
 # The required checks are `test (ubuntu-latest)`, `test (macos-latest)` and
 # `test (windows-latest)`. `test (ubuntu-latest)` is a gate job that fails
@@ -610,20 +606,21 @@ jobs:
         run: cargo test --workspace --lib --locked --no-fail-fast
 
       # The ubuntu leg of the socket gate (the `socket-gate` job runs the
-      # Windows leg on every pull request). Main, nightly and dispatches only:
-      # the gate guards a Windows property, and this leg compiles no
-      # `cfg(windows)` code. `ci:full` does not bring it to a pull request,
-      # where it took 280 s (run 50944550290) and proved nothing new.
+      # Windows leg on every pull request). Main, nightly, dispatches and
+      # `ci:full`: the gate guards a Windows property, and this leg compiles no
+      # `cfg(windows)` code.
       - name: No production socket a Windows child process can inherit
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && env.CI_FULL_SUITE == 'true' }}
+        if: ${{ !cancelled() && env.CI_FULL_SUITE == 'true' }}
         run: ./scripts/check-non-inheritable-sockets.sh
 
-      # Informational: it fails only on a compile error, which the cross check
-      # (--all-targets) and the test builds already catch on every pull
-      # request. Main, nightly and dispatches only, `ci:full` or not: it took
-      # 452 s of the same pull request run.
+      # Most of Clippy only warns here. The step fails on a compile error and on
+      # Clippy's `correctness` lints, which are errors by default. Nothing else
+      # checks those lints in code that Windows does not compile, such as
+      # `cfg(unix)`: the windows-gnu pass never sees it, and rustc does not
+      # report them. So an unlabelled pull request can bring such a lint, and
+      # main is where it shows.
       - name: clippy (host, informational until warnings are burned down)
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && env.CI_FULL_SUITE == 'true' }}
+        if: ${{ !cancelled() && env.CI_FULL_SUITE == 'true' }}
         run: cargo clippy --workspace --all-targets --locked
 
   # Three shards on a pull request, where someone waits on the run; one job
@@ -1333,11 +1330,11 @@ jobs:
 
   # Windows (MSVC). On a pull request: the sandbox suites (unit, integration
   # and bounded_fs's retained-handle and ACL fixtures), the directory probes,
-  # the console-window regression test and, when the change concerns it, the
-  # transfer coordinator's test. The full suite runs on main,
-  # nightly, on a pull request labelled ci:full, and on a pull request whose
-  # change touches Windows code (a Windows cfg in a diff hunk, a path naming
-  # Windows, the dependency set or the toolchain; scripts/ci/choose-os-suite.sh).
+  # the console-window regression test and the transfer coordinator's test. The
+  # full suite runs on main, nightly, on a pull request labelled ci:full, and on
+  # a pull request whose change touches Windows code (a Windows cfg in a diff
+  # hunk, a path naming Windows, the dependency set or the toolchain;
+  # scripts/ci/choose-os-suite.sh).
   # Nobody here develops on Windows, so that code is tested nowhere else
   # before merge. Measured 2026-11-13 the full job ran 33 minutes median on a
   # pull request: 11.5 compiling lib and bin tests, 11.1 running them.
@@ -1423,12 +1420,13 @@ jobs:
           BIOROUTER_DISABLE_KEYRING: "true"
         run: cargo test -p biorouter-sandbox --lib --locked --no-fail-fast
 
-      # Only on a change that concerns it, or one that could not be read:
-      # building this one library's tests was about half of the subset job.
-      # scripts/ci/choose-os-suite.sh decides, and `!= 'false'` keeps the test
-      # when the answer is missing. The full suite runs it in lib + bins.
+      # On every pull request that gets the subset; the full suite runs it in
+      # lib + bins. Building it is most of the subset job: the whole `biorouter`
+      # library's tests. Choosing it by path was tried and taken back on
+      # 2026-12-22: the test also runs through the session store and the
+      # extension manager, so a short list of paths would miss changes.
       - name: Transfer coordinator publication on Windows
-        if: steps.suite.outputs.full != 'true' && steps.suite.outputs.transfer != 'false'
+        if: steps.suite.outputs.full != 'true'
         env:
           BIOROUTER_DISABLE_KEYRING: "true"
         run: cargo test -p biorouter --lib --locked agents::code_execution_extension::transfer::tests::coordinator_publication_uses_live_sink_identity -- --exact
@@ -1529,12 +1527,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      # The MSVC run of the gate the `cross-check` job runs on windows-gnu for
-      # every pull request. Main, nightly and dispatches only, so a pull
-      # request that gets the full Windows suite does not run it twice (194 to
-      # 551 s here).
+      # The hostname gate (#461) on MSVC, in every full suite: main, nightly,
+      # dispatches, `ci:full`, and a pull request whose change selects it. The
+      # `cross-check` job holds the same rule on windows-gnu for every pull request.
       - name: No Windows-unsafe dependency hostname calls
-        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.suite.outputs.full == 'true' }}
+        if: ${{ !cancelled() && steps.suite.outputs.full == 'true' }}
         run: cargo clippy --workspace --lib --bins --locked -- -D clippy::disallowed_methods
 
   # ── 4. Nightly: the FULL cross BUILD. `check` cannot catch link errors

@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # Decides whether rust.yml's macOS or Windows job runs the full test suite or
-# the pull request subset, and writes `full=true|false` to GITHUB_OUTPUT. For
-# Windows it also writes `transfer=true|false`, which says whether the subset
-# runs the transfer coordinator's test.
+# the pull request subset, and writes `full=true|false` to GITHUB_OUTPUT.
 #
 #   scripts/ci/choose-os-suite.sh windows|macos
 #
@@ -24,10 +22,7 @@
 #       - the toolchain (rust-toolchain.toml, .cargo/config.toml), and on
 #         Windows the dependency set too (Cargo.lock, any Cargo.toml): a C or
 #         C++ dependency can build on mingw and fail on MSVC. A Mac needs no
-#         such rule: everyone who works here builds on one before pushing.
-#         A release's version bump is not a dependency change: the root
-#         Cargo.toml and Cargo.lock do not count when the workspace's own
-#         version is all that moved (see version_only);
+#         such rule: everyone who works here builds on one before pushing;
 #   * the change cannot be read (no base commit in the checkout). Failing
 #     toward the full suite costs time; failing toward the subset would cost
 #     coverage.
@@ -37,27 +32,14 @@
 # it, and the full suite runs again on main after merge. Integration test files
 # (crates/*/tests/) never select the suite: the few that run on macOS or
 # Windows run in the subset as well, and the rest run on ubuntu only.
-#
-# The transfer test builds the whole `biorouter` library's test binary: 6.0 to
-# 10.7 minutes of the 12.2 to 20.3 a subset job took, in nine runs between
-# 2026-12-13 and 2026-12-17. It proves one thing, that a transfer published
-# through a retained Windows handle is the file that was written. So the subset
-# runs it when the change touches the code execution extension it lives in, the
-# sandbox crate with its bounded file code (bounded_fs), the dependency set or
-# the toolchain, and whenever the change cannot be read. The full suite runs it
-# with every other lib test. scripts/ci/test-choose-os-suite.sh, in the `guards`
-# job, holds every rule here.
+# scripts/ci/test-choose-os-suite.sh, in the `guards` job, holds every rule here.
 set -euo pipefail
 
 os="${1:?usage: choose-os-suite.sh windows|macos}"
 out="${GITHUB_OUTPUT:-/dev/stdout}"
 
-# Runs unless the whole change was read and none of it concerns the transfer.
-transfer=true
-
 decide() {
   echo "full=$1" >> "$out"
-  if [ "$os" = windows ]; then echo "transfer=$transfer" >> "$out"; echo "transfer test: $transfer"; fi
   if [ "$1" = true ]; then echo "suite: full ($2)"; else echo "suite: pull request subset ($2)"; fi
   exit 0
 }
@@ -69,7 +51,6 @@ case "$os" in
     # `any(unix, windows)` and the target_os / target_family spellings.
     code_re='target_os = "windows"|target_family = "windows"|[(, !]windows[),]'
     deps_re='(^|/)(Cargo\.lock|Cargo\.toml|rust-toolchain\.toml)$|(^|/)\.cargo/config(\.toml)?$'
-    transfer_re='^crates/biorouter/src/agents/code_execution_extension(\.rs$|/)|^crates/biorouter-sandbox/'
     ;;
   macos)
     path_re='macos|darwin|apple|seatbelt'
@@ -78,42 +59,6 @@ case "$os" in
     ;;
   *) echo "usage: choose-os-suite.sh windows|macos" >&2; exit 2 ;;
 esac
-
-# The root Cargo.toml or Cargo.lock at a revision, with the workspace's own
-# version written as OWN: the `version` of [workspace.package], and in the
-# lockfile the entries with no `source` (our crates) that carry that version.
-# A registry crate that happens to share the number keeps it.
-without_own_version() {
-  local manifest version
-  manifest=$(git show "$1:Cargo.toml") || return 1
-  version=$(awk '/^\[/ { own = ($0 == "[workspace.package]") }
-    own && /^version = "[0-9][^"]*"$/ { print; exit }' <<<"$manifest")
-  [ -n "$version" ] || return 1
-  if [ "$2" = Cargo.toml ]; then
-    awk '/^\[/ { own = ($0 == "[workspace.package]") }
-      own && /^version = "/ { $0 = "version = OWN" }
-      { print }' <<<"$manifest"
-  else
-    git show "$1:$2" | awk -v version="$version" '
-      function flush(  i) {
-        for (i = 1; i <= n; i++) print (!sourced && line[i] == version) ? "version = OWN" : line[i]
-        n = sourced = 0
-      }
-      /^\[\[package\]\]$/ { flush() }
-      /^source = / { sourced = 1 }
-      { line[++n] = $0 }
-      END { flush() }'
-  fi
-}
-
-# Whether the root Cargo.toml or Cargo.lock ($1) moved only that version. A
-# file that cannot be read at either end is not a version bump.
-version_only() {
-  local before after
-  [[ "$1" == Cargo.toml || "$1" == Cargo.lock ]] || return 1
-  before=$(without_own_version "$base" "$1") && after=$(without_own_version "$head" "$1") || return 1
-  [ -n "$before" ] && [ "$before" = "$after" ]
-}
 
 [ "${CI_FULL_SUITE:-true}" = true ] && decide true "not an unlabelled pull request"
 
@@ -129,12 +74,9 @@ files=$(git -c core.quotePath=false diff --name-only --no-renames "$base" "$head
 [ -n "$files" ] || decide true "the change lists no files"
 
 hits=()
-transfer_hits=()
 while IFS= read -r f; do
   [ -n "$f" ] || continue
-  if [[ "$f" =~ ${transfer_re:-^$} ]]; then transfer_hits+=("$f"); fi
   [[ "$f" =~ ^crates/[^/]+/tests/ ]] && continue
-  if version_only "$f"; then echo "  $f (only the workspace's own version moved)"; continue; fi
   # A path names the OS only where it is code: a document or a packaging
   # workflow about Windows changes no behaviour these suites test.
   if [[ "$f" =~ ^(crates|scripts|vendor)/ ]] && [[ "$f" != *.md ]] \
@@ -151,11 +93,5 @@ done <<<"$files"
 if [ "${#hits[@]}" -gt 0 ]; then
   printf '  %s\n' "${hits[@]}"
   decide true "${#hits[@]} changed file(s) are specific to $os"
-fi
-# Every file was read, so the transfer test can follow what was found.
-if [ "${#transfer_hits[@]}" -gt 0 ]; then
-  printf '  %s (transfer test)\n' "${transfer_hits[@]}"
-else
-  transfer=false
 fi
 decide false "no changed file is specific to $os"
