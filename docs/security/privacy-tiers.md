@@ -1560,6 +1560,12 @@ private-leader/public-worker arrangement R2 names. But the prompt text *is* priv
 crossing into a public model, so the first `workspace_send_prompt` / `workspace_set_tools` from a
 given caller into a given public target raises an approval showing the exact payload.
 
+The payload is what the person saw and allowed, and the message says no more than that about where
+it came from. A chat's title is written from its contents, so a private sender's title and id stay
+out of a message to a chat that is not private: out of its text, its stored provenance and the
+notice on the target's tab (`WorkspaceClient::caller_provenance`). The sender is private by its
+stored mark or by the model of this call, and a sender that cannot be read counts as private.
+
 **The matrix.** `✓` allowed · `✓!` allowed, first crossing requires approval showing the payload ·
 `✗` refused with a teaching message · `∅` omitted from results entirely. Nine columns became four:
 with lineage gone, A and B collapse, as do D and E, and F and G — and the collapse is exactly where

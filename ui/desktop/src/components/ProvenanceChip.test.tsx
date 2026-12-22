@@ -27,6 +27,18 @@ describe('ProvenanceChip', () => {
     expect(screen.getByText(/injected by another agent/i)).toBeTruthy();
   });
 
+  it('shows no id, link or empty label when neither id nor name survived', async () => {
+    render(<ProvenanceChip provenance={{ kind: 'agent_injection' }} />);
+    const chip = document.querySelector('[data-provenance-kind]') as HTMLElement;
+    expect(chip).toHaveTextContent(/^Injected by another agent$/i);
+    expect(chip.closest('a')).toBeNull();
+    expect(chip.querySelector('a, button')).toBeNull();
+    await userEvent.setup().tab();
+    const tip = await screen.findByRole('tooltip');
+    expect(tip).not.toHaveTextContent('(');
+    expect(tip).not.toHaveTextContent(/undefined|null/);
+  });
+
   it('labels the context a spawning session handed down', () => {
     render(<ProvenanceChip provenance={{ kind: 'spawn_context', fromSessionId: 's-parent' }} />);
     expect(screen.getByText(/spawn context/i)).toBeTruthy();

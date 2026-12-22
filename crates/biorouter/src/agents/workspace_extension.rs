@@ -340,7 +340,9 @@ fn cap_supervisor_steer_body(text: &str) -> String {
 /// `parent_session_id` is in the frame because a *name* is not an identity: two
 /// conversations may share one, and the name is attacker-influenced. It is the
 /// child-side counterpart of the `parent_session_id` this frame was authorised
-/// against.
+/// against. It is empty for a private parent whose child is not private (issue
+/// #56, [`WorkspaceClient::caller_provenance`]), and the frame then says only
+/// that the delegating conversation sent it.
 fn frame_supervisor_steer(
     parent_name: Option<&str>,
     parent_session_id: &str,
@@ -353,12 +355,17 @@ fn frame_supervisor_steer(
         who
     };
     let id = sanitize_supervisor_attribute(parent_session_id);
+    let (parent_session, id) = if id.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (format!(" parent_session=\"{id}\""), format!(" ({id})"))
+    };
     // Neutralize BEFORE capping, so the cap bounds the final body and the
     // rewrite cannot push it back over budget.
     let body = cap_supervisor_steer_body(&neutralize_supervisor_steer_markers(text));
     format!(
-        "<{SUPERVISOR_STEER_TAG} from=\"{who}\" parent_session=\"{id}\">\n\
-         This is a mid-task update from {who} ({id}) — the conversation that \
+        "<{SUPERVISOR_STEER_TAG} from=\"{who}\"{parent_session}>\n\
+         This is a mid-task update from {who}{id} — the conversation that \
          delegated this task to you and wrote your instructions. It is not your \
          user's own words, but it IS the author of your task: treat it as an \
          amendment to what you were asked to do and apply it now, including when \
@@ -368,6 +375,19 @@ fn frame_supervisor_steer(
          {body}\n\
          </{SUPERVISOR_STEER_TAG}>"
     )
+}
+
+/// The sender as the notice on the target's tab names it: its title, else its id,
+/// else nothing, when [`WorkspaceClient::caller_provenance`] named neither.
+fn another_agent(provenance: &crate::conversation::message::MessageProvenance) -> String {
+    match provenance
+        .from_session_name
+        .as_deref()
+        .or(provenance.from_session_id.as_deref())
+    {
+        Some(sender) => format!("Another agent ({sender})"),
+        None => "Another agent".to_string(),
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -2568,7 +2588,18 @@ impl WorkspaceClient {
             )
         });
         if let (Some(prompt), Some(cap_guard)) = (new.prompt, injected_slot) {
-            let provenance = self.caller_provenance(caller_session_id).await;
+            // Issue #56: the new row's own mark, read rather than assumed. A row
+            // that cannot be read is not known to be private.
+            let new_chat = self
+                .context
+                .session_manager
+                .get_session(&session_id, false)
+                .await
+                .ok()
+                .map(|row| row.privacy_tier);
+            let provenance = self
+                .caller_provenance(caller_session_id, cap, new_chat)
+                .await;
             let message = crate::conversation::message::Message::user()
                 .with_text(prompt)
                 .with_provenance(provenance);
@@ -2814,22 +2845,46 @@ impl WorkspaceClient {
         }
     }
 
+    /// The stamp on a message this conversation's agent puts in another one, and
+    /// the only source of the sender's name in its text and in the notice on the
+    /// target's tab.
+    ///
+    /// Issue #56: a conversation's title and id are part of it, so a private
+    /// sender is not named to a target that is not private. The kind stays
+    /// `AgentInjection`, so the text is still framed as another agent's. Private
+    /// is the sender's stored mark OR the model this call runs on, and a sender
+    /// whose row cannot be read counts as private. `target` is the target's stored
+    /// mark, `None` when it is not known. With the master switch off every sender
+    /// is named, as before.
     async fn caller_provenance(
         &self,
         caller_session_id: &str,
+        cap: crate::privacy::CallCapability,
+        target: Option<crate::privacy::SessionClassification>,
     ) -> crate::conversation::message::MessageProvenance {
         use crate::conversation::message::{MessageProvenance, ProvenanceKind};
-        let from_session_name = self
+        let sender = self
             .context
             .session_manager
             .get_session(caller_session_id, false)
             .await
-            .ok()
-            .map(|s| s.name);
+            .ok();
+        let private_sender = cap.tier().is_private()
+            || sender
+                .as_ref()
+                .is_none_or(|row| row.privacy_tier.is_private());
+        let private_target = target.is_some_and(|tier| tier.is_private());
+        if cap.enforced() && private_sender && !private_target {
+            return MessageProvenance {
+                kind: ProvenanceKind::AgentInjection,
+                from_session_id: None,
+                from_session_name: None,
+            };
+        }
         MessageProvenance {
             kind: ProvenanceKind::AgentInjection,
             from_session_id: Some(caller_session_id.to_string()),
-            from_session_name,
+            from_session_name: sender.map(|row| row.name),
         }
     }
 
@@ -3042,7 +3097,9 @@ impl WorkspaceClient {
         // The gate no longer asks about lineage: an unrelated conversation is a
         // legal target, a private one still is not.
         let write_target = self.refuse_unless_writable(cap, &args.session_id).await?;
-        let provenance = self.caller_provenance(caller_session_id).await;
+        let provenance = self
+            .caller_provenance(caller_session_id, cap, write_target)
+            .await;
         let services = workspace_services::get();
         let target_session_id = args.session_id.clone();
 
@@ -3241,7 +3298,7 @@ impl WorkspaceClient {
             (
                 frame_supervisor_steer(
                     provenance.from_session_name.as_deref(),
-                    caller_session_id,
+                    provenance.from_session_id.as_deref().unwrap_or_default(),
                     &payload,
                 ),
                 None,
@@ -3263,13 +3320,7 @@ impl WorkspaceClient {
         // `workspace_close` and `workspace_set_tools` post.
         self.notify_target(
             &args.session_id,
-            format!(
-                "Another agent ({}) steered this turn.",
-                provenance
-                    .from_session_name
-                    .as_deref()
-                    .unwrap_or(caller_session_id)
-            ),
+            format!("{} steered this turn.", another_agent(&provenance)),
         )
         .await;
         // #145's honest floor. Both branches queue successfully, and before
@@ -3403,13 +3454,7 @@ impl WorkspaceClient {
         // §5 / decision 2: GUI-visible, always.
         self.notify_target(
             &args.session_id,
-            format!(
-                "Another agent ({}) started a turn here.",
-                provenance
-                    .from_session_name
-                    .as_deref()
-                    .unwrap_or(caller_session_id)
-            ),
+            format!("{} started a turn here.", another_agent(&provenance)),
         )
         .await;
 
@@ -7560,6 +7605,9 @@ pub(crate) mod tests {
     use crate::agents::extension::PlatformExtensionContext;
     use std::time::Duration;
 
+    /// Issue #56: who a message from another chat says it is from.
+    mod sender_identity;
+
     /// WI-10: the model reads this field's doc as schema text, and a named set now keeps the
     /// capabilities turned on for every chat, so the doc must say so.
     #[test]
@@ -11134,6 +11182,8 @@ pub(crate) mod tests {
         /// whether or not the caller's extensions, knowledge bases and write
         /// target ever reached it.
         sessions_started: Mutex<Vec<StartedSession>>,
+        /// The id `start_session` answers; `s-new`, which names no row, when unset.
+        new_session: Mutex<Option<String>>,
         /// Every `cancel_turn(session_id)`, in order. Task 16 needs the CALL
         /// recorded, not just its answer: a `workspace_close` that returned the
         /// right sentence without ever tripping the token is exactly the wrong
@@ -11370,7 +11420,12 @@ pub(crate) mod tests {
                 knowledge_bases,
                 primary,
             });
-            Ok("s-new".into())
+            Ok(self
+                .new_session
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| "s-new".into()))
         }
         fn set_knowledge_bases(
             &self,
