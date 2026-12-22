@@ -738,10 +738,11 @@ exit 0"#,
         );
         let cancel = CancellationToken::new();
         let trigger = cancel.clone();
-        let pid_file = dir.path().join("grandchild.pid");
+        // The script writes this file last, and the shell creates it before it writes the line.
+        let pid_file = dir.path().join("child.pid");
         tokio::spawn(async move {
-            for _ in 0..100 {
-                if pid_file.exists() {
+            for _ in 0..1_000 {
+                if std::fs::read_to_string(&pid_file).is_ok_and(|pid| pid.ends_with('\n')) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;

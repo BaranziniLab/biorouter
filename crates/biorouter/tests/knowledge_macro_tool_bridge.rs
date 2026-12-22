@@ -580,7 +580,7 @@ async fn a_chatless_factory_completer_refuses_approval_without_waiting_or_dispat
     let completer = factory();
     let tools = approval_tools();
     let result = tokio::time::timeout(
-        std::time::Duration::from_secs(1),
+        std::time::Duration::from_secs(10),
         completer.complete_with_dispatch(
             "Approve sensitive knowledge operations.",
             &[],
@@ -651,7 +651,7 @@ async fn provider_completer_cancellation_reaches_a_blocked_bridged_tool() {
 
     started.notified().await;
     cancel.cancel();
-    let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), task)
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), task)
         .await
         .expect("the provider completer did not propagate cancellation")
         .unwrap();

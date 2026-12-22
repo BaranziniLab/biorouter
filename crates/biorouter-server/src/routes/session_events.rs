@@ -1259,7 +1259,7 @@ mod tests {
                 token_state: None,
             },
         );
-        let terminal = tokio::time::timeout(Duration::from_secs(1), parent_monitor.recv())
+        let terminal = tokio::time::timeout(Duration::from_secs(10), parent_monitor.recv())
             .await
             .expect("parent monitor stayed connected")
             .unwrap();

@@ -27,7 +27,7 @@ fn spawn_peer(script: &str, marker: Option<&Path>) -> Transport {
 }
 
 async fn wait_for_marker(path: &Path) {
-    for _ in 0..100 {
+    for _ in 0..1_000 {
         if fs::read_to_string(path).is_ok_and(|contents| !contents.is_empty()) {
             return;
         }

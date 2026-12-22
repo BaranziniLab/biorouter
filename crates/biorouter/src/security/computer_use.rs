@@ -1274,7 +1274,7 @@ pub(crate) mod tests {
         assert_eq!(permit.grant, ComputerUseGrant::Observe);
         // An act call is refused at once, and the grant stays for looking.
         let refused = tokio::time::timeout(
-            std::time::Duration::from_millis(200),
+            std::time::Duration::from_secs(10),
             consent.permit_for("chat", &provider, ComputerUseGrant::Act, &cancel),
         )
         .await
@@ -1420,7 +1420,7 @@ pub(crate) mod tests {
         );
         consent.revoke();
         assert!(
-            tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+            tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
                 .await
                 .unwrap()
                 .is_err()

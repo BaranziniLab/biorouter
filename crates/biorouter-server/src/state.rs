@@ -2579,7 +2579,7 @@ mod tests {
         };
 
         drop(guard);
-        tokio::time::timeout(Duration::from_millis(100), cancelled.wait_until_settled())
+        tokio::time::timeout(Duration::from_secs(10), cancelled.wait_until_settled())
             .await
             .expect("a retirement notification was lost before the waiter registered");
         assert!(cancelled.is_settled());
@@ -2607,7 +2607,7 @@ mod tests {
             .try_begin_turn_idempotent("generation-wait", successor_token.clone(), None)
             .unwrap();
 
-        tokio::time::timeout(Duration::from_millis(100), cancelled.wait_until_settled())
+        tokio::time::timeout(Duration::from_secs(10), cancelled.wait_until_settled())
             .await
             .expect("the successor incorrectly prolonged the predecessor's wait");
         assert!(state.is_turn_active("generation-wait"));

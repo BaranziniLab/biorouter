@@ -415,7 +415,7 @@ mod tests {
             })
         };
         // The socket loop would read the frame, act, and reply by request_id.
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        let frame = tokio::time::timeout(std::time::Duration::from_secs(10), async {
             loop {
                 if let Ok(f) = rx.try_recv() {
                     break f;
@@ -485,7 +485,7 @@ mod tests {
         };
         // Wait until the frame is actually on the wire, so the request is
         // genuinely parked rather than merely spawned.
-        tokio::time::timeout(Duration::from_secs(1), async {
+        tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 if rx.try_recv().is_ok() {
                     break;

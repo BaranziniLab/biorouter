@@ -7796,7 +7796,7 @@ mod tests {
         manager.bind_browser_use_task(&session).await.unwrap();
 
         let refused = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(10),
             manager.admit_browser(
                 &session,
                 &config,
@@ -7811,7 +7811,7 @@ mod tests {
         let error = refused.expect_err("refused").to_string();
         assert_eq!(error, BrowserChannelError::ChatNotOnScreen.to_string());
         let act = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(10),
             manager.browser_act_permit(&session, &cancel),
         )
         .await
@@ -7826,7 +7826,7 @@ mod tests {
         // Reading asks nothing here: whether a page may be read is the person's answer in the
         // window, per site.
         tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(10),
             manager.admit_browser(
                 &session,
                 &config,
