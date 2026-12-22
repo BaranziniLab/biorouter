@@ -549,9 +549,13 @@ jobs:
   # ── Jupyter AI package ───────────────────────────────────────────────────
   # integrations/jupyter-ai is Python and builds nothing from the desktop app or
   # the Rust workspace. Its tests start a stand-in for `biorouter acp`, so no
-  # model, key or Biorouter binary is needed. The versions are fixed in
-  # tests/constraints.txt, so a new release on PyPI cannot turn a pull request
-  # red. Until 2026-12-21 these tests ran only in the release smoke workflow.
+  # model, key or Biorouter binary is needed. tests/constraints.txt fixes the
+  # version of every package the tests run with, so a new release of one of
+  # those on PyPI cannot turn a pull request red. It does not reach the build:
+  # pip installs the build backend (`hatchling>=1.27` in pyproject.toml) and what
+  # that needs at their newest versions on every run, and setup-python picks the
+  # Python 3.12 patch release and its pip. A new release of any of those still
+  # can. Until 2026-12-21 these tests ran only in the release smoke workflow.
   jupyter-package:
     name: Jupyter AI package
     runs-on: ubuntu-latest

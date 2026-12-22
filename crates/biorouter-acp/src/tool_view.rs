@@ -71,13 +71,13 @@ pub(crate) fn named_file(request: &ToolRequest) -> Vec<ToolCallLocation> {
 }
 
 /// Whether `path` can be shown as it is: one line, nothing a reader cannot see, no credential and
-/// no web address.
+/// no web address. U+2028 and U+2029 break a line but are not control characters.
 pub(crate) fn is_plain_path(path: &str) -> bool {
     !path.trim().is_empty()
         && path.chars().count() <= MAX_PATH_CHARS
-        && !path
-            .chars()
-            .any(|c| c.is_control() || is_invisible_formatting(c))
+        && !path.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || is_invisible_formatting(c)
+        })
         && !path.contains("://")
         && redact_text(path).is_none()
 }
@@ -330,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn a_path_with_characters_nobody_can_see_is_not_shown() {
+    fn a_path_with_a_line_break_or_characters_nobody_can_see_is_not_shown() {
         let shown = |path: &str| {
             let arguments = json!({"command": "view", "path": path});
             named_file(&request(TEXT_EDITOR, arguments)).len()
@@ -338,6 +338,9 @@ mod tests {
         assert_eq!(shown("data/\u{e9}t\u{e9} 1.csv"), 1);
         for path in [
             "a\nb.csv",
+            "a\u{85}b.csv",
+            "a\u{2028}b.csv",
+            "a\u{2029}b.csv",
             "a\u{200b}b.csv",
             "a\u{2060}b.csv",
             "a\u{feff}b.csv",
