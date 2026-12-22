@@ -7,12 +7,18 @@ Web & Documents (`webdocuments`) supplies five built-in tools independently of t
 | `web_scrape` | Fetch a known HTTP(S) URL, return content, and cache the response. |
 | `xlsx_tool` | Read and update Excel workbooks. |
 | `docx_tool` | Extract, create, and update Word documents. |
-| `pdf_tool` | Extract PDF text and images. |
+| `pdf_tool` | Extract PDF text and images. It names the pages it could not read. |
 | `cache` | List, view, delete, and clear cached files. |
 
 Enable it in Settings → Advanced → New chats start with or `biorouter configure`. Use the advertised schemas and existing file/privacy permissions. Fetching a known URL does not require desktop control or Biorouter Copilot approval. Document and cache mutations retain their ordinary approval rules. Cached files live in `<cache>/computer_controller` (the folder name is older than this extension), which follows `BIOROUTER_PATH_ROOT` like every other app folder; the `cache` tool's clear removes that folder and makes it again (`documents_cache_dir`, `crates/biorouter-mcp/src/webdocuments/mod.rs:440`).
 
 The tools now use `webdocuments__` names (or the `webdocuments` JavaScript module). The former `computercontroller__` names do not forward. [Biorouter Copilot](computer-controller.md) handles native application interaction and screenshots; [Developer](developer.md) handles code and ordinary files.
+
+## Scanned PDFs
+
+`extract_text` reads a PDF's text layer. A scanned page has none, so the result says which pages were not read, and asks the agent to look at their pictures and not to guess. `extract_images` saves each page's pictures: JPEG and JPEG 2000 as they are, and plain pixels as PNG. It names every picture it could not save, with the reason. Fax (CCITT) and JBIG2 scans are named and not converted. Open such a file in the side panel, or save its pages as images first.
+
+A page whose font has its own numbering for letters is reported as unread, because its letters would come out wrong.
 
 ## Which addresses `web_scrape` reaches
 
