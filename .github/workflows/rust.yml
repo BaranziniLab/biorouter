@@ -200,6 +200,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cross recipes have not drifted / glibc floor pin intact
         run: ./scripts/check-no-cross-drift.sh
+      - name: Both Windows GNU checks run and report failures
+        run: python3 -I scripts/ci/test-check-windows-gnu.py
       - name: Tracked tree names neither the retired upstream nor its publisher
         run: ./scripts/check-no-goose-block.sh
       # Every workflow has a top-level permissions block that writes nothing (a
@@ -400,26 +402,12 @@ jobs:
           case "${{ matrix.target }}" in
             x86_64-unknown-linux-gnu)
               cross_linux  "cargo check --workspace --all-targets --locked" /cross-target ;;
+            # Share setup with the hostname check (#461). The wrapper runs
+            # both gates even if cargo check fails and reports each status.
             x86_64-pc-windows-gnu)
-              cross_windows "cargo check --workspace --all-targets --locked" /cross-target ;;
+              cross_windows "bash ./scripts/ci/check-windows-gnu.sh" /cross-target ;;
+            *) echo "::error::Unexpected cross-check target"; exit 2 ;;
           esac
-
-      # No dependency may call a hostname API that spawns HOSTNAME.EXE without
-      # CREATE_NO_WINDOW (#461): clippy's `disallowed_methods`, configured by
-      # the repository's clippy.toml, denied. It ran on the native Windows job
-      # until 2026-11-13 and moved here, onto the target we ship, because it
-      # cost the Windows pull request job 4 minutes there and reuses this
-      # job's dependency checks here. The native Windows job still runs it on
-      # main and nightly, so MSVC keeps a run. `!cancelled()`: a failed
-      # `cargo check` above must not hide a site this gate would report.
-      - name: No Windows-unsafe dependency hostname calls (${{ matrix.target }})
-        if: matrix.target == 'x86_64-pc-windows-gnu' && !cancelled()
-        run: |
-          set -euo pipefail
-          export CROSS_REGISTRY_MOUNT="$PWD/.cross-cache/registry"
-          export CROSS_TARGET_MOUNT="$PWD/.cross-cache/target/${{ matrix.target }}"
-          . scripts/cross-env.sh
-          cross_windows "./scripts/ci/clippy-disallowed-methods.sh" /cross-target
 
   # The socket gate for the target where the bug it guards against lives:
   # `cfg(windows)` production code is compiled only here, so a Windows-only
