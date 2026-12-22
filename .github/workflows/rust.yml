@@ -295,9 +295,12 @@ jobs:
 
       # The Docker image's Rust build fits the 16 GB runners that build it nightly: the
       # builder links only the binaries the image ships, and with no fat LTO (one fat LTO
-      # link held 17 GB to 18 GB on linux/arm64). Here as well as in docker-image.yml, so a
-      # pull request that breaks it hears so on the day, not the night after it merges.
-      - name: Docker build fits its runners
+      # link held 17 GB to 18 GB on linux/arm64). Its web build also has every file it reads:
+      # a source in ui/desktop that reads a file from crates/ needs a COPY line, which every
+      # full checkout hides (scripts/check-docker-web-inputs.py). Here as well as in
+      # docker-image.yml, so a pull request that breaks either hears so on the day, not the
+      # night after it merges.
+      - name: Docker build fits its runners and copies its web inputs
         run: |
           ./scripts/check-docker-build.sh
           ./scripts/check-docker-build.sh --self-test
