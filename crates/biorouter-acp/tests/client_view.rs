@@ -31,6 +31,8 @@ type Reply = Result<Vec<Message>, ProviderError>;
 struct Scripted {
     replies: Mutex<VecDeque<Reply>>,
     requests: Mutex<Vec<Vec<Message>>>,
+    /// The instructions of the last request.
+    system: Mutex<String>,
     /// A permit is taken before each answer, so a test can hold a turn open.
     answers: Semaphore,
 }
@@ -40,6 +42,7 @@ impl Scripted {
         Arc::new(Self {
             replies: Mutex::new(replies.into()),
             requests: Mutex::default(),
+            system: Mutex::default(),
             answers: Semaphore::new(1000),
         })
     }
@@ -48,6 +51,7 @@ impl Scripted {
         Arc::new(Self {
             replies: Mutex::new(replies.into()),
             requests: Mutex::default(),
+            system: Mutex::default(),
             answers: Semaphore::new(0),
         })
     }
@@ -94,10 +98,11 @@ impl Provider for Scripted {
 
     async fn stream(
         &self,
-        _system: &str,
+        system: &str,
         messages: &[Message],
         _tools: &[Tool],
     ) -> Result<MessageStream, ProviderError> {
+        *self.system.lock().unwrap() = system.to_owned();
         self.requests.lock().unwrap().push(messages.to_vec());
         self.answers.acquire().await.unwrap().forget();
         let reply = self.replies.lock().unwrap().pop_front();
@@ -191,14 +196,14 @@ impl Client {
             .unwrap(),
         );
         let mut client = Self::connect(agent, folder, vec![work, data]);
-        let opened = client
-            .request(
-                "session/new",
-                json!({"cwd": client.folder, "mcpServers": []}),
-            )
-            .await;
-        client.session = opened["sessionId"].as_str().unwrap().to_owned();
+        client.new_chat(json!([])).await;
         client
+    }
+
+    async fn new_chat(&mut self, servers: Value) {
+        let params = json!({"cwd": self.folder, "mcpServers": servers});
+        let opened = self.request("session/new", params).await;
+        self.session = opened["sessionId"].as_str().unwrap().to_owned();
     }
 
     fn connect(
@@ -360,6 +365,11 @@ fn last(update: &[&Value], field: &str) -> Value {
 }
 
 const END: &str = "org.biorouter/turn-end";
+
+// Each extension here is a shell script.
+#[cfg(unix)]
+#[path = "client_view/extensions.rs"]
+mod extensions;
 
 // ---- How a turn ended ----
 

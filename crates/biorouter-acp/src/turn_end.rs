@@ -73,15 +73,27 @@ impl Aborted {
             | TurnAbortCode::OutputRecoveryExhausted { .. }
             | TurnAbortCode::SignedReplayInvalidated => false,
         };
-        Meta::from_iter([(
-            META_KEY.to_owned(),
-            json!({
-                "outcome": "failed",
-                "code": self.code.wire_code(),
-                "retryable": retryable,
-            }),
-        )])
+        failed(self.code.wire_code(), retryable)
     }
+}
+
+fn failed(code: &str, retryable: bool) -> Meta {
+    Meta::from_iter([(
+        META_KEY.to_owned(),
+        json!({"outcome": "failed", "code": code, "retryable": retryable}),
+    )])
+}
+
+/// The words and the value for a turn that never began, because an idle chat's tools did not
+/// start again.
+pub(crate) fn not_started_again() -> (SessionUpdate, Meta) {
+    (
+        line(
+            "This chat had been idle, and its tools did not start again. Your message was not \
+             sent. Send it again, or open a new chat if that does not help.",
+        ),
+        failed("tools_not_started", true),
+    )
 }
 
 #[cfg(test)]

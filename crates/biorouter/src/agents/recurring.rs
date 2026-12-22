@@ -179,6 +179,12 @@ fn slash_verb_out_of_reach(command: &str, id: &str) -> String {
 }
 
 impl Agent {
+    /// Whether this agent started a scheduler of its own for `/loop` or `/schedule`. Its jobs
+    /// run only while the agent lives.
+    pub fn runs_a_scheduler(&self) -> bool {
+        self.fallback_scheduler.initialized()
+    }
+
     /// The scheduler service: the injected one when available (server/GUI),
     /// otherwise a lazily-created in-process [`crate::scheduler::Scheduler`]
     /// over the default storage, so `/loop` and `/schedule` also work in

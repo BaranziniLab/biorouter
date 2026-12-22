@@ -38,6 +38,7 @@ use crate::action_required_manager::ActionRequiredManager;
 use crate::agents::budget::{BudgetAction, BudgetTracker, ReplyBudget};
 use crate::agents::effort::ReasoningEffort;
 use crate::agents::extension::{ExtensionConfig, ExtensionResult, ToolInfo};
+use crate::agents::extension_limit::ExtensionLimit;
 use crate::agents::extension_manager::{
     get_parameter_names, normalize, resolve_bundled_extension, BundledExtensionTarget,
     ExtensionManager,
@@ -5280,6 +5281,9 @@ pub struct AgentConfig {
     /// — process-wide, for every other agent in the binary, and in one case
     /// without ever removing it. See `docs/testing/process-global-state.md`.
     pub allow_project_hooks: Option<bool>,
+    /// The only extensions this agent, and any subagent it starts, may hold.
+    /// `None` leaves the choice to the profile and the chat.
+    pub extension_limit: Option<Arc<ExtensionLimit>>,
 }
 
 impl AgentConfig {
@@ -5295,6 +5299,7 @@ impl AgentConfig {
             scheduler_service,
             biorouter_mode: ModeCell::new(biorouter_mode),
             allow_project_hooks: None,
+            extension_limit: None,
         }
     }
 
@@ -5303,6 +5308,13 @@ impl AgentConfig {
     #[must_use]
     pub fn with_project_hooks(mut self, allow: bool) -> Self {
         self.allow_project_hooks = Some(allow);
+        self
+    }
+
+    /// Allow only the extensions `limit` names.
+    #[must_use]
+    pub fn with_extension_limit(mut self, limit: ExtensionLimit) -> Self {
+        self.extension_limit = Some(Arc::new(limit));
         self
     }
 }
@@ -7877,7 +7889,8 @@ impl Agent {
         // The store `WorkspaceMutationInspector`'s pre-flight resolves targets
         // in — this agent's own, which is the one its workspace handler reads.
         let inspector_sessions = Arc::clone(&config.session_manager);
-        let manager = ExtensionManager::new(provider.clone(), session_manager);
+        let manager = ExtensionManager::new(provider.clone(), session_manager)
+            .with_extension_limit(config.extension_limit.clone());
         let extension_manager = Arc::new(if client_extensions_only {
             manager.with_client_extensions_only()
         } else {
@@ -13724,6 +13737,9 @@ impl Agent {
                 crate::agents::subagent_presets::SEALED_REFUSAL.to_string(),
             ));
         }
+        self.extension_manager
+            .within_limit(&extension)
+            .map_err(crate::agents::extension::ExtensionError::ConfigError)?;
         match &extension {
             ExtensionConfig::Frontend {
                 tools,
@@ -13827,6 +13843,15 @@ impl Agent {
         // offered the generic `subagent` tool — see `subagent_tool_enabled`.
         if self.extension_manager.client_extensions_only()
             || !self.subagent_tool_enabled.load(Ordering::Relaxed)
+        {
+            return false;
+        }
+        // The spawn tool is Workspace Control's, so a list that leaves it out has none.
+        if self
+            .config
+            .extension_limit
+            .as_ref()
+            .is_some_and(|limit| !limit.allows_bundled(Self::SPAWN_EXTENSION))
         {
             return false;
         }

@@ -9,9 +9,43 @@ Use [`biorouter acp`](../cli/command-reference.md#acp) to host a Biorouter agent
 ## Choose the tool source
 
 - Use `biorouter acp` for an editor or the [Jupyter AI persona](jupyter-ai-persona.md) that should inherit enabled profile extensions.
+- Use `biorouter acp --only-extensions developer,todo` to load only some of the enabled profile extensions. See [Limit the profile's extensions](#limit-the-profiles-extensions).
 - Use `biorouter acp --extensions client-only` when the host determines the tool set, for example a graph explorer. This skips profile extensions even when the host sends an empty list. It still uses the configured model provider and the usual permission checks. Only pass trusted server commands and endpoints. This mode also excludes Biorouter’s Code Execution wrapper and automatic helpers. It does not change features built into the selected model provider.
 
 Give each session the **complete** `mcpServers` list on both `session/new` and `session/load`. Use unique server names within a session, including profile extensions in the default mode. Resolve conflicts before retrying. Different sessions in the same process can reuse a name with different connections. Loading a chat restores history and uses the newly supplied servers. Previous messages and tool results may still describe the old graph. Start a new chat when switching projects.
+
+### Limit the profile's extensions
+
+`--only-extensions` takes a comma-separated list of names or IDs, as the Extensions page and `config.yaml` show them. It can only take away:
+
+- An extension that is switched off in Biorouter stays off, even if the list names it. The log says so.
+- Built-in capabilities count too. For example, leave out `workspace` and the agent has no subagents. Leave out `skills` and it has no skills.
+- An empty value loads no profile extensions.
+- A name that Biorouter does not have stops the launch with a message on stderr that lists the names it does have.
+- The agent cannot add an extension that is not on the list during a chat, and its subagents cannot either.
+- MCP servers in `mcpServers` still load.
+
+The list applies to every chat of that process. It limits tools and is not a sandbox: an agent with a shell can still run programs. A job that the agent puts on Biorouter's schedule runs later as a chat of its own, with the profile's extensions.
+
+The flag conflicts with `--extensions client-only`, `--with-builtin` and `--ws`.
+
+### What a saved chat reopens with
+
+Each chat keeps its own extensions. A new chat starts with the enabled profile extensions, read when the chat opens. If the person or the agent switches one off in that chat, it stays off when `session/load` opens the chat again. An extension installed later is not added to an older chat, and neither is one that `--only-extensions` left out when the chat was created. To give the chat one of those, ask the agent to enable it or switch it on for that chat in the Biorouter app.
+
+A saved chat never brings back an extension that has since been switched off in Biorouter or left out of `--only-extensions`. The chat keeps its choice, so the extension returns when it is allowed again. A chat with no saved list, as most from before Biorouter 1.96.1 are, opens with the profile's extensions.
+
+### When an extension does not start
+
+The chat opens without it. The next prompt begins with one notice that names each extension that failed and gives a short reason. The same failure is not repeated in other chats of that process. A server from `mcpServers` that fails still refuses `session/new` or `session/load`.
+
+### Idle chats
+
+An extension is usually a program that runs as long as its chat is open. When a chat has had no turn for 30 minutes, Biorouter stops its extensions, including the servers from `mcpServers`. The session stays open. The next prompt starts them again with the same model, folder, approval mode and extensions, so its first reply can take longer. Anything a server kept only in memory is gone.
+
+If a server from `mcpServers` does not start again, the prompt answers `end_turn` with the code `tools_not_started`, and the chat says that the message was not sent. The next prompt tries again.
+
+A chat keeps its extensions while it has a running turn, a waiting approval, a background job or a schedule of its own. If a job outlasts its turn, the chat keeps them until a later turn has ended with no job running.
 
 ## Connect and start a chat
 
@@ -42,6 +76,8 @@ Use the returned `sessionId` in place of `s1` below. Wait for each response befo
 ```json
 {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"Which records link to the selected node?"}]}}
 ```
+
+Biorouter tells the model that the person reads the chat in another program, so it does not point to parts of the Biorouter app. The model also learns that the shell and file tools start in the chat's `cwd`. Your own server may resolve relative paths from another folder, so say so in its tool descriptions or use absolute paths. A client that sets `BIOROUTER_ACP_CLIENT=jupyter-ai` gets a note about JupyterLab: notebook tools resolve relative paths from the folder JupyterLab was started in.
 
 Pass current graph, selection and mode on each turn as needed. MCP initialization instructions can be filtered or shortened. Keep credentials out of messages, labels, command arguments and logs. Supply connection secrets through dedicated server headers or environment fields on each connection.
 
@@ -160,7 +196,7 @@ The proposed policy is pending maintainer approval. For planned breaking changes
 
 Clients should ignore unknown optional fields and check capabilities on every launch. New optional fields, additional methods and corrections to behavior outside this contract can ship without a deprecation window.
 
-When upgrading a client built against Biorouter 1.95.0 or earlier, check `biorouter acp --help` for `client-only` before depending on it. On older builds, use a dedicated profile without overlapping extensions and a new process for each graph. If isolation is required, refuse to start on an unsupported build. Replace local model-file lookups with the returned model option. If absent, show “Biorouter default” and omit the selector. Keep titles local when the title capability is absent.
+When upgrading a client built against Biorouter 1.95.0 or earlier, check `biorouter acp --help` for `client-only` before depending on it. `--only-extensions` is new in 1.96.1, and an older build refuses it at launch. On older builds, use a dedicated profile without overlapping extensions and a new process for each graph. If isolation is required, refuse to start on an unsupported build. Replace local model-file lookups with the returned model option. If absent, show “Biorouter default” and omit the selector. Keep titles local when the title capability is absent.
 
 There are no scheduled removals.
 

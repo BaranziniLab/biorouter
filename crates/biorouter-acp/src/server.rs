@@ -1,17 +1,19 @@
 use anyhow::Result;
 use biorouter::agents::extension::{Envs, PLATFORM_EXTENSIONS};
+use biorouter::agents::extension_limit::name_is;
 use biorouter::agents::{
     normalize, Agent, AgentConfig, AgentEvent, ExtensionConfig, SessionConfig,
 };
 use biorouter::config::paths::Paths;
 use biorouter::config::permission::PermissionManager;
-use biorouter::config::Config;
+use biorouter::config::{BioRouterMode, Config};
 use biorouter::conversation::message::{
     ActionRequiredData, Message, MessageContent, SystemNotificationType,
 };
 use biorouter::guardrails::secret_output::redact_text;
 use biorouter::mcp_utils::ToolResult;
 use biorouter::providers::create;
+use biorouter::session::extension_data::{EnabledExtensionsState, ExtensionState};
 use biorouter::session::session_manager::FixedProviderHost;
 use biorouter::session::{Session, SessionManager, WorkingDirUpdate};
 use rmcp::model::{CallToolResult, RawContent, ResourceContents, Role};
@@ -34,13 +36,15 @@ use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt 
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
+use crate::roster::{Failure, Profile, Roster};
+
 #[path = "protocol.rs"]
 mod protocol;
 #[path = "transport.rs"]
 mod transport;
 
 const ACP_CLIENT_ENV: &str = "BIOROUTER_ACP_CLIENT";
-const JUPYTER_AI_CLIENT: &str = "jupyter-ai";
+pub(crate) const JUPYTER_AI_CLIENT: &str = "jupyter-ai";
 const ACP_DICTATE_DESCRIPTION: &str = "How to dictate into this editor";
 const MSG_ACP_DICTATE: &str = "To dictate, use Dictate to clipboard in the Biorouter app or run `biorouter dictate --copy`, then paste. Your system's own dictation also works, without your Biorouter dictionary.";
 const MSG_ACP_NOTE: &str = "(An audio clip was attached here. Biorouter does not take audio from this editor, so the clip was left out. To dictate, use Dictate to clipboard in the Biorouter app or run `biorouter dictate --copy`, then paste. Your system's own dictation also works, without your Biorouter dictionary.)";
@@ -83,8 +87,27 @@ fn new_session_dir(requested: &std::path::Path) -> std::path::PathBuf {
 /// Messages one chat holds while another runs. A client that sends more is refused.
 const MAX_WAITING_PROMPTS: usize = 8;
 
-struct BioRouterAcpSession {
+/// A chat's agent. A chat left alone keeps no agent, only what the next one must start with.
+enum ChatAgent {
+    Open(Arc<Agent>),
+    Closed(BioRouterMode),
+}
+
+/// What a request to open a chat brought, kept to open it again.
+struct Opened {
     agent: Arc<Agent>,
+    servers: Vec<McpServer>,
+    failures: Vec<Failure>,
+    options: serde_json::Value,
+}
+
+struct BioRouterAcpSession {
+    id: String,
+    agent: std::sync::Mutex<ChatAgent>,
+    servers: Vec<McpServer>,
+    used: std::sync::Mutex<crate::idle::Used>,
+    /// Extensions that did not start, until the next turn can say so.
+    failures: std::sync::Mutex<Vec<Failure>>,
     turn: Arc<Mutex<()>>,
     /// The running prompt and those waiting for it, in the order they came.
     prompts: std::sync::Mutex<Vec<(u64, CancellationToken)>>,
@@ -93,18 +116,36 @@ struct BioRouterAcpSession {
 }
 
 impl BioRouterAcpSession {
-    fn new(
-        agent: Arc<Agent>,
-        options: serde_json::Value,
-        suggest_title: bool,
-        turn: Arc<Mutex<()>>,
-    ) -> Arc<Self> {
+    fn new(id: String, opened: Opened, suggest_title: bool, turn: Arc<Mutex<()>>) -> Arc<Self> {
         Arc::new(Self {
-            agent,
+            id,
+            agent: std::sync::Mutex::new(ChatAgent::Open(opened.agent)),
+            servers: opened.servers,
+            used: std::sync::Mutex::default(),
+            failures: std::sync::Mutex::new(opened.failures),
             turn,
             prompts: std::sync::Mutex::default(),
-            options: Mutex::new(options),
+            options: Mutex::new(opened.options),
             suggest_title: AtomicBool::new(suggest_title),
+        })
+    }
+
+    /// The agent, or the approval mode the next one starts in.
+    fn agent(&self) -> Result<Arc<Agent>, BioRouterMode> {
+        match &*self.agent.lock().unwrap() {
+            ChatAgent::Open(agent) => Ok(agent.clone()),
+            ChatAgent::Closed(mode) => Err(*mode),
+        }
+    }
+
+    /// Take the agent out of a chat that has been left alone for `after`. The caller holds the
+    /// chat's turn, so nothing here is running or waiting to.
+    fn take_idle(&self, after: std::time::Duration) -> Option<Arc<Agent>> {
+        let agent = self.agent().ok()?;
+        let idle = self.used.lock().unwrap().may_close(&self.id, &agent, after);
+        idle.then(|| {
+            *self.agent.lock().unwrap() = ChatAgent::Closed(agent.mode());
+            agent
         })
     }
 
@@ -165,6 +206,13 @@ impl Drop for Prompt {
 struct PromptTurn {
     prompt: Prompt,
     _guard: OwnedMutexGuard<()>,
+}
+
+impl Drop for PromptTurn {
+    fn drop(&mut self) {
+        let chat = &self.prompt.session;
+        chat.used.lock().unwrap().turn_ended(&chat.id);
+    }
 }
 
 /// A prompt with its place in line for the chat.
@@ -244,9 +292,18 @@ struct AgentFactory {
     ws_provider: FixedProviderHost,
     config: AgentConfig,
     builtins: Vec<String>,
-    extensions: Vec<ExtensionConfig>,
+    profile: Profile,
     work_dir: std::path::PathBuf,
     client_only: bool,
+    /// The program on the other end, when it named itself in `BIOROUTER_ACP_CLIENT`.
+    client: Option<String>,
+}
+
+impl AgentFactory {
+    /// The extensions a chat may have now.
+    fn allowed(&self) -> Vec<ExtensionConfig> {
+        self.profile.allowed(self.config.extension_limit.as_deref())
+    }
 }
 
 pub struct BioRouterAcpAgent {
@@ -259,6 +316,8 @@ pub struct BioRouterAcpAgent {
     /// clients are artifact documents and must never gain process execution.
     allow_stdio_mcp: bool,
     dictate_available: bool,
+    told: crate::roster::Told,
+    close_after: std::time::Duration,
 }
 
 pub struct BioRouterAcpConfig {
@@ -477,17 +536,6 @@ fn builtin_config(builtin: &str) -> ExtensionConfig {
     }
 }
 
-async fn add_builtins(agent: &Agent, builtins: Vec<String>) {
-    for builtin in builtins {
-        let config = builtin_config(&builtin);
-
-        match agent.add_extension(config).await {
-            Ok(_) => info!(extension = %builtin, "extension loaded"),
-            Err(e) => warn!(extension = %builtin, error = %e, "extension load failed"),
-        }
-    }
-}
-
 impl BioRouterAcpAgent {
     /// Build an ACP agent from the user's global config.
     ///
@@ -524,22 +572,47 @@ impl BioRouterAcpAgent {
             .get_biorouter_mode()
             .unwrap_or(biorouter::config::BioRouterMode::Auto);
 
-        let extensions = if load_config_extensions {
-            biorouter::config::get_enabled_extensions()
-        } else {
-            Vec::new()
-        };
-
-        Self::with_config(BioRouterAcpConfig {
+        let mut agent = Self::with_config(BioRouterAcpConfig {
             provider,
             builtins,
             work_dir: std::env::current_dir().unwrap_or_default(),
             data_dir: Paths::data_dir(),
             config_dir: Paths::config_dir(),
             biorouter_mode,
-            extensions,
+            extensions: Vec::new(),
         })
-        .await
+        .await?;
+        if load_config_extensions {
+            agent.factory.profile = Profile::Configured;
+        }
+        Ok(agent)
+    }
+
+    /// Allow only the extensions `names` lists, whatever the profile, a saved chat or the agent
+    /// asks for. It takes away and never adds.
+    pub fn only_extensions(mut self, names: Vec<String>) -> Result<Self> {
+        let known = match &self.factory.profile {
+            Profile::Configured => biorouter::config::get_all_extensions()
+                .into_iter()
+                .map(|entry| entry.config)
+                .collect(),
+            Profile::Fixed(extensions) => extensions.clone(),
+        };
+        let limit = crate::roster::limit_of(names, &known)?;
+        let on = self.factory.profile.allowed(Some(&limit));
+        for name in limit.names() {
+            if !on.iter().any(|config| name_is(name, config)) {
+                warn!(extension = %name, "--only-extensions: switched off in Biorouter, so no chat has it");
+            }
+        }
+        self.factory.config = self.factory.config.with_extension_limit(limit);
+        Ok(self)
+    }
+
+    /// How long a chat is left alone before its extensions are closed.
+    pub fn close_idle_after(mut self, after: std::time::Duration) -> Self {
+        self.close_after = after;
+        self
     }
 
     pub async fn with_config(config: BioRouterAcpConfig) -> Result<Self> {
@@ -578,17 +651,25 @@ impl BioRouterAcpAgent {
                     None,
                     config.biorouter_mode,
                 ),
-                extensions: config.extensions,
+                profile: Profile::Fixed(config.extensions),
                 builtins: config.builtins,
                 work_dir: config.work_dir,
                 client_only: false,
+                client: None,
             },
             allow_stdio_mcp: true,
             dictate_available: true,
+            told: Default::default(),
+            close_after: crate::idle::AFTER,
         })
     }
 
-    async fn profile_agent(&self, cwd: &std::path::Path) -> Arc<Agent> {
+    /// An agent with the extensions of `roster`, and those that did not start.
+    async fn profile_agent(
+        &self,
+        cwd: &std::path::Path,
+        roster: Roster,
+    ) -> (Arc<Agent>, Vec<Failure>) {
         let config = self.factory.config.clone();
         let agent = Arc::new(if self.factory.client_only {
             Agent::with_client_extensions_only(config)
@@ -602,22 +683,75 @@ impl BioRouterAcpAgent {
             .extension_manager
             .set_working_dir(cwd.to_owned())
             .await;
+        let mut failures = Vec::new();
         if !self.factory.client_only {
-            add_builtins(&agent, self.factory.builtins.clone()).await;
-            for extension in &self.factory.extensions {
-                if let Err(e) = agent.add_extension(extension.clone()).await {
-                    warn!(extension = %extension.name(), error = %e, "config extension load failed");
+            let builtins = self.factory.builtins.iter();
+            let mut held_back = roster.held_back;
+            for (extension, own) in builtins
+                .map(|name| (builtin_config(name), false))
+                .chain(roster.load.into_iter().map(|config| (config, true)))
+            {
+                let name = extension.name();
+                match agent.add_extension(extension.clone()).await {
+                    Ok(()) => {
+                        info!(extension = %name, "extension loaded");
+                        self.told.started(&name);
+                    }
+                    Err(error) => {
+                        warn!(extension = %name, %error, "extension load failed");
+                        failures.push(Failure::new(name, &error));
+                        if own {
+                            held_back.push(extension);
+                        }
+                    }
                 }
             }
+            agent.extension_manager.hold_back(held_back).await;
         }
-        agent
+        (agent, failures)
     }
 
-    async fn session_agent(
+    /// The agent of a chat being opened: `chat` when it is a saved one.
+    async fn open_agent(
         &self,
+        chat: Option<&Session>,
         cwd: &std::path::Path,
         servers: Vec<McpServer>,
-    ) -> Result<Arc<Agent>, sacp::Error> {
+    ) -> Result<(Arc<Agent>, Vec<Failure>), sacp::Error> {
+        let allowed = self.factory.allowed();
+        let configs = self.client_servers(&allowed, servers)?;
+        // Publish only after all connections succeed. A failed setup drops its
+        // entire registry, including any client processes already started.
+        let (agent, failures) = self
+            .profile_agent(cwd, crate::roster::of(chat, allowed))
+            .await;
+        for (index, config) in configs.into_iter().enumerate() {
+            agent.add_client_extension(config).await.map_err(|_| {
+                sacp::Error::invalid_params().data(format!(
+                    "mcpServers[{index}]: invalid, conflicting or unavailable server"
+                ))
+            })?;
+        }
+        if !self.allow_stdio_mcp {
+            // An artifact page is not told what the person has installed.
+            return Ok((agent, Vec::new()));
+        }
+        let not_started: Vec<String> = failures.iter().map(|f| f.name.clone()).collect();
+        let surface = crate::surface::text(
+            self.factory.client.as_deref(),
+            !self.factory.client_only,
+            &not_started,
+        );
+        agent.set_session_context_prompt(Some(surface)).await;
+        Ok((agent, failures))
+    }
+
+    /// The servers a client passes with a chat, once their names are known to be free.
+    fn client_servers(
+        &self,
+        allowed: &[ExtensionConfig],
+        servers: Vec<McpServer>,
+    ) -> Result<Vec<ExtensionConfig>, sacp::Error> {
         let configs = servers
             .into_iter()
             .map(|server| {
@@ -630,11 +764,10 @@ impl BioRouterAcpAgent {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
-        // A broken profile connection still owns its name. Validate the whole
-        // roster before starting any processes for an ambiguous request.
-        let mut names: HashSet<_> = self
-            .factory
-            .extensions
+        // A broken profile connection still owns its name, and so does one this chat has
+        // switched off, because it can be switched on again. Validate the whole roster before
+        // starting any processes for an ambiguous request.
+        let mut names: HashSet<_> = allowed
             .iter()
             .map(|extension| normalize(&extension.key()))
             .chain(
@@ -651,17 +784,72 @@ impl BioRouterAcpAgent {
                 )));
             }
         }
-        // Publish only after all connections succeed. A failed setup drops its
-        // entire registry, including any client processes already started.
-        let agent = self.profile_agent(cwd).await;
-        for (index, config) in configs.into_iter().enumerate() {
-            agent.add_client_extension(config).await.map_err(|_| {
-                sacp::Error::invalid_params().data(format!(
-                    "mcpServers[{index}]: invalid, conflicting or unavailable server"
-                ))
-            })?;
-        }
+        Ok(configs)
+    }
+
+    /// The agent of an open chat, started again if the chat was idle. The caller holds the
+    /// chat's turn.
+    async fn agent_for_turn(
+        &self,
+        session: &BioRouterAcpSession,
+    ) -> Result<Arc<Agent>, sacp::Error> {
+        let mode = match session.agent() {
+            Ok(agent) => return Ok(agent),
+            Err(mode) => mode,
+        };
+        let (chat, incarnation) = self.session_for_load(&session.id).await?;
+        let (agent, failures) = self
+            .open_agent(Some(&chat), &chat.working_dir, session.servers.clone())
+            .await?;
+        agent.set_mode(mode);
+        let options = self.bind_provider(&agent, &chat, incarnation).await?;
+        *session.options.lock().await = options;
+        *session.failures.lock().unwrap() = failures;
+        *session.used.lock().unwrap() = Default::default();
+        *session.agent.lock().unwrap() = ChatAgent::Open(agent.clone());
+        info!(session_id = %session.id, "idle chat: extensions started again");
         Ok(agent)
+    }
+
+    /// Stop the extensions of every chat that has been left alone for `after`.
+    pub(crate) async fn close_idle_chats(&self, after: std::time::Duration) {
+        let sessions: Vec<_> = self.sessions.lock().await.values().cloned().collect();
+        for session in sessions {
+            // A chat whose turn is taken is in use. The turn is given back before anything stops,
+            // so a message that comes now starts a new agent and does not wait for the old one.
+            let idle = match session.turn.try_lock() {
+                Ok(_turn) => session.take_idle(after),
+                Err(_) => None,
+            };
+            let Some(agent) = idle else { continue };
+            for name in agent.list_extensions().await {
+                if let Err(error) = agent.remove_extension(&name).await {
+                    warn!(extension = %name, %error, "extension did not close");
+                }
+            }
+            info!(session_id = %session.id, "idle chat: extensions closed");
+        }
+    }
+
+    /// Save the extensions a new chat starts with as its own. Without them the chat still
+    /// opens, with the profile's.
+    async fn save_roster(&self, chat: &str, extensions: Vec<ExtensionConfig>) {
+        let saved = async {
+            let value = EnabledExtensionsState::new(extensions).to_value()?;
+            self.factory
+                .config
+                .session_manager
+                .update_extension_state(
+                    chat,
+                    EnabledExtensionsState::EXTENSION_NAME,
+                    EnabledExtensionsState::VERSION,
+                    move |_| Ok(value),
+                )
+                .await
+        };
+        if let Err(error) = saved.await {
+            warn!(session_id = %chat, %error, "could not save the chat's extensions");
+        }
     }
 
     /// Deny client-registered stdio MCP servers and the dictate command on this
@@ -696,17 +884,21 @@ impl BioRouterAcpAgent {
 
     /// Profile diagnostics are independent of client-owned connections.
     pub async fn list_extensions(&self) -> Vec<String> {
-        self.profile_agent(&self.factory.work_dir)
-            .await
-            .list_extensions()
-            .await
+        self.new_profile_agent().await.list_extensions().await
+    }
+
+    async fn new_profile_agent(&self) -> Arc<Agent> {
+        let roster = crate::roster::of(None, self.factory.allowed());
+        self.profile_agent(&self.factory.work_dir, roster).await.0
     }
 
     pub async fn list_tool_names(&self, session_id: &str) -> Vec<String> {
         let session = self.sessions.lock().await.get(session_id).cloned();
-        let agent = match session {
-            Some(session) => session.agent.clone(),
-            None => self.profile_agent(&self.factory.work_dir).await,
+        let agent = match session.map(|session| session.agent()) {
+            Some(Ok(agent)) => agent,
+            // An idle chat has nothing running.
+            Some(Err(_)) => return Vec::new(),
+            None => self.new_profile_agent().await,
         };
         agent
             .list_tools(session_id, None)
@@ -1126,7 +1318,9 @@ impl BioRouterAcpAgent {
         let origin = crate::naming::origin(client, &args);
         let topic = crate::naming::new_topic(&args);
         let cwd = new_session_dir(&args.cwd);
-        let agent = self.session_agent(&cwd, args.mcp_servers).await?;
+        let (agent, failures) = self
+            .open_agent(None, &cwd, args.mcp_servers.clone())
+            .await?;
         let manager = &self.factory.config.session_manager;
         let chat = manager
             .create_acp_session(
@@ -1148,10 +1342,18 @@ impl BioRouterAcpAgent {
             biorouter::dictation::suggestion_scan::NotLearnableReason::Acp,
         )
         .await;
+        if self.allow_stdio_mcp && !self.factory.client_only {
+            self.save_roster(&chat.id, self.factory.allowed()).await;
+        }
         let options = self.bind_provider(&agent, &chat, None).await?;
         let session = BioRouterAcpSession::new(
-            agent,
-            options,
+            chat.id.clone(),
+            Opened {
+                agent,
+                servers: args.mcp_servers,
+                failures,
+                options,
+            },
             topic.is_none(),
             self.factory.turns.for_session(&chat.id),
         );
@@ -1186,7 +1388,8 @@ impl BioRouterAcpAgent {
         if !Arc::ptr_eq(&session, &self.session(id).await?) {
             return Err(sacp::Error::invalid_params().data("Session has been reloaded"));
         }
-        let options = crate::models::select(&session.agent, &id.0, key, value).await?;
+        let agent = self.agent_for_turn(&session).await?;
+        let options = crate::models::select(&agent, &id.0, key, value).await?;
         *session.options.lock().await = options.clone();
         Ok(options)
     }
@@ -1302,7 +1505,9 @@ impl BioRouterAcpAgent {
         } else {
             &chat.working_dir
         };
-        let agent = self.session_agent(cwd, args.mcp_servers).await?;
+        let (agent, failures) = self
+            .open_agent(Some(&chat), cwd, args.mcp_servers.clone())
+            .await?;
         let options = self.bind_provider(&agent, &chat, incarnation).await?;
         let suggest = chat.message_count == 0
             && !chat.user_set_name
@@ -1310,8 +1515,13 @@ impl BioRouterAcpAgent {
                 chat.name == crate::naming::fallback_title(&origin.client, &chat)
             });
         let session = BioRouterAcpSession::new(
-            agent,
-            options,
+            chat.id.clone(),
+            Opened {
+                agent,
+                servers: args.mcp_servers,
+                failures,
+                options,
+            },
             suggest,
             self.factory.turns.for_session(&chat.id),
         );
@@ -1428,7 +1638,32 @@ impl BioRouterAcpAgent {
         if let Some(response) = self.answer_dictation_in_prompt(&args, cx)? {
             return Ok(response);
         }
-        let agent = &turn.prompt.session.agent;
+        // An idle chat starts its extensions again here, which can take a while.
+        let started = tokio::select! {
+            biased;
+            started = self.agent_for_turn(&turn.prompt.session) => started,
+            () = turn.prompt.cancel.cancelled() => {
+                return Ok(PromptResponse::new(StopReason::Cancelled));
+            }
+        };
+        let agent = &match started {
+            Ok(agent) => agent,
+            Err(error) => {
+                warn!(session_id = %session_id, %error, "idle chat: could not start again");
+                let (words, meta) = crate::turn_end::not_started_again();
+                cx.send_notification(SessionNotification::new(args.session_id.clone(), words))?;
+                return Ok(PromptResponse::new(StopReason::EndTurn).meta(meta));
+            }
+        };
+        // With the first message rather than when the chat opened: a client may not know the
+        // chat yet then, or may hide what comes with its history.
+        let failures = std::mem::take(&mut *turn.prompt.session.failures.lock().unwrap());
+        if let Some(notice) = self.told.notice(failures) {
+            cx.send_notification(SessionNotification::new(
+                args.session_id.clone(),
+                crate::turn_end::line(&notice),
+            ))?;
+        }
         let cancel_token = &turn.prompt.cancel;
         let title = turn
             .prompt
@@ -1621,24 +1856,32 @@ where
     R: futures::AsyncRead + Unpin + Send + 'static,
     W: futures::AsyncWrite + Unpin + Send + 'static,
 {
+    let idle = tokio::spawn(crate::idle::watch(
+        Arc::downgrade(&agent),
+        agent.close_after,
+    ));
     let handler = BioRouterAcpHandler {
         agent,
         client_name: None,
         auto_title_updates: false,
         a2ui: false,
     };
-    transport::serve(handler, read, write).await
+    let served = transport::serve(handler, read, write).await;
+    idle.abort();
+    served
 }
 
-pub async fn run(builtins: Vec<String>) -> Result<()> {
-    run_stdio(builtins, false).await
+/// Which extensions the chats of a stdio server have.
+pub enum Extensions {
+    /// The person's profile, and these builtins.
+    Profile(Vec<String>),
+    /// The part of the profile with these names.
+    Only(Vec<String>),
+    /// None but the MCP servers the client passes.
+    ClientOnly,
 }
 
-pub async fn run_client_only() -> Result<()> {
-    run_stdio(Vec::new(), true).await
-}
-
-async fn run_stdio(builtins: Vec<String>, client_only: bool) -> Result<()> {
+pub async fn run(extensions: Extensions) -> Result<()> {
     biorouter::dictation::activation::set_process_surface(
         biorouter::dictation::activation::Surface::Acp,
     );
@@ -1656,9 +1899,19 @@ async fn run_stdio(builtins: Vec<String>, client_only: bool) -> Result<()> {
     // tightening apply; every change that needs the person answers where to make it. The
     // WebSocket transport serves no Settings at all (`run_ws`).
     biorouter::settings::host::install(Arc::new(biorouter::settings::terminal::acp_host()));
-    let mut agent = BioRouterAcpAgent::new(builtins, !client_only).await?;
-    agent.factory.client_only = client_only;
-    if client_hides_dictate(std::env::var(ACP_CLIENT_ENV).ok().as_deref()) {
+    let mut agent = match extensions {
+        Extensions::Profile(builtins) => BioRouterAcpAgent::new(builtins, true).await?,
+        Extensions::Only(names) => BioRouterAcpAgent::new(Vec::new(), true)
+            .await?
+            .only_extensions(names)?,
+        Extensions::ClientOnly => {
+            let mut agent = BioRouterAcpAgent::new(Vec::new(), false).await?;
+            agent.factory.client_only = true;
+            agent
+        }
+    };
+    agent.factory.client = std::env::var(ACP_CLIENT_ENV).ok();
+    if client_hides_dictate(agent.factory.client.as_deref()) {
         agent = agent.without_dictate_command();
     }
     let agent = Arc::new(agent);
@@ -1688,6 +1941,8 @@ pub async fn serve_ws(
         sessions: Mutex::new(HashMap::new()),
         allow_stdio_mcp: false,
         dictate_available: false,
+        told: Default::default(),
+        close_after: agent.close_after,
     };
     let handler = BioRouterAcpHandler {
         agent: Arc::new(connection),
@@ -2275,6 +2530,48 @@ mod tests {
             .to_string()
     }
 
+    /// A job is held by the shell that started it, so closing that shell would end the job or
+    /// lose its result. The chat stays open until a turn ends with nothing left running.
+    #[tokio::test]
+    async fn an_idle_chat_keeps_its_work_and_its_approval_mode() {
+        use biorouter_mcp::active_work::{active_work, ActiveWorkKind};
+        let dir = tempfile::tempdir().unwrap();
+        let server = acp_agent_with_the_dictionary_loaded(dir.path()).await;
+        let id = open_acp_session(&server, dir.path()).await;
+        let session = server.sessions.lock().await[&id].clone();
+        let turn_ended = || session.used.lock().unwrap().turn_ended(&id);
+        let closes = || async {
+            server.close_idle_chats(std::time::Duration::ZERO).await;
+            session.agent().is_err()
+        };
+
+        let job = active_work().register(
+            ActiveWorkKind::BackgroundJob,
+            "sleep",
+            None,
+            Some(id.clone()),
+            None,
+        );
+        assert!(!closes().await, "a job is running");
+        turn_ended();
+        active_work().deregister(&job);
+        assert!(!closes().await, "nobody has read how the job ended");
+        turn_ended();
+
+        session.agent().unwrap().set_mode(BioRouterMode::Approve);
+        {
+            let _turn = session.turn.lock().await;
+            assert!(!closes().await, "a turn is running");
+        }
+        assert!(closes().await);
+        assert!(server.list_tool_names(&id).await.is_empty());
+
+        let agent = server.agent_for_turn(&session).await.unwrap();
+        assert_eq!(agent.mode(), BioRouterMode::Approve);
+        assert!(!dictionary_tool_names(agent.list_tools(&id, None).await).is_empty());
+        assert!(session.agent().is_ok());
+    }
+
     /// PR-23: `run_ws` refuses `--with-builtin dictionary` by its normalised
     /// name, also when other builtins come with it, before it builds an agent.
     /// The last case is the control: without the Dictionary the same call
@@ -2365,7 +2662,7 @@ mod tests {
         let stdio_dir = tempfile::tempdir().unwrap();
         let stdio = acp_agent_with_the_dictionary_loaded(stdio_dir.path()).await;
         let stdio_session = open_acp_session(&stdio, stdio_dir.path()).await;
-        let stdio_agent = stdio.sessions.lock().await[&stdio_session].agent.clone();
+        let stdio_agent = stdio.sessions.lock().await[&stdio_session].agent().unwrap();
         assert!(stdio_agent.dictionary_learning_enabled());
         assert_eq!(
             dictionary_tool_names(stdio_agent.list_tools(&stdio_session, None).await),
@@ -2378,7 +2675,7 @@ mod tests {
             .await
             .deny_stdio_mcp();
         let ws_session = open_acp_session(&ws, ws_dir.path()).await;
-        let ws_agent = ws.sessions.lock().await[&ws_session].agent.clone();
+        let ws_agent = ws.sessions.lock().await[&ws_session].agent().unwrap();
         assert!(!ws_agent.dictionary_learning_enabled());
         assert_eq!(
             dictionary_tool_names(
@@ -2410,9 +2707,10 @@ mod tests {
             "premise: nothing in this test binary forced suggest only before `run`"
         );
 
-        let err = run_entry_point_without_a_provider(Box::pin(run(Vec::new())))
-            .await
-            .expect_err("the unreadable provider stops run before it serves stdio");
+        let err =
+            run_entry_point_without_a_provider(Box::pin(run(Extensions::Profile(Vec::new()))))
+                .await
+                .expect_err("the unreadable provider stops run before it serves stdio");
         assert!(
             err.to_string().starts_with("No provider configured"),
             "run stopped somewhere other than provider resolution: {err}"
