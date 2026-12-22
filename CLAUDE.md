@@ -44,30 +44,24 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
 **What CI runs.** Full table, timings and the reasons:
 [`docs/testing/continuous-integration.md`](docs/testing/continuous-integration.md).
 - **Every pull request** runs the whole workspace on ubuntu, split across jobs that run at once:
-  two library jobs, `lib tests (ubuntu, biorouter)` and `lib tests (ubuntu, others)` (both build
-  with `cargo test --workspace --lib`, and `scripts/ci/run-lib-part.sh` runs the `biorouter` crate
-  in one and every other crate in the other), and three `integration (ubuntu, N/3)`
+  `lib tests (ubuntu)` (`cargo test --workspace --lib`) and three `integration (ubuntu, N/3)`
   shards (the bin targets, Ollama, sandbox, and every `tests/*.rs` binary **except** the
   exclusion table inside the `cargo test (integration binaries, no network)` step; shard 3 also
   checks the `serve` browser contract and the generated API contract). That step runs in a
   loopback-only network namespace and never passes `--ignored`, so a new integration binary is
   covered the day it lands and a test that reaches the network fails there rather than passing
   while the third party is up. If a binary genuinely cannot run offline, put its live tests behind
-  `#[ignore]`, or give it a line in that table saying why. The windows-gnu `cross-check` (one
-  Clippy pass over every target, `scripts/ci/check-windows-gnu.sh`: the compile check, and the
-  hostname-call gate on what it compiles) and the socket gate run on every pull request too. The
-  socket gate forbids the hostname call as well, because the tests' features turn off a few
-  production branches in that pass; keep `sys_info::hostname` in both `clippy.toml` files.
+  `#[ignore]`, or give it a line in that table saying why. The windows-gnu `cross-check`, its
+  hostname-call clippy gate and the socket gate run on every pull request too.
 - **macOS and Windows** run only their OS-specific subset on a pull request (the sandbox suites;
-  on Windows also the console-window test and the transfer coordinator's test), unless the change
-  touches code specific to that OS,
+  on Windows also the console-window test), unless the change touches code specific to that OS,
   which `scripts/ci/choose-os-suite.sh` decides from the diff (a `cfg` for the OS in a changed
   hunk, a path naming it, and on Windows the dependency set), or the pull request carries the
   `ci:full` label (add it, then push). The full macOS and Windows suites run on every push to
-  `main`, nightly and on dispatch, where the library tests, the integration binaries and vitest run
-  unsplit (one job each) to hold fewer of the organisation's 20 runner slots. So a pull request
-  that changes, say, a Windows-only branch deep inside a shared file without its `cfg` in view can
-  still pass and turn `main` red; read `main`'s run after a merge.
+  `main`, nightly and on dispatch, where the integration binaries and vitest run unsharded (one
+  job each) to hold fewer of the organisation's 20 runner slots. So a pull request that changes,
+  say, a Windows-only branch deep inside a shared file without its `cfg` in view can still pass
+  and turn `main` red; read `main`'s run after a merge.
 - **A newer push to `main` cancels the older `main` run** (since 2026-11-14, owner's ruling), as a
   pull request's newer push always did. So an intermediate `main` commit can have **no CI result
   of its own**, and finding which merge broke `main` means running CI on the earlier commits:
@@ -112,7 +106,7 @@ cd ui/desktop && npm run test-e2e               # Run Playwright E2E tests
   is, with no job setting its own. `--self-test` seeds each fault, the removed
   wiring included, and fails if `--check` misses one. Both run in `guards`.
 - **Required checks** are gate jobs that fail unless every job they name passed:
-  `test (ubuntu-latest)` (`Changed paths`, guards, cross-check, socket gate, both lib jobs, the three
+  `test (ubuntu-latest)` (`Changed paths`, guards, cross-check, socket gate, lib tests, the three
   shards) and `Unit tests (vitest)` (the vitest shards and `Static checks`, which carries the
   registry generator checks), plus
   `test (macos-latest)`, `test (windows-latest)` and `no-ai-coauthor`. Those five names are what
@@ -2869,7 +2863,7 @@ replaced a standalone `biorouter-headless` binary and its Linux tarball, both de
   signals it by pid; ⚠ it needs a `biorouterd` from the same tree beside `biorouter`, which
   `cargo test -p biorouter-cli` does not build — run `cargo build -p biorouter-cli -p
   biorouter-server` first. CI runs it with the other integration binaries, in whichever
-  `integration (ubuntu, N/3)` shard the weighted deal gives it to; a workspace-wide `cargo test`
+  `integration (ubuntu, N/3)` shard the round-robin deals it to; a workspace-wide `cargo test`
   builds `biorouterd` for `biorouter-server`'s own integration tests.
 
 ### Crew (lab workspaces on a shared server)
@@ -2938,9 +2932,8 @@ binary, from `BaranziniLab/biorouter-models`.
     a build step that writes into it fails. `scripts/check-dictation-build-prereqs.sh` (in `guards`) checks that the Docker
     builder and hermit carry `cmake`, that the `Release` profile is set, and that `bindgen` arrives
     only through `aws-lc-sys`.
-  - No pull request job links the Linux or Windows binaries: `cross-check` checks the code
-    (`cargo check` for Linux on `main`, one Clippy pass for Windows), which compiles the C and C++
-    in the cross image but never links. A change to the engine, its
+  - No pull request job links the Linux or Windows binaries: `cross-check` runs `cargo check`,
+    which compiles the C and C++ in both cross images but never links. A change to the engine, its
     build or `vendor/whisper.cpp/` dispatches `rust.yml` before merge, which also runs
     `cross-build-nightly` and `windows-native-dictation`, and links the green run.
   - **The MSVC `test` leg builds the engine, not the `no_engine` stub (M-3).** The constant
