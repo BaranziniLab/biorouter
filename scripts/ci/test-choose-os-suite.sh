@@ -165,7 +165,10 @@ held() {
 }
 # Whatever the change touches, a run that does not get the full Windows suite runs
 # the transfer coordinator's test. No list of paths may choose it (2026-12-22). The
-# console-window test runs in both.
+# console-window test runs in both. The step that builds the two together only saves
+# time, so its failure must not keep either of them from running.
+held 'Build the transfer and hostname tests once' \
+  "if: steps.suite.outputs.full != 'true'" 'continue-on-error: true'
 held 'Transfer coordinator publication on Windows' "if: steps.suite.outputs.full != 'true'"
 held 'Build the Copilot hostname test' 'id: hostname_test' 'if: ${{ !cancelled() }}'
 held 'Copilot hostname lookup never creates a Windows child console' \

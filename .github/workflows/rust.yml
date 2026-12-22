@@ -1420,11 +1420,28 @@ jobs:
           BIOROUTER_DISABLE_KEYRING: "true"
         run: cargo test -p biorouter-sandbox --lib --locked --no-fail-fast
 
+      # The subset's two tests that need the `biorouter` library, built together.
+      # Until 2026-12-22 the first built with `-p biorouter` and the second with
+      # `--workspace`, whose features differ, so biorouter-mcp, -dictation and
+      # -crew were built twice, and the library itself was built only after its
+      # tests had been. Compared as unit graphs for x86_64-pc-windows-msvc, this
+      # one command builds each crate once, needs no external crate the first
+      # test did not already build, and leaves neither test anything to build.
+      #
+      # It answers nothing by itself, so it may fail: each test's own step then
+      # builds what it needs, and gives its own result as it did before.
+      - name: Build the transfer and hostname tests once
+        if: steps.suite.outputs.full != 'true'
+        continue-on-error: true
+        env:
+          BIOROUTER_DISABLE_KEYRING: "true"
+        run: cargo test -p biorouter --lib --test computer_use_hostname --locked --no-run
+
       # On every pull request that gets the subset; the full suite runs it in
-      # lib + bins. Building it is most of the subset job: the whole `biorouter`
-      # library's tests. Choosing it by path was tried and taken back on
-      # 2026-12-22: the test also runs through the session store and the
-      # extension manager, so a short list of paths would miss changes.
+      # lib + bins. Its build, in the step above, is most of the subset job: the
+      # whole `biorouter` library's tests. Choosing it by path was tried and
+      # taken back on 2026-12-22: the test also runs through the session store
+      # and the extension manager, so a short list of paths would miss changes.
       - name: Transfer coordinator publication on Windows
         if: steps.suite.outputs.full != 'true'
         env:
@@ -1488,21 +1505,27 @@ jobs:
         run: cargo test --workspace --test sandbox --test bounded_fs --locked --no-fail-fast
 
       # #461: the hostname lookup once spawned a visible HOSTNAME.EXE console.
-      # `--workspace` (not `-p biorouter`) so the build reuses the cached
-      # dependency graph instead of resolving features for one package.
+      # The packages are the ones whose features this job has already built: in the
+      # full suite `--workspace`, as lib + bins did, and in the subset
+      # `-p biorouter`, as "Build the transfer and hostname tests once" did. The
+      # other choice would compile `biorouter` and what it needs a second time.
+      # No feature that differs between the two is read by the code this tests.
       #
-      # Built in a step of its own, under the job's limit alone. In the subset this
-      # is usually the first step to compile the whole workspace, so it also builds
-      # every dependency the restored cache lacks, and with no cache all of them.
-      # The probe's own limit is for a probe that hangs, not for a build. Cargo
-      # renders compile errors itself (`json-render-diagnostics`): plain `json`
-      # would leave them inside $messages, and the log with an exit code alone.
+      # Built in a step of its own, under the job's limit alone, for when the
+      # library is not built yet (that step failed). The probe's own limit is for a
+      # probe that hangs, not for a build. Cargo renders compile errors itself
+      # (`json-render-diagnostics`): plain `json` would leave them inside
+      # $messages, and the log with an exit code alone.
       - name: Build the Copilot hostname test
         id: hostname_test
         if: ${{ !cancelled() }}
         shell: pwsh
+        env:
+          FULL_SUITE: ${{ steps.suite.outputs.full }}
         run: |
-          $messages = cargo test --workspace --test computer_use_hostname --locked --no-run --message-format=json-render-diagnostics
+          $packages = @('-p', 'biorouter')
+          if ($env:FULL_SUITE -eq 'true') { $packages = @('--workspace') }
+          $messages = cargo test @packages --test computer_use_hostname --locked --no-run --message-format=json-render-diagnostics
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $artifact = $messages | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
             $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'computer_use_hostname' -and $_.executable
