@@ -75,7 +75,7 @@ Where each dictation check runs since #498, with `cf8aff075`'s change that a pus
 | served dictation in Chromium and Firefox, the worklet build output | `integration (ubuntu, 3/3)` on a pull request; `integration (ubuntu, 1/1)`, which runs every shard's steps, on a push to `main`, nightly and dispatch | every pull request and push |
 | the self test on bullseye, old processors, Windows DLLs, capture absent from the daemon (P-10) | `cross-build-nightly` | nightly and dispatch |
 | the shipped mingw binaries on real Windows under a folder whose name is not ASCII (M-1) | `windows-native-dictation` | nightly and dispatch, after `cross-build-nightly` |
-| the worklet loaded from `app.asar` | `frontend.yml` `Dictation capture (Electron)` | every pull request and push |
+| the worklet loaded from `app.asar` | `frontend.yml` `Preview panel and dictation capture (Electron)` (its own job, `Dictation capture (Electron)`, until 2026-12-21) | every pull request and push |
 | Tier 1 accuracy | `dictation-accuracy.yml` | nightly, weekly for turbo, dispatch, and a pull request that touches the engine |
 
 The two steps that the batch's pull request run skipped by design (`cross-build-nightly`, `windows-native-dictation`) run on the next nightly or a dispatch of `rust.yml` on `main`; that run is the one to record here for them.

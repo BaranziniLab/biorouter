@@ -31,9 +31,14 @@ name: Rust
 #                  (`on.push.paths` below). frontend.yml runs the site's checks.
 #   main, nightly  all of that, plus the FULL macOS and Windows suites (lib +
 #                  bins, Ollama readiness), the linux-gnu cross check, the
-#                  ubuntu socket gate and the informational host clippy.
-#   label ci:full  a pull request carrying it gets the main-branch set, and a
-#                  website only one runs every Rust job too. GitHub
+#                  ubuntu socket gate, the MSVC hostname gate and the
+#                  informational host clippy.
+#   label ci:full  a pull request carrying it gets every test of the main set,
+#                  the full macOS and Windows suites included, and a website
+#                  only one runs every Rust job too. Three gates still wait for
+#                  main, because the windows-gnu jobs already ran them on this
+#                  change or because they only inform: the ubuntu socket gate,
+#                  the host clippy and the MSVC hostname clippy. GitHub
 #                  reads labels from the event that started the run, so add the
 #                  label and then push (or dispatch this workflow on the branch).
 #
@@ -603,17 +608,20 @@ jobs:
         run: cargo test --workspace --lib --locked --no-fail-fast
 
       # The ubuntu leg of the socket gate (the `socket-gate` job runs the
-      # Windows leg on every pull request). Main and nightly only: the gate
-      # guards a Windows property, and this leg compiles no `cfg(windows)` code.
+      # Windows leg on every pull request). Main, nightly and dispatches only:
+      # the gate guards a Windows property, and this leg compiles no
+      # `cfg(windows)` code. `ci:full` does not bring it to a pull request,
+      # where it took 280 s (run 50944550290) and proved nothing new.
       - name: No production socket a Windows child process can inherit
-        if: ${{ !cancelled() && env.CI_FULL_SUITE == 'true' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && env.CI_FULL_SUITE == 'true' }}
         run: ./scripts/check-non-inheritable-sockets.sh
 
       # Informational: it fails only on a compile error, which the cross check
       # (--all-targets) and the test builds already catch on every pull
-      # request. Main and nightly only.
+      # request. Main, nightly and dispatches only, `ci:full` or not: it took
+      # 452 s of the same pull request run.
       - name: clippy (host, informational until warnings are burned down)
-        if: ${{ !cancelled() && env.CI_FULL_SUITE == 'true' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && env.CI_FULL_SUITE == 'true' }}
         run: cargo clippy --workspace --all-targets --locked
 
   # Three shards on a pull request, where someone waits on the run; one job
@@ -1486,9 +1494,11 @@ jobs:
           retention-days: 14
 
       # The MSVC run of the gate the `cross-check` job runs on windows-gnu for
-      # every pull request. Main and nightly only.
+      # every pull request. Main, nightly and dispatches only, so a pull
+      # request that gets the full Windows suite does not run it twice (194 to
+      # 551 s here).
       - name: No Windows-unsafe dependency hostname calls
-        if: ${{ !cancelled() && steps.suite.outputs.full == 'true' }}
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.suite.outputs.full == 'true' }}
         run: cargo clippy --workspace --lib --bins --locked -- -D clippy::disallowed_methods
 
   # ── 4. Nightly: the FULL cross BUILD. `check` cannot catch link errors

@@ -105,7 +105,7 @@ Say in the commit message which blocks moved and by how much. Growth needs a rea
 ## Where CI runs it
 
 - **Linux, on every pull request:** the four binaries are ordinary integration binaries, so the `integration (ubuntu, N/3)` shards run them in the offline step. A Linux section that is out of date fails a pull request's required check.
-- **macOS and Windows, on the full suite:** the step "cargo test (first-request budget)" in the macOS and Windows test jobs (`.github/workflows/rust.yml:1271` and `:1417`) runs only when `steps.suite.outputs.full == 'true'`: on `main`, nightly, on dispatch and on a pull request labelled `ci:full`.
+- **macOS and Windows, on the full suite:** the step "cargo test (first-request budget)" in the macOS and Windows test jobs of `.github/workflows/rust.yml` runs only when `steps.suite.outputs.full == 'true'`: on `main`, nightly, on dispatch and on a pull request labelled `ci:full`.
 
 That split is why a pull request that changes the prompt, an instruction or a tool description should carry `ci:full`: without it the Linux section is checked before the merge and the macOS and Windows sections only after it, on `main`. `every_os_with_ceilings_runs_the_budget_binaries_in_ci` (`first_request_budget_checks.rs:534`) reads `rust.yml` and fails when an OS family with ceilings is not run there: on Linux, when the offline step's exclusion table names a budget binary; on macOS and Windows, when their test job has no step naming each binary with `--test`. A new `tests/first_request_budget*.rs` is held by the same check the day it lands.
 
