@@ -7204,13 +7204,14 @@ mod tests {
 
     /// A command that starts a grandchild and waits for it: each records its PID, and the
     /// grandchild then marks `started`. It sleeps far past any wait below, so only a kill
-    /// ends it in time.
+    /// ends it in time. It becomes the sleep (`exec`), so nothing forks after `started`: on
+    /// macOS a child that is being forked while its group is killed can outlive the group.
     #[cfg(unix)]
     fn shell_tree(dir: &Path) -> String {
         fs::write(
             dir.join("tree.sh"),
             "echo $$ > owner\n\
-             sh -c 'echo $$ > grandchild && : > started; sleep 30; : > survived' &\n\
+             sh -c 'echo $$ > grandchild && : > started; exec sleep 30' &\n\
              wait\n",
         )
         .unwrap();
@@ -7245,10 +7246,6 @@ mod tests {
         })
         .await
         .expect("the shell group or its grandchild is still present");
-        assert!(
-            !dir.join("survived").exists(),
-            "the grandchild ran to completion"
-        );
     }
 
     /// Issue #72, foreground supervision: the budget is the shell tool's own,
