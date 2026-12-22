@@ -203,7 +203,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cross recipes have not drifted / glibc floor pin intact
         run: ./scripts/check-no-cross-drift.sh
-      - name: Both Windows GNU checks run and report failures
+      - name: The Windows GNU check covers every target and reports failures
         run: python3 -I scripts/ci/test-check-windows-gnu.py
       - name: Tracked tree names neither the retired upstream nor its publisher
         run: ./scripts/check-no-goose-block.sh
@@ -391,7 +391,15 @@ jobs:
   # 12 of 12 runs measured on 2026-11-13 (the repository sits at its 10 GB
   # cache ceiling, so a new entry is evicted before it is read), while its save
   # cost 0.6 minutes a run and pushed main's shared caches toward eviction.
-  # The cold check is ~9 minutes, inside the pull request budget.
+  #
+  # One pass on windows-gnu since 2026-12-22 (scripts/ci/check-windows-gnu.sh).
+  # A cargo check and then a hostname clippy took 11.0 and 4.9 minutes, a
+  # container for each. One clippy over every target compiles all that the check
+  # did, and refuses a hostname call in what it compiles. The hostname clippy
+  # also saw a few production branches that the tests' features turn off; the
+  # `socket-gate` job below refuses the call there. On a Mac the one pass used
+  # 0.70 of the processor time of the two, so expect 11 to 12 minutes here. That
+  # is an estimate until a hosted run gives the number.
   cross-check:
     timeout-minutes: 40
     needs: changes
@@ -404,7 +412,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: cargo check --workspace --all-targets (${{ matrix.target }})
+      - name: Every target compiles (${{ matrix.target }})
         run: |
           set -euo pipefail
           mkdir -p .cross-cache/registry ".cross-cache/target/${{ matrix.target }}"
@@ -414,8 +422,7 @@ jobs:
           case "${{ matrix.target }}" in
             x86_64-unknown-linux-gnu)
               cross_linux  "cargo check --workspace --all-targets --locked" /cross-target ;;
-            # Share setup with the hostname check (#461). The wrapper runs
-            # both gates even if cargo check fails and reports each status.
+            # The compile, and the hostname gate (#461) on the code it compiles.
             x86_64-pc-windows-gnu)
               cross_windows "bash ./scripts/ci/check-windows-gnu.sh" /cross-target ;;
             *) echo "::error::Unexpected cross-check target"; exit 2 ;;
@@ -429,6 +436,10 @@ jobs:
   # puts clippy in the container's toolchain; the image's python3 (3.11+, for
   # tomllib) runs gate.py. Exit 1 is a site, 2 a gate that could not run, 3 a
   # rotten configuration; the script's header says more.
+  #
+  # Its configuration also forbids `sys_info::hostname` (#461), which is no
+  # socket. This job compiles the libraries and binaries with the features that
+  # ship, so it reaches the production branches the check above cannot.
   #
   # Its own job since 2026-11-13: it compiles every dependency again in the
   # release profile (8.1 minutes measured), and run after the check above it
@@ -1552,7 +1563,8 @@ jobs:
 
       # The hostname gate (#461) on MSVC, in every full suite: main, nightly,
       # dispatches, `ci:full`, and a pull request whose change selects it. The
-      # `cross-check` job holds the same rule on windows-gnu for every pull request.
+      # `cross-check` and `socket-gate` jobs hold the same rule on windows-gnu for
+      # every pull request.
       - name: No Windows-unsafe dependency hostname calls
         if: ${{ !cancelled() && steps.suite.outputs.full == 'true' }}
         run: cargo clippy --workspace --lib --bins --locked -- -D clippy::disallowed_methods

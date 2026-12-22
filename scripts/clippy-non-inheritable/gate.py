@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The socket gate: no production code may open a socket a Windows child inherits.
+"""The socket gate: no production code may open a socket a Windows child inherits,
+nor call the other functions its clippy.toml forbids (`sys_info::hostname`).
 
 Run it through `scripts/check-non-inheritable-sockets.sh`, which checks the
 Python version first; that script's header is the user-facing description.
@@ -16,10 +17,10 @@ Exit codes (a higher-priority failure wins when several happen at once, and
 all of them are printed):
 
     0  clean: clippy linted every production crate and found no site
-    2  BROKEN: the check did not complete (compile error, a clippy
-       configuration clippy cannot parse, cargo failing, a crate that was
-       never linted, a clippy that does not know the lint by name), so it
-       proves nothing about what it could not reach
+    2  BROKEN: the check did not complete (a compile error, one of clippy's
+       `correctness` lints, a clippy configuration clippy cannot parse, cargo
+       failing, a crate that was never linted, a clippy that does not know the
+       lint by name), so it proves nothing about what it could not reach
     3  CONFIGURATION: the gate would guard less than it says: its clippy.toml
        (an entry in a form the gate does not read, a crate no production
        code links, a path clippy cannot resolve to a function), or source
@@ -369,7 +370,7 @@ def broken(message: str) -> int:
     error(message)
     say(
         "The gate did NOT complete, so it proves nothing about the code it could not reach.",
-        "This is not a socket finding: fix what is reported above and run it again.",
+        "This is not a finding about a forbidden function: fix what is reported above and run it again.",
     )
     return EXIT_BROKEN
 
@@ -403,10 +404,15 @@ def run_clippy(cargo_args: list[str], names: dict[str, str]) -> dict:
     #
     # `--keep-going`: lint every crate that can be linted, not only up to the
     # first that fails.
+    #
+    # `clippy::correctness` is the group clippy denies by itself, put back after
+    # `-A clippy::all` drops it (the last flag wins). No other check on a pull
+    # request compiles the branches that ship and are off under the features the
+    # tests turn on, so those lints are asked for here.
     cmd = [
         "cargo", "clippy", "--workspace", "--lib", "--bins", "--locked", "--release",
         "--keep-going", "--message-format=json", *cargo_args,
-        "--", "-A", "clippy::all", "--force-warn", LINT,
+        "--", "-A", "clippy::all", "-D", "clippy::correctness", "--force-warn", LINT,
     ]
     env = dict(os.environ, CLIPPY_CONF_DIR=str(CONF_DIR))
     say("+ CLIPPY_CONF_DIR=" + str(CONF_DIR.relative_to(ROOT)) + " " + " ".join(cmd))
@@ -526,7 +532,8 @@ def main(argv: list[str]) -> int:
     if result["status"] != 0 or result["errors"]:
         code = broken(
             f"clippy itself failed (exit {result['status']}, {len(result['errors'])} error(s)): "
-            "a compile error, a clippy configuration it cannot parse, or cargo failing."
+            "a compile error, a `clippy::correctness` lint, a clippy configuration it cannot "
+            "parse, or cargo failing."
         )
     elif result["unknown_lint"]:
         code = broken(
@@ -550,15 +557,16 @@ def main(argv: list[str]) -> int:
         code = code if code == EXIT_BROKEN else EXIT_CONFIG
     if result["sites"]:
         error(
-            f"production code opens a socket that a Windows child process inherits "
+            f"production code calls a function {CONF.relative_to(ROOT)} forbids "
             f"({len(result['sites'])} site(s)):"
         )
         for key in sorted(result["sites"]):
             say(f"  {result['sites'][key]}  {key[3]}")
         say(
             "",
-            "Bind with biorouter::net::bind_non_inheritable, connect with",
-            "biorouter::net::connect_non_inheritable; the reason is under each site above.",
+            "The reason, and what to call instead, is under each site above. For a socket: bind",
+            "with biorouter::net::bind_non_inheritable, connect with",
+            "biorouter::net::connect_non_inheritable.",
             "Test code is exempt and needs no attribute. An #[allow] does not exempt a site:",
             "the gate reports every call regardless.",
         )
@@ -567,7 +575,7 @@ def main(argv: list[str]) -> int:
         say(
             f"OK: clippy linted {len(result['linted'] & expected)} production targets "
             f"({result['warnings']} ordinary warning(s), not this gate's concern), "
-            "and no production socket is inheritable by a child process."
+            f"and no production code calls any of the {len(paths)} functions above."
         )
     return code
 

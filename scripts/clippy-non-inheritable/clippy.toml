@@ -1,6 +1,8 @@
-# The clippy configuration of ONE gate: no production code may open a socket that
-# a Windows child process inherits. Read by `scripts/check-non-inheritable-sockets.sh`
-# through CLIPPY_CONF_DIR, and by nothing else.
+# The clippy configuration of ONE gate, over the functions production code may not
+# call: the ones that open a socket a Windows child process inherits, and since
+# 2026-12-22 `sys_info::hostname`, the last entry. Read by
+# `scripts/check-non-inheritable-sockets.sh` through CLIPPY_CONF_DIR, and by
+# nothing else.
 #
 # Why this is its own directory, not a `clippy.toml` at the repo root:
 # `scripts/clippy-lint.sh` runs `cargo clippy --all-targets -- -D warnings`, and
@@ -78,4 +80,12 @@ disallowed-methods = [
   { path = "tokio_tungstenite::connect_async", reason = "dials an inheritable socket on Windows, which every child process then holds open; connect with `tunnel::ws_connect::connect_async_non_inheritable` (biorouter-server), or build the socket with `biorouter::net::connect_non_inheritable` and hand it to `tokio_tungstenite::client_async_tls_with_config`" },
   { path = "tokio_tungstenite::connect_async_with_config", reason = "dials an inheritable socket on Windows, which every child process then holds open; connect with `biorouter::net::connect_non_inheritable` and hand the stream to `tokio_tungstenite::client_async_tls_with_config`" },
   { path = "tokio_tungstenite::connect_async_tls_with_config", reason = "dials an inheritable socket on Windows, which every child process then holds open; connect with `biorouter::net::connect_non_inheritable` and hand the stream to `tokio_tungstenite::client_async_tls_with_config`" },
+
+  # Not a socket. The hostname call the root clippy.toml forbids (#461), again
+  # because this gate reads code that the check using that file does not.
+  # scripts/ci/check-windows-gnu.sh builds with `--all-targets`, which turns on
+  # the features the dev-dependencies ask for, so a branch such as
+  # `cfg(not(feature = "test-support"))` ships and is never compiled there. This
+  # gate builds the libraries and binaries alone, with the features that ship.
+  { path = "sys_info::hostname", reason = "spawns a visible Windows console; use a process-free native hostname lookup" },
 ]
