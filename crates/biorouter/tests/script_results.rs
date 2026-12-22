@@ -289,6 +289,44 @@ try { shell({ command: "cat .env" }); } catch (error) { record_result(error.mess
     let shown = records[0]["error"].as_str().unwrap();
     assert!(shown.contains("is blocked"), "{shown}");
     assert!(!shown.contains("details hidden"), "{shown}");
+    assert_eq!(records[0]["refused"], "guard");
+    assert_eq!(records[0]["failure"]["kind"], "permission_denied");
+    assert_eq!(records[0]["failure"]["retryable"], false);
+}
+
+/// The same admission step also turns down a call that is written wrong. That
+/// one must be corrected, so it is not recorded as refused.
+#[tokio::test]
+async fn a_malformed_inner_call_is_not_recorded_as_refused() {
+    let chat = chat().await;
+    let result = chat
+        .script(
+            r#"import { text_editor } from "developer";
+try { text_editor({ command: "view" }); } catch (error) { record_result(error.message); }"#,
+        )
+        .await;
+    let records = records(&result);
+    assert_eq!(records.len(), 1, "{result:?}");
+    assert_eq!(records[0]["status"], "error");
+    assert!(records[0].get("refused").is_none(), "{records:?}");
+    assert_ne!(records[0]["failure"]["kind"], "permission_denied");
+}
+
+/// The editor's refusal of a protected file comes from that admission step too.
+#[tokio::test]
+async fn an_editor_refusal_of_a_protected_file_is_recorded_as_refused() {
+    let chat = chat().await;
+    let path = chat.write(".env", "NAME=value\n");
+    let result = chat
+        .script(&format!(
+            r#"import {{ text_editor }} from "developer";
+try {{ text_editor({{ command: "view", path: {} }}); }} catch (error) {{ record_result(error.message); }}"#,
+            json!(path)
+        ))
+        .await;
+    let records = records(&result);
+    assert_eq!(records.len(), 1, "{result:?}");
+    assert_eq!(records[0]["refused"], "guard", "{records:?}");
 }
 
 /// CE-5: what a script obtained before it stopped comes back with the error.

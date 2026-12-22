@@ -53,7 +53,7 @@
 //! (see [`MistakeConfig::from_config`]).
 
 use super::provider_recovery::{failure_reason, Repair, POLICY_STOP};
-use crate::agents::tool_errors::ToolErrorKind;
+use crate::agents::tool_errors::{InnerRefusal, ToolErrorKind};
 use crate::config::Config;
 use crate::providers::errors::ProviderError;
 use crate::tool_monitor::ToolOutcome;
@@ -293,6 +293,9 @@ pub struct MistakeTracker {
     /// The streak length the last nudge was issued at, so one run of failures
     /// nudges once per `nudge_at` failures rather than on every single one.
     nudged_at: u32,
+    /// How many of the streak were calls Biorouter refused inside a script that
+    /// handled the refusal.
+    refused: u32,
     /// Distinct tools in the current streak, in first-seen order.
     tools: Vec<String>,
     /// BR-51: distinct failure classes in the current streak, in first-seen order.
@@ -330,16 +333,25 @@ impl MistakeTracker {
         }
 
         for outcome in outcomes {
-            if outcome.handled_inner_tool.is_some() {
-                // The call returned and dealt with the error itself, so it is
-                // no mistake. Nor does it end a run of them: a tool inside it
-                // did fail. The no-progress warning names that tool.
-                continue;
+            let mut tool_name = &outcome.tool_name;
+            if let Some(inner) = &outcome.handled {
+                if !inner.refused.is_some_and(InnerRefusal::is_biorouters_own) {
+                    // The call returned and dealt with the error itself, so it is
+                    // no mistake. Nor does it end a run of them: a tool inside it
+                    // did fail. The no-progress warning names that tool. A call
+                    // the person did not approve is no mistake either.
+                    continue;
+                }
+                // Biorouter refused what the script asked for. Catching that
+                // makes the call no more allowed, so it counts as it would have
+                // done outside a script.
+                self.refused = self.refused.saturating_add(1);
+                tool_name = &inner.tool;
             }
             if outcome.failure.is_some() {
                 self.streak = self.streak.saturating_add(1);
-                if !self.tools.iter().any(|tool| tool == &outcome.tool_name) {
-                    self.tools.push(outcome.tool_name.clone());
+                if !self.tools.contains(tool_name) {
+                    self.tools.push(tool_name.clone());
                 }
                 if let Some(kind) = outcome.kind {
                     if !self.kinds.contains(&kind) {
@@ -362,12 +374,11 @@ impl MistakeTracker {
         let escalated = config
             .escalate_at
             .is_some_and(|at| at > 0 && self.streak >= at);
-        Some(reflect_nudge(
-            self.streak,
-            &self.tools,
-            &self.kinds,
-            escalated,
-        ))
+        Some(if self.refused == self.streak {
+            refused_reflect_nudge(self.streak, &self.tools, escalated)
+        } else {
+            reflect_nudge(self.streak, &self.tools, &self.kinds, escalated)
+        })
     }
 
     /// BR-51: is every failure in the current streak one a retry could survive
@@ -426,6 +437,7 @@ impl MistakeTracker {
 
     fn reset_tool_streak(&mut self) {
         self.streak = 0;
+        self.refused = 0;
         self.nudged_at = 0;
         self.tools.clear();
         self.kinds.clear();
@@ -458,11 +470,7 @@ fn reflect_nudge(
     kinds: &[ToolErrorKind],
     escalated: bool,
 ) -> String {
-    let which = match tools {
-        [] => String::new(),
-        [one] => format!(" (all of them '{one}')"),
-        many => format!(" (across {})", quoted_list(many)),
-    };
+    let which = which_tools(tools);
     let classes = failure_classes(kinds);
 
     if escalated {
@@ -482,6 +490,36 @@ fn reflect_nudge(
              what you will do differently: a different tool, a different input, or stopping \
              to ask the user for what you are missing.{classes}"
         )
+    }
+}
+
+/// [`reflect_nudge`] for a streak made only of calls Biorouter refused inside
+/// scripts. They never ran, so "a different tool, a different input" would only
+/// send the model looking for a way round the refusal.
+fn refused_reflect_nudge(streak: u32, tools: &[String], escalated: bool) -> String {
+    let which = which_tools(tools);
+    if escalated {
+        format!(
+            "Reflect and replan, second warning: Biorouter has now refused {streak} calls in a \
+             row inside your scripts{which}, and none of them ran. Stop trying. Tell the user \
+             exactly what was refused, why you wanted it, and what you need from them."
+        )
+    } else {
+        format!(
+            "Reflect and replan: Biorouter refused your last {streak} calls inside \
+             scripts{which}, and none of them ran. Writing the call another way will not change \
+             that. Before calling another tool, say briefly what you were trying to do and \
+             whether it can be done without the refused call. If it cannot, stop and tell the \
+             user what was refused and what you need from them."
+        )
+    }
+}
+
+fn which_tools(tools: &[String]) -> String {
+    match tools {
+        [] => String::new(),
+        [one] => format!(" (all of them '{one}')"),
+        many => format!(" (across {})", quoted_list(many)),
     }
 }
 
@@ -675,7 +713,7 @@ mod tests {
     fn failed(tool: &str) -> ToolOutcome {
         ToolOutcome {
             retryable_override: None,
-            handled_inner_tool: None,
+            handled: None,
             tool_name: tool.to_string(),
             failure: Some(format!("{tool} blew up")),
             kind: Some(ToolErrorKind::ToolFailure),
@@ -686,7 +724,7 @@ mod tests {
     fn failed_transiently(tool: &str) -> ToolOutcome {
         ToolOutcome {
             retryable_override: None,
-            handled_inner_tool: None,
+            handled: None,
             tool_name: tool.to_string(),
             failure: Some(format!("{tool} could not reach the server")),
             kind: Some(ToolErrorKind::Transient),
@@ -696,7 +734,7 @@ mod tests {
     fn succeeded(tool: &str) -> ToolOutcome {
         ToolOutcome {
             retryable_override: None,
-            handled_inner_tool: None,
+            handled: None,
             tool_name: tool.to_string(),
             failure: None,
             kind: None,
@@ -845,7 +883,7 @@ mod tests {
 
         let malformed = ToolOutcome {
             retryable_override: None,
-            handled_inner_tool: None,
+            handled: None,
             tool_name: MALFORMED_TOOL_NAME.to_string(),
             failure: Some("invalid json in arguments".to_string()),
             kind: Some(ToolErrorKind::InvalidArgs),

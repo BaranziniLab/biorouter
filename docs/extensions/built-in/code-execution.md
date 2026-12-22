@@ -109,7 +109,7 @@ When a script stops on an error, its result still says what happened before that
 
 A call that a guard refuses, such as the secret guard or an extension's file access rule, gives the script the guard's own reason, and the interface shows the same sentence on that call. Other failures inside Biorouter keep their details out of the interface.
 
-An error the script catches does not count against the script. When the same tool keeps failing inside scripts that carry on, the loop guard warns the model and names that tool. It does not block later scripts.
+An error the script catches does not count against the script, so `execute_code` stays available. The loop guard counts it for the tool inside. When that tool fails the same way in script after script, or Biorouter keeps refusing it, the model is warned from the third script on. After the sixth, later scripts cannot call that tool: the call is not run, and the script is told why. The tool is available again after a call that makes progress, or after your next message. A script in which the tool also worked does not count. The setting **Repeated failure detection** turns the guard off.
 
 ## Waiting on a job
 

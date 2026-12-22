@@ -30,6 +30,7 @@ use super::extension::{
     PlatformExtensionContext, ToolInfo, PLATFORM_EXTENSIONS,
 };
 use super::figure_source::FigureCall;
+use super::tool_errors::InnerRefusal;
 use super::tool_execution::ToolCallResult;
 use super::types::SharedProvider;
 use crate::agents::extension::{Envs, ProcessExit};
@@ -177,12 +178,35 @@ fn reachability_refusal(
 /// It wraps the error and changes nothing about it: the same words are shown,
 /// and the `ErrorData` inside is still found by `downcast`.
 #[derive(Debug)]
-pub(super) struct GuardRefusal(String);
+pub(crate) struct GuardRefusal {
+    shown: String,
+    /// `None` for a problem with the request itself that the same step found,
+    /// such as an editor call with no path. The call must be corrected, not
+    /// given up.
+    refused: Option<InnerRefusal>,
+}
 
 impl GuardRefusal {
-    fn mark(error: anyhow::Error) -> anyhow::Error {
-        let shown = Self(error.to_string());
-        error.context(shown)
+    pub(crate) fn mark(error: anyhow::Error) -> anyhow::Error {
+        Self::wrap(error, Some(InnerRefusal::Guard))
+    }
+
+    /// Mark what the file admission step ended with, where a refusal is already
+    /// marked: a folder that needed a person's approval, or a request that could
+    /// not be read.
+    fn mark_file_admission(error: anyhow::Error) -> anyhow::Error {
+        if error.downcast_ref::<Self>().is_some() {
+            return error;
+        }
+        let needed_approval = error
+            .downcast_ref::<ErrorData>()
+            .is_some_and(crate::folder_access::needed_authorization);
+        Self::wrap(error, needed_approval.then_some(InnerRefusal::Approval))
+    }
+
+    fn wrap(error: anyhow::Error, refused: Option<InnerRefusal>) -> anyhow::Error {
+        let shown = error.to_string();
+        error.context(Self { shown, refused })
     }
 
     /// What `error` tells a person when a guard wrote it, else `None`.
@@ -190,14 +214,19 @@ impl GuardRefusal {
         let refusal = error.downcast_ref::<Self>()?;
         Some(match error.downcast_ref::<ErrorData>() {
             Some(data) => data.message.to_string(),
-            None => refusal.0.clone(),
+            None => refusal.shown.clone(),
         })
+    }
+
+    /// Why the call was refused, when it was.
+    pub(super) fn refused(error: &anyhow::Error) -> Option<InnerRefusal> {
+        error.downcast_ref::<Self>()?.refused
     }
 }
 
 impl std::fmt::Display for GuardRefusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&self.0)
+        formatter.write_str(&self.shown)
     }
 }
 
@@ -6355,7 +6384,7 @@ impl ExtensionManager {
                 cancellation_token,
             )
             .await
-            .map_err(GuardRefusal::mark)?;
+            .map_err(GuardRefusal::mark_file_admission)?;
 
         // Issue #56, O5's second trigger. See [`Self::ratchet_for_private_extension`],
         // where the rationale lives. This runs before building the dispatch future.
@@ -6543,8 +6572,9 @@ impl ExtensionManager {
         let Some(plan) = biorouter_mcp::file_access_plan(tool_name, &arguments, &cwd)? else {
             return Ok(None);
         };
-        Self::ensure_file_access_permitted(prefixed_name, tool_name, call, &plan, &cwd)?;
-        biorouter_mcp::preflight_file_access(&plan, &cwd)?;
+        Self::ensure_file_access_permitted(prefixed_name, tool_name, call, &plan, &cwd)
+            .map_err(GuardRefusal::mark)?;
+        biorouter_mcp::preflight_file_access(&plan, &cwd).map_err(GuardRefusal::mark)?;
         let filesystem = filesystem.ok_or_else(|| {
             crate::folder_access::authorization_required(
                 &cwd,
@@ -16331,6 +16361,42 @@ mod platform_dispatch_error_tests {
             !arm.contains("not found"),
             "a tool that exists must not be reported as missing: {arm}"
         );
+    }
+}
+
+#[cfg(test)]
+mod guard_refusal_tests {
+    use anyhow::anyhow;
+
+    use super::*;
+
+    /// The file admission step ends in a refusal, in a folder nobody approved,
+    /// or in a request it could not read. All three keep their own words.
+    #[test]
+    fn a_file_admission_error_says_whether_the_call_was_refused() {
+        let folder = crate::folder_access::authorization_required(
+            Path::new("/work/other"),
+            biorouter_sandbox::AccessMode::Read,
+            "Access was not approved.",
+        );
+        for (error, refused) in [
+            (
+                GuardRefusal::mark(anyhow!("Access is restricted")),
+                Some(InnerRefusal::Guard),
+            ),
+            (folder.into(), Some(InnerRefusal::Approval)),
+            (anyhow!("Missing editor path"), None),
+        ] {
+            let shown = GuardRefusal::reason(&error).unwrap_or_else(|| {
+                error
+                    .downcast_ref::<ErrorData>()
+                    .map_or_else(|| error.to_string(), |data| data.message.to_string())
+            });
+            let marked = GuardRefusal::mark_file_admission(error);
+            assert_eq!(GuardRefusal::refused(&marked), refused, "{shown}");
+            assert_eq!(GuardRefusal::reason(&marked), Some(shown));
+        }
+        assert_eq!(GuardRefusal::reason(&anyhow!("socket closed")), None);
     }
 }
 

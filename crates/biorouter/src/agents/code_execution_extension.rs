@@ -5,7 +5,7 @@ use crate::agents::mcp_client::{Error, McpClientTrait, McpMeta};
 use crate::agents::operation_outcome::{OperationOutcome, OperationStatus};
 use crate::agents::platform_tools;
 use crate::agents::tool_errors::{
-    classify_call_result, classify_error_data, ToolError, ToolErrorKind,
+    classify_call_result, classify_error_data, InnerRefusal, ToolError, ToolErrorKind,
 };
 use crate::tool_monitor::job_status::{self, JobActivity};
 use crate::tool_monitor::poll_pacing::{self, PacingMode};
@@ -197,6 +197,8 @@ struct ScriptFailure {
     /// What the script had last given `record_result` when it stopped, set by
     /// [`run_js_script`] alone.
     recorded: Option<String>,
+    /// Set when a tool call failed because it was refused and never ran.
+    refused: Option<InnerRefusal>,
 }
 
 impl From<String> for ScriptFailure {
@@ -280,6 +282,19 @@ struct PreDispatchRefusal {
     user_note: Option<Cow<'static, str>>,
     /// What the script is told.
     error: String,
+    /// `None` when the call was not refused for what it asks, but for how the
+    /// script made it: past the call limit, or a wait only a direct call can do.
+    refused: Option<InnerRefusal>,
+}
+
+/// The refusal of a script's call past `MAX_JS_TOOL_CALLS`.
+fn past_the_call_limit() -> PreDispatchRefusal {
+    PreDispatchRefusal {
+        kind: "call_limit",
+        user_note: None,
+        error: format!("JavaScript exceeded the {MAX_JS_TOOL_CALLS} tool-call limit"),
+        refused: None,
+    }
 }
 
 /// Boa's `toFixed` (ryu-js 1.0.2) reads the byte before its buffer when rounding adds a digit, as in
@@ -2683,6 +2698,7 @@ fn register_wait_functions(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), 
                     message: message.to_owned(),
                     provenance,
                     recorded: None,
+                    refused: None,
                 }
                 .into_js_error(ctx);
                 if let Some(object) = error.to_opaque(ctx).as_object() {
@@ -3030,6 +3046,7 @@ fn run_js_module_inner(code: &str, tools: &[ToolInfo]) -> Result<ScriptOutput, S
             ),
             provenance: rejected_tool_error_provenance(&err),
             recorded: None,
+            refused: None,
         }),
         PromiseState::Pending => Err("Module evaluation did not complete".to_string().into()),
     }
@@ -3224,6 +3241,14 @@ struct ToolCallRecord {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<ErrorProvenance>,
+    /// Set when the call was refused and the tool never ran, which the error
+    /// text alone does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refused: Option<InnerRefusal>,
+    /// `tool_monitor::error_mark` of an error whose text `error` withholds, so
+    /// that two different ones are not taken for one repeated failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_mark: Option<String>,
     /// Size of the result handed back to the script on success.
     #[serde(skip_serializing_if = "Option::is_none")]
     result_bytes: Option<usize>,
@@ -3248,6 +3273,8 @@ impl ToolCallRecord {
             status: "ok",
             error: None,
             failure: None,
+            refused: None,
+            error_mark: None,
             result_bytes: Some(result_bytes),
             todo_task: None,
             todo_tasks: Vec::new(),
@@ -3278,6 +3305,8 @@ impl ToolCallRecord {
                 kind: ToolErrorKind::parse(kind).unwrap_or(ToolErrorKind::ToolFailure),
                 retryable: ToolErrorKind::parse(kind).is_some_and(ToolErrorKind::retryable),
             }),
+            refused: None,
+            error_mark: None,
             result_bytes: None,
             todo_task: None,
             todo_tasks: Vec::new(),
@@ -3286,18 +3315,36 @@ impl ToolCallRecord {
         }
     }
 
-    fn failed_with_provenance(
+    /// [`Self::failed`] for a dispatched call, with what else is known of its
+    /// error beside the text.
+    fn failed_as(
         tool: &str,
         args_json: &str,
         user_error: Option<&str>,
         kind: &'static str,
-        provenance: Option<ErrorProvenance>,
+        error: &ScriptFailure,
     ) -> Self {
         let mut record = Self::failed(tool, args_json, user_error, kind);
-        if let Some(provenance) = provenance {
+        if let Some(provenance) = error.provenance {
             record.failure = Some(provenance);
         }
-        record
+        if user_error.is_none() {
+            record.error_mark = Some(crate::tool_monitor::error_mark(&error.message));
+        }
+        record.refused_by(error.refused)
+    }
+
+    /// Mark a call that was refused. Its tool never ran, so the failure is the
+    /// refusal and not one of the tool's.
+    fn refused_by(mut self, refused: Option<InnerRefusal>) -> Self {
+        if refused.is_some() {
+            self.refused = refused;
+            self.failure = Some(ErrorProvenance {
+                kind: ToolErrorKind::PermissionDenied,
+                retryable: false,
+            });
+        }
+        self
     }
 
     /// Serialized size this record contributes to the `biorouter/tool-calls`
@@ -4610,6 +4657,7 @@ impl CodeExecutionClient {
                     message: format!("Tool error from {tool_name}: {message}"),
                     provenance,
                     recorded: None,
+                    refused: None,
                 }),
                 Err(error) => Err(error.into()),
             };
@@ -4658,27 +4706,18 @@ impl CodeExecutionClient {
     /// order, and all must record *before* answering the script — a refusal the
     /// record misses is a call the transparency view never shows.
     ///
-    /// `user_note` is what the executed-calls view shows. It must already be safe
-    /// to show the user — see [`ToolCallRecord::failed`]; `None` shows only the
-    /// failure class.
+    /// The refusal's `user_note` is what the executed-calls view shows. It must
+    /// already be safe to show the user — see [`ToolCallRecord::failed`]; `None`
+    /// shows only the failure class.
     async fn refuse_sub_call(
         collected_artifacts: &Arc<Mutex<CollectedArtifacts>>,
         tool_name: &str,
         arguments: &str,
-        failure_kind: &'static str,
-        user_note: Option<Cow<'static, str>>,
-        error: String,
+        refusal: PreDispatchRefusal,
         response_tx: tokio::sync::oneshot::Sender<Result<String, ScriptFailure>>,
     ) {
-        Self::record_refusal(
-            collected_artifacts,
-            tool_name,
-            arguments,
-            failure_kind,
-            user_note,
-        )
-        .await;
-        let _ = response_tx.send(Err(error.into()));
+        Self::record_refusal(collected_artifacts, tool_name, arguments, &refusal).await;
+        let _ = response_tx.send(Err(refusal.error.into()));
     }
 
     /// The executed-calls record of a refused sub-call (see
@@ -4687,18 +4726,16 @@ impl CodeExecutionClient {
         collected_artifacts: &Arc<Mutex<CollectedArtifacts>>,
         tool_name: &str,
         arguments: &str,
-        failure_kind: &'static str,
-        user_note: Option<Cow<'static, str>>,
+        refusal: &PreDispatchRefusal,
     ) {
-        collected_artifacts
-            .lock()
-            .await
-            .push_tool_call(ToolCallRecord::failed(
-                tool_name,
-                arguments,
-                user_note.as_deref(),
-                failure_kind,
-            ));
+        let record = ToolCallRecord::failed(
+            tool_name,
+            arguments,
+            refusal.user_note.as_deref(),
+            refusal.kind,
+        )
+        .refused_by(refusal.refused);
+        collected_artifacts.lock().await.push_tool_call(record);
     }
 
     /// QA finding F7: put one script call to the agent's judge, if there is one.
@@ -4884,6 +4921,7 @@ impl CodeExecutionClient {
                                 message: format!("Tool error from {tool_name}: {}", e.message),
                                 provenance: Some(provenance),
                                 recorded: None,
+                                refused: None,
                             }),
                             provenance.kind.as_str(),
                             None,
@@ -4897,7 +4935,11 @@ impl CodeExecutionClient {
             },
             Err(e) => (
                 (
-                    Err(format!("Dispatch error from {tool_name}: {e}").into()),
+                    Err(ScriptFailure {
+                        message: format!("Dispatch error from {tool_name}: {e}"),
+                        refused: super::extension_manager::GuardRefusal::refused(&e),
+                        ..ScriptFailure::default()
+                    }),
                     "dispatch_error",
                     // A guard's refusal is Biorouter's own sentence. Any other
                     // dispatch error stays out of the person's view.
@@ -5135,6 +5177,7 @@ impl CodeExecutionClient {
         .map_err(|refusal| PreDispatchRefusal {
             kind: refusal.kind,
             user_note: Some(refusal.user_note.into()),
+            refused: Some(refusal.refused()),
             error: attribute_sub_call_error(tool_name, refusal.message),
         })?;
         // …and that holds for what actually RUNS. A PreToolUse hook may have
@@ -5174,6 +5217,7 @@ impl CodeExecutionClient {
                 kind,
                 user_note: Some(refusal.clone().into()),
                 error: refusal,
+                refused: Some(InnerRefusal::Guard),
             }),
             // After every refusal above, so a policy that denies the tool is the one the model
             // hears: "call it directly" would only lead it to the same denial. Here and not at the
@@ -5183,6 +5227,7 @@ impl CodeExecutionClient {
                 kind: WAIT_IN_SCRIPT,
                 user_note: Some(WAIT_IN_SCRIPT_NOTE.into()),
                 error: WAIT_IN_SCRIPT_REFUSAL.to_owned(),
+                refused: None,
             }),
             None => Ok(()),
         }
@@ -5247,12 +5292,12 @@ impl CodeExecutionClient {
                     record.builtin_file_writer = builtin_file_writer;
                     record
                 }
-                Err(error) => ToolCallRecord::failed_with_provenance(
+                Err(error) => ToolCallRecord::failed_as(
                     tool_name,
                     arguments,
                     user_error.as_deref(),
                     failure_kind,
-                    error.provenance,
+                    error,
                 ),
             };
             let mut collected = collected_artifacts.lock().await;
@@ -5575,9 +5620,7 @@ impl CodeExecutionClient {
                     &collected_artifacts,
                     &tool_name,
                     &arguments,
-                    "call_limit",
-                    None,
-                    format!("JavaScript exceeded the {MAX_JS_TOOL_CALLS} tool-call limit"),
+                    past_the_call_limit(),
                     response_tx,
                 )
                 .await;
@@ -5610,16 +5653,8 @@ impl CodeExecutionClient {
         {
             Ok(admitted) => admitted,
             Err(refusal) => {
-                Self::refuse_sub_call(
-                    collected,
-                    &tool_name,
-                    &arguments,
-                    refusal.kind,
-                    refusal.user_note,
-                    refusal.error,
-                    response_tx,
-                )
-                .await;
+                Self::refuse_sub_call(collected, &tool_name, &arguments, refusal, response_tx)
+                    .await;
                 return;
             }
         };
@@ -5730,6 +5765,7 @@ impl CodeExecutionClient {
                 message: message.clone(),
                 provenance: report.error_provenance,
                 recorded: None,
+                refused: None,
             };
             if let Some(Value::Object(envelope)) = failure.envelope() {
                 if let Some(fields) = structured.as_object_mut() {
@@ -5802,8 +5838,7 @@ impl wait::StatusCheck for ManagedCheck<'_> {
                         self.collected_artifacts,
                         self.tool,
                         &self.arguments,
-                        refusal.kind,
-                        refusal.user_note,
+                        &refusal,
                     )
                     .await;
                     return wait::ObservedCheck {
@@ -8032,6 +8067,7 @@ mod tests {
                             retryable: false,
                         }),
                         recorded: None,
+                        refused: None,
                     }))
                     .unwrap();
             }
@@ -8067,6 +8103,7 @@ mod tests {
                 retryable: false,
             }),
             recorded: None,
+            refused: None,
         };
         let envelope = error.envelope().unwrap();
         let message = envelope["error"]["message"].as_str().unwrap();

@@ -6519,6 +6519,9 @@ pub struct Agent {
     /// call), while the reply loop owns the escalating nudges, which it emits at
     /// the result-collection seam as soon as the failing result lands.
     pub(super) failure_loop: FailureLoopConfig,
+    /// The tools a script may not call now, from the same detector: a failure
+    /// that scripts handle stops the tool inside them, never the script tool.
+    pub(super) inner_tool_stops: super::script_call_gate::InnerToolStops,
     /// BR-18: tool-name → risk grade, derived from each tool's MCP annotations
     /// and refreshed in `prepare_tools_and_prompt` from the exact tool list the
     /// model is handed this turn (so platform/frontend tools and freshly-enabled
@@ -8019,6 +8022,7 @@ impl Agent {
             eager_compaction_settled: Arc::new(Notify::new()),
             injected_skills: Mutex::new(HashMap::new()),
             failure_loop: Self::failure_loop_config(Config::global()),
+            inner_tool_stops: Default::default(),
             tool_risks,
             efforts: Default::default(),
             normalizer: Default::default(),
@@ -9465,7 +9469,7 @@ impl Agent {
                 }
                 Err(error) => outcomes.push(crate::tool_monitor::ToolOutcome {
                     retryable_override: None,
-                    handled_inner_tool: None,
+                    handled: None,
                     tool_name: crate::agents::mistakes::MALFORMED_TOOL_NAME.to_string(),
                     failure: Some(error.message.to_string()),
                     // BR-51: a call the model emitted malformed never reached a
@@ -10295,6 +10299,12 @@ impl Agent {
 
         let mut permission_check_result =
             self.judge_tool_batch(remaining_requests, &inspection_results);
+        self.inner_tool_stops.refresh(
+            &session.id,
+            remaining_requests,
+            conversation.messages(),
+            &self.failure_loop,
+        );
         // A successful mutation has to refresh the same-turn tool roster and
         // prompt before the model continues. Tracking the request id here lets
         // the result funnel distinguish a completed mutation from a refusal or
@@ -13474,9 +13484,13 @@ impl Agent {
         // direct calls are — see `script_call_gate`. Built here, where `self`
         // still is, and installed below around the tool's BODY: a scope around
         // this function alone would be gone before the script ran.
-        let script_gate =
-            super::code_execution_extension::is_execute_code_call(tool_call.name.as_ref())
-                .then(|| Arc::new(self.script_call_gate(session)));
+        let script_gate = super::code_execution_extension::is_execute_code_call(
+            tool_call.name.as_ref(),
+        )
+        .then(|| {
+            let stopped = self.inner_tool_stops.for_session(&session.id);
+            Arc::new(self.script_call_gate(session).stopping(stopped))
+        });
 
         (
             request_id,
