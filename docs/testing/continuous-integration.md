@@ -5,10 +5,12 @@
 > the pull request set is smaller than the `main` set.
 > **Status:** Current (layout of 2026-11-13; superseded `main` runs cancelled since 2026-11-14;
 > website only changes run no Rust since 2026-12-03; the first-request budget on the macOS and
-> Windows full suites since 2026-12-18; weighted shards, one Windows GNU container and the
-> narrower Windows subset since 2026-12-21).
+> Windows full suites since 2026-12-18; weighted shards and one Windows GNU container since
+> 2026-12-21; two library jobs, one Windows GNU pass and one build for the Windows subset's
+> transfer and hostname tests since 2026-12-22).
 > Times in "The layout now" come from pull request runs of 2026-12-13 to 2026-12-22, all before
-> the changes of 2026-12-21, which no hosted run has measured yet.
+> the changes of 2026-12-21 and 2026-12-22, which no hosted run has measured yet. Every figure for
+> after them is an estimate and says so.
 > **Audience:** developers and agents who push pull requests, and maintainers who change
 > `.github/workflows/`.
 
@@ -43,26 +45,27 @@ organisation's plan runs 20 jobs at once, 5 of them on macOS.
 ### On every pull request
 
 The times are each job's median and range, without queue waits: 13 pull request runs of the
-`Rust` workflow and 2 of `Frontend`, 2026-12-13 to 2026-12-22, successful jobs only.
+`Rust` workflow and 3 of `Frontend`, 2026-12-13 to 2026-12-22, successful jobs only.
 
 | Check | What it runs | Time before 2026-12-21 (min) |
 |---|---|---|
 | `Changed paths` | `scripts/ci/website-only.sh`: does the pull request change only the website? (added 2026-12-03; see below) | 0.2 |
-| `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, workflow least privilege and action pins, and the website only script's self test and `--check`. Since 2026-12-21 it also tests the scripts that decide what a pull request runs: the suite chooser, the shard deal, the Windows GNU wrapper, the macOS test command, the `protoc` retry and the Copilot naming guard. Since 2026-12-17 it also checks the vendored figure libraries against their pin (`scripts/check-vendored-figure-libraries.sh` and its `--self-test`, step "Vendored figure libraries") and that the Vega dry run's Node reference is current (`node scripts/figure-vega-reference.mjs --check`); both need no Rust and take seconds ([Plot figures](../extensions/built-in/plot-figures.md#the-figure-libraries)). Since 2026-12-05 it also runs the BRXT adapter kit's own tests (`scripts/brxt-adapter-kit/tests`) on the dependencies the kit's `uv.lock` pins, in a network namespace holding nothing but loopback (in CI on 2026-12-06 the step took 5.0 and 5.1 minutes on a GitHub-hosted ubuntu runner, against 1.6 on a 16-core developer laptop; nearly all of it is the 382 tests, 299 seconds of test time in one run, and creating the environment from the lock file took under a second. The job stays off the critical path, because `lib tests (ubuntu)` and each integration shard take longer) | 6.2 (6.0 to 6.3) |
-| `cross-check (x86_64-pc-windows-gnu)` | `cargo check --workspace --all-targets --locked` and hostname Clippy in one release container | 16.1 (12.2 to 19.1) with a container for each: 11.0 and 4.9 |
-| `No inheritable sockets (x86_64-pc-windows-gnu)` | the socket gate on the target where the bug lives | 10.3 (7.9 to 11.9) |
-| `lib tests (ubuntu)` | `cargo test --workspace --lib` (17.4) | 18.9 (15.0 to 36.4; the longest carried `ci:full` and spent 12.2 on two gates that now wait for `main`) |
+| `guards` | cross-drift, retired-name, version, Copilot naming, vendored source guards (agent-desktop and whisper.cpp), the dictation fixture budget and build prerequisites, workflow least privilege and action pins, and the website only script's self test and `--check`. Since 2026-12-21 it also tests the scripts that decide what a pull request runs: the suite chooser, the shard deal, the Windows GNU wrapper, the macOS test command, the `protoc` retry and the Copilot naming guard, and since 2026-12-22 the split of the library tests. Since 2026-12-17 it also checks the vendored figure libraries against their pin (`scripts/check-vendored-figure-libraries.sh` and its `--self-test`, step "Vendored figure libraries") and that the Vega dry run's Node reference is current (`node scripts/figure-vega-reference.mjs --check`); both need no Rust and take seconds ([Plot figures](../extensions/built-in/plot-figures.md#the-figure-libraries)). Since 2026-12-05 it also runs the BRXT adapter kit's own tests (`scripts/brxt-adapter-kit/tests`) on the dependencies the kit's `uv.lock` pins, in a network namespace holding nothing but loopback (in CI on 2026-12-06 the step took 5.0 and 5.1 minutes on a GitHub-hosted ubuntu runner, against 1.6 on a 16-core developer laptop; nearly all of it is the 382 tests, 299 seconds of test time in one run, and creating the environment from the lock file took under a second. The job stays off the critical path, because the library jobs and each integration shard take longer) | 6.2 (6.0 to 6.3) |
+| `cross-check (x86_64-pc-windows-gnu)` | every target of the workspace compiled, tests included, and the hostname gate on what that compiles, in one Clippy pass in the release container | 16.1 (12.2 to 19.1) as a check (11.0) and then a Clippy (4.9), with a container for each |
+| `No inheritable sockets (x86_64-pc-windows-gnu)` | the socket gate on the target where the bug lives, and since 2026-12-22 the hostname gate on the code that ships | 10.3 (7.9 to 11.9) |
+| `lib tests (ubuntu, biorouter)` | builds every library's unit tests (`cargo test --workspace --lib`) and runs those of the `biorouter` crate | 18.9 (15.0 to 36.4) as one job for both parts, 17.4 of it building and running the tests; the longest carried `ci:full` and spent 12.2 on the two gates that label adds |
+| `lib tests (ubuntu, others)` | the same build, and runs every other crate's | in the row above |
 | `integration (ubuntu, 1/3)` | bin targets (5.0), Ollama readiness, sandbox integration, a share of `tests/*.rs` offline (7.5) | 14.8 (11.2 to 25.2) |
 | `integration (ubuntu, 2/3)` | a share of `tests/*.rs` offline (15.6) | 17.4 (11.4 to 21.9) |
 | `integration (ubuntu, 3/3)` | a share of `tests/*.rs` offline (16.2), the generated API contract, the `serve` browser contract, and served dictation in Chromium and Firefox (fake audio, a path prefix) | 20.2 (15.7 to 22.9) |
 | `test (ubuntu-latest)` | gate: `Changed paths` and every job above passed | 0.1 |
 | `test (macos-latest)` | subset: Seatbelt sandbox, unit and integration | 1.7 (1.0 to 2.1); the full suite 87.5 in one run |
-| `test (windows-latest)` | subset: directory probes, sandbox unit, integration and `bounded_fs`, the console-window test (4.6), and the transfer coordinator's test (8.4) when the change concerns it | 16.0 (12.2 to 20.3) with the transfer test on every change; the full suite 39.8 to 49.2 in three runs |
-| `vitest (N/3)` | one of three groups of files, dealt by the time they take (`--shard=N/3` with `vitest.shard.config.mts`) | 9.2 to 15.7 with vitest's own split |
-| `Static checks` | typecheck, eslint, theme, contrast, token gates, plus the registry generator, documentation and site SEO checks (one job since 2026-11-13; they were measured at 2.4 and 2.9 apart), and since 2026-12-17 the derived figure libraries re-derived offline with the esbuild `npm ci` installed (`node scripts/vendor-figure-libraries.mjs --check-derived` and its `--self-test`) | 7.2 and 7.7 |
-| `BAAM shelf (browser)` | the marketplace shelf in a real browser | 5.5 and 6.1 |
-| `Preview panel and dictation capture (Electron)` | the file preview panel, then audio capture through the built worklet, one job on macOS since 2026-12-21 | 1.8 and 2.7 for the panel, 1.4 and 1.8 for capture, each with its own setup and its own wait for a Mac |
-| `Console windows (Windows)` | no console window opens beside the desktop app | 1.3 and 1.5 |
+| `test (windows-latest)` | subset: directory probes, sandbox unit, integration and `bounded_fs`, the console-window test (4.6), and the transfer coordinator's test (8.4), the last two built together since 2026-12-22 | 16.0 (12.2 to 20.3); the full suite 39.8 to 49.2 in three runs |
+| `vitest (N/3)` | one of three groups of files, dealt by the time they take (`--shard=N/3` with `vitest.shard.config.mts`) | 9.2 to 21.1 with vitest's own split |
+| `Static checks` | typecheck, eslint, theme, contrast, token gates, plus the registry generator, documentation and site SEO checks (one job since 2026-11-13; they were measured at 2.4 and 2.9 apart), and since 2026-12-17 the derived figure libraries re-derived offline with the esbuild `npm ci` installed (`node scripts/vendor-figure-libraries.mjs --check-derived` and its `--self-test`) | 7.3 (7.2 to 7.7) |
+| `BAAM shelf (browser)` | the marketplace shelf in a real browser | 5.5 (5.2 to 6.1) |
+| `Preview panel and dictation capture (Electron)` | the file preview panel, then audio capture through the built worklet, one job on macOS since 2026-12-21 | 1.8 (1.4 to 2.7) for the panel and 1.8 (1.4 to 2.5) for capture, each with its own setup and its own wait for a Mac |
+| `Console windows (Windows)` | no console window opens beside the desktop app | 1.4 (1.3 to 1.5) |
 | `Unit tests (vitest)` | requires all three Vitest shards and `Static checks` to pass | 0.1 |
 | `no-ai-coauthor` | no commit names an AI co-author | 0.3 |
 
@@ -73,10 +76,25 @@ paths change. The last builds the Copilot engine for every target and, since 1.9
 apps through Copilot's own tools, drag and drop included, in its release gate
 ([Biorouter Copilot fixture acceptance](copilot-fixture-acceptance.md)).
 
-**Why Ubuntu splits integration tests.** Each runner sets up and compiles the workspace.
-One job builds and runs the library tests. Three others divide the eligible integration
-binaries. All four use `cargo test --workspace` to resolve the same features and share a
-dependency cache.
+**Why Ubuntu splits the tests.** Each runner sets up and compiles the workspace. Two jobs run
+the library tests and three divide the eligible integration binaries. All five use
+`cargo test --workspace` to resolve the same features and share a dependency cache.
+
+**How the library tests are split.** Both library jobs run the same command and build the same
+tests. `scripts/ci/run-lib-part.sh`, which Cargo starts in place of each test binary, then runs the
+`biorouter` crate in one job and every other crate in the other. A new crate runs in `others`
+without an edit, and a part the script does not know runs everything. On `main`, nightly and on
+dispatch one job, `lib tests (ubuntu, all)`, runs them all. `scripts/ci/test-run-lib-part.py`, in
+`guards`, reads the crates and the workflow, and checks that each library runs in exactly one part
+and that a failing test binary fails its job.
+
+The jobs do not build only what they run, because that would leave the shared cache. Compared as
+unit graphs on 2026-12-22, `-p biorouter --lib` builds 109 external crates that
+`--workspace --lib` does not, and `--workspace --exclude biorouter --lib` builds 9. Neither
+compiled much sooner on a Mac at four build jobs: 254 and 224 seconds, against 237 for the whole
+workspace. What the split saves is running time. In job 157466614567 (run 51004841283, pull request
+#725, 2026-12-22) the test binaries ran for 640 seconds: `biorouter` 361, `biorouter-mcp` 141,
+`biorouter-server` 73, `biorouter-cli` 49, and the rest about 15.
 
 **How the integration shards are dealt.** `scripts/ci/deal-integration-shards.py` holds the
 recorded seconds of the 26 slowest binaries. It takes the slowest first and gives each to the
@@ -84,7 +102,7 @@ shard with the least work so far, counting what each shard spends on its other s
 seconds in shard 1 (bin targets, Ollama, sandbox), 335 in shard 2 and 435 in shard 3 (both
 compile the workspace in the offline step, and shard 3 then builds and drives the served
 interface). A binary that is not in the table costs a default, so a new one runs from the day it
-lands. Give it a line once it takes over 10 seconds, with the seconds from a hosted log. Five
+lands. Give it a line once it takes over 10 seconds, with the seconds from a hosted log. Six
 lines hold an estimate, for binaries made faster on 2026-12-21, until a hosted run gives their
 seconds. On `main` one job runs every binary. `scripts/ci/test-deal-integration-shards.py`, in
 `guards`, checks that the shards together hold every binary once and that no line names a binary
@@ -92,9 +110,37 @@ that is gone.
 
 Until 2026-12-21 the binaries were dealt by name in turn. In run 50944550290 the 338 binaries
 ran for 12.1, 11.8 and 5.0 minutes in the three shards, and the shards' work took 20.4, 20.4 and
-14.2 minutes, bin targets and compile included. With the five faster binaries that run would take
-17.5, 13.3 and 13.6, and dealt by the table 14.8, 15.6 and 14.0. Those are projections, to be
-checked on the first hosted run.
+14.2 minutes, bin targets and compile included.
+
+**What to expect.** These are estimates, to be checked on hosted runs. The pull request that brings
+the change and the first run on `main` after it say little about them, because
+`.cargo/config.toml` is part of the cache key and `main` has to save a new cache first.
+
+| Job | Before the changes of 2026-12-22 (min) | After (min) |
+|---|---|---|
+| `lib tests (ubuntu, …)` | 19 to 21, one job | `biorouter` 14.3 to 15.7, `others` 13.1 to 14.5 |
+| `integration (ubuntu, N/3)` | 16.3 a shard: 14.7 of work by the table and 1.6 of setup | the same |
+| `cross-check (x86_64-pc-windows-gnu)` | 15 with one container | 11 to 12 |
+| `test (windows-latest)`, subset | 16.9 (12.2 to 24.4), measured in the 26 runs described below | about 13.5 (12.5 to 15) |
+| **the last required check of an ordinary pull request**, without queue waits | 21.8 (18.5 to 24.4), measured with the layout before 2026-12-21 | **about 17 (estimate)** |
+
+An ordinary pull request here is one that gets the subset on both macOS and Windows. The first figure
+of the last row is the median over 26 such runs, 2026-12-13 to 2026-12-22, of the `Rust` job that
+ended last. An integration shard ended last in 20 of them. The second scales the same 26 runs by the
+rows above it. It is higher than every row because the job that ends last is not the same one each
+time. The Vitest gate ended sooner in the `Frontend` runs read. On a pull request labelled `ci:full`
+the full macOS suite is the longest by far (87.5 minutes in one run), so the two gates the label adds
+to the library jobs do not hold it up.
+
+The other side of it is about 3 more runner minutes for each ordinary pull request, on about 172 to
+177 (9 for the second library job, less what the cross check and the Windows job save), and one more
+slot.
+
+A fourth integration shard was worked out and left out. Each of the four would take about 14.0
+minutes. The Windows job is expected at about the same, not below it: scaled run by run, it ends after
+all four shards in 14 of the 26. So the library jobs and the Windows job would then end last, and the
+last required check would come half a minute to a minute sooner, for about 7 more runner minutes and
+another slot. If hosted runs show the Windows job well below 14 minutes, it is worth another look.
 
 **How Vitest splits a pull request.** Vitest's own `--shard` gives each runner the same number of
 files, not the same work: in two runs of 1,620 files the busiest shard's files took 1.48 and 1.54
@@ -122,10 +168,7 @@ full suite when its diff touches code specific to the OS:
 - a code path under `crates/`, `scripts/` or `vendor/` that names the OS;
 - the toolchain (`rust-toolchain.toml`, `.cargo/config.toml`), and on Windows the dependency set
   as well (`Cargo.lock`, any `Cargo.toml`), since a C or C++ dependency can build with mingw and
-  fail with MSVC. A release's version bump is not a dependency change: when only
-  `[workspace.package].version` moved in the root `Cargo.toml`, and only our own crates' version
-  lines in `Cargo.lock`, those two files do not count. The v1.96.0 release pull request took 40.2
-  minutes on Windows for nothing else.
+  fail with MSVC.
 
 A change that cannot be read (no base commit, or a file git cannot show) takes the full suite.
 
@@ -137,19 +180,27 @@ the full Windows suite (a Windows `cfg` in its change to `crew/authentication.rs
 interface, test-fix and cost pull requests to the subsets.
 
 **The transfer test on Windows.** "Transfer coordinator publication on Windows" builds the whole
-`biorouter` library's tests to run one of them: 6.0 to 10.7 minutes in nine runs, about half of the
-subset job. Not all of that is saved. It was the first step to compile the workspace, so it also
-built the dependencies the restored cache lacked, about 3 of the 10 minutes in the one run read
-crate by crate. "Build the Copilot hostname test" does that work now, in a step under the job's
-limit alone, so that a cold cache cannot use up the 15 minutes its probe has. Expect about 7
-minutes saved in a run like that one until a hosted subset run gives the number.
-`choose-os-suite.sh` writes a second answer, `transfer`, and the subset
-runs the step when the change touches `crates/biorouter/src/agents/code_execution_extension`
-(the module file or its folder), the `crates/biorouter-sandbox` crate, which holds the bounded
-file code, the dependency set or the toolchain, or when the change cannot be read. The full suite
-runs the test with every other library test. Replayed over the 60 merges before 2026-12-21, 51
-would have skipped it, 3 would have run it in the subset and 6 took the full suite.
-`scripts/ci/test-choose-os-suite.sh`, in `guards`, replays each rule in a throwaway repository.
+`biorouter` library's tests to run one of them: 6.0 to 10.7 minutes in nine runs between 2026-12-13
+and 2026-12-17, about half of the subset job. It proves that a transfer published through a retained
+Windows handle is the file that was written, and it runs on every pull request that gets the subset.
+The full suite runs it with every other library test.
+
+Since 2026-12-22 the subset builds this test and the Copilot hostname test in one step, "Build the
+transfer and hostname tests once". Built apart, one with `-p biorouter` and one with `--workspace`,
+they resolved different features, so `biorouter`, `biorouter-mcp`, `biorouter-dictation` and
+`biorouter-crew` were compiled twice. Unit graphs for `x86_64-pc-windows-msvc` show that the shared
+step builds each once and leaves the two tests' own steps nothing to compile. The second build took
+4.6 minutes at the median of the 26 runs in "What to expect", and 2 to 4 of them should go. On a Mac at
+four build jobs the shared build saved between two fifths of the second build and all of it in four
+tries, three quarters at the median. If the shared step fails, each test's own step builds what it
+needs and reports for itself. The full suite builds the hostname test with `--workspace`, as before,
+because its other steps have already built that.
+
+Choosing it by the paths a change touches was tried on 2026-12-21 and taken back the next day. The
+test also runs through the session store and the extension manager, so a list of paths would let a
+change break it on Windows and show that only on `main`. `scripts/ci/test-choose-os-suite.sh`, in
+`guards`, holds the step to every subset run, and replays each rule of the chooser in a throwaway
+repository.
 
 ### How the tests avoid repeated work
 
@@ -183,6 +234,15 @@ Silicon Mac the two then used 87 seconds of processor time instead of 417, and 6
 Debug assertions stay on, and `cargo build` is unchanged. Compiling the interpreter that way takes
 about 64 seconds more processor time on the same Mac, spent only when the cache is missed. A cold
 full macOS job needs about 123 of its 150 minutes, so the limit stays.
+
+Since 2026-12-22 the same file does this for the regex engine (`regex-automata`, `regex-syntax`,
+`aho-corasick`, `memchr`) and for the vault's key derivation (`argon2`, `blake2`). The settings
+census tests wait on one regex scan of the source tree, which held all four test threads for 30 to
+38 seconds, and the vault tests spend their time in `argon2`. On an Apple Silicon Mac at four test
+threads the library tests of `biorouter` then used 410 seconds of processor time instead of 490,
+and those of `biorouter-mcp` 122 instead of 178. The cost is on a developer's own machine: `cargo
+build` and `cargo test` keep separate copies of 190 external crate targets, where the interpreter
+alone made it 94. CI's test jobs build with `cargo test`, so they gain no second copy.
 
 ### A change to the website only
 
@@ -264,7 +324,7 @@ On a website only pull request:
 |---|---|
 | `Changed paths` | runs `scripts/ci/website-only.sh`, which answers `website_only=true` and prints why |
 | `guards` | runs as on every pull request. It installs no Rust toolchain, and it carries the retired-name guard, which site text can trip |
-| `cross-check`, `No inheritable sockets`, `lib tests (ubuntu)`, the three `integration` shards | skipped |
+| `cross-check`, `No inheritable sockets`, the two `lib tests` jobs, the three `integration` shards | skipped |
 | `test (ubuntu-latest)` | runs, and passes when `Changed paths` and `guards` passed; it counts the skipped jobs as passing |
 | `test (macos-latest)`, `test (windows-latest)` | skipped. A job skipped by its own `if:` reports as passing for a required check |
 | `Unit tests (vitest)` and the rest of `Frontend` | unchanged. `frontend.yml` runs the site's own checks (registry, catalogs, documentation, SEO metadata, the BAAM shelf in a browser) and builds no Rust |
@@ -323,8 +383,8 @@ runner needs no YAML module, and fails unless:
   no job sets its own, in an `env:` or by an assignment such as a write to `$GITHUB_ENV`; and
   every `env.NAME` an expression reads is a name some `env:` in the file sets, or a step writes
   to `$GITHUB_ENV`. `website-only.sh` and `choose-os-suite.sh` read `CI_FULL_SUITE` from the
-  environment, and the ubuntu socket gate and host clippy steps read `env.CI_FULL_SUITE`, so
-  without it the `ci:full` label is ignored with no error. That `website-only.sh` itself reads it is held by its self
+  environment, and the ubuntu socket gate and host clippy steps read
+  `env.CI_FULL_SUITE`, so without it the `ci:full` label is ignored with no error. That `website-only.sh` itself reads it is held by its self
   test's `ci:full` case;
 - the `pull_request` trigger has no path filter.
 
@@ -391,7 +451,8 @@ WEBSITE_ONLY_EVENT=pull_request WEBSITE_ONLY_BASE=<sha>^1 WEBSITE_ONLY_HEAD=<sha
 
 ### Every push to `main`, nightly, and on dispatch
 
-Rust runs the integration binaries together in `integration (ubuntu, 1/1)`. The nightly
+Rust runs every library's tests in `lib tests (ubuntu, all)` and the integration binaries
+together in `integration (ubuntu, 1/1)`. The nightly
 schedule skips `guards`, `cross-check` and the separate Windows socket job. Frontend runs
 on pushes to `main` and manual dispatches with one `vitest (all files)` job. Only pull
 requests run `Changed paths`.
@@ -400,15 +461,30 @@ requests run `Changed paths`.
 |---|---|
 | full `test (macos-latest)`: lib + bins, Ollama readiness, "Backends declare macOS 12.0", the dictation engine, worker role and supervisor tests (Metal), the first-request budget binaries (their macOS ceilings) | 58 min median on the scarcest runner; see the subset rule above. Also on a pull request labelled `ci:full` |
 | full `test (windows-latest)`: lib + bins (with `--timings`), Ollama readiness, the dictation engine, worker role and supervisor tests (the MSVC engine build, M-3), the first-request budget binaries (their Windows ceilings) | 33 min median. Also on `ci:full` |
-| MSVC hostname clippy gate (in `test (windows-latest)`) | 4.3 to 5.8 min; the same gate runs on every pull request on windows-gnu. Not on a pull request at all since 2026-12-21, `ci:full` or not |
+| MSVC hostname clippy gate (in the full `test (windows-latest)`) | 3.2 to 9.2 min; the same rule is held on every pull request on windows-gnu. It is part of the full suite, so it also runs with `ci:full` and on a pull request whose change selects that suite |
 | `cross-check (x86_64-unknown-linux-gnu)` (push and dispatch) | compiles what the ubuntu jobs already compile, in the release's bullseye image; the nightly full cross build covers that image too |
-| ubuntu leg of the socket gate (in `lib tests (ubuntu)`) | the gate guards a Windows property; the Windows leg runs on every pull request. Not on `ci:full` either since 2026-12-21, where it took 4.7 min |
-| host `cargo clippy --workspace --all-targets` (in `lib tests (ubuntu)`) | informational: it fails only on a compile error, which the cross check and the test builds already catch. Not on `ci:full` either since 2026-12-21, where it took 7.5 min |
+| ubuntu leg of the socket gate (in `lib tests (ubuntu, all)`) | 4.7 min; the gate guards a Windows property, and the Windows leg runs on every pull request. Also on `ci:full`, in `lib tests (ubuntu, biorouter)` |
+| host `cargo clippy --workspace --all-targets` (in `lib tests (ubuntu, all)`) | 7.5 min; most of its lints only warn. It fails on a compile error, which the cross check and the test builds catch on every pull request, and on Clippy's `correctness` lints, which are errors by default. The windows-gnu pass denies those too, but it does not compile code that is left out on Windows, such as `cfg(unix)`. No other job checks them there, so without `ci:full` such a lint shows first on `main`. Also on `ci:full`, in `lib tests (ubuntu, others)` |
 | `cross-build-nightly` (nightly and dispatch) | the full release build of both cross targets, the glibc floor, the runtime-library contract, the dictation self test on bullseye, the old-processor check (DD-12), Windows system DLLs only, capture absent from the daemon (P-10); then `windows-native-dictation` runs the mingw binaries on real Windows under a folder name that is not ASCII (M-1) |
 
-**Windows GNU.** `scripts/ci/check-windows-gnu.sh` runs `cargo check` and hostname Clippy in
-one container, so the image is prepared once. Clippy runs even if the workspace check fails. The
-script logs both exit codes and returns the first failure. The socket gate runs separately.
+**Windows GNU.** `scripts/ci/check-windows-gnu.sh` compiles every target, tests included, in one
+`cargo clippy --workspace --all-targets`. Until 2026-12-22 it ran `cargo check` and then a hostname
+Clippy over the libraries and binaries, which checked the workspace twice: 648 seconds of processor
+time on a Mac, against 451 for the one pass. The pass denies `clippy::disallowed_methods`, now in
+test code as well, and `clippy::correctness`, which Clippy denies by itself and the old command
+therefore held. It silences the rest of Clippy, which only warns. `--keep-going` checks the other
+crates after one fails.
+
+The one pass does not compile every line that ships. Building the tests turns on the features that
+the dev-dependencies ask for, so a branch such as `cfg(not(feature = "test-support"))` is left out.
+There were four on 2026-12-22, in `safe_fetch.rs`, `computer_use/support.rs` and
+`privacy/system_auth.rs`, and the old hostname command compiled them. The socket gate, a job of its
+own, compiles the libraries and binaries with the features that ship, for the same target and on
+every pull request. So `sys_info::hostname` is in its list as well
+(`scripts/clippy-non-inheritable/clippy.toml`), and it denies `clippy::correctness` too. A hostname
+call in one of those branches fails that job, not the cross check.
+`scripts/ci/test-check-windows-gnu.py`, in `guards`, holds the entry in both lists and the command
+and condition of both jobs.
 
 **Full macOS suite, measured first.** The library and binary step is most of this job (65.9 of
 87.5 minutes on 2026-12-22), and the hosted Mac has 3 cores and 7 GB of memory. Nobody has
@@ -425,8 +501,11 @@ Check `main` after merging for failures that the macOS or Windows subset could h
 
 To get the full suites on a pull request, add the `ci:full` label and push again. GitHub reads a
 pull request's labels from the event that started the run, so re-running an old run does not pick
-the label up. Dispatching the `Rust` workflow on a branch runs everything, the three gates that
-`ci:full` leaves for `main` included.
+the label up. Dispatching the `Rust` workflow on a branch runs everything, the Linux cross check and
+the nightly's full cross build included, which the label does not bring.
+
+**Nothing runs on fewer pull requests than before 2026-12-21.** What a pull request leaves out without
+`ci:full` is what the table above lists, as it was then.
 
 A pull request that changes what a chat's first request carries (the system prompt, a
 capability's instructions, a tool description or what a roster offers) moves the first-request
@@ -478,7 +557,7 @@ Branch protection on `main` requires five check names: `test (ubuntu-latest)`,
 reports leaves the pull request waiting forever.
 
 Two of the five are now gate jobs rather than test jobs. `test (ubuntu-latest)` fails unless
-`Changed paths`, `guards`, both cross jobs, `lib tests (ubuntu)` and every integration job passed;
+`Changed paths`, `guards`, both cross jobs, every library job and every integration job passed;
 `Unit tests (vitest)` fails unless every vitest job and `Static checks` (which carries the
 registry generator checks) passed. Before, only the test jobs themselves were required, so a pull request with a
 red retired-name guard, a red cross check or a type error could merge as soon as auto-merge saw
@@ -499,7 +578,8 @@ two-minute sample for its first 20 minutes, most of them belonging to `main`-bra
 the old layout; its ubuntu jobs waited 9 to 17 minutes to start. So past a point, splitting a run
 into more jobs makes it slower, not faster, and the cheapest minutes to win are slots:
 
-- Only pull requests split the Ubuntu integration and Vitest suites into three shards each.
+- Only pull requests split the Ubuntu library tests into two jobs, and the Ubuntu integration tests
+  and Vitest into three shards each.
 - The registry generator checks run inside `Static checks` rather than in a job of their own.
 - `no-ai-coauthor` runs on pull requests and on pushes to `main`, not also on every push to a
   pull request's branch, where it answered the same question twice.
@@ -510,9 +590,17 @@ into more jobs makes it slower, not faster, and the cheapest minutes to win are 
   release gate and is never cancelled.
 - The two Electron checks share one macOS job, because only 5 of the 20 slots are Macs.
 
-A pull request running both workflows in full has 19 jobs across Rust and Frontend
-(11 and 8). A push to `main` that runs both has 15 (9 and 6). The gates wait for their
-dependencies, so fewer jobs can run at once.
+A pull request running both workflows in full has 20 jobs across Rust and Frontend
+(12 and 8). A push to `main` that runs both has 15 (9 and 6). The gates wait for their
+dependencies, so fewer jobs can run at once: 17 of a pull request's 20, and 18 with the short
+`no-ai-coauthor`.
+
+Those 18 are Rust, Frontend and `no-ai-coauthor` alone. The workflows that start by path add their own
+jobs: `Apps smoke` one, `Rebuilt session storage acceptance` one, `Dictation accuracy` one at a time,
+and `Biorouter Copilot native payloads` up to six at once. So one pull request can fill the 20 slots:
+a change to both `crates/biorouter-mcp/` and `crates/biorouter-server/` can ask for all of them, and
+one that also starts the Copilot payloads asks for more, and then its own jobs wait for each other.
+
 A website only pull request's Rust run holds 3 (`Changed paths`, `guards` and the gate), and a
 website only push to `main` starts no Rust run at all.
 
@@ -554,9 +642,11 @@ The repository has a 10 GB cache ceiling, evicted least recently used, and on 20
 9.47 GB, all written by `main`. Every writer saves from `main` only (`save-if`), because a
 branch-scoped copy can only be read by its own branch and evicts the shared ones.
 
-- `v0-rust-ubuntu-latest-test-…`: written by `lib tests (ubuntu)` on `main`, read by it and the
-  three shards (`shared-key: ubuntu-latest-test`). The key is the one the old `test` job wrote,
-  so the switch needed no cold start.
+- `v0-rust-ubuntu-latest-test-…`: written by `lib tests (ubuntu, all)` on `main`, read by it and by
+  a pull request's two library jobs and three shards (`shared-key: ubuntu-latest-test`). The key is
+  the one the old `test` job wrote, so the switch needed no cold start. The key also covers every
+  `CARGO_*` variable of the job, so the variable that names the library jobs' runner script is set
+  in the test step alone, and `test-run-lib-part.py` holds that.
 - `v0-rust-macos-latest-test-…` and `v0-rust-windows-latest-test-…`: the same keys as before,
   written by the full suites on `main`.
 - The `serve` (2.0 GB) and `openapi-contract` (1.3 GB) entries are no longer written; GitHub
@@ -581,7 +671,7 @@ windows-gnu, and `no-ai-coauthor` as before.
 | `Generated API contract` job (frontend.yml) | a step of `integration (ubuntu, 3/3)`, which runs `target/debug/generate_schema` instead of building it again |
 | `Registry generator` job (frontend.yml) | steps of `Static checks`, run from the repository root |
 | `cargo test -p biorouter --test ollama_*` | `cargo test --workspace --test ollama_*`, the same tests without the 124-crate rebuild |
-| hostname clippy gate on MSVC, every pull request | windows-gnu on every pull request, MSVC on `main` and nightly |
+| hostname clippy gate on MSVC, every pull request | windows-gnu on every pull request, in the cross check and the socket gate; MSVC in every full Windows suite |
 | the cross-check cache step | removed (0 restores in 12 runs) |
 
 ## Changing the workflows
@@ -597,9 +687,11 @@ windows-gnu, and `no-ai-coauthor` as before.
   `docs/website/` puts that file in `RUST_READS` in `scripts/ci/website-only.sh` and in the push
   filters of `rust.yml` and `apps-smoke.yml`, and Rust code that walks a folder holding website
   files gets a line in `RUST_WALKS` as well; `--check` fails until they all agree.
-- A new ubuntu test job reads the shared cache with `save-if: "false"`; only `lib-tests` writes
-  it, so four jobs never race to write one key. Keep `cargo test --workspace`, never `-p`, or the
-  job rebuilds the dependencies it should have restored.
+- A new ubuntu test job reads the shared cache with `save-if: "false"`; only `lib-tests` on `main`
+  writes it, so five jobs never race to write one key. Keep `cargo test --workspace`, never `-p` or
+  `--exclude`, or the job rebuilds the dependencies it should have restored. That holds for the two
+  library jobs as well, which choose what to run and not what to build (109 and 9 crates rebuilt
+  otherwise).
 - A new required check needs the owner's branch protection change. A job that only has to block a
   merge can join a gate's `needs` instead.
 - vitest commands are read by `ui/desktop/src/test/vitestIsolation.test.ts`, which hands each one

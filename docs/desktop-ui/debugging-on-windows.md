@@ -72,8 +72,9 @@ reason; if you add one, mark it, or give it a timeout.
 `cargo check --target x86_64-pc-windows-gnu` needs mingw on the host and will die with
 `failed to find tool "x86_64-w64-mingw32-gcc"` without it. The release path avoids this
 by cross-compiling in Docker; for a quick syntax/`cfg` check, prefer pushing to a branch
-and reading CI's own `cross-check (x86_64-pc-windows-gnu)` job, which is fast (~8 min)
-and runs on every push.
+and reading CI's own `cross-check (x86_64-pc-windows-gnu)` job, which runs on every pull
+request. It took 16 minutes (median, December 2026) as two passes; the one pass it makes since
+2026-12-22 should take 11 to 12, an estimate until a hosted run gives the number.
 
 **Reading a failure out of CI:**
 
