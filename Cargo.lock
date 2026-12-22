@@ -1113,8 +1113,10 @@ version = "1.96.1"
 dependencies = [
  "anyhow",
  "assert-json-diff",
+ "async-trait",
  "axum",
  "biorouter",
+ "biorouter-mcp",
  "ctor",
  "fs-err",
  "futures",

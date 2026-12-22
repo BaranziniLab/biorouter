@@ -169,6 +169,10 @@ What still decides without a person keeps deciding:
 A scheduled run in which a call was refused this way is reported as not finished, the same as a
 run whose approval expired, so its last-run cursor does not move.
 
+An editor or notebook that hosts Biorouter over ACP does show approval cards. It cannot prove
+that a person answered, so an approval that needs that proof is declined at once and the chat
+says to use the desktop app. See [approval cards over ACP](../integrations/acp.md#approval-cards).
+
 ## File tool scopes
 
 The developer text editor confines writes to the session's working directory,

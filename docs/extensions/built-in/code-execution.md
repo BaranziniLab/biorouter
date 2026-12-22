@@ -37,7 +37,7 @@ In Code Mode the model discovers which tools the enabled capabilities and loaded
 | `search_modules` | Find a tool when the model does not know which module provides it. The result contains ready-to-use imports and signatures. |
 | `read_module` | Read the tool definitions for a module the model already knows — `"serverName"` lists every tool with its signature, `"serverName/toolName"` gives full detail for one tool. |
 | `wait_for` | Wait for a long-running job without a model request per check: Biorouter calls the job's status tool itself and returns one report when the wait stops, within a window of at most 270 seconds. |
-| `watch_job` | Watch a long-running job and end the turn. Biorouter checks in the background, and the terminal outcome can trigger a continuation. For jobs that run for minutes to hours. |
+| `watch_job` | Watch a long-running job and end the turn. Biorouter checks in the background, and the terminal outcome can trigger a continuation. For jobs that run for minutes to hours. Not offered in a chat hosted over ACP. |
 
 ## What Code Mode code looks like
 

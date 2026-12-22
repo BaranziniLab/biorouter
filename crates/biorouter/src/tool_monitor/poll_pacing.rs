@@ -223,7 +223,7 @@ fn seconds_up(duration: Duration) -> u64 {
 
 /// The note a held direct check carries.
 pub fn held_note(held: Duration, interval: Duration) -> String {
-    format!(
+    crate::agents::code_execution_extension::job_watch::advice(format!(
         "Biorouter held this status check for {} s, because the same check of this job ran \
          less than {} s ago. Every check you make re-reads the whole conversation, so wait \
          for a job with code_execution__wait_for, or with sleep() and a status call inside \
@@ -232,7 +232,7 @@ pub fn held_note(held: Duration, interval: Duration) -> String {
          resumes by itself when the job finishes.",
         seconds_up(held),
         seconds_up(interval)
-    )
+    ))
 }
 
 /// Remember this check when its result is an identified active job, forget it

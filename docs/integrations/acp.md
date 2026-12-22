@@ -77,10 +77,52 @@ If verification fails, `session/load` returns `-32602` before connecting tools o
 
 Keep reading while a prompt is pending. Route `session/update` by session and merge `tool_call` and `tool_call_update` by `toolCallId`.
 
-- Treat missing status as `pending`. The optional `rawInput` preview can show short search terms, paths, labels and paging values. It omits other fields and masks recognized credentials. A query can still contain private text or an unmarked secret. Keep previews in the trusted chat and out of logs and analytics.
-- Handle `session/request_permission` separately using its actual arguments and offered choices. Never infer consent from a preview.
-- Start live activity on `in_progress` after approval when required. Nested Code Execution work may change the enclosing call's title. Clear activity on `completed`, `failed` or turn termination. During `session/load`, render replayed events as history.
+- Treat missing status on a `tool_call` as `pending`. Every `tool_call_update` carries a status. The optional `rawInput` preview can show short search terms, paths, labels and paging values. It omits other fields and masks recognized credentials. A query can still contain private text or an unmarked secret. Keep previews in the trusted chat and out of logs and analytics.
+- Start live activity on `in_progress` after approval when required. Nested Code Execution work may change the enclosing call's title, at most once a second. Clear activity on `completed`, `failed` or turn termination. During `session/load`, render replayed events as history.
 - To stop a turn, send a `session/cancel` notification with `params` equal to `{"sessionId":"s1"}` and no request ID. Await the original prompt response with `stopReason: "cancelled"`.
+- A prompt sent while another runs waits its turn, in the order it arrived. A chat holds 8 waiting prompts and refuses the next with `-32602` and `Session busy`. `session/cancel` stops the running turn and drops the waiting ones. Each of them answers `cancelled`, and a dropped message is not added to the chat.
+
+### Finished tool calls
+
+The last `tool_call_update` of a call carries its name, `kind`, `status`, `locations` and output.
+
+- `kind` is `read` or `edit` for the text editor, `execute` for the shell, and otherwise left at `other`.
+- `content` holds the whole output. `rawOutput` repeats its text, up to 20,000 characters, for clients that draw only that field.
+- For a script, `content` begins with the steps it took: the tool names, the files they named and which steps failed.
+- Commands, scripts and edited text are left out. An approval card is the one place that shows them.
+- A call that could not run is `failed`, and `content` says why.
+- A call the model sent badly is already `failed` in its first message, titled "Tool call not accepted". Nothing ran, and no update has to follow.
+
+### Approval cards
+
+Biorouter sends the call's whole input in `rawInput` before `session/request_permission`, with recognized credentials masked. The request itself carries the exact arguments. Never infer consent from a preview.
+
+- The title starts with "Needs approval" and gives a short reason when a safety check raised the card.
+- Offer only the choices in `options`. The lasting choices apply to every chat, and their labels say so. A card raised by a safety check offers **Allow once** and **Decline** only.
+- Reply with the `optionId` you were given. An answer that was not offered counts as no answer. The call does not run and the chat says so.
+- An action inside a script gets a row of its own, which ends as "Allowed", "Declined", "Expired" or "Not run".
+- Some approvals need proof that a person acted, which this protocol cannot give. Biorouter declines those at once, and the chat says to use the desktop app.
+- A request for a folder outside the chat's own is refused at once. See [folder access over ACP](../security/folder-access.md#over-acp).
+
+### Waiting and turns that stop early
+
+After a minute with nothing to show, Biorouter sends one `tool_call` titled "Waiting for the model (1 min)" or "Waiting for your approval (1 min)". Its title counts up each minute, and it ends as `completed` when something arrives. The line is live only and `session/load` does not repeat it.
+
+Biorouter's own notices arrive as `agent_message_chunk` text on a line of their own. When a turn stops before it finishes, one of them says why. The prompt still answers `end_turn`, with this value beside it:
+
+```json
+{"stopReason":"end_turn","_meta":{"org.biorouter/turn-end":{"outcome":"failed","code":"provider_failure","retryable":true}}}
+```
+
+Offer a retry when `retryable` is true. Files that earlier steps changed stay changed. An ordinary turn has no `org.biorouter/turn-end`.
+
+### Attached files
+
+A `resource_link` with a `file://` address is read into the prompt as text. Biorouter leaves out a [protected file](../security/secret-guard.md), a file larger than 400 KB and one that is not text. The chat and the model are both told which file was left out and why.
+
+### Tools that need the app
+
+`code_execution__watch_job` ends a turn and lets the Biorouter app resume the chat later. An ACP connection has no such resume, so the tool is not offered. Use `wait_for`, which waits inside the turn.
 
 Malformed parameters on a recognized request return `-32602` with the request ID. Use `error.data.field` when present to locate a bad field, correct it and retry on the same connection. Unknown methods return `-32601`.
 

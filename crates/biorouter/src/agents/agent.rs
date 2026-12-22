@@ -4317,14 +4317,14 @@ pub(crate) const STEER_RESTART_NOTE: &str =
 ///
 /// It deliberately does NOT say "start a new chat", because for this case that
 /// is wrong advice: the partial response is discarded rather than persisted, so
-/// the chat is back where the turn started and re-running it is the fix. The
-/// decoder's own message already says "Please retry"; this is where that
-/// promise is kept.
+/// the chat is back where that request was sent and sending it again is the fix.
+/// The decoder's own message already says "Please retry"; this is where that
+/// promise is kept. It does not say that nothing was changed: an earlier step of
+/// the same turn may have written a file.
 pub(crate) const SIGNED_STREAM_TRUNCATED_NOTICE: &str =
-    "The connection to the model dropped before it finished sending a tool call. \
-     BioRouter did not run the incomplete call, and discarded the partial response \
-     rather than keeping a signed message the model never finished. Nothing was \
-     changed — retry to run the turn again.";
+    "The connection to the model dropped before it finished sending a tool call, so \
+     Biorouter did not run that call. Any earlier steps of this turn are kept. You can \
+     retry.";
 
 /// The decoder's classification of a tool request it refused to make callable.
 ///
@@ -6557,9 +6557,11 @@ pub enum AgentEvent {
     /// regex-matching English prose. `biorouter run` exited 0 on an auth failure
     /// and telemetry recorded it as a success.
     ///
-    /// The human-readable `Message` is still emitted first (the desktop UX shows
-    /// it); this event is the machine-checkable companion, and it is always
-    /// terminal. See [`crate::agents::turn_abort`].
+    /// Most failures still emit the human-readable `Message` first, and this event is
+    /// its machine-checkable companion. A reply cut off while signed
+    /// ([`TurnAbortCode::SignedStreamTruncated`]) emits no `Message`, so a surface shows
+    /// `message` unless the chat has those words already. Always terminal. See
+    /// [`crate::agents::turn_abort`].
     TurnAborted {
         code: TurnAbortCode,
         message: String,
@@ -22914,6 +22916,8 @@ mod tests {
     fn the_truncation_notice_offers_a_retry_instead_of_a_new_chat() {
         assert!(!SIGNED_STREAM_TRUNCATED_NOTICE.contains("Start a new chat"));
         assert!(SIGNED_STREAM_TRUNCATED_NOTICE.contains("retry"));
+        // An earlier step of the turn may have written a file.
+        assert!(!SIGNED_STREAM_TRUNCATED_NOTICE.contains("Nothing was"));
     }
 
     /// Extract the elicitation id from a queued request message.

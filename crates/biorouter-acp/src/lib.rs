@@ -1,10 +1,14 @@
 #![recursion_limit = "256"]
 
 mod a2ui;
+mod attachments;
 mod models;
 mod naming;
+mod permission;
 mod progress;
 pub mod server;
+mod tool_view;
+mod turn_end;
 
 // The lib test binary keeps every `keyring::Entry` in process memory, never the OS
 // credential store, and runs under a temporary `BIOROUTER_PATH_ROOT`, never the
