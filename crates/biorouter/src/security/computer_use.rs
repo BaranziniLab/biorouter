@@ -1104,27 +1104,29 @@ pub(crate) mod tests {
             .unwrap();
         drop(task);
         assert!(permit.cancel.is_cancelled());
-        let contender = another_process();
         assert!(
-            contender.try_lock_exclusive().is_err(),
+            another_process().is_err(),
             "revocation cannot release ownership while a native call is settling"
         );
         drop(permit);
         tokio::task::yield_now().await;
-        contender.try_lock_exclusive().unwrap();
+        let _contender = another_process().unwrap();
         assert_eq!(
             consent.status("chat", &provider).await.unwrap().state,
             "stopped"
         );
     }
 
-    /// The desktop lock file as another Biorouter process opens it.
-    fn another_process() -> File {
-        OpenOptions::new()
+    /// Another Biorouter process taking the desktop now, or failing while anybody holds it. What
+    /// it takes it gives back by unlocking, so a child another test is starting cannot keep the
+    /// desktop from the next test.
+    fn another_process() -> std::io::Result<DesktopLock> {
+        let file = OpenOptions::new()
             .read(true)
             .write(true)
             .open(desktop_lock_path().unwrap())
-            .unwrap()
+            .unwrap();
+        DesktopLock::try_take(file)
     }
 
     /// What a child another thread is starting holds until its own `exec`: a copy of the open
@@ -1147,14 +1149,12 @@ pub(crate) mod tests {
         let child = starting_child(&permit);
         drop(task);
         tokio::task::yield_now().await;
-        let next = another_process();
-        assert!(next.try_lock_exclusive().is_err(), "the call has not ended");
+        assert!(another_process().is_err(), "the call has not ended");
         drop(permit);
-        next.try_lock_exclusive()
-            .expect("the child's copy must not keep the desktop");
+        let _next = another_process().expect("the child's copy must not keep the desktop");
         // The child's copy closes later and takes nothing from the new holder.
         drop(child);
-        assert!(another_process().try_lock_exclusive().is_err());
+        assert!(another_process().is_err());
     }
 
     #[tokio::test]
@@ -1171,13 +1171,12 @@ pub(crate) mod tests {
         consent.revoke();
         tokio::task::yield_now().await;
         assert!(first.cancel.is_cancelled() && last.cancel.is_cancelled());
-        let next = another_process();
         drop(child);
-        assert!(next.try_lock_exclusive().is_err(), "a copy closing");
+        assert!(another_process().is_err(), "a copy closing");
         drop(first);
-        assert!(next.try_lock_exclusive().is_err(), "one of two settling");
+        assert!(another_process().is_err(), "one of two settling");
         drop(last);
-        next.try_lock_exclusive().expect("both calls have ended");
+        let _next = another_process().expect("both calls have ended");
     }
 
     #[tokio::test]

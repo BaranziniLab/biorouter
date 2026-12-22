@@ -2657,10 +2657,11 @@ mod tests {
         // Wait for the first terminal itself: a turn that must start an agent
         // before it can fail can be quiet for longer than any gap. Only then
         // does silence mean something, and the second terminal of a double
-        // publish arrives adjacently but asynchronously, so `drain` rather than
-        // `try_recv`.
+        // publish arrives adjacently but asynchronously, so wait for a gap rather
+        // than ask `try_recv`. The gap is longer than `drain`'s, because a gap
+        // too short for a busy machine would miss that second terminal and pass.
         let mut rest = events_until_terminal(&mut rx, std::time::Duration::from_secs(30)).await;
-        rest.extend(drain(&mut rx).await);
+        rest.extend(drain_until_quiet(&mut rx, std::time::Duration::from_millis(500)).await);
         let terminals: Vec<_> = rest.into_iter().filter(is_terminal).collect();
         assert_eq!(
             terminals.len(),
@@ -2828,10 +2829,16 @@ mod tests {
     /// adjacently but asynchronously — an immediate `try_recv() == Empty` proves
     /// nothing about it.
     async fn drain(rx: &mut session_events::Subscription) -> Vec<SessionBusEvent> {
+        drain_until_quiet(rx, std::time::Duration::from_millis(200)).await
+    }
+
+    /// [`drain`] with the gap named: collect until nothing arrives for `gap`.
+    async fn drain_until_quiet(
+        rx: &mut session_events::Subscription,
+        gap: std::time::Duration,
+    ) -> Vec<SessionBusEvent> {
         let mut seen = Vec::new();
-        while let Ok(Ok(ev)) =
-            tokio::time::timeout(std::time::Duration::from_millis(200), rx.recv()).await
-        {
+        while let Ok(Ok(ev)) = tokio::time::timeout(gap, rx.recv()).await {
             seen.push(ev);
         }
         seen
