@@ -374,9 +374,26 @@ describe('DocumentPreview', () => {
         unobserve() {}
       }
     );
+    // Reproduce the region becoming visible before the pages have registered for resize.
+    const RegularObserver = ResizeObserver;
+    const registrations: Array<() => void> = [];
+    let deferred = true;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class extends RegularObserver {
+        override observe(target: Element) {
+          if (deferred) registrations.push(() => super.observe(target));
+          else super.observe(target);
+        }
+      }
+    );
     render(<DocumentPreview file={documentFile('pdf')} resolvedTheme="light" isResizing={false} />);
     await screen.findByLabelText('preview.pdf PDF preview');
     const page = screen.getByLabelText('Page 1 of 2');
+    act(() => {
+      deferred = false;
+      registrations.forEach((register) => register());
+    });
     await waitFor(() => expect(page.querySelector('.textLayer')).toHaveTextContent('Page text'));
     const span = page.querySelector('.textLayer span');
     const built = textLayers.length;

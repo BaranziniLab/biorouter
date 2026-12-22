@@ -18,7 +18,10 @@ import { extensionDisplayName } from '../settings/extensions/extensionDisplayNam
 import { ExtensionConfig, getSessionExtensions } from '../../api';
 import { userActionHeaders } from '../../utils/userAction';
 import { addToAgent, removeFromAgent } from '../settings/extensions/agent-api';
-import { extensionPairingRefused } from '../settings/extensions/extensionPrivacy';
+import {
+  extensionPairingRefused,
+  isBundledPrivateExtension,
+} from '../settings/extensions/extensionPrivacy';
 import { useBoundProviderTier } from '../privacy/useBoundProviderTier';
 import { setExtensionOverride, getExtensionOverrides } from '../../store/extensionOverrides';
 import { CATALOG_CHANGED_EVENT } from '../../utils/catalogSubscription';
@@ -115,6 +118,8 @@ export interface ExtensionRow {
   /** The name a person reads, as the catalogue spells it (see `extensionDisplayName`). */
   title: string;
   pairingRefused: boolean;
+  /** Refused here on the catalog's word alone, so the row must not say the daemon refuses it. */
+  enforcementUnconfirmed: boolean;
   disabled: boolean;
   pending: boolean;
 }
@@ -689,6 +694,7 @@ export function useExtensionPicker(
           ext,
           title: titleOf(ext),
           pairingRefused,
+          enforcementUnconfirmed: pairingRefused && !isBundledPrivateExtension(ext.name),
           disabled: bulkInFlight || pairingRefused,
           pending: pendingExtensionNames.has(ext.name),
         };
@@ -810,23 +816,30 @@ export function ExtensionsPanel({
         ) : undefined
       }
     >
-      {picker.rows.map(({ ext, title, pairingRefused, disabled, pending }) => (
-        <PickerRow
-          key={ext.name}
-          name={title}
-          checked={ext.enabled}
-          disabled={disabled}
-          busy={pending}
-          onToggle={() => picker.toggle(ext, !ext.enabled)}
-          badge={isBuiltInExtension(ext) ? <BuiltInBadge /> : undefined}
-          note={pairingRefused ? EXTENSIONS_COPY.pairingRefused : undefined}
-          description={
-            pairingRefused
-              ? EXTENSIONS_COPY.pairingRefusedReason
-              : ext.description || (isBuiltInExtension(ext) ? uiCopy.builtInHelp : undefined)
-          }
-        />
-      ))}
+      {picker.rows.map(
+        ({ ext, title, pairingRefused, enforcementUnconfirmed, disabled, pending }) => {
+          const [refusal, reason] = enforcementUnconfirmed
+            ? [EXTENSIONS_COPY.pairingUnconfirmed, EXTENSIONS_COPY.pairingUnconfirmedReason]
+            : [EXTENSIONS_COPY.pairingRefused, EXTENSIONS_COPY.pairingRefusedReason];
+          return (
+            <PickerRow
+              key={ext.name}
+              name={title}
+              checked={ext.enabled}
+              disabled={disabled}
+              busy={pending}
+              onToggle={() => picker.toggle(ext, !ext.enabled)}
+              badge={isBuiltInExtension(ext) ? <BuiltInBadge /> : undefined}
+              note={pairingRefused ? refusal : undefined}
+              description={
+                pairingRefused
+                  ? reason
+                  : ext.description || (isBuiltInExtension(ext) ? uiCopy.builtInHelp : undefined)
+              }
+            />
+          );
+        }
+      )}
     </PickerPanel>
   );
 }

@@ -11,8 +11,11 @@ import { Input } from './ui/input';
 import { PrivacyBadge } from './ui/PrivacyBadge';
 import { Spinner } from './ui/spinner';
 import { BrxtEnvVar, BrxtManifest } from '../types/brxt';
-import { useConfig } from './ConfigContext';
-import { classifyExtension } from './settings/extensions/extensionPrivacy';
+import { useConfig, usePrivacyTiersEnabled } from './ConfigContext';
+import {
+  classifyExtension,
+  isBundledPrivateExtension,
+} from './settings/extensions/extensionPrivacy';
 import { installedExtensionName, sameExtension } from '../utils/extensionRenames';
 import { toastService } from '../toasts';
 import { DependencyErrorBanner } from './DependencyErrorBanner';
@@ -118,6 +121,7 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
   const fieldsRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { getExtensions } = useConfig();
+  const tiersEnabled = usePrivacyTiersEnabled();
 
   const advertisedName = registrySource?.expectedExtension;
   const processFile = useCallback(
@@ -326,8 +330,16 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
     manifest ? classifyExtension(manifest.name) : null,
     installOrigin.kind === 'marketplace' ? installOrigin.entry.privacyTier : undefined
   );
+  const privacyName =
+    manifest?.name ??
+    advertisedName ??
+    (installOrigin.kind === 'marketplace' ? installOrigin.entry.name : '');
+  const enforcementUnconfirmed =
+    resultingTier === 'private' && !isBundledPrivateExtension(privacyName);
   const publicNotice = isMarketplace ? COPY.tierPublicMarketplace : COPY.tierPublicFile;
-  const badgeNotice = resultingTier === 'private' ? COPY.tierPrivate : publicNotice;
+  const privateNotice = enforcementUnconfirmed ? COPY.tierUnconfirmed : COPY.tierPrivate;
+  const badgeNotice =
+    resultingTier === 'public' ? publicNotice : tiersEnabled ? privateNotice : COPY.tierPrivateOff;
 
   const requiredVars = envEntries.filter((e) => e.required);
   const optionalVars = envEntries.filter((e) => !e.required);
@@ -368,7 +380,7 @@ export function BrxtInstallModal({ onClose, onInstalled, preloadedFilePath, orig
   // as text and not as help. No panel around them.
   const privacyLine = (
     <div className="br-brxt-tier">
-      <PrivacyBadge tier={resultingTier} />
+      <PrivacyBadge tier={resultingTier} enforcementUnconfirmed={enforcementUnconfirmed} />
       <p className="text-supporting text-text-muted">{badgeNotice}</p>
     </div>
   );
