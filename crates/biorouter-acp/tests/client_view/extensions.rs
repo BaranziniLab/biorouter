@@ -376,6 +376,43 @@ fn a_chat_that_works_or_waits_is_not_idle() {
     });
 }
 
+/// A scheduled run is a chat of its own with the profile's extensions, so a server that may not
+/// have all of those neither makes nor starts one.
+#[test]
+fn a_server_with_fewer_extensions_makes_and_runs_no_schedules() {
+    run(async {
+        let home = Home::new();
+        let profile = || vec![home.extension("one"), home.extension("two")];
+        let limited = home.agent(Scripted::new(vec![]), profile()).await;
+        let limited = limited.only_extensions(vec!["one".into()]).unwrap();
+        let mut client = home.connect(limited);
+        client.new_chat(json!([])).await;
+        for command in [
+            "/loop 5m check the job",
+            "/schedule @daily check the job",
+            "/schedule run daily-meditation",
+            "/loop",
+        ] {
+            client.updates.clear();
+            client.turn(command).await;
+            let words = client.words();
+            assert!(
+                words.contains("fixed list of extensions"),
+                "{command}: {words}"
+            );
+        }
+
+        let mut client = home.connect(home.agent(Scripted::new(vec![]), profile()).await);
+        client.new_chat(json!([])).await;
+        client.turn("/loop").await;
+        assert!(
+            client.words().contains("No active loops"),
+            "{}",
+            client.words()
+        );
+    });
+}
+
 #[test]
 fn the_agent_knows_it_is_not_in_the_app() {
     run(async {

@@ -707,6 +707,14 @@ fn no_tool_that_only_the_app_can_finish_is_offered() {
             !tools.iter().any(|tool| tool.ends_with("watch_job")),
             "nothing resumes this chat when a watched job ends: {tools:?}"
         );
+        assert!(
+            !tools.iter().any(|tool| tool.ends_with("start_transfer")),
+            "a transfer started here ends before its first page: {tools:?}"
+        );
+        // A transfer that the chat made in the app can still be read.
+        assert!(tools
+            .iter()
+            .any(|tool| tool == "code_execution__transfer_status"));
     });
 }
 

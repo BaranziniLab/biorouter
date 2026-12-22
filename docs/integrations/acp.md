@@ -25,7 +25,9 @@ Give each session the **complete** `mcpServers` list on both `session/new` and `
 - The agent cannot add an extension that is not on the list during a chat, and its subagents cannot either.
 - MCP servers in `mcpServers` still load.
 
-The list applies to every chat of that process. It limits tools and is not a sandbox: an agent with a shell can still run programs. A job that the agent puts on Biorouter's schedule runs later as a chat of its own, with the profile's extensions.
+The list applies to every chat of that process. It limits tools and is not a sandbox: an agent with a shell can still run programs.
+
+A scheduled run is a chat of its own with all of the profile's extensions. So `/loop` and `/schedule` are not available with `--only-extensions` or `--extensions client-only`, and answer with a sentence that says so. Schedules made elsewhere are not changed. Manage them in the Biorouter app or with `biorouter schedule`.
 
 The flag conflicts with `--extensions client-only`, `--with-builtin` and `--ws`.
 
@@ -159,6 +161,8 @@ A `resource_link` with a `file://` address is read into the prompt as text. Bior
 ### Tools that need the app
 
 `code_execution__watch_job` ends a turn and lets the Biorouter app resume the chat later. An ACP connection has no such resume, so the tool is not offered. Use `wait_for`, which waits inside the turn.
+
+`code_execution__start_transfer` is not offered either, because a transfer needs a chat that the app or its server holds. `transfer_status` and `cancel_transfer` still answer for a transfer that the chat started there.
 
 Malformed parameters on a recognized request return `-32602` with the request ID. Use `error.data.field` when present to locate a bad field, correct it and retry on the same connection. Unknown methods return `-32601`.
 
