@@ -23,7 +23,7 @@ biorouter-sandbox = { path = "../biorouter-sandbox" }
 # MCP.
 dunce = "1"
 aes-gcm = "0.10"
-sqlx = { version = "0.8", features = ["runtime-tokio-rustls", "sqlite"] }
+sqlx = { version = "0.8.6", features = ["runtime-tokio-rustls", "sqlite"] }
 anyhow = { workspace = true }
 tokio = { workspace = true }
 tokio-stream = { version = "0.1", features = ["io-util"] }
