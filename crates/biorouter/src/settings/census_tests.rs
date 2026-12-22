@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -1161,8 +1162,9 @@ struct KeysRead {
 /// Every configuration and Biorouter environment key the workspace's non-test code reads,
 /// written as a literal or passed by its constant, directly or through a helper, and every
 /// literal in Biorouter's own namespaces.
-fn keys_the_code_reads() -> KeysRead {
-    keys_read_in(&WORKSPACE_SOURCE)
+fn keys_the_code_reads() -> &'static KeysRead {
+    static KEYS: OnceLock<KeysRead> = OnceLock::new();
+    KEYS.get_or_init(|| keys_read_in(&WORKSPACE_SOURCE))
 }
 
 fn keys_read_in(source: &WorkspaceSource) -> KeysRead {
@@ -1236,6 +1238,21 @@ fn keys_read_in(source: &WorkspaceSource) -> KeysRead {
 }
 
 #[test]
+fn only_the_workspace_shares_its_key_scan() {
+    let first = keys_the_code_reads();
+    let other = std::thread::spawn(keys_the_code_reads)
+        .join()
+        .unwrap_or_else(|error| std::panic::resume_unwind(error));
+    assert!(std::ptr::eq(&first.keys, &other.keys));
+    assert!(std::ptr::eq(&first.unresolved, &other.unresolved));
+
+    assert!(!first.keys.is_empty());
+    assert!(keys_read_in(&WorkspaceSource::new(Vec::new()))
+        .keys
+        .is_empty());
+}
+
+#[test]
 fn every_config_key_the_code_reads_is_registered() {
     let registered = registry().config_keys();
     let KeysRead {
@@ -1246,7 +1263,11 @@ fn every_config_key_the_code_reads_is_registered() {
         unresolved.is_empty(),
         "constants passed as a configuration or environment key that no string constant \
          defines, so the census cannot tell which key they name:\n{}",
-        unresolved.into_iter().collect::<Vec<_>>().join("\n")
+        unresolved
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n")
     );
     let missing: Vec<String> = read
         .iter()
@@ -1309,7 +1330,7 @@ fn only_a_terminals_own_settings_are_environment_only() {
         elsewhere.is_empty(),
         "settings read only from the environment outside the terminal: {elsewhere:?}"
     );
-    let read = keys_the_code_reads().keys;
+    let read = &keys_the_code_reads().keys;
     for (id, key) in &environment_only {
         let file = read
             .get(*key)
@@ -1342,7 +1363,7 @@ fn a_terminal_file_is_recognised_with_either_separator() {
 /// through a constant whose value has none of the namespace prefixes.
 #[test]
 fn the_scan_sees_keys_passed_by_their_constants() {
-    let read = keys_the_code_reads().keys;
+    let read = &keys_the_code_reads().keys;
     for key in [
         "CREW_TASK_MODEL",
         "slash_commands",
@@ -1359,7 +1380,7 @@ fn the_scan_sees_keys_passed_by_their_constants() {
 /// through such a helper or closure, or named only as an argument the scan cannot follow.
 #[test]
 fn the_scan_sees_keys_read_through_helpers() {
-    let read = keys_the_code_reads().keys;
+    let read = &keys_the_code_reads().keys;
     for key in [
         // `context_budget.rs`'s private `config_usize`.
         "CONTEXT_INJECTION_BUDGET_TOKENS",

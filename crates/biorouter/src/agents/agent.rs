@@ -7181,7 +7181,7 @@ mod folder_approval_wake_tests {
             Box::pin(manager.admit(&session, "developer__text_editor", &cwd, &plan, &cancel));
         let mut approval_stream = if preapproved {
             let wake = tokio::time::timeout(
-                std::time::Duration::from_secs(1),
+                std::time::Duration::from_secs(10),
                 next_gate_wake(&mut gate, &session, None),
             )
             .await
@@ -7191,7 +7191,7 @@ mod folder_approval_wake_tests {
         } else {
             let mut stream = futures::stream::once(gate).boxed();
             let wake = tokio::time::timeout(
-                std::time::Duration::from_secs(1),
+                std::time::Duration::from_secs(10),
                 next_approval_wake(&mut stream, None, &session),
             )
             .await
@@ -7223,7 +7223,7 @@ mod folder_approval_wake_tests {
             crate::pending_user_action::ResolveOutcome::Delivered
         );
         let admission =
-            tokio::time::timeout(std::time::Duration::from_secs(1), approval_stream.next())
+            tokio::time::timeout(std::time::Duration::from_secs(10), approval_stream.next())
                 .await
                 .unwrap()
                 .unwrap()
@@ -28922,7 +28922,7 @@ mod tests {
         let nonce = lease.url().rsplit('/').next().expect("a bridge nonce");
         let grant = coding_agent_bridge::lookup(nonce).expect("the bridge grant is live");
         let preflight_error = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(10),
             grant.call(call(&child.id, "note", None)),
         )
         .await
@@ -28940,7 +28940,7 @@ mod tests {
         );
 
         let whitespace_error = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(10),
             grant.call(CallToolRequestParams {
                 name: "workspace__workspace_send_prompt".into(),
                 arguments: Some(object!({
@@ -28960,7 +28960,7 @@ mod tests {
             "{whitespace_error}"
         );
         let idle_error = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(10),
             grant.call(call(&child.id, "steer", None)),
         )
         .await

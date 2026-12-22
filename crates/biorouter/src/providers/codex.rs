@@ -4158,18 +4158,14 @@ for line in sys.stdin:
 mod streaming_tests {
     use super::*;
     use futures::StreamExt;
-    use std::os::unix::fs::PermissionsExt;
 
     /// A written, executable stand-in for a vendor CLI.
     ///
-    /// ⚠ **Written with `fs::write` into a directory, never a `NamedTempFile`.**
+    /// ⚠ **Written by `write_executable` into a directory, never a `NamedTempFile`.**
     /// A `NamedTempFile` holds the file open read-write for as long as it lives,
     /// and Linux refuses to `exec` a file that any process has open for
-    /// writing — `ETXTBSY`, surfaced as `Text file busy (os error 26)`. macOS
-    /// permits it, so the bug is invisible locally and fails the whole Linux
-    /// test job. A short-lived write handle is not safe either, so the file is
-    /// written by a child process (see `new`); the `TempDir` is kept only so the
-    /// directory outlives the child.
+    /// writing (`ETXTBSY`). The `TempDir` is kept only so the directory outlives
+    /// the child.
     struct FakeCli {
         _dir: tempfile::TempDir,
         path: std::path::PathBuf,
@@ -4177,33 +4173,9 @@ mod streaming_tests {
 
     impl FakeCli {
         fn new(body: &str) -> Self {
-            use std::io::Write;
             let dir = tempfile::tempdir().expect("temp dir");
             let path = dir.path().join("fake-cli");
-            // ⚠ Written by a child `sh`, not by this process. Even `fs::write` holds the
-            // file open for writing for a moment, and a test on another thread that forks
-            // in that moment gives its child a copy of the descriptor, which lives until
-            // that child execs. An `exec` of this file meanwhile fails with `ETXTBSY`
-            // (measured on the Linux CI runner, PR #377). A descriptor that only ever
-            // existed in another process cannot be inherited here.
-            let mut writer = std::process::Command::new("/bin/sh")
-                .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-                .arg(&path)
-                .stdin(std::process::Stdio::piped())
-                .spawn()
-                .expect("spawn sh to write the fake CLI");
-            writer
-                .stdin
-                .take()
-                .expect("sh's stdin")
-                .write_all(body.as_bytes())
-                .expect("write the fake CLI");
-            assert!(
-                writer.wait().expect("wait for sh").success(),
-                "sh could not write the fake CLI"
-            );
-            let mode = std::fs::metadata(&path).expect("stat").permissions().mode();
-            assert_eq!(mode & 0o777, 0o755, "the fake CLI is executable");
+            crate::test_sandbox::write_executable(&path, body, 0o755);
             Self { _dir: dir, path }
         }
 
@@ -4849,18 +4821,14 @@ for line in sys.stdin:
 mod cancellation_tests {
     use super::*;
     use futures::StreamExt;
-    use std::os::unix::fs::PermissionsExt;
 
     /// A written, executable stand-in for a vendor CLI.
     ///
-    /// ⚠ **Written with `fs::write` into a directory, never a `NamedTempFile`.**
+    /// ⚠ **Written by `write_executable` into a directory, never a `NamedTempFile`.**
     /// A `NamedTempFile` holds the file open read-write for as long as it lives,
     /// and Linux refuses to `exec` a file that any process has open for
-    /// writing — `ETXTBSY`, surfaced as `Text file busy (os error 26)`. macOS
-    /// permits it, so the bug is invisible locally and fails the whole Linux
-    /// test job. A short-lived write handle is not safe either, so the file is
-    /// written by a child process (see `new`); the `TempDir` is kept only so the
-    /// directory outlives the child.
+    /// writing (`ETXTBSY`). The `TempDir` is kept only so the directory outlives
+    /// the child.
     struct FakeCli {
         _dir: tempfile::TempDir,
         path: std::path::PathBuf,
@@ -4868,33 +4836,9 @@ mod cancellation_tests {
 
     impl FakeCli {
         fn new(body: &str) -> Self {
-            use std::io::Write;
             let dir = tempfile::tempdir().expect("temp dir");
             let path = dir.path().join("fake-cli");
-            // ⚠ Written by a child `sh`, not by this process. Even `fs::write` holds the
-            // file open for writing for a moment, and a test on another thread that forks
-            // in that moment gives its child a copy of the descriptor, which lives until
-            // that child execs. An `exec` of this file meanwhile fails with `ETXTBSY`
-            // (measured on the Linux CI runner, PR #377). A descriptor that only ever
-            // existed in another process cannot be inherited here.
-            let mut writer = std::process::Command::new("/bin/sh")
-                .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-                .arg(&path)
-                .stdin(std::process::Stdio::piped())
-                .spawn()
-                .expect("spawn sh to write the fake CLI");
-            writer
-                .stdin
-                .take()
-                .expect("sh's stdin")
-                .write_all(body.as_bytes())
-                .expect("write the fake CLI");
-            assert!(
-                writer.wait().expect("wait for sh").success(),
-                "sh could not write the fake CLI"
-            );
-            let mode = std::fs::metadata(&path).expect("stat").permissions().mode();
-            assert_eq!(mode & 0o777, 0o755, "the fake CLI is executable");
+            crate::test_sandbox::write_executable(&path, body, 0o755);
             Self { _dir: dir, path }
         }
 

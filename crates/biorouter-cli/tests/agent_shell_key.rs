@@ -216,15 +216,14 @@ async fn crew_status_in_an_agents_shell_never_uses_the_key() {
 async fn shared_daemon_run_in_an_agents_shell_starts_nothing() {
     let root = tempfile::tempdir_in("/tmp").unwrap();
     let cli = root.path().join("biorouter");
-    fs::copy(CLI, &cli).unwrap();
+    test_sandbox::write_executable(&cli, &fs::read(CLI).unwrap(), 0o755);
 
     let daemon = root.path().join("biorouterd");
-    fs::write(
+    test_sandbox::write_executable(
         &daemon,
-        "#!/bin/sh\n: > daemon-started\nIFS= read -r ignored\n",
-    )
-    .unwrap();
-    fs::set_permissions(&daemon, fs::Permissions::from_mode(0o700)).unwrap();
+        b"#!/bin/sh\n: > daemon-started\nIFS= read -r ignored\n",
+        0o700,
+    );
 
     let output = run_cli(
         root.path(),

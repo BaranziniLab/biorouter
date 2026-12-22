@@ -1123,8 +1123,43 @@ fn jfk_wav() -> PathBuf {
     vendored("samples/jfk.wav")
 }
 
-/// Runs `biorouter transcribe <args>` under `root`, with `stdin` piped in when given.
+/// The first 2 s of `jfk.wav`, written to `dir`: real speech, so the detector passes it on
+/// and the model decodes it, for the tests that check a flag, an input or a sentence. The
+/// `for-tests` model answers every recording with nothing, so a longer one proves no more
+/// there and costs a detector pass per 32 ms of it.
+fn short_speech_wav(dir: &Path) -> PathBuf {
+    // 16 kHz mono 16 bit, the format `wav_of` writes. The samples follow the data chunk's
+    // name and its size.
+    let bytes = std::fs::read(jfk_wav()).expect("jfk.wav");
+    let data = bytes
+        .windows(4)
+        .position(|name| name == b"data")
+        .expect("a data chunk")
+        + 8;
+    let pcm: Vec<i16> = bytes[data..data + 2 * 16_000 * 2]
+        .chunks_exact(2)
+        .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
+        .collect();
+    let path = dir.join("jfk-2s.wav");
+    std::fs::write(&path, wav_of(&pcm)).expect("write the clip");
+    path
+}
+
+/// Held while a `biorouter transcribe` runs, so this binary's tests start one engine worker
+/// at a time. The voice detector inside whisper.cpp's decode always uses 4 threads and
+/// ggml's threads spin at every barrier, once per node of a graph that runs for each 32 ms
+/// of audio. Three workers at once on a 4 core machine took 134 s where one took 0.8 s
+/// (2026-12-21), and 286 s on GitHub's ubuntu runner. No test here is about two
+/// transcriptions at once.
+static ONE_WORKER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Runs `biorouter transcribe <args>` under `root`, with `stdin` piped in when given, one
+/// at a time across this binary ([`ONE_WORKER`]).
 fn transcribe(root: &Path, args: &[&str], env: &[(&str, &str)], stdin: Option<&[u8]>) -> Output {
+    // A test that failed while it held the lock says nothing about the next one.
+    let _one = ONE_WORKER
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut command = Command::new(biorouter());
     command
         .arg("transcribe")
@@ -1221,12 +1256,15 @@ fn transcribe_jfk_with_the_test_model_hears_nothing() {
     );
     assert_json_error(&output, 3, "no_speech");
 
-    let bytes = std::fs::read(&jfk).unwrap();
+    // The whole 11 s clip went through once, above. What follows is about where the audio
+    // comes from and how the answer is printed.
+    let short = short_speech_wav(root.path());
+    let bytes = std::fs::read(&short).unwrap();
     let output = transcribe(root.path(), &["-", "--format", "json"], &env, Some(&bytes));
     assert_json_error(&output, 3, "no_speech");
 
     // Text format: the sentence alone on stderr, nothing on stdout.
-    let output = transcribe(root.path(), &[jfk.to_str().unwrap()], &env, None);
+    let output = transcribe(root.path(), &[short.to_str().unwrap()], &env, None);
     assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
     assert!(stdout(&output).is_empty());
     assert_eq!(
@@ -1295,10 +1333,10 @@ fn transcribe_works_in_an_agent_shell() {
     assert_json_error(&output, 3, "no_speech");
     if cfg!(debug_assertions) {
         let model = vendored("models/for-tests-ggml-base.en.bin");
-        let jfk = jfk_wav();
+        let speech = short_speech_wav(root.path());
         let output = transcribe(
             root.path(),
-            &[jfk.to_str().unwrap(), "--format", "json"],
+            &[speech.to_str().unwrap(), "--format", "json"],
             &[
                 agent,
                 ("BIOROUTER_DICTATION_TEST_MODEL", model.to_str().unwrap()),
@@ -1685,13 +1723,13 @@ fn transcribe_takes_the_dictionary_flags() {
     let root = sandbox();
     let model = vendored("models/for-tests-ggml-base.en.bin");
     let env = [("BIOROUTER_DICTATION_TEST_MODEL", model.to_str().unwrap())];
-    let jfk = jfk_wav();
-    let jfk = jfk.to_str().unwrap();
+    let speech = short_speech_wav(root.path());
+    let speech = speech.to_str().unwrap();
     let missing = root.path().join("no-such-context.txt");
     let output = transcribe(
         root.path(),
         &[
-            jfk,
+            speech,
             "--format",
             "json",
             "--context-file",
@@ -1704,10 +1742,10 @@ fn transcribe_takes_the_dictionary_flags() {
     let context = root.path().join("context.txt");
     std::fs::write(&context, "EPAS1 and HIF-2α in the Tibetan cohort").unwrap();
     for args in [
-        vec![jfk, "--format", "json", "--no-dictionary"],
-        vec![jfk, "--format", "json", "--session", "20261106_1"],
+        vec![speech, "--format", "json", "--no-dictionary"],
+        vec![speech, "--format", "json", "--session", "20261106_1"],
         vec![
-            jfk,
+            speech,
             "--format",
             "json",
             "--context-file",

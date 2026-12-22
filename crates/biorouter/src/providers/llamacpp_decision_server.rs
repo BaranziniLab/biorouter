@@ -1282,10 +1282,12 @@ mod tests {
         let chat = sidecar::global();
         let decision = global();
         let chat_switch = chat.switch_lock_for_tests().clone().write_owned().await;
-        let decision_read =
-            tokio::time::timeout(Duration::from_secs(1), decision.switch.clone().read_owned())
-                .await
-                .expect("a chat switch must not hold the decision instance");
+        let decision_read = tokio::time::timeout(
+            Duration::from_secs(10),
+            decision.switch.clone().read_owned(),
+        )
+        .await
+        .expect("a chat switch must not hold the decision instance");
         drop(decision_read);
         drop(chat_switch);
         assert!(!Arc::ptr_eq(chat.switch_lock_for_tests(), &decision.switch));

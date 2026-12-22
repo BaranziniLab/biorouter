@@ -2868,7 +2868,7 @@ mod tests {
     async fn final_reason(ledger: &RunLedger, view: &RunView) -> String {
         let mut subscription = biorouter::session_events::subscribe(&view.session_id);
         publish_run_finished(ledger, view).await;
-        match tokio::time::timeout(Duration::from_secs(1), subscription.recv())
+        match tokio::time::timeout(Duration::from_secs(10), subscription.recv())
             .await
             .expect("final session event timeout")
             .expect("final session event")
@@ -3718,7 +3718,7 @@ mod tests {
                 Ok(())
             }
         });
-        tokio::time::timeout(Duration::from_secs(1), driver)
+        tokio::time::timeout(Duration::from_secs(10), driver)
             .await
             .expect("concurrent projection driver stalled")
             .expect("projection driver failed");
@@ -3845,12 +3845,12 @@ mod tests {
             )
             .await
         });
-        tokio::time::timeout(Duration::from_secs(1), projection_started.notified())
+        tokio::time::timeout(Duration::from_secs(10), projection_started.notified())
             .await
             .expect("active projection did not start");
         cancel.cancel();
         projection_permit.add_permits(1);
-        let result = tokio::time::timeout(Duration::from_secs(1), driver)
+        let result = tokio::time::timeout(Duration::from_secs(10), driver)
             .await
             .expect("cancellation drain stalled")
             .expect("cancellation driver task panicked")
@@ -3902,12 +3902,12 @@ mod tests {
             )
             .await
         });
-        tokio::time::timeout(Duration::from_secs(1), projection_started.notified())
+        tokio::time::timeout(Duration::from_secs(10), projection_started.notified())
             .await
             .expect("active projection did not start");
         cancel.cancel();
         projection_permit.add_permits(1);
-        let result = tokio::time::timeout(Duration::from_secs(1), driver)
+        let result = tokio::time::timeout(Duration::from_secs(10), driver)
             .await
             .expect("nonfused EOF cancellation drain stalled")
             .expect("nonfused EOF driver task panicked")

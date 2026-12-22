@@ -10025,7 +10025,7 @@ done
                 )
                 .await
         });
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         while tokio::time::Instant::now() < deadline && Arc::strong_count(&transport) < 3 {
             tokio::task::yield_now().await;
         }

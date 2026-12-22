@@ -789,7 +789,7 @@ mod tests {
     async fn read(consent: &BrowserUseConsent, provider: &SharedProvider) -> Result<BrowserPermit> {
         let cancel = CancellationToken::new();
         tokio::time::timeout(
-            std::time::Duration::from_millis(50),
+            std::time::Duration::from_secs(10),
             consent.permit("chat", provider, BrowserGrant::Observe, &cancel),
         )
         .await

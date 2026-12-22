@@ -438,12 +438,12 @@ jobs:
         run: node --test landing/scripts/baam-icons.browser.test.mjs
 
   # ── Unit tests ────────────────────────────────────────────────────────────
-  # On a pull request, three shards at once (`--shard=i/3`, vitest's own file
-  # partition). One job took 22 minutes median running vitest alone on
-  # 2026-11-13, the longest job in this workflow; per-file setup dominates (see
-  # below), so files split across runners scale close to linearly. On main,
-  # where nobody waits on the run, one job (shard 0, every file): three would
-  # hold three of the organisation's 20 runner slots while pull requests queue.
+  # On a pull request, three shards at once. ui/desktop/vitest.shard.config.mts
+  # deals the files out by the time they take; vitest's own `--shard` gives each
+  # runner the same number of files, which left one runner with twice the work of
+  # another (2026-12-21). On main, where nobody waits on the run, one job (shard
+  # 0, every file, the ordinary config): three would hold three of the
+  # organisation's 20 runner slots while pull requests queue.
   # The required check is the gate job `Unit tests (vitest)` below, not these.
   unit:
     name: ${{ matrix.shard == 0 && 'vitest (all files)' || format('vitest ({0}/3)', matrix.shard) }}
@@ -513,6 +513,7 @@ jobs:
         if: matrix.shard == 1
         run: |
           npx vitest run \
+            --config=vitest.shard.config.mts \
             --shard=1/3 \
             --testTimeout=30000 \
             --reporter=default \
@@ -522,6 +523,7 @@ jobs:
         if: matrix.shard == 2
         run: |
           npx vitest run \
+            --config=vitest.shard.config.mts \
             --shard=2/3 \
             --testTimeout=30000 \
             --reporter=default \
@@ -531,6 +533,7 @@ jobs:
         if: matrix.shard == 3
         run: |
           npx vitest run \
+            --config=vitest.shard.config.mts \
             --shard=3/3 \
             --testTimeout=30000 \
             --reporter=default \
@@ -551,8 +554,8 @@ jobs:
   # contrast, token mirrors, the registry generator and the documentation
   # checks) passed. Before
   # 2026-11-13 only vitest was required, so a pull request with a type error
-  # could merge on auto-merge. The browser and native jobs (BAAM shelf,
-  # Preview panel, Console windows) stay informational, as before.
+  # could merge on auto-merge. The browser and native jobs (BAAM shelf, Preview
+  # panel and dictation capture, Console windows) stay informational, as before.
   # `!cancelled()` and not `always()`: a gate that still wants to run on a
   # cancelled run can sit queued and hold a concurrency group.
   unit-gate:
@@ -577,17 +580,21 @@ jobs:
             exit 1
           fi
 
-  # ── File preview panel in a native Electron renderer ─────────────────────
-  # Vitest/jsdom cannot render PDFs, Office documents or compositor captures.
-  # This job deliberately remains separate from `unit` and downloads Electron
-  # only here. It covers image/PDF/DOCX/XLSX/PPTX rendering plus annotation
-  # crop geometry. Live websites are not claimed: those use the app main
-  # process's native WebContentsView and are covered by the packaged/dev-app
-  # release gate in docs/releases/preview-panel-release-gate.md.
-  preview-panel:
-    name: Preview panel (Electron)
+  # ── Preview panel and dictation capture in a native Electron renderer ────
+  # Vitest/jsdom cannot render PDFs, Office documents or compositor captures,
+  # and runs no Vite build, no content security policy and no audio. This job
+  # deliberately remains separate from `unit` and downloads Electron only here.
+  #
+  # One job for both checks: a pull request can hold few of the organisation's
+  # macOS runners, and on 2026-12-21 the two jobs waited 9 and 6 minutes for a
+  # runner to do under a minute of work each. Neither check hides the other. Both
+  # run whenever the install worked, each has its own time limit and its own
+  # artifact, and either failing turns the job red. Their step ids are the names
+  # the two jobs had, which other files still use.
+  electron:
+    name: Preview panel and dictation capture (Electron)
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -601,15 +608,22 @@ jobs:
       # job is the one intentional exception because Playwright launches that
       # exact runtime rather than a browser substitute.
       - name: Install dependencies including Electron
+        id: install
         run: env -u ELECTRON_SKIP_BINARY_DOWNLOAD npm ci
 
+      # Image/PDF/DOCX/XLSX/PPTX rendering plus annotation crop geometry. Live
+      # websites are not claimed: those use the app main process's native
+      # WebContentsView and are covered by the packaged/dev-app release gate in
+      # docs/releases/preview-panel-release-gate.md.
       - name: Render files and capture an annotated region
+        id: preview-panel
+        timeout-minutes: 10
         env:
           BIOROUTER_PREVIEW_OUTPUT_DIR: ${{ github.workspace }}/ui/desktop/preview-panel-evidence
         run: npm run test:preview-panel
 
       - name: Upload preview screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.preview-panel.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: preview-panel-evidence-${{ runner.arch }}
@@ -617,50 +631,32 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # ── Dictation capture in a native Electron renderer (PR-17) ──────────────
-  # jsdom runs no Vite build, no content security policy and no audio, so it
-  # cannot tell whether the AudioWorklet survives the build, loads from
-  # app.asar over file:// under the real policy, and delivers a tone at the
-  # right level and pitch at 16 kHz. scripts/dictation-capture-e2e.mjs builds a
-  # page that imports the real capture module with the renderer's own Vite
-  # config, packs it into app.asar, and runs Electron with the fake microphone
-  # switches main.ts adds and the permission handler main.ts installs. It
-  # asserts RMS 0.3535 +/- 0.005 and 440 +/- 2 Hz from a generated tone,
-  # samples for 98 % or more of wall time, audio alone granted, audio with video
-  # and a foreign document refused with NotAllowedError, a hidden window
-  # capturing, tracks ended and the context closed after stop, and one whole
-  # dictation through the session and the stream client against a loopback
-  # stand in for the daemon. It also builds the page with Vite's default inline
-  # limit, so taking `no-inline` off the worklet import turns this job red. The
-  # latency numbers it prints are evidence, not gates.
-  #
-  # macos-latest like preview-panel: the run was measured on macOS, where the
-  # fake device needs the audio service sandbox lifted (micPermissionSettings.ts).
-  dictation-capture-electron:
-    name: Dictation capture (Electron)
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: ui/desktop/package-lock.json
-
-      # The workflow-level environment skips Electron everywhere else; this job
-      # launches that exact runtime.
-      - name: Install dependencies including Electron
-        run: env -u ELECTRON_SKIP_BINARY_DOWNLOAD npm ci
-
+      # Dictation (PR-17): whether the AudioWorklet survives the build, loads from
+      # app.asar over file:// under the real policy, and delivers a tone at the
+      # right level and pitch at 16 kHz. scripts/dictation-capture-e2e.mjs builds a
+      # page that imports the real capture module with the renderer's own Vite
+      # config, packs it into app.asar, and runs Electron with the fake microphone
+      # switches main.ts adds and the permission handler main.ts installs. It
+      # asserts RMS 0.3535 +/- 0.005 and 440 +/- 2 Hz from a generated tone,
+      # samples for 98 % or more of wall time, audio alone granted, audio with video
+      # and a foreign document refused with NotAllowedError, a hidden window
+      # capturing, tracks ended and the context closed after stop, and one whole
+      # dictation through the session and the stream client against a loopback
+      # stand in for the daemon. It also builds the page with Vite's default inline
+      # limit, so taking `no-inline` off the worklet import turns this step red. The
+      # latency numbers it prints are evidence, not gates. The run was measured on
+      # macOS, where the fake device needs the audio service sandbox lifted
+      # (micPermissionSettings.ts).
       - name: Capture a tone through the built worklet in app.asar
+        id: dictation-capture-electron
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        timeout-minutes: 10
         env:
           BIOROUTER_DICTATION_CAPTURE_OUTPUT_DIR: ${{ github.workspace }}/ui/desktop/dictation-capture-evidence
         run: env -u ELECTRON_RUN_AS_NODE node scripts/dictation-capture-e2e.mjs
 
       - name: Upload the measurements
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.dictation-capture-electron.outcome != 'skipped' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dictation-capture-evidence-${{ runner.arch }}

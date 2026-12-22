@@ -2054,6 +2054,7 @@ mod credential_floor_tests {
 #[cfg(all(test, unix))]
 mod settings_destination_tests {
     use super::*;
+    use crate::test_sandbox::write_executable;
     use std::fs;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
@@ -2316,8 +2317,7 @@ mod settings_destination_tests {
             ("project/results/group-exec.py", 0o650),
         ] {
             let path = fake.home.join(spelled);
-            fs::write(&path, "#!/bin/sh\necho hi\n").unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            write_executable(&path, "#!/bin/sh\necho hi\n", mode).unwrap();
             assert_refused_as_program(&fake, &path, true);
         }
         // The same place is fine once nothing there would be run.
@@ -2443,8 +2443,7 @@ mod settings_destination_tests {
             "\u{201c}.Rprofile\u{201d} starts with a dot, which Crew doesn't save into your home. Choose a name without the leading dot."
         );
         let run = fake.home.join("bin/run");
-        fs::write(&run, "#!/bin/sh\n").unwrap();
-        fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&run, "#!/bin/sh\n", 0o755).unwrap();
         let program = fake.download(&run, true).err().unwrap();
         assert_eq!(
             program.to_string(),
@@ -2506,8 +2505,7 @@ mod settings_destination_tests {
         let fake = FakeHome::new();
         let library = fake.home.join("Library");
         let run = library.join("CloudStorage/Box-Box/run.sh");
-        fs::write(&run, "#!/bin/sh\necho hi\n").unwrap();
-        fs::set_permissions(&run, fs::Permissions::from_mode(0o755)).unwrap();
+        write_executable(&run, "#!/bin/sh\necho hi\n", 0o755).unwrap();
         for (spelled, overwrite) in [
             // Beside the drives, not inside one.
             ("CloudStorage/x.plist", false),

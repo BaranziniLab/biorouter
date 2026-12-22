@@ -2604,7 +2604,6 @@ struct FakeClaude {
 #[cfg(unix)]
 impl FakeClaude {
     fn install() -> Self {
-        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("claude");
         let script = format!(
@@ -2631,21 +2630,7 @@ exit 2
             calls = dir.path().join("calls").display(),
             api_key = dir.path().join("api-key").display()
         );
-        // Written by a child `sh`, so no fork on another thread holds it open for writing
-        // when it runs (`ETXTBSY`).
-        let mut writer = std::process::Command::new("/bin/sh")
-            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-            .arg(&path)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn sh");
-        writer
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(script.as_bytes())
-            .unwrap();
-        assert!(writer.wait().unwrap().success());
+        test_sandbox::write_executable(&path, script, 0o755).unwrap();
         Config::global()
             .set_param("CLAUDE_CODE_COMMAND", path.display().to_string())
             .unwrap();
@@ -2977,28 +2962,14 @@ async fn call_with_no_person(session: &str, action: &str, params: Value) -> Resu
         .map_err(|error| error.to_string())
 }
 
-/// A folder for `PATH` holding executable scripts named as given, written by a child `sh` so no
-/// fork on another thread holds one open for writing when it runs (`ETXTBSY`). With no script,
-/// a `PATH` where no tool is found, so no real CLI on this machine is ever run.
+/// A folder for `PATH` holding executable scripts named as given. With no script, a `PATH` where
+/// no tool is found, so no real CLI on this machine is ever run.
 #[cfg(unix)]
 fn path_with(scripts: &[(&str, &str)]) -> tempfile::TempDir {
-    use std::io::Write;
     let dir = tempfile::tempdir().unwrap();
     for (name, body) in scripts {
         let path = dir.path().join(name);
-        let mut writer = std::process::Command::new("/bin/sh")
-            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-            .arg(&path)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn sh");
-        writer
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(body.as_bytes())
-            .unwrap();
-        assert!(writer.wait().unwrap().success());
+        test_sandbox::write_executable(&path, body, 0o755).unwrap();
     }
     dir
 }
