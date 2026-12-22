@@ -64,6 +64,7 @@ export interface LibraryItem {
   notice?: ReactNode;
   /** Who may use it. A row marks Private alone, since Public is the ordinary case. */
   tier?: 'private' | 'public';
+  enforcementUnconfirmed?: boolean;
   /** Where the tier comes from, as the row's chip says it. */
   tierHelp?: string;
   /** The institutions it belongs to, by name. */

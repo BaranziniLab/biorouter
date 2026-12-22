@@ -18,6 +18,7 @@ import { EXTENSION_ROW_COPY as copy } from '../settings/extensions/copy';
 import {
   classifyExtension,
   extensionPairingRefused,
+  isBundledPrivateExtension,
 } from '../settings/extensions/extensionPrivacy';
 import {
   getFriendlyTitle,
@@ -130,12 +131,14 @@ export function extensionLibrary(
     const { inventory, entry } = bundleListing(ext, updates.inventory, registry, installed);
     const name = entry?.name ?? getFriendlyTitle(ext);
     const tier = registry ? effectivePrivacy(registry, ext.name) : classifyExtension(ext.name);
+    const enforcementUnconfirmed = tier === 'private' && !isBundledPrivateExtension(ext.name);
     const credit = entry ? registryCredit(credits, 'extensions', entry.id) : null;
-    const provenance = builtIn
-      ? copy.builtInProvenance
-      : registry
-        ? extensionProvenance(registry, ext.name)
-        : undefined;
+    const provenance =
+      builtIn && tier === 'public'
+        ? copy.builtInProvenance
+        : registry
+          ? extensionProvenance(registry, ext.name)
+          : undefined;
     const refused = defaultProvider && extensionPairingRefused(ext.name, defaultProvider.tier);
     const eligible =
       inventory?.updateVersion &&
@@ -165,6 +168,7 @@ export function extensionLibrary(
       onToggle: (enabled) => (enabled === ext.enabled ? undefined : onToggle(ext)),
       toggleLabel: name,
       tier,
+      enforcementUnconfirmed,
       tierHelp: provenance,
       affiliation: registry ? affiliation(registry, entry) : undefined,
       notice:
@@ -172,7 +176,7 @@ export function extensionLibrary(
           <>
             {refused && (
               <strong className="font-semibold">
-                {copy.unavailableHelp(ext.enabled, defaultProvider.name)}
+                {copy.unavailableHelp(ext.enabled, defaultProvider.name, enforcementUnconfirmed)}
               </strong>
             )}
             {inventory?.held && (
@@ -243,6 +247,7 @@ export function extensionLibrary(
         : undefined;
       const key = entry.extension_name ?? entry.name;
       const tier = effectivePrivacy(registry, key);
+      const enforcementUnconfirmed = tier === 'private' && !isBundledPrivateExtension(key);
       const asset = links(entry);
       const conflict = !confirmed && matches.length > 0;
       const unavailable =
@@ -257,6 +262,7 @@ export function extensionLibrary(
         keywords: [entry.id, entry.extension_name ?? ''],
         installed: Boolean(confirmed),
         tier,
+        enforcementUnconfirmed,
         tierHelp: extensionProvenance(registry, key),
         affiliation: affiliation(registry, entry),
         credit: registryCredit(credits, 'extensions', entry.id),
@@ -265,7 +271,7 @@ export function extensionLibrary(
             <>
               {unavailable && (
                 <strong className="font-semibold">
-                  {copy.unavailableHelp(false, defaultProvider.name)}
+                  {copy.unavailableHelp(false, defaultProvider.name, enforcementUnconfirmed)}
                 </strong>
               )}
               {conflict && (

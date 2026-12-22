@@ -108,8 +108,8 @@ describe('affiliationPresentation', () => {
 
   /**
    * ⚠ **The inversion this task exists to prevent.** `local` is the *most*
-   * permissive affiliation — it reaches every private extension, because no
-   * transfer occurs at all — so a user seeing it beside `UCSF` must not read it
+   * permissive affiliation. It clears the affiliation check for every private
+   * extension, so a user seeing it beside `UCSF` must not read it
    * as more restricted. Two things hold that here and both are asserted: it does
    * not render as an institution-shaped name, and its sentence states the reach
    * outright.
@@ -118,7 +118,7 @@ describe('affiliationPresentation', () => {
     const words = of({ kind: 'local', institutions: [] })!;
     expect(words.label).toBe('On this machine');
     // The line at rest says where the work happens; its InfoTip states the reach.
-    expect(words.title).toBe('Runs on this machine, so nothing leaves it.');
+    expect(words.title).toBe('Inference runs on this machine.');
     const explanation = affiliationExplanation(words);
     expect(explanation).toContain('least restricted');
     expect(explanation).toContain('every private extension');

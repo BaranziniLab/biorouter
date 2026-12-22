@@ -9,7 +9,12 @@ use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
 use super::review::{NewDraft, SourceRevision};
-use super::{ScanCounts, Scope, Trigger};
+use super::{
+    ScanCounts, Scope, Trigger, KNOWLEDGE_OFF, MODEL_CANNOT_DRAFT, OVER_LIMIT, SCAN_RUNNING,
+};
+use crate::agents::effort::ReasoningEffort;
+use crate::agents::usage_limit::{check_next, NextRequestInputs};
+use crate::config::UsageLimits;
 use crate::conversation::message::{Message, MessageContent};
 use crate::guardrails::special_tokens::{neutralize_special_tokens, SpecialTokenPolicy};
 use crate::privacy::affiliation::{owners_compatible, InstitutionId};
@@ -23,11 +28,31 @@ const PAGE_SIZE: u32 = 16;
 const MIN_USER_MESSAGES: usize = 10;
 const IDLE_SECONDS: i64 = 3 * 60 * 60;
 const INPUT_BYTES: usize = 12_000;
-const OUTPUT_TOKENS: i32 = 1400;
+// The reply itself stays under 1,000 tokens. The rest is for models that count reasoning
+// toward this cap: gpt-5 spent all of an earlier 1,400 on it and sent no text.
+const OUTPUT_TOKENS: i32 = 4096;
 const FACT_LIMIT: usize = 8;
 const FACT_CHARACTERS: usize = 2_000;
 const SOURCE_READ_TIMEOUT: Duration = Duration::from_secs(2);
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
+// Time to write a whole capped reply, or for a local model to load and read the input.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Why a scan failed, in fixed words a schedule can show. Nothing from the chat, the reply or
+/// the provider's error goes in one.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct ScanFailure(&'static str);
+
+const TIMED_OUT: ScanFailure =
+    ScanFailure("The model did not answer in time, so no memories were suggested.");
+const REQUEST_FAILED: ScanFailure = ScanFailure(
+    "The request to the model failed, so no memories were suggested. Check the model on the \
+     Models page.",
+);
+const EMPTY_REPLY: ScanFailure =
+    ScanFailure("The model sent an empty reply, so no memories were suggested.");
+const UNREADABLE_REPLY: ScanFailure =
+    ScanFailure("The model's reply could not be read as memory suggestions.");
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -155,6 +180,82 @@ mod tests {
         assert!(parse("NO_DURABLE_FACTS\n{\"facts\":[]}").is_err());
     }
 
+    #[test]
+    fn coding_agents_and_lead_worker_pairs_cannot_draft() {
+        use crate::providers::claude_code::ClaudeCodeProvider;
+        use crate::providers::codex::CodexProvider;
+        use crate::providers::lead_worker::LeadWorkerProvider;
+
+        struct PlainProvider;
+
+        #[async_trait::async_trait]
+        impl Provider for PlainProvider {
+            fn metadata() -> crate::providers::base::ProviderMetadata {
+                crate::providers::base::ProviderMetadata::empty()
+            }
+
+            fn get_name(&self) -> &str {
+                "plain-fixture"
+            }
+
+            fn get_model_config(&self) -> crate::model::ModelConfig {
+                crate::model::ModelConfig::new_or_fail("fixture-model")
+            }
+
+            async fn complete_with_model(
+                &self,
+                _model: &crate::model::ModelConfig,
+                _system: &str,
+                _messages: &[Message],
+                _tools: &[rmcp::model::Tool],
+            ) -> Result<(Message, ProviderUsage), crate::providers::errors::ProviderError>
+            {
+                unreachable!("no request is sent")
+            }
+        }
+
+        // `for_tests` builds the real provider and starts nothing.
+        let claude = ClaudeCodeProvider::for_tests("/fixture/claude".into(), "claude-opus-5-5");
+        let codex = CodexProvider::for_tests("/fixture/codex".into(), "gpt-6.2-sol");
+        assert!(!can_draft(&claude));
+        assert!(!can_draft(&codex));
+        let plain = || -> Arc<dyn Provider> { Arc::new(PlainProvider) };
+        assert!(can_draft(plain().as_ref()));
+        assert!(!can_draft(&LeadWorkerProvider::new(plain(), plain(), None)));
+    }
+
+    #[test]
+    fn accepts_one_fenced_object_and_nothing_around_it() {
+        let object = r#"{"facts":[{"fact":"Use tabs","scope":"project"}]}"#;
+        for reply in [
+            object.to_owned(),
+            format!("```json\n{object}\n```"),
+            format!("```\n{object}\n```\n"),
+            format!("```JSON\r\n{object}\r\n```"),
+        ] {
+            let facts = parse(&reply).unwrap_or_else(|error| panic!("{reply}: {error}"));
+            assert_eq!(facts.len(), 1);
+            assert_eq!(facts[0].fact, "Use tabs");
+        }
+        let extra = r#"{"facts":[{"fact":"Use tabs","scope":"project","approved":true}]}"#;
+        for reply in [
+            String::new(),
+            format!("Here are the facts:\n```json\n{object}\n```"),
+            format!("```json\n{object}\n```\nAnything else?"),
+            format!("```json\n{object}\n```\n```json\n{object}\n```"),
+            format!("```json\n{object}\n{object}\n```"),
+            format!("```python\n{object}\n```"),
+            format!("```json\n{object}"),
+            format!("```json\n{extra}\n```"),
+            "```json\n{\"facts\":[]}\n```".to_owned(),
+            "```\nNO_DURABLE_FACTS\n```".to_owned(),
+            "```".to_owned(),
+            "``````".to_owned(),
+        ] {
+            assert!(parse(&reply).is_err(), "{reply}");
+        }
+    }
+
     fn transcript(messages: &[Message]) -> Option<String> {
         let mut transcript = Transcript::default();
         for message in messages.iter().rev() {
@@ -249,14 +350,27 @@ mod tests {
     }
 }
 
+/// The inside of one Markdown code fence around the whole reply. Any other text is returned as
+/// it is, for the JSON parser to refuse.
+fn unfenced(text: &str) -> &str {
+    let inside = text
+        .strip_prefix("```")
+        .and_then(|rest| rest.strip_suffix("```"))
+        .and_then(|rest| rest.split_once('\n'));
+    match inside {
+        Some((label, body)) if matches!(label.trim(), "" | "json" | "JSON") => body,
+        _ => text,
+    }
+}
+
 fn parse(text: &str) -> Result<Vec<Suggestion>> {
     let text = text.trim();
     if text == "NO_DURABLE_FACTS" {
         return Ok(Vec::new());
     }
     ensure!(text.len() <= INPUT_BYTES, "Memory response too large");
-    let Distillation { facts } =
-        serde_json::from_str(text).map_err(|_| anyhow::anyhow!("Invalid memory response"))?;
+    let Distillation { facts } = serde_json::from_str(unfenced(text))
+        .map_err(|_| anyhow::anyhow!("Invalid memory response"))?;
     ensure!(
         (1..=FACT_LIMIT).contains(&facts.len()),
         "Invalid memory fact count"
@@ -412,7 +526,7 @@ async fn accounted_reply(
     // available for accounting, even when cancellation now disallows publication.
     let (reply, usage) = tokio::time::timeout(REQUEST_TIMEOUT, request)
         .await
-        .map_err(|_| anyhow::anyhow!("Memory request timed out"))??;
+        .map_err(|_| TIMED_OUT)??;
     record_with(
         sm,
         billing_id,
@@ -431,6 +545,36 @@ fn memory_request(input: &str, policy: SpecialTokenPolicy) -> Result<Message> {
     Ok(Message::user().with_text(input.into_owned()).agent_only())
 }
 
+/// The suggestions in a reply that, apart from reasoning, is one text part.
+fn read_reply(reply: &Message) -> Result<Vec<Suggestion>, ScanFailure> {
+    let mut content = reply.content.iter().filter(|part| {
+        !matches!(
+            part,
+            MessageContent::Thinking(_) | MessageContent::RedactedThinking(_)
+        )
+    });
+    let text = content
+        .next()
+        .map_or(Some(""), MessageContent::as_text)
+        .filter(|_| content.next().is_none() && reply.role == Role::Assistant)
+        .ok_or(UNREADABLE_REPLY)?;
+    if text.trim().is_empty() {
+        return Err(EMPTY_REPLY);
+    }
+    parse(text).map_err(|_| UNREADABLE_REPLY)
+}
+
+enum Suggested {
+    /// No request was sent, so the scan can still try another chat.
+    NotAsked,
+    /// No request was sent, and none can be for any chat: the one it is billed to, or the month,
+    /// has no room for it.
+    OverLimit,
+    /// The model answered, but the chat changed or the scan was stopped meanwhile.
+    Discarded,
+    Drafts(Vec<NewDraft>),
+}
+
 async fn suggest(
     sm: &SessionManager,
     provider: &dyn Provider,
@@ -438,7 +582,7 @@ async fn suggest(
     revision: SourceRevision,
     billing_id: &str,
     cancel: &CancellationToken,
-) -> Result<Option<Vec<NewDraft>>> {
+) -> Result<Suggested> {
     let (session, source_scope, institution) = source;
     let id = &session.id;
     let mut transcript = Transcript::default();
@@ -447,32 +591,40 @@ async fn suggest(
         transcript.visit(message)
     });
     let scanned = tokio::select! {
-        _ = cancel.cancelled() => return Ok(None),
+        _ = cancel.cancelled() => return Ok(Suggested::NotAsked),
         result = tokio::time::timeout(SOURCE_READ_TIMEOUT, read) => {
             result.map_err(|_| anyhow::anyhow!("Memory source read timed out"))??
         }
     };
     if !scanned {
-        return Ok(None);
+        return Ok(Suggested::NotAsked);
     }
     let Some(input) = transcript.finish() else {
-        return Ok(None);
+        return Ok(Suggested::NotAsked);
     };
     let messages = [memory_request(
         &input,
         SpecialTokenPolicy::for_provider(provider),
     )?];
-    let limits = crate::config::UsageLimits::load();
-    for session_id in [id.as_str(), billing_id] {
-        let check = crate::agents::usage_limit::check_next(sm, session_id, &limits, || {
-            let mut inputs = crate::agents::usage_limit::NextRequestInputs::at_rest(provider);
-            inputs.prompt_estimate = Some((SYSTEM.len() + INPUT_BYTES) as u64);
-            inputs
-        })
-        .await?;
-        if check.reached.is_some() {
-            return Ok(None);
-        }
+    let inputs = || NextRequestInputs {
+        prompt_estimate: Some((SYSTEM.len() + INPUT_BYTES) as u64),
+        ..NextRequestInputs::at_rest(provider)
+    };
+    let limits = UsageLimits::load();
+    let billing = check_next(sm, billing_id, &limits, inputs).await?;
+    if billing.reached.is_some() {
+        return Ok(Suggested::OverLimit);
+    }
+    // The month is settled above. Asked again here, it would be held to this chat's own next
+    // turn, which the scan does not send.
+    let own_limits = UsageLimits {
+        monthly_token_limit: None,
+        monthly_dollar_limit: None,
+        ..limits
+    };
+    let own = check_next(sm, id, &own_limits, inputs).await?;
+    if own.reached.is_some() {
+        return Ok(Suggested::NotAsked);
     }
 
     let same_source = |(current, scope, owner): Source| {
@@ -485,20 +637,22 @@ async fn suggest(
             .await?
             .is_some_and(same_source)
     {
-        return Ok(None);
+        return Ok(Suggested::NotAsked);
     }
 
-    let mut model = provider.get_model_config();
+    let mut model = provider
+        .get_model_config()
+        .with_reasoning_effort(Some(ReasoningEffort::Quick));
     model.max_tokens = Some(model.max_tokens.unwrap_or(OUTPUT_TOKENS).min(OUTPUT_TOKENS));
     let Some(reply) = accounted_reply(sm, billing_id, provider.get_name(), cancel, async {
         provider
             .complete_with_model(&model, SYSTEM, &messages, &[])
             .await
-            .map_err(|_| anyhow::anyhow!("Memory request failed"))
+            .map_err(|_| REQUEST_FAILED.into())
     })
     .await?
     else {
-        return Ok(None);
+        return Ok(Suggested::Discarded);
     };
 
     if cancel.is_cancelled()
@@ -507,22 +661,10 @@ async fn suggest(
             .await?
             .is_some_and(same_source)
     {
-        return Ok(None);
+        return Ok(Suggested::Discarded);
     }
-    let mut content = reply.content.iter().filter(|part| {
-        !matches!(
-            part,
-            MessageContent::Thinking(_) | MessageContent::RedactedThinking(_)
-        )
-    });
-    let text = content.next().and_then(MessageContent::as_text);
-    let Some(text) = text.filter(|_| content.next().is_none() && reply.role == Role::Assistant)
-    else {
-        anyhow::bail!("Invalid memory response content");
-    };
-    let suggestions = parse(text)?;
-    Ok(Some(
-        suggestions
+    Ok(Suggested::Drafts(
+        read_reply(&reply)?
             .into_iter()
             .map(|suggestion| NewDraft {
                 fact: suggestion.fact,
@@ -566,7 +708,16 @@ pub async fn scan_and_draft(
 ) -> Result<ScanCounts> {
     run_scan(sm, admitted_provider.as_ref(), trigger, &cancel)
         .await
-        .map_err(|_| anyhow::anyhow!("Memory suggestion scan failed"))
+        .map_err(|error| match error.downcast::<ScanFailure>() {
+            Ok(reason) => reason.into(),
+            Err(_) => anyhow::anyhow!("Memory suggestion scan failed"),
+        })
+}
+
+/// Whether `provider` can answer the scan's one request. A coding agent runs a whole turn of its
+/// own, and a saved lead and worker pair is two models under one name.
+pub(crate) fn can_draft(provider: &dyn Provider) -> bool {
+    !provider.uses_tool_bridge() && provider.as_lead_worker().is_none()
 }
 
 async fn run_scan(
@@ -576,18 +727,17 @@ async fn run_scan(
     cancel: &CancellationToken,
 ) -> Result<ScanCounts> {
     static SCAN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let mut counts = ScanCounts {
-        examined: 0,
-        drafted: 0,
-    };
+    let mut counts = ScanCounts::default();
     let Ok(_lane) = SCAN.try_lock() else {
-        return Ok(counts);
+        return Ok(ScanCounts::not_scanned(SCAN_RUNNING));
     };
-    if cancel.is_cancelled()
-        || !crate::config::is_extension_enabled("knowledge")
-        || provider.uses_tool_bridge()
-        || provider.as_lead_worker().is_some()
-    {
+    if !can_draft(provider) {
+        return Ok(ScanCounts::not_scanned(MODEL_CANNOT_DRAFT));
+    }
+    if !crate::config::is_extension_enabled("knowledge") {
+        return Ok(ScanCounts::not_scanned(KNOWLEDGE_OFF));
+    }
+    if cancel.is_cancelled() {
         return Ok(counts);
     }
     let (billing_id, first_turn) = match trigger {
@@ -634,12 +784,21 @@ async fn run_scan(
             if let Some(revision) = sm.memory_source_revision(&id).await? {
                 if let Some(claim) = sm.claim_memory_scan(&id, revision).await? {
                     let result = suggest(sm, provider, source, revision, &billing_id, cancel).await;
-                    if cancel.is_cancelled() {
+                    // Only drafts still to publish need the claim.
+                    if cancel.is_cancelled() || !matches!(result, Ok(Suggested::Drafts(_))) {
                         sm.release_memory_scan(&claim).await?;
+                    }
+                    if cancel.is_cancelled() {
                         break;
                     }
                     match result {
-                        Ok(Some(drafts)) => {
+                        Ok(Suggested::NotAsked) => {
+                            ScanCursor::next(id).save(sm).await?;
+                            continue;
+                        }
+                        // The cursor stays, so the next run starts with this chat.
+                        Ok(Suggested::OverLimit) => return Ok(ScanCounts::not_scanned(OVER_LIMIT)),
+                        Ok(Suggested::Drafts(drafts)) => {
                             let published = sm.publish_memory_scan(&claim, &drafts).await;
                             match published {
                                 Ok(true) => counts.drafted += drafts.len(),
@@ -649,9 +808,8 @@ async fn run_scan(
                                 }
                             }
                         }
-                        Ok(None) => sm.release_memory_scan(&claim).await?,
+                        Ok(Suggested::Discarded) => {}
                         Err(error) => {
-                            sm.release_memory_scan(&claim).await?;
                             ScanCursor::after_failure(cursor.as_ref(), id)
                                 .save(sm)
                                 .await?;
@@ -661,7 +819,7 @@ async fn run_scan(
                     if !cancel.is_cancelled() {
                         ScanCursor::next(id).save(sm).await?;
                     }
-                    // At most one claimed source per run, and therefore one model request.
+                    // At most one model request per run.
                     break;
                 }
             }

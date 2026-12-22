@@ -13,6 +13,7 @@ import { registryCredit, useMarketplaceCredits, type CreditsView } from './credi
 import { MarketplaceDialog, MarketplaceRow } from './MarketplaceDialog';
 import { BROWSE_EXTENSIONS_COPY, MARKETPLACE_COPY } from './copy';
 import { PrivacyBadge } from '../ui/PrivacyBadge';
+import { isBundledPrivateExtension } from '../settings/extensions/extensionPrivacy';
 import { readRegistryDownload } from '../../utils/registryDownloadResult';
 import { currentExtensionKey } from '../../utils/extensionRenames';
 
@@ -110,6 +111,7 @@ export default function BrowseExtensionsModal({
       <div className="biorouter-list-shell">
         {filtered.map((ext) => {
           const installed = isInstalled(ext);
+          const privacyName = ext.extension_name ?? ext.name;
           return (
             <MarketplaceRow
               key={ext.id}
@@ -120,7 +122,8 @@ export default function BrowseExtensionsModal({
                       must not be able to un-badge an entry here either. */}
                   {registry && (
                     <PrivacyBadge
-                      tier={effectivePrivacy(registry, ext.extension_name ?? ext.name)}
+                      tier={effectivePrivacy(registry, privacyName)}
+                      enforcementUnconfirmed={!isBundledPrivateExtension(privacyName)}
                     />
                   )}
                   {installed && <Badge tone="neutral">{MARKETPLACE_COPY.installed}</Badge>}

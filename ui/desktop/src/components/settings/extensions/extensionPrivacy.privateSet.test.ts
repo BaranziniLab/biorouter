@@ -14,7 +14,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import * as fs from 'fs';
-import { PRIVATE_EXTENSION_KEYS, classifyExtension } from './extensionPrivacy';
+import {
+  PRIVATE_EXTENSION_KEYS,
+  classifyExtension,
+  isBundledPrivateExtension,
+} from './extensionPrivacy';
 import { EXTENSION_RENAMES } from '../../../utils/extensionRenames';
 
 const GENERATED = new URL(
@@ -39,6 +43,16 @@ describe('the desktop private set', () => {
 
   it('is exactly both ids of each of the two private extensions', () => {
     expect([...PRIVATE_EXTENSION_KEYS]).toEqual(['cdw', 'cdwagent', 'ucsfomop', 'ucsfomopagent']);
+  });
+
+  it('reserves confirmed badges for keys the daemon bundles, using Rust whitespace rules', () => {
+    for (const key of compiledPrivateSet()) {
+      expect(isBundledPrivateExtension(' ' + key.toUpperCase() + '\n')).toBe(true);
+    }
+    expect(isBundledPrivateExtension('C\u0085DW')).toBe(true);
+    expect(isBundledPrivateExtension('C\ufeffDW')).toBe(false);
+    expect(isBundledPrivateExtension('StudyMarker')).toBe(false);
+    expect(isBundledPrivateExtension('gptr')).toBe(false);
   });
 
   it('preserves privacy badges under every spelling of an extension ID', () => {

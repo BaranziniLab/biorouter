@@ -15,8 +15,22 @@ pub(crate) mod digest;
 mod promote;
 pub mod review;
 
-pub(crate) use promote::memory_enabled_for;
 pub use promote::scan_and_draft;
+pub(crate) use promote::{can_draft, memory_enabled_for};
+
+/// Shown on the Daily Meditation schedule. Fixed text, like every reason here: a schedule's
+/// last error is listed to callers who may not see the chats or the model.
+pub(crate) const MODEL_CANNOT_DRAFT: &str =
+    "Daily Meditation cannot draft memory suggestions with Claude Code, Codex or a saved lead \
+     and worker setup, so choose an API or local model for new chats on the Models page.";
+pub(crate) const KNOWLEDGE_OFF: &str =
+    "Memory suggestions need Knowledge, which is off for new chats, so this run examined no \
+     chats. Turn on New chats on the Knowledge page.";
+pub(crate) const SCAN_RUNNING: &str =
+    "Another scan for memory suggestions was already running, so this run examined no chats.";
+pub(crate) const OVER_LIMIT: &str =
+    "The request to the model would pass a usage limit, so this run prepared no memory \
+     suggestions. Raise or lift the limit in Settings → Usage and cost.";
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -43,6 +57,100 @@ impl Trigger {
 pub struct ScanCounts {
     pub examined: usize,
     pub drafted: usize,
+    /// Why the scan could not draft from any chat, as a sentence for the person.
+    pub not_scanned: Option<&'static str>,
+}
+
+impl ScanCounts {
+    pub(crate) fn not_scanned(reason: &'static str) -> Self {
+        Self {
+            not_scanned: Some(reason),
+            ..Self::default()
+        }
+    }
+
+    /// What the chat of a scheduled scan says it did. It names the desktop app because a scan
+    /// also runs under `biorouter serve` and in the terminal, where nobody can review.
+    pub(crate) fn report(&self) -> String {
+        if let Some(reason) = self.not_scanned {
+            return reason.to_owned();
+        }
+        let chats = match self.examined {
+            0 => {
+                return "There were no more chats to examine. The next run starts again from the \
+                        oldest chat."
+                    .to_owned()
+            }
+            1 => "1 chat".to_owned(),
+            count => format!("{count} chats"),
+        };
+        match self.drafted {
+            0 => format!("Examined {chats} and prepared no memory suggestions."),
+            1 => format!(
+                "Examined {chats} and prepared 1 memory suggestion. Review it in the desktop app \
+                 under Settings → Advanced → Memory."
+            ),
+            count => format!(
+                "Examined {chats} and prepared {count} memory suggestions. Review them in the \
+                 desktop app under Settings → Advanced → Memory."
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+
+    #[test]
+    fn a_scan_report_says_what_was_done_or_why_nothing_was() {
+        let counts = |examined, drafted| ScanCounts {
+            examined,
+            drafted,
+            not_scanned: None,
+        };
+        for (counts, expected) in [
+            (
+                counts(1, 1),
+                "Examined 1 chat and prepared 1 memory suggestion. Review it in the desktop app \
+                 under Settings → Advanced → Memory.",
+            ),
+            (
+                counts(15, 2),
+                "Examined 15 chats and prepared 2 memory suggestions. Review them in the desktop \
+                 app under Settings → Advanced → Memory.",
+            ),
+            (
+                counts(15, 0),
+                "Examined 15 chats and prepared no memory suggestions.",
+            ),
+            (
+                counts(0, 0),
+                "There were no more chats to examine. The next run starts again from the oldest \
+                 chat.",
+            ),
+            (
+                ScanCounts::not_scanned(MODEL_CANNOT_DRAFT),
+                MODEL_CANNOT_DRAFT,
+            ),
+        ] {
+            assert_eq!(counts.report(), expected);
+        }
+    }
+
+    /// Knowledge has its switch on its own page, not in the Settings list of capabilities.
+    #[test]
+    fn a_reason_names_the_place_its_setting_is_in() {
+        let registry = crate::settings::registry();
+        let place = |id| registry.place_of(registry.entry(id).unwrap()).unwrap();
+
+        let (page, switch) = place("capabilities.knowledge").split_once(" > ").unwrap();
+        let sentence = format!("Turn on {switch} on the {page} page.");
+        assert!(KNOWLEDGE_OFF.ends_with(&sentence), "{KNOWLEDGE_OFF}");
+
+        let settings = place("usage.monthly_limit").replace(" > ", " → ");
+        assert!(OVER_LIMIT.contains(&settings), "{OVER_LIMIT}");
+    }
 }
 
 #[cfg(test)]
@@ -86,16 +194,15 @@ pub(crate) fn start_first_turn_scan(
         return;
     }
     tokio::spawn(async move {
-        if scan_and_draft(
+        if let Err(reason) = scan_and_draft(
             &manager,
             provider,
             Trigger::FirstTurn { session_id },
             cancel,
         )
         .await
-        .is_err()
         {
-            tracing::warn!("First-turn memory scan failed");
+            tracing::warn!("First-turn memory scan failed: {reason}");
         }
     });
 }

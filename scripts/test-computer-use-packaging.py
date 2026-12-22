@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -639,6 +640,57 @@ class VendoredTreeGuardTests(unittest.TestCase):
     def test_the_tree_is_exempt_from_end_of_line_conversion(self):
         attributes = (runtime.ROOT / ".gitattributes").read_text()
         self.assertIn("vendor/agent-desktop/** -text", attributes)
+
+
+# ── the macOS build's limits ────────────────────────────────────────────────
+
+class MacBuildBudgetTests(unittest.TestCase):
+    """A cold Intel build fits the script's own limit, and that limit fits the job's.
+
+    Run 50944589943 (2026-12-22) lost the darwin-x64 candidate at the script's
+    90 minute default, with two jobs on a four core runner and the CLI still
+    compiling. The job's own limit was only ten minutes longer.
+    """
+
+    def commands(self, jobs):
+        """The helper and cargo calls stage() makes, stopping before anything is built."""
+        class Reached(Exception):
+            pass
+        calls = []
+
+        def run(command, cwd=None, env=None, timeout=None):
+            calls.append((list(map(str, command)), env, timeout))
+            if command[0] == "cargo":
+                raise Reached
+        environment = {k: v for k, v in os.environ.items() if k != "BIOROUTER_BUILD_JOBS"}
+        if jobs:
+            environment["BIOROUTER_BUILD_JOBS"] = jobs
+        with mock.patch.dict(os.environ, environment, clear=True), mock.patch.object(acceptance, "run", run):
+            with self.assertRaises(Reached):
+                acceptance.stage("darwin-x64")
+        return calls
+
+    def test_both_macos_builds_take_the_runners_job_count(self):
+        for jobs, expected in [("3", "3"), (None, "2")]:
+            with self.subTest(jobs=jobs):
+                (_, helper_env, _), (cargo, _, timeout) = self.commands(jobs)
+                self.assertEqual(helper_env["BIOROUTER_BUILD_JOBS"], expected)
+                self.assertEqual(cargo[cargo.index("-j") + 1], expected)
+                self.assertEqual(timeout, acceptance.MAC_BUILD_TIMEOUT)
+
+    def test_the_job_outlasts_the_build_and_the_checks_after_it(self):
+        workflow = (runtime.ROOT / ".github/workflows/computer-use-package-acceptance.yml").read_text(encoding="utf-8")
+        job = re.split(r"\n  (?=\S)", workflow.split("\n  mac-packages:\n", 1)[1])[0]
+        limit = int(re.search(r"^    timeout-minutes: (\d+)$", job, re.M).group(1))
+        verify = int(re.search(r"^        timeout-minutes: (\d+)$", job, re.M).group(1))
+        # Setup, the helper, packaging and uploads take under 20 minutes on Intel.
+        self.assertGreaterEqual(limit * 60, acceptance.MAC_BUILD_TIMEOUT + (verify + 20) * 60)
+        # Two jobs already peak past the 7 GB arm64 runner's memory, and four past the 14 GB
+        # Intel one's from a warm cache; the workflow has the figures.
+        self.assertEqual(re.findall(r"target: (\S+)\n\s+runner: (\S+)\n\s+jobs: '(\d)'", job),
+                         [("darwin-arm64", "macos-26", "2"), ("darwin-x64", "macos-26-intel", "3")])
+        for name in ["BIOROUTER_BUILD_JOBS", "CARGO_BUILD_JOBS"]:
+            self.assertIn(f"      {name}: ${{{{ matrix.jobs }}}}\n", job)
 
 
 # ── packaged locations and Linux dependencies ──────────────────────────────

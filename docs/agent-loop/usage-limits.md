@@ -156,6 +156,11 @@ Other spending doors follow the same rule:
   (`CREW_TASK_STOPPED_AT_LIMIT`) and posts no result, the way a limit-stopped scheduled run
   is recorded; Crew asks the same question the scheduler does
   (`Agent::usage_limit_interrupted_reply`).
+- **Memory suggestion scans.** A scan's one request is held to the limit of the chat it is
+  billed to (the new chat, or the run's own chat for Daily Meditation) and to the month. When
+  it would pass either, the scan sends nothing and keeps its place for the next run, and Daily
+  Meditation's chat says a usage limit was the reason. A source chat at its own limit is
+  passed over for the next one.
 - **Overflow compaction.** When a request overflows the model's window and the chat is
   already at a limit, the chat is not compacted and the turn ends.
 - **Side checks.** The stall check, the permission judge, MCP sampling and knowledge
@@ -189,11 +194,12 @@ Other spending doors follow the same rule:
 In short, a limit holds these model calls: every request of a turn, a message sent to a
 paused chat, automatic, overflow and background compaction, `/compact`, the self-critique
 pass, the `/goal` judge and prompt Stop hooks, starting a subagent and each of its
-requests, a chat's title, the start of a scheduled run (monthly limit), and the start of a
-Crew task (the month, and the asking chat for `tasks_ask`). It does not hold decision models,
-a phase gate judged by the chat model, workflow generation, the stall check, the permission
-judge, MCP sampling or knowledge macros, which are counted but not stopped, nor
-prompt hooks on events other than Stop (for example `UserPromptSubmit` or `PreToolUse`).
+requests, a chat's title, a memory suggestion scan, the start of a scheduled run (monthly
+limit), and the start of a Crew task (the month, and the asking chat for `tasks_ask`). It
+does not hold decision models, a phase gate judged by the chat model, workflow generation,
+the stall check, the permission judge, MCP sampling or knowledge macros, which are counted
+but not stopped, nor prompt hooks on events other than Stop (for example `UserPromptSubmit`
+or `PreToolUse`).
 
 ## How the next request is estimated
 

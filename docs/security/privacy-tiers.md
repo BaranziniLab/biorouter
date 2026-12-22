@@ -3310,6 +3310,14 @@ Never colour alone: shape plus glyph plus word.
 >    composer's model chip — the chat lists moved to `ChatKindIcon`, which folds the tier into the
 >    glyph. Public still renders nothing there, and deliberately not an *open* padlock: a mark on
 >    every public row puts both tiers at the same weight and trains people past both.
+> 4. **An extension that only the catalog marks private reads "Private · unverified", with no
+>    padlock.** The desktop and the daemon read BAAM separately, so the desktop can vouch only for
+>    the names compiled into both (`isBundledPrivateExtension`). For any other name the
+>    marketplace, Settings, the install dialogs and the composer's extension list say Biorouter
+>    can't confirm the limit, and none of them promises that only private models can call it. This
+>    is display only: the daemon's gates use its own list. While privacy tiers are off, the badge
+>    reads "(enforcement off)" for every private extension and the install dialogs say any model
+>    can call it.
 
 **Zero theme work.** A theme is one file (`ui/desktop/themes/<id>.theme.mjs`) and
 `npm run themes -- --check` runs inside `lint:check`. The badge uses **only existing semantic

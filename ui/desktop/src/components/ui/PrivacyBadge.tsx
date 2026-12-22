@@ -90,6 +90,8 @@ export interface PrivacyBadgeProps {
    * ships unpassed on nine surfaces and fails nowhere.
    */
   enforcementOff?: boolean;
+  /** BAAM marks an extension private, but the daemon's protection has not been confirmed. */
+  enforcementUnconfirmed?: boolean;
   /**
    * The pill's InfoTip, when the caller knows why the chat has this tier: today a
    * chat a decision model made public (DR-33, `privacyBasisTip`). The pill is then
@@ -205,6 +207,7 @@ export function PrivacyBadge({
   dense = false,
   subject = 'chat',
   enforcementOff,
+  enforcementUnconfirmed = false,
   help,
   className,
 }: PrivacyBadgeProps) {
@@ -282,11 +285,18 @@ export function PrivacyBadge({
     );
   }
 
+  const unconfirmed = tier === 'private' && enforcementUnconfirmed && !off;
+  const label = unconfirmed ? `${spec.label} · unverified` : spec.label;
+  const tip = unconfirmed
+    ? 'BAAM marks this extension private and Biorouter cannot confirm enforcement. Use only with a private model.'
+    : help;
   const pill = (
     <Badge
+      ref={unconfirmed ? notice : undefined}
+      role={unconfirmed && !insideAControl ? 'button' : undefined}
       data-testid="privacy-badge"
       data-privacy={tier}
-      data-enforcement={off ? 'off' : 'on'}
+      data-enforcement={off ? 'off' : unconfirmed ? 'unconfirmed' : 'on'}
       // Muted ink for BOTH tiers when nothing enforces them, and the suffix
       // below carries the meaning. The fill is unchanged: it is contrast for the
       // ink, not the signal (see this component's doc comment), and swapping it
@@ -298,14 +308,23 @@ export function PrivacyBadge({
         className
       )}
     >
-      {spec.glyph ? <Lock className={cn('h-3 w-3', PRIVATE_MARK_INK)} aria-hidden="true" /> : null}
-      {spec.label}
+      {spec.glyph && !unconfirmed ? (
+        <Lock className={cn('h-3 w-3', PRIVATE_MARK_INK)} aria-hidden="true" />
+      ) : null}
+      {label}
       {off ? <span className="text-text-muted">&nbsp;(enforcement off)</span> : null}
     </Badge>
   );
-  if (!help || off || insideAControl) return pill;
+  if (!tip || off || insideAControl) return pill;
+  const card =
+    unconfirmed && help ? (
+      <>
+        <p>{tip}</p>
+        <p>{help}</p>
+      </>
+    ) : undefined;
   return (
-    <InfoTip label={spec.label} help={help} asChild>
+    <InfoTip label={label} help={tip} card={card} asChild>
       {pill}
     </InfoTip>
   );
