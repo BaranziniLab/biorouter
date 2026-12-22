@@ -238,10 +238,32 @@ struct State {
     stopped: bool,
 }
 
+/// The desktop lock, held by this process until its last holder lets go: the grant, the clean-up
+/// that follows a revocation, and every permit whose call has not settled.
+///
+/// The last holder unlocks, because closing the file is not enough. A child another thread is
+/// starting holds a copy of every open file until its own `exec`, and the lock lasts until the
+/// last copy closes, so the next approval could be told that another process had Copilot.
+struct DesktopLock(File);
+
+impl DesktopLock {
+    /// Take the lock on `file` now, or fail while anybody holds it.
+    fn try_take(file: File) -> std::io::Result<Self> {
+        file.try_lock_exclusive()?;
+        Ok(Self(file))
+    }
+}
+
+impl Drop for DesktopLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
 #[derive(Default)]
 struct Desktop {
     owner: Option<(String, CancellationToken)>,
-    lock: Option<Arc<File>>,
+    lock: Option<Arc<DesktopLock>>,
     epoch: u64,
 }
 
@@ -539,8 +561,8 @@ impl ComputerUseConsent {
                 .create(true)
                 .truncate(false)
                 .open(path)?;
-            file.try_lock_exclusive().map_err(|_| anyhow::anyhow!("Biorouter Copilot is busy in another BioRouter process. Stop its task before switching control."))?;
-            desktop.lock = Some(Arc::new(file));
+            let lock = DesktopLock::try_take(file).map_err(|_| anyhow::anyhow!("Biorouter Copilot is busy in another BioRouter process. Stop its task before switching control."))?;
+            desktop.lock = Some(Arc::new(lock));
         }
         if let Some((_, cancel)) = desktop.owner.take() {
             cancel.cancel();
@@ -725,7 +747,7 @@ pub struct ComputerUsePermit {
     /// What the person allowed: the wrapper refuses an act call under a look only grant too.
     pub grant: ComputerUseGrant,
     // Keep the OS lock until a cancelled operation has actually settled.
-    lease: Option<Arc<File>>,
+    lease: Option<Arc<DesktopLock>>,
 }
 
 impl ComputerUsePermit {
@@ -1082,11 +1104,7 @@ pub(crate) mod tests {
             .unwrap();
         drop(task);
         assert!(permit.cancel.is_cancelled());
-        let contender = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(desktop_lock_path().unwrap())
-            .unwrap();
+        let contender = another_process();
         assert!(
             contender.try_lock_exclusive().is_err(),
             "revocation cannot release ownership while a native call is settling"
@@ -1098,6 +1116,103 @@ pub(crate) mod tests {
             consent.status("chat", &provider).await.unwrap().state,
             "stopped"
         );
+    }
+
+    /// The desktop lock file as another Biorouter process opens it.
+    fn another_process() -> File {
+        OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(desktop_lock_path().unwrap())
+            .unwrap()
+    }
+
+    /// What a child another thread is starting holds until its own `exec`: a copy of the open
+    /// lock file. Held by the test, so nothing here depends on when a real child starts.
+    fn starting_child(permit: &ComputerUsePermit) -> File {
+        permit.lease.as_ref().unwrap().0.try_clone().unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_desktop_is_free_once_the_last_permit_settles_whatever_a_starting_child_holds() {
+        let _serial = test_serial().lock().await;
+        let consent = Arc::new(ComputerUseConsent::default());
+        let provider = model(ProviderTier::Public);
+        let task = consent.task_guard();
+        grant(&consent, "chat", &provider).await;
+        let permit = consent
+            .permit("chat", &provider, &CancellationToken::new())
+            .await
+            .unwrap();
+        let child = starting_child(&permit);
+        drop(task);
+        tokio::task::yield_now().await;
+        let next = another_process();
+        assert!(next.try_lock_exclusive().is_err(), "the call has not ended");
+        drop(permit);
+        next.try_lock_exclusive()
+            .expect("the child's copy must not keep the desktop");
+        // The child's copy closes later and takes nothing from the new holder.
+        drop(child);
+        assert!(another_process().try_lock_exclusive().is_err());
+    }
+
+    #[tokio::test]
+    async fn the_desktop_stays_held_while_any_cancelled_permit_is_settling() {
+        let _serial = test_serial().lock().await;
+        let consent = Arc::new(ComputerUseConsent::default());
+        let provider = model(ProviderTier::Public);
+        let _task = consent.task_guard();
+        grant(&consent, "chat", &provider).await;
+        let cancel = CancellationToken::new();
+        let first = consent.permit("chat", &provider, &cancel).await.unwrap();
+        let last = consent.permit("chat", &provider, &cancel).await.unwrap();
+        let child = starting_child(&first);
+        consent.revoke();
+        tokio::task::yield_now().await;
+        assert!(first.cancel.is_cancelled() && last.cancel.is_cancelled());
+        let next = another_process();
+        drop(child);
+        assert!(next.try_lock_exclusive().is_err(), "a copy closing");
+        drop(first);
+        assert!(next.try_lock_exclusive().is_err(), "one of two settling");
+        drop(last);
+        next.try_lock_exclusive().expect("both calls have ended");
+    }
+
+    #[tokio::test]
+    async fn the_next_approval_waits_for_a_cancelled_call_but_never_for_a_starting_child() {
+        let _serial = test_serial().lock().await;
+        let old = Arc::new(ComputerUseConsent::default());
+        let old_task = old.task_guard();
+        let new = Arc::new(ComputerUseConsent::default());
+        let _new_task = new.task_guard();
+        let provider = model(ProviderTier::Public);
+        let cancel = CancellationToken::new();
+        grant(&old, "old", &provider).await;
+        let permit = old.permit("old", &provider, &cancel).await.unwrap();
+        let _child = starting_child(&permit);
+        drop(old_task);
+        tokio::task::yield_now().await;
+
+        new.bind_task("new", &provider).await.unwrap();
+        let mut waiting = Box::pin(new.permit("new", &provider, &cancel));
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(5), &mut waiting)
+                .await
+                .is_err()
+        );
+        let asked = new.status("new", &provider).await.unwrap();
+        let refused = new.approve("new", &asked.challenge_id, &provider).await;
+        assert!(
+            refused.unwrap_err().to_string().contains("is busy"),
+            "a call that has not ended still has the desktop"
+        );
+        drop(permit);
+        new.approve("new", &asked.challenge_id, &provider)
+            .await
+            .expect("the desktop is free as soon as that call ends");
+        assert!(!waiting.await.unwrap().cancel.is_cancelled());
     }
 
     #[tokio::test]
