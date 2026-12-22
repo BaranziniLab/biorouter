@@ -486,14 +486,19 @@ describe.skipIf(!browser)('the spread of a value and the number at risk', () => 
     expect(await faults(page)).toEqual([]);
   };
   const read = () => page.evaluate(() => document.querySelector('.fig-read')!.textContent);
-  /** What a paper's figure and a spreadsheet are given. */
+  /**
+   * What a paper's figure and a spreadsheet are given. Asked once the figure is drawn, as the app
+   * asks: its Save and Copy buttons wait for the figure's state. A page asked for its picture before
+   * the first drawing has none to give, and puts its error note in the drawing's place.
+   */
   const given = async (name: string, kind: 'svg' | 'copy') => {
-    const { messages } = await inFrame(
-      page,
-      show,
-      documentOf(exampleOf(name), { place: 'chat' }) +
-        `<script>onload = () => setTimeout(() => dispatchEvent(new MessageEvent('message', { source: parent, data: { type: 'biorouter-figure-do', v: 1, do: '${kind}', id: 'it' } })), 50)</script>`
-    );
+    const source = documentOf(exampleOf(name), { place: 'chat' });
+    const { frame, messages } = await inFrame(page, show, source);
+    await frame.waitForSelector('.fig-plot > svg');
+    await frame.evaluate((what) => {
+      const data = { type: 'biorouter-figure-do', v: 1, do: what, id: 'it' };
+      dispatchEvent(new MessageEvent('message', { source: parent, data }));
+    }, kind);
     const find = async () => (await messages()).find(({ id }) => id === 'it')?.data ?? '';
     await expect.poll(find).not.toBe('');
     return find();

@@ -2,7 +2,7 @@
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
-import { TEST_TIMEOUT_MS, HOOK_TIMEOUT_MS } from './src/test/timeouts';
+import { TEST_TIMEOUT_MS, HOOK_TIMEOUT_MS, POLL_TIMEOUT_MS } from './src/test/timeouts';
 
 const cfg = {
   plugins: [react()],
@@ -23,6 +23,7 @@ const cfg = {
     // why that combination produced failures that looked like flakiness.
     testTimeout: TEST_TIMEOUT_MS,
     hookTimeout: HOOK_TIMEOUT_MS,
+    expect: { poll: { timeout: POLL_TIMEOUT_MS } },
   },
 } satisfies Record<string, any>;
 
