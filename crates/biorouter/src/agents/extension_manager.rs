@@ -23,7 +23,7 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, warn};
+use tracing::{error, warn, Instrument};
 
 use super::extension::{
     ExtensionClassification, ExtensionConfig, ExtensionError, ExtensionInfo, ExtensionResult,
@@ -2551,7 +2551,6 @@ async fn merge_environments(
                     warn!(
                         key = %key,
                         ext_name = %ext_name,
-                        value_type = %value.get("type").and_then(|t| t.as_str()).unwrap_or("unknown"),
                         "Secret value is not a string; skipping."
                     );
                 }
@@ -2560,12 +2559,14 @@ async fn merge_environments(
                 error!(
                     key = %key,
                     ext_name = %ext_name,
-                    error = %e,
+                    error = %e.for_log(),
                     "Failed to fetch secret from config."
                 );
+                // Whoever starts the extension logs this one too.
                 return Err(ExtensionError::ConfigError(format!(
                     "Failed to fetch secret '{}' from config: {}",
-                    key, e
+                    key,
+                    e.for_log()
                 )));
             }
         }
@@ -3483,8 +3484,15 @@ impl ExtensionManager {
                     } => {
                         let all_envs = merge_environments(envs, env_keys, &sanitized_name).await?;
 
-                        // Check for malicious packages before launching the process
-                        extension_malware_check::deny_if_malicious_cmd_args(cmd, args).await?;
+                        // Check for malicious packages before launching the process. The span
+                        // names the extension in the check's log lines, which leave its arguments
+                        // out.
+                        extension_malware_check::deny_if_malicious_cmd_args(cmd, args)
+                            .instrument(tracing::error_span!(
+                                "malware_check",
+                                extension = %sanitized_name
+                            ))
+                            .await?;
 
                         // OP-P0-11: an installed bundle starts as `uv run --frozen`,
                         // so a start never resolves packages, and one whose folder
@@ -8332,6 +8340,43 @@ mod tests {
             em.list_extensions().await.unwrap(),
             vec!["gptr".to_string()]
         );
+    }
+
+    /// The malware check leaves an extension's arguments out of the log, the package among them, so
+    /// its lines name the extension.
+    #[test]
+    fn the_malware_check_names_the_extension_and_keeps_its_arguments_out_of_the_log() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let captured = crate::test_tracing::Captured::default();
+
+        tracing::subscriber::with_default(captured.subscriber(), || {
+            runtime.block_on(async {
+                let em = Arc::new(ExtensionManager::new_without_provider(
+                    temp_dir.path().to_path_buf(),
+                ));
+                // No such program, so nothing is looked up and nothing starts.
+                let config = ExtensionConfig::stdio(
+                    "logfixture",
+                    "/nonexistent/biorouter-log-fixture",
+                    "fixture",
+                    30_u64,
+                )
+                .with_args(["--token", "zebraword"]);
+                assert!(em.add_extension(config).await.is_err());
+            });
+        });
+
+        let text = captured.text();
+        let line = text
+            .lines()
+            .find(|line| line.contains("skipping OSV check"))
+            .unwrap_or_else(|| panic!("no line from the malware check in:\n{text}"));
+        assert!(line.contains("extension=logfixture"), "{line}");
+        assert!(!text.contains("zebraword"), "{text}");
     }
 
     /// OP-P0-11. An installed bundle starts as `uv run --frozen`, so a start
