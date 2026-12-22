@@ -525,11 +525,7 @@ impl ScriptCallGate {
             return ScriptCallVerdict::Refuse(ScriptCallRefusal::new(
                 REPEATED_FAILURE,
                 stop.reason(),
-                if stop.was_refused {
-                    "Not run: Biorouter refused it too many times in a row"
-                } else {
-                    "Not run: it failed the same way too many times in a row"
-                },
+                stop.user_note(),
             ));
         }
         // Minted here so every exit below — refusals included — goes through the
@@ -1616,7 +1612,7 @@ mod tests {
         use super::test_support::{gate, shell_call};
         use super::ScriptCallVerdict;
         use crate::agents::tool_errors::InnerRefusal;
-        use crate::tool_monitor::StoppedInnerTool;
+        use crate::tool_monitor::{StopCause, StoppedInnerTool};
 
         let dir = tempfile::TempDir::new().expect("a scratch directory");
         let hooks = Arc::new(crate::hooks::HooksManager::new(Arc::new(
@@ -1626,7 +1622,7 @@ mod tests {
         let gate = gate.stopping(vec![StoppedInnerTool {
             tool: SHELL.into(),
             streak: 6,
-            was_refused: false,
+            cause: StopCause::NotApproved,
         }]);
         let risks = crate::permission::tool_risk::ToolRiskRegistry::new();
         let cancel = CancellationToken::new();
@@ -1641,6 +1637,8 @@ mod tests {
         assert_eq!(refusal.kind, "repeated_failure");
         assert_eq!(refusal.refused(), InnerRefusal::Repeated);
         assert!(refusal.message.contains("6 scripts in a row"));
+        assert!(refusal.message.contains("did not get it"));
+        assert!(refusal.user_note.contains("without approval"));
 
         let mut other = shell_call("echo again");
         other.name = "developer__analyze".into();

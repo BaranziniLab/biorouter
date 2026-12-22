@@ -642,11 +642,13 @@ fn handled_failure_nudge(
              in another form. Go on without it, or stop and tell the user what you need it \
              for.{stop_clause}"
         ),
+        // The record of a stop does not say what led to it, so neither does this.
         Some(InnerRefusal::Repeated) => format!(
-            "Biorouter did not run '{inner_tool}' inside your last '{tool_name}' call: it had \
-             failed or been refused the same way in script after script. The user did not decline \
-             it. Scripts cannot call '{inner_tool}' while nothing else makes progress. Go on \
-             without it, or stop and tell the user exactly what is blocking you."
+            "Biorouter did not run '{inner_tool}' inside your last '{tool_name}' call, because \
+             script after script had got nowhere with it. The stop is automatic, and the user was \
+             not asked about this call. Scripts cannot call '{inner_tool}' while nothing else \
+             makes progress. Go on without it, or stop and tell the user exactly what is blocking \
+             you."
         ),
         None => format!(
             "No progress on '{inner_tool}': your last {streak} '{tool_name}' calls returned, but \
@@ -1421,31 +1423,93 @@ fn calls_since_last_progress(
     calls
 }
 
+/// What scripts kept meeting before a tool inside them was stopped. The model
+/// is told this, and each asks something different of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopCause {
+    /// One of Biorouter's rules refused the calls, and nobody was asked.
+    Refused,
+    /// The calls needed a person's approval and did not get it.
+    NotApproved,
+    /// The tool ran and failed.
+    Failed,
+    /// Only the stop itself is on record, so what led to it is not known.
+    Unknown,
+}
+
+impl StopCause {
+    /// The cause of a run of [`inner_failing_run`], from the latest script that
+    /// met something other than the stop.
+    fn of(run: &[&ToolOutcome]) -> Self {
+        let behind = run
+            .iter()
+            .filter(|outcome| !outcome.was_stopped())
+            .find_map(|outcome| outcome.handled.as_ref());
+        match behind.map(|inner| inner.refused) {
+            Some(None) => Self::Failed,
+            Some(Some(InnerRefusal::Guard)) => Self::Refused,
+            Some(Some(InnerRefusal::Approval)) => Self::NotApproved,
+            Some(Some(InnerRefusal::Repeated)) | None => Self::Unknown,
+        }
+    }
+}
+
 /// A tool that scripts may not call for now. See [`stopped_inner_tools`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoppedInnerTool {
     pub tool: String,
     /// Scripts in a row that met the failure, the ones stopped for it included.
     pub streak: u32,
-    /// Biorouter refused the calls, rather than the tool failing them.
-    pub was_refused: bool,
+    pub cause: StopCause,
 }
 
 impl StoppedInnerTool {
     /// What the script is told in place of the tool's answer.
     pub fn reason(&self) -> String {
         let Self { tool, streak, .. } = self;
-        let happened = if self.was_refused {
-            format!("Biorouter has refused it in {streak} scripts in a row")
-        } else {
-            format!("it has failed the same way in {streak} scripts in a row")
+        let not_declined = "The user did NOT decline it; this is an automatic no-progress guard.";
+        let blocked = "stop and tell the user exactly what is blocking you.";
+        let (happened, stopped_by, otherwise) = match self.cause {
+            StopCause::Refused => (
+                format!("Biorouter has refused it in {streak} scripts in a row"),
+                not_declined,
+                blocked,
+            ),
+            StopCause::Failed => (
+                format!("it has failed the same way in {streak} scripts in a row"),
+                not_declined,
+                blocked,
+            ),
+            // The user may have said no, so nothing here says that they did not.
+            StopCause::NotApproved => (
+                format!(
+                    "it needed the user's approval in {streak} scripts in a row and did not get it"
+                ),
+                "This stop is automatic, and the user was not asked about this call. Do not ask \
+                 for the same thing in another form.",
+                "stop and tell the user what you need it for.",
+            ),
+            StopCause::Unknown => (
+                format!("it has got nowhere in {streak} scripts in a row"),
+                "This stop is automatic, and the user was not asked about this call.",
+                blocked,
+            ),
         };
         format!(
-            "Biorouter did not run '{tool}': {happened}, and the warnings changed nothing. The \
-             user did NOT decline it; this is an automatic no-progress guard. Scripts cannot call \
-             '{tool}' while nothing else makes progress. Go on without it, or stop and tell the \
-             user exactly what is blocking you."
+            "Biorouter did not run '{tool}': {happened}, and the warnings changed nothing. \
+             {stopped_by} Scripts cannot call '{tool}' while nothing else makes progress. Go on \
+             without it, or {otherwise}"
         )
+    }
+
+    /// The same for the person, on the call's own row.
+    pub fn user_note(&self) -> &'static str {
+        match self.cause {
+            StopCause::Refused => "Not run: Biorouter refused it too many times in a row",
+            StopCause::NotApproved => "Not run: it went without approval too many times in a row",
+            StopCause::Failed => "Not run: it failed the same way too many times in a row",
+            StopCause::Unknown => "Not run: it got nowhere too many times in a row",
+        }
     }
 }
 
@@ -1489,9 +1553,7 @@ pub fn stopped_inner_tools(
             Some(StoppedInnerTool {
                 tool: inner.tool.clone(),
                 streak,
-                was_refused: failure
-                    .and_then(|outcome| outcome.handled.as_ref())
-                    .is_some_and(|inner| inner.refused == Some(InnerRefusal::Guard)),
+                cause: StopCause::of(&run),
             })
         })
         .collect()

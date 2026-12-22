@@ -435,9 +435,10 @@ pub enum InnerRefusal {
     /// One of Biorouter's own rules, or a standing choice of the person's or
     /// their organization's, does not allow it.
     Guard,
-    /// It needed a person's approval and did not get it.
+    /// It needed a person's approval and did not get it: they said no, did not
+    /// answer, or could not be asked.
     Approval,
-    /// It kept failing the same way in script after script
+    /// It kept getting nowhere in script after script
     /// (`tool_monitor::stopped_inner_tools`).
     Repeated,
 }

@@ -1,6 +1,6 @@
 use crate::agents::{
     extension::PlatformExtensionContext,
-    extension_manager::ExtensionManager,
+    extension_manager::{ExtensionManager, GuardRefusal},
     mcp_client::{Error, McpClientTrait, McpMeta},
 };
 use crate::crew::tool_host::{self, PersonTool, PersonToolCall};
@@ -308,11 +308,24 @@ pub(crate) async fn authorize_dispatch(
     name: &str,
 ) -> anyhow::Result<std::sync::Arc<crate::crew::CrewManager>> {
     let crew = crate::crew::manager()?;
-    crew.authorize_session_tool(session_id, name).await?;
-    if let Some(refusal) = dispatch_refusal(&crew, extensions, session_id, name).await {
-        anyhow::bail!(refusal);
+    crew.authorize_session_tool(session_id, name)
+        .await
+        .map_err(GuardRefusal::mark)?;
+    match dispatch_refusal(&crew, extensions, session_id, name).await {
+        Some(refusal) => Err(marked_refusal(refusal)),
+        None => Ok(crew),
     }
-    Ok(crew)
+}
+
+/// `refusal` with its kind, for the record of a script's call. [`PERSON_TOOL_NO_PROOF`] is the
+/// one that is about asking: the change waits for the person's approval, and nobody can be
+/// asked here. Every other one says what this chat may use.
+fn marked_refusal(refusal: &'static str) -> anyhow::Error {
+    if refusal == PERSON_TOOL_NO_PROOF {
+        GuardRefusal::approval(refusal)
+    } else {
+        GuardRefusal::guard(refusal)
+    }
 }
 
 /// AO-12 at dispatch: the sentence a Crew tool this chat is not offered is refused with, or

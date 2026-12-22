@@ -11,7 +11,8 @@ use biorouter::conversation::Conversation;
 use biorouter::tool_inspection::{InspectionAction, InspectionResult, ToolInspector};
 use biorouter::tool_monitor::{
     failure_loop_nudge, stopped_inner_tools, tool_outcome, tool_outcomes_since_last_progress,
-    FailureLoopConfig, RepetitionInspector, StoppedInnerTool, FAILURE_LOOP_HARD_FINDING_ID,
+    FailureLoopConfig, RepetitionInspector, StopCause, StoppedInnerTool,
+    FAILURE_LOOP_HARD_FINDING_ID,
 };
 use rmcp::model::{CallToolRequestParams, CallToolResult, Content, Meta};
 use serde_json::{json, Value};
@@ -456,6 +457,96 @@ fn a_caught_guard_refusal_is_told_as_a_refusal() {
     let outcome = tool_outcome(name, &Ok(mixed));
     assert_eq!(outcome.handled.unwrap().tool, "developer__shell");
     assert_eq!(outcome.kind, Some(ToolErrorKind::PermissionDenied));
+}
+
+/// What the model is told of the only stop after these scripts, and of the
+/// latest of them.
+fn told(results: &[CallToolResult]) -> (StoppedInnerTool, String, String) {
+    let history = scripts_with(results);
+    let now = stopped(&history);
+    assert_eq!(now.len(), 1, "{now:?}");
+    let config = FailureLoopConfig::default();
+    let nudge = failure_loop_nudge(
+        &config,
+        &tool_outcomes_since_last_progress(&history, &config),
+        "code_execution__execute_code",
+    )
+    .expect("a stop is always told");
+    let reason = now[0].reason();
+    (now[0].clone(), reason, nudge)
+}
+
+/// The record of a script that met the stop.
+fn met_the_stop(tool: &str) -> CallToolResult {
+    nested_result(json!([refused_call(tool, "repeated", "Not run")]))
+}
+
+/// The user may have said no. A stop after that must not be told as a failure
+/// of the tool, nor say that nobody declined, whether or not scripts have met
+/// the stop itself since.
+#[test]
+fn a_stop_after_calls_nobody_approved_says_so() {
+    let declined = nested_result(json!([refused_call(
+        "developer__shell",
+        "approval",
+        "The user declined this call."
+    )]));
+    let mut results = vec![declined; 6];
+    for later in 0..3 {
+        let (stop, reason, nudge) = told(&results);
+        assert_eq!(stop.cause, StopCause::NotApproved);
+        let count = format!("approval in {} scripts in a row", 6 + later);
+        assert!(reason.contains(&count), "{reason}");
+        assert!(reason.contains("did not get it"), "{reason}");
+        assert!(reason.contains("in another form"), "{reason}");
+        assert!(stop.user_note().contains("without approval"));
+        for said in [&reason, &nudge] {
+            for untrue in ["failed", "NOT decline", "not decline", "refused"] {
+                assert!(!said.contains(untrue), "'{untrue}' in: {said}");
+            }
+        }
+        results.push(met_the_stop("developer__shell"));
+    }
+}
+
+/// The other two causes keep their own words, also once scripts have met the
+/// stop, whose own record names no cause.
+#[test]
+fn a_stop_names_what_led_to_it_after_scripts_have_met_it() {
+    let refused = |why: Value| vec![nested_result(json!([why])); 6];
+    for (mut results, cause, happened) in [
+        (
+            refused(failed_call("developer__shell", "no such cohort")),
+            StopCause::Failed,
+            "it has failed the same way in 7 scripts in a row",
+        ),
+        (
+            refused(refused_call("developer__shell", "guard", "It is blocked.")),
+            StopCause::Refused,
+            "Biorouter has refused it in 7 scripts in a row",
+        ),
+    ] {
+        results.push(met_the_stop("developer__shell"));
+        let (stop, reason, _) = told(&results);
+        assert_eq!(stop.cause, cause);
+        assert!(reason.contains(happened), "{reason}");
+        assert!(reason.contains("did NOT decline"), "{reason}");
+    }
+}
+
+/// When only the stops are left on record, nothing says what came before them,
+/// so no cause is given.
+#[test]
+fn a_stop_with_no_cause_on_record_claims_none() {
+    let (stop, reason, nudge) = told(&vec![met_the_stop("developer__shell"); 2]);
+    assert_eq!(stop.cause, StopCause::Unknown);
+    assert!(reason.contains("2 scripts in a row"), "{reason}");
+    assert!(reason.contains("was not asked about this call"), "{reason}");
+    for said in [reason.as_str(), nudge.as_str(), stop.user_note()] {
+        for unknown in ["failed", "decline", "refused", "approval"] {
+            assert!(!said.contains(unknown), "'{unknown}' in: {said}");
+        }
+    }
 }
 
 /// The model may never see the stop, because its script caught that too.

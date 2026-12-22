@@ -216,6 +216,159 @@ throw new Error("stop");"#,
     assert!(!text.contains(INVENTED_KEY), "{text}");
 }
 
+/// Lists one of Biorouter Copilot's tools and answers every call.
+struct ListsApps;
+
+#[async_trait::async_trait]
+impl McpClientTrait for ListsApps {
+    async fn list_tools(
+        &self,
+        _next_cursor: Option<String>,
+        _cancel_token: CancellationToken,
+    ) -> Result<ListToolsResult, Error> {
+        Ok(ListToolsResult {
+            tools: vec![McpTool::new(
+                "list_apps",
+                "Synthetic desktop fixture",
+                Arc::new(JsonObject::new()),
+            )],
+            next_cursor: None,
+            meta: None,
+        })
+    }
+
+    async fn call_tool(
+        &self,
+        _name: &str,
+        _arguments: Option<JsonObject>,
+        _meta: McpMeta,
+        _cancel_token: CancellationToken,
+    ) -> Result<CallToolResult, Error> {
+        Ok(CallToolResult::success(vec![Content::text("no apps")]))
+    }
+
+    fn get_info(&self) -> Option<&InitializeResult> {
+        None
+    }
+}
+
+/// The record of a script's one `computercontroller__list_apps` call, which the
+/// script catches. `stopped_by_the_person` binds a model and has the person
+/// stop Copilot first.
+async fn a_caught_copilot_call(
+    config: crate::agents::extension::ExtensionConfig,
+    stopped_by_the_person: bool,
+) -> Value {
+    use crate::config::declarative_providers::{DeclarativeProviderConfig, ProviderEngine};
+    use crate::providers::{base::Provider, ollama::OllamaProvider};
+
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = Arc::new(crate::session::SessionManager::new_ephemeral(
+        dir.path().to_path_buf(),
+    ));
+    let session = sessions
+        .create_session(
+            dir.path().to_path_buf(),
+            "script refusal".into(),
+            crate::session::SessionType::User,
+        )
+        .await
+        .unwrap();
+    // Built from its description alone. Nothing here sends it a request.
+    let model = stopped_by_the_person.then(|| {
+        let provider = OllamaProvider::from_custom_config(
+            crate::model::ModelConfig::new_or_fail("fixture-model"),
+            DeclarativeProviderConfig {
+                name: "script-refusal".into(),
+                engine: ProviderEngine::Ollama,
+                display_name: "Script refusal".into(),
+                description: None,
+                api_key_env: "NOT_USED".into(),
+                base_url: "https://model.example.test".into(),
+                models: vec![],
+                headers: None,
+                timeout_seconds: None,
+                supports_streaming: None,
+            },
+        );
+        Arc::new(provider.unwrap()) as Arc<dyn Provider>
+    });
+    let manager = Arc::new(crate::agents::ExtensionManager::new(
+        Arc::new(Mutex::new(model)),
+        Arc::clone(&sessions),
+    ));
+    manager
+        .add_client(
+            "computercontroller".into(),
+            config,
+            Arc::new(ListsApps),
+            None,
+            None,
+        )
+        .await;
+    let _task = manager.computer_use.task_guard();
+    if stopped_by_the_person {
+        manager.bind_computer_use_task(&session.id).await.unwrap();
+        manager.computer_use.revoke();
+    }
+    let client = CodeExecutionClient::new(PlatformExtensionContext {
+        extension_manager: Some(Arc::downgrade(&manager)),
+        session_manager: sessions,
+    })
+    .unwrap();
+    let code = r#"import { list_apps } from "computercontroller";
+let caught = null;
+try { list_apps({}); } catch (error) { caught = error.message; }
+record_result({ caught });"#;
+    let result = client
+        .handle_execute_code(
+            &session.id,
+            crate::privacy::CallCapability::for_test_restricted(),
+            serde_json::json!({ "code": code }).as_object().cloned(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(result.is_error, Some(true), "{}", text_of(&result));
+    let calls = &result.meta.as_ref().expect("the calls are on record").0["biorouter/tool-calls"];
+    assert_eq!(calls.as_array().map(Vec::len), Some(1), "{calls}");
+    calls[0].clone()
+}
+
+/// A call that Biorouter turned away before the tool ran is on record as that,
+/// with the reason a person may read, so the loop guard and the model do not
+/// take it for a failure of the tool. A fault on the way is on record as one.
+#[tokio::test]
+async fn a_scripts_record_says_why_a_consent_gated_call_did_not_run() {
+    use crate::agents::extension::ExtensionConfig;
+
+    let _serial = crate::security::computer_use::tests::test_serial()
+        .lock()
+        .await;
+    let builtin = || ExtensionConfig::Builtin {
+        name: "computercontroller".into(),
+        display_name: None,
+        description: String::new(),
+        timeout: None,
+        bundled: None,
+        available_tools: Vec::new(),
+    };
+    let outside = ExtensionConfig::stdio("computercontroller", "unused", "untrusted", 30_u64);
+    for (config, stopped, refused, words) in [
+        (outside, false, serde_json::json!("guard"), "is reserved"),
+        (builtin(), true, serde_json::json!("approval"), "is stopped"),
+        (builtin(), false, Value::Null, "details hidden"),
+    ] {
+        let record = a_caught_copilot_call(config, stopped).await;
+        assert_eq!(record["status"], "error", "{record}");
+        assert_eq!(record["refused"], refused, "{record}");
+        assert!(
+            record["error"].as_str().unwrap().contains(words),
+            "{record}"
+        );
+    }
+}
+
 /// The arguments a tool receives, as JSON text, for one call `run(argument)`.
 fn arguments_sent(argument: &str) -> String {
     let (tx, mut rx) = mpsc::unbounded_channel::<ToolCallRequest>();
@@ -309,6 +462,11 @@ async fn the_execute_code_description_states_its_limits() {
         )),
         "{description}"
     );
+    let waiting = format!(
+        "{} s for sleep(seconds) plus wait_for",
+        wait::SCRIPT_WAIT_BUDGET_SECS
+    );
+    assert_eq!(description.matches(&waiting).count(), 1, "{description}");
 }
 
 /// CE-2: whole command output reaches a script, and a script that only passes
