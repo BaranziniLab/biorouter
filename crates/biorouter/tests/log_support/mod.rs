@@ -28,8 +28,16 @@ pub const ARGUMENT_WORD: &str = "zebraargument";
 pub const RESULT_WORD: &str = "zebraresult";
 /// In the model's answer.
 pub const ANSWER_WORD: &str = "zebraanswer";
+/// In a workflow's own command, and in what that command prints. Only the test that runs one uses it.
+pub const COMMAND_WORD: &str = "zebracommand";
 
-pub const WORDS: &[&str] = &[PROMPT_WORD, ARGUMENT_WORD, RESULT_WORD, ANSWER_WORD];
+pub const WORDS: &[&str] = &[
+    PROMPT_WORD,
+    ARGUMENT_WORD,
+    RESULT_WORD,
+    ANSWER_WORD,
+    COMMAND_WORD,
+];
 
 /// The message the chat starts with.
 pub fn prompt() -> String {

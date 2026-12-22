@@ -67,7 +67,10 @@ delete the `server` and `cli` folders.
   `create_private_dir` from the same file for anything else that goes in the folder.
 - Log an id, a kind, a count or a length. Do not log an error's text where the error can quote what
   it could not read, as a JSON error does, or what it ran, as the error of a workflow's command does.
-  That holds for every caller that passes the error on.
+  That holds for every caller that passes the error on. For a run started by hand, log
+  `SchedulerError::run_failure_for_log`.
+- Write with `tracing`, never `eprintln!`. The desktop app keeps the daemon's error output in a log of
+  its own.
 - Change `FORMAT_LINE` in the same file when what a log may hold changes. Diagnostics then leaves out
   the logs written before.
 - `#[instrument]` records every argument it is not told to skip, on every line written while the
@@ -78,7 +81,8 @@ delete the `server` and `cli` folders.
 
 The tests send a real `biorouter run`, a real `biorouter acp` and a real `biorouterd` through a chat
 with marked words in the prompt, the tool arguments, the tool results and the answer, then look for
-the words in every log file:
+the words in every log file. They also run a schedule by hand on a real `biorouterd`, with a workflow
+command that prints a marked word and fails:
 
 ```bash
 cargo test -p biorouter-cli --test chat_text_stays_out_of_logs

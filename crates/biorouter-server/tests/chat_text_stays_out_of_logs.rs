@@ -2,6 +2,9 @@
 //! error output, which the desktop app keeps in a log of its own. The real `biorouterd agent` holds
 //! a chat with two tool calls against a fake model on loopback, over the routes the desktop app
 //! uses, at the debug level it runs at. `log_support` says what the logs are held to.
+//!
+//! A second daemon runs a schedule by hand whose workflow command fails. The answer says what the
+//! command printed; the log and the error output do not.
 
 #[path = "../src/test_sandbox.rs"]
 mod test_sandbox;
@@ -12,28 +15,119 @@ mod budget_support;
 #[path = "../../biorouter/tests/log_support/mod.rs"]
 mod log_support;
 
+use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
 use biorouter::conversation::message::Message;
-use log_support::{prompt, ScriptedModel};
+use log_support::{prompt, ScriptedModel, COMMAND_WORD};
 use serde_json::{json, Value};
 use tokio::io::AsyncReadExt;
 
 const SECRET: &str = "log-test-secret";
 
-async fn post(client: &reqwest::Client, url: String, body: Value) -> String {
-    let response = client
-        .post(&url)
-        .header("X-Secret-Key", SECRET)
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    let status = response.status();
-    let text = response.text().await.unwrap();
-    assert!(status.is_success(), "{url}: {status}: {text}");
-    text
+/// A `biorouterd agent` of its own, in a fresh root, with its error output collected.
+struct Daemon {
+    process: tokio::process::Child,
+    console: tokio::task::JoinHandle<String>,
+    client: reqwest::Client,
+    url: String,
+}
+
+impl Daemon {
+    async fn start(model: &ScriptedModel, base: &Path, work: &Path) -> Self {
+        let root = base.join("root");
+        for path in [&base.join("home"), &root.join("config"), &root.join("data")] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+
+        let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_biorouterd"));
+        command
+            .arg("agent")
+            .env_clear()
+            .envs(budget_support::home_environment(&base.join("home")))
+            .envs(model.environment(&root, base))
+            .env("BIOROUTER_HOST", "127.0.0.1")
+            .env("BIOROUTER_PORT", port.to_string())
+            .env("BIOROUTER_SERVER__SECRET_KEY", SECRET)
+            .current_dir(work)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        for key in budget_support::PASSED_THROUGH {
+            if let Some(value) = std::env::var_os(key) {
+                command.env(key, value);
+            }
+        }
+        let mut process = command.spawn().unwrap();
+        let mut stderr = process.stderr.take().unwrap();
+        let console = tokio::spawn(async move {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes).await;
+            String::from_utf8_lossy(&bytes).into_owned()
+        });
+
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(180))
+            .build()
+            .unwrap();
+        let url = format!("http://127.0.0.1:{port}");
+        let started = std::time::Instant::now();
+        while client.get(format!("{url}/status")).send().await.is_err() {
+            assert!(
+                started.elapsed() < Duration::from_secs(120),
+                "biorouterd did not answer within two minutes"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Self {
+            process,
+            console,
+            client,
+            url,
+        }
+    }
+
+    async fn post(&self, path: &str, body: Value) -> (reqwest::StatusCode, String) {
+        let response = self
+            .client
+            .post(format!("{}{path}", self.url))
+            .header("X-Secret-Key", SECRET)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        (status, response.text().await.unwrap())
+    }
+
+    async fn post_ok(&self, path: &str, body: Value) -> String {
+        let (status, text) = self.post(path, body).await;
+        assert!(status.is_success(), "{path}: {status}: {text}");
+        text
+    }
+
+    /// Stop the daemon and return what it wrote to its error output.
+    async fn stop(mut self) -> String {
+        self.process.kill().await.unwrap();
+        self.console.await.unwrap()
+    }
+}
+
+fn assert_nothing_on_the_console(console: &str) {
+    let found = log_support::words_in(console, "the daemon's error output");
+    assert!(
+        found.is_empty(),
+        "chat text reached the daemon's error output:\n{}",
+        found.join("\n")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -42,96 +136,83 @@ async fn a_desktop_chat_leaves_no_text_in_the_logs() {
     // Spelled the way the process will see it: macOS temporary folders are behind a link.
     let base = scratch.path().canonicalize().unwrap();
     let (root, work) = (base.join("root"), base.join("work"));
-    for path in [&base.join("home"), &root.join("config"), &root.join("data")] {
-        std::fs::create_dir_all(path).unwrap();
-    }
     log_support::work_folder(&work);
     let model = ScriptedModel::start(&work).await;
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let daemon = Daemon::start(&model, &base, &work).await;
 
-    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_biorouterd"));
-    command
-        .arg("agent")
-        .env_clear()
-        .envs(budget_support::home_environment(&base.join("home")))
-        .envs(model.environment(&root, &base))
-        .env("BIOROUTER_HOST", "127.0.0.1")
-        .env("BIOROUTER_PORT", port.to_string())
-        .env("BIOROUTER_SERVER__SECRET_KEY", SECRET)
-        .current_dir(&work)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    for key in budget_support::PASSED_THROUGH {
-        if let Some(value) = std::env::var_os(key) {
-            command.env(key, value);
-        }
-    }
-    let mut daemon = command.spawn().unwrap();
-    let mut stderr = daemon.stderr.take().unwrap();
-    let console = tokio::spawn(async move {
-        let mut bytes = Vec::new();
-        let _ = stderr.read_to_end(&mut bytes).await;
-        String::from_utf8_lossy(&bytes).into_owned()
-    });
-
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .timeout(Duration::from_secs(180))
-        .build()
-        .unwrap();
-    let daemon_url = format!("http://127.0.0.1:{port}");
-    let started = std::time::Instant::now();
-    while client
-        .get(format!("{daemon_url}/status"))
-        .send()
-        .await
-        .is_err()
-    {
-        assert!(
-            started.elapsed() < Duration::from_secs(120),
-            "biorouterd did not answer within two minutes"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-
-    let chat = post(
-        &client,
-        format!("{daemon_url}/agent/start"),
-        json!({"working_dir": work}),
-    )
-    .await;
+    let chat = daemon
+        .post_ok("/agent/start", json!({"working_dir": work}))
+        .await;
     let session_id = serde_json::from_str::<Value>(&chat).unwrap()["id"].clone();
-    let stream = post(
-        &client,
-        format!("{daemon_url}/reply"),
-        json!({
-            "user_message": Message::user().with_text(prompt()),
-            "session_id": session_id,
-        }),
-    )
-    .await;
+    let stream = daemon
+        .post_ok(
+            "/reply",
+            json!({
+                "user_message": Message::user().with_text(prompt()),
+                "session_id": session_id,
+            }),
+        )
+        .await;
     assert_eq!(
         model.tool_results_seen(),
         2,
         "the chat did not run both tool calls, so the logs were not put to the test:\n{stream}"
     );
 
-    daemon.kill().await.unwrap();
-    let console = console.await.unwrap();
+    let console = daemon.stop().await;
     model.stop().await;
 
     log_support::assert_no_chat_text(&root, "server");
     log_support::assert_private(&root);
-    let found = log_support::words_in(&console, "the daemon's error output");
+    assert_nothing_on_the_console(&console);
+}
+
+/// **Run now**, for a workflow whose `on_failure` command fails. The person who asked for the run is
+/// told the command and what it printed. The log says that the run failed and where to read why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_run_now_is_answered_whole_and_logged_without_its_reason() {
+    let scratch = tempfile::tempdir().unwrap();
+    let base = scratch.path().canonicalize().unwrap();
+    let (root, work) = (base.join("root"), base.join("work"));
+    log_support::work_folder(&work);
+    let workflow = work.join("retry.yaml");
+    std::fs::write(
+        &workflow,
+        format!(
+            "version: 1.0.0\ntitle: Retry\ndescription: probe\nprompt: test\nextensions: []\n\
+             retry:\n  max_retries: 1\n  checks:\n  - {{type: file_exists, path: '{}'}}\n  \
+             on_failure: echo {COMMAND_WORD} 1>&2 && exit 7\n",
+            work.join("never-written").display()
+        ),
+    )
+    .unwrap();
+    let model = ScriptedModel::start(&work).await;
+    let daemon = Daemon::start(&model, &base, &work).await;
+
+    daemon
+        .post_ok(
+            "/schedule/create",
+            // Midnight on the first of January, so only the request below runs it.
+            json!({"id": "broken", "workflow_source": workflow, "cron": "0 0 0 1 1 *"}),
+        )
+        .await;
+    let (status, answer) = daemon.post("/schedule/broken/run_now", json!({})).await;
+    assert_eq!(status.as_u16(), 500, "{answer}");
     assert!(
-        found.is_empty(),
-        "chat text reached the daemon's error output:\n{}",
-        found.join("\n")
+        answer.contains(COMMAND_WORD),
+        "the person who ran it must be told why it failed: {answer}"
     );
+
+    let console = daemon.stop().await;
+    model.stop().await;
+
+    assert_nothing_on_the_console(&console);
+    let mut logged = false;
+    for file in log_support::files_under(&log_support::logs_folder(&root).join("server")) {
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned();
+        logged |= text.contains("Run now of schedule 'broken' failed");
+        let found = log_support::words_in(&text, &file.display().to_string());
+        assert!(found.is_empty(), "{}", found.join("\n"));
+    }
+    assert!(logged, "the log does not say that the run failed");
 }

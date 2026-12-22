@@ -241,6 +241,21 @@ pub enum SchedulerError {
     AnyhowError(anyhow::Error),
 }
 
+impl SchedulerError {
+    /// What a log may say of a run that [`Scheduler::run_now_armed`] did not finish.
+    ///
+    /// The run's own error can quote the chat, a command or what one printed, and so can a panic.
+    /// The person who asked for the run is told it, and it is the job's last error. A log, which
+    /// every chat shares, gets this.
+    pub fn run_failure_for_log(&self) -> String {
+        match self {
+            SchedulerError::AnyhowError(_) => "if it ran, its last error says why".to_owned(),
+            SchedulerError::SchedulerInternalError(_) => "the run ended unexpectedly".to_owned(),
+            other => other.to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for SchedulerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -3700,6 +3715,28 @@ mod tests {
         let recovery = fs::read_to_string(&recovery_log).unwrap_or_default();
         delete_the_runs_of(&job_id).await;
         (result, calls, recovery)
+    }
+
+    /// A run that did not finish is logged without the text of its error, whichever way it ended. An
+    /// error the scheduler words itself is logged as it is.
+    #[tokio::test]
+    async fn a_run_that_did_not_finish_is_logged_without_its_own_error() {
+        let failed = SchedulerError::AnyhowError(anyhow!("Job 'nightly' failed: zebraword"));
+        assert!(failed.to_string().contains("zebraword"));
+        assert_eq!(
+            failed.run_failure_for_log(),
+            "if it ran, its last error says why"
+        );
+
+        let panic = tokio::spawn(async { panic!("not a boundary in `zebraword`") })
+            .await
+            .unwrap_err();
+        let panicked = SchedulerError::SchedulerInternalError(format!("panicked: {panic}"));
+        assert!(panicked.to_string().contains("zebraword"));
+        assert_eq!(panicked.run_failure_for_log(), "the run ended unexpectedly");
+
+        let missing = SchedulerError::JobNotFound("nightly".to_string());
+        assert_eq!(missing.run_failure_for_log(), missing.to_string());
     }
 
     /// A run whose `on_failure` command failed keeps the command and what it printed on the job,

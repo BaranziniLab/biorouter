@@ -176,7 +176,7 @@ async fn create_schedule(
         .add_scheduled_job(job.clone(), true)
         .await
         .map_err(|e| {
-            eprintln!("Error creating schedule: {:?}", e); // Log error
+            tracing::error!("Error creating schedule: {e}");
             create_schedule_error(create_schedule_status(&e), e).into_response()
         })?;
     Ok(Json(job))
@@ -340,7 +340,7 @@ async fn delete_schedule(
         .remove_scheduled_job(&id, true)
         .await
         .map_err(|e| {
-            eprintln!("Error deleting schedule '{}': {:?}", id, e);
+            tracing::error!("Error deleting schedule '{id}': {e}");
             match e {
                 biorouter::scheduler::SchedulerError::JobNotFound(_) => {
                     StatusCode::NOT_FOUND.into_response()
@@ -441,16 +441,23 @@ async fn run_now_handler(
     // work, it is refused if the model moves to a private one before it binds.
     match scheduler.run_now_armed(&id, admission.private_reach).await {
         Ok(session_id) => Ok(Json(RunNowResponse { session_id })),
-        Err(e) => {
-            eprintln!("Error running schedule '{}' now: {:?}", id, e);
-            match classify_run_now_error(&id, &e) {
-                // The sentinel `ScheduleDetailView.tsx` branches on.
-                RunNowOutcome::Cancelled => Ok(Json(RunNowResponse {
+        Err(e) => match classify_run_now_error(&id, &e) {
+            // The sentinel `ScheduleDetailView.tsx` branches on.
+            RunNowOutcome::Cancelled => {
+                tracing::info!("Run now of schedule '{id}' was stopped");
+                Ok(Json(RunNowResponse {
                     session_id: "CANCELLED".to_string(),
-                })),
-                RunNowOutcome::Failed(status, message) => Err((status, message)),
+                }))
             }
-        }
+            // The answer carries the run's own error. The log does not.
+            RunNowOutcome::Failed(status, message) => {
+                tracing::error!(
+                    "Run now of schedule '{id}' failed: {}",
+                    e.run_failure_for_log()
+                );
+                Err((status, message))
+            }
+        },
     }
 }
 
@@ -563,10 +570,7 @@ async fn sessions_handler(
             Ok(Json(display_infos))
         }
         Err(e) => {
-            eprintln!(
-                "Error fetching sessions for schedule '{}': {:?}",
-                schedule_id_param, e
-            );
+            tracing::error!("Error fetching sessions for schedule '{schedule_id_param}': {e}");
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
     }
@@ -608,7 +612,7 @@ async fn pause_schedule(
         .map_err(IntoResponse::into_response)?;
 
     scheduler.pause_schedule(&id).await.map_err(|e| {
-        eprintln!("Error pausing schedule '{}': {:?}", id, e);
+        tracing::error!("Error pausing schedule '{id}': {e}");
         match e {
             biorouter::scheduler::SchedulerError::JobNotFound(_) => StatusCode::NOT_FOUND,
             biorouter::scheduler::SchedulerError::AnyhowError(_) => StatusCode::BAD_REQUEST,
@@ -661,7 +665,7 @@ async fn unpause_schedule(
         .unpause_schedule_armed(&id, admission.private_reach)
         .await
         .map_err(|e| {
-            eprintln!("Error unpausing schedule '{}': {:?}", id, e);
+            tracing::error!("Error unpausing schedule '{id}': {e}");
             match e {
                 biorouter::scheduler::SchedulerError::JobNotFound(_) => StatusCode::NOT_FOUND,
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -724,7 +728,7 @@ async fn update_schedule(
         .update_schedule_armed(&id, req.cron, admission.private_reach)
         .await
         .map_err(|e| {
-            eprintln!("Error updating schedule '{}': {:?}", id, e);
+            tracing::error!("Error updating schedule '{id}': {e}");
             match e {
                 biorouter::scheduler::SchedulerError::JobNotFound(_) => StatusCode::NOT_FOUND,
                 biorouter::scheduler::SchedulerError::AnyhowError(_) => StatusCode::BAD_REQUEST,
@@ -815,7 +819,7 @@ pub async fn kill_running_job(
         .kill_running_job_in_session(&id, owner.as_deref())
         .await
         .map_err(|e| {
-            eprintln!("Error killing running job '{}': {:?}", id, e);
+            tracing::error!("Error killing running job '{id}': {e}");
             classify_kill_error(&e).into_response()
         })?;
 
@@ -904,7 +908,7 @@ pub async fn inspect_running_job(
             }
         }
         Err(e) => {
-            eprintln!("Error inspecting running job '{}': {:?}", id, e);
+            tracing::error!("Error inspecting running job '{id}': {e}");
             match e {
                 biorouter::scheduler::SchedulerError::JobNotFound(_) => {
                     Err(StatusCode::NOT_FOUND.into_response())
@@ -1122,6 +1126,19 @@ mod tests {
             );
         }
         assert!(biorouter::scheduler::validate_schedule_id("daily-summary_job").is_ok());
+    }
+
+    /// These routes say what went wrong through `tracing`. A line printed past it has no level, and
+    /// the desktop app keeps the daemon's error output in a log of its own. What the run now line
+    /// may say is held by `tests/chat_text_stays_out_of_logs.rs`.
+    #[test]
+    fn no_route_prints_past_the_log() {
+        let (routes, _) = include_str!("schedule.rs")
+            .split_once("#[cfg(test)]\nmod tests {")
+            .expect("could not find the end of the routes");
+        for print in ["println!(", "print!(", "dbg!("] {
+            assert!(!routes.contains(print), "a route uses {print}");
+        }
     }
 
     /// A create that fails for a reason other than the name keeps its own

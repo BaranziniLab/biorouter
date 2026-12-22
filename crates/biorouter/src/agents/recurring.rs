@@ -19,7 +19,6 @@ use crate::conversation::message::Message;
 use crate::privacy::CallCapability;
 use crate::scheduler::{
     get_default_scheduled_workflows_dir, schedule_work, scheduled_run_preflight, ScheduledJob,
-    SchedulerError,
 };
 use crate::scheduler_trait::SchedulerTrait;
 
@@ -641,13 +640,7 @@ impl Agent {
                 let id = rest.to_string();
                 tokio::spawn(async move {
                     if let Err(e) = scheduler.run_now_armed(&id, standing).await {
-                        // A run's own error can quote the chat. It is on the job, where the
-                        // person reads it.
-                        let why = match e {
-                            SchedulerError::AnyhowError(_) => "its last error says why".to_owned(),
-                            other => other.to_string(),
-                        };
-                        tracing::error!("/schedule run '{id}' failed: {why}");
+                        tracing::error!("/schedule run '{id}' failed: {}", e.run_failure_for_log());
                     }
                 });
                 Ok(Some(Message::assistant().with_text(format!(
@@ -1256,7 +1249,7 @@ mod standing_tests {
         let source = job(&chat, "task-broken").await.unwrap().source;
         std::fs::write(source, "prompt: probe\nretry: zebraword\n").unwrap();
 
-        let failed = "/schedule run 'task-broken' failed: its last error says why";
+        let failed = "/schedule run 'task-broken' failed: if it ran, its last error says why";
         let captured = crate::test_tracing::Captured::default();
         {
             let _capturing = tracing::subscriber::set_default(captured.subscriber());
