@@ -33,9 +33,9 @@ use super::{
 use anyhow::Result;
 use async_trait::async_trait;
 use serde_json::json;
-use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Arc, Mutex as StdMutex, PoisonError, Weak};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 use tokio::runtime::Handle;
 use tokio::sync::Mutex;
@@ -47,6 +47,7 @@ const GREETING_LIMIT: Duration = Duration::from_secs(48);
 /// How long the keeper's dial waits for its turn to publish.
 const PUBLISH_LIMIT: Duration = Duration::from_secs(4);
 const SIGN_IN_CHECK_LIMIT: Duration = Duration::from_secs(2);
+const SIGN_IN_END_LIMIT: Duration = Duration::from_secs(5);
 
 /// The descriptor a direct request authorized, and the token that ends the request.
 pub(super) type Bound<'a> = Option<(&'a Connection, &'a CancellationToken)>;
@@ -104,6 +105,27 @@ fn tried(error: &anyhow::Error, passed: usize, hosts: usize) -> Tried {
         Some(refusal::INSTITUTION_MISMATCH) => Tried::failed(Kind::PolicyRefused),
         _ => Tried::from_error(error, passed, hosts),
     }
+}
+
+fn lock<T>(shared: &StdMutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Ask the sign-in behind `control` for `what`, and whether it did it. `c` only gives `ssh` the
+/// arguments it wants.
+async fn ask_master(c: &Connection, control: &Path, what: &str, limit: Duration) -> bool {
+    let mut args = transport::ssh_args(c, control);
+    args.extend(["-O".into(), what.into(), c.ssh_target.clone()]);
+    let mut command = tokio::process::Command::new("ssh");
+    command
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    crate::subprocess::prepare_agent_child_command(&mut command);
+    let asked = tokio::time::timeout(limit, command.status()).await;
+    matches!(asked, Ok(Ok(status)) if status.success())
 }
 
 fn since_1970() -> Duration {
@@ -182,6 +204,7 @@ impl CrewManager {
             dialler: Arc::new(Dials {
                 manager: self.this.get()?.clone(),
                 ways: StdMutex::default(),
+                not_carried: StdMutex::default(),
             }),
             clock: Arc::new(WallClock),
             addresses: Arc::new(ThisComputer),
@@ -298,23 +321,67 @@ impl CrewManager {
         turn
     }
 
-    /// Whether a sign-in the person made to `c`'s server is there to dial over.
-    async fn signed_in_already(&self, c: &Connection, control: &Path) -> bool {
-        if !control.exists() {
-            return false;
+    /// The control socket of a live sign-in the person made that a dial of `c` over `hops` can
+    /// go over: its own, else that of another workspace behind the same hosts, accounts and
+    /// keys. The bridge over it still proves which workspace it is.
+    async fn sign_in_for(&self, c: &Connection, hops: &[Hop]) -> Result<Option<PathBuf>> {
+        let logins: Vec<String> = hops.iter().map(Hop::login).collect();
+        let own = self.control_path(&c.id)?;
+        if self.is_signed_in(c, &own).await {
+            self.sign_ins().entry(c.id.clone()).or_insert(logins);
+            return Ok(Some(own));
         }
-        let mut args = transport::ssh_args(c, control);
-        args.extend(["-O".into(), "check".into(), c.ssh_target.clone()]);
-        let mut command = tokio::process::Command::new("ssh");
-        command
-            .args(args)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true);
-        crate::subprocess::prepare_agent_child_command(&mut command);
-        let checked = tokio::time::timeout(SIGN_IN_CHECK_LIMIT, command.status()).await;
-        matches!(checked, Ok(Ok(status)) if status.success())
+        self.sign_ins().remove(&c.id);
+        for other in self.sign_ins_through(&logins) {
+            let control = self.control_path(&other)?;
+            if self.is_signed_in(c, &control).await {
+                return Ok(Some(control));
+            }
+            self.sign_ins().remove(&other);
+        }
+        Ok(None)
+    }
+
+    fn sign_ins(&self) -> MutexGuard<'_, HashMap<String, Vec<String>>> {
+        lock(&self.sign_ins)
+    }
+
+    fn sign_ins_through(&self, logins: &[String]) -> Vec<String> {
+        let sign_ins = self.sign_ins();
+        let same = sign_ins.iter().filter(|(_, through)| **through == logins);
+        same.map(|(id, _)| id.clone()).collect()
+    }
+
+    /// The sign-in at `id`'s control socket is a new one.
+    pub(super) fn signed_in_anew(&self, id: &str) {
+        self.sign_ins().remove(id);
+    }
+
+    /// End the sign-ins that nothing uses once `id` is gone: its own, and one that was kept for
+    /// it when the workspace it was made for was disconnected.
+    pub(super) async fn end_sign_ins(&self, id: &str) -> Result<()> {
+        let logins = self.keeper.get().map(|keeper| keeper.logins_of(id));
+        let mut ends = self.sign_ins_through(&logins.unwrap_or_default());
+        let choices = self.choices.read();
+        ends.retain(|other| other != id && !choices.wants(other));
+        ends.push(id.to_owned());
+        for end in ends {
+            self.sign_ins().remove(&end);
+            authentication::cancel_connection(&end);
+            let Ok(c) = self.connection(id).await else {
+                continue;
+            };
+            let control = self.control_path(&end)?;
+            if control.exists() {
+                ask_master(&c, &control, "exit", SIGN_IN_END_LIMIT).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a sign-in is live behind `control`.
+    async fn is_signed_in(&self, c: &Connection, control: &Path) -> bool {
+        control.exists() && ask_master(c, control, "check", SIGN_IN_CHECK_LIMIT).await
     }
 
     /// The first half of a dial, over an `ssh` just started: the workspace proves that it is
@@ -378,10 +445,12 @@ impl CrewManager {
         }
         let c = self.connection(id).await?;
         self.require_bound_connection(&c, bound)?;
-        let control = self.control_path(id)?;
+        let own = self.control_path(id)?;
         way.verified = c.node_id.is_some();
-        way.over_sign_in = self.signed_in_already(&c, &control).await;
-        let mut transport = Transport::connect_over(&c, &control, &mut way.hops).await?;
+        way.hops = Transport::route(&c, &own).await?;
+        let over = self.sign_in_for(&c, &way.hops).await?;
+        way.over_sign_in = over.is_some();
+        let mut transport = Transport::connect_over(&c, over.as_deref().unwrap_or(&own))?;
         let Greeting { verified, bridge } = self.greet(id, &c, &mut transport).await?;
         let connected = self.adopt_verified_hello(id, &c, verified).await?;
         way.verified = true;
@@ -448,17 +517,22 @@ impl CrewManager {
         let greeting = match greeted {
             Ok(greeting) => greeting,
             Err(error) => {
-                self.note_failed_dial(id, Some(generation), &error).await;
                 // Over a sign-in made earlier `ssh` prints no line about any host.
                 let passed = if over_sign_in {
                     hosts
                 } else {
                     way.passed(&signed_in)
                 };
-                return Tried {
+                let tried = Tried {
                     address,
+                    sign_in_ended: over_sign_in,
                     ..tried(&error, passed, hosts)
                 };
+                // What `ssh` says when its sign-in is gone tells nobody anything.
+                if !tried.lost_its_sign_in() {
+                    self.note_failed_dial(id, Some(generation), &error).await;
+                }
+                return tried;
             }
         };
         let publish = self.publish(id, &c, greeting, transport, generation);
@@ -671,6 +745,8 @@ struct Dials {
     manager: Weak<CrewManager>,
     /// Each route as last read, until it is dialled.
     ways: StdMutex<HashMap<String, Unattended>>,
+    /// Whose last dial a live sign-in did not carry. A server lets only so many share one.
+    not_carried: StdMutex<HashSet<String>>,
 }
 
 #[async_trait]
@@ -683,10 +759,16 @@ impl Dialler for Dials {
         manager.refresh_registry().await;
         let c = manager.connection(id).await.map_err(|_| Kind::Local)?;
         let read = async {
-            let control = manager.control_path(id)?;
-            let way = Transport::unattended_route(&c, &control, &manager.root).await?;
-            let over_sign_in = manager.signed_in_already(&c, &control).await;
-            anyhow::Ok((way, over_sign_in))
+            let own = manager.control_path(id)?;
+            let mut way = Transport::unattended_route(&c, &own, &manager.root).await?;
+            let over = manager.sign_in_for(&c, &way.hops).await?;
+            let alone = !way.needs_sign_in && lock(&self.not_carried).contains(id);
+            match &over {
+                Some(control) if !alone => way.go_over(control),
+                Some(_) => way.go_alone(),
+                None => {}
+            }
+            anyhow::Ok((way, over.is_some() && !alone))
         };
         match read.await {
             Ok((way, over_sign_in)) => {
@@ -696,10 +778,7 @@ impl Dialler for Dials {
                     over_sign_in,
                     c.node_id.is_some(),
                 );
-                self.ways
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(id.to_owned(), way);
+                lock(&self.ways).insert(id.to_owned(), way);
                 Ok(route)
             }
             Err(error) => {
@@ -710,20 +789,25 @@ impl Dialler for Dials {
     }
 
     async fn dial(&self, id: &str, route: &Route, generation: u64, _by: By) -> Tried {
-        let way = self
-            .ways
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(id);
+        let way = lock(&self.ways).remove(id);
         let (Some(manager), Some(way)) = (self.manager.upgrade(), way) else {
             return Tried::failed(Kind::Local);
         };
         if manager.is_in_the_way(manager.transports.lock().await.get(id)) {
             return Tried::worked();
         }
-        manager
+        let tried = manager
             .dial_unattended(id, &way, route.over_sign_in, generation)
-            .await
+            .await;
+        // One that only said nothing may be waiting for the network to come back.
+        let turned_away = tried.lost_its_sign_in() && tried.result != Err(Kind::Silent);
+        let mut not_carried = lock(&self.not_carried);
+        if turned_away {
+            not_carried.insert(id.to_owned());
+        } else {
+            not_carried.remove(id);
+        }
+        tried
     }
 
     async fn check(&self, id: &str) -> bool {

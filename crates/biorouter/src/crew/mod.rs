@@ -1308,6 +1308,9 @@ pub struct CrewManager {
     /// The bridges being checked now, by address, each with what ends its check. A check may
     /// take as long as a request.
     checking: StdMutex<HashMap<usize, CancellationToken>>,
+    /// The live sign-ins others can go over, by the connection whose control socket each is
+    /// at, with the logins it was made to.
+    sign_ins: StdMutex<HashMap<String, Vec<String>>>,
     /// Connections whose device the workspace accepted a person-signed request from in this
     /// process (Q3-12), or `false` once that membership ended here; `choices` knows about earlier
     /// ones. Only these can have a membership that *ended*: a device the workspace never knew is
@@ -2206,6 +2209,7 @@ impl CrewManager {
             #[cfg(test)]
             keepers_runtime: std::sync::OnceLock::new(),
             checking: StdMutex::default(),
+            sign_ins: StdMutex::default(),
             root,
             registry: Mutex::new(registry),
             transports: Mutex::new(HashMap::new()),
@@ -2877,12 +2881,17 @@ impl CrewManager {
         // reconnects it at once. The save still drops the bridge and moves the policy epoch,
         // which ends every grant; the new bridge is verified from scratch, and grants are not
         // revived. Any other save leaves the dial to the keeper, if the person wants it connected.
-        let reconnect = self.transports.lock().await.contains_key(id)
-            && self
-                .connection(id)
-                .await
-                .is_ok_and(|saved| same_route(&saved, &input));
-        self.disconnect_locked(id).await?;
+        let same_route = self
+            .connection(id)
+            .await
+            .is_ok_and(|saved| same_route(&saved, &input));
+        let reconnect = same_route && self.transports.lock().await.contains_key(id);
+        if same_route {
+            self.disconnect_locked(id).await?;
+        } else {
+            // A sign-in to where it no longer goes would be in the way of the next one.
+            self.end_connection(id, false).await?;
+        }
         let saved = self.save_inner(Some(id), input).await?;
         self.finish_save(turn, saved, reconnect).await
     }
@@ -3998,28 +4007,21 @@ impl CrewManager {
         }
         Ok(())
     }
-    /// End `id`'s bridge, its shared sign-in and an open sign-in. For an edit and a removal
-    /// too, so it says nothing about what the person wants.
+    /// End `id`'s bridge, an open sign-in, and its shared sign-in unless another workspace
+    /// still goes over it. For an edit and a removal too, so it says nothing about what the
+    /// person wants.
     pub(super) async fn disconnect_locked(&self, id: &str) -> Result<()> {
-        authentication::cancel_connection(id);
-        self.sign_in_over(id, false);
-        if let Ok(connection) = self.connection(id).await {
-            let control = self.control_path(id)?;
-            if control.exists() {
-                let mut args = transport::ssh_args(&connection, &control);
-                args.extend(["-O".into(), "exit".into(), connection.ssh_target]);
-                let mut command = tokio::process::Command::new("ssh");
-                command
-                    .args(args)
-                    .stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .kill_on_drop(true);
-                crate::subprocess::prepare_agent_child_command(&mut command);
-                let mut child = command.spawn()?;
-                let _ = tokio::time::timeout(std::time::Duration::from_secs(5), child.wait()).await;
-            }
+        let keeper = self.keeper.get();
+        let shared = keeper.is_some_and(|keeper| keeper.shares_logins(id));
+        self.end_connection(id, shared).await
+    }
+    async fn end_connection(&self, id: &str, keep_sign_in: bool) -> Result<()> {
+        if keep_sign_in {
+            authentication::cancel_unfinished(id);
+        } else {
+            self.end_sign_ins(id).await?;
         }
+        self.sign_in_over(id, false);
         let removed = { self.transports.lock().await.remove(id) };
         if let Some(t) = removed {
             self.end_check(&t);

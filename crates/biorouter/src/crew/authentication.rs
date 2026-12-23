@@ -238,6 +238,13 @@ impl AuthSession {
         let unused = self.used.lock().unwrap().elapsed().unwrap_or_default();
         !self.adopted.load(Ordering::Acquire) && unused < LEFT_OPEN_AFTER
     }
+    /// Whether its `ssh` runs.
+    fn is_running(&self) -> bool {
+        let runtime = self.runtime.lock().unwrap();
+        runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.child.lock().unwrap().poll_reap().is_none())
+    }
 }
 /// The manager whose control paths and lifecycle a sign-in uses: a setup job's own while the
 /// job is known, else the daemon's.
@@ -296,6 +303,15 @@ pub async fn prepare(
     let _lifecycle = manager.connection_guard(connection).await?;
     let plan = foreground_plan(manager.authentication_plan(connection).await?);
     let binding = binding(connection).await?;
+    // A finished sign-in that ended, or that does not carry this connection any more, is of no
+    // use to the person who asks for another.
+    let is_up = manager.transports.lock().await.contains_key(connection);
+    end_sessions(|_, session| {
+        session.info.connection_id == connection
+            && session.request_id != request
+            && session.adopted.load(Ordering::Acquire)
+            && !(is_up && session.is_running())
+    });
     let mut sessions = SESSIONS
         .lock()
         .map_err(|_| anyhow::anyhow!("Authentication state unavailable"))?;
@@ -388,24 +404,10 @@ pub(super) async fn prepare_setup(
         .filter(|(_, other)| other != job_id || !super::setup::waiting_for_sign_in(other))
         .map(|(id, _)| id)
         .collect();
-    let stale: Vec<Arc<AuthSession>> = {
-        let mut sessions = SESSIONS
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Authentication state unavailable"))?;
-        let ids: Vec<String> = sessions
-            .iter()
-            .filter(|(id, session)| {
-                session.info.connection_id == key
-                    && (session.adopted.load(Ordering::Acquire) || abandoned.contains(id))
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        ids.iter().filter_map(|id| sessions.remove(id)).collect()
-    };
-    for session in stale {
-        *session.started.lock().unwrap() = true;
-        session.runtime.lock().unwrap().take();
-    }
+    end_sessions(|id, session| {
+        session.info.connection_id == key
+            && (session.adopted.load(Ordering::Acquire) || abandoned.iter().any(|over| over == id))
+    });
     let mut sessions = SESSIONS
         .lock()
         .map_err(|_| anyhow::anyhow!("Authentication state unavailable"))?;
@@ -933,11 +935,21 @@ fn cancel(id: &str, controller: &str) -> Result<String> {
     Ok(session.info.connection_id.clone())
 }
 pub fn cancel_connection(connection: &str) {
+    end_sessions(|_, session| session.info.connection_id == connection);
+}
+/// [`cancel_connection`], but for a sign-in that was finished: others may go over it.
+pub(super) fn cancel_unfinished(connection: &str) {
+    end_sessions(|_, session| {
+        session.info.connection_id == connection && !session.adopted.load(Ordering::Acquire)
+    });
+}
+/// End every sign-in, by ID, that `over` picks out.
+fn end_sessions(over: impl Fn(&str, &AuthSession) -> bool) {
     let removed: Vec<_> = {
         let mut sessions = SESSIONS.lock().unwrap();
         let ids: Vec<_> = sessions
             .iter()
-            .filter(|(_, s)| s.info.connection_id == connection)
+            .filter(|(id, session)| over(id, session))
             .map(|(id, _)| id.clone())
             .collect();
         ids.iter().filter_map(|id| sessions.remove(id)).collect()
@@ -1115,6 +1127,7 @@ async fn handoff_locked(id: &str, controller: &str) -> Result<bool> {
     validate(id, controller).await?;
     // A person who signs in wants to be connected.
     let manager = manager()?;
+    manager.signed_in_anew(&session.info.connection_id);
     let turn = manager
         .take_over_to_connect(&session.info.connection_id)
         .await;

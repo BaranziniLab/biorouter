@@ -182,6 +182,31 @@ pub(super) struct Unattended {
 }
 
 impl Unattended {
+    /// Go over the live sign-in behind `control`, or nowhere: had it just ended, `ssh` would
+    /// sign in afresh by itself, where a server may ask or refuse. Comes after the check of
+    /// this route, which wants no proxy command.
+    pub(super) fn go_over(&mut self, control: &Path) {
+        self.set_control(control.to_string_lossy().into_owned());
+        // OpenSSH ignores a proxy command after `-J`, and refuses to run with one before it. A
+        // jump host in the person's own settings gives way.
+        if let Some(jump) = self.args.iter().position(|arg| arg == "-J") {
+            self.args.drain(jump..jump + 2);
+        }
+        let nowhere = ["-o".into(), "ProxyCommand=false".into()];
+        self.args.splice(0..0, nowhere);
+    }
+
+    /// Sign in for this dial alone, whatever sign-in is there.
+    pub(super) fn go_alone(&mut self) {
+        self.set_control("none".into());
+    }
+
+    fn set_control(&mut self, control: String) {
+        if let Some(at) = self.args.iter().position(|arg| arg == "-S") {
+            self.args[at + 1] = control;
+        }
+    }
+
     /// How many hosts, from the first, `signed_in` shows were passed. A host reached over a
     /// sign-in made earlier has no line, and a later one that has shows it was passed too.
     pub(super) fn passed(&self, signed_in: &[SignedIn]) -> usize {

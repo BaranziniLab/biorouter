@@ -150,8 +150,13 @@ fn signed_hello(node: &str, v2: bool, capabilities: &[&str]) -> Value {
 /// for. `freeze-after-N` answers N requests and then none, though it still runs. `slow-hello-N`
 /// takes N seconds to answer each `hello`. Every bridge leaves its pid in `pid-<spawn>`
 /// ([`pid_of`]). `account-<role>` knows which account asks: it offers
-/// `account_identity_v1` and answers `account.status` with that role. With `-M` the script is a sign-in's master, which `-O check`
-/// finds and `-O exit` ends; masters are not counted as spawns.
+/// `account_identity_v1` and answers `account.status` with that role.
+///
+/// With `-M` the script is a sign-in's master, known by the name of its control socket, which
+/// `-O check` finds and `-O exit` ends; masters are not counted as spawns. With
+/// `ends-when-asked` under the root, one ends right after it answered a check. While
+/// `needs-sign-in` is there, a bridge that goes over no master is refused. Every bridge leaves
+/// its arguments in `args-<spawn>`, and the name of the socket it went over in `over-<spawn>`.
 fn write_fake_ssh(root: &Path, plan: &[&str]) {
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
@@ -202,33 +207,59 @@ fn write_fake_ssh(root: &Path, plan: &[&str]) {
         r#"#!/bin/sh
 root='{root}'
 if [ "$1" = "-G" ]; then
+  user=crew
+  case "$*" in *other-login@*) user=other-login ;; esac
   printf '%s\n' 'hostname 127.0.0.1' 'port 22' 'stricthostkeychecking yes' \
     'forwardagent no' 'forwardx11 no' 'permitlocalcommand no' \
     'clearallforwardings yes' 'nohostauthenticationforlocalhost no' \
     'tunnel no' 'forkafterauthentication no' \
     'gssapidelegatecredentials no' 'proxycommand none' \
     'controlmaster no' 'controlpersist no' 'controlpath none' \
-    'user crew' 'batchmode yes'
+    "user $user" 'batchmode yes'
   exit 0
 fi
-control=''
+before='' socket='' master='' asked='' over_only=''
 for arg; do
-  case "$control$arg" in
-    -M)
-      printf '%s\n' "$$" > "$root/master.pid"
-      exec sleep 600 ;;
-    -O) control='-O ' ;;
-    '-O check')
-      pid=$(cat "$root/master.pid" 2>/dev/null) && kill -0 "$pid" 2>/dev/null || exit 255
-      printf 'Master running (pid=%s)\r\n' "$pid" >&2
-      exit 0 ;;
-    '-O '*) exit 0 ;;
+  case "$before" in
+    -S) socket=$arg ;;
+    -O) asked=$arg ;;
   esac
+  case "$arg" in
+    -M) master=yes ;;
+    ProxyCommand=false) over_only=yes ;;
+  esac
+  before=$arg
 done
+signed_in="$root/master-${{socket##*/}}"
+if [ -n "$master" ]; then
+  printf '%s\n' "$$" > "$signed_in"
+  exec sleep 600
+fi
+over=$(cat "$signed_in" 2>/dev/null) && kill -0 "$over" 2>/dev/null || over=''
+case "$asked" in
+  check)
+    [ -n "$over" ] || exit 255
+    printf 'Master running (pid=%s)\r\n' "$over" >&2
+    [ -e "$root/ends-when-asked" ] && rm -f "$signed_in" && kill "$over"
+    exit 0 ;;
+  ?*)
+    [ -n "$over" ] && rm -f "$signed_in" "$socket" && kill "$over"
+    exit 0 ;;
+esac
 n=$(cat "$root/spawns" 2>/dev/null || echo 0)
 n=$((n+1))
 printf '%s\n' "$n" > "$root/spawns"
 printf '%s\n' "$$" > "$root/pid-$n"
+printf '%s\n' "$@" > "$root/args-$n"
+if [ -n "$over" ]; then
+  printf '%s\n' "${{socket##*/}}" > "$root/over-$n"
+elif [ -n "$over_only" ]; then
+  printf '%s\n' 'Connection closed by UNKNOWN port 65535' >&2
+  exit 255
+elif [ -e "$root/needs-sign-in" ]; then
+  printf '%s\n' 'crew@example.test: Permission denied (publickey,keyboard-interactive).' >&2
+  exit 255
+fi
 plan=$(sed -n "${{n}}p" "$root/plan")
 [ -z "$plan" ] && plan=serve
 case "$plan" in
@@ -5598,7 +5629,11 @@ fn sleepy_clock(f: &Fixture) -> Arc<SleepyClock> {
 }
 
 fn link_state(manager: &CrewManager) -> keeper::LinkState {
-    manager.keeper().unwrap().view(CONNECTION_ID).state
+    state_of(manager, CONNECTION_ID)
+}
+
+fn state_of(manager: &CrewManager, id: &str) -> keeper::LinkState {
+    manager.keeper().unwrap().view(id).state
 }
 
 /// The network or the server let go of the bridge during a sleep, and this end was never told:
@@ -5668,4 +5703,225 @@ async fn a_slow_bridge_survives_a_wake() {
     a_while().await;
     assert_eq!(spawns(&f.root), 2);
     assert_eq!(status(&f.manager).await, ("connected".into(), None));
+}
+
+/// Other workspaces on the fixture's server, and one there under another account.
+const SECOND: &str = "second-connection";
+const THIRD: &str = "third-connection";
+const ELSEWHERE: &str = "elsewhere-connection";
+
+/// Save another connection like the fixture's, with `change` made to it.
+async fn also_saved(f: &Fixture, id: &str, change: impl FnOnce(&mut Connection)) {
+    let mut saved = connection();
+    saved.id = id.into();
+    change(&mut saved);
+    f.manager.registry.lock().await.connections.push(saved);
+    f.manager
+        .write_credential(&format!("device:{id}"), &hex(&device_key().to_bytes()))
+        .unwrap();
+}
+
+/// From now on the fixture's server takes nobody who has not signed in.
+fn needs_a_sign_in(root: &Path) {
+    fs::write(root.join("needs-sign-in"), "").unwrap();
+}
+
+/// [`sign_in`], with the control socket OpenSSH leaves for others to go over.
+async fn sign_in_for_others(f: &Fixture, id: &str) -> Result<()> {
+    let socket = f.manager.control_path(id).unwrap();
+    let _ = fs::remove_file(&socket);
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    sign_in(id).await
+}
+
+/// The name of `id`'s own control socket.
+fn socket_of(f: &Fixture, id: &str) -> String {
+    let socket = f.manager.control_path(id).unwrap();
+    socket.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+/// The process that is `id`'s sign-in.
+fn signed_in_as(f: &Fixture, id: &str) -> i32 {
+    let master = f.root.join(format!("master-{}", socket_of(f, id)));
+    fs::read_to_string(master).unwrap().trim().parse().unwrap()
+}
+
+/// The socket that bridge `n` went over, if it went over one.
+fn went_over(root: &Path, n: usize) -> Option<String> {
+    let over = fs::read_to_string(root.join(format!("over-{n}"))).ok()?;
+    Some(over.trim().to_owned())
+}
+
+fn end_bridge(root: &Path, n: usize) {
+    unsafe { libc::kill(pid_of(root, n), libc::SIGKILL) };
+}
+
+async fn is_up(manager: &CrewManager, id: &str) -> bool {
+    manager.connection(id).await.unwrap().status == "connected"
+}
+
+/// The person signs in once, for one workspace. Everything that waited for the same sign-in
+/// goes over it, without a word to them; an account they did not sign in to still waits.
+#[tokio::test]
+async fn one_sign_in_brings_back_every_workspace_on_that_login() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("one-sign-in", &[], timing).await;
+    also_saved(&f, SECOND, |_| ()).await;
+    also_saved(&f, THIRD, |_| ()).await;
+    also_saved(&f, ELSEWHERE, |c| {
+        c.ssh_target = "other-login@example.test".into();
+    })
+    .await;
+    needs_a_sign_in(&f.root);
+    for id in [CONNECTION_ID, SECOND, THIRD, ELSEWHERE] {
+        f.manager.connect(id).await.unwrap_err();
+        assert_eq!(state_of(&f.manager, id), keeper::LinkState::NeedsYou);
+    }
+    let asked = spawns(&f.root);
+
+    sign_in_for_others(&f, CONNECTION_ID).await.unwrap();
+    for id in [SECOND, THIRD] {
+        until(async || is_up(&f.manager, id).await).await;
+    }
+    a_while().await;
+    let shared = Some(socket_of(&f, CONNECTION_ID));
+    for n in asked + 1..=asked + 3 {
+        assert_eq!(went_over(&f.root, n), shared, "bridge {n}");
+    }
+    assert_eq!(spawns(&f.root), asked + 3, "and nothing else was tried");
+    let elsewhere = state_of(&f.manager, ELSEWHERE);
+    assert_eq!(elsewhere, keeper::LinkState::NeedsYou);
+    for id in [CONNECTION_ID, SECOND, THIRD] {
+        f.manager.disconnect(id).await.unwrap();
+    }
+}
+
+/// A login that said nothing twice, perhaps because it waits for a phone, is left alone until
+/// the person has signed in to it, for whichever workspace.
+#[tokio::test]
+async fn a_sibling_connecting_wakes_a_silent_login() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("silent-sibling", &[], timing).await;
+    also_saved(&f, SECOND, |_| ()).await;
+    f.manager.connect(SECOND).await.unwrap();
+    let c = connection();
+    let mut args = transport::ssh_args(&c, &f.manager.control_path(SECOND).unwrap());
+    args.push(c.ssh_target.clone());
+    let route = ssh_policy::checked_route(&args, &c.ssh_target).await;
+    let login = route.unwrap()[0].login();
+    f.manager
+        .choices
+        .change(|saved| saved.logins.entry(login.clone()).or_default().silent = 2)
+        .unwrap();
+    needs_a_sign_in(&f.root);
+    end_bridge(&f.root, 1);
+    until(async || state_of(&f.manager, SECOND) == keeper::LinkState::NeedsYou).await;
+    a_while().await;
+    assert_eq!(spawns(&f.root), 1, "a silent login is not dialled");
+
+    sign_in_for_others(&f, CONNECTION_ID).await.unwrap();
+    until(async || is_up(&f.manager, SECOND).await).await;
+    assert_eq!(spawns(&f.root), 3);
+    assert_eq!(went_over(&f.root, 3), Some(socket_of(&f, CONNECTION_ID)));
+    for id in [CONNECTION_ID, SECOND] {
+        f.manager.disconnect(id).await.unwrap();
+    }
+}
+
+/// The sign-in ends between the look at it and the dial. `ssh` would sign in afresh by itself,
+/// where a server may ask or refuse, and nothing of what the keeper allows would hold.
+#[tokio::test]
+async fn a_dead_shared_sign_in_never_signs_in_afresh() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("dead-sign-in", &[], timing).await;
+    also_saved(&f, SECOND, |c| c.proxy_jump = Some("gate".into())).await;
+    needs_a_sign_in(&f.root);
+    sign_in_for_others(&f, CONNECTION_ID).await.unwrap();
+    f.manager.connect(SECOND).await.unwrap();
+    assert_eq!(spawns(&f.root), 2);
+
+    fs::write(f.root.join("ends-when-asked"), "").unwrap();
+    end_bridge(&f.root, 2);
+    until(async || state_of(&f.manager, SECOND) == keeper::LinkState::NeedsYou).await;
+    a_while().await;
+    assert_eq!(spawns(&f.root), 4);
+    let args = |n: usize| fs::read_to_string(f.root.join(format!("args-{n}"))).unwrap();
+    let has = |n: usize, arg: &str| args(n).lines().any(|line| line == arg);
+    assert!(has(3, "ProxyCommand=false") && !has(3, "-J"), "{}", args(3));
+    assert_eq!(went_over(&f.root, 3), None);
+    // Then the keeper's own dial, which counts as every sign-in with nobody there does.
+    assert!(!has(4, "ProxyCommand=false") && has(4, "-J"), "{}", args(4));
+    let saved = f.manager.choices.read();
+    let refused: Vec<usize> = saved.logins.values().map(|l| l.refused_at.len()).collect();
+    assert_eq!(refused, [1], "only the second one asked the server");
+    assert!(saved
+        .servers
+        .values()
+        .all(|server| server.closed_at.is_empty()));
+}
+
+/// The sign-in belongs to the login, whichever workspace it was made for: it stays until the
+/// last workspace that uses it is disconnected.
+#[tokio::test]
+async fn disconnecting_one_workspace_keeps_the_shared_sign_in() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("kept-sign-in", &[], timing).await;
+    also_saved(&f, SECOND, |_| ()).await;
+    needs_a_sign_in(&f.root);
+    let shared = Some(socket_of(&f, CONNECTION_ID));
+    for (first, last) in [(CONNECTION_ID, SECOND), (SECOND, CONNECTION_ID)] {
+        sign_in_for_others(&f, CONNECTION_ID).await.unwrap();
+        let sign_in = signed_in_as(&f, CONNECTION_ID);
+        f.manager.connect(SECOND).await.unwrap();
+
+        f.manager.disconnect(first).await.unwrap();
+        a_while().await;
+        assert!(runs(sign_in), "{last} still goes over it");
+        assert!(is_up(&f.manager, last).await);
+        // Nor does anybody sign in again for one that drops, or that is connected again.
+        let before = spawns(&f.root);
+        end_bridge(&f.root, before - usize::from(last == CONNECTION_ID));
+        until(async || spawns(&f.root) > before && is_up(&f.manager, last).await).await;
+        f.manager.connect(first).await.unwrap();
+        for n in before + 1..=spawns(&f.root) {
+            assert_eq!(went_over(&f.root, n), shared, "bridge {n}");
+        }
+
+        f.manager.disconnect(first).await.unwrap();
+        assert!(runs(sign_in));
+        f.manager.disconnect(last).await.unwrap();
+        until(async || !runs(sign_in)).await;
+    }
+}
+
+/// A sign-in ends with the network it was made on. The person can make another one.
+#[tokio::test]
+async fn a_sign_in_can_follow_one_that_ended() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("next-sign-in", &[], timing).await;
+    needs_a_sign_in(&f.root);
+    sign_in_for_others(&f, CONNECTION_ID).await.unwrap();
+    let first = signed_in_as(&f, CONNECTION_ID);
+    unsafe { libc::kill(first, libc::SIGKILL) };
+    until(async || !runs(first)).await;
+    end_bridge(&f.root, 1);
+    until(async || link_state(&f.manager) == keeper::LinkState::NeedsYou).await;
+    sign_in_for_others(&f, CONNECTION_ID).await.unwrap();
+    assert!(is_up(&f.manager, CONNECTION_ID).await);
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
 }

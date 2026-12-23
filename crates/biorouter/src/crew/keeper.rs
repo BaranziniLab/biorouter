@@ -252,8 +252,8 @@ pub(super) struct Tried {
     pub(super) named: Option<String>,
     /// Where the first host was reached.
     pub(super) address: Option<IpAddr>,
-    /// The sign-in this dial used was made earlier and had just ended, so its failure says
-    /// nothing about any server or login.
+    /// It went over a sign-in made earlier, and that did not carry it as far as the workspace:
+    /// no server or login was asked for anything, so none is held for it.
     pub(super) sign_in_ended: bool,
 }
 
@@ -272,6 +272,11 @@ impl Tried {
             address: None,
             sign_in_ended: false,
         }
+    }
+
+    /// Whether a sign-in made earlier did not carry this dial, which then met nobody.
+    pub(super) fn lost_its_sign_in(&self) -> bool {
+        self.sign_in_ended && self.result.is_err_and(Kind::is_on_the_way)
     }
 
     /// Read a dial's error. `passed` is how many of the route's `hosts` accepted the sign-in.
@@ -385,6 +390,11 @@ impl Kind {
                 }
             }
         }
+    }
+
+    /// Whether a failure like this is the way's, and not the workspace's.
+    pub(super) fn is_on_the_way(self) -> bool {
+        self.holds() != Holds::Link
     }
 
     fn holds(self) -> Holds {
@@ -1034,6 +1044,24 @@ impl Keeper {
         }
         drop(state);
         self.wake.notify_one();
+    }
+
+    /// Whether another connection the person wants goes through the same logins as `id`, so that
+    /// one sign-in is enough for both.
+    pub(super) fn shares_logins(&self, id: &str) -> bool {
+        let (state, _) = self.state();
+        let logins = state.links.get(id).map(Link::logins).unwrap_or_default();
+        !logins.is_empty()
+            && state
+                .links
+                .iter()
+                .any(|(other, link)| other != id && link.wanted && link.logins() == logins)
+    }
+
+    /// The logins on the way to `id`, as last read.
+    pub(super) fn logins_of(&self, id: &str) -> Vec<String> {
+        let (state, _) = self.state();
+        state.links.get(id).map(Link::logins).unwrap_or_default()
     }
 
     /// Whether `id` may be up again within `wait`: it is being dialled, or will be by then.
@@ -1922,15 +1950,18 @@ impl State {
                 record.fact = Fact::Ended(id.into(), why);
             }
             Err(kind) => {
-                let kind = match (kind, kind.holds()) {
-                    (Kind::Silent, _) if disturbed => Kind::BridgeEnded,
-                    (_, Holds::Server | Holds::Login) if tried.sign_in_ended => Kind::BridgeEnded,
-                    _ => kind,
+                let lost = tried.lost_its_sign_in();
+                let kind = if lost || kind == Kind::Silent && disturbed {
+                    Kind::BridgeEnded
+                } else {
+                    kind
                 };
                 link.failures = link.failures.saturating_add(1);
                 link.by = By::Timer;
-                // A host that took the sign-in is fine, whatever comes after it.
-                let passed = tried.passed.min(stops.len());
+                // A host that took the sign-in is fine, whatever comes after it. One whose
+                // sign-in is gone was not asked.
+                let passed = if lost { 0 } else { tried.passed };
+                let passed = passed.min(stops.len());
                 self.release(&stops[..passed], By::Sibling);
                 let stopped_at = stops.get(passed).or(stops.last());
                 let named = tried.named.as_deref().and_then(|name| {

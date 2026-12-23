@@ -566,18 +566,20 @@ fn unattended_command(c: &Connection, route: &Unattended) -> tokio::process::Com
 impl Transport {
     #[cfg(test)]
     pub async fn connect(c: &Connection, control: &Path) -> Result<Self> {
-        Self::connect_over(c, control, &mut Vec::new()).await
+        Self::route(c, control).await?;
+        Self::connect_over(c, control)
     }
-    /// [`connect`](Self::connect), with the hosts on the way put in `hops`: a dial that fails
-    /// has to say at which of them.
-    pub(super) async fn connect_over(
-        c: &Connection,
-        control: &Path,
-        hops: &mut Vec<Hop>,
-    ) -> Result<Self> {
+    /// Read the route a person's dial would take now, and check it.
+    pub(super) async fn route(c: &Connection, control: &Path) -> Result<Vec<Hop>> {
         let mut args = bridge_args(c, control)?;
         args.extend(bridge_destination(c));
-        *hops = super::ssh_policy::checked_route(&args, &c.ssh_target).await?;
+        super::ssh_policy::checked_route(&args, &c.ssh_target).await
+    }
+    /// [`connect`](Self::connect) over a [`route`](Self::route) just checked, and over the
+    /// sign-in behind `control` when there is one.
+    pub(super) fn connect_over(c: &Connection, control: &Path) -> Result<Self> {
+        let mut args = bridge_args(c, control)?;
+        args.extend(bridge_destination(c));
         Self::spawn(c, bridge_command(&args))
     }
     /// Read the route a dial with nobody at the computer would take now, and check it. `dir` is
