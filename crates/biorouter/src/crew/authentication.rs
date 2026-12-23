@@ -29,8 +29,8 @@
 //! its own key bound it would need a key whose 80-bit code equals the one shown here.
 use super::server_label::{own_alias_for_login, OwnAlias};
 use super::{
-    hex, institution, manager, safe_atom, transport, unhex, AuthenticationPlan, ClusterMode,
-    Connection, CrewManager, LiveBridge, RemoteAccess, SaveConnection,
+    hex, institution, manager, refusal, safe_atom, transport, unhex, AuthenticationPlan,
+    ClusterMode, Connection, CrewManager, CrewRefusal, LiveBridge, RemoteAccess, SaveConnection,
 };
 use anyhow::{ensure, Context, Result};
 use biorouter_crew::invitation::{self as crew_invitation, ParsedInvitation, WorkspaceInvitation};
@@ -1039,6 +1039,10 @@ async fn handoff_connection(
             } else {
                 let _ = manager.disconnect_locked(connection).await;
             }
+            if CrewRefusal::find(&cause).is_some_and(|c| c.code() == refusal::NOT_CONNECTED) {
+                // The person disconnected it, so nothing failed.
+                return Err(cause);
+            }
             let mut registry = manager.registry.lock().await;
             if let Some(entry) = registry.connections.iter_mut().find(|c| c.id == connection) {
                 entry.last_error = Some(HANDOFF_FAILED_MESSAGE.into());
@@ -1132,12 +1136,13 @@ async fn handoff_locked(id: &str, controller: &str) -> Result<bool> {
         return Ok(false);
     }
     validate(id, controller).await?;
-    // A person who signs in wants to be connected.
+    // A person who signs in wants to be connected, unless they disconnected it since.
     let manager = manager()?;
-    manager.signed_in_anew(&session.info.connection_id);
-    let turn = manager
-        .take_over_to_connect(&session.info.connection_id)
-        .await;
+    let connection = &session.info.connection_id;
+    manager.signed_in_anew(connection);
+    let asked = *session.used.lock().unwrap();
+    let turn = manager.take_over_to_connect(connection, asked).await;
+    manager.require_wanted(connection).await?;
     let connected = turn.connect(None).await?;
     let expected =
         Sha256::digest(serde_json::to_vec(&super::connection_binding(&connected)?)?).to_vec();

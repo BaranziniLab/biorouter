@@ -93,6 +93,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, LazyLock, Mutex as StdMutex},
+    time::SystemTime,
 };
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -3721,15 +3722,11 @@ impl CrewManager {
             self.refresh_registry().await;
         }
         self.require_bound_connection(&self.connection(id).await?, bound)?;
-        let turn = self.take_over_to_connect(id).await;
+        let turn = self.take_over_to_connect(id, SystemTime::now()).await;
         let connected = {
             let _lifecycle = self.connection_guard(id).await?;
             authentication::ensure_connect_available(id)?;
-            // Disconnected again while this waited for its turn.
-            if !self.choices.read().wants(id) {
-                let workspace = self.workspace_label(id).await;
-                return Err(CrewRefusal::not_connected(&workspace).into());
-            }
+            self.require_wanted(id).await?;
             if bound.is_some() {
                 self.refresh_registry().await;
             }
@@ -3737,6 +3734,15 @@ impl CrewManager {
         };
         self.observe_devices_at_connect(id).await;
         Ok(connected)
+    }
+
+    /// Refuse to go on connecting `id` once the person disconnected it again.
+    async fn require_wanted(&self, id: &str) -> Result<()> {
+        if self.choices.read().wants(id) {
+            return Ok(());
+        }
+        let workspace = self.workspace_label(id).await;
+        Err(CrewRefusal::not_connected(&workspace).into())
     }
 
     fn require_bound_connection(

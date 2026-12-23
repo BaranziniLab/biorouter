@@ -36,7 +36,7 @@ use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::runtime::Handle;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
@@ -255,6 +255,16 @@ impl CrewManager {
         id: &str,
         change: Change,
     ) -> (PersonsTurn<'_>, Result<()>) {
+        self.take_over_and_choose_as_of(id, change, SystemTime::now())
+            .await
+    }
+
+    async fn take_over_and_choose_as_of(
+        &self,
+        id: &str,
+        change: Change,
+        at: SystemTime,
+    ) -> (PersonsTurn<'_>, Result<()>) {
         let in_order = self.choosing.clone().lock_owned().await;
         let turn = self.take_over(id);
         if let (Change::Want, Some(keeper)) = (change, self.keeper.get()) {
@@ -263,7 +273,7 @@ impl CrewManager {
         let (choices, id) = (self.choices.clone(), id.to_owned());
         let saved = tokio::task::spawn_blocking(move || {
             let _in_order = in_order;
-            choices.choose(&id, change)
+            choices.choose_as_of(&id, change, at)
         })
         .await
         .unwrap_or_else(|error| Err(error.into()));
@@ -347,9 +357,16 @@ impl CrewManager {
         }
     }
 
-    /// The person wants `id` connected.
-    pub(super) async fn take_over_to_connect(&self, id: &str) -> PersonsTurn<'_> {
-        let (turn, saved) = self.take_over_and_choose(id, Change::Want).await;
+    /// The person said at `asked` that they want `id` connected. It is not wanted if they
+    /// disconnected it after that.
+    pub(super) async fn take_over_to_connect(
+        &self,
+        id: &str,
+        asked: SystemTime,
+    ) -> PersonsTurn<'_> {
+        let (turn, saved) = self
+            .take_over_and_choose_as_of(id, Change::Want, asked)
+            .await;
         if let Err(error) = saved {
             // It holds in this process, and is saved with the next choice that can be.
             tracing::warn!(connection = id, %error, "Couldn't save that this Crew connection is to stay connected");

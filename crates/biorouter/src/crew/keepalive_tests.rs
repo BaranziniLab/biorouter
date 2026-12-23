@@ -156,7 +156,7 @@ fn signed_hello(node: &str, v2: bool, capabilities: &[&str]) -> Value {
 /// With `-M` the script is a sign-in's master, known by the name of its control socket, which
 /// `-O check` finds and `-O exit` ends; masters are not counted as spawns. With
 /// `ends-when-asked` under the root, one ends right after it answered a check, and with
-/// `silent-once` the next check gets no answer. While
+/// `silent-once` the next check gets no answer, or with `slow-check` one after a second. While
 /// `needs-sign-in` is there, a bridge that goes over no master is refused. Every bridge leaves
 /// its arguments in `args-<spawn>`, and the name of the socket it went over in `over-<spawn>`.
 fn write_fake_ssh(root: &Path, plan: &[&str]) {
@@ -242,6 +242,7 @@ case "$asked" in
   check)
     [ -n "$over" ] || exit 255
     [ -e "$root/silent-once" ] && rm -f "$root/silent-once" && exec sleep 600
+    [ -e "$root/slow-check" ] && rm -f "$root/slow-check" && sleep 1
     printf 'Master running (pid=%s)\r\n' "$over" >&2
     [ -e "$root/ends-when-asked" ] && rm -f "$signed_in" && kill "$over"
     exit 0 ;;
@@ -5465,6 +5466,43 @@ async fn a_sign_in_after_a_disconnect_is_wanted_after_a_restart() {
     let restarted = another_service(&f, timing);
     until(async || status(&restarted).await.0 == "connected").await;
     assert_eq!(spawns(&f.root), 3);
+}
+
+/// Disconnect is pressed while Crew takes a finished sign-in over. The Disconnect came last.
+#[tokio::test]
+async fn a_disconnect_during_a_handoff_stands() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("disconnect-handoff", &["serve"], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
+    let [request, controller] = [(); 2].map(|()| uuid::Uuid::new_v4().to_string());
+    let session = authentication::prepare(CONNECTION_ID, &request, &controller, 80, 24)
+        .await
+        .unwrap();
+    let id = session.authentication_id;
+    let _output = authentication::attach(&id, &controller).await.unwrap();
+    let master = f
+        .root
+        .join(format!("master-{}", socket_of(&f, CONNECTION_ID)));
+    until(async || master.exists()).await;
+    let asked = f.root.join("slow-check");
+    fs::write(&asked, "").unwrap();
+    let disconnect = async {
+        until(async || !asked.exists()).await;
+        f.manager.disconnect(CONNECTION_ID).await
+    };
+    let (handed_off, disconnected) =
+        tokio::join!(authentication::handoff(&id, &controller), disconnect);
+    disconnected.unwrap();
+    assert!(!matches!(handed_off, Ok(true)), "it is not connected");
+    assert!(!is_wanted(&f));
+    assert_eq!(status(&f.manager).await, ("disconnected".into(), None));
+    a_while().await;
+    assert!(f.manager.transports.lock().await.is_empty());
+    assert_eq!(spawns(&f.root), 1, "nor was it dialled");
 }
 
 /// The choice holds and the person hears that it could not be saved. It is saved as soon as
