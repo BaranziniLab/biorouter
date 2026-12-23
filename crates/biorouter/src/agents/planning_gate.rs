@@ -47,7 +47,7 @@ use rmcp::model::{Role, Tool};
 
 use crate::agents::final_output_tool::FINAL_OUTPUT_TOOL_NAME;
 use crate::agents::todo_extension::{is_todo_tool_name, TODO_WRITE_TOOL_NAME};
-use crate::agents::tool_execution::PERSON_DECLINED_MARK;
+use crate::agents::tool_execution::says_a_person_declined;
 use crate::config::BioRouterMode;
 use crate::conversation::message::{MessageContent, ToolRequest, ToolResponse};
 use crate::conversation::Conversation;
@@ -849,16 +849,17 @@ fn contains_words(haystack: &[String], needle: &[String]) -> bool {
 
 /// Does this answer say that a person declined the call, or one a script made?
 ///
-/// A script's own calls are declined inside its result, so the text is searched
-/// rather than compared.
+/// Only a failed call whose text starts with that sentence says so. A result that
+/// quotes it, such as a file or a page that holds it, is a tool's answer.
 fn is_a_persons_no(response: &ToolResponse) -> bool {
     match &response.tool_result {
-        Ok(result) => result
+        Ok(result) if result.is_error == Some(true) => result
             .content
             .iter()
-            .filter_map(|content| content.as_text())
-            .any(|text| text.text.contains(PERSON_DECLINED_MARK)),
-        Err(error) => error.message.contains(PERSON_DECLINED_MARK),
+            .find_map(|content| content.as_text())
+            .is_some_and(|text| says_a_person_declined(&text.text)),
+        Ok(_) => false,
+        Err(error) => says_a_person_declined(&error.message),
     }
 }
 
@@ -2423,25 +2424,47 @@ mod agent_loop_tests {
             &answered("a", &person, "Stopped."),
             &step
         ));
-        // The script a declined call was made from repeats the answer it got.
-        assert!(a_person_declined(
-            &answered(
-                "a",
-                &format!("Error: Tool error from x: {person}"),
-                "Stopped."
+        // What Biorouter itself puts before the sentence: the header of a failed call,
+        // and the tool whose error ended a script.
+        let header = "[tool_error kind=permission_denied retryable=false] Do not retry.";
+        for person in [
+            format!("{header}\n{person}"),
+            format!("Error: Module error: Error: Tool error from fixture__shell: {person}"),
+            format!(
+                "{header}\nError: Module error: Error: Tool error from fixture__shell: {person}"
             ),
-            &step
-        ));
+        ] {
+            let answer = answered("a", &person, "Stopped.");
+            assert!(a_person_declined(&answer, &step), "{person}");
+            assert!(declined_since_the_person_wrote(&answer), "{person}");
+        }
         for other in [
             DECLINED_RESPONSE.to_string(),
             format!("{DECLINED_RESPONSE}\n\nHook feedback: not now"),
             UNATTENDED_APPROVAL_RESPONSE.to_string(),
+            // An error that quotes the sentence.
+            format!("{DECLINED_RESPONSE}\n\nHook feedback: {person}"),
+            format!("grep: 1: {person}"),
+            format!("{header}\nThe log says: {person}"),
+            format!("Error: Module error: Error: Tool error from fixture__shell: exit 1: {person}"),
         ] {
-            assert!(
-                !a_person_declined(&answered("a", &other, "Stopped."), &step),
-                "{other}"
-            );
+            let answer = answered("a", &other, "Stopped.");
+            assert!(!a_person_declined(&answer, &step), "{other}");
+            assert!(!declined_since_the_person_wrote(&answer), "{other}");
         }
+        // A call that worked, whatever its text is.
+        let mut read = Conversation::new_unvalidated(vec![call(
+            "a",
+            "fixture__step",
+            serde_json::json!({"n": 1}),
+        )]);
+        read.push(Message::user().with_tool_response(
+            "a",
+            Ok(CallToolResult::success(vec![Content::text(&person)])),
+        ));
+        read.push(Message::assistant().with_text("Stopped."));
+        assert!(!a_person_declined(&read, &step));
+        assert!(!declined_since_the_person_wrote(&read));
         assert!(!a_person_declined(
             &answered("b", &person, "Stopped."),
             &step

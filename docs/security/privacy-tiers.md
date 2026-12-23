@@ -1806,8 +1806,9 @@ is visible on the very next dispatch with zero new plumbing and no TOCTOU window
 **Returning `ErrorData` directly, not routing through an inspector, is deliberate.**
 `handle_denied_tools` (`agent.rs:1961-2000`) matches on `inspector_name`, and only the hook
 inspector, `"security"` and the repetition inspector get their real reason through — everything
-else falls to `DECLINED_RESPONSE` ("The user has declined to run this tool"), which the code itself
-calls "actively misleading". Gate C sidesteps that: the message reaches the model verbatim.
+else falls to `DECLINED_RESPONSE`, a general refusal that does not say why (until 2026-12-23 it said
+"The user has declined to run this tool"). Gate C sidesteps that: the message reaches the model
+verbatim.
 
 **Read off the resolved `Extension` record, never off the tool-name string.** `get_client_for_tool`
 (`:1033-1040`) routes by `prefixed_name.starts_with(*key)` over a `HashMap` in nondeterministic

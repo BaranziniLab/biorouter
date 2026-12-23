@@ -156,9 +156,10 @@ fn settled(
         (ConfirmationOutcome::Delivered, Permission::AlwaysAllow | Permission::AllowOnce) => {
             (CardEnd::Allowed, None)
         }
-        (ConfirmationOutcome::Delivered, Permission::DenyOnce | Permission::AlwaysDeny) => {
-            (CardEnd::Declined, None)
-        }
+        (
+            ConfirmationOutcome::Delivered,
+            Permission::DenyOnce | Permission::AlwaysDeny | Permission::DenyUnanswered,
+        ) => (CardEnd::Declined, None),
         (ConfirmationOutcome::Delivered, Permission::Cancel) => (CardEnd::Dismissed, None),
     }
 }
@@ -190,6 +191,12 @@ async fn answer(
         .await
 }
 
+/// Refuse a call that this client cannot allow. No person declined it, so the model is
+/// not told that one did.
+async fn refuse(agent: &Agent, session: &SessionId, card_id: &str) {
+    answer(agent, session, card_id, Permission::DenyUnanswered).await;
+}
+
 /// Show the card and answer Biorouter with the client's choice when it comes.
 pub(crate) fn ask(
     agent: Arc<Agent>,
@@ -216,7 +223,7 @@ pub(crate) fn ask(
     if pending.requires_user_proof_in_session(&session.0, &card_id) {
         // Allow could never work here, so nothing is asked.
         return cx.spawn(async move {
-            answer(&agent, &session, &card_id, Permission::DenyOnce).await;
+            refuse(&agent, &session, &card_id).await;
             rows.say(&needs_the_app(&name));
             Ok(())
         });
@@ -268,7 +275,7 @@ pub(crate) fn ask(
             .await;
             if outcome == ConfirmationOutcome::Unproven {
                 // The card would otherwise stay open with no answer that can close it.
-                answer(&agent, &session, &card_id, Permission::DenyOnce).await;
+                refuse(&agent, &session, &card_id).await;
             }
             let (end, notice) = settled(&name, given, outcome);
             rows.close_card(&card_id, end);
@@ -296,6 +303,37 @@ mod tests {
 
     fn selected(id: &str) -> RequestPermissionOutcome {
         RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(id.to_owned()))
+    }
+
+    /// Biorouter refuses here for want of a person, so the call must not end as one that
+    /// a person declined.
+    #[tokio::test]
+    async fn a_refusal_of_the_connection_itself_is_no_persons_no() {
+        use biorouter::pending_user_action::{
+            ToolApprovalRequest, UserActionOutcome, UserActionRequest,
+        };
+        let session = SessionId::new(format!("acp-refuse-{}", std::process::id()));
+        let parked = PendingUserActions::global().park(
+            Some(&session.0),
+            None,
+            UserActionRequest::ToolApproval(ToolApprovalRequest {
+                tool_name: "skills__removeSkillPackage".into(),
+                arguments: Map::new(),
+                prompt: None,
+                risk: None,
+                preview: None,
+                requires_user_proof: true,
+            }),
+        );
+        refuse(&Agent::new(), &session, parked.id()).await;
+        let outcome = parked.wait(std::time::Duration::from_secs(5), None).await;
+        let UserActionOutcome::Denied { permission } = outcome else {
+            panic!("the call must be refused: {outcome:?}");
+        };
+        assert!(!permission.is_a_persons_no(), "{permission:?}");
+        // The person's own choice in the client is one.
+        assert!(decision(&selected("reject_once"), &choices("a", false))
+            .is_some_and(|permission| permission.is_a_persons_no()));
     }
 
     #[test]

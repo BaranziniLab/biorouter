@@ -105,17 +105,25 @@ written with the file tool does not.
 
 ## After you decline
 
-Your answer is about the one operation on the card. The model is told which operation you
-declined and may not do the same thing with another command, script or tool. Work that does
-not need it can go on. If the rest of the task depends on it, the model says what is left
-undone and asks you how to go on. The turn can then end with items still open on its
-checklist, and they stay there for your next message. Biorouter does not ask the model to
-finish them.
+When you press **Deny** on the card that asks before a tool call runs, your answer is about
+the one operation on the card. The model is told which operation you declined and may not do
+the same thing with another command, script or tool. Work that does not need it can go on. If
+the rest of the task depends on it, the model says what is left undone and asks you how to go
+on. The turn can then end with items still open on its checklist, and they stay there for
+your next message. Biorouter does not ask the model to finish them.
 
 When you decline a script, none of it runs. When you decline one call of a script that is
 already running, that call does not run, and the script receives your answer as an error. A
 script that catches errors can go on to its other calls, each of which is checked on its own,
 and it may not pass your answer on to the model. Press **Stop** to end the script as well.
+
+When you decline one of the checks that `wait_for` makes while it waits, the wait ends and the
+model is told which operation you declined. The checklist then works as in any other turn.
+
+This section does not cover a card that you dismiss or that nobody answers, the cards a tool
+shows for its own changes, such as a change to a model or to Crew, or the calls that Claude Code
+and Codex make through Biorouter. What was asked does not happen there either, but the model
+gets a more general message, and the checklist works as in any other turn.
 
 ## What still asks, whatever your mode
 

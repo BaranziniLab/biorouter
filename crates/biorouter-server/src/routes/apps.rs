@@ -8496,7 +8496,8 @@ async fn resolve_app_decision(
                 id.to_string(),
                 PermissionConfirmation {
                     principal_type: PrincipalType::Tool,
-                    permission: Permission::DenyOnce,
+                    // The page said yes. No person said no.
+                    permission: Permission::DenyUnanswered,
                 },
                 biorouter::pending_user_action::DecisionAuthority::unproven(),
             )
@@ -8600,7 +8601,7 @@ impl AppApproval {
     fn permission(&self) -> Permission {
         match self {
             Self::Answered(p) => p.clone(),
-            Self::Disconnected | Self::TimedOut => Permission::DenyOnce,
+            Self::Disconnected | Self::TimedOut => Permission::DenyUnanswered,
         }
     }
 }
@@ -8651,7 +8652,8 @@ async fn await_app_approval(
                     }
                     Ok(ClientFrame::Cancel) => {
                         ui_bridge.cancel_all();
-                        break AppApproval::Answered(Permission::DenyOnce);
+                        // Stopping the run is no answer to this card.
+                        break AppApproval::Answered(Permission::DenyUnanswered);
                     }
                     // A `ui_ask` can be parked *behind* this approval (the agent
                     // asked, then a later tool needed consent). Answering it here
@@ -14707,8 +14709,12 @@ mod tests {
         /// turn always moves on rather than sitting on a dead confirmation.
         #[test]
         fn every_non_answer_denies() {
-            assert_eq!(AppApproval::TimedOut.permission(), Permission::DenyOnce);
-            assert_eq!(AppApproval::Disconnected.permission(), Permission::DenyOnce);
+            for unanswered in [AppApproval::TimedOut, AppApproval::Disconnected] {
+                let permission = unanswered.permission();
+                assert_eq!(permission, Permission::DenyUnanswered);
+                // The model must not be told that a person declined.
+                assert!(!permission.is_a_persons_no());
+            }
             assert_eq!(
                 AppApproval::Answered(Permission::AllowOnce).permission(),
                 Permission::AllowOnce
@@ -16290,10 +16296,13 @@ mod app_decision_tests {
         );
 
         // The parked tool call learns the answer now, not in nine minutes.
+        // The page said yes, so nobody may be told that a person declined.
         assert!(
             matches!(
                 parked.wait(std::time::Duration::from_secs(5), None).await,
-                UserActionOutcome::Denied { .. }
+                UserActionOutcome::Denied {
+                    permission: Permission::DenyUnanswered
+                }
             ),
             "the refusing door must follow up with a denial rather than leave the call parked"
         );

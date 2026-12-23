@@ -14736,9 +14736,11 @@ impl Agent {
                     // tool, and recording it as one would teach the permission
                     // store something the user never said.
                     Permission::Cancel => UserActionOutcome::Cancelled,
-                    Permission::DenyOnce | Permission::AlwaysDeny => UserActionOutcome::Denied {
-                        permission: confirmation.permission,
-                    },
+                    Permission::DenyOnce | Permission::AlwaysDeny | Permission::DenyUnanswered => {
+                        UserActionOutcome::Denied {
+                            permission: confirmation.permission,
+                        }
+                    }
                 };
                 let Some(session_id) = session_id else {
                     debug!(
@@ -24149,7 +24151,7 @@ mod tests {
     /// `workspace_set_tools` that names a built-in capability for removal is
     /// DENIED by the inspection round — never queued for approval, in Fully
     /// Automatic or in Manual — and the model is handed the extension
-    /// manager's own sentence, not "the user has declined to run this tool".
+    /// manager's own sentence, not the general refusal.
     ///
     /// `workspace` is the removal that proves it on every machine: it is on the
     /// always-confirm inspector's compiled security-relevant list, so before F4
@@ -36566,7 +36568,7 @@ mod gate_c_dispatch_tests {
                 "refusal did not reach the caller intact: {t}"
             );
             assert!(
-                !t.contains("The user has declined"),
+                !t.contains("The user has declined") && !t.contains("Nobody allowed"),
                 "laundered as a decline: {t}"
             );
         }

@@ -379,7 +379,7 @@ async fn test_soft_warning_is_actionable_guidance() {
 }
 
 // BR-29 core bug: on a repetition stop the model used to be handed
-// DECLINED_RESPONSE ("The user has declined to run this tool"), which is false.
+// DECLINED_RESPONSE, which then said "The user has declined to run this tool".
 // The deny reason must state the real cause.
 #[tokio::test]
 async fn test_hard_stop_reason_is_honest_not_a_fake_user_decline() {
