@@ -6006,7 +6006,7 @@ fn valid_unc_component(atoms: &[Atom]) -> bool {
 }
 
 /// [`file_url_templates`] for one spelling of what follows `file:`.
-pub(super) fn decode_file_url(after_scheme: &[Atom], windows: bool) -> Result<Template, Reason> {
+fn decode_file_url(after_scheme: &[Atom], windows: bool) -> Result<Template, Reason> {
     let slash = |atom: Option<&Atom>| matches!(atom, Some(Atom::Ch('/', _)));
     let (authority, path) = if slash(after_scheme.first()) && slash(after_scheme.get(1)) {
         let authority_and_path = &after_scheme[2..];

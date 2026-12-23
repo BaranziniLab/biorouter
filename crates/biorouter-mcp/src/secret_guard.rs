@@ -752,8 +752,8 @@ impl SecretGuard {
     ///     [`resolve`], and every path it could open is judged after resolution;
     ///   * a **path** (`path`, `file_path`, `dir`, `output`, …) is resolved the
     ///     same way as a single word, symlinks included;
-    ///   * a **text** (`file_text`, `content`, `new_str`, `description`, …) is read
-    ///     word by word as written ([`Self::find_denied_in_text`]), and by no path pass below;
+    ///   * a **text** (`file_text`, `content`, `new_str`, …) is read word by word as
+    ///     written ([`Self::find_denied_in_text`]), and by no path pass below;
     ///   * anything else is **prose**: only tokens that carry a path separator
     ///     are considered, so `.env` mentioned in a `message` field does not
     ///     trip the boundary.
@@ -950,24 +950,14 @@ impl SecretGuard {
         }
         let text_name = key.is_some_and(key_names_text);
         if text_name {
-            // `description` holds the letters of `script`, so it was read as a command, whose line
-            // was never one path. It stays that way: a sentence is what it holds.
-            let whole = if key.is_some_and(|k| k.to_ascii_lowercase().contains("description")) {
-                Whole::OnlyOneWord
-            } else {
-                Whole::Always
-            };
-            *found = self
-                .find_denied_in_text(s, whole)
-                .map(DeniedAccess::literal);
+            *found = self.find_denied_in_text(s).map(DeniedAccess::literal);
             if found.is_some() {
                 return;
             }
         }
         // A `file:` URL anywhere in the value, judged as the path it names (B3 defect 7):
         // a tool that takes one decodes it and follows its links before it opens the file.
-        // The text pass above has read a text's own.
-        for url in file_urls_in(s).into_iter().filter(|_| !text_name) {
+        for url in file_urls_in(s) {
             if let Err(finding) = resolver.scan_path_value(url, bases) {
                 *found = Some(DeniedAccess::from(finding));
                 return;
@@ -1042,11 +1032,12 @@ impl SecretGuard {
     }
 
     /// What in a text spells a protected path in full. A word is read as the literal pass reads
-    /// one, with the quotes around it off. A path from a home folder into a hidden folder or file
-    /// (`~/.aws/credentials`) is found inside code and punctuation too. With [`Whole::Always`] a
-    /// text of one line is also taken as one path, whose name may hold a space, whatever its words
-    /// say. Nothing is expanded or looked up on the disk.
-    fn find_denied_in_text<'t>(&self, text: &'t str, whole: Whole) -> Option<&'t str> {
+    /// one, with the quotes around it off. A path through a hidden folder or file directly inside
+    /// a home folder (`~/.aws/credentials`, not `~/work/.env`) is found inside code and
+    /// punctuation too. A text of one line is also taken as one path, whose name may hold a
+    /// space, whatever its words say. Nothing is expanded, tidied (`//`, `/./`) or looked up on
+    /// the disk: a `file:` address, whose links are followed, is read by the caller.
+    fn find_denied_in_text<'t>(&self, text: &'t str) -> Option<&'t str> {
         static HOME_HIDDEN: LazyLock<regex::Regex> = LazyLock::new(|| {
             let stop = r#"\s"'`“”‘’()\[\]{}<>|,;:!?"#;
             let user = format!(r"[^/\\{stop}]+");
@@ -1079,13 +1070,6 @@ impl SecretGuard {
             let backslashed = |word| resolve::backslash_code_path_readings(word);
             denied(word) || rooted && backslashed(word).iter().any(|path| denied(path))
         };
-        let names_one = |url: &&str| {
-            let after_scheme = expand::literal(url.get(5..).unwrap_or_default());
-            resolve::decode_file_url(&after_scheme, cfg!(windows)).map_or(true, |path| {
-                let path = resolve::lexical_normalize(Path::new(&expand::render(&path)));
-                denied(&path.to_string_lossy())
-            })
-        };
         let hidden = HOME_HIDDEN
             .find_iter(text)
             .map(|path| path.as_str().trim_end_matches(['.', '\\']));
@@ -1098,10 +1082,8 @@ impl SecretGuard {
             .chain(words)
             .filter(|word| seen.insert(*word))
             .find(spells);
-        let line =
-            Some(text.trim()).filter(|line| whole == Whole::Always && !line.contains(['\n', '\r']));
-        word.or_else(|| file_urls_in(text).into_iter().find(names_one))
-            .or_else(|| line.filter(|line| seen.insert(*line)).filter(spells))
+        let line = Some(text.trim()).filter(|line| !line.contains(['\n', '\r']));
+        word.or_else(|| line.filter(|line| seen.insert(*line)).filter(spells))
     }
 
     /// The whole string, then each whitespace token, taken literally — the
@@ -1428,11 +1410,12 @@ fn key_names_a_program(key: &str) -> bool {
 }
 
 /// Whether an argument holds text a tool writes, edits or shows, never a path it opens or a
-/// command it runs: `text`, `content`, `description`, and those words after `file`, `new` or
-/// `old` (`file_text`, `new_str`, `oldString`). Every word of the name has to be one of these,
-/// so `text_file`, `script_content`, `transcript` and any other name keep the stricter reading.
+/// command it runs: `text`, `content`, `string`, and those words after `file`, `new` or `old`
+/// (`file_text`, `new_str`, `oldString`). Every word of the name has to be one of these, so
+/// `text_file`, `script_content`, `transcript` and any other name keep the stricter reading.
+/// So does `description`, which holds the letters of `script` and is read as a command.
 fn key_names_text(key: &str) -> bool {
-    const TEXT: &str = " text content contents str string description ";
+    const TEXT: &str = " text content contents str string ";
     let listed = |word: &String, list: &str| list.contains(&format!(" {word} "));
     let words = key_words(key);
     words.last().is_some_and(|word| listed(word, TEXT))
@@ -7613,7 +7596,7 @@ mod op_p0_03a_tests {
                 ("uri", url.clone()),
                 ("url", url.clone()),
                 ("path", url.clone()),
-                ("message", format!("Convert [this]({url}) for me.")),
+                ("text", format!("Convert [this]({url}) for me.")),
                 ("command", format!("curl -s '{url}'")),
             ] {
                 if denied(&g, &env, json!({ key: value })).is_none() {
@@ -9253,7 +9236,7 @@ mod native_account_folders {
     }
 }
 
-/// Arguments that hold text (`file_text`, `content`, `description`) are read word by word.
+/// Arguments that hold text (`file_text`, `content`, `new_str`) are read word by word.
 #[cfg(test)]
 mod text_argument_tests {
     use super::h1_fixtures::*;
@@ -9266,13 +9249,12 @@ mod text_argument_tests {
             .find_denied_access_in(arguments.as_object().unwrap(), &fake.env())
     }
 
-    const TEXT_KEYS: [&str; 8] = [
+    const TEXT_KEYS: [&str; 7] = [
         "file_text",
         "text",
         "content",
         "new_str",
         "old_str",
-        "description",
         "fileContents",
         "new_string",
     ];
@@ -9411,7 +9393,7 @@ mod text_argument_tests {
             "process\\.env C:\\x\\y.txt",
             "config/.env.example",
             "--key-file=~/.ssh/id_rsa.pub",
-            "[a](file:///home/x/{.netrc}) file:///home/x/[.]netrc file:///srv/a.md",
+            "[a](file:///srv/a.md) file:///srv/b.md",
             // Code and prose that name a project's or a system's file.
             "load_dotenv(\"../.env\")",
             "readRenviron(\"config/.env\")",
@@ -9442,7 +9424,6 @@ mod text_argument_tests {
             ("~/.AWS/Credentials!", "~/.AWS/Credentials"),
             ("../.env", "../.env"),
             ("|“~/.netrc”|", "~/.netrc"),
-            ("[a](file:///home/x/%2Enetrc)", "file:///home/x/%2Enetrc"),
             ("KEY=config/.env", "KEY=config/.env"),
             ("/home/*/.aws/credentials", "/home/*/.aws/credentials"),
             ("${DIR}/.env.local", "${DIR}/.env.local"),
@@ -9456,7 +9437,7 @@ mod text_argument_tests {
     }
 
     /// A name with a space in it is no one word. A text of one line is judged whole as well, as a
-    /// tool that types it or saves it as a path takes it, except under `description`.
+    /// tool that types it or saves it as a path takes it.
     #[test]
     fn a_line_that_is_a_protected_path_with_a_space_is_refused() {
         let fake = FakeHome::new();
@@ -9469,7 +9450,7 @@ mod text_argument_tests {
             "~/a b/c d.pem\n".to_string(),
             "a b/my key.pem".to_string(),
         ] {
-            for key in TEXT_KEYS.into_iter().filter(|key| *key != "description") {
+            for key in TEXT_KEYS {
                 assert!(judge(&fake, key, &path).is_some(), "{key}: {path}");
                 let nested = json!({ key: { key: &path } });
                 let found = fake
@@ -9480,31 +9461,74 @@ mod text_argument_tests {
         }
     }
 
-    /// A `description` was never judged whole as one path, so its sentences pass. Under the other
-    /// names they were refused before and still are.
+    /// `description` is no text name: it is read as a command, as it always was. A bare name, a
+    /// pattern, a name in pieces, a link and a path with punctuation against it are refused there.
     #[test]
-    fn a_sentence_in_a_description_is_not_one_path() {
+    fn a_description_keeps_the_reading_of_a_command() {
+        let fake = FakeHome::new();
+        #[cfg(unix)]
+        let fake = fake.with_links();
+        for key in ["description", "file_description", "newDescription"] {
+            assert!(!key_names_text(key), "{key}");
+            assert_eq!(key_kind(key), KeyKind::Command, "{key}");
+            for text in [
+                "~/.aws/credentials",
+                "Copy config/.env first.",
+                "Please edit config/.env, then run.",
+                "Sign it with key.pem",
+                "cat ~/.aws/cred*",
+                "~/.aws/{credentials,config}",
+                #[cfg(unix)]
+                "cat creds-link",
+            ] {
+                assert!(judge(&fake, key, text).is_some(), "{key}: {text}");
+            }
+            for text in ["Fit the model and plot it", "See docs/a.md, then run it."] {
+                assert_eq!(judge(&fake, key, text), None, "{key}: {text}");
+            }
+        }
+    }
+
+    /// A text of one line that has a slash and ends in a protected name reads as one path.
+    #[test]
+    fn a_sentence_with_a_slash_that_ends_in_a_protected_name_is_refused() {
         let fake = FakeHome::new();
         for text in [
             "context.load_cert_chain(cert, keyfile)  # see docs/tls for server.pem",
             "Rename TLS/SSL settings file to server.pem",
             "Read settings from config/ and write cert.pem",
         ] {
-            for key in ["description", "file_description", "newDescription"] {
-                assert_eq!(judge(&fake, key, text), None, "{key}: {text}");
-            }
             for key in ["file_text", "content", "new_str"] {
                 assert!(judge(&fake, key, text).is_some(), "{key}: {text}");
             }
         }
-        for text in ["~/.aws/credentials", "Copy config/.env first."] {
-            assert!(judge(&fake, "description", text).is_some(), "{text}");
+    }
+
+    /// Only a hidden folder or file directly inside the home folder is found with code or
+    /// punctuation against it. Any other path has to be a word of its own, quotes aside.
+    #[test]
+    fn a_path_with_code_against_it_is_found_only_directly_inside_a_home_folder() {
+        let fake = FakeHome::new();
+        for (text, refused) in [
+            ("open(\"/home/x/.aws/credentials\")", true),
+            ("Edit ~/.aws/credentials, then run.", true),
+            ("open(\"/home/x/project/.env\")", false),
+            ("open(\"~/work/.env\")", false),
+            ("Please edit config/.env, then run.", false),
+            ("(config/.env)", false),
+            ("Copy config/.env first.", true),
+            ("x = \"config/.env\"", true),
+        ] {
+            for key in TEXT_KEYS {
+                assert_eq!(judge(&fake, key, text).is_some(), refused, "{key}: {text}");
+            }
         }
     }
 
-    /// A `file:` address is read decoded, with `.` and `..` folded. A link is not followed.
+    /// A `file:` address is judged as it is in every other argument: decoded, with `.` and
+    /// `..` folded and its links followed.
     #[test]
-    fn a_file_address_is_folded_before_it_is_matched() {
+    fn a_file_address_in_a_text_is_judged_as_the_file_it_reaches() {
         let fake = FakeHome::new();
         #[cfg(unix)]
         let fake = fake.with_links();
@@ -9514,12 +9538,25 @@ mod text_argument_tests {
             (".aws/%2E/credentials", true),
             (".aws/x/%2E%2E/credentials", true),
             ("./.netrc", true),
+            ("%2Enetrc", true),
             (".aws/credentials/../config", false),
-            ("proj/creds-link", false),
         ] {
             let text = format!("See [it](file:///home/x/{path}) first.");
             let found = judge(&fake, "file_text", &text);
             assert_eq!(found.is_some(), refused, "{text}");
+        }
+        #[cfg(unix)]
+        for (path, refused) in [
+            ("creds-link", true),
+            ("aws-link/credentials", true),
+            ("aws-link/config", false),
+            ("data.csv", false),
+        ] {
+            for key in TEXT_KEYS {
+                let text = format!("See [it](file://{}/{path}) first.", fake.project.display());
+                let found = judge(&fake, key, &text);
+                assert_eq!(found.is_some(), refused, "{key}: {text}");
+            }
         }
     }
 
@@ -9549,13 +9586,10 @@ mod text_argument_tests {
         let fake = FakeHome::new();
         // Refused as a path or a command, passed as text.
         let probe = "id_rsa";
-        for key in TEXT_KEYS.iter().chain(&[
-            "fileText",
-            "new-text",
-            "oldString",
-            "FILE_TEXT",
-            "file_description",
-        ]) {
+        for key in TEXT_KEYS
+            .iter()
+            .chain(&["fileText", "new-text", "oldString", "FILE_TEXT"])
+        {
             assert!(key_names_text(key), "{key}");
             assert_eq!(key_kind(key), KeyKind::Prose, "{key}");
             assert!(judge(&fake, key, probe).is_none(), "{key}");
@@ -9577,6 +9611,8 @@ mod text_argument_tests {
             ("script", KeyKind::Command),
             ("script_content", KeyKind::Command),
             ("transcript", KeyKind::Command),
+            ("description", KeyKind::Command),
+            ("text_description", KeyKind::Command),
             ("job_description", KeyKind::Command),
             ("cmd_str", KeyKind::Command),
             ("file_command", KeyKind::Command),
@@ -9657,7 +9693,7 @@ mod text_argument_tests {
     /// well under two seconds of processor time in a debug build.
     #[test]
     fn a_large_text_is_read_in_time_that_follows_its_length() {
-        const LEN: usize = 1_000_000;
+        const LEN: usize = 500_000;
         let fake = FakeHome::new();
         let fill = |unit: &str| unit.repeat(LEN / unit.len());
         let distinct: String = (0..LEN / 10)

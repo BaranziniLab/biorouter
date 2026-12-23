@@ -423,7 +423,7 @@ slash is anchored, so reopening a store at any depth takes `**/`: `!**/.kube/con
 file reopens every kubeconfig, for the agent and for Crew, and leaves the rest of the floor
 standing (`q4_56_a_negation_reopens_one_store`).
 
-Under `BIOROUTER_PATH_ROOT` there are two global files, layered in this order: the root's own `config/.biorouterignore`, which the workspace map reads too, then the person's platform file, so a run under a root adds its own rules and never drops the person's (`global_ignore_files`, `crates/biorouter-mcp/src/secret_guard.rs:1646`). With no root, or a blank one, there is one global file, as before.
+Under `BIOROUTER_PATH_ROOT` there are two global files, layered in this order: the root's own `config/.biorouterignore`, which the workspace map reads too, then the person's platform file, so a run under a root adds its own rules and never drops the person's (`global_ignore_files`, `crates/biorouter-mcp/src/secret_guard.rs:1629`). With no root, or a blank one, there is one global file, as before.
 
 ### Screen, front app and fake input
 
@@ -496,14 +496,14 @@ Two rules decide it:
   - a command line that looks like PowerShell, which the Windows Developer shell runs
     (`looks_like_powershell`, `desktop.rs:1163`, asked at `resolve.rs:582`);
   - a tool argument whose name ends in the word `code` or `script` (`is_code_key`,
-    `desktop.rs:1176`, asked by the dispatch scan at `crates/biorouter-mcp/src/secret_guard.rs:1016`):
+    `desktop.rs:1176`, asked by the dispatch scan at `crates/biorouter-mcp/src/secret_guard.rs:1006`):
     `code`, `python_code`, `script`, `apple_script`, `appleScript`, so Compute's `code` and a
     third party's AppleScript or Python tool, but not `transcript` or `barcode`. Biorouter's own
     figure scripts are read as text, see "Free text";
   - a tool argument under any other name (`source`, `applescript`, `python`, `code_snippet`,
     `payload`, `pre`, at any depth inside objects and arrays), judged by what it says
     (`read_value`, `desktop.rs:1090`, asked through `scan_desktop_value`, `resolve.rs:1426`, at
-    `secret_guard.rs:1021`). Its lines are read in order, blank lines and comments skipped. A `#!`
+    `secret_guard.rs:1011`). Its lines are read in order, blank lines and comments skipped. A `#!`
     first line decides: a shell's makes the text a shell script, any other interpreter's makes it
     code. Otherwise a line that starts a statement makes it code (`CODE_START`, `desktop.rs:702`:
     a whole import such as `import pyautogui`, `import os, mss`, `import java.awt.Robot;` or
@@ -577,8 +577,8 @@ Two rules decide it:
       allowed on every host; under `command` it is read as a command, both ways on Windows, and
       refused there like the setup script.
     - A string that holds an object or a list as JSON text (`{"params": "{\"code\": …}"}`) is
-      read field by field the same way (`desktop_in_json`, `secret_guard.rs:1569`, asked at
-      `secret_guard.rs:1002`): a field named as a command as the command it is, a field for text a
+      read field by field the same way (`desktop_in_json`, `secret_guard.rs:1552`, asked at
+      `secret_guard.rs:992`): a field named as a command as the command it is, a field for text a
       tool writes not at all, and every other field, a code field's included, by what it says.
       Only a field named as a command gets the other secret rules inside; for the rest they read
       JSON text as the string it is, as before, so a figure's script inside a stringified payload
@@ -586,7 +586,7 @@ Two rules decide it:
       and line breaks escaped (`"\"import pyautogui\\npyautogui.screenshot()\""`), is decoded
       and read by what it says under the name it came under (`encoded_json`).
     - A program an argument names and the arguments beside it are read as one command line, the
-      secret rules included (`command_lines`, `secret_guard.rs:1512`, asked for every object of
+      secret rules included (`command_lines`, `secret_guard.rs:1495`, asked for every object of
       the call and of JSON text): a field naming a program (`program`, `executable`, `exe`,
       `binary` as a word of its name, `bin`, `prog`) is read as the command it starts, and with
       an `args`, `argv` or `arguments` field beside it as that command with those words
@@ -601,7 +601,7 @@ Two rules decide it:
     `content`, `new_str`, `old_str`, and the `text` and `value` Copilot types or sets. No
     argument of the shipped Biorouter Copilot is judged: dispatch moves each of its strings
     under `text` first (`FreeTextFields::CopilotArguments`,
-    `crates/biorouter/src/agents/extension_manager.rs:1576`), where the secret scan still
+    `crates/biorouter/src/agents/extension_manager.rs:1832`), where the secret scan still
     reads it;
   - a script file a program that reads code runs (`python3 shot.py`, `bash shot.sh`,
     `./shot.sh`, `uv run shot.py`; `refuse_desktop_scripts`, `resolve.rs:1459`, and
@@ -628,7 +628,7 @@ a named app's own Apple Events (`tell application "Music" to pause`), sounds, th
 backquoted name in it, and `python3 -m pytest`. Selenium's and Playwright's `send_keys`,
 `sendKeys` and `page.screenshot` drive the tool's own browser and stay allowed.
 
-**The refusal** (`crates/biorouter-mcp/src/secret_guard.rs:1260`) reads: "The command is
+**The refusal** (`crates/biorouter-mcp/src/secret_guard.rs:1242`) reads: "The command is
 blocked: it names {words}, which captures the screen, reads which app or window is in front or
 lists other apps' windows, or fakes clicks or key presses, and Biorouter never does that from a
 shell or a script in any chat; if the task needs it, tell the person, who can run it themselves
@@ -636,7 +636,7 @@ in a terminal." `{words}` are the words it was refused for, as the command wrote
 script file's name when the words were found in one. A word found in a here-document body gets
 the note every refusal there gets (see "Here-documents"). The refusal names no tool or
 capability, so a chat where Copilot is not offered learns nothing about it
-(`desktop_refusal_names_no_capability`, `secret_guard.rs:5162`), and no `.biorouterignore` line reopens it, because it
+(`desktop_refusal_names_no_capability`, `secret_guard.rs:5145`), and no `.biorouterignore` line reopens it, because it
 names no path for a negation to match. Biorouter Copilot's engine is started by Copilot's own
 tools directly (`spawn`, `crates/biorouter-mcp/src/computer_use/runner.rs:427`), never through a
 shell, so the rule does not touch it.
@@ -644,22 +644,22 @@ shell, so the rule does not touch it.
 **Where it holds.** Nothing changed at a call site; each door already asks the resolver:
 
 - `developer__shell`, checked before anything runs
-  (`crates/biorouter-mcp/src/developer/rmcp_developer.rs:1798`), so a background job
-  (`rmcp_developer.rs:1825`) is refused the same as a foreground command;
+  (`crates/biorouter-mcp/src/developer/rmcp_developer.rs:1949`), so a background job
+  (`rmcp_developer.rs:1975`) is refused the same as a foreground command;
 - every tool call of every extension, at dispatch (`secret_guard_denial`,
-  `crates/biorouter/src/agents/extension_manager.rs:5040`, called at `extension_manager.rs:6099`):
+  `crates/biorouter/src/agents/extension_manager.rs:5483`, called at `extension_manager.rs:6634`):
   an argument whose name says `command`, `cmd`, `script` or `shell` is read as a command
-  (`key_kind`, `crates/biorouter-mcp/src/secret_guard.rs:1383`), as is one naming a program,
+  (`key_kind`, `crates/biorouter-mcp/src/secret_guard.rs:1365`), as is one naming a program,
   alone or with its arguments beside it, one whose name ends in the word `code` or `script` as
   code, and one under any other name as code when it reads as code and as a command when it
   reads as a shell script,
   so Compute's `compute_run` and `compute_python` and a third party's tool are refused too;
 - a Code Execution script: its source is left out of the dispatch scan, but each tool call it
   makes, a nested `shell()` included, comes back through dispatch and the Developer shell's own
-  check (`extension_manager.rs:1383`);
+  check (`FreeTextFields`, `extension_manager.rs:1639`);
 - Crew: a Crew tool call passes the dispatch scan like any other, and a full-access request is
   read again against the server account before it is sent (`refuse_remote_secrets`,
-  `crates/biorouter/src/crew/mod.rs:5794`), as a `remote.shell` command and as a
+  `crates/biorouter/src/crew/mod.rs:5925`), as a `remote.shell` command and as a
   `remote.execute` argument list.
 
 Like the rest of the guard, the rule prevents accidents by a cooperative model: it reads what a
@@ -839,29 +839,34 @@ proves expensive.
 ### Free text
 
 An argument holds text when every word of its name says so (`key_names_text` in
-`secret_guard.rs`): `text`, `content`, `string` or `description`, alone or after `file`, `new` or
-`old`, as in `file_text`, `new_str` and `fileContents`. Such a text is read word by word as written
+`secret_guard.rs`): `text`, `content` or `string`, alone or after `file`, `new` or `old`, as in
+`file_text`, `new_str` and `fileContents`. `description` is not one of them: it holds the letters of
+`script`, so it is read as a command, as before. A text is read word by word as written
 (`find_denied_in_text`), with the quotes around a word taken off, and is refused when it holds:
 
 - a word that spells a protected file together with its folder (`config/.env`,
   `/srv/app/server.pem`);
-- a path from a home folder into a hidden folder or file (`~/.aws/credentials`,
-  `$HOME/.ssh/id_rsa`, `/home/x/.config/biorouter/secrets.yaml`,
+- a protected file reached through a hidden folder or file directly inside a home folder
+  (`~/.aws/credentials`, `$HOME/.ssh/id_rsa`, `/home/x/.config/biorouter/secrets.yaml`,
   `C:\Users\x\.aws\credentials`), which is found inside code and punctuation too, as in
-  `open("/home/x/.aws/credentials")`;
+  `open("/home/x/.aws/credentials")`. One deeper down is not, as in `open("~/work/.env")`;
 - one line that is such a path when all of it is taken as one path, whose name may then hold a
   space (`~/Library/Application Support/Google/Chrome/Default/Login Data`). The guard cannot tell
   that from a sentence, so a one-line text that has a slash in it and ends in a protected name
-  (`Rename TLS/SSL settings file to server.pem`) is refused too, as it was before. This reading is
-  not made under `description`, which was never read as one path;
-- a `file:` address that decodes to one, with `.` and `..` folded, or a private reviewer link.
+  (`Rename TLS/SSL settings file to server.pem`) is refused too, as it was before;
+- a `file:` address that names one, judged as in every other argument: decoded, and with its links
+  followed. A private reviewer link is refused too.
 
-Nothing in it is expanded or looked up on the disk, so a link is not followed. A bare name or a
-pattern (`.env`, `./.env`, `**/.env`, `certs/*.pem`) is allowed, and so is a project's or a system's
-file inside code (`load_dotenv("../.env")`), so a `.gitignore`, a README or a test can be written.
+Nothing else in it is expanded or looked up on the disk, so a link that a plain path names is not
+followed. A path is not tidied first either, so `~/.aws//credentials` passes. A bare name or a
+pattern (`.env`, `./.env`, `**/.env`, `certs/*.pem`) is allowed, so a `.gitignore`, a README or a
+test can be written. A project's or a system's file is refused when it is a word of its own, with or
+without quotes (`x = "config/.env"`). With punctuation or other code against it, it usually passes
+(`config/.env,` and `load_dotenv("../.env")`), but not for every name on the list
+(`open("config/.env.local")` is refused).
 
-The desktop rule never took `description`, `contents`, `new_string` and the other names it does not
-list (`is_text_key` in `desktop.rs`) for text. It still judges those by what they say: a text that
+The desktop rule never took `contents`, `new_string` and the other names it does not list
+(`is_text_key` in `desktop.rs`) for text. It still judges those by what they say: a text that
 reads as a shell script and the commands in a JSON text are read as commands there, with every rule
 for a command. Much program source reads as one, so it can still be refused under those names, as
 before. `text`, `file_text`, `content`, `new_str` and `old_str` are not judged by that rule.
@@ -969,18 +974,20 @@ inside a string the scan reads text already.
 #### What is judged inside a figure's script
 
 Read as text, a script is not judged word by word as a command is. A `text_editor` write's
-`file_text` is read the same way. Only three things in it are judged:
+`file_text` is read the same way. Only these things in it are judged:
 
 - a word with a path separator (`/` or `\`) that spells a file with its folder, as a path against
-  the deny list. A word is what whitespace separates, with quotes at its two ends taken off. A path
-  from a home folder into a hidden folder or file is also found with code around it;
-- a `file:` address anywhere in it, decoded, with `.` and `..` folded, as the path it names. A link
-  is not followed;
+  the deny list. A word is what whitespace separates, with quotes at its two ends taken off. A
+  protected file reached through a hidden folder or file directly inside a home folder is also
+  found with code around it;
+- a text of one line, which is also taken whole as one path (see "Free text" above);
+- a `file:` address anywhere in it, decoded and resolved as the path it names;
 - a private reviewer or embargo link anywhere in it.
 
-Nothing else in the script is judged: not a command (`cat`, `rm`), not a bare file name with no
-separator (`'.env'`), not a path the script puts together (`"configuration/" + ".env"`), and not
-another path joined to other code with no space. Measured on 2026-12-23:
+Nothing else in the script is judged: not a command (`cat`, `rm`), not a path the script puts
+together (`"configuration/" + ".env"`), and usually not another path joined to other code with no
+space. In a text of more than one line, a bare file name with no separator (`'.env'`) is not judged
+either. Measured on 2026-12-23:
 `const a = 'configuration/.env';` and `load("configuration/.env")` are admitted, while
 `x = '~/.ssh/id_rsa';`, `fetch('file:///srv/project/.env')` and `// from configuration/.env` are
 refused. That is enough here because the script runs only in a sandboxed page with no file access and
@@ -1227,11 +1234,11 @@ boundary against a determined adversary — the same ruling that governs
   `"credentials"`, base64, a script written a turn earlier — is invisible to a text scan. Only
   the output redaction stands behind it, and only for the formats above.
 - **A path inside a custom figure's script** is judged only as a word with a separator, so one
-  joined to other code with no space (`load("configuration/.env")`) is not seen, unless it leads
-  from a home folder into a hidden folder or file. The script runs in a sandboxed page with no file
-  access, so such a path opens nothing; see "What is judged inside a figure's script" above. Every
-  text argument is read the same way, and a file written from one can be run later. A protected name
-  with a space in it (`Login Data`) is not seen inside a longer text.
+  joined to other code with no space (`load("configuration/.env")`) is usually not seen, unless it
+  goes through a hidden folder or file directly inside a home folder. The script runs in a sandboxed
+  page with no file access, so such a path opens nothing; see "What is judged inside a figure's
+  script" above. Every text argument is read the same way, and a file written from one can be run
+  later. A protected name with a space in it (`Login Data`) is not seen inside a longer text.
 - **Recursive readers of the home folder or above, or of a store this list does not name**
   (`grep -r … ~`, `tar c ~`, `cp -r ~ /backup`, a project's `.env` under `grep -r . .`, a folder
   with only a `*.pem`) are not refused by the argument scan; refusing every recursive command in
@@ -1382,7 +1389,7 @@ BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- desktop_rule_hol
 ```
 
 The desktop tables (`desktop_refused_commands` and `desktop_ordinary_commands` in `h1_fixtures`,
-`crates/biorouter-mcp/src/secret_guard.rs:3601` and `:3863`) run every row through the dispatch
+`crates/biorouter-mcp/src/secret_guard.rs:3584` and `:3846`) run every row through the dispatch
 scan, the Developer shell's own check, and the resolver as a unix host and as a Windows host. A row
 in POSIX syntax that PowerShell and cmd do not run (`sh -c '…'`, a here-document) is asserted on a
 unix host and its Windows verdict is recorded; a program written as a Windows path with `\` is
@@ -1390,7 +1397,7 @@ asserted on a Windows host. The door tests reach the refusal through the `shell`
 foreground and as a background job, through the dispatch scan for `compute_run`, `compute_python`
 and `developer__shell`, through a script's nested `shell()`, and through a Crew request
 (`desktop_developer_shell_refuses_and_allows`,
-`crates/biorouter-mcp/src/developer/rmcp_developer.rs:3898`; `desktop_rule_holds_at_dispatch`,
+`crates/biorouter-mcp/src/developer/rmcp_developer.rs:4159`; `desktop_rule_holds_at_dispatch`,
 `crates/biorouter/src/agents/extension_manager_free_text_tests.rs:460`;
 `the_secret_guard_refuses_desktop_control_in_a_crew_request`,
 `crates/biorouter/src/crew/server_access_tests.rs:681`). No test runs a desktop command: the guard
@@ -1400,8 +1407,8 @@ installed.
 Two of the tests on tool arguments under other names judge every row through the dispatch scan as
 a unix host and as a Windows host on any machine (`find_denied_access_as_host`,
 `crates/biorouter-mcp/src/secret_guard.rs:792`), so an answer only `test (windows-latest)` would
-give shows on a Mac too: `desktop_rule_judges_values_the_second_review_found` (`:4864`) and
-`desktop_rule_reads_a_script_both_ways_on_a_windows_host` (`:4975`). The second holds the Windows
+give shows on a Mac too: `desktop_rule_judges_values_the_second_review_found` (`:4847`) and
+`desktop_rule_reads_a_script_both_ways_on_a_windows_host` (`:4958`). The second holds the Windows
 reading of a script. A `#!` line naming a shell, then `cd \`, then `scrot a.png`,
 `nircmd.exe savescreenshot a.png` or `xdotool key a` (a review's bypass of a version that took
 the `#!` line at its word on Windows) is refused on a Windows host and allowed on a unix host,
