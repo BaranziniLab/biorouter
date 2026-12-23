@@ -14,9 +14,8 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 /// The refusal, word for word: people read it, and it is listed with the job.
 const REFUSED: &str =
     "This run was not started. This schedule belongs to private work, and the model the run would \
-     have used is public. Nothing was run. To let it run on a public model from now on, choose \
-     Edit on the Scheduler page of the desktop app and save it. If it is paused, you can also \
-     resume it there.";
+     have used is public. Nothing was run. To let it run on a public model from now on, pause it \
+     and then resume it on the Scheduler page of the desktop app.";
 
 /// A skill no install has, so a run that passes the privacy checks stops at its
 /// workflow's own setup, before its model is asked anything.
@@ -93,6 +92,22 @@ impl DefaultModel {
                 "capabilities": ["completion", "tools"],
                 "model_info": {"general.architecture": "llama", "llama.context_length": 131072}
             })))
+            .mount(&server)
+            .await;
+        let answer = [
+            serde_json::json!({"message": {"role": "assistant", "content": "Done."}, "done": false}),
+            serde_json::json!({
+                "message": {"role": "assistant", "content": ""},
+                "done": true, "done_reason": "stop",
+                "prompt_eval_count": 40000, "eval_count": 1
+            }),
+        ];
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(answer.map(|l| format!("{l}\n")).concat()),
+            )
             .mount(&server)
             .await;
         let settings = settings(&[
@@ -269,9 +284,10 @@ impl Fixture {
         .await
     }
 
-    /// What the Scheduler page's two routes do for a request that carries the person's
-    /// own proof: Resume for a paused schedule, and a save without a change for any
-    /// other. The schedule as this process holds it afterwards, and as its file does.
+    /// What the Scheduler page's routes do for a request that carries the person's own
+    /// proof: Pause and then Resume when `paused` is set here, and a save without a
+    /// change otherwise. The schedule as this process holds it afterwards, and as its
+    /// file does.
     async fn pressed_by_the_person(&self, settings: &HashMap<String, String>) -> [ScheduledJob; 2] {
         self.pressed(settings, true).await
     }
@@ -298,6 +314,7 @@ impl Fixture {
         let (id, cron) = (&self.job.id, self.job.cron.clone());
         crate::config::with_config_overrides(settings.clone(), async {
             if self.job.paused {
+                scheduler.pause_schedule(id).await?;
                 scheduler.unpause_schedule_armed(id, Some(true)).await?;
             } else {
                 scheduler
@@ -315,7 +332,43 @@ impl Fixture {
         let stored = serde_json::from_str::<Vec<ScheduledJob>>(&fs::read_to_string(&file).unwrap())
             .unwrap()
             .remove(0);
+        fs::remove_file(&file).unwrap();
         [held, stored]
+    }
+
+    /// Runs it on `at_first`. While a run is refused, the person presses (Pause and
+    /// Resume, or a save) and it runs again, on `later`. The reasons the person was
+    /// given, in order, and how the run that was not refused ended.
+    ///
+    /// A press after [`REFUSED`] is the decision, and a press after any other reason
+    /// decides nothing. No refused run leaves a chat.
+    async fn reasons_until_it_starts(
+        &mut self,
+        at_first: &HashMap<String, String>,
+        later: &HashMap<String, String>,
+        resume: bool,
+    ) -> (Vec<&'static str>, Result<String>) {
+        let mut reasons = Vec::new();
+        let mut settings = at_first;
+        loop {
+            let result = self.run(settings).await;
+            let Some(reason) = refusal(&result) else {
+                return (reasons, result);
+            };
+            reasons.push(reason);
+            assert!(reasons.len() < 4, "no press lets it run: {reasons:?}");
+            assert!(self.chats_started().await.is_empty(), "{reasons:?}");
+            self.job = after_the_run(self.job.clone(), &result);
+            self.job.paused = resume;
+            settings = later;
+            for job in self.pressed_by_the_person(settings).await {
+                let decided = (reason == REFUSED).then_some(true);
+                assert_eq!(job.accepted_public_model, decided, "{reasons:?}");
+                assert_eq!(job.last_error, None, "{reasons:?}");
+                assert!(!job.paused, "{reasons:?}");
+                self.job = job;
+            }
+        }
     }
 
     /// The chats runs of this schedule started, whatever became of them.
@@ -756,7 +809,6 @@ async fn a_press_before_a_run_was_refused_decides_nothing() {
 
             fixture.job = after_the_run(fixture.job, &refused);
             fixture.job.paused = resume;
-            fs::remove_file(fixture.dir.path().join("schedule.json")).unwrap();
             for job in fixture.pressed_by_the_person(&model.settings).await {
                 assert_eq!(job.accepted_public_model, Some(true), "{label}");
                 assert_eq!(job.last_error, None, "{label}");
@@ -768,72 +820,110 @@ async fn a_press_before_a_run_was_refused_decides_nothing() {
     }
 }
 
-/// A refusal on a private default says nothing about a public model. When the person then
-/// makes a public model the default and presses, that press only takes the old reason
-/// back. The next run is refused with the reason that is true now, and the press after
-/// that one is the decision.
+/// Two presses are always enough, whatever the default model was when a run was refused
+/// and whatever it is now. A refusal that goes by a private model, or by the name of a
+/// provider that ships as private, says nothing about a public model, so the press after
+/// it only takes the reason back. When the next run needs the decision, it is refused with
+/// the reason that is true then, and the press after that one is the decision.
 #[tokio::test(flavor = "current_thread")]
-async fn a_press_after_another_refusal_does_not_decide_about_a_public_model() {
+async fn each_press_answers_the_reason_that_was_shown_and_two_are_enough() {
     let private = DefaultModel::private().await;
-    let public = DefaultModel::public().await;
-    for (maker, armed, earlier, told) in [
-        (Maker::Deleted, None, Some(true), SCHEDULED_RUN_CREATOR_GONE),
-        (
-            Maker::Deleted,
-            Some(false),
-            Some(true),
-            SCHEDULED_RUN_NEEDS_PRIVATE_REACH,
-        ),
-        (
-            Maker::NoModel { private: true },
-            None,
-            None,
-            SCHEDULED_RUN_CREATOR_GONE,
-        ),
-        (
-            Maker::NoModel { private: true },
-            Some(false),
-            None,
-            SCHEDULED_RUN_NEEDS_PRIVATE_REACH,
-        ),
-    ] {
-        for resume in [true, false] {
-            let label = format!("{maker:?}, {armed:?}, resume {resume}");
-            let mut fixture = Fixture::new(maker, armed, earlier).await;
-            let refused = fixture.run(&private.settings).await;
-            assert_eq!(refusal(&refused), Some(told), "{label}: {refused:?}");
-            fixture.job = after_the_run(fixture.job, &refused);
-            fixture.job.paused = resume;
-
-            // The default is a public model from here on. The first press.
-            for job in fixture.pressed_by_the_person(&public.settings).await {
-                assert_eq!(job.accepted_public_model, None, "{label}");
-                assert_eq!(job.last_error, None, "{label}");
-                fixture.job = job;
+    let [cloud, elsewhere] = DefaultModel::private_by_name_only().await;
+    let mut defaults = vec![("a public provider", DefaultModel::public().await), cloud];
+    // Windows does not connect to the address the last model uses.
+    if cfg!(unix) {
+        defaults.push(elsewhere);
+    }
+    let gone = SCHEDULED_RUN_CREATOR_GONE;
+    let reach = SCHEDULED_RUN_NEEDS_PRIVATE_REACH;
+    for (default, model) in &defaults {
+        let by_name = model.settings["BIOROUTER_PROVIDER"] == "ollama";
+        for (maker, armed, earlier, told, private_work) in [
+            (Maker::Deleted, None, Some(true), gone, true),
+            (Maker::Deleted, Some(false), Some(true), reach, true),
+            (Maker::NoModel { private: true }, None, None, gone, true),
+            (
+                Maker::NoModel { private: true },
+                Some(false),
+                None,
+                reach,
+                true,
+            ),
+            // Public schedules. With its chat gone, one that runs on a provider private by
+            // name needs a record that also says it may have come from a private chat.
+            (Maker::Deleted, None, None, gone, by_name),
+            (Maker::Deleted, Some(false), None, reach, by_name),
+            (Maker::NoModel { private: false }, None, None, gone, false),
+        ] {
+            let mut firsts = vec![("a private default", &private)];
+            if by_name {
+                firsts.push((default, model));
             }
-            let sent = public.requests().await;
-            let refused = fixture.run(&public.settings).await;
-            assert_eq!(refusal(&refused), Some(REFUSED), "{label}: {refused:?}");
-            assert_eq!(public.requests().await, sent, "{label}: something was sent");
-            assert!(fixture.chats_started().await.is_empty(), "{label}");
-
-            // The second press, now that the reason was given.
-            fixture.job = after_the_run(fixture.job, &refused);
-            fixture.job.paused = resume;
-            fs::remove_file(fixture.dir.path().join("schedule.json")).unwrap();
-            for job in fixture.pressed_by_the_person(&public.settings).await {
-                assert_eq!(job.accepted_public_model, Some(true), "{label}");
-                assert_eq!(job.last_error, None, "{label}");
-                fixture.job = job;
+            for (first, at_first) in firsts {
+                for resume in [true, false] {
+                    let label =
+                        format!("{first}, then {default}: {maker:?}, {armed:?}, resume {resume}");
+                    let mut fixture = Fixture::new(maker, armed, earlier).await;
+                    let before = model.requests().await;
+                    let (reasons, result) = fixture
+                        .reasons_until_it_starts(&at_first.settings, &model.settings, resume)
+                        .await;
+                    let mut want = vec![told];
+                    want.extend(private_work.then_some(REFUSED));
+                    assert_eq!(reasons, want, "{label}");
+                    assert!(result.is_ok(), "{label}: {result:?}");
+                    assert!(model.requests().await > before, "{label}: not asked");
+                    assert_eq!(fixture.chats_started().await.len(), 1, "{label}");
+                }
             }
-            let result = fixture.run(&public.settings).await;
-            assert!(result.is_ok(), "{label}: {result:?}");
-            assert!(
-                public.requests().await > sent,
-                "{label}: its model was never asked"
-            );
-            assert_eq!(fixture.chats_started().await.len(), 1, "{label}");
         }
+    }
+}
+
+/// The way out the reason names: pause the schedule and resume it. The pause keeps the
+/// reason, the resume with the person's own proof is the decision, and the next run goes.
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_schedule_that_is_paused_and_resumed_by_the_person_runs() {
+    let model = DefaultModel::public().await;
+    for (label, maker, armed, earlier) in private_work() {
+        let fixture = Fixture::new(maker, armed, earlier).await;
+        let id = fixture.job.id.clone();
+        let file = fixture.dir.path().join("schedule.json");
+        let scheduler = Scheduler::new(file.clone(), Arc::new(SessionManager::instance()))
+            .await
+            .unwrap();
+        let rows = || async {
+            let stored: Vec<ScheduledJob> =
+                serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+            [scheduler.list_scheduled_jobs().await, stored].concat()
+        };
+        let job = fixture.job.clone();
+        scheduler.add_scheduled_job(job, false).await.unwrap();
+        let refused = fixture.run(&model.settings).await;
+        assert_eq!(refusal(&refused), Some(REFUSED), "{label}");
+        let (jobs, running) = (&scheduler.jobs, &scheduler.running_tasks);
+        assert!(record_run_completion(&file, jobs, running, &id, &refused, false).await);
+
+        scheduler.pause_schedule(&id).await.unwrap();
+        for job in rows().await {
+            assert!(job.paused, "{label}");
+            assert_eq!(job.last_error.as_deref(), Some(REFUSED), "{label}");
+            assert_eq!(job.accepted_public_model, None, "{label}");
+        }
+        crate::config::with_config_overrides(model.settings.clone(), async {
+            scheduler.unpause_schedule_armed(&id, Some(true)).await?;
+            scheduler.accept_public_model(&id).await
+        })
+        .await
+        .unwrap();
+        for job in rows().await {
+            assert!(!job.paused, "{label}");
+            assert_eq!(job.last_error, None, "{label}");
+            assert_eq!(job.accepted_public_model, Some(true), "{label}");
+            let result = run(job, &model.settings).await;
+            assert!(result.is_ok(), "{label}: {result:?}");
+        }
+        assert_eq!(fixture.chats_started().await.len(), 2, "{label}");
     }
 }
 
@@ -961,73 +1051,36 @@ fn configured_addresses() -> [HashMap<String, String>; 2] {
 
 /// Only the built model knows the address a chat saved, so a run whose saved address
 /// is public is refused after its model is built and before anything is sent. The
-/// person's decision is recorded from that refusal, and the next run goes ahead.
+/// person's decision is recorded from that refusal, and the next run goes ahead. One
+/// that was last set going by a caller with only public reach is refused for that first,
+/// by its provider's name.
 #[tokio::test(flavor = "current_thread")]
 async fn private_work_saved_at_a_public_address_waits_for_the_persons_decision() {
     for configured in configured_addresses() {
-        let saved = SavedAddress::new();
-        let fixture = made_in_a_chat_saved_at(&saved.url()).await;
-        let id = fixture.job.id.clone();
-        assert_eq!(fixture.preflight(&configured, true).await, None);
-        let result = fixture.run(&configured).await;
-        assert_eq!(
-            refusal(&result),
-            Some(REFUSED),
-            "{configured:?}: {result:?}"
-        );
-
-        let file = fixture.dir.path().join("schedule.json");
-        let scheduler = Scheduler::new(file.clone(), Arc::new(SessionManager::instance()))
-            .await
-            .unwrap();
-        let stored = || -> ScheduledJob {
-            serde_json::from_str::<Vec<ScheduledJob>>(&fs::read_to_string(&file).unwrap())
-                .unwrap()
-                .remove(0)
-        };
-        let accept = || {
-            crate::config::with_config_overrides(
-                configured.clone(),
-                scheduler.accept_public_model(&id),
-            )
-        };
-        scheduler
-            .add_scheduled_job(fixture.job.clone(), false)
-            .await
-            .unwrap();
-        accept().await.unwrap();
-        assert_eq!(
-            stored().accepted_public_model,
-            None,
-            "{configured:?}: nothing had been refused, so there was nothing to decide"
-        );
-
-        let pressed = scheduler.run_now(&id).await;
-        assert!(
-            pressed
-                .as_ref()
-                .is_err_and(|error| error.to_string().contains(REFUSED)),
-            "{configured:?}: {pressed:?}"
-        );
-        assert_eq!(stored().last_error.as_deref(), Some(REFUSED));
-        assert_eq!(saved.connections(), 0, "{configured:?}: something was sent");
-        assert!(fixture.chats_started().await.is_empty(), "{configured:?}");
-
-        accept().await.unwrap();
-        assert_eq!(
-            stored().accepted_public_model,
-            Some(true),
-            "{configured:?}: the person's decision was not recorded"
-        );
-        let fixture = fixture.stopping_at_setup();
-        let error = format!(
-            "{:#}",
-            run(stored(), &configured)
-                .await
-                .expect_err("the skill is missing")
-        );
-        assert!(error.contains(MISSING_SKILL), "{configured:?}: {error}");
-        drop(fixture.dir);
+        for (armed, want) in [
+            (Some(true), &[REFUSED][..]),
+            (Some(false), &[SCHEDULED_RUN_NEEDS_PRIVATE_REACH, REFUSED]),
+        ] {
+            for resume in [true, false] {
+                let label = format!("{configured:?}, {armed:?}, resume {resume}");
+                let saved = SavedAddress::new();
+                let mut fixture = made_in_a_chat_saved_at(&saved.url())
+                    .await
+                    .stopping_at_setup();
+                for job in fixture.pressed_by_the_person(&configured).await {
+                    let early = job.accepted_public_model;
+                    assert_eq!(early, None, "{label}: nothing had been refused");
+                }
+                fixture.job.armed_with_private_reach = armed;
+                let (reasons, result) = fixture
+                    .reasons_until_it_starts(&configured, &configured, resume)
+                    .await;
+                assert_eq!(reasons, want, "{label}");
+                assert_eq!(saved.connections(), 0, "{label}: something was sent");
+                let error = format!("{:#}", result.expect_err("the skill is missing"));
+                assert!(error.contains(MISSING_SKILL), "{label}: {error}");
+            }
+        }
     }
 }
 
@@ -1124,13 +1177,8 @@ async fn resuming_a_public_schedule_whose_chat_is_gone_does_not_stop_its_runs() 
                     let label = format!("{maker:?}, resume {resume}: {job:?}");
                     assert!(!job.paused, "{label}");
                     assert_eq!(job.armed_with_private_reach, recorded, "{label}");
-                    // The private fixture answers no prompt, so what is asked there is
-                    // only that the run was not refused.
                     let result = run(job, &model.settings).await;
-                    assert_eq!(refusal(&result), None, "{label}");
-                    if recorded.is_none() {
-                        assert!(result.is_ok(), "{label}: {result:?}");
-                    }
+                    assert!(result.is_ok(), "{label}: {result:?}");
                 }
             }
         }
@@ -1182,62 +1230,6 @@ async fn resuming_private_work_on_a_public_default_keeps_the_record_of_its_origi
     assert_eq!(model.requests().await, 0, "something was sent");
 }
 
-/// The person's resume or save lets a refused public schedule run when its default
-/// model is public but its provider is private by name. The refusal goes by the name,
-/// before a provider is built, so what the press records has to answer that refusal.
-#[tokio::test(flavor = "current_thread")]
-async fn the_person_clears_a_schedule_refused_for_its_providers_name() {
-    for (label, model) in DefaultModel::private_by_name_only().await {
-        for (maker, armed, want) in [
-            (Maker::Deleted, None, SCHEDULED_RUN_CREATOR_GONE),
-            (
-                Maker::Deleted,
-                Some(false),
-                SCHEDULED_RUN_NEEDS_PRIVATE_REACH,
-            ),
-            (
-                Maker::NoModel { private: false },
-                None,
-                SCHEDULED_RUN_CREATOR_GONE,
-            ),
-        ] {
-            for resume in [true, false] {
-                let label = format!("{label}, {maker:?}, {armed:?}, resume {resume}");
-                let mut fixture = Fixture::new(maker, armed, None).await.stopping_at_setup();
-                fixture.job.paused = resume;
-                assert_eq!(
-                    fixture.preflight(&model.settings, true).await,
-                    Some(want),
-                    "{label}"
-                );
-                let sent = model.requests().await;
-                let refused = fixture.run(&model.settings).await;
-                assert_eq!(refusal(&refused), Some(want), "{label}: {refused:?}");
-                assert_eq!(model.requests().await, sent, "{label}: something was sent");
-                assert!(fixture.chats_started().await.is_empty(), "{label}");
-                fixture.job = after_the_run(fixture.job, &refused);
-
-                for job in fixture.pressed_by_the_person(&model.settings).await {
-                    fixture.job = job;
-                    assert_eq!(
-                        fixture.preflight(&model.settings, true).await,
-                        None,
-                        "{label}"
-                    );
-                    let result = fixture.run(&model.settings).await;
-                    assert_eq!(refusal(&result), None, "{label}: {result:?}");
-                    let error = format!("{:#}", result.expect_err("the skill is missing"));
-                    // Windows does not connect to the address the second model uses, so
-                    // there the run stops at its provider, after both privacy checks.
-                    if cfg!(unix) {
-                        assert!(error.contains(MISSING_SKILL), "{label}: {error}");
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// A refusal says to resume the schedule or save it again. Once the person has, it is
 /// taken off the schedule: the next run may be a day away, and until then the page would
 /// still ask for what was just done. Any other failure stays, and so does a refusal when
@@ -1263,7 +1255,6 @@ async fn the_persons_press_takes_back_the_refusal_it_answers() {
             for job in fixture.pressed_by_the_person(&model.settings).await {
                 assert_eq!(job.last_error, None, "{label}");
             }
-            fs::remove_file(fixture.dir.path().join("schedule.json")).unwrap();
             fixture.job.last_error = Some("the provider did not answer".to_string());
             for job in fixture.pressed_by_the_person(&model.settings).await {
                 assert_eq!(job.last_error, fixture.job.last_error, "{label}");
@@ -1281,7 +1272,8 @@ async fn the_persons_press_takes_back_the_refusal_it_answers() {
 }
 
 /// The other way round: a provider the person added is public by name, and private when
-/// its address is this machine. Its runs need the record, so the press writes it.
+/// its address is this machine. Its runs need the record, so the press writes it. Set to a
+/// cloud model after that refusal, or before it, it is held to the same two presses.
 ///
 /// In a process of its own: it saves a provider file.
 #[test]
@@ -1334,6 +1326,26 @@ fn the_person_clears_a_schedule_on_a_private_model_of_their_own() {
                         .expect_err("the skill is missing")
                 );
                 assert!(error.contains(MISSING_SKILL), "resume {resume}: {error}");
+            }
+        }
+
+        let mut cloud = settings(&[("BIOROUTER_MODEL", CLOUD_MODEL)]);
+        for (key, value) in &model.settings {
+            cloud.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+        let gone = SCHEDULED_RUN_CREATOR_GONE;
+        for (at_first, armed, earlier, want) in [
+            (&model.settings, None, Some(true), &[gone, REFUSED][..]),
+            (&model.settings, None, None, &[gone]),
+            (&cloud, Some(true), None, &[REFUSED]),
+        ] {
+            for resume in [true, false] {
+                let mut fixture = Fixture::new(Maker::Deleted, armed, earlier).await;
+                let (reasons, result) = fixture
+                    .reasons_until_it_starts(at_first, &cloud, resume)
+                    .await;
+                assert_eq!(reasons, want, "{armed:?}, resume {resume}");
+                assert!(result.is_ok(), "{armed:?}, resume {resume}: {result:?}");
             }
         }
     });

@@ -8433,10 +8433,9 @@ export type ScheduledJob = {
      * `Some(true)` comes from [`Scheduler::accept_public_model`] alone: the
      * daemon's routes ask for it after a save or a resume that carried the
      * person's own proof, and it records only when the last run was refused for
-     * this ([`SCHEDULED_RUN_PRIVATE_WORK`]) and the next one would be too, or when
-     * the provider of the next run ships as private and is set to a public model.
-     * A timer, a Run now, a chat, an approval card and a caller that states a
-     * private model never record it.
+     * this ([`SCHEDULED_RUN_PRIVATE_WORK`]) and the next one would be too. A timer,
+     * a Run now, a chat, an approval card and a caller that states a private model
+     * never record it.
      *
      * `None` decides nothing, and such a run is refused. It is what every row
      * written before this field reads as, and every row an older program wrote

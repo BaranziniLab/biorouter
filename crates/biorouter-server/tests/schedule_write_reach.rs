@@ -995,17 +995,33 @@ async fn a_schedules_private_work_is_changed_only_by_a_caller_that_could_reach_i
             format!("{label} without the person's proof was taken as a decision: {still:?}"),
         );
         // The person: recorded, and the run goes on to fail for want of a
-        // credential in this sandbox.
+        // credential in this sandbox. The page offers Resume once the schedule is
+        // paused, and the pause keeps the reason the resume answers.
+        if method == "POST" {
+            let pause = format!("/schedule/{id}/pause");
+            probe
+                .admitted(label, method, &pause, None, &[PROOF], 204)
+                .await;
+            let paused = probe.job(id).await;
+            probe.check(
+                paused.as_ref().is_some_and(|job| {
+                    job.paused && job.last_error.as_deref() == Some(SCHEDULED_RUN_PRIVATE_WORK)
+                }),
+                format!("the pause before {label} left {paused:?}"),
+            );
+        }
         probe
             .admitted(label, method, uri, body, &[PROOF], expected)
             .await;
-        let accepted = probe
-            .job(id)
-            .await
-            .and_then(|job| job.accepted_public_model);
+        let answered = probe.job(id).await;
         probe.check(
-            accepted == Some(true),
-            format!("{label} by the person recorded {accepted:?}"),
+            answered.as_ref().is_some_and(|job| {
+                // A save leaves a paused schedule paused, as this one is.
+                job.paused == (method == "PUT")
+                    && job.last_error.is_none()
+                    && job.accepted_public_model == Some(true)
+            }),
+            format!("{label} by the person recorded {answered:?}"),
         );
         let ran = state.scheduler().run_now(id).await;
         probe.check(
