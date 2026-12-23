@@ -29,6 +29,9 @@ const UNATTENDED: [(&str, &str); 3] = [
 ];
 /// SSH agents that ask the person before they sign, whatever OpenSSH was told.
 const ASKING_AGENTS: [&str; 4] = ["1password", "secretive", "bitwarden", "gpg-agent"];
+/// The agent OpenSSH for Windows uses where nothing names one. 1Password, Bitwarden and
+/// gpg-agent can answer at this address too, so it does not say who does ([`pipe_asks`]).
+const WINDOWS_AGENT: &str = r"\\.\pipe\openssh-ssh-agent";
 
 /// The policy refusing a route the person's SSH settings describe: its own sentence, which
 /// names the host and what it needs ("Crew SSH host … requires StrictHostKeyChecking yes; …").
@@ -66,7 +69,7 @@ pub async fn preflight(args: &[String], target: &str) -> Result<()> {
 
 /// [`preflight`], and the hosts it found on the way.
 pub(super) async fn checked_route(args: &[String], target: &str) -> Result<Vec<Hop>> {
-    tokio::time::timeout(PREFLIGHT_LIMIT, inspect_route(args, target))
+    tokio::time::timeout(PREFLIGHT_LIMIT, inspect_route(args, target, None))
         .await
         .context("Crew SSH configuration preflight timed out")?
 }
@@ -112,15 +115,19 @@ impl Hop {
     }
 
     /// Whether the agent OpenSSH would use here is one that asks the person.
-    fn agent_asks(&self, auth_sock: Option<&str>) -> bool {
+    fn agent_asks(&self, here: &AgentsHere) -> bool {
         let named = match self.agent.as_deref() {
-            None | Some("SSH_AUTH_SOCK") => auth_sock.map(str::to_owned),
+            None | Some("SSH_AUTH_SOCK") => here.auth_sock.clone(),
             Some(agent) => match agent.strip_prefix('$') {
                 Some(variable) => std::env::var(variable).ok(),
                 None => Some(agent.to_owned()),
             },
         };
         let Some(agent) = named else { return false };
+        let pipe = agent.replace('/', "\\");
+        if pipe.starts_with(r"\\.\pipe\") {
+            return (here.pipe_asks)(&pipe);
+        }
         // A person may point a plain name at one of them.
         let leads_to = std::fs::canonicalize(&agent).unwrap_or_default();
         [agent.as_str(), &leads_to.to_string_lossy()]
@@ -159,6 +166,55 @@ impl Hop {
     }
 }
 
+/// What this computer, and not the person's settings, says about SSH agents.
+struct AgentsHere {
+    /// The agent used where the settings name none.
+    auth_sock: Option<String>,
+    /// Whether the agent behind a named pipe could ask the person something.
+    pipe_asks: fn(&str) -> bool,
+}
+
+impl AgentsHere {
+    fn read() -> Self {
+        let auth_sock = std::env::var("SSH_AUTH_SOCK").ok();
+        Self {
+            auth_sock: auth_sock.or_else(|| cfg!(windows).then(|| WINDOWS_AGENT.into())),
+            pipe_asks,
+        }
+    }
+}
+
+/// Whether the agent behind a named pipe could ask the person something. Windows's own runs as a
+/// service, in session 0, where nothing can show a window; any other runs in the person's session.
+/// An agent this cannot tell about may ask, and a pipe that is not there has none.
+#[cfg(windows)]
+fn pipe_asks(pipe: &str) -> bool {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::{
+        Storage::FileSystem::SECURITY_IDENTIFICATION, System::Pipes::GetNamedPipeServerSessionId,
+    };
+    // To read is all an ordinary account may ask of Windows's agent, beside writing data. The
+    // other end may learn who opened it, and not act as them.
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .security_qos_flags(SECURITY_IDENTIFICATION)
+        .open(pipe);
+    let pipe = match opened {
+        Ok(pipe) => pipe,
+        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
+    };
+    let mut session = u32::MAX;
+    // SAFETY: the handle is open until `pipe` is dropped, and `session` is a valid place for it.
+    let told = unsafe { GetNamedPipeServerSessionId(pipe.as_raw_handle(), &mut session) } != 0;
+    !told || session != 0
+}
+
+/// Only Windows has agents behind named pipes.
+#[cfg(not(windows))]
+fn pipe_asks(_pipe: &str) -> bool {
+    false
+}
+
 fn digest(parts: &[&str]) -> String {
     let mut hash = Sha256::new();
     for part in parts {
@@ -173,11 +229,12 @@ fn digest(parts: &[&str]) -> String {
 pub(super) struct Unattended {
     /// `ssh`'s options, before the destination.
     pub(super) args: Vec<String>,
+    /// The folder `ssh` has to run in, when `args` name a settings file there by its name alone.
+    pub(super) run_in: Option<PathBuf>,
     /// The hosts in the order they are reached; the destination is the last.
     pub(super) hops: Vec<Hop>,
     /// Signing in here could ask the person for something Crew cannot switch off (a key that
-    /// wants a touch, a jump host its options cannot reach), so only a sign-in the person
-    /// already made may carry this dial.
+    /// wants a touch), so only a sign-in the person already made may carry this dial.
     pub(super) needs_sign_in: bool,
 }
 
@@ -225,39 +282,35 @@ impl Unattended {
 /// only `-F`. So a route with one is given a file in `dir` that says the same to every host and
 /// then includes the person's own settings; the first value wins, and each host is read back.
 pub(super) async fn unattended(args: &[String], target: &str, dir: &Path) -> Result<Unattended> {
-    let auth_sock = std::env::var("SSH_AUTH_SOCK").ok();
-    tokio::time::timeout(
-        PREFLIGHT_LIMIT,
-        read_unattended(args, target, dir, auth_sock.as_deref()),
-    )
-    .await
-    .context("Crew SSH configuration preflight timed out")?
+    let here = AgentsHere::read();
+    tokio::time::timeout(PREFLIGHT_LIMIT, read_unattended(args, target, dir, &here))
+        .await
+        .context("Crew SSH configuration preflight timed out")?
 }
 
 async fn read_unattended(
     args: &[String],
     target: &str,
     dir: &Path,
-    auth_sock: Option<&str>,
+    here: &AgentsHere,
 ) -> Result<Unattended> {
-    let read = |options: &[String]| {
+    let read = |options: &[String], run_in: Option<PathBuf>| {
         let mut args = options.to_vec();
         args.push(target.to_owned());
-        async move { inspect_route(&args, target).await }
+        async move { inspect_route(&args, target, run_in.as_deref()).await }
     };
     let mut told: Vec<(&str, &str)> = UNATTENDED.to_vec();
     let mut options = with_options(args, &told);
-    let mut hops = read(&options).await?;
-    if hops.iter().any(|hop| hop.agent_asks(auth_sock)) {
+    let mut hops = read(&options, None).await?;
+    if hops.iter().any(|hop| hop.agent_asks(here)) {
         told.push(("IdentityAgent", "none"));
         options = with_options(args, &told);
     }
-    let mut needs_sign_in = hops.iter().any(Hop::key_wants_a_touch);
+    let needs_sign_in = hops.iter().any(Hop::key_wants_a_touch);
+    let mut run_in = None;
     if hops.len() > 1 {
-        match config_for_every_hop(dir, &mut options, &told)? {
-            true => hops = read(&options).await?,
-            false => needs_sign_in = true,
-        }
+        run_in = config_for_every_hop(dir, &mut options, &told)?;
+        hops = read(&options, run_in.clone()).await?;
     }
     if !needs_sign_in {
         if let Some(hop) = hops.iter().find(|hop| !hop.batch_mode) {
@@ -269,6 +322,7 @@ async fn read_unattended(
     }
     Ok(Unattended {
         args: options,
+        run_in,
         hops,
         needs_sign_in,
     })
@@ -285,13 +339,16 @@ fn with_options(args: &[String], told: &[(&str, &str)]) -> Vec<String> {
     options
 }
 
-/// Give `options` a settings file that tells every host on the route `told`. False when its path
-/// is one OpenSSH cannot safely hand to a jump host's `ssh` (see [`shell_atom`]).
+/// Give `options` a settings file in `dir` that tells every host on the route `told`.
+///
+/// OpenSSH puts the file's path unquoted into the command line of a jump host's `ssh`. One that
+/// would not come through (see [`shell_atom`]), such as `C:/Users/First Last/…`, is given by its
+/// name alone. The answer is then the folder the first `ssh` has to run in; the others inherit it.
 fn config_for_every_hop(
     dir: &Path,
     options: &mut Vec<String>,
     told: &[(&str, &str)],
-) -> Result<bool> {
+) -> Result<Option<PathBuf>> {
     let at = options.iter().position(|option| option == "-F");
     let person = at.and_then(|at| options.get(at + 1)).cloned();
     let name = if told.len() > UNATTENDED.len() {
@@ -301,9 +358,11 @@ fn config_for_every_hop(
     };
     let file = dir.join(name);
     let path = native_path(&file);
-    if !shell_atom(&path) {
-        return Ok(false);
-    }
+    let (path, run_in) = if shell_atom(&path) {
+        (path, None)
+    } else {
+        (name.to_owned(), Some(dir.to_owned()))
+    };
     let mut text =
         String::from("# Written by Biorouter for the times it connects with nobody here to ask.\n");
     for (name, value) in told {
@@ -327,7 +386,7 @@ fn config_for_every_hop(
         Some(at) => options[at + 1] = path,
         None => options.splice(0..0, ["-F".into(), path]).for_each(drop),
     }
-    Ok(true)
+    Ok(run_in)
 }
 
 /// `path` as OpenSSH takes it on every system.
@@ -352,8 +411,9 @@ fn system_config() -> String {
     }
 }
 
-/// The hosts on the route, in the order they are reached, each checked on the way.
-async fn inspect_route(args: &[String], target: &str) -> Result<Vec<Hop>> {
+/// The hosts on the route, in the order they are reached, each checked on the way. `ssh` runs
+/// in the folder `run_in`, if there is one, as the dial will.
+async fn inspect_route(args: &[String], target: &str, run_in: Option<&Path>) -> Result<Vec<Hop>> {
     let config = args
         .windows(2)
         .find(|pair| pair[0] == "-F")
@@ -373,7 +433,7 @@ async fn inspect_route(args: &[String], target: &str) -> Result<Vec<Hop>> {
                 "Crew SSH cannot fork after authentication"
             )));
         }
-        let settings = resolve(&invocation)
+        let settings = resolve(&invocation, run_in)
             .await
             .with_context(|| format!("Cannot inspect Crew SSH host {host}"))?;
         if depth == 0 {
@@ -420,7 +480,7 @@ async fn inspect_route(args: &[String], target: &str) -> Result<Vec<Hop>> {
     )))
 }
 
-async fn resolve(args: &[String]) -> Result<Settings> {
+async fn resolve(args: &[String], run_in: Option<&Path>) -> Result<Settings> {
     let mut command = tokio::process::Command::new("ssh");
     command
         .arg("-G")
@@ -430,6 +490,9 @@ async fn resolve(args: &[String]) -> Result<Settings> {
         .stderr(Stdio::null())
         .kill_on_drop(true);
     crate::subprocess::prepare_agent_child_command(&mut command);
+    if let Some(dir) = run_in {
+        command.current_dir(dir);
+    }
     let mut child = command.spawn()?;
     let mut bytes = Vec::new();
     child
@@ -954,6 +1017,14 @@ mod tests {
         args.get(at + 1).cloned()
     }
 
+    /// A computer whose settings name no agent, but for `auth_sock`.
+    fn agents(auth_sock: Option<&str>) -> AgentsHere {
+        AgentsHere {
+            auth_sock: auth_sock.map(str::to_owned),
+            pipe_asks: |_| false,
+        }
+    }
+
     #[tokio::test]
     async fn every_jump_host_gets_the_unattended_options() {
         let root = fixture_tempdir();
@@ -963,7 +1034,7 @@ mod tests {
             &["-F".into(), person.clone()],
             "target",
             root.path(),
-            Some("/tmp/agent.sock"),
+            &agents(Some("/tmp/agent.sock")),
         )
         .await
         .unwrap();
@@ -974,8 +1045,9 @@ mod tests {
         // What each host's own `ssh` reads, given only the `-F` that reaches it.
         let file = argument_after(&route.args, "-F").unwrap();
         assert_ne!(file, person);
+        assert_eq!(route.run_in, None);
         for host in ["gate-a", "gate-b", "target"] {
-            let settings = resolve(&["-F".into(), file.clone(), host.into()])
+            let settings = resolve(&["-F".into(), file.clone(), host.into()], None)
                 .await
                 .unwrap();
             for (name, value) in [
@@ -991,15 +1063,30 @@ mod tests {
             }
             assert!(!settings.contains_key("identityagent"), "{host}");
         }
+    }
 
-        // A file whose path cannot be handed on safely: only a live sign-in may carry it.
+    /// `ssh` puts the path of its settings file into a command line for the jump host's `ssh`,
+    /// where a space ends it. Many Windows accounts are `C:\Users\First Last`.
+    #[tokio::test]
+    async fn a_space_in_the_settings_folder_does_not_keep_a_jump_host_from_them() {
+        let root = fixture_tempdir();
+        let config = asking_config(root.path(), "gate-a", "ConnectTimeout 600");
         let spaced = root.path().join("First Last");
         fs::create_dir(&spaced).unwrap();
-        let route = read_unattended(&["-F".into(), person], "target", &spaced, None)
+        let args = ["-F".into(), config_argument(&config)];
+        let route = read_unattended(&args, "target", &spaced, &agents(None))
             .await
             .unwrap();
-        assert!(route.needs_sign_in);
+        assert!(!route.needs_sign_in, "no sign-in would make a difference");
         assert_eq!(route.hops.len(), 3);
+        let file = argument_after(&route.args, "-F").unwrap();
+        assert!(shell_atom(&file), "{file}");
+        for host in ["gate-a", "gate-b", "target"] {
+            let args = ["-F".into(), file.clone(), host.into()];
+            let settings = resolve(&args, route.run_in.as_deref()).await.unwrap();
+            assert_eq!(settings.get("batchmode").unwrap(), "yes", "{host}");
+            assert_eq!(settings.get("user").unwrap(), "test", "{host}");
+        }
     }
 
     #[tokio::test]
@@ -1016,12 +1103,12 @@ mod tests {
             let root = fixture_tempdir();
             let config = asking_config(root.path(), "gate-a", extra);
             let args = ["-F".into(), config_argument(&config)];
-            let route = read_unattended(&args, "target", root.path(), auth_sock)
+            let route = read_unattended(&args, "target", root.path(), &agents(auth_sock))
                 .await
                 .unwrap();
             let file = argument_after(&route.args, "-F").unwrap();
             for host in ["gate-a", "gate-b", "target"] {
-                let settings = resolve(&["-F".into(), file.clone(), host.into()])
+                let settings = resolve(&["-F".into(), file.clone(), host.into()], None)
                     .await
                     .unwrap();
                 assert_eq!(settings.get("identityagent").unwrap(), "none", "{host}");
@@ -1032,10 +1119,42 @@ mod tests {
         let root = fixture_tempdir();
         let config = asking_config(root.path(), "gate-a", "Compression no");
         let args = ["-F".into(), config_argument(&config)];
-        let route = read_unattended(&args, "target", root.path(), Some("/tmp/agent.sock"))
+        let sock = agents(Some("/tmp/agent.sock"));
+        let route = read_unattended(&args, "target", root.path(), &sock)
             .await
             .unwrap();
         assert!(!route.args.contains(&"IdentityAgent=none".to_owned()));
+    }
+
+    /// Windows gives every agent the same address, so what answers there decides, and not only
+    /// where the person named an agent.
+    #[tokio::test]
+    async fn what_answers_as_the_windows_agent_is_asked_only_if_it_asks_nobody() {
+        let named = format!("IdentityAgent {}", WINDOWS_AGENT.replace('\\', "/"));
+        for (extra, auth_sock) in [
+            ("Compression no", Some(WINDOWS_AGENT)),
+            (named.as_str(), None),
+        ] {
+            let asks: [(fn(&str) -> bool, bool); 2] =
+                [(|pipe| pipe == WINDOWS_AGENT, true), (|_| false, false)];
+            for (pipe_asks, no_agent) in asks {
+                let root = fixture_tempdir();
+                let config = asking_config(root.path(), "gate-a", extra);
+                let args = ["-F".into(), config_argument(&config)];
+                let here = AgentsHere {
+                    pipe_asks,
+                    ..agents(auth_sock)
+                };
+                let route = read_unattended(&args, "target", root.path(), &here)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    route.args.contains(&"IdentityAgent=none".to_owned()),
+                    no_agent,
+                    "{extra}"
+                );
+            }
+        }
     }
 
     #[tokio::test]
@@ -1045,7 +1164,8 @@ mod tests {
         let extra = format!("IdentityFile {}", shell_config_path(&key));
         let config = asking_config(root.path(), "gate-b", &extra);
         let args = ["-F".into(), config_argument(&config)];
-        let read = || read_unattended(&args, "target", root.path(), None);
+        let here = agents(None);
+        let read = || read_unattended(&args, "target", root.path(), &here);
         fs::write(&key, "private").unwrap();
         fs::write(root.path().join("id_touch.pub"), "ssh-ed25519 AAAA test").unwrap();
         assert!(!read().await.unwrap().needs_sign_in);
@@ -1072,6 +1192,7 @@ mod tests {
         };
         let route = Unattended {
             args: Vec::new(),
+            run_in: None,
             hops: vec![hop("gate"), hop("gate"), hop("hpc")],
             needs_sign_in: false,
         };
@@ -1093,7 +1214,7 @@ mod tests {
             let root = fixture_tempdir();
             let config = asking_config(root.path(), "target", extra);
             let args = ["-F".into(), config_argument(&config)];
-            let route = read_unattended(&args, "target", root.path(), None)
+            let route = read_unattended(&args, "target", root.path(), &agents(None))
                 .await
                 .unwrap();
             let last = route.hops.last().unwrap();

@@ -560,6 +560,9 @@ fn unattended_command(c: &Connection, route: &Unattended) -> tokio::process::Com
     command
         .env("SSH_ASKPASS", "")
         .env("SSH_ASKPASS_REQUIRE", "never");
+    if let Some(dir) = &route.run_in {
+        command.current_dir(dir);
+    }
     command
 }
 
