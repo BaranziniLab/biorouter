@@ -480,7 +480,9 @@ isolated world, where the page's scripts cannot reach it. It reads the page; wha
 (`a2ui/secretWords.ts`). The words are data,
 `crates/biorouter-mcp/src/protected_fields/words.json`. Biorouter Copilot and the server's half of the
 drawn questions read the same file in Rust (`protected_fields/mod.rs`, `protected_fields/forms.rs`,
-`a2ui/validate.rs`).
+`a2ui/secret_words.rs`). A drawn question also keeps to an older list of words. What that list
+refuses is drawn only when it is the plain name of an ordinary thing
+([Asking](../a2ui/asking.md)).
 
 The rule decides by the kind of form first and by words second. First match wins:
 
@@ -492,7 +494,10 @@ The rule decides by the kind of form first and by words second. First match wins
    "Employee PIN", "Card number on file" and "REDCap token" ask for one, "Pin site infection",
    "Token number", "Study card number" and "How often do you change your password?" do not. Neither does
    a question about when, how often or whether: "Password last changed (date)", "Passcode attempts",
-   "Verification code received (Y/N)". Neither does a type ("Pin type"), though "Type your PIN" asks.
+   "Verification code received (Y/N)". Neither does a type, at the end of a name ("Pin type", "Token
+   type 2") or before "of" ("Type of password", "Types of access token"). Anywhere else "type" tells
+   the person what to do, so "Type your PIN", "Password (type here)" and "API key - type it here" ask.
+   So does "Type of password (enter your password)", which goes on to ask for it.
    Words that ask the reader to hand it over do: "Can you share the password with me?". The secret
    itself has to be what is asked for (`isHandedOver`), so "Can you share your thoughts on passwords?"
    and "What is the secret to a long life?" do not. "PIN" in
@@ -518,7 +523,7 @@ What makes a form one of the three (`formOf` in `protectedWords.ts`, `forms.rs` 
 
 | Kind | It is one when |
 |---|---|
-| Sign-in, sign-up or password form | It has a password box with a user name or email box, a second password box, or a sign-in, sign-up or reset action, whatever else it asks. (Where nothing in the page holds the boxes together, a user name box or a second password box counts only up to twelve boxes and without a **Save** button.) Or it asks at most three things the rule cannot place, and has a password box and a button that sends it, or a user name or email box with such an action. A heading or a button that sets, changes or resets a password, a passcode or a PIN is such an action. A PIN counts there only in capitals or as "pin code": **Set pin** is for a map and **Change pin** for a bone. |
+| Sign-in, sign-up or password form | It has a password box with a user name or email box, a second password box, or a sign-in, sign-up or reset action, whatever else it asks. (Where nothing in the page holds the boxes together, a user name box or a second password box counts only up to twelve boxes and without a **Save** button.) Or it asks at most three things the rule cannot place, and has a password box and a button that sends it, or a user name or email box with such an action. A heading or a button that sets, changes or resets a password, a passcode or a PIN is such an action. A PIN counts there only in capitals or as "pin code", and then with any word that sets one, in any order: "New PIN", "PIN: set a new one", "Forgot your PIN?". **Set pin** is for a map and **Change pin** for a bone. |
 | Verification step | Its heading or the text near it says that a code was sent, asks for a code and nothing more ("Enter the 6-digit code") or for the one on something of the person's ("Enter the code shown on your phone"), tells the person to use an authenticator or has it as its whole heading ("Use your authenticator", "Authenticator app"), or asks for two-factor or two-step verification or to confirm who you are ("Confirm identity"). It asks at most three things, split boxes counting as one. "Two-factor ANOVA", "Authenticator use: not applicable", "Check your phone is charged", "Enter the code shown on the kit" and "Enter the 3-digit code" say none of these. |
 | Payment form | It asks for a card number or a security code, or has a button that pays. Or it has a box for an expiry date or a "CVC" with a second sign of a card, such as a box called "Card information". The two boxes together are one beside a price. Without a price they are one when the date is written "MM / YY" or the rule can place every other box, and no word such as "lumen" or "lot" speaks of a catheter. **Place order**, **Check out**, **Purchase** and **Donate** count only beside a price, an amount to give or a card: a ward orders tests and checks out samples with the same words. With a button that pays and a box for a card, it is a payment form whatever else it asks. With two boxes for a card it is one up to twelve boxes, unless its button is **Save**. With one sign it is one while it asks at most three things the rule cannot place. |
 
@@ -607,7 +612,9 @@ TypeScript only. How the rule compares with the one before it is measured in
     fact. `browser_type` stops after the first character.
   - The text of a page's own `alert` is not checked while it blocks the page.
   - "Recovery phrase of the breathing test" is still refused, and so is a surgical pin in capitals
-    ("Tibial PIN"). A "Publishable key" is not, because such a key is public.
+    ("Tibial PIN"). A heading all in capitals about such a pin, with a word such as "new" or "change"
+    ("CHANGE PIN SITE DRESSING"), makes a password form. A "Publishable key" is not refused, because such
+    a key is public.
 
 `browser_click` on a node that is not an `<a>` with an `http` or `https` `href` to the page's own
 origin (and no `download` attribute) needs the act grant. Main finds this out when it resolves the

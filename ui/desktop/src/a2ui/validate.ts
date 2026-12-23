@@ -2,7 +2,7 @@ import catalog from '../../../../crates/biorouter-mcp/src/a2ui/catalog.json';
 import { cellText, labelFor } from './ask/ask';
 import { check, owns, pointer, record, safeKey } from './data';
 import { plainText } from './plainText';
-import { asksForAccount, labelAsksForSecret, nameAsksForSecret } from './secretWords';
+import { labelAsksForSecret, nameAsksForSecret } from './secretWords';
 import { CATALOG_ID, VERSION, type Component, type Surface } from './protocol';
 
 // The local catalog uses a small, closed subset of JSON Schema. Interpret
@@ -162,7 +162,7 @@ const SECRET_PATH = new RegExp(paths, 'i');
 
 /** Quotes the words, so a person can tell the model which question of a long form to leave out. */
 function refuseSecret(words: unknown, isSecret: (words: string) => boolean) {
-  if (typeof words !== 'string' || (!isSecret(words) && !asksForAccount(words))) return;
+  if (typeof words !== 'string' || !isSecret(words)) return;
   const line = plainText(words).replace(/\s+/g, ' ').trim();
   // One that holds a key itself is not repeated.
   const quoted = KEY.test(line) ? '' : `: "${Array.from(line).slice(0, 80).join('')}"`;

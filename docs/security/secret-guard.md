@@ -1226,8 +1226,12 @@ questions Biorouter draws in a chat ([Asking](../a2ui/asking.md)). It looks at t
 A question drawn in a chat has no form around it to go by, and its answer is kept in the chat, so the
 words are stricter there. "Study PIN" and "Participant PIN" are ordinary fields of a page, where they are
 study numbers, and are refused in a drawn question. So is asking for a secret in a longer sentence ("Can I
-have your password so I can sign in?"), which counts on a page too. A refused question is named in the
-refusal.
+have your password so I can sign in?"), which counts on a page too. A question about habits ("How often
+do you change your password?") is ordinary on a page and refused in a chat. The list of English words
+that decided there until 1.96.1 still holds. What it refuses is drawn only when it is the plain name of a
+thing the rule takes for ordinary and the words right beside the listed one say so, such as "Pin site
+infection". "What is the password policy" is a question without its mark and "Patient credit card number"
+is still a card number, so both are refused. A refused question is named in the refusal.
 
 ### How the protected field rule was measured
 
@@ -1275,18 +1279,30 @@ errors. They show where the new rule lets go:
 | Sign-in form, code step | 72 | "Time to enter your password or email" and the like |
 | Payment form | 64 | The same |
 | Data entry form | 14,658 | More than half begin with "Last time", "Duration" and other words for when or how long. The rest are two things in one label ("Date and PIN"), "history", "count" or "hours" after the name, "CVC" (a catheter), and a PIN, a code or a card number with words the rule does not know as a note ("PIN last 4 digits") |
-| Question drawn in a chat | 6,623 of the 35,190 refused before | Nearly all say when, how often or how long ("Last time password", "Password history"). The other 45 are "Card number for your visit date" and "Date and PIN entry" with other beginnings |
+| Question drawn in a chat | 1,328 of the 35,190 refused before | 992 begin with "Last time", "Time of entry" or "Duration", and 336 end in "history", "count" or "hours" ("Password history") |
 
 This is how "Password (change it after login)" and "PIN sent to your phone" were found, which both sets
 had missed.
 
 The words were also put to the questions Biorouter draws as they are written in the sets and in
-`cases.json`. Of 522 labels that ask for a secret, or that `cases.json` says a drawn question may not
-have, 279 were refused before and 469 are now, and none that was refused before is drawn now. Of the 680
-other study questions, 114 were refused before and 11 are now: two about a secret ballot, two about a
-surgical pin, "Clothes pin task, seconds", "Mfa value of white matter", "Totp of the assay", "Passwords
-forgotten this week", "Trouble remembering a PIN or password", "Which password tips did you find useful?"
-and the breathing test.
+`cases.json`. Of 543 labels that ask for a secret, 300 were refused before and 490 are now, and none
+that was refused before is drawn now. Of the 750 other labels, study questions and names that the rule
+for a page leaves alone, 182 were refused before and 105 are now. Of those 105:
+
+- 29 ask for a card, a PIN, an account, a password or credentials beside a word that the rule for a page
+  takes for a study's: "Patient credit card number", "Debit PIN entry", "Number of the bank account",
+  "Staff credentials for REDCap".
+- Most of the others are about how people treat passwords ("Do you use a password manager?", "What is the
+  password policy"), speak to the person or tell them something ("Password policy (enter below)").
+- The rest hold a word of the list by chance: two about a secret ballot, a few about a surgical pin ("Pin
+  max 3 mm"), "Clothes pin task, seconds", "Mfa value of white matter", "Scorecard number" and the
+  breathing test among them.
+- Seven were drawn before: questions about habits in Spanish, French, German and Portuguese, which the old
+  list could not read.
+
+One test in TypeScript and one in Rust check that no question the list refuses is drawn unless it is a
+plain name. They ask it of the words in `corpus.json` and `cases.json` and of over 5,000 put together from
+the list.
 
 The kept set is `corpus.json` in `crates/biorouter-mcp/src/protected_fields/`, without the breathing test
 and "Publishable key". Beside it, `cases.json` has the answers for single labels, forms and pages. The
@@ -1331,8 +1347,11 @@ boundary against a determined adversary — the same ruling that governs
   vague labels such as "Code", "Card" and "Enter the 6-digit code" are drawn as questions, as before, and
   so are "Study card number" and "Insurance card number". The other way round, "Recovery phrase of the
   breathing test" is refused, and so is a surgical pin written in capitals ("Tibial PIN"), because a name
-  that ends in "PIN" is read as asking for one. The browser's own limits are listed in
-  [Protected fields, one rule](../desktop-ui/built-in-browser.md#protected-fields-one-rule).
+  that ends in "PIN" is read as asking for one. A page headed "NEW PIN SITE" in capitals is taken for a
+  password form. A chat cannot draw a survey about passwords or PINs as a form: "How often do you change
+  your password?" is refused there, and so is a question that only sounds like it ("Is there a family
+  secret you never told?"). The agent can ask such a question in words. The browser's own limits are
+  listed in [Protected fields, one rule](../desktop-ui/built-in-browser.md#protected-fields-one-rule).
 - **An array assignment** (`A=(~/.aws/cred*)`, then `cat "$A"`) is not read as one. Its
   parentheses are read as a zsh glob qualifier and dropped, so the elements are never judged,
   though bash and zsh glob them and `$A` names the first. Found by reading on 2026-12-03, not yet

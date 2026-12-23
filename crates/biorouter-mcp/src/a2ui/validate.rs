@@ -1,6 +1,6 @@
 use super::answer::{cell, choices, label_for};
+use super::secret_words::{label_asks_for_secret, name_asks_for_secret};
 use super::{Checked, Refusal, CATALOG, MAX_DEPTH};
-use crate::protected_fields;
 use crate::untrusted_text::plain_text;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -176,29 +176,18 @@ pub(super) fn resolve(
     Ok(())
 }
 
-/// What no question asks for or suggests. The words for a password, a code, a card and a key are
-/// [`crate::protected_fields`], the ones the Biorouter Browser and Biorouter Copilot go by, so
-/// "Pin site infection" and "Study card number" are questions like any other. A form has only its
-/// labels to go by, so they are read more strictly than a page's. The catalog's `neverAsked`, which
-/// the app reads too, adds identity numbers and the shapes of keys and secret files. This is an
-/// extra check for what is plainly a secret. A model that asks in other words is why a key shape in
-/// an answer is held back as well, and the secret guard still refuses to read a protected file.
+/// The shapes of keys and secret files, which no question suggests. What its words may not ask for is
+/// in `secret_words.rs`; the app reads the catalog's `neverAsked` too. This is an extra check for what
+/// is plainly a secret. A model that asks in other words is why a key shape in an answer is held back
+/// as well, and the secret guard still refuses to read a protected file.
 struct NeverAsked {
-    label_parts: Vec<&'static str>,
-    label_words: Vec<&'static str>,
     key: Regex,
     path: Regex,
 }
 
 static NEVER_ASKED: LazyLock<NeverAsked> = LazyLock::new(|| {
-    let words = |key: &str| {
-        let words = list(&CATALOG["neverAsked"][key]).iter();
-        words.filter_map(Value::as_str).collect()
-    };
     let pattern = |key: &str| CATALOG["neverAsked"][key].as_str().expect("a pattern");
     NeverAsked {
-        label_parts: words("labelParts"),
-        label_words: words("labelWords"),
         key: Regex::new(pattern("keys")).expect("a valid pattern"),
         path: Regex::new(&format!("(?i){}", pattern("paths"))).expect("a valid pattern"),
     }
@@ -238,29 +227,20 @@ fn no_secret_asked(c: &Value) -> Result<(), Refusal> {
 
 /// Words a person reads: a label, a question, a note.
 fn input_label(value: &Value) -> Result<(), Refusal> {
-    asked(value, protected_fields::form_asks_for_secret)
+    asked(value, label_asks_for_secret)
 }
 
 /// The name a model gives a field, which can say more than its label.
 fn input_name(value: &Value) -> Result<(), Refusal> {
-    asked(value, |name| {
-        protected_fields::protected_identifier(name).is_some()
-    })
+    asked(value, name_asks_for_secret)
 }
 
 /// Refuses words that ask for a secret, and quotes them, so the model knows which question of a
 /// long form to leave out. A label that holds a key itself is not repeated.
 fn asked(value: &Value, is_secret: fn(&str) -> bool) -> Result<(), Refusal> {
     let label = plain_text(value.as_str().unwrap_or_default(), false);
-    let lower = label.to_lowercase();
-    let words: Vec<&str> = lower.split(|c: char| !c.is_ascii_alphanumeric()).collect();
-    let joined = words.concat();
-    let never = &*NEVER_ASKED;
-    if is_secret(&label)
-        || never.label_parts.iter().any(|&part| joined.contains(part))
-        || words.iter().any(|word| never.label_words.contains(word))
-    {
-        if never.key.is_match(&label) {
+    if is_secret(&label) {
+        if NEVER_ASKED.key.is_match(&label) {
             return Err(CREDENTIALS.into());
         }
         let line = label.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -613,8 +593,8 @@ mod tests {
             serde_json::from_str(include_str!("../protected_fields/cases.json")).unwrap();
         let rows = |key: &str| cases["words"][key].as_array().unwrap().clone();
         let form = |key: &str| cases["words"]["form"][key].as_array().unwrap().clone();
-        // "Study PIN" is a question of a page, and refused here.
-        let refused = form("protected");
+        // "Study PIN" and a question about habits are questions of a page, and refused here.
+        let refused = [form("protected"), form("drawnOnly")].concat();
         for label in rows("ordinary") {
             assert!(
                 input_label(&label).is_ok() != refused.contains(&label),
@@ -627,14 +607,15 @@ mod tests {
         for label in form("ordinary") {
             assert_eq!(input_label(&label), Ok(()), "{label}");
         }
-        for label in form("protected") {
+        for label in refused {
             assert!(input_label(&label).is_err(), "{label}");
         }
         for row in rows("protectedNames") {
             assert!(input_name(&row["text"]).is_err(), "{}", row["text"]);
         }
         for name in rows("ordinaryNames") {
-            assert_eq!(input_name(&name), Ok(()), "{name}");
+            let refused = name == "otp_enrolled";
+            assert_eq!(input_name(&name).is_err(), refused, "{name}");
         }
         for label in [
             "Your credentials",

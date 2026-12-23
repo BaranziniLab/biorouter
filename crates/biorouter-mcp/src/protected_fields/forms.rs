@@ -137,6 +137,7 @@ struct Lists {
     signature: Set,
     signs_on: Set,
     set_password: Phrases,
+    sets_pin: Set,
     verifying: Phrases,
     verify_whole: Phrases,
     verify_tail: Set,
@@ -324,15 +325,19 @@ fn any_after(after: &[String], _: &Phrase) -> bool {
         .is_none_or(|word| LISTS.sign_in_after.has(word))
 }
 
-/// "Reset password", "Change PIN", "Set pin code". A pin that is not in capitals is on a map.
+/// "Reset password", "Change PIN", "Your new PIN", "Set pin code". A PIN is one in capitals or with
+/// "code" after it, and any word that sets one will do, wherever it stands. A pin that is neither is
+/// in a bone or on a map.
 fn sets_secret(text: &str) -> bool {
-    let written = split(&folded(text));
-    begins(text, &LISTS.set_password, |after, phrase| {
-        let pin = phrase.iter().position(|word| word == "pin");
-        let secret = |i: usize| written.get(i).is_some_and(|word| word == "PIN");
-        any_after(after, phrase)
-            && (pin.is_none_or(secret) || phrase.iter().any(|word| word == "code"))
-    })
+    let (written, all) = (split(&folded(text)), tokens(text));
+    let capitals = |i: usize| matches!(written.get(i).map(String::as_str), Some("PIN" | "PINs"));
+    let code = |i: usize| all[i] == "pin" && all.get(i + 1).is_some_and(|word| word == "code");
+    LISTS.sets_pin.any(&all) && (0..all.len()).any(|i| capitals(i) || code(i))
+        || begins(text, &LISTS.set_password, |after, phrase| {
+            let pin = phrase.iter().position(|word| word == "pin");
+            any_after(after, phrase)
+                && (pin.is_none_or(capitals) || phrase.iter().any(|word| word == "code"))
+        })
 }
 
 /// "Log in to the study", "Create an account for the study"; not "Sign in for your visit".

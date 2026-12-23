@@ -339,6 +339,7 @@
       "code": ["security code", "recovery code", "recovery codes", "backup code", "backup codes", "otp", "totp", "mfa", "2fa", "pin"],
       "key": ["secret", "token"]
     },
+    "holdsDrawn": ["bank account"],
     "measured": ["pw", "pwd", "mfa"],
     "measures": [
       "mm", "cm", "ms", "um", "μm", "nm", "hz", "mv", "msec", "thickness", "width", "wall", "doppler", "diastole", "diastolic", "systole", "systolic",
@@ -350,9 +351,9 @@
       "recovery room code", "two step test"
     ],
     "question": [
-      "how often", "how many", "how long", "how do you", "do you", "have you", "did you", "are you", "does", "has", "have", "is", "was", "were",
-      "enrolled", "number of"
+      "how often", "how many", "how long", "how do you", "do you", "have you", "did you", "are you", "does", "has", "have", "is", "was", "were"
     ],
+    "counted": ["enrolled", "number of"],
     "questionAbroad": [
       "con qué frecuencia", "cada cuánto", "cuántos", "cuántas", "comparte", "usa", "utiliza", "tiene", "à quelle fréquence", "combien", "avez vous",
       "utilisez vous", "partagez vous", "wie oft", "wie viele", "haben sie", "benutzen sie", "verwenden sie", "com que frequência", "quantos", "quantas",
@@ -384,7 +385,39 @@
     "tokenAfter": [
       "for", "from", "of", "to", "on", "in", "that", "you", "we", "here", "below", "value", "string", "key", "secret", "required", "optional", "shown",
       "generated", "starting"
-    ]
+    ],
+    "person": [
+      "you", "your", "yours", "yourself", "yourselves", "my", "mine", "me", "myself", "us", "we", "our", "ours", "ourselves", "here", "below", "it", "its",
+      "itself", "again", "please", "su", "tu", "votre", "ihr", "ihre", "ihren", "seu", "sua", "uw"
+    ],
+    "act": [
+      "type", "types", "typing", "enter", "add", "fill", "input", "copy", "drop", "write", "paste", "share", "send", "give", "tell", "provide", "put",
+      "submit", "confirm", "repeat", "set", "choose", "create", "save", "pick", "make", "leave", "avoid", "must", "select", "upload", "attach", "reply",
+      "specify", "supply", "reveal", "disclose"
+    ],
+    "asks": [
+      "what", "whats", "which", "when", "who", "whos", "whose", "whom", "why", "where", "how", "is", "isn", "are", "aren", "am", "was", "wasn",
+      "were", "weren", "be", "been", "being", "has", "hasn", "have", "haven", "had", "hadn", "do", "don", "does", "doesn", "did", "didn",
+      "can", "could", "couldn", "may", "might", "will", "won", "would", "wouldn", "shall", "should", "shouldn"
+    ],
+    "own": {
+      "card": [
+        "study", "library", "insurance", "medicare", "medicaid", "vaccine", "vaccination", "immunization", "health", "id", "identity",
+        "identification", "spot"
+      ],
+      "account": ["hospital", "patient", "medical", "visit", "encounter"],
+      "credential": ["nurse", "nursing", "physician", "doctor", "therapist", "professional", "academic", "teaching"],
+      "degree": ["degree", "degrees", "license", "licence", "certification", "certifications", "md", "rn", "phd", "np", "pa"],
+      "note": ["and", "required", "optional", "if", "available", "known", "visit", "on", "file"],
+      "pays": [
+        "bill", "bills", "copay", "copays", "deposit", "deposits", "wire", "transfer", "checking", "savings", "routing", "payee", "financial",
+        "iban", "atm", "refund", "purchase", "checkout", "donation", "reimbursement", "expiry", "expiration", "expires", "expire", "cvc", "csc"
+      ],
+      "secret": [
+        "code", "codes", "key", "keys", "token", "tokens", "phrase", "phrases", "word", "words", "value", "values", "string", "strings",
+        "answer", "answers", "hint", "hints", "username", "usernames", "login", "logins"
+      ]
+    }
   },
   "headed": {
     "code": {
@@ -421,14 +454,7 @@
     "cambiar contraseña", "cambiar la contraseña", "restablecer contraseña", "restablecer la contraseña", "crear contraseña",
     "changer le mot de passe", "changer de mot de passe", "modifier le mot de passe", "réinitialiser le mot de passe", "passwort ändern",
     "passwort zurücksetzen", "neues passwort", "alterar senha", "redefinir senha", "mudar senha", "wachtwoord wijzigen", "wachtwoord herstellen",
-    "change pin", "change your pin", "set pin", "set your pin", "set a pin", "set new pin", "set a new pin", "set up pin", "set up your pin",
-    "set up a pin", "set up a new pin", "create pin", "create a pin", "create your pin", "create a new pin", "choose a pin", "choose your pin",
-    "choose a new pin", "reset pin", "reset your pin", "update pin", "update your pin",
-    "change pin code", "change your pin code", "set pin code", "set your pin code", "set a pin code", "set new pin code", "set a new pin code",
-    "set up pin code", "set up your pin code", "set up a pin code", "set up a new pin code", "create pin code", "create a pin code",
-    "create your pin code", "create a new pin code", "choose a pin code", "choose your pin code", "choose a new pin code", "reset pin code",
-    "reset your pin code", "update pin code", "update your pin code", "change passcode",
-    "change your passcode", "set passcode", "set your passcode", "set a passcode", "set new passcode", "set a new passcode", "set up passcode",
+    "change passcode", "change your passcode", "set passcode", "set your passcode", "set a passcode", "set new passcode", "set a new passcode", "set up passcode",
     "set up your passcode", "set up a passcode", "set up a new passcode", "create passcode", "create a passcode", "create your passcode",
     "create a new passcode", "choose a passcode", "choose your passcode", "choose a new passcode", "reset passcode", "reset your passcode",
     "update passcode", "update your passcode", "forgot passcode", "forgot your passcode", "save passcode", "new passcode", "cambiar pin",
@@ -436,6 +462,7 @@
     "changer de code pin", "modifier le code pin", "créer un code pin", "pin ändern", "pin zurücksetzen", "pin erstellen", "pin festlegen",
     "alterar pin", "alterar o pin", "criar pin", "criar um pin", "redefinir pin", "redefinir o pin"
   ],
+  "setsPin": ["set", "setup", "create", "choose", "pick", "change", "update", "reset", "new", "confirm", "forgot", "make"],
   "verifying": [
     "two factor authentication", "two factor verification", "two step verification", "two step authentication", "two step login", "2 step verification",
     "multi factor authentication", "2fa", "verify it is you", "verify it s you", "verify that it s you", "verify that it is you", "verify it was you",
@@ -593,6 +620,7 @@
     "please", "required", "optional", "aquí", "ici", "hier", "aqui", "su", "tu", "votre", "ihr", "ihre", "seu", "sua", "favor", "por"
   ],
   "tellsNote": ["please", "required", "optional", "veuillez", "bitte"],
+  "typeAfter": ["mm", "cm", "um", "μm", "nm", "ms", "msec", "hz", "mv", "mg", "ug", "ml", "ul", "kg"],
   "rulesTo": [
     "min", "minimum", "max", "maximum", "at", "must", "should", "use", "choose", "pick", "make", "leave", "between", "include", "includes",
     "including", "contains", "contain", "needs", "only", "something", "up", "more", "letters", "upper", "lower", "uppercase", "lowercase", "avoid",

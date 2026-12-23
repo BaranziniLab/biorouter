@@ -147,8 +147,8 @@ snapshots, page text and screenshots. It looks first at the kind of form, then a
    address, a phone number, an amount, a coupon, a search or a note. So a code box is protected
    whatever the page calls it, in a language Biorouter has no words for too. A larger text area is
    protected only when its own name asks for a secret. A form whose heading or button sets, changes or
-   resets a PIN is a password form too, when the PIN is written in capitals or as "pin code". "Change
-   pin" can be about a pin on a map or in a bone. A verification step
+   resets a PIN is a password form too, when the PIN is written in capitals or as "pin code" ("New PIN",
+   "Forgot your PIN?"). "Change pin" can be about a pin on a map or in a bone. A verification step
    speaks of a code that was sent or that you read on your phone, asks for nothing but a code, or
    speaks of two-factor or two-step verification, using your authenticator app or confirming who you
    are, and it asks at most three things. A button such as **Place order** or
@@ -159,10 +159,10 @@ snapshots, page text and screenshots. It looks first at the kind of form, then a
    visible name as a whole asks for a password, a passcode, a person's or a device's PIN, a one time
    code, a card number or its security code, an API key, a token or secret of a service, a private
    key, a recovery phrase or a connection string. A note to you changes nothing: "PIN sent to your
-   phone" asks for one, and so does "Can you share the password with me?". A question about when, how
-   often or whether does not: "Password last changed (date)". "Quality", "Pin site infection", "Token
-   number", "Participant PIN", "How often do you change your password?" and "Can you share your thoughts
-   on passwords?" are ordinary fields.
+   phone" and "Password (type here)" ask for one, and so does "Can you share the password with me?". A
+   question about when, how often or whether does not: "Password last changed (date)". "Quality", "Pin
+   site infection", "Token number", "Participant PIN", "How often do you change your password?" and "Can
+   you share your thoughts on passwords?" are ordinary fields.
 
 The visible name is what a person or the browser reads: the label, a picture's text in it, a caption
 right after the box, or the header of its column. When only a star, "(required)" or a rule such as "At
