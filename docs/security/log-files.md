@@ -135,8 +135,8 @@ and hold a chat with a provider whose error quotes the request. The library test
 setting, a hook or a provider's reply a marked word, and hold that the log line is written without it:
 
 ```bash
-cargo test -p biorouter-cli --test chat_text_stays_out_of_logs
-cargo test -p biorouter-server --test chat_text_stays_out_of_logs
+cargo test -p biorouter-cli --test cli_keeps_chat_text_out_of_logs
+cargo test -p biorouter-server --test daemon_keeps_chat_text_out_of_logs
 cargo test -p biorouter --lib -- logging:: session_store diagnostics scheduler:: recurring out_of_the_log is_logged_by is_logged_without is_reported_by
 cargo test -p biorouter-mcp -p biorouter-server -p biorouter-cli --lib -- log_text out_of_the_log is_logged_by
 ```

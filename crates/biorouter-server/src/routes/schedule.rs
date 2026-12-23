@@ -1130,7 +1130,7 @@ mod tests {
 
     /// These routes say what went wrong through `tracing`. A line printed past it has no level, and
     /// the desktop app keeps the daemon's error output in a log of its own. What the run now line
-    /// may say is held by `tests/chat_text_stays_out_of_logs.rs`.
+    /// may say is held by `tests/daemon_keeps_chat_text_out_of_logs.rs`.
     #[test]
     fn no_route_prints_past_the_log() {
         let (routes, _) = include_str!("schedule.rs")

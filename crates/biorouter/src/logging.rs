@@ -1,9 +1,9 @@
 //! Where Biorouter keeps its own logs, who may read them and how large they grow.
 //!
 //! A log says what the program did, never what a chat said: no conversation, message, tool argument
-//! or tool result belongs in one, at any level the program runs at by default. The tests named
-//! `chat_text_stays_out_of_logs` (in `biorouter-cli` and `biorouter-server`) hold the command line,
-//! ACP and the daemon to that. The folder is treated as sensitive all the same:
+//! or tool result belongs in one, at any level the program runs at by default. Two test binaries,
+//! `cli_keeps_chat_text_out_of_logs` and `daemon_keeps_chat_text_out_of_logs`, hold the command
+//! line, ACP and the daemon to that. The folder is treated as sensitive all the same:
 //!
 //! - on macOS and Linux the folders are 0700 and the files 0600, and what an earlier version left
 //!   readable by others is tightened at the next start (on Windows the profile folder's own
