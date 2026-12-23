@@ -10,8 +10,10 @@ import http.client
 import json
 import os
 import secrets
+import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -81,6 +83,12 @@ class Service:
             env["BIOROUTER_CREW_BROKER_DIR"] = str(self.broker_dir)
         env.update(self.extra_env)
         return env
+
+    def forget(self):
+        """Remove the folder in /tmp that this profile's ssh control sockets live in. Its name is a hash
+        of the user and the profile's own path (`control_path` in crew/mod.rs), so it is nobody else's."""
+        named = hashlib.sha256(struct.pack(">I", os.geteuid()) + b"\0" + str(self.root / "config/crew").encode())
+        shutil.rmtree(f"/tmp/brc-{named.hexdigest()[:32]}", ignore_errors=True)
 
     # ---- the terminal ------------------------------------------------------------------------
 

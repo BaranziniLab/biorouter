@@ -199,13 +199,20 @@ def link_lies(record):
     record["dials"] = [bridge(late_by, one["id"]) for one in record["connections"]]
 
 
+def only_says_so(record):
+    """The service says connected all along, dials nothing, and the workspace cannot be reached."""
+    fault_missed(record)
+    for proof in record["proof"].values():
+        proof["ok"] = False
+
+
 def fault_missed(record):
     for one in record["states"].values():
         del one[1:]
     record["dials"] = []
 
 
-COMES_BACK = [(link_lies, "connected again"), (fault_missed, "lost its link"),(late(1), "connected again"), (never, "connected again"), (one_of_three, "connected again"),
+COMES_BACK = [(link_lies, "connected again"), (fault_missed, "lost its link"), (only_says_so, "connected again"),(late(1), "connected again"), (never, "connected again"), (one_of_three, "connected again"),
               (drops_again, "connected again"), (put(["proof", "a", "ok"], False), "answers"),
               (put(["proof", "a", "dials"], 1), "answers"), (put(["asked"], "password:"), "nothing asked")]
 ONE_BACK = [case for case in COMES_BACK if case[0] is not one_of_three]
@@ -236,7 +243,8 @@ SPOILED = {
     "disconnected": [
         (more(["dials"], bridge(T + 30, "a")), "after Disconnect"),
         (more(["states", "a"], [T + 30, "connected"]), "stays off"),
-        (lambda r: r["states"]["b"].pop(), "connected again"),
+        (lambda r: r["states"]["b"].pop(), "came back by itself"),
+        (lambda r: r["dials"].pop(), "came back by itself"),
         (lambda r: r["events_sent"].clear(), "events sent")],
     "sign-in-needed": [
         (more(["server", "logins"], refusal(T + 60)), "first 20 minutes"),

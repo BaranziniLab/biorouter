@@ -72,7 +72,10 @@ def bridge_dials(record, after=0.0, before=float("inf"), workspace=None):
 def link_from(record, one, after, until=None):
     """When, at or after `after`, a link that lasted was there. An older service goes on saying
     "connected" while its link is dead and being dialled again, so a dial counts from the moment the
-    server took it, whatever the state said."""
+    server took it, whatever the state said. One whose workspace then gave no signed answer never
+    came back, however long the state said so."""
+    if until is None and not (record["proof"].get(one["id"]) or {}).get("ok"):
+        return None
     at = up_from(record, one["id"], after, until)
     dials = bridge_dials(record, after, until or record.get("ended_at") or float("inf"), one["workspace"])
     if at is None or not dials:
@@ -240,7 +243,11 @@ def _disconnected(record):
     checks.add(f"{off['name']} stays off", not is_up(last_state(record, off["id"])),
                last_state(record, off["id"]), "off")
     # Without this, a service that never dials anything would pass.
-    back_within(checks, record, record["marks"]["back"], 180, others)
+    for one in others:
+        state = last_state(record, one["id"])
+        dialled = bridge_dials(record, record["marks"]["back"], workspace=one["workspace"])
+        checks.add(f"{one['name']} came back by itself", is_up(state) and dialled, f"{state}, {len(dialled)} dials",
+                   "connected, over a dial of the new service")
     checks.add("events sent", len(record["events_sent"]) >= 7, len(record["events_sent"]), "all 7")
     never_asked(checks, record)
     return checks
@@ -257,7 +264,8 @@ def _sign_in_needed(record):
     checks.add("at least 20 minutes apart", all(gap >= TWENTY_MINUTES * 0.8 - SLACK for gap in apart),
                [round(gap) for gap in apart], "at least 20 min, less jitter")
     bans = record["server"]["bans"]
-    checks.add("not banned", bans is not None and bans[1] == 0, bans, "0 bans, with fail2ban running")
+    if bans is not None or record.get("image") != "ubuntu2204":  # that image has no fail2ban
+        checks.add("not banned", bans is not None and bans[1] == 0, bans, "0 bans, with fail2ban running")
     cut = record["server"]["penalties"]
     checks.add("source not penalised", cut["dropped"] == 0 and cut["active"] == 0, cut, "no penalty in force")
     all_wait(checks, record)

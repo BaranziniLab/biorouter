@@ -184,14 +184,20 @@ class Lab:
     def signal_brokers(self, sig):
         self.as_user("alice", f"pkill -{sig} -u alice -f '{BROKER}' || true")
 
-    def stop_brokers(self, names=WORKSPACES):
-        for name in names:
-            self.as_user("alice", f"~/.local/bin/biorouter-crew stop --state-dir ~/.local/share/biorouter-crew/{name}",
-                         check=False)
+    def stop_brokers(self):
+        """Stop the workspaces the way `biorouter-crew stop` does, with TERM. That command itself needs
+        `pidfd_open`, which an emulated x86_64 container on an Apple computer does not have."""
+        self.signal_brokers("TERM")
+        end = time.time() + 20
+        while self.broker_pids():
+            if time.time() > end:
+                raise RuntimeError("a workspace server did not stop within 20 s")
+            time.sleep(0.2)
 
     def start_brokers(self, names=WORKSPACES):
         for name in names:
-            self.as_user("alice", f"~/.local/bin/biorouter-crew start --name {name} >/dev/null")
+            if self.as_user("alice", f"test -d ~/.local/share/biorouter-crew/{name} && echo yes || true").strip():
+                self.as_user("alice", f"~/.local/bin/biorouter-crew start --name {name} >/dev/null")
 
     def bridges(self, user="alice"):
         """How many bridges the account has open: each one uses a place at the workspace."""

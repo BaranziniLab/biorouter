@@ -40,8 +40,8 @@ LENGTH = {"drop": "2 min", "drop-cut": "1 to 2 min", "long-outage": "90 to 97 mi
 
 
 def report(record, path=None):
+    """Print a verdict. True for a pass, and for a spoiled run that was caught."""
     word = "PASS" if record["passed"] else "FAIL"
-    failed = [check for check in record["checks"] if not check["ok"]]
     print(f"{word} {record['run']} ({record['label']}, {record['image']}"
           f"{', scale ' + str(record['scale']) if record['scale'] != 1 else ''}"
           f"{', broken on purpose: ' + record['broken'] if record['broken'] else ''})")
@@ -49,7 +49,12 @@ def report(record, path=None):
         print(f"  {'ok  ' if check['ok'] else 'FAIL'} {check['check']}: {check['got']} (want {check['want']})")
     if path:
         print(f"  record: {path}")
-    return failed
+    if not record["broken"]:
+        return record["passed"]
+    good = runs.caught(record)
+    print("CAUGHT: it failed on the check it was spoiled for" if good else
+          "NOT CAUGHT: it did not fail on the check it was spoiled for")
+    return good
 
 
 def short_name(run):
@@ -70,13 +75,7 @@ def do_run(options):
     path = out / "records" / (f"{options.label}-{options.run}{'-broken' if options.broken else ''}"
                               f"-{options.image}-{stamp}.json")
     path.write_text(json.dumps(record, indent=1) + "\n")
-    report(record, path)
-    if options.broken:
-        good = runs.caught(record)
-        print("CAUGHT: it failed on the check it was spoiled for" if good else
-              "NOT CAUGHT: it did not fail on the check it was spoiled for")
-        return 0 if good else 1
-    return 0 if record["passed"] else 1
+    return 0 if report(record, path) else 1
 
 
 def do_measure(options):
@@ -89,8 +88,7 @@ def do_measure(options):
     stamp = time.strftime("%m%d-%H%M%S", time.localtime(record["started_at"]))
     path = out / "records" / f"{options.label}-{options.name}-{stamp}.json"
     path.write_text(json.dumps(record, indent=1) + "\n")
-    report(record, path)
-    return 0 if record["passed"] else 1
+    return 0 if report(record, path) else 1
 
 
 def do_all(options):
@@ -141,8 +139,7 @@ def do_judge(options):
         record = json.loads(Path(name).read_text())
         record["checks"] = judge.judge(record)
         record["passed"] = judge.passed(record["checks"])
-        report(record, name)
-        worst = max(worst, 0 if record["passed"] else 1)
+        worst = max(worst, 0 if report(record, name) else 1)
         if options.write:
             Path(name).write_text(json.dumps(record, indent=1) + "\n")
     return worst

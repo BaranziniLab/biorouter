@@ -78,6 +78,8 @@ class Bench:
         if self.lab:
             self.lab.down()
         if not self.options.keep:
+            for service in self.services:
+                service.forget()
             shutil.rmtree(self.folder, ignore_errors=True)
 
 

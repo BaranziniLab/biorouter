@@ -80,6 +80,9 @@ class Context:
         if self.lab and not self.options.keep:
             self.lab.down()
             self.keep_logs()
+            for service in self.owned:
+                if hasattr(service, "forget"):
+                    service.forget()
             shutil.rmtree(self.folder, ignore_errors=True)
 
     def keep_logs(self):
