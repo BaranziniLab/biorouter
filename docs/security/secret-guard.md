@@ -1149,8 +1149,8 @@ levels of nested shells, and 2,048 path literals pulled out of code.
 
 Each word a command uses as a path spends one of the 512 symlink resolutions and records where its
 folder really is. Once they are spent, a word is still judged when it can be placed without one: a
-file that is not a link, in a folder already recorded (or fewer than 256 folders below one, none
-of them a link), where every name added on the way is one the disk cannot spell another way, which
+file that is not a link, in a folder already recorded (or any number of folders below one, none of
+them a link), where every name added on the way is one the disk cannot spell another way, which
 means printable ASCII, no `~`, `:` or other character Windows reserves, and no trailing `.` or
 space, because a case-insensitive or short-name filesystem opens the same file under such a
 spelling and only `realpath` reports the real one. Any other certain path past the budget is
@@ -1164,12 +1164,17 @@ keeps the verdict its spelling alone gives.
 `h1_scan_cost_stays_bounded` holds a 2,000-command line, a 2,000-line here-document and a
 10,000-token content field to a few seconds in a debug build.
 
-A long path is read to its end, even one longer than any system can open, in time that follows
-its length. The real folder nearest to it is found by asking about its 32 nearest parents in turn
-and then by halves, and its names are joined to that folder in one step. Until 2026-12-23 they
-were joined one by one, which on Windows takes the square of the length: in a debug build a path
-of 8,000 folders took up to 20 seconds, and one of 100,000 in a test did not end in 37 minutes.
-`an_argument_is_read_in_time_that_follows_its_length` checks this on every system.
+A long path of plain names is read to its end, even one longer than any system can open, in time
+that follows its length. The real folder nearest to it is found by asking about its 32 nearest
+parents in turn and then by halves, and its names are joined to that folder in one step. Until
+2026-12-23 they were joined one by one, which on Windows takes the square of the length: in a debug
+build a path of 8,000 folders took up to 20 seconds, and one of 100,000 in a test did not end in 37
+minutes. `an_argument_is_read_in_time_that_follows_its_length` checks plain words and paths on every
+system.
+
+Some shapes still take longer than their length, about 10 to 20 times as long for four times the
+text: a path of many `(`, of many variables (`$X/`) or of many `**/`, and a command that runs many
+programs by path, one on each line (`a/`) or in backquotes.
 
 ## Output redaction
 

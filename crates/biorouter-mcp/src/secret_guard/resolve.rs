@@ -60,9 +60,6 @@ const MAX_CANONICALIZE: u32 = 512;
 /// How many parents of one path are looked up one after another before the search for
 /// the nearest real one halves what is left ([`nearest_real`]).
 const MAX_PARENTS_IN_TURN: usize = 32;
-/// How many folders above one path are looked at, past the resolutions above, to find one
-/// already resolved ([`Resolver::composed`]).
-const MAX_COMPOSED_FOLDERS: usize = 256;
 const MAX_LISTINGS: u32 = 64;
 const MAX_LISTING_ENTRIES: usize = 4096;
 const MAX_GLOB_MATCHES: usize = 1024;
@@ -3775,26 +3772,35 @@ impl<'a> Resolver<'a> {
             .insert(parent.to_path_buf(), folder.to_path_buf());
     }
 
-    /// `path` from a folder already resolved, past the budget. See
-    /// [`Self::physical`]. The nearest such folder is looked for among the
-    /// [`MAX_COMPOSED_FOLDERS`] above `path`: each look reads the whole path, so
-    /// with no limit one long path took the square of its length.
+    /// `path` from the nearest folder already resolved, past the budget. See
+    /// [`Self::physical`].
+    ///
+    /// That folder is found by comparing paths and the walk goes down from it, so a
+    /// path of any depth is read in time that follows its length.
     fn composed(&self, path: &Path) -> Option<PathBuf> {
-        let mut names = Vec::new();
-        let mut below = path;
-        for _ in 0..MAX_COMPOSED_FOLDERS {
-            let (name, folder) = (below.file_name()?, below.parent()?);
-            if folder.as_os_str().is_empty() || !is_stable_name(name) || is_link(below) {
-                return None;
-            }
-            names.push(name);
-            if let Some(real) = self.resolved_dirs.get(folder) {
-                let names: PathBuf = names.iter().rev().collect();
-                return Some(joined(real.clone(), &names));
-            }
-            below = folder;
+        let parent = path.parent()?;
+        let (known, real) = self.resolved_dirs.get_key_value(parent).or_else(|| {
+            self.resolved_dirs
+                .iter()
+                .filter(|(folder, _)| parent.starts_with(folder))
+                .max_by_key(|(folder, _)| folder.components().count())
+        })?;
+        let names = path.strip_prefix(known).ok()?;
+        if !names.iter().all(is_stable_name) {
+            return None;
         }
-        None
+        let mut below = known.clone();
+        for name in names {
+            below.push(name);
+            match std::fs::symlink_metadata(&below) {
+                Ok(named) if named.file_type().is_symlink() => return None,
+                // Nothing is below a folder that is not there. One that only keeps its
+                // answer back may still hold a link.
+                Err(error) if error.kind() != std::io::ErrorKind::PermissionDenied => break,
+                _ => {}
+            }
+        }
+        Some(joined(real.clone(), names))
     }
 
     /// Does `dir` directly hold a protected file, or sit under a directory

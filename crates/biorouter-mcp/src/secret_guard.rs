@@ -9687,10 +9687,11 @@ mod text_argument_tests {
             .contains("in the `file_text` argument"));
     }
 
-    /// Four times the length takes about four times as long, not sixteen, whatever the argument
-    /// holds. On Windows one path of many folders used to take the square of its length: the
-    /// guard's folder starts with `\\?\` there, and a path below it was put together again for
-    /// every name in it.
+    /// Four times the length takes about four times as long, not sixteen, for each shape here:
+    /// words, and long paths of plain names. (`docs/security/secret-guard.md` names the shapes
+    /// that still take longer.) On Windows one path of many folders used to take the square of its
+    /// length: the guard's folder starts with `\\?\` there, and a path below it was put together
+    /// again for every name in it.
     #[test]
     fn an_argument_is_read_in_time_that_follows_its_length() {
         use std::time::{Duration, Instant};
@@ -9767,12 +9768,42 @@ mod text_argument_tests {
             let found = judge(&fake, key, &value).map(|denied| denied.reason);
             assert_eq!(found, Some(resolve::Reason::Pattern), "{key}");
         }
-        // Past the links one scan resolves, a path is looked up folder by folder. One of too many
-        // folders is refused; it used to end the process, one call deeper for each folder.
+        // Past the links one scan resolves, a path is placed from the nearest folder already
+        // resolved, however far below it the path goes. It used to go one call deeper for each
+        // folder, which ended the process here.
         let many = "/srv/a ".repeat(600);
-        let found = judge(&fake, "command", &format!("cat {many} /srv/{deep}b"));
-        assert_eq!(found.unwrap().reason, resolve::Reason::TooComplex);
-        assert!(judge(&fake, "command", &format!("cat {many} /srv/x/y/b")).is_none());
+        assert!(judge(&fake, "command", &format!("cat {many} /srv/{deep}b")).is_none());
+    }
+
+    /// Past the links one scan resolves, a file below a linked folder seen earlier is judged as
+    /// the file it reaches at any depth, in the text of a program too, where a path the guard
+    /// cannot place is let through.
+    #[test]
+    #[cfg(unix)]
+    fn a_protected_file_far_below_a_link_is_found_past_the_links_one_scan_resolves() {
+        use std::os::unix::fs::symlink;
+        let fake = FakeHome::new();
+        let store = fake.home.join(".config/biorouter/provider_profiles");
+        std::fs::create_dir(&store).unwrap();
+        symlink(&store, fake.project.join("accounts")).unwrap();
+        symlink(fake.home.join(".aws"), fake.project.join("src/in")).unwrap();
+        let seen = format!("cat accounts/a src/main.py {}", "/srv/a ".repeat(600));
+        let judged = |rest: &str| {
+            judge(&fake, "command", &format!("{seen}{rest}")).map(|denied| denied.reason)
+        };
+        for depth in [0, 1, 254, 255, 256, 257, 300, 20_000] {
+            let file = format!("accounts/native/{}x", "a/".repeat(depth));
+            for rest in [
+                file.clone(),
+                format!("; python3 - <<'EOF'\nopen('{file}')\nEOF"),
+            ] {
+                assert_eq!(judged(&rest), Some(resolve::Reason::Pattern), "{depth}");
+            }
+        }
+        // A link on the way that nothing resolved.
+        let reason = Some(resolve::Reason::TooComplex);
+        assert_eq!(judged("src/in/credentials"), reason);
+        assert_eq!(judged("src/new/credentials"), None);
     }
 
     /// Joining the names of a path once, and finding its nearest real folder by halves, give what
