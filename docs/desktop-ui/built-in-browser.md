@@ -481,7 +481,9 @@ isolated world, where the page's scripts cannot reach it. It reads the page; wha
 `crates/biorouter-mcp/src/protected_fields/words.json`. Biorouter Copilot and the server's half of the
 drawn questions read the same file in Rust (`protected_fields/mod.rs`, `protected_fields/forms.rs`,
 `a2ui/secret_words.rs`). A drawn question also keeps to an older list of words, with no exceptions
-([Asking](../a2ui/asking.md)).
+([Asking](../a2ui/asking.md)). In a desktop window that reports a password box, Copilot lets a box beside
+it go by its own name, which the browser does not do on a page
+([Secret guard](../security/secret-guard.md#fields-only-a-person-fills-in)).
 
 The rule decides by the kind of form first and by words second. First match wins:
 

@@ -1223,6 +1223,13 @@ questions Biorouter draws in a chat ([Asking](../a2ui/asking.md)). It looks at t
   asks for a secret. A form that orders laboratory tests, registers a sample or records a two-factor
   design is one of these.
 
+A desktop app tells the system which of its boxes is the password box. So when Copilot reads a window
+that has one, another box with a name of its own goes by that name alone, in a sign-in window too:
+"Service name" and "Network name" beside "Password" can be filled in, and "New password" shown as text
+cannot. A box without a name of its own, or with one that does not say what it is for ("Code", "Again"),
+is still judged by the kind of window. So is every box of a window that reports no password box, because
+the password may be shown there as text. The browser does not read a page this way.
+
 A question drawn in a chat has no form around it to go by, and its answer is kept in the chat, so the
 words are stricter there. "Study PIN" and "Participant PIN" are ordinary fields of a page, where they are
 study numbers, and are refused in a drawn question. So is asking for a secret in a longer sentence ("Can I
@@ -1331,9 +1338,11 @@ boundary against a determined adversary — the same ruling that governs
   REDCap marks every box. A form with an email box and **Sign in** but no password box that asks more
   than three things the rule cannot place is judged as data entry. In a longer form with one password box,
   the other boxes are judged by their own names. A text area is protected only when its own name asks for
-  a secret, in a sign-in form too. In a data entry form, a question of five words or more that names a
-  secret only as its subject ("Which password did you use for the portal last year?") is ordinary, also
-  when the study asks it to check who somebody is. In a chat,
+  a secret, in a sign-in form too. In a desktop window with a hidden password box, Copilot takes a second
+  password shown as text for an ordinary box when its name is a word the rule does not know as a secret.
+  In a data entry form, a question of five words or more that names a secret only as its subject ("Which
+  password did you use for the portal last year?") is ordinary, also when the study asks it to check who
+  somebody is. In a chat,
   vague labels such as "Code", "Card" and "Enter the 6-digit code" are drawn as questions, as before. The
   other way round, "Recovery phrase of the breathing test" is refused, and so is a surgical pin written in
   capitals ("Tibial PIN"), because a name that ends in "PIN" is read as asking for one. "Pin type 1 or 2"

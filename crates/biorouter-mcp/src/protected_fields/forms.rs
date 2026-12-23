@@ -4,6 +4,8 @@
 //! Words alone do not settle a box called "Kodo" or "MFA". In a form that signs a person in, checks
 //! a code or takes a payment, every box is protected unless it is plainly something else. Every
 //! other form holds data, and a box of it is protected only when its own name asks for a secret.
+//! Biorouter Copilot also leaves a box to its own name beside the password box that a desktop app
+//! reports ([`is_ordinary`]).
 use super::{
     description, find, folded, identifier_words, is_reveal, label, plain, sentences, split, tokens,
     Kind, Phrase, Phrases, Set, Table, Verdict, RULE,
@@ -108,6 +110,7 @@ pub enum By {
 #[serde(rename_all = "camelCase")]
 struct Lists {
     needs_sign: Table<Phrases>,
+    repeats: Phrases,
     expiry: Phrases,
     pay_now: Phrases,
     pay_amount: Phrases,
@@ -175,6 +178,25 @@ pub fn needs_sign(text: &str) -> bool {
 pub fn is_settled(text: &str) -> bool {
     let asks = label(text).and_then(Verdict::asks).is_some();
     asks && !needs_sign(text) || !asks && is_elsewhere(text)
+}
+
+/// Whether the name says by itself that a box asks for none of these things: "Service name",
+/// "Password policy". A name that says nothing ("*", "Again") does not, and neither does one that
+/// only the form around the box can settle ("PW", "Code", "Enter the code for your account").
+pub fn is_ordinary(text: &str) -> bool {
+    let all = tokens(text);
+    // "Account number" says nothing about a password or a code, but it is a name.
+    let account = all.iter().any(|word| LISTS.account_thing.has(word));
+    let nothing =
+        is_quiet(text) && !account || super::is_nameless(text) || RULE.whole(text, &LISTS.repeats);
+    let some_code =
+        |(i, word): (usize, &String)| RULE.bare_code.has(word) && !RULE.other_code(&all, i);
+    // Some apps hand a box the name it has in the program: `txtPassword`.
+    let in_program = !text.trim().contains(char::is_whitespace);
+    let asks = !matches!(label(text), None | Some(Verdict::Topic))
+        || all.iter().enumerate().any(some_code)
+        || in_program && super::protected_identifier(text).is_some();
+    !(nothing || asks || needs_sign(text))
 }
 
 /// The first line of a label without what it says in brackets.
@@ -795,6 +817,67 @@ mod tests {
                 Kind::Key => "key",
             });
             assert_eq!(kind, row["kind"].as_str(), "{row}");
+        }
+    }
+
+    /// What Biorouter Copilot asks of a name beside a password box that the app reports as one.
+    #[test]
+    fn a_name_is_ordinary_only_when_it_says_so_by_itself() {
+        for ordinary in [
+            "FixtureInput",
+            "Server",
+            "Server:",
+            "Database",
+            "Port",
+            "Quality",
+            "Password policy",
+            "Pin site infection",
+            "User name",
+            "Network name",
+            "Service name",
+            "Account",
+            "Account:",
+            "Account number",
+            "User account",
+            "ICD code",
+            "Country code",
+            "txtServer",
+        ] {
+            assert!(is_ordinary(ordinary), "{ordinary}");
+        }
+        for not in [
+            // It asks for one of these things.
+            "Password",
+            "New password",
+            "Employee PIN",
+            "Verification code",
+            "Card number",
+            "API key",
+            "Hugging Face token",
+            "txtPassword",
+            "user_password",
+            // Only the form says which code or measure it is.
+            "Code",
+            "Account code",
+            "Login code",
+            "PW",
+            "CVC",
+            "MFA",
+            // It says nothing.
+            "",
+            "*",
+            "(required)",
+            "Required field",
+            "At least 8 characters",
+            "You can find it on your profile page.",
+            "Enter the code",
+            "Enter the code for your account",
+            "Code from the app",
+            "123456",
+            "Again",
+            "Confirmation",
+        ] {
+            assert!(!is_ordinary(not), "{not}");
         }
     }
 

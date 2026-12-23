@@ -34,7 +34,8 @@ pub enum Protection {
     /// It goes with the card number beside it.
     BesideCard,
     /// It stands in one of the forms where every box is protected unless it is plainly something
-    /// else.
+    /// else. Beside a password box that the app reports as one, only a box whose name does not say
+    /// what it is.
     Stands(FormKind),
 }
 
@@ -85,8 +86,16 @@ pub struct Look {
     pub shows_secret: bool,
     /// Where each protected field is on the screen, when the observation asked for places.
     pub protected: Vec<Option<super::Rect>>,
-    /// What kind of form this whole window is, when all of it was read.
-    form: Option<FormVerdict>,
+    /// What this whole window says about its boxes, when all of it was read.
+    form: Option<WindowForm>,
+}
+
+/// What a window says about the boxes in it.
+#[derive(Clone, Copy, Debug, Default)]
+struct WindowForm {
+    form: FormVerdict,
+    /// The app reports a password box in it, which hides what is typed there now.
+    masked: bool,
 }
 
 /// How much of a window an observation read.
@@ -316,9 +325,23 @@ impl<'a> Element<'a> {
         }
     }
 
+    /// The box has a name of its own, and the name says that it is ordinary. In a browser window on
+    /// macOS, a box that nothing names gets what it holds as its name.
+    fn is_named_ordinary(&self) -> bool {
+        let holds = self.value.as_deref().map(squeeze);
+        let name = self.name.as_deref();
+        name.is_some_and(|name| holds != Some(squeeze(name)) && forms::is_ordinary(name))
+    }
+
     /// Why a box that shows its text is protected: by its words, or by the form it stands in.
-    /// `sure` says that `form` was read from a whole window.
-    fn asks_for(&self, form: &FormVerdict, sure: bool) -> Option<Protection> {
+    /// `sure` says that `window` was read whole.
+    ///
+    /// A desktop app reports its password box as one, so the boxes beside it are what their names
+    /// say: "Service name" and "Driver" beside "Password". The form counts there only for a box whose
+    /// name does not say. In a window that reports no password box, one that shows its text may be
+    /// among them, so the form counts for each of them. The Biorouter Browser never does this: the
+    /// marks of a web page say less, and REDCap marks every text box `new-password`.
+    fn asks_for(&self, window: &WindowForm, sure: bool) -> Option<Protection> {
         let labels = self.said();
         // "PIN" on a list of choices names one of them: only a strong word counts there.
         if self.is_list() {
@@ -350,9 +373,10 @@ impl<'a> Element<'a> {
             picked: self.is_list(),
             postal: false,
         };
-        match forms::asks(&asked, form) {
+        match forms::asks(&asked, &window.form) {
             Some((kind, By::Says)) => Some(Protection::Named(kind)),
             Some((_, By::BesideCard)) => Some(Protection::BesideCard),
+            Some((_, By::Form(_))) if window.masked && self.is_named_ordinary() => None,
             Some((_, By::Form(kind))) => Some(Protection::Stands(kind)),
             None => unsure().map(Protection::Named),
         }
@@ -656,14 +680,14 @@ fn has_reveal(elements: &[Element<'_>], index: usize) -> bool {
 /// Decide which elements are protected, and note in `known` what this observation adds.
 /// `window` is its title, for an observation of a whole window, and `whole` says that the app
 /// answered all of it. `told` is what a window read a moment ago says about the boxes of any other
-/// observation. Returns what kind of form this one is, when it is a whole window.
+/// observation. Returns what this one says about its boxes, when it is a whole window.
 fn judge(
     elements: &mut [Element<'_>],
     window: Option<&str>,
-    told: Option<FormVerdict>,
+    told: Option<WindowForm>,
     whole: bool,
     known: &mut HiddenFields,
-) -> Option<FormVerdict> {
+) -> Option<WindowForm> {
     for index in 0..elements.len() {
         if elements[index].is_box() && elements[index].name.is_none() {
             elements[index].caption = caption(elements, index);
@@ -718,9 +742,12 @@ fn judge(
         let found =
             window.is_none() && elements.iter().filter(|it| it.parent.is_none()).count() > 1;
         if found {
-            return FormVerdict::default();
+            return WindowForm::default();
         }
-        forms::form_of(&form_facts(elements, window, &was_hidden))
+        WindowForm {
+            form: forms::form_of(&form_facts(elements, window, &was_hidden)),
+            masked: elements.iter().any(|element| element.hidden),
+        }
     });
     let sure = told.is_some() || window.is_some() && whole;
     let reveals: Vec<bool> = (0..elements.len())
@@ -1244,6 +1271,7 @@ pub fn action(data: &Value, what: &str, protected: bool) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::collections::BTreeMap;
 
     fn tree() -> Value {
         json!({
@@ -1350,13 +1378,14 @@ mod tests {
     }
 
     /// A window has no form around its boxes, so what its **Save** keeps is a document. A button
-    /// that sends the password, or a user name beside it, makes it a sign-in window.
+    /// that sends the password, or a user name beside it, makes it a sign-in window, where a box
+    /// without a name is left to the person.
     #[test]
     fn one_password_box_closes_a_window_that_sends_it() {
-        let asks = |more: &[&str], button: &str| {
+        let asks = |name: Value, more: &[&str], button: &str| {
             let mut fields = vec![
                 json!({"role": "textfield", "name": "Password", "states": ["secure"]}),
-                json!({"role": "textfield", "name": "Body", "ref_id": "@s1:e1", "value": "28"}),
+                json!({"role": "textfield", "name": name, "ref_id": "@s1:e1", "value": "28"}),
                 json!({"role": "button", "name": button}),
             ];
             let more = more.iter();
@@ -1364,10 +1393,225 @@ mod tests {
             let look = look(&form(fields.into()));
             look.refs["@s1:e1"].protection.is_some()
         };
-        assert!(!asks(&[], "Save"));
-        assert!(!asks(&["Left eye"], "Save"));
-        assert!(asks(&[], "OK"));
-        assert!(asks(&["User name"], "Save"));
+        for (more, button, closed) in [
+            (&[] as &[&str], "Save", false),
+            (&["Left eye"], "Save", false),
+            (&[], "OK", true),
+            (&["User name"], "Save", true),
+        ] {
+            assert_eq!(asks(Value::Null, more, button), closed, "{button} {more:?}");
+            assert!(!asks(json!("Body"), more, button), "{button} {more:?}");
+        }
+    }
+
+    /// A window as `look` reads it, with `Protection` by reference number.
+    fn protections(window: Value) -> (Look, BTreeMap<u64, Option<Protection>>) {
+        let look = look(&window);
+        let number = |reference: &String| reference.trim_start_matches("@s1:e").parse().unwrap();
+        let refs = look.refs.iter();
+        let found = refs.map(|(reference, record)| (number(reference), record.protection));
+        let found = found.collect();
+        (look, found)
+    }
+
+    /// The fixture app of `tests/computer_use_fixture.rs`, as each system reports it. The hosted
+    /// drive could not fill in "FixtureInput", because "FixtureSecret" is in the same window.
+    #[test]
+    fn a_named_box_beside_a_password_box_takes_text_in_the_fixture_app() {
+        let input = json!({"role": "textfield", "name": "FixtureInput", "ref_id": "@s1:e1",
+            "value": "Typed by Copilot"});
+        let button = |name: &str, id: u8| json!({"role": "button", "name": name, "ref_id": format!("@s1:e{id}")});
+        let option = json!({"role": "checkbox", "name": "Fixture option", "ref_id": "@s1:e3"});
+        let secret = |name: Value| json!({"role": "textfield", "name": name, "ref_id": "@s1:e4", "states": ["secure"]});
+        let scroll = json!({"role": "textfield", "name": "FixtureScroll", "ref_id": "@s1:e10",
+            "value": "Fixture scroll row 0000"});
+        let list = |role: &str, item: &str| {
+            let items = ["Alpha", "Beta", "Gamma"].iter().enumerate();
+            let items = items.map(|(i, name)| json!({"role": item, "name": name, "ref_id": format!("@s1:e{}", i + 6)}));
+            json!({"role": role, "name": "FixtureList", "ref_id": "@s1:e5", "children": items.collect::<Vec<_>>()})
+        };
+        // macOS gives the cells of a table no name, only what they hold.
+        let rows = ["Alpha", "Beta", "Gamma"].iter().enumerate();
+        let rows = rows.map(|(i, held)| {
+            json!({"role": "row", "children": [
+            {"role": "textfield", "value": held, "ref_id": format!("@s1:e{}", i + 6)}]})
+        });
+        let table = json!({"role": "scrollarea", "children": [
+            {"role": "table", "name": "FixtureList", "ref_id": "@s1:e5", "children": rows.collect::<Vec<_>>()}]});
+        for (list, name, cells) in [
+            (list("table", "cell"), json!("FixtureSecret"), None),
+            // UI Automation reports a password box without its name.
+            (list("listbox", "option"), Value::Null, None),
+            (
+                table,
+                json!("FixtureSecret"),
+                Some(Protection::Stands(FormKind::Account)),
+            ),
+        ] {
+            let window = json!({"window": {"title": "Biorouter Copilot Fixture"}, "tree":
+            {"role": "window", "name": "Biorouter Copilot Fixture", "children": [
+                input, button("Apply fixture", 2), option, secret(name), list,
+                button("Drag me", 9), scroll
+            ]}});
+            let (look, found) = protections(window.clone());
+            assert_eq!(found.len(), 10);
+            for (id, protection) in found {
+                let wanted = match id {
+                    4 => Some(Protection::Hidden),
+                    6..=8 => cells,
+                    _ => None,
+                };
+                assert_eq!(protection, wanted, "{id}: {}", look.text);
+            }
+            let line = "[textfield] \"FixtureInput\" value=\"Typed by Copilot\"";
+            assert!(look.text.contains(line), "{}", look.text);
+            // The drive reads with a depth, which makes it a part of the window.
+            let mut hidden = HiddenFields::default();
+            let part = snapshot(&window, "Fixture", ALL, Extent::Part, &mut hidden);
+            assert_eq!(part.refs["@s1:e1"].protection, None);
+            assert_eq!(part.refs["@s1:e4"].protection, Some(Protection::Hidden));
+        }
+    }
+
+    /// A desktop window says which of its boxes is the password box, so the boxes beside it are
+    /// what their names say. The rest of what the rule protects stays with the person.
+    #[test]
+    fn beside_a_password_box_a_box_is_what_its_name_says() {
+        let window = |title: &str, inside: Vec<Value>| json!({"window": {"title": title}, "tree": {"role": "window", "name": title, "children": inside}});
+        let field = |name: &str, id: u8| json!({"role": "textfield", "name": name, "ref_id": format!("@s1:e{id}"), "value": "zebra-41"});
+        let masked = |name: &str, id: u8| json!({"role": "textfield", "name": name, "ref_id": format!("@s1:e{id}"), "states": ["secure"]});
+        let button = |name: &str| json!({"role": "button", "name": name});
+        let text = |text: &str| json!({"role": "statictext", "value": text});
+        let unnamed = |id: u8| json!({"role": "textfield", "ref_id": format!("@s1:e{id}"), "value": "left eye"});
+        let account = Some(Protection::Stands(FormKind::Account));
+
+        let (look, found) = protections(window(
+            "Connect to a database",
+            vec![
+                field("Server", 1),
+                field("Database", 2),
+                field("User name", 3),
+                masked("Password", 4),
+                field("Service name", 5),
+                field("Account", 6),
+                button("Connect"),
+            ],
+        ));
+        let hidden = Some(Protection::Hidden);
+        assert_eq!(
+            found,
+            BTreeMap::from([
+                (1, None),
+                (2, None),
+                (3, None),
+                (4, hidden),
+                (5, None),
+                (6, None),
+            ])
+        );
+        assert!(!look.shows_secret);
+        assert_eq!(look.text.matches("value=\"zebra-41\"").count(), 5);
+
+        // A box without a name of its own could be the password shown as text, whatever stands
+        // before it, and a name that only says what the box holds is none.
+        let (look, found) = protections(window(
+            "Settings",
+            vec![
+                field("Proxy server", 1),
+                unnamed(2),
+                text("Proxy host"),
+                unnamed(3),
+                json!({"role": "textfield", "name": "left  eye", "ref_id": "@s1:e4", "value": "left eye"}),
+                field("*", 5),
+                field("Again", 6),
+                field("Code", 7),
+                masked("Password", 8),
+                button("OK"),
+            ],
+        ));
+        for (id, protection) in found {
+            let wanted = match id {
+                1 => None,
+                8 => hidden,
+                _ => account,
+            };
+            assert_eq!(protection, wanted, "{id}: {}", look.text);
+        }
+        assert!(!look.text.contains("left eye"), "{}", look.text);
+
+        // Its name asks for it, so it does not matter that the other one is masked.
+        let (look, found) = protections(window(
+            "Change password",
+            vec![
+                masked("Current password", 1),
+                field("New password", 2),
+                button("OK"),
+            ],
+        ));
+        assert_eq!(found[&2], Some(Protection::Named(Kind::Password)));
+        assert!(look.shows_secret);
+        assert!(!look.text.contains("zebra-41"), "{}", look.text);
+
+        // Nothing says which box is the password, so it can be any of them, as before.
+        let sign_in = |password: Value| {
+            window(
+                "Sign in",
+                vec![
+                    field("User name", 1),
+                    field("Kodo", 2),
+                    password,
+                    button("Sign in"),
+                ],
+            )
+        };
+        let (look, found) = protections(sign_in(field("Password", 3)));
+        let named = Some(Protection::Named(Kind::Password));
+        assert_eq!(found, BTreeMap::from([(1, None), (2, account), (3, named)]));
+        assert!(look.shows_secret);
+        let (_, found) = protections(sign_in(masked("Password", 3)));
+        assert_eq!(found, BTreeMap::from([(1, None), (2, None), (3, hidden)]));
+    }
+
+    /// `find_elements` answers with a few boxes and no window around them. What the window said a
+    /// moment ago decides for them.
+    #[test]
+    fn a_search_judges_a_box_beside_a_password_box_by_the_window() {
+        let boxes = |secret: Value| {
+            json!([
+                {"role": "textfield", "name": "Service name", "ref_id": "@s1:e1", "value": "zebra-41"},
+                {"role": "textfield", "ref_id": "@s1:e2", "value": "left eye"},
+                {"role": "textfield", "name": "User name", "ref_id": "@s1:e4"},
+                secret,
+                {"role": "button", "name": "Sign in"},
+            ])
+        };
+        for (secret, server) in [
+            (
+                json!({"role": "textfield", "name": "Password", "ref_id": "@s1:e3", "states": ["secure"]}),
+                None,
+            ),
+            (
+                json!({"role": "textfield", "name": "Password", "ref_id": "@s1:e3", "value": "x"}),
+                Some(Protection::Stands(FormKind::Account)),
+            ),
+        ] {
+            let mut known = HiddenFields::default();
+            let window = snapshot(
+                &form(boxes(secret)),
+                "Fixture",
+                ALL,
+                Extent::Window,
+                &mut known,
+            );
+            let matches = json!({"matches": [
+                {"role": "textfield", "name": "Service name", "ref_id": "@s1:e1", "value": "zebra-41"},
+                {"role": "textfield", "ref_id": "@s1:e2", "value": "left eye"},
+            ]});
+            let found = find(&matches, "Fixture", Some(&window), &mut known);
+            assert_eq!(found.refs["@s1:e1"].protection, server, "{}", found.text);
+            assert!(found.refs["@s1:e2"].protection.is_some(), "{}", found.text);
+            assert!(!found.text.contains("left eye"), "{}", found.text);
+        }
     }
 
     /// The report this came from: ordinary measurements beside a real password.

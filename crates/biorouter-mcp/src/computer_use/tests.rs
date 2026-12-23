@@ -618,6 +618,77 @@ async fn an_ordinary_field_beside_a_password_field_takes_text() {
     assert_eq!(fx.calls().len(), 3);
 }
 
+/// The window of the fixture app that the hosted drive uses (`tests/computer_use_fixture.rs`), as
+/// Linux reports it and as Windows does, where the password box has no name. Each tool that types,
+/// sets, clears, presses keys, reads or takes a picture is asked.
+#[tokio::test]
+async fn a_named_box_beside_a_hidden_password_box_takes_text_from_every_tool() {
+    for secret in [json!("FixtureSecret"), Value::Null] {
+        let mut fx = Fixture::new(Platform::MacOs);
+        let input = json!({"role":"textfield","name":"FixtureInput","ref_id":"@s1:e1",
+            "value":"Typed by Copilot"});
+        let title = "Biorouter Copilot Fixture";
+        let window = json!({"app":"TextEdit","complete":true,"snapshot_id":"s1",
+        "window":{"id":"w1","title":title},
+        "tree":{"role":"window","name":title,"children":[
+            input,
+            {"role":"button","name":"Apply fixture","ref_id":"@s1:e2"},
+            {"role":"checkbox","name":"Fixture option","ref_id":"@s1:e3"},
+            {"role":"textfield","name":secret,"ref_id":"@s1:e4","states":["secure"]},
+            {"role":"button","name":"Drag me","ref_id":"@s1:e5"}
+        ]}});
+        fx.set("snapshot", &envelope("snapshot", window));
+        let matches = json!({"matches":[input],"total_matches":1,"truncated":false});
+        fx.set("find", &envelope("find", matches));
+        let focused = json!({"property":"focused","result":false});
+        fx.set("is", &envelope("is", focused));
+        for (tool, arguments) in [
+            ("get_app_state", json!({"app":"TextEdit","max_depth":30})),
+            (
+                "find_elements",
+                json!({"app":"TextEdit","name":"FixtureInput"}),
+            ),
+            ("get_app_state", json!({"app":"TextEdit"})),
+        ] {
+            let read = text(&fx.call(tool, arguments, Grant::Act).await.unwrap());
+            let line = "[textfield] \"FixtureInput\" value=\"Typed by Copilot\"";
+            assert!(read.contains(line), "{tool}: {read}");
+        }
+        for (tool, arguments) in [
+            ("set_value", json!({"ref":"@s1:e1","value":"28"})),
+            ("type_text", json!({"ref":"@s1:e1","text":"28"})),
+            (
+                "perform_secondary_action",
+                json!({"ref":"@s1:e1","action":"clear"}),
+            ),
+            ("press_key", json!({"app":"TextEdit","key":"a"})),
+            ("screen_capture", json!({"app":"TextEdit"})),
+        ] {
+            let done = fx.call(tool, arguments, Grant::Act).await.unwrap();
+            assert_ne!(done.is_error, Some(true), "{tool}: {}", text(&done));
+        }
+        fx.observe("TextEdit").await;
+        for (tool, arguments) in [
+            ("set_value", json!({"ref":"@s1:e4","value":"28"})),
+            ("type_text", json!({"ref":"@s1:e4","text":"28"})),
+        ] {
+            let refusal = refused(fx.call(tool, arguments, Grant::Act).await);
+            assert!(
+                refusal.starts_with("Protected field, left for the person:"),
+                "{tool}: {refusal}"
+            );
+        }
+        // The password box holds the keyboard.
+        let focused = json!({"property":"focused","result":true});
+        fx.set("is", &envelope("is", focused));
+        let key = json!({"app":"TextEdit","key":"a"});
+        assert_eq!(
+            refused(fx.call("press_key", key, Grant::Act).await),
+            guard::FOCUSED_PASSWORD_REFUSAL
+        );
+    }
+}
+
 /// An abbreviation found by its name is judged with the window it is in, which is read for it.
 #[tokio::test]
 async fn a_measurement_called_pwd_takes_text_and_a_sign_in_box_called_pwd_does_not() {
