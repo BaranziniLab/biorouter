@@ -1505,6 +1505,27 @@ const KILL_CONFIRM_SECS: u64 = 12;
 #[cfg(windows)]
 const CONTROL_COMMAND_MS: u64 = 3000;
 
+/// The groups that were asked to stop and are not forced to yet.
+#[cfg(unix)]
+static STOPPING: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether a program of a background job that was told to stop still runs.
+///
+/// A job is over once its shell has ended, and a program the shell started can outlive it. The
+/// one that ignores the request is killed `GRACE_MS` later by this process, which therefore has
+/// to stay until this answers `false`.
+pub fn stopped_jobs_still_run() -> bool {
+    #[cfg(unix)]
+    {
+        let stopping = STOPPING.lock().unwrap_or_else(|e| e.into_inner());
+        stopping
+            .iter()
+            .any(|group| unsafe { libc::kill(-group, 0) } == 0)
+    }
+    #[cfg(not(unix))]
+    false
+}
+
 /// Kill the whole process group led by `pid`: ask it to stop, give it
 /// `GRACE_MS` to flush, then force. Mirrors the foreground shell's kill idiom.
 ///
@@ -1516,12 +1537,15 @@ fn kill_process_group(pid: Option<u32>, identity: Arc<JobIdentity>) {
     let Some(pid) = pid else { return };
     #[cfg(unix)]
     {
+        let stopping = || STOPPING.lock().unwrap_or_else(|e| e.into_inner());
+        stopping().push(pid as i32);
         unsafe { libc::kill(-(pid as i32), libc::SIGTERM) };
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(GRACE_MS)).await;
             if still_ours(pid, &identity).await {
                 unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
             }
+            stopping().retain(|group| *group != pid as i32);
         });
     }
     #[cfg(windows)]

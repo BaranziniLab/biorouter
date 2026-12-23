@@ -2,6 +2,7 @@
 
 mod a2ui;
 mod attachments;
+mod ending;
 mod idle;
 mod models;
 mod naming;

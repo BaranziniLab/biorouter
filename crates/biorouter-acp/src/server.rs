@@ -1,6 +1,7 @@
 use anyhow::Result;
 use biorouter::agents::extension::{Envs, PLATFORM_EXTENSIONS};
 use biorouter::agents::extension_limit::name_is;
+use biorouter::agents::stopped_turn::TurnEnd;
 use biorouter::agents::{
     normalize, Agent, AgentConfig, AgentEvent, ExtensionConfig, SessionConfig,
 };
@@ -110,7 +111,7 @@ struct BioRouterAcpSession {
     failures: std::sync::Mutex<Vec<Failure>>,
     turn: Arc<Mutex<()>>,
     /// The running prompt and those waiting for it, in the order they came.
-    prompts: std::sync::Mutex<Vec<(u64, CancellationToken)>>,
+    prompts: std::sync::Mutex<Vec<(u64, Stop)>>,
     options: Mutex<serde_json::Value>,
     suggest_title: AtomicBool,
 }
@@ -151,9 +152,37 @@ impl BioRouterAcpSession {
 
     /// A Stop ends the turn that runs and drops the messages that wait for it.
     fn stop(&self) {
-        for (_, cancel) in self.prompts.lock().unwrap().iter() {
-            cancel.cancel();
+        for (_, stop) in self.prompts.lock().unwrap().iter() {
+            stop.by_the_client();
         }
+    }
+}
+
+/// What ends a prompt early: a cancel from the client, or the end of the whole server.
+#[derive(Clone)]
+struct Stop {
+    cancel: CancellationToken,
+    client: Arc<AtomicBool>,
+}
+
+impl Stop {
+    fn by_the_client(&self) {
+        // A cancel that comes after the server was told to end stopped nothing.
+        if !self.cancel.is_cancelled() {
+            self.client.store(true, Ordering::Release);
+        }
+        self.cancel.cancel();
+    }
+
+    /// How the turn ends, when something stopped it.
+    fn end(&self) -> Option<TurnEnd> {
+        self.cancel.is_cancelled().then(|| {
+            if self.client.load(Ordering::Acquire) {
+                TurnEnd::CancelledByThePerson
+            } else {
+                TurnEnd::CutOff
+            }
+        })
     }
 }
 
@@ -161,36 +190,39 @@ impl BioRouterAcpSession {
 struct Prompt {
     session: Arc<BioRouterAcpSession>,
     id: u64,
-    cancel: CancellationToken,
+    stop: Stop,
 }
 
 impl Prompt {
-    fn register(session: Arc<BioRouterAcpSession>) -> Result<Self, sacp::Error> {
+    /// `stopping` stops the prompt too, when the whole server is told to end.
+    fn register(
+        session: Arc<BioRouterAcpSession>,
+        stopping: &CancellationToken,
+    ) -> Result<Self, sacp::Error> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let cancel = CancellationToken::new();
+        let stop = Stop {
+            cancel: stopping.child_token(),
+            client: Arc::default(),
+        };
         {
             let mut prompts = session.prompts.lock().unwrap();
             if prompts.len() > MAX_WAITING_PROMPTS {
                 return Err(sacp::Error::invalid_params().data("Session busy"));
             }
-            prompts.push((id, cancel.clone()));
+            prompts.push((id, stop.clone()));
         }
-        Ok(Self {
-            session,
-            id,
-            cancel,
-        })
+        Ok(Self { session, id, stop })
     }
 
-    /// Whether a Stop reached this prompt. One that comes later finds nothing to stop.
-    fn finish(&self) -> bool {
+    /// How a Stop ended this prompt, when one did. One that comes later finds nothing to stop.
+    fn finish(&self) -> Option<TurnEnd> {
         self.session
             .prompts
             .lock()
             .unwrap()
             .retain(|(id, _)| *id != self.id);
-        self.cancel.is_cancelled()
+        self.stop.end()
     }
 }
 
@@ -244,7 +276,7 @@ impl WaitingPrompt {
             Some(guard) => guard,
             None => tokio::select! {
                 biased;
-                () = self.prompt.cancel.cancelled() => return None,
+                () = self.prompt.stop.cancel.cancelled() => return None,
                 guard = self.place => guard,
             },
         };
@@ -284,11 +316,27 @@ impl TurnLocks {
             .try_lock_owned()
             .map_err(|_| sacp::Error::invalid_params().data("Session busy"))
     }
+
+    /// Wait for the turn that runs in each chat now.
+    async fn ended(&self) {
+        let turns: Vec<_> = {
+            let locks = self.0.lock().unwrap();
+            locks
+                .values()
+                .filter_map(std::sync::Weak::upgrade)
+                .collect()
+        };
+        for turn in turns {
+            drop(turn.lock_owned().await);
+        }
+    }
 }
 
 #[derive(Clone)]
 struct AgentFactory {
     turns: Arc<TurnLocks>,
+    /// Cancelled when the process is told to end. Every prompt on every connection stops with it.
+    stopping: CancellationToken,
     ws_provider: FixedProviderHost,
     config: AgentConfig,
     builtins: Vec<String>,
@@ -633,6 +681,7 @@ impl BioRouterAcpAgent {
             sessions: Mutex::new(HashMap::new()),
             factory: AgentFactory {
                 turns: Arc::default(),
+                stopping: CancellationToken::new(),
                 ws_provider: FixedProviderHost::new(config.provider),
                 config: AgentConfig::new(
                     session_manager,
@@ -1591,13 +1640,43 @@ impl BioRouterAcpAgent {
     }
 
     async fn queue_prompt(&self, id: &SessionId) -> Result<WaitingPrompt, sacp::Error> {
-        let prompt = Prompt::register(self.session(id).await?)?;
+        let prompt = Prompt::register(self.session(id).await?, &self.factory.stopping)?;
         Ok(WaitingPrompt::new(prompt).await)
+    }
+
+    async fn on_queued_prompt(
+        &self,
+        args: PromptRequest,
+        cx: &JrConnectionCx<AgentToClient>,
+        auto_title_updates: bool,
+        waiting: WaitingPrompt,
+        a2ui: bool,
+    ) -> Result<PromptResponse, sacp::Error> {
+        let stop = waiting.prompt.stop.clone();
+        let mut running =
+            Box::pin(self.run_queued_prompt(args, cx, auto_title_updates, waiting, a2ui));
+        // A WebSocket client that goes away takes this prompt with it, and the process goes on.
+        // The turn's token has to be cancelled before its stream is dropped then, or the chat
+        // says that Biorouter stopped. So this comes after `running`, and is dropped before it.
+        // Over stdio the process ends with the connection.
+        let gone = (!self.allow_stdio_mcp).then(|| stop.cancel.clone().drop_guard());
+        let answer = running.as_mut().await;
+        if let Some(gone) = gone {
+            gone.disarm();
+        }
+        // `cancelled` answers a cancel from the client, and this was none: the process is about
+        // to end, and that is what the client has to see and report.
+        if stop.end() == Some(TurnEnd::CutOff)
+            && matches!(&answer, Ok(answer) if answer.stop_reason == StopReason::Cancelled)
+        {
+            std::future::pending::<()>().await;
+        }
+        answer
     }
 
     /// Run a prompt when its turn comes. One that a Stop reached first is answered `cancelled`
     /// and leaves nothing in the chat.
-    async fn on_queued_prompt(
+    async fn run_queued_prompt(
         &self,
         args: PromptRequest,
         cx: &JrConnectionCx<AgentToClient>,
@@ -1633,7 +1712,7 @@ impl BioRouterAcpAgent {
         let started = tokio::select! {
             biased;
             started = self.agent_for_turn(&turn.prompt.session) => started,
-            () = turn.prompt.cancel.cancelled() => {
+            () = turn.prompt.stop.cancel.cancelled() => {
                 return Ok(PromptResponse::new(StopReason::Cancelled));
             }
         };
@@ -1655,7 +1734,7 @@ impl BioRouterAcpAgent {
                 crate::turn_end::line(&notice),
             ))?;
         }
-        let cancel_token = &turn.prompt.cancel;
+        let cancel_token = &turn.prompt.stop.cancel;
         let title = turn
             .prompt
             .session
@@ -1744,7 +1823,10 @@ impl BioRouterAcpAgent {
                             &mut output,
                             cx,
                         )
-                        .await?;
+                        .await
+                        // The client gets this error, so the turn was not cut off by the end
+                        // of the process. The stream reads that from the token.
+                        .inspect_err(|_| cancel_token.cancel())?;
                     }
                 }
                 Ok(AgentEvent::TurnAborted { code, message }) => {
@@ -1789,18 +1871,21 @@ impl BioRouterAcpAgent {
         // prompt answered `end_turn` after a Stop).
         //
         // The token is taken out of the session before it is read, so a cancel
-        // that arrives after this prompt ended finds nothing to cancel.
+        // that arrives after this prompt ended finds nothing to cancel. It is
+        // read before the stream is dropped, which takes time: a stop during
+        // that time cut nothing off.
+        let stopped = turn.prompt.finish();
         drop(stream);
         drop(progress);
-        let cancelled = turn.prompt.finish();
-        if cancelled {
+        if let Some(end) = stopped {
             // The one cancel note every surface leaves (owner ruling
             // 2026-11-17): stored once, read by the person when the editor
             // reloads the chat and by the model on its next turn. It also
             // retires a provider retry's note the cancel left the last row
             // the model reads, which the next prompt would otherwise be sent
-            // behind.
-            agent.record_turn_stopped(&session_id).await;
+            // behind. A server that is told to end stops its turns the same
+            // way, and then nobody canceled anything.
+            agent.record_turn_end(&session_id, end).await;
             // ACP: a prompt the client cancelled answers `cancelled`.
             return Ok(PromptResponse::new(StopReason::Cancelled));
         }
@@ -1905,8 +1990,17 @@ pub async fn run(extensions: Extensions) -> Result<()> {
     if client_hides_dictate(agent.factory.client.as_deref()) {
         agent = agent.without_dictate_command();
     }
-    let agent = Arc::new(agent);
-    serve(agent, incoming, outgoing).await
+    let factory = agent.factory.clone();
+    until_told_to_end(factory, serve(Arc::new(agent), incoming, outgoing)).await
+}
+
+/// Serve, and end every turn and command of `factory`'s chats when the process is told to end.
+async fn until_told_to_end(
+    factory: AgentFactory,
+    serving: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    let told = crate::ending::Told::listen()?;
+    crate::ending::serve_until_told(told, serving, &factory.stopping, factory.turns.ended()).await
 }
 
 /// Whether the stdio client named in `BIOROUTER_ACP_CLIENT` is one that must not
@@ -2024,11 +2118,6 @@ pub async fn run_ws(builtins: Vec<String>, addr: String) -> Result<()> {
     }) {
         anyhow::bail!(refusal);
     }
-    use tokio_tungstenite::tungstenite::handshake::server::{
-        ErrorResponse, Request, Response as HsResponse,
-    };
-    use tokio_tungstenite::tungstenite::http::StatusCode;
-
     let expected_token = Arc::new(resolve_ws_token());
 
     let listener = biorouter::net::bind_non_inheritable(&addr).await?;
@@ -2043,6 +2132,20 @@ pub async fn run_ws(builtins: Vec<String>, addr: String) -> Result<()> {
             .await?
             .deny_stdio_mcp(),
     );
+    let factory = agent.factory.clone();
+    until_told_to_end(factory, accept_ws(agent, listener, expected_token)).await
+}
+
+/// Accept connections for as long as the listener lasts.
+async fn accept_ws(
+    agent: Arc<BioRouterAcpAgent>,
+    listener: tokio::net::TcpListener,
+    expected_token: Arc<String>,
+) -> Result<()> {
+    use tokio_tungstenite::tungstenite::handshake::server::{
+        ErrorResponse, Request, Response as HsResponse,
+    };
+    use tokio_tungstenite::tungstenite::http::StatusCode;
 
     loop {
         let (stream, peer) = listener.accept().await?;
@@ -2107,6 +2210,22 @@ mod tests {
         EnvVariable, HttpHeader, McpServer, McpServerHttp, McpServerSse, McpServerStdio,
     };
     use test_case::test_case;
+
+    #[test]
+    fn the_first_stop_says_how_a_prompt_ended() {
+        let prompt = |server: &CancellationToken| Stop {
+            cancel: server.child_token(),
+            client: Arc::default(),
+        };
+        let server = CancellationToken::new();
+        let (canceled, running) = (prompt(&server), prompt(&server));
+        assert_eq!(running.end(), None);
+        canceled.by_the_client();
+        server.cancel();
+        running.by_the_client();
+        assert_eq!(canceled.end(), Some(TurnEnd::CancelledByThePerson));
+        assert_eq!(running.end(), Some(TurnEnd::CutOff));
+    }
 
     #[tokio::test]
     async fn unsupported_question_only_cancels_the_exact_live_waiter_once() {
@@ -2486,9 +2605,17 @@ mod tests {
     /// `--with-builtin` path `run` and `run_ws` use, on a provider that is
     /// never called.
     async fn acp_agent_with_the_dictionary_loaded(dir: &std::path::Path) -> BioRouterAcpAgent {
+        acp_agent(dir, "http://127.0.0.1:1", &["dictionary"]).await
+    }
+
+    async fn acp_agent(
+        dir: &std::path::Path,
+        endpoint: &str,
+        builtins: &[&str],
+    ) -> BioRouterAcpAgent {
         use biorouter::providers::api_client::{ApiClient, AuthMethod};
         let api_client = ApiClient::new(
-            "http://127.0.0.1:1".to_string(),
+            endpoint.to_string(),
             AuthMethod::BearerToken("test-key".to_string()),
         )
         .unwrap();
@@ -2500,7 +2627,7 @@ mod tests {
         let _turn = super::AGENT_STORE_TURN.lock().await;
         BioRouterAcpAgent::with_config(BioRouterAcpConfig {
             provider,
-            builtins: vec!["dictionary".to_string()],
+            builtins: builtins.iter().map(ToString::to_string).collect(),
             work_dir: dir.to_path_buf(),
             data_dir: dir.to_path_buf(),
             config_dir: dir.to_path_buf(),
@@ -2519,6 +2646,51 @@ mod tests {
             .session_id
             .0
             .to_string()
+    }
+
+    /// The reply cannot be passed on, so the prompt ends with an error, and the process goes on.
+    /// The chat's next message must not be told that Biorouter stopped.
+    #[test]
+    fn a_turn_that_cannot_be_passed_on_was_not_cut_off() {
+        use biorouter::agents::stopped_turn::TURN_ENDED_EARLY_NOTICE;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let test = async {
+            let model = MockServer::start().await;
+            let reply = include_str!("../tests/test_data/openai_basic_response.txt");
+            let reply = ResponseTemplate::new(200).set_body_raw(reply, "text/event-stream");
+            Mock::given(wiremock::matchers::any())
+                .respond_with(reply)
+                .mount(&model)
+                .await;
+            let dir = tempfile::tempdir().unwrap();
+            let server = acp_agent(dir.path(), &model.uri(), &[]).await;
+            let id = SessionId::new(open_acp_session(&server, dir.path()).await);
+            // A connection that takes nothing anymore.
+            let (channel, _client) = sacp::Channel::duplex();
+            let gone = AgentToClient::builder().connect_to(channel).unwrap();
+            let gone = gone.run_until(async |cx| Ok(cx)).await.unwrap();
+
+            for words in ["first", "second"] {
+                let words = vec![ContentBlock::Text(TextContent::new(words))];
+                let prompt = PromptRequest::new(id.clone(), words);
+                let waiting = server.queue_prompt(&id).await.unwrap();
+                server
+                    .on_queued_prompt(prompt, &gone, false, waiting, false)
+                    .await
+                    .expect_err("the reply reaches nobody");
+            }
+            let store = &server.factory.config.session_manager;
+            let stored = store.get_session(&id.0, true).await.unwrap();
+            let stored = stored.conversation.unwrap_or_default();
+            let rows = stored.messages().iter().map(Message::as_concat_text);
+            let rows: Vec<String> = rows.collect();
+            assert_eq!(rows, ["first", TURN_ENDED_EARLY_NOTICE, "second"]);
+        };
+        biorouter::execution::runtime::run_on_agent_stack(|| {
+            let runtime = biorouter::execution::runtime::build_agent_runtime().unwrap();
+            runtime.block_on(test);
+        })
+        .unwrap();
     }
 
     /// A job is held by the shell that started it, so closing that shell would end the job or

@@ -156,6 +156,12 @@ Biorouter's own notices arrive as `agent_message_chunk` text on a line of their 
 
 Offer a retry when `retryable` is true. Files that earlier steps changed stay changed. An ordinary turn has no `org.biorouter/turn-end`.
 
+### Ending the process
+
+Send `SIGTERM` or `SIGINT` to end `biorouter acp`, and give it five seconds. It stops every running turn, ends their commands and the chats' background jobs, and exits within four seconds. Its exit status is 143 after `SIGTERM` and 130 after `SIGINT`, as a shell reports them. A second signal changes nothing, so sending both is safe. Shell commands run in process groups of their own, so signaling the process group does not reach them, and a process you kill with `SIGKILL` leaves them running. A prompt that was running gets no answer, because nobody canceled it. Treat the end of the process as its end.
+
+The chat records that the turn did not finish. After a crash or `SIGKILL` the record is written before the next prompt, so the model does not take up the old request again. A prompt that failed is kept apart from the next one too, by a line only the model reads, because the client already showed the error. The same line follows a prompt whose WebSocket client disconnected, which ends that prompt and not the server.
+
 ### Attached files
 
 A `resource_link` with a `file://` address is read into the prompt as text. Biorouter leaves out a [protected file](../security/secret-guard.md), a file larger than 400 KB and one that is not text. The chat and the model are both told which file was left out and why.
