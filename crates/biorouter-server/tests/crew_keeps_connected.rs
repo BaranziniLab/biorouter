@@ -368,6 +368,12 @@ enum As {
     Served,
 }
 
+/// A folder for one service and its servers.
+fn folder() -> tempfile::TempDir {
+    let folder = tempfile::Builder::new().prefix("crew-kc-").tempdir();
+    folder.unwrap()
+}
+
 struct Service {
     root: tempfile::TempDir,
     port: u16,
@@ -382,8 +388,11 @@ impl Service {
 
     /// Start the service with `hosts` saved, each doing `does`, and wait until it answers.
     fn start_as(how: As, hosts: &[(&str, bool)], does: &str) -> Self {
-        let root = tempfile::Builder::new().prefix("crew-kc-").tempdir();
-        let root = root.unwrap();
+        Self::start_in(folder(), how, hosts, does)
+    }
+
+    /// [`Self::start_as`] in `root`, from [`folder`].
+    fn start_in(root: tempfile::TempDir, how: As, hosts: &[(&str, bool)], does: &str) -> Self {
         save(root.path(), hosts);
         let bin = fake_tools(root.path());
         for (host, _) in hosts {
@@ -733,9 +742,11 @@ fn a_trusted_host_key_wakes_the_workspace() {
 
 #[test]
 fn a_list_never_waits_for_the_ssh_config() {
-    let service = Service::start(&[("lab.crew.test", false)], WORKS);
-    let hang = service.root.path().join("settings-hang");
+    let root = folder();
+    let hang = root.path().join("settings-hang");
     fs::write(&hang, "").unwrap();
+    // Nor does the start of the service.
+    let service = Service::start_in(root, As::Desktop, &[("lab.crew.test", false)], WORKS);
     let began = Instant::now();
     for _ in 0..3 {
         // No name is known yet, so the server is called by its address.
@@ -749,6 +760,10 @@ fn a_list_never_waits_for_the_ssh_config() {
 
     let since = service.get("/crew/changes")["revision"].clone();
     fs::remove_file(&hang).unwrap();
+    // A look at the names that was given up is made again at once when they change.
+    let config = service.root.path().join("profile/home/.ssh/config");
+    let names = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{names}# mine\n")).unwrap();
     service.until("the person's own name for it", || {
         service.listed("lab.crew.test")["server_label"] == "my-lab"
     });
@@ -758,6 +773,18 @@ fn a_list_never_waits_for_the_ssh_config() {
         kinds.iter().any(|change| change["kind"] == "server_name"),
         "{changes}"
     );
+}
+
+/// Nothing corrects the one list that `biorouter crew connections` prints.
+#[test]
+fn the_first_list_has_the_persons_own_name_for_a_server() {
+    let service = Service::start(&[("lab.crew.test", false)], WORKS);
+    service.until("the names are looked up", || {
+        let changes = service.get("/crew/changes?since=0&timeout_ms=0");
+        let changes = changes["changes"].as_array().unwrap();
+        changes.iter().any(|change| change["kind"] == "server_name")
+    });
+    assert_eq!(service.listed("lab.crew.test")["server_label"], "my-lab");
 }
 
 #[test]

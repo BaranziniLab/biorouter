@@ -7,6 +7,7 @@
 //! Two services on one profile would meet every server twice. So one of them holds a lock for as
 //! long as it runs, and the other asks for that lock now and then and takes over when it is free.
 
+use super::server_label::known_label;
 use super::stay_connected::StayConnected;
 use super::CrewManager;
 use std::sync::Arc;
@@ -37,6 +38,10 @@ async fn keep(manager: &CrewManager, stop: CancellationToken) {
         return;
     };
     keeper.keep_all_soon(true);
+    // The person's own names for the servers, for the first list, which does not wait for them.
+    for saved in &manager.registry.lock().await.connections {
+        known_label(&saved.ssh_target, saved.port);
+    }
     let ours = stop.run_until_cancelled(async {
         let ours = our_turn(&manager.choices, || keeper.keep_all_soon(false)).await;
         keeper.keep_all_soon(true);
