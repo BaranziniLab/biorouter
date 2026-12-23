@@ -1,6 +1,9 @@
 //! What the model reads back (AD-13 in docs/design/copilot-agent-desktop.md): app text framed
 //! as untrusted, labels defanged, sizes capped, and every action's delivery said in a sentence.
-use crate::protected_fields::{self, Kind, Signs, Verdict};
+use crate::protected_fields::forms::{
+    self, AskedBox, By, FormBox, FormFacts, FormKind, FormVerdict,
+};
+use crate::protected_fields::{self, Kind, Verdict};
 use crate::untrusted_text::framed_label;
 use regex::Regex;
 use serde_json::Value;
@@ -13,6 +16,9 @@ pub const MAX_TEXT_LIMIT: usize = 40_000;
 const LABEL_CHARS: usize = 200;
 const VALUE_CHARS: usize = 300;
 const TITLE_CHARS: usize = 512;
+/// How much a window can say beside its boxes and buttons and still be a form that checks a code: a
+/// message, a page or a chat that mentions one says more.
+const FORM_TEXT_CHARS: usize = 1_200;
 
 /// Why a field is left to the person (AD-12). The value is never read out in any of the three.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +29,13 @@ pub enum Protection {
     Revealed,
     /// The app shows it as text, and its name asks for one of these.
     Named(Kind),
+    /// A button beside it shows or hides the password in it.
+    Shown,
+    /// It goes with the card number beside it.
+    BesideCard,
+    /// It stands in one of the forms where every box is protected unless it is plainly something
+    /// else.
+    Stands(FormKind),
 }
 
 impl Protection {
@@ -31,6 +44,11 @@ impl Protection {
             Self::Hidden => "it is a password field",
             Self::Revealed => "it is a password field, shown as text now",
             Self::Named(kind) => kind.because(),
+            Self::Shown => "a button beside it shows or hides what is typed in it",
+            Self::BesideCard => "it goes with a payment card number",
+            Self::Stands(FormKind::Account) => "it may be the password box of a sign-in form",
+            Self::Stands(FormKind::Verify) => "the window checks a one time code here",
+            Self::Stands(FormKind::Payment) => "it is in a payment form and may hold card details",
         }
     }
 
@@ -40,6 +58,9 @@ impl Protection {
             Self::Hidden => return "(password field)".into(),
             Self::Revealed => "password field, shown as text",
             Self::Named(kind) => kind.field(),
+            Self::Shown => Kind::Password.field(),
+            Self::BesideCard => Kind::Card.field(),
+            Self::Stands(form) => form.holds().field(),
         };
         format!("({field}, {})", if filled { "filled" } else { "empty" })
     }
@@ -64,9 +85,8 @@ pub struct Look {
     pub shows_secret: bool,
     /// Where each protected field is on the screen, when the observation asked for places.
     pub protected: Vec<Option<super::Rect>>,
-    /// What this whole window says about its boxes named by an abbreviation ("PWd", "CVC"), when it
-    /// has one.
-    signs: Option<Signs>,
+    /// What kind of form this whole window is, when all of it was read.
+    form: Option<FormVerdict>,
 }
 
 /// How much of a window an observation read.
@@ -263,41 +283,87 @@ impl<'a> Element<'a> {
         self.name.as_ref().or(self.value.as_ref())
     }
 
+    /// The lines that go with a box: its description and its hint.
+    fn lines(&self) -> impl Iterator<Item = String> + '_ {
+        let keys = ["description", "hint"];
+        keys.into_iter().filter_map(|key| text_of(self.node, key))
+    }
+
     /// What a person reads as the name of a box.
     fn said(&self) -> Vec<String> {
         match &self.name {
             Some(name) => vec![name.clone()],
-            None => ["description", "hint"]
-                .iter()
-                .filter_map(|key| text_of(self.node, key))
-                .chain(self.caption.clone())
-                .collect(),
+            None => self.lines().chain(self.caption.clone()).collect(),
         }
     }
 
-    /// What a field's words ask for. A drop-down counts only for a strong word: "PIN" on a list
-    /// of choices names one of them. An abbreviation counts when the window shows that it means
-    /// the secret, or when the window was not read.
-    fn asks_for(&self, signs: Option<Signs>) -> Option<Kind> {
-        self.said()
-            .iter()
-            .find_map(|text| match protected_fields::label(text)? {
-                Verdict::Strong(kind) => Some(kind),
-                Verdict::Weak(kind) if self.role != "combobox" => {
-                    let sure = !protected_fields::needs_sign(text);
-                    (sure || signs.is_none_or(|signs| signs.show(kind))).then_some(kind)
-                }
-                _ => None,
-            })
+    /// A list of choices, which a person can type in too.
+    fn is_list(&self) -> bool {
+        self.role == "combobox"
     }
 
-    /// A box whose name only the rest of the window can explain.
-    fn needs_sign(&self) -> bool {
-        takes_text(&self.role)
-            && self
-                .said()
+    /// The box as the rule for forms reads it. `password` says that it hid what was typed in it.
+    fn form_box(&self, password: bool) -> FormBox {
+        let labels = self.said();
+        let who = labels.iter().any(|said| forms::is_identity(said));
+        FormBox {
+            password,
+            who,
+            other: matches!(self.role.as_str(), "searchfield" | "incrementor")
+                || self.is_list() && !who,
+            card: false,
+            labels,
+        }
+    }
+
+    /// Why a box that shows its text is protected: by its words, or by the form it stands in.
+    /// `sure` says that `form` was read from a whole window.
+    fn asks_for(&self, form: &FormVerdict, sure: bool) -> Option<Protection> {
+        let labels = self.said();
+        // "PIN" on a list of choices names one of them: only a strong word counts there.
+        if self.is_list() {
+            let strong = labels
                 .iter()
-                .any(|text| protected_fields::needs_sign(text))
+                .find_map(|said| match protected_fields::label(said) {
+                    Some(Verdict::Strong(kind)) => Some(Protection::Named(kind)),
+                    _ => None,
+                });
+            if strong.is_some() {
+                return strong;
+            }
+        }
+        // An abbreviation in a window that was not read may be the secret.
+        let unsure = || {
+            let mut short = labels.iter().filter(|said| forms::needs_sign(said));
+            let kind = short.find_map(|said| protected_fields::protected_name(said));
+            kind.filter(|_| !sure && !self.is_list())
+        };
+        let asked = AskedBox {
+            form: self.form_box(false),
+            description: self
+                .name
+                .iter()
+                .flat_map(|_| self.lines())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            lines: self.role == "textarea",
+            picked: self.is_list(),
+            postal: false,
+        };
+        match forms::asks(&asked, form) {
+            Some((kind, By::Says)) => Some(Protection::Named(kind)),
+            Some((_, By::BesideCard)) => Some(Protection::BesideCard),
+            Some((_, By::Form(kind))) => Some(Protection::Stands(kind)),
+            None => unsure().map(Protection::Named),
+        }
+    }
+
+    /// A box that only the rest of its window can explain.
+    fn needs_the_window(&self) -> bool {
+        let said = self.said();
+        let quiet = said.is_empty();
+        let lines = self.role == "textarea" && !said.iter().any(|said| forms::needs_sign(said));
+        !lines && (quiet || !said.iter().any(|said| forms::is_settled(said)))
     }
 
     /// A word or a control of the window that would still be there after "show password".
@@ -494,40 +560,71 @@ fn holds_words(text: &str, words: &str) -> bool {
     !words.is_empty() && text.windows(words.len()).any(|part| part == words)
 }
 
-/// What the texts and buttons of a window say about a box named by an abbreviation.
-fn signs(elements: &[Element<'_>]) -> Option<Signs> {
-    if !elements.iter().any(Element::needs_sign) {
-        return None;
-    }
-    let mut signs = Signs::default();
-    for element in elements {
-        if element.hidden {
-            signs.password_box();
+/// What a window says about the form it is: its boxes, its buttons and the words around them.
+/// `was_hidden` says which of its boxes hid what was typed in them earlier.
+fn form_facts(elements: &[Element<'_>], window: Option<&str>, was_hidden: &[bool]) -> FormFacts {
+    let captions: HashSet<&String> = elements
+        .iter()
+        .filter_map(|element| element.caption.as_ref())
+        .collect();
+    let mut facts = FormFacts {
+        headings: window.map(str::to_owned).into_iter().collect(),
+        window: true,
+        ..FormFacts::default()
+    };
+    let mut text = Vec::new();
+    for (element, was_hidden) in elements.iter().zip(was_hidden) {
+        if element.is_box() {
+            facts
+                .boxes
+                .push(element.form_box(element.hidden || *was_hidden));
+            continue;
         }
-        // What a person typed in a box says nothing about the window.
-        let text = if element.is_box() {
-            element.title()
-        } else {
-            element.text()
+        let Some(said) = element.text().filter(|said| !captions.contains(said)) else {
+            continue;
         };
-        if let Some(text) = text {
-            signs.read(text, element.role == "button");
+        match element.role.as_str() {
+            "button" if !is_window_button(&element.role, said) => facts.buttons.push(said.clone()),
+            "heading" | "group" | "dialog" | "sheet" | "window" => {
+                facts.headings.push(said.clone())
+            }
+            role if is_text(role) => text.push(said.as_str()),
+            _ => {}
         }
     }
-    Some(signs)
+    let text = text.join("\n");
+    if text.chars().count() <= FORM_TEXT_CHARS {
+        facts.text = text;
+    }
+    facts
+}
+
+/// The control right after the box at `index` shows or hides the password in it.
+fn has_reveal(elements: &[Element<'_>], index: usize) -> bool {
+    let mut after = elements[index + 1..].iter();
+    after
+        .find(|element| element.text().is_some() || element.is_box())
+        .is_some_and(|next| {
+            let control = matches!(
+                next.role.as_str(),
+                "button" | "checkbox" | "togglebutton" | "switch"
+            );
+            let names = |said: &String| protected_fields::reveals_password(said);
+            control && next.parent == elements[index].parent && next.text().is_some_and(names)
+        })
 }
 
 /// Decide which elements are protected, and note in `known` what this observation adds.
 /// `window` is its title, for an observation of a whole window, and `whole` says that the app
 /// answered all of it. `told` is what a window read a moment ago says about the boxes of any other
-/// observation. Returns what this one says about them.
+/// observation. Returns what kind of form this one is, when it is a whole window.
 fn judge(
     elements: &mut [Element<'_>],
     window: Option<&str>,
-    told: Option<Signs>,
+    told: Option<FormVerdict>,
     whole: bool,
     known: &mut HiddenFields,
-) -> Option<Signs> {
+) -> Option<FormVerdict> {
     for index in 0..elements.len() {
         if elements[index].is_box() && elements[index].name.is_none() {
             elements[index].caption = caption(elements, index);
@@ -546,48 +643,66 @@ fn judge(
         }
         now.names.extend(title);
     }
-    let signs = match window {
-        Some(_) => signs(elements).filter(|_| whole),
-        None => told,
-    };
     let screen = window.map(|_| screen(elements));
     let shown = window
         .and_then(|window| known.screens.get(window))
         .zip(screen.as_ref())
         .map(|(before, screen)| before.shown_in(screen))
         .unwrap_or_default();
+    let was_hidden: Vec<bool> = elements
+        .iter()
+        .enumerate()
+        .map(|(index, element)| {
+            let title = element.title().map(|title| same_name(title));
+            let named = |names: &HashSet<String>| {
+                let title = title.as_ref();
+                title.is_some_and(|title| names.contains(title))
+            };
+            let revealed = named(&known.names) && !named(&now.names)
+                || named(&known.twins)
+                || shown.contains(&index)
+                || element.name.is_none()
+                    && match window {
+                        Some(_) => {
+                            !now.places.contains_key(&element.place)
+                                && known.places.get(&element.place) == Some(&title)
+                        }
+                        // Which one it is cannot be told here, so any with nothing to tell it by
+                        // is.
+                        None => known.unnamed && title.is_none() && !element.told_apart,
+                    };
+            revealed && !element.hidden && takes_text(&element.role)
+        })
+        .collect();
+    let form = told.unwrap_or_else(|| {
+        // What a search found stands in no order, so only its own words speak for it.
+        let found =
+            window.is_none() && elements.iter().filter(|it| it.parent.is_none()).count() > 1;
+        if found {
+            return FormVerdict::default();
+        }
+        forms::form_of(&form_facts(elements, window, &was_hidden))
+    });
+    let sure = told.is_some() || window.is_some() && whole;
+    let reveals: Vec<bool> = (0..elements.len())
+        .map(|index| takes_text(&elements[index].role) && has_reveal(elements, index))
+        .collect();
     for (index, element) in elements.iter_mut().enumerate() {
         let title = element.title().map(|title| same_name(title));
-        let named = |fields: &HiddenFields| {
-            title
-                .as_ref()
-                .is_some_and(|title| fields.names.contains(title))
-        };
-        let was_hidden = named(known) && !named(&now)
-            || title
-                .as_ref()
-                .is_some_and(|title| known.twins.contains(title))
-            || element.name.is_none()
-                && match window {
-                    Some(_) => {
-                        !now.places.contains_key(&element.place)
-                            && known.places.get(&element.place) == Some(&title)
-                    }
-                    // Which one it is cannot be told here, so any with nothing to tell it by is.
-                    None => known.unnamed && title.is_none() && !element.told_apart,
-                };
         element.protection = if element.hidden {
             Some(Protection::Hidden)
         } else if !takes_text(&element.role) {
             None
-        } else if was_hidden || shown.contains(&index) {
+        } else if was_hidden[index] {
             Some(Protection::Revealed)
+        } else if reveals[index] {
+            Some(Protection::Shown)
         } else {
-            element.asks_for(signs).map(Protection::Named)
+            element.asks_for(&form, sure)
         };
         if element.protection == Some(Protection::Revealed) {
             match &title {
-                Some(title) if named(&now) => {
+                Some(title) if now.names.contains(title) => {
                     known.twins.insert(title.clone());
                 }
                 Some(title) => {
@@ -615,7 +730,7 @@ fn judge(
     known.places.extend(now.places);
     known.unnamed |= now.unnamed;
     note_held(elements, known);
-    signs
+    window.filter(|_| whole).map(|_| form)
 }
 
 /// Keep what the protected fields hold, and mark what is around them.
@@ -817,7 +932,7 @@ pub fn snapshot(
         );
     }
     let whole = data.get("complete").and_then(Value::as_bool) != Some(false);
-    look.signs = judge(&mut elements, window, None, whole, hidden);
+    look.form = judge(&mut elements, window, None, whole, hidden);
     let listed = listed(&elements, show.actionable);
     let mut lines = Vec::new();
     // How far in the children of each element stand; none below a protected field, whose text is
@@ -869,9 +984,9 @@ fn matches(data: &Value) -> Vec<&Value> {
     }
 }
 
-/// Whether what `find` returned can only be judged with the window around it: a filled box without
-/// a name, one named by an abbreviation, or something named after a password that can carry one in
-/// its own text.
+/// Whether what `find` returned can only be judged with the window around it: a box whose name does
+/// not settle what it holds, or something named after a password that can carry one in its own
+/// text.
 pub fn needs_the_window(data: &Value) -> bool {
     let mut elements = Vec::new();
     for item in matches(data) {
@@ -881,7 +996,7 @@ pub fn needs_the_window(data: &Value) -> bool {
         if element.hidden {
             false
         } else if takes_text(&element.role) {
-            element.name.is_none() && element.value.is_some() || element.needs_sign()
+            element.needs_the_window()
         } else {
             element
                 .text()
@@ -905,7 +1020,7 @@ pub fn find(data: &Value, app: &str, window: Option<&Look>, hidden: &mut HiddenF
                 .as_ref()
                 .is_some_and(|value| !hidden.held.contains(&squeeze(value)));
     }
-    let told = window.and_then(|look| look.signs);
+    let told = window.and_then(|look| look.form);
     judge(&mut elements, None, told, false, hidden);
     let mut lines = Vec::new();
     for element in elements.iter().filter(|element| element.parent.is_none()) {
@@ -1195,6 +1310,27 @@ mod tests {
         }
     }
 
+    /// A window has no form around its boxes, so what its **Save** keeps is a document. A button
+    /// that sends the password, or a user name beside it, makes it a sign-in window.
+    #[test]
+    fn one_password_box_closes_a_window_that_sends_it() {
+        let asks = |more: &[&str], button: &str| {
+            let mut fields = vec![
+                json!({"role": "textfield", "name": "Password", "states": ["secure"]}),
+                json!({"role": "textfield", "name": "Body", "ref_id": "@s1:e1", "value": "28"}),
+                json!({"role": "button", "name": button}),
+            ];
+            let more = more.iter();
+            fields.extend(more.map(|name| json!({"role": "textfield", "name": name})));
+            let look = look(&form(fields.into()));
+            look.refs["@s1:e1"].protection.is_some()
+        };
+        assert!(!asks(&[], "Save"));
+        assert!(!asks(&["Left eye"], "Save"));
+        assert!(asks(&[], "OK"));
+        assert!(asks(&["User name"], "Save"));
+    }
+
     /// The report this came from: ordinary measurements beside a real password.
     #[test]
     fn measurements_are_ordinary_and_a_field_that_asks_for_a_secret_is_not() {
@@ -1382,12 +1518,13 @@ mod tests {
                 assert!(!seen.text.contains(secret), "{}", seen.text);
             }
             assert_eq!(seen.text.contains("Quality"), !actionable, "{}", seen.text);
-            // A search says nothing about what stands beside a box, so the window is read too.
+            // A search says nothing about what stands beside a box, so the window is read too, for
+            // an empty one as well: it can be the box for a code.
             let mut found = |value: Value, window: Option<&Look>| {
                 let data = json!({"matches": [
                     {"role": "textfield", "ref_id": "@s2:e1", "value": value}
                 ]});
-                assert_eq!(needs_the_window(&data), !value.is_null());
+                assert!(needs_the_window(&data));
                 let look = find(&data, "App", window, &mut known);
                 look.refs["@s2:e1"].protection
             };

@@ -1,34 +1,40 @@
 /// <reference lib="es2021.weakref" />
-import words from '../../../../../crates/biorouter-mcp/src/protected_fields/words.json';
+import {
+  PROTECTED_WORDS,
+  protectedWordRule,
+  type Asked,
+  type FormFacts,
+  type FormVerdict,
+  type WordRule,
+} from './protectedWords';
+
+export { PROTECTED_WORDS, protectedWordRule, type WordRule };
 
 /**
  * The one rule for a field the agent may never type into, read or picture (BB-13): a password, a
  * one time code, a payment card value, an API key, or text the page itself masks.
  *
  * Typing, filling, pressing, choosing, dragging, snapshots and pictures all ask it. It runs in the
- * page, in Biorouter's isolated world, from the two functions below embedded with `toString()`, so
- * neither may use anything outside its own body. The words are data
- * (`crates/biorouter-mcp/src/protected_fields/words.json`), shared with Biorouter Copilot and with
- * the forms Biorouter draws itself, and `cases.json` beside them is the table every reader passes.
+ * page, in Biorouter's isolated world, from `protectedWordRule` (`protectedWords.ts`: what words
+ * and forms mean) and `protectedFieldWorld` below (what the page holds), both embedded with
+ * `toString()`, so neither may use anything outside its own body.
  *
- * The evidence, first match wins:
+ * It asks what kind of form the field stands in first, and what its words say second:
  *
- * 1. Hard facts, which nothing overrides: the field is a password input now, was one earlier in this
- *    document or shows what one beside it holds; the page masks its text; `autocomplete` says one
- *    time code, card, or `current-password` (but not on the user name box beside a password).
- * 2. Strong words in the label, description, placeholder, or at the end of the name: "password",
- *    "verification code", "API token", "card number".
- * 3. Weak words ("PIN", "Token", "Security code") only when they are the whole label, and the ones
- *    a clinic also uses ("PWd", "CVC", "MFA") only when the form has one more sign: a card, a user
- *    name, a button that signs in. A box with no words of its own is read by the ones around it.
- * 4. Boxes of one character each are judged as a group.
- * 5. `new-password` proves nothing alone. Research forms put it on every text box to stop the
- *    browser filling it in (REDCap does), so it counts only beside a show or hide control, on a
- *    box the page itself calls `pass1` or `pwd`, or in a sign-in form.
+ * 1. Signs that decide by themselves, in any form: a password input, now or earlier in this
+ *    document; `autocomplete` for the current password, a one time code or a card; text the page
+ *    masks; a show or hide control that belongs to the box.
+ * 2. A form that signs a person in, one that checks a code and one that takes a payment FAIL
+ *    CLOSED: every box is protected unless it is plainly something else ("Email", "City").
+ * 3. Every other form is a data form and is quiet: a box is protected when the name a person reads
+ *    asks for a secret. A variable name counts only where there is no such name.
+ *
+ * `new-password` proves nothing. Research forms put it on every text box to stop the browser
+ * filling it in (REDCap does).
  *
  * Nothing the model, the page or a tool argument says turns it off, and the chat's privacy tier is
  * not an input. What it cannot see: a page that draws a secret as plain text from the start under
- * a harmless label.
+ * a harmless label, and a label in a language `words.json` does not have, in a data form.
  */
 
 export type ProtectedKind = 'password' | 'code' | 'card' | 'key' | 'masked';
@@ -44,7 +50,10 @@ export type ProtectedReason =
   | 'says'
   | 'beside-card'
   | 'split-code'
-  | 'sign-in';
+  | 'show-control'
+  | 'sign-in'
+  | 'verify-step'
+  | 'payment-form';
 
 export type ProtectedField = {
   kind: ProtectedKind;
@@ -53,498 +62,20 @@ export type ProtectedField = {
   empty: boolean;
 };
 
-export type ProtectedWords = typeof words;
-
-export const PROTECTED_WORDS: ProtectedWords = words;
-
-/** What the words alone say about one label, name or description. */
-export type WordVerdict =
-  | { kind: Exclude<ProtectedKind, 'masked'>; weight: 'strong' | 'weak' }
-  /** "Code" and nothing else: a one time code only when the page says one was sent. */
-  | { kind: 'bare-code' }
-  /** It names one of these things, but as a topic: "Password policy", "Study card number". */
-  | { kind: 'topic' };
-
-export type WordRule = {
-  label(text: string): WordVerdict | null;
-  description(text: string): WordVerdict | null;
-  name(text: string): WordVerdict | null;
-  /** The text around a field says that a code was sent, or where one is shown. */
-  codeWasSent(text: string): boolean;
-  /** A row of boxes is about something of its own: "Participant code", "Date of birth". */
-  otherSubject(text: string): boolean;
-  /** The label is a user name or an email address. */
-  identity(text: string): boolean;
-  /**
-   * Expiry, CVC or the name on the card: protected only beside a card number. `all` adds the words
-   * that say so only as the whole label: "Month", "CID".
-   */
-  cardRest(text: string, all: boolean): boolean;
-  /** What a button says when it signs a person in (`whole`), or how such a form's heading begins. */
-  signIn(text: string, whole: boolean): boolean;
-  /** The words of a show or hide control, and whether they name the password. */
-  reveal(text: string): 'password' | 'any' | null;
-  /** The text without the words that carry no meaning ("Enter your", "*"). */
-  bare(text: string): string;
-  /** It says nothing about the field but that it is one: "", "Enter the code", "1234". */
-  neutral(text: string): boolean;
-  /** One box of a row of boxes: "Digit 3". */
-  oneDigit(text: string): boolean;
-  /** An example or a mask in place of words: "123456", "XXX-XXX". */
-  blank(text: string): boolean;
-  /** Which box of a group it is and nothing else: "Digits group 1 of 4". */
-  place(text: string): boolean;
-  /**
-   * An abbreviation that is a measurement or a device in a clinic ("PWd", "CVC", "MFA"): a form
-   * must show one more sign that it means the secret.
-   */
-  needsSign(text: string): boolean;
-  /** What a card number is called where the form says it takes a payment: "Number", "PAN". */
-  cardNumberHere(text: string): boolean;
-  /** Four groups of four digits: "1234 1234 1234 1234". */
-  cardExample(text: string): boolean;
-  /** Only the expiry of a card, or of something else that expires. */
-  expiry(text: string): boolean;
-  /** A heading or a button about a payment. */
-  paying(text: string): boolean;
-  /** What a button says when it checks who a person is, besides signing in. */
-  proves(text: string): boolean;
-  /** The label is a user name. An email address is asked for in any form. */
-  account(text: string): boolean;
-  /** The name a program gives the field is about something plain: `phone`, `last_name`. */
-  namesOther(text: string): boolean;
-  /**
-   * A label that says what a field's short name stands for, so the name is no password: "PWd" or
-   * "Posterior wall, diastole" on `pwd`, "Pass rate" on `pass`.
-   */
-  explains(label: string, name: string): boolean;
-  /**
-   * For the forms Biorouter draws, which have only a label to go by: any mention of one of these
-   * things counts, unless the label plainly asks about something else.
-   */
-  form(text: string): boolean;
-};
-
-/** Self-contained: embedded in the page with `toString()`. */
-export function protectedWordRule(words: ProtectedWords): WordRule {
-  type Kind = 'password' | 'code' | 'card' | 'key';
-  type Table = Partial<Record<Kind, string[]>>;
-  const KINDS: Kind[] = ['password', 'code', 'card', 'key'];
-  const plain = (text: string) =>
-    String(text || '')
-      .slice(0, 600)
-      .replace(/#/g, ' number ')
-      .normalize('NFKD')
-      .replace(/\p{M}+/gu, '')
-      .toLowerCase()
-      .replace(/\u03c2/g, '\u03c3');
-  const tokens = (text: string): string[] => plain(text).match(/[\p{L}\p{N}]+/gu) || [];
-  const phrases = (list: string[]) => list.map(tokens).filter((phrase) => phrase.length > 0);
-  const byKind = (...tables: Table[]) =>
-    KINDS.map((kind) => ({ kind, list: phrases(tables.flatMap((table) => table[kind] || [])) }));
-  const squash = (text: string) => plain(text).replace(/\s+/g, '');
-  const strongNames = byKind(words.strong);
-  const strong = byKind(words.strong, words.labelOnly);
-  const weak = byKind(words.weak);
-  const nameEnds = byKind(words.nameEnds);
-  const nameWhole = byKind(words.nameWhole);
-  const nameWeak = byKind(words.weak, words.nameWeak);
-  const unspaced = KINDS.map((kind) => ({
-    kind,
-    part: ((words.unspaced as Table)[kind] || []).map(squash),
-    whole: ((words.unspacedWhole as Table)[kind] || []).map(squash),
-  }));
-  const unspacedTopic = words.unspacedTopic.map(squash);
-  const cardNumber = phrases(words.cardNumber);
-  const cardRestList = phrases(words.cardRest);
-  const cardRestWhole = phrases(words.cardRestWhole);
-  const cardNumberWhole = phrases(words.cardNumberWhole);
-  const expiryList = phrases(words.expiry);
-  const payingList = phrases(words.paying);
-  const provesList = phrases(words.proves);
-  const needsSignList = byKind(words.needsSign).flatMap(({ list }) => list);
-  const topicBefore = phrases(words.topicBefore);
-  const topicSaid = phrases(words.topicSaid);
-  const question = phrases(words.question);
-  const identityList = phrases(words.identity);
-  const signInList = phrases(words.signIn);
-  const revealList = phrases(words.reveal);
-  const sentList = phrases(words.sent);
-  const delivered = phrases(words.delivered);
-  const deliveredApart = phrases(words.deliveredApart);
-  const contact = phrases(words.contact);
-  const askBelow = phrases(words.askBelow);
-  const askBelowWhat = phrases(words.askBelowWhat);
-  const set = (list: string[]) => new Set(list.map((word) => tokens(word).join(' ')));
-  const asked = set(words.asked);
-  const askedOther = phrases(words.askedOther);
-  const askedAfter = set(words.askedAfter);
-  const cardPay = set(words.cardPay);
-  const topicAfter = set(words.topicAfter);
-  const ask = set(words.ask);
-  const not = set(words.not);
-  const filler = set(words.filler);
-  const hint = set(words.hint);
-  const neutralWords = set(words.neutral);
-  const bareCode = set(words.bareCode);
-  const codeOther = set(words.codeOther);
-  const boxOther = set(words.boxOther);
-  const placeWords = set([...words.place, ...words.neutral]);
-  const nameOther = set(words.nameOther);
-  const signInAfter = set(words.signInAfter);
-  const sentTo = set(words.sentTo);
-  const nameTail = set(words.nameTail);
-  const nameFiller = set(words.nameFiller);
-  const nameChannel = set(words.nameChannel);
-
-  const at = (all: string[], phrase: string[], start: number) =>
-    phrase.every((word, i) => all[start + i] === word);
-  const find = (all: string[], phrase: string[], from = 0) => {
-    for (let i = from; i + phrase.length <= all.length; i += 1) if (at(all, phrase, i)) return i;
-    return -1;
-  };
-  const has = (all: string[], list: string[][]) => list.some((phrase) => find(all, phrase) >= 0);
-  const same = (a: string[], b: string[]) => a.length === b.length && at(a, b, 0);
-  const isNumber = (word: string) => /^\p{N}+$/u.test(word);
-  const empty = (word: string) => filler.has(word) || isNumber(word);
-  const meaning = (all: string[]) => all.filter((word) => !empty(word));
-  const sentences = (text: string) =>
-    String(text || '')
-      .slice(0, 600)
-      .split(/[.!?;:\n。！？；：]+/u)
-      .map(tokens)
-      .filter((all) => all.length > 0);
-
-  /** Only filler between a word that asks ("Enter") and position `end`. */
-  const askedFor = (all: string[], end: number) => {
-    for (let i = end - 1; i >= 0; i -= 1) {
-      if (ask.has(all[i])) return true;
-      if (!empty(all[i])) return false;
-    }
-    return false;
-  };
-  const isQuestion = (all: string[]) =>
-    all.length > 2 && question.some((phrase) => at(all, phrase, 0));
-  /** "Type it here", "enter a new one": it asks for what the sentence before only talked about. */
-  const asksBelow = (text: string) =>
-    sentences(text).some((all) =>
-      askBelow.some((phrase) => {
-        for (let i = find(all, phrase); i >= 0; i = find(all, phrase, i + 1)) {
-          // "Do not paste it here", "don't".
-          const before = all.slice(Math.max(0, i - 2), i).some((word) => not.has(word));
-          if (!before && askBelowWhat.some((what) => at(all, what, i + phrase.length))) return true;
-        }
-        return false;
-      })
-    );
-  /** "Password policy", and "Kit code sent to the site", which has a code of its own. */
-  const isOther = (all: string[], start: number, end: number) =>
-    topicAfter.has(all[end] || '') ||
-    (bareCode.has(all[start]) && codeOther.has(all[start - 1] || ''));
-  /**
-   * A phrase that is talked about rather than asked for: `about` a thing of its own ("Password
-   * policy"), or only `said`, in a question, as forgotten or with a "not", which a request beside
-   * it undoes.
-   */
-  const talkOf = (all: string[], start: number, end: number): 'about' | 'said' | null => {
-    if (isOther(all, start, end)) return 'about';
-    const before = all.slice(0, start);
-    if (before.some((word) => not.has(word))) return 'said';
-    if (askedFor(all, start)) return null;
-    if (isQuestion(all) || has(before, topicSaid)) return 'said';
-    return has(before, topicBefore) ? 'about' : null;
-  };
-  const unspacedVerdict = (text: string): WordVerdict | null => {
-    const all = squash(text);
-    if (!/[\u0250-\uffff]/.test(all)) return null;
-    for (const { kind, part, whole } of unspaced) {
-      if (part.some((word) => all.includes(word))) {
-        return unspacedTopic.some((word) => all.includes(word))
-          ? { kind: 'topic' }
-          : { kind, weight: 'strong' };
-      }
-      if (whole.some((word) => all.replace(/[^\p{L}\p{N}]+/gu, '') === word))
-        return { kind, weight: 'weak' };
-    }
-    return null;
-  };
-  type Strong = { hit: Kind | null; about: boolean; said: Kind | null };
-  /** Strong words of one sentence. `onlyAsked` keeps only what the sentence asks for. */
-  const strongIn = (all: string[], onlyAsked: boolean): Strong => {
-    const out: Strong = { hit: null, about: false, said: null };
-    const wants = (kind: Kind, start: number, end: number) => {
-      const talk = talkOf(all, start, end);
-      if (talk === 'about') out.about = true;
-      else if (talk) out.said = out.said || kind;
-      else if (!onlyAsked || askedFor(all, start) || meaning(all.slice(0, start)).length === 0)
-        out.hit = kind;
-      return out.hit !== null;
-    };
-    for (const { kind, list } of strong) {
-      for (const phrase of list) {
-        for (let i = find(all, phrase); i >= 0; i = find(all, phrase, i + 1))
-          if (wants(kind, i, i + phrase.length)) return out;
-      }
-    }
-    for (const phrase of cardNumber) {
-      const i = find(all, phrase);
-      if (i < 0) continue;
-      const end = i + phrase.length;
-      const rest = [
-        ...meaning(all.slice(0, i)),
-        ...meaning(all.slice(end)).filter((word) => !hint.has(word) && word !== 'card'),
-      ];
-      if (rest.length > 0 && !rest.some((word) => cardPay.has(word))) out.about = true;
-      else if (wants('card', i, end)) return out;
-    }
-    // "OTP" and "MFA" are other things too: they count where the words ask for one.
-    all.forEach((word, i) => {
-      if (!asked.has(word) || out.hit) return;
-      const next = all[i + 1];
-      const wanted = askedFor(all, i) || /^(?:your|my)$/.test(all[i - 1] || '');
-      if (wanted && (next === undefined || askedAfter.has(next))) wants('code', i, i + 1);
-    });
-    return out;
-  };
-  /** The first "code" with no word of its own before it: "the code", never "site code". */
-  const codeAt = (all: string[]) =>
-    all.findIndex((word, i) => bareCode.has(word) && !codeOther.has(all[i - 1] || ''));
-  /** The sentence is about a code that reached the person: "the code we emailed you". */
-  const arrives = (all: string[]) =>
-    has(all, delivered) || (has(all, sentList) && all.some((word) => sentTo.has(word)));
-  /** The same for a label, which can also be about somebody else's code. */
-  const labelArrives = (all: string[]) => {
-    const i = codeAt(all);
-    if (i < 0 || !arrives(all)) return false;
-    const before = all.slice(0, i);
-    if (before.some((word) => not.has(word)) || has(before, contact)) return false;
-    return askedFor(all, i) || !isQuestion(all);
-  };
-  /** The words are one of `list` and nothing more, but for "Enter your" and "(no spaces)". */
-  const whole = (text: string, list: string[][]) => {
-    const all = tokens(text);
-    const rest = meaning(all);
-    const short = rest.filter((word) => !hint.has(word));
-    return list.some((phrase) => [all, rest, short].some((said) => same(said, phrase)));
-  };
-
-  const label = (text: string): WordVerdict | null => {
-    const foreign = unspacedVerdict(text);
-    if (foreign) return foreign;
-    let about = false;
-    let said: Kind | null = null;
-    const all = sentences(text);
-    for (const sentence of all) {
-      const found = strongIn(sentence, false);
-      if (found.hit) return { kind: found.hit, weight: 'strong' };
-      about = about || found.about;
-      said = said || found.said;
-    }
-    if (all.some(labelArrives)) return { kind: 'code', weight: 'strong' };
-    if (said && asksBelow(text)) return { kind: said, weight: 'strong' };
-    if (about || said) return { kind: 'topic' };
-    const rest = meaning(tokens(text));
-    for (const { kind, list } of weak) {
-      // "Enter your clave de acceso": its own "de" is a word without meaning too.
-      if (whole(text, list) || (rest.length > 0 && list.some((it) => same(rest, meaning(it)))))
-        return { kind, weight: 'weak' };
-    }
-    if (rest.length === 1 && bareCode.has(rest[0])) return { kind: 'bare-code' };
-    return rest.some((word) => asked.has(word)) || has(rest, askedOther) ? { kind: 'topic' } : null;
-  };
-
-  const description = (text: string): WordVerdict | null => {
-    for (const all of sentences(text)) {
-      const { hit } = strongIn(all, true);
-      if (hit) return { kind: hit, weight: 'strong' };
-    }
-    return null;
-  };
-
-  const nameTokens = (text: string) =>
-    tokens(
-      String(text || '')
-        .slice(0, 200)
-        .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
-        .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, '$1 $2')
-    )
-      .map((word) => word.replace(/^(\p{L}+)\p{N}+$/u, '$1'))
-      .filter((word) => !isNumber(word));
-
-  const name = (text: string): WordVerdict | null => {
-    const all = nameTokens(text);
-    while (all.length > 1 && nameTail.has(all[all.length - 1])) all.pop();
-    if (all.length === 0) return null;
-    const endsWith = (phrase: string[]) => {
-      const want = phrase.join('');
-      let have = '';
-      for (let i = all.length - 1; i >= 0 && have.length < want.length; i -= 1) {
-        have = all[i] + have;
-        if (have === want) return i;
-      }
-      return -1;
-    };
-    for (const { kind, list } of [...strongNames, ...nameEnds]) {
-      for (const phrase of list) if (endsWith(phrase) >= 0) return { kind, weight: 'strong' };
-    }
-    if (/(?:password|passwd|passphrase)$/.test(all[all.length - 1]))
-      return { kind: 'password', weight: 'strong' };
-    for (const phrase of cardNumber) {
-      const start = endsWith(phrase);
-      if (start < 0) continue;
-      const rest = all.slice(0, start).filter((word) => !nameFiller.has(word) && word !== 'cc');
-      return rest.length === 0 || rest.some((word) => cardPay.has(word))
-        ? { kind: 'card', weight: 'strong' }
-        : { kind: 'topic' };
-    }
-    const without = (...drop: Array<Set<string>>) =>
-      all.filter((word) => !drop.some((words) => words.has(word))).join('');
-    const forms = [all.join(''), without(nameFiller), without(nameFiller, nameChannel)];
-    const is = (phrase: string[]) => forms.includes(phrase.join(''));
-    for (const { kind, list } of nameWhole) if (list.some(is)) return { kind, weight: 'strong' };
-    const rest = forms[1];
-    for (const { kind, list } of nameWeak)
-      if (list.some((phrase) => phrase.join('') === rest)) return { kind, weight: 'weak' };
-    if (bareCode.has(rest)) return { kind: 'bare-code' };
-    return null;
-  };
-
-  const codeWasSent = (text: string) => {
-    const all = sentences(text);
-    // "Enter the 6 digits we sent" has no word for code.
-    const code = (sentence?: string[]) =>
-      !!sentence && (codeAt(sentence) >= 0 || sentence.some((word) => /^digits?$/.test(word)));
-    return all.some(
-      (sentence, i) =>
-        strongIn(sentence, false).hit === 'code' ||
-        (codeAt(sentence) >= 0 && arrives(sentence)) ||
-        (code(sentence) && has(sentence, delivered)) ||
-        (has(sentence, deliveredApart) && (code(all[i - 1]) || code(all[i + 1])))
-    );
-  };
-
-  const form = (text: string): boolean => {
-    const verdict = label(text);
-    if (verdict && 'weight' in verdict) return true;
-    const { form: strict } = words;
-    const holds = byKind(words.strong, words.labelOnly, strict.holds).flatMap(({ list }) => list);
-    const [allow, habit, receive, account, credential] = [
-      [...strict.allow, ...words.askedOther],
-      strict.question,
-      strict.receive,
-      strict.account,
-      strict.credential,
-    ].map(phrases);
-    const [degree, login, other, bank, measured, measures] = [
-      strict.credentialDegree,
-      strict.credentialLogin,
-      strict.accountOther,
-      strict.accountBank,
-      strict.measured,
-      strict.measures,
-    ].map(set);
-    const any = (all: string[], list: Set<string>) => all.some((word) => list.has(word));
-    if (whole(text, phrases([...strict.whole.password, ...strict.whole.card]))) return true;
-    const every = tokens(text);
-    if (has(every, credential) && (any(every, login) || !any(every, degree))) return true;
-    if (has(every, account) && (any(every, bank) || !any(every, other))) return true;
-    return sentences(text).some((all) => {
-      if (habit.some((phrase) => at(all, phrase, 0)) && !asksBelow(text)) return false;
-      return holds.some((phrase) => {
-        for (let i = find(all, phrase); i >= 0; i = find(all, phrase, i + 1)) {
-          const before = all.slice(0, i);
-          const about =
-            isOther(all, i, i + phrase.length) ||
-            // "PWd (mm)", "PW thickness".
-            (measured.has(phrase.join(' ')) && any(all, measures)) ||
-            before.some((word) => not.has(word)) ||
-            has(before, receive) ||
-            allow.some((ok) => find(all, ok) >= 0);
-          if (!about) return true;
-        }
-        return false;
-      });
-    });
-  };
-
-  const identity = (text: string) =>
-    whole(text, identityList) || /\b(?:user ?name|e-?mail)\b/i.test(text);
-  /** The letters of `word` begin words of `all`, in this order: "Posterior wall, diastole". */
-  const isShortFor = (word: string, all: string[]) => {
-    let next = 0;
-    for (const each of all) if (each[0] === word[next]) next += 1;
-    return next === word.length;
-  };
-
-  return {
-    label,
-    description,
-    name,
-    codeWasSent,
-    otherSubject: (text) => tokens(text).some((word) => codeOther.has(word) || boxOther.has(word)),
-    identity,
-    cardRest: (text, all) =>
-      [tokens(text), nameTokens(text)].some((said) => has(said, cardRestList)) ||
-      (all && whole(text, cardRestWhole)),
-    signIn: (text, all) => {
-      if (all) return whole(text, signInList);
-      const said = tokens(text);
-      // "Log in to REDCap", never "Log on and log off times".
-      return signInList.some(
-        (phrase) =>
-          at(said, phrase, 0) &&
-          (said.length === phrase.length || signInAfter.has(said[phrase.length]))
-      );
-    },
-    reveal: (text) => {
-      const all = tokens(text);
-      if (!revealList.some((phrase) => same(all, phrase))) return null;
-      return strongIn(all, false).hit === 'password' ? 'password' : 'any';
-    },
-    bare: (text) => meaning(tokens(text)).join(' '),
-    neutral: (text) => meaning(tokens(text)).every((word) => neutralWords.has(word)),
-    oneDigit: (text) => {
-      const all = tokens(text);
-      return (
-        all.some(isNumber) &&
-        all.some((word) => /^(?:digit|character|code|box)$/.test(word)) &&
-        meaning(all).every((word) => neutralWords.has(word))
-      );
-    },
-    blank: (text) => /^(?:x|\P{L})*$/iu.test(text),
-    place: (text) => {
-      const all = tokens(text);
-      return all.some(isNumber) && meaning(all).every((word) => placeWords.has(word));
-    },
-    needsSign: (text) => whole(text, needsSignList),
-    cardNumberHere: (text) => whole(text, cardNumberWhole),
-    cardExample: (text) => /^\s*[\dx•*]{4}(?:[\s-]?[\dx•*]{4}){3}\s*$/i.test(text),
-    expiry: (text) => whole(text, expiryList),
-    paying: (text) => has(tokens(text), payingList),
-    proves: (text) => whole(text, provesList),
-    account: (text) => identity(text) && !/mail|courriel|correo/i.test(text),
-    namesOther: (text) => nameOther.has(nameTokens(text).pop() || ''),
-    explains: (text, given) => {
-      const all = tokens(text);
-      const rest = meaning(all);
-      const word = nameTokens(given)
-        .filter((each) => !nameFiller.has(each))
-        .join('');
-      const short = needsSignList.some((phrase) => phrase.join('') === word);
-      return (
-        (rest.includes(word) && (short || rest.length > 1)) || (short && isShortFor(word, all))
-      );
-    },
-    form,
-  };
-}
-
 /** What Biorouter's isolated world keeps about a document's protected fields. */
 export type ProtectedFieldWorld = {
-  /** The verdict for one element, or null when it is an ordinary field (or not a field). */
-  check(target: unknown): ProtectedField | null;
+  /**
+   * The verdict for one element, or null when it is an ordinary field (or not a field). `name` is
+   * the browser's own name for it, where the caller has the accessibility tree.
+   */
+  check(target: unknown, name?: string): ProtectedField | null;
   /** Every protected element of the document and its open shadow roots, with its verdict. */
   scan(): { elements: Element[]; fields: ProtectedField[] };
+  /**
+   * The text nodes and boxes where the page itself draws what a protected field holds. `says` is
+   * what to read there instead: null for a text that only has the value in it, which `hide` cuts.
+   */
+  drawn(): { nodes: Node[]; says: Array<string | null> };
   /** Remember an element as one that has held a password (a node found another way). */
   mark(target: unknown): boolean;
   /** The elements this world remembers, to be marked in another world of the same document. */
@@ -587,7 +118,6 @@ export function protectedFieldWorld(
     form: WeakRef<Element> | null;
     of: WeakRef<Element> | null;
   };
-  const TEXT_TYPES = new Set(['', 'text', 'tel', 'number', 'search', 'password']);
   const DATE_TYPES = new Set(['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range']);
   const NOT_TYPED = new Set(['checkbox', 'radio', 'file', 'button', 'submit', 'reset', 'image']);
   const EDITABLE =
@@ -598,12 +128,18 @@ export function protectedFieldWorld(
   const FIELDS = `input,textarea,select,${EDITABLE},:is(${NAMED}):not(form)`;
   const TEXT_FIELDS =
     'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=reset]):not([type=image]):not([type=file]),textarea';
+  const BUTTONS = 'button,input[type=submit],input[type=button],[role="button"]';
+  const HEADINGS = 'h1,h2,h3,h4,h5,h6,legend,[role="heading"]';
   const marked = new WeakMap<Element, 'password' | 'masked'>();
   const passwords: Array<WeakRef<Element>> = [];
   const prints: Print[] = [];
   const observed = new WeakSet<Node>();
   /** Protected fields asked about one by one: a scan does not reach into a closed shadow root. */
   const asked: Array<WeakRef<Element>> = [];
+  /** The browser's own names for fields, each with the words the page had for it then. */
+  const named = new WeakMap<Element, { name: string; words: string }>();
+  /** The page has a shadow root: only then is there more to a form than its own tree. */
+  let shadows = false;
   /** Password inputs taken out of the page in the last two seconds. */
   type Gone = {
     el: Element;
@@ -644,13 +180,18 @@ export function protectedFieldWorld(
     return parent.nodeType === 11 ? parent.host || null : null;
   };
 
-  /** Words of a node without the controls inside it; stops at `max` characters. */
-  const textOf = (node: Node | null, max = 300): string => {
+  /** Stands before the text a line is looked up for. */
+  const HERE = '\u0001';
+  /**
+   * Words of a node without the controls inside it, or what `skip` holds; at most `max` long. With
+   * `mark`, a text in it, the line that has it starts there with `HERE`.
+   */
+  const textOf = (node: Node | null, max = 300, skip?: Set<Node>, mark?: Node): string => {
     let out = '';
     const visit = (at: Node) => {
       if (out.length >= max) return;
       if (at.nodeType === 3) {
-        out += ` ${(at as Text).data.slice(0, max)}`;
+        out += `${at === mark ? HERE : ''} ${(at as Text).data.slice(0, max)}`;
         return;
       }
       if (at.nodeType !== 1) return;
@@ -659,9 +200,13 @@ export function protectedFieldWorld(
         /^(script|style|template|noscript|select|textarea|button|input|svg|datalist)$/.test(
           el.localName
         ) ||
-        el.hasAttribute('contenteditable')
+        el.hasAttribute('contenteditable') ||
+        (skip && (skip.has(el) || el.localName === 'label'))
       )
         return;
+      const slotted =
+        el.localName === 'slot' ? (el as HTMLSlotElement).assignedNodes({ flatten: true }) : [];
+      if (slotted.length > 0) return slotted.forEach(visit);
       for (let child = el.firstChild; child; child = child.nextSibling) visit(child);
       if (/^(p|div|li|tr|h[1-6]|label|legend|br|section)$/.test(el.localName)) out += '\n';
     };
@@ -673,33 +218,38 @@ export function protectedFieldWorld(
       .trim();
   };
 
-  /** `<label for>` of one root, read once per question: `el.labels` walks the page each time. */
+  /**
+   * What a person reads for a label: its text, else the name of the picture in it, else what the
+   * style sheet writes in it.
+   */
+  const nameOf = (node: Element | null): string => {
+    const text = textOf(node);
+    if (text || !node) return text;
+    const pictures = [...node.querySelectorAll('[aria-label],[alt],svg title')].map((el) =>
+      squeeze(
+        attr(el, 'aria-label') || attr(el, 'alt') || (el.closest('svg') && el.textContent) || ''
+      )
+    );
+    const written = ['::before', '::after'].map((part) => {
+      const { content } = view.getComputedStyle(node, part);
+      return /^"/.test(content || '') ? content.replace(/\\?"/g, '') : '';
+    });
+    return [...pictures, ...written].filter(Boolean).join(' ');
+  };
+
+  type Form = FormVerdict & { passwords: number };
+  /** What was read for one question. `<label for>` is one table: `el.labels` walks the page. */
   type Look = {
     words: Map<Element, Words>;
     labels: Map<Node, Map<string, Element[]>>;
-    cards: Map<Node, boolean>;
-    payments: Map<Node, boolean>;
-    sent: Map<Node, boolean>;
-    forms: Map<Node, SignIn>;
-  };
-  /** Whether the form signs a person in; `lone` when its one password box is only a token. */
-  type SignIn = {
-    yes: boolean;
-    passwords: number;
-    lone: boolean;
-    /** How many of its text boxes carry `new-password`. */
-    tokens: number;
-    /** It has something of an account: a user name, a password box, a button that signs in. */
-    account: boolean;
-    /** A form of a few boxes whose button checks who a person is: "Verify". */
-    proves: boolean;
+    /** Table cells that are the label of a box: not a sentence of the form. */
+    cells: Set<Node>;
+    forms: Map<Node, Form>;
   };
   const newLook = (): Look => ({
     words: new Map(),
     labels: new Map(),
-    cards: new Map(),
-    payments: new Map(),
-    sent: new Map(),
+    cells: new Set(),
     forms: new Map(),
   });
 
@@ -724,44 +274,73 @@ export function protectedFieldWorld(
     return out;
   };
 
-  const byIds = (el: Element, ids: string) => {
+  const byIds = (el: Element, name: string): string[] => {
     const root = el.getRootNode() as Document | ShadowRoot;
-    if (!ids || typeof root.getElementById !== 'function') return '';
+    const ids = attr(el, name).split(/\s+/).filter(Boolean).slice(0, 8);
+    if (typeof root.getElementById !== 'function') return [];
     return ids
-      .split(/\s+/)
-      .slice(0, 8)
-      .map((id) => (id ? textOf(root.getElementById(id)) : ''))
-      .filter(Boolean)
-      .join('\n');
+      .map((id) => root.getElementById(id))
+      .map((at) => (at ? squeeze(attr(at, 'aria-label')) || nameOf(at) : ''))
+      .filter(Boolean);
   };
 
-  /** The words beside a field that has no label of its own: its table row, or what is before it. */
-  const besideIt = (el: Element): string => {
+  /** The cell over this one in the first row of its table, when that row is a heading. */
+  const columnOf = (cell: Element): Element | null => {
+    const row = cell.parentElement as HTMLTableRowElement;
+    const top = cell.closest('table')?.rows[0];
+    if (!top || !row.cells || top === row || top.cells.length !== row.cells.length) return null;
+    const over = top.cells[(cell as HTMLTableCellElement).cellIndex];
+    const heads = over.localName === 'th' || top.parentElement?.localName === 'thead';
+    return heads && !over.querySelector(FIELDS) ? over : null;
+  };
+  /**
+   * The words beside a field that has no label of its own, best first: its table row, what is
+   * before it, the head of its column, and a caption right after it in the same small box.
+   */
+  const besideIt = (el: Element, look: Look): string[] => {
+    const out: string[] = [];
     const cell = el.closest('td,th');
-    if (cell) {
-      for (let at = cell.previousElementSibling; at; at = at.previousElementSibling) {
-        if (at.querySelector(FIELDS)) break;
-        const text = textOf(at);
-        if (text) return text;
+    for (let at = cell?.previousElementSibling; at && out.length === 0; ) {
+      if (at.querySelector(FIELDS)) break;
+      const text = textOf(at);
+      if (text) {
+        out.push(text);
+        look.cells.add(at);
       }
+      at = at.previousElementSibling;
     }
-    let node: Element = el;
-    for (let level = 0; level < 4; level += 1) {
-      for (let at = node.previousSibling; at; at = at.previousSibling) {
-        if (at.nodeType === 1) {
+    const near = (level: number, from: Element, way: 'previousSibling' | 'nextSibling'): string => {
+      for (let node: Element | null = from; node && level < 4; level += 1) {
+        const parent = up(node);
+        const alone = !!parent && parent.querySelectorAll(TEXT_FIELDS).length < 2;
+        // After a box in a row of boxes stands the name of the next one.
+        if (way === 'nextSibling' && !alone) return '';
+        for (let at = node[way]; at; at = at[way]) {
           const other = at as Element;
-          if (other.matches(FIELDS) || other.querySelector(FIELDS)) return '';
+          if (at.nodeType === 1) {
+            if (other.matches(FIELDS) || other.querySelector(FIELDS)) return '';
+            if (way === 'nextSibling' && (other.matches(BUTTONS) || other.querySelector(BUTTONS)))
+              return '';
+          }
+          const text = textOf(at);
+          if (text) return text.length > (way === 'nextSibling' ? 60 : 160) ? '' : text;
         }
-        const text = textOf(at);
-        if (text) return text.length > 160 ? '' : text;
+        const ends = /^(body|form|td|th|fieldset|table|main|html)$/;
+        if (!parent || !alone || ends.test(parent.localName)) return '';
+        node = parent;
       }
-      const parent = up(node);
-      if (!parent || /^(body|form|td|th|fieldset|table|main|html)$/.test(parent.localName))
-        return '';
-      if (parent.querySelectorAll(TEXT_FIELDS).length > 1) return '';
-      node = parent;
+      return '';
+    };
+    if (out.length === 0) out.push(near(0, el, 'previousSibling'));
+    const column = cell && columnOf(cell);
+    if (column) {
+      out.push(textOf(column));
+      look.cells.add(column);
     }
-    return '';
+    // "[ ] Password", but not "[ ] at least 8 characters" where a label stands before the box.
+    const after = near(2, el, 'nextSibling');
+    if (rule.label(after) || !out.some(Boolean)) out.push(after);
+    return out;
   };
 
   type Words = {
@@ -778,29 +357,27 @@ export function protectedFieldWorld(
       const clean = text.trim();
       if (clean && !visible.includes(clean)) visible.push(clean);
     };
-    for (const label of labelsFor(el, look)) add(textOf(label));
-    add(byIds(el, attr(el, 'aria-labelledby')));
+    for (const label of labelsFor(el, look)) add(nameOf(label));
+    const said = byIds(el, 'aria-labelledby');
+    add(said.join('\n'));
+    said.forEach(add);
     add(squeeze(attr(el, 'aria-label')));
-    if (visible.length === 0) {
+    const host = (el.getRootNode() as ShadowRoot).host as Element | undefined;
+    if (visible.length === 0 && host) {
       // A web component often keeps its label on the element that holds the shadow root.
-      const root = el.getRootNode() as ShadowRoot;
-      const host = root && root.host;
-      if (host) {
-        add(squeeze(attr(host, 'aria-label') || attr(host, 'label')));
-        if (visible.length === 0) for (const label of labelsFor(host, look)) add(textOf(label));
-        if (visible.length === 0) add(besideIt(host));
-      }
+      add(squeeze(attr(host, 'aria-label') || attr(host, 'label')));
+      if (visible.length === 0) for (const label of labelsFor(host, look)) add(nameOf(label));
+      if (visible.length === 0) besideIt(host, look).forEach(add);
     }
-    if (visible.length === 0) add(besideIt(el));
+    if (visible.length === 0) besideIt(el, look).forEach(add);
     for (const name of ['placeholder', 'aria-placeholder', 'data-placeholder', 'title'])
       add(squeeze(attr(el, name)));
-    const names = [attr(el, 'name'), attr(el, 'id')];
-    const root = el.getRootNode() as ShadowRoot;
-    if (root && root.host) names.push(attr(root.host, 'name'));
+    const browser = named.get(el);
+    if (browser && browser.words === visible.join('\n')) add(browser.name);
     const out = {
       visible,
-      description: byIds(el, attr(el, 'aria-describedby')),
-      names: names.filter(Boolean),
+      description: byIds(el, 'aria-describedby').join('\n'),
+      names: [attr(el, 'name'), attr(el, 'id'), host ? attr(host, 'name') : ''].filter(Boolean),
     };
     look.words.set(el, out);
     return out;
@@ -821,7 +398,7 @@ export function protectedFieldWorld(
     }
     let node = up(el);
     for (let level = 0; node && level < 8; level += 1) {
-      if (node.querySelector('button,input[type=submit],[role="button"]')) return node;
+      if (node.querySelector(BUTTONS)) return node;
       node = up(node);
     }
     return document.body || document.documentElement;
@@ -911,10 +488,10 @@ export function protectedFieldWorld(
    * called by, is the same box shown as text. The print stays, for a box drawn later under the old
    * name.
    */
-  const isReused = (el: Element): boolean => {
+  const isReused = (el: Element, look = newLook()): boolean => {
     const print = prints.find((each) => each.of && each.of.deref() === el);
     if (!print || isPassword(el) || valueOf(el) !== '') return false;
-    const label = labelOf(el, newLook());
+    const label = labelOf(el, look);
     const pairs = [
       [print.name, attr(el, 'name')],
       [print.id, el.id],
@@ -929,6 +506,9 @@ export function protectedFieldWorld(
     if (i >= 0) passwords.splice(i, 1);
     return true;
   };
+  /** A password box that shows its text now. */
+  const isPrinted = (el: Element, look: Look) =>
+    prints.some((print) => print.of && print.of.deref() === el) && !isReused(el, look);
   const markWithin = (node: Node) => {
     if (node.nodeType !== 1 && node.nodeType !== 11 && node.nodeType !== 9) return;
     const root = node as Element;
@@ -1010,6 +590,7 @@ export function protectedFieldWorld(
   const watch = (root: Node) => {
     if (observed.has(root)) return;
     observed.add(root);
+    shadows = shadows || root.nodeType === 11;
     observer.observe(root, {
       subtree: true,
       childList: true,
@@ -1036,34 +617,83 @@ export function protectedFieldWorld(
     return out;
   };
 
-  const BUTTONS = 'button,input[type=submit],input[type=button],[role="button"]';
   const buttonText = (el: Element) =>
     el.localName === 'input'
       ? attr(el, 'value')
       : attr(el, 'aria-label') || squeeze(el.textContent || '').slice(0, 80);
-  const signInForm = (scope: Element, look: Look): SignIn => {
+  /** Text boxes of an element and of the open shadow roots in it. */
+  const fieldsIn = (scope: Element | ShadowRoot): Element[] => {
+    const out: Element[] = [...scope.querySelectorAll(TEXT_FIELDS)];
+    if (shadows)
+      for (const el of scope.querySelectorAll('*'))
+        if (el.shadowRoot) out.push(...fieldsIn(el.shadowRoot));
+    return out;
+  };
+  /**
+   * What stands right above an element: the few lines before it, and the headings among them, each
+   * at the first level that has any.
+   */
+  const over = (el: Element): { above: string; headings: string[] } => {
+    const lines: string[] = [];
+    const headings: string[] = [];
+    let node: Element | null = el;
+    for (let level = 0; node && level < 3; level += 1) {
+      const [hadLines, hadHeadings] = [lines.length > 0, headings.length > 0];
+      for (let at = node.previousElementSibling; at; at = at.previousElementSibling) {
+        const text = !hadLines && lines.length < 3 ? textOf(at) : '';
+        if (text) lines.unshift(text);
+        if (hadHeadings || headings.length > 2) continue;
+        const said = at.matches(HEADINGS) ? at : [...at.querySelectorAll(HEADINGS)].pop();
+        if (said) headings.push(textOf(said, 160));
+      }
+      node = up(node);
+    }
+    return { above: lines.join('\n'), headings };
+  };
+  /** Tokens that say a box holds a contact detail, and types that hold no secret. */
+  const CONTACT =
+    /^(?:name|honorific|given|family|additional|nickname|tel|street|address|postal|country|organization|bday|sex|language|url|photo|transaction)(?:-|$)/;
+  const kindOf = (el: Element, look: Look): Form => {
+    const scope = scopeOf(el);
     const seen = look.forms.get(scope);
     if (seen) return seen;
-    const fields = [...scope.querySelectorAll(TEXT_FIELDS)].slice(0, 400);
-    const passwords = fields.filter((el) => isPassword(el) || marked.get(el) === 'password').length;
-    const buttons = [...scope.querySelectorAll(BUTTONS)].slice(0, 60);
-    const pressed = buttons.map(buttonText);
-    let yes = pressed.some((text) => rule.signIn(text, true));
-    if (!yes) {
-      const headings = [
-        ...scope.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,[role="heading"]'),
-      ].slice(0, 20);
-      yes = fields.length <= 12 && headings.some((el) => rule.signIn(textOf(el, 80), false));
-    }
-    const tokens = fields.filter((el) => tokensOf(el).includes('new-password')).length;
-    const visible = fields.flatMap((el) => wordsOf(el, look).visible);
-    const lone = yes && passwords === 0 && tokens === 1 && visible.some(rule.identity);
-    const checks = pressed.some(rule.proves);
-    const account = yes || passwords > 0 || checks || visible.some(rule.account);
-    const proves = checks && fields.length <= 3;
-    const out = { yes, passwords, lone, tokens, account, proves };
+    const fields = fieldsIn(scope).slice(0, 200);
+    if (isTextField(el) && !fields.includes(el)) fields.push(el);
+    const boxes = fields.map((box) => ({
+      labels: wordsOf(box, look).visible,
+      // One it was once counts too, a copy that shows the same text does not: it is one password.
+      password: isPassword(box) || isPrinted(box, look),
+      card: tokensOf(box).some((token) => token.startsWith('cc-')),
+      ...plainOf(box),
+    }));
+    const near = over(scope);
+    const facts: FormFacts = {
+      boxes,
+      buttons: [...scope.querySelectorAll(BUTTONS)].slice(0, 60).map(buttonText),
+      headings: [
+        ...byIds(scope, 'aria-labelledby'),
+        attr(scope, 'aria-label'),
+        ...[...scope.querySelectorAll(HEADINGS)].slice(0, 20).map((said) => textOf(said, 160)),
+        ...near.headings,
+      ].filter(Boolean),
+      above: near.above,
+      text: textOf(scope, 1200, look.cells),
+      window: /^(?:body|html)$/.test(scope.localName),
+    };
+    const out = { ...rule.formOf(facts), passwords: boxes.filter((box) => box.password).length };
     look.forms.set(scope, out);
     return out;
+  };
+  /** What its type and its tokens say a box is, when that is no secret. */
+  const plainOf = (el: Element): { who?: boolean; other?: boolean } => {
+    const [type, tokens] = [typeOf(el), tokensOf(el)];
+    if (type === 'email' || tokens.some((token) => /^(?:username|email)$/.test(token)))
+      return { who: true };
+    const other =
+      /^(?:search|url)$/.test(type) ||
+      DATE_TYPES.has(type) ||
+      tokens.some((it) => CONTACT.test(it));
+    return other ? { other } : {};
   };
 
   const EYE =
@@ -1094,31 +724,26 @@ export function protectedFieldWorld(
     for (let level = 0; box && level < 3; level += 1) {
       if (/^(body|form|html|table|tr)$/.test(box.localName)) return false;
       if (box.querySelectorAll(TEXT_FIELDS).length > 1) return false;
-      const near = [
-        ...box.querySelectorAll(
-          'button,[role="button"],[role="switch"],a,label,i,svg,span,input[type=checkbox]'
-        ),
-      ];
-      for (const other of near.slice(0, 40)) {
+      const near = box.querySelectorAll(
+        'button,[role="button"],[role="switch"],a,label,i,svg,span,input[type=checkbox]'
+      );
+      for (const other of [...near].slice(0, 40)) {
         if (other === el || other.contains(el)) continue;
+        if (isToggle(other)) return true;
         const words = [
           attr(other, 'aria-label') || attr(other, 'title') || textOf(other, 60),
           other.localName === 'button' ? squeeze(other.textContent || '').slice(0, 60) : '',
         ].filter(Boolean);
         const said = words.map(rule.reveal);
-        const look = attr(other, 'class');
-        if (isToggle(other)) return true;
-        if (!labelled) {
-          if (said.some(Boolean) || EYE.test(look)) return true;
-          continue;
-        }
-        if (!isPressed(other)) continue;
+        const eye = [other, ...other.querySelectorAll('i,svg,span')].some((icon) =>
+          EYE.test(attr(icon, 'class'))
+        );
+        const token = tokensOf(el).includes('new-password');
+        if (!labelled && (said.some(Boolean) || eye) && (token || isPressed(other))) return true;
+        if (!labelled || !isPressed(other)) continue;
         if (said.includes('password')) return true;
         if (said.some(Boolean) && el.id !== '' && attr(other, 'aria-controls') === el.id)
           return true;
-        const eye =
-          EYE.test(look) ||
-          [...other.querySelectorAll('i,svg,span')].some((icon) => EYE.test(attr(icon, 'class')));
         // "View scan" has an eye too.
         if (eye && (words.length === 0 || said.some(Boolean))) return true;
       }
@@ -1127,79 +752,88 @@ export function protectedFieldWorld(
     return false;
   };
 
-  /** What stands right above an element: the few lines before it, at the first level with any. */
-  const textAbove = (el: Element): string => {
-    let node: Element | null = el;
-    for (let level = 0; node && level < 3; level += 1) {
-      const lines: string[] = [];
-      for (let at = node.previousElementSibling; at; at = at.previousElementSibling) {
-        const text = lines.length < 3 ? textOf(at, 300) : '';
-        if (text) lines.unshift(text);
-      }
-      if (lines.length > 0) return lines.join('\n');
+  /** The nearest words over a row of boxes that say more than "Digit 1". */
+  const headingOver = (group: Element): string => {
+    let node: Element | null = group;
+    for (let level = 0; node && level < 5; level += 1) {
+      const own = node.querySelector(HEADINGS);
+      const around = [
+        byIds(node, 'aria-labelledby').join(' ') ||
+          squeeze(attr(node, 'aria-label')) ||
+          textOf(own) ||
+          textOf(node, 200),
+      ];
+      for (let at = node.previousElementSibling; at; at = at.previousElementSibling)
+        around.push(textOf(at, 200));
+      const text = around.find((said) => !rule.quiet(said));
+      if (text) return text;
       node = up(node);
     }
     return '';
   };
-  const headingOver = (group: Element): string => {
-    let first = '';
-    let node: Element | null = group;
-    for (let level = 0; node && level < 5; level += 1) {
-      const own = node.querySelector('legend,h1,h2,h3,h4,h5,h6');
-      const said =
-        byIds(node, attr(node, 'aria-labelledby')) ||
-        squeeze(attr(node, 'aria-label')) ||
-        (own ? textOf(own) : '') ||
-        textOf(node, 200);
-      const around = [said];
-      for (let at = node.previousElementSibling; at; at = at.previousElementSibling)
-        around.push(textOf(at, 200));
-      for (const text of around) {
-        // "Digit 1", "Enter the 6 digits": the words above may say which.
-        if (text && rule.bare(text) !== '') return text;
-        first = first || text;
-      }
-      node = up(node);
-    }
-    return first;
-  };
+  const isCode = (verdict: ReturnType<WordRule['label']>) =>
+    /^(?:code|password|bare-code)$/.test(verdict?.kind || '');
   /** Boxes of one character each: a code typed digit by digit, unless they are named otherwise. */
-  const splitBoxes = (el: Element, look: Look): boolean => {
+  const isSplitCode = (el: Element, look: Look): boolean => {
     const one = (box: Element) =>
       box.localName === 'input' &&
       isTextField(box) &&
-      (attr(box, 'maxlength') === '1' || wordsOf(box, look).visible.some(rule.oneDigit));
+      (attr(box, 'maxlength') === '1' ||
+        wordsOf(box, look).visible.some(
+          (said) => rule.quiet(said) && /(?:digit|character|code|box)\W*\d/i.test(said)
+        ));
     if (!one(el)) return false;
     let group = up(el);
     let boxes: Element[] = [];
-    for (let level = 0; group && level < 4; level += 1) {
+    for (let level = 0; group && boxes.length < 4; level += 1) {
       const all = [...group.querySelectorAll(TEXT_FIELDS)];
-      if (all.length > 24 || all.some((box) => !one(box))) break;
+      if (level > 3 || all.length > 24 || all.some((box) => !one(box))) return false;
       boxes = all;
-      if (boxes.length >= 4) break;
-      group = up(group);
+      if (boxes.length < 4) group = up(group);
     }
-    if (!group || boxes.length < 4) return false;
+    if (!group) return false;
     if (boxes.some((box) => tokensOf(box).includes('one-time-code'))) return true;
-    const own = boxes.map((box) => wordsOf(box, look).visible[0] || '');
-    if (own.some((text) => rule.codeWasSent(text) || isCode(rule.label(text)))) return true;
-    const named = boxes.flatMap((box) => wordsOf(box, look).names.map(rule.name));
-    if (named.some(isCode)) return true;
     const said = headingOver(group);
-    const verdict = rule.label(said);
-    if (isCode(verdict) || verdict?.kind === 'bare-code' || rule.codeWasSent(said)) return true;
+    const says = [...boxes.map((box) => wordsOf(box, look).visible[0] || ''), said];
+    if (says.some((text) => rule.codeWasSent(text) || isCode(rule.label(text)))) return true;
     // "Participant code", "Date of birth": boxes with a subject of their own.
     if (rule.otherSubject(said)) return false;
-    if (named.some((name) => name?.kind === 'bare-code')) return true;
-    if (rule.codeWasSent(textOf(scopeOf(el), 1200))) return true;
-    const meant = rule.bare(said);
     // Nothing names the boxes: treat them as the code they look like.
-    return meant === '' || /\bverif|\bauthenticat|^check (?:e|phone|messages|inbox)/.test(meant);
+    return (
+      said === '' ||
+      /\bverif|\bauthenticat/i.test(said) ||
+      boxes.some((box) => wordsOf(box, look).names.map(rule.name).some(isCode)) ||
+      kindOf(el, look).sent
+    );
   };
-  const isCode = (verdict: WordVerdict | null) =>
-    verdict !== null &&
-    'weight' in verdict &&
-    (verdict.kind === 'code' || verdict.kind === 'password');
+
+  /**
+   * For a box with no words of its own: the names of the groups it stands in, and the label of the
+   * first box in its row when that is a card number or a code ("Card number" over four boxes).
+   */
+  const groupOf = (el: Element, look: Look): string[] => {
+    const out: string[] = [];
+    for (let group = up(el), level = 0; group && level < 5; group = up(group), level += 1) {
+      if (/^(form|body|html)$/.test(group.localName)) break;
+      const legend = group.localName === 'fieldset' ? group.querySelector('legend') : null;
+      out.push(...byIds(group, 'aria-labelledby'), attr(group, 'aria-label'), textOf(legend));
+    }
+    for (let row = up(el), level = 0; row && level < 3; row = up(row), level += 1) {
+      const boxes = [...row.querySelectorAll(TEXT_FIELDS)];
+      if (boxes.length > 8) break;
+      const named = boxes
+        .slice(0, Math.max(0, boxes.indexOf(el)))
+        .reverse()
+        .find((box) => wordsOf(box, look).visible.length > 0);
+      if (named) {
+        const said = wordsOf(named, look).visible;
+        out.push(...said.filter((text) => /^(?:card|code)$/.test(rule.label(text)?.kind || '')));
+        break;
+      }
+      if (/^(form|body|html|fieldset|table)$/.test(row.localName)) break;
+    }
+    return out.filter(Boolean);
+  };
 
   const isMasked = (el: Element): boolean => {
     const style = view.getComputedStyle(el) as CSSStyleDeclaration & {
@@ -1212,190 +846,36 @@ export function protectedFieldWorld(
     );
   };
 
-  /** The boxes of one form that hold a card's number, code or expiry, by their own words. */
-  const takesPayment = (scope: Element, look: Look): boolean => {
-    const seen = look.payments.get(scope);
-    if (seen !== undefined) return seen;
-    let [sure, code, expiry] = [false, false, false];
-    for (const el of [...scope.querySelectorAll(`${TEXT_FIELDS},select`)].slice(0, 200)) {
-      const { visible, names } = wordsOf(el, look);
-      sure = sure || tokensOf(el).some((token) => token.startsWith('cc-'));
-      const verdicts = visible.map(rule.label);
-      if (!verdicts.some((verdict) => verdict?.kind === 'topic'))
-        verdicts.push(...names.map(rule.name));
-      for (const verdict of verdicts) {
-        if (verdict?.kind !== 'card') continue;
-        if (verdict.weight === 'strong') sure = true;
-        else code = true;
-      }
-      expiry = expiry || visible.some(rule.expiry);
-    }
-    // "CVC" and an expiry date are also about a catheter and its box: it takes two of these signs.
-    const paying = () =>
-      [
-        textAbove(scope),
-        ...[...scope.querySelectorAll('h1,h2,h3,h4,h5,h6,legend,[role="heading"]')]
-          .slice(0, 20)
-          .map((el) => textOf(el, 80)),
-        ...[...scope.querySelectorAll(BUTTONS)].slice(0, 60).map(buttonText),
-      ].some(rule.paying);
-    const found = sure || (code && expiry) || ((code || expiry) && paying());
-    look.payments.set(scope, found);
-    return found;
-  };
-  /** The form or what stands above it says that a code was sent. */
-  const saysCodeWasSent = (scope: Element, look: Look): boolean => {
-    let found = look.sent.get(scope);
-    if (found === undefined) {
-      found = rule.codeWasSent([textOf(scope, 1200), textAbove(scope)].join('\n'));
-      look.sent.set(scope, found);
-    }
-    return found;
-  };
-  /**
-   * What a box with no words of its own, or only its place ("Digits group 1 of 4"), takes from the
-   * boxes it stands with: the name of their group, or the label of the first one in the row.
-   */
-  const sharedWord = (el: Element, look: Look): Found | null => {
-    const named = (texts: string[]) => {
-      for (const text of texts) {
-        const verdict = text ? rule.label(text) : null;
-        if (verdict && 'weight' in verdict && !rule.needsSign(text)) return verdict.kind;
-      }
-      return null;
-    };
-    let group = up(el);
-    for (let level = 0; group && level < 5; level += 1) {
-      if (/^(form|body|html)$/.test(group.localName)) break;
-      const legend = group.localName === 'fieldset' ? group.querySelector('legend') : null;
-      const kind = named([
-        byIds(group, attr(group, 'aria-labelledby')),
-        squeeze(attr(group, 'aria-label')),
-        legend ? textOf(legend) : '',
-      ]);
-      if (kind) return { kind, reason: 'says' };
-      group = up(group);
-    }
-    if (wordsOf(el, look).visible.length > 0) return null;
-    let row = up(el);
-    for (let level = 0; row && level < 3; level += 1) {
-      const boxes = [...row.querySelectorAll(TEXT_FIELDS)];
-      if (boxes.length > 8) return null;
-      for (let i = boxes.indexOf(el) - 1; i >= 0; i -= 1) {
-        const { visible } = wordsOf(boxes[i], look);
-        if (visible.length === 0) continue;
-        const kind = named(visible);
-        return kind === 'card' || kind === 'code' ? { kind, reason: 'says' } : null;
-      }
-      if (/^(form|body|html|fieldset|table)$/.test(row.localName)) return null;
-      row = up(row);
-    }
-    return null;
-  };
-
   type Found = { kind: ProtectedKind; reason: ProtectedReason };
-  const says = (el: Element, look: Look): Found | null => {
-    const said = wordsOf(el, look);
-    const labels = said.visible.map(rule.label);
-    const hit = labels.find(
-      (verdict) => verdict && 'weight' in verdict && verdict.weight === 'strong'
-    );
-    if (hit && 'weight' in hit) return { kind: hit.kind, reason: 'says' };
-    const about = rule.description(said.description);
-    if (about && 'weight' in about) return { kind: about.kind, reason: 'says' };
-    const names = said.names.map(rule.name);
-    if (!labels.some((verdict) => verdict?.kind === 'topic')) {
-      const named = names.find(
-        (verdict) => verdict && 'weight' in verdict && verdict.weight === 'strong'
-      );
-      if (named && 'weight' in named) return { kind: named.kind, reason: 'says' };
-    }
-    if (!tokensOf(el).includes('postal-code')) {
-      const weak = labels.find((verdict, i) => {
-        if (!verdict || !('weight' in verdict)) return false;
-        if (!rule.needsSign(said.visible[i])) return true;
-        // "PWd" is a wall of the heart, "CVC" a line and "MFA" a scan until the form says more.
-        const scope = scopeOf(el);
-        if (verdict.kind === 'card') return takesPayment(scope, look);
-        return signInForm(scope, look).account || saysCodeWasSent(scope, look);
-      });
-      if (weak && 'weight' in weak) return { kind: weak.kind, reason: 'says' };
-      // A label that says nothing ("Enter the code") leaves the word to the name: `otc`.
-      if (said.visible.every(rule.neutral)) {
-        const named = names.find((verdict) => verdict && 'weight' in verdict);
-        if (named && 'weight' in named) return { kind: named.kind, reason: 'says' };
-      }
-    }
-    const scope = scopeOf(el);
-    // "We emailed a code to you" often stands above the form.
-    const sent = () => rule.codeWasSent(said.description) || saysCodeWasSent(scope, look);
-    if (labels.some((verdict) => verdict?.kind === 'bare-code'))
-      return sent() || signInForm(scope, look).proves ? { kind: 'code', reason: 'says' } : null;
-    if (
-      said.visible.some(
-        (text, i) => rule.cardExample(text) || (i === 0 && rule.cardNumberHere(text))
-      ) &&
-      takesPayment(scope, look)
-    )
-      return { kind: 'card', reason: 'beside-card' };
-    // A box that says nothing of its own ("", "123456", "Enter it here", "Digit 2") is what the
-    // words around it ask for.
-    if (el.localName !== 'input' || typeOf(el) === 'search') return null;
-    const quiet = said.visible.every((text) => rule.neutral(text) || rule.blank(text));
-    if (!quiet && !said.visible.every(rule.place)) return null;
-    if (said.names.some(rule.namesOther)) return null;
-    const shared = sharedWord(el, look);
-    if (shared) return shared;
-    // In a long form a box without words is one of its questions, whatever else the page says.
-    if (!quiet || !sent() || scope.querySelectorAll(TEXT_FIELDS).length > 12) return null;
-    const over = headingOver(el);
-    // "Participant code", "Year of birth": boxes with a subject of their own.
-    return rule.codeWasSent(over) || !rule.otherSubject(over)
-      ? { kind: 'code', reason: 'says' }
-      : null;
+  const REASONS: Record<Asked['by'], ProtectedReason> = {
+    says: 'says',
+    'beside-card': 'beside-card',
+    account: 'sign-in',
+    verify: 'verify-step',
+    payment: 'payment-form',
   };
-
-  /** A protected card number or CVV in this form. */
-  const holdsCard = (scope: Element, look: Look): boolean => {
-    const seen = look.cards.get(scope);
-    if (seen !== undefined) return seen;
-    look.cards.set(scope, false);
-    const found = [...scope.querySelectorAll(TEXT_FIELDS)].slice(0, 200).some((el) => {
-      if (tokensOf(el).some((token) => token.startsWith('cc-'))) return true;
-      if (!TEXT_TYPES.has(typeOf(el))) return false;
-      return says(el, look)?.kind === 'card';
-    });
-    look.cards.set(scope, found);
-    return found;
-  };
-
-  /** A user name or an email box that carries the password's token beside the real one. */
-  const isIdentityBeside = (el: Element, look: Look) =>
-    wordsOf(el, look).visible.some(rule.identity) &&
-    [...scopeOf(el).querySelectorAll('input')].some(
-      (other) => other !== el && (isPassword(other) || marked.get(other) === 'password')
-    );
-
   const judge = (el: Element, look: Look): Found | null => {
     const tag = el.localName;
     const type = typeOf(el);
-    const control = tag === 'input' || tag === 'textarea' || tag === 'select';
     if (type === 'hidden' || NOT_TYPED.has(type)) return null;
-    // 1. Hard facts.
+    // 1. Signs that decide by themselves.
     if (isPassword(el)) {
       markAs(el, 'password');
       return { kind: 'password', reason: 'password-input' };
     }
-    if (marked.get(el) === 'password') return { kind: 'password', reason: 'was-password' };
-    const autocomplete = tokensOf(el);
-    if (autocomplete.includes('one-time-code'))
-      return { kind: 'code', reason: 'autocomplete-code' };
-    if (autocomplete.some((token) => /^cc-[a-z]/.test(token)))
+    if (marked.get(el) === 'password' && !isReused(el, look))
+      return { kind: 'password', reason: 'was-password' };
+    const tokens = tokensOf(el);
+    const picked = tag === 'select' || type === 'month';
+    if (tokens.includes('one-time-code')) return { kind: 'code', reason: 'autocomplete-code' };
+    if (tokens.some((token) => /^cc-[a-z]/.test(token)))
       return { kind: 'card', reason: 'autocomplete-card' };
+    const words = wordsOf(el, look);
+    // A user name box carries the token of the password beside it on some pages.
     if (
-      autocomplete.includes('current-password') &&
+      tokens.includes('current-password') &&
       tag !== 'select' &&
-      !isIdentityBeside(el, look)
+      !(words.visible.some(rule.identity) && kindOf(el, look).passwords > 0)
     )
       return { kind: 'password', reason: 'autocomplete-password' };
     if (tag !== 'select' && (marked.has(el) || isMasked(el))) {
@@ -1406,46 +886,32 @@ export function protectedFieldWorld(
       markAs(el, 'password', false);
       return { kind: 'password', reason: 'was-password' };
     }
-    // Label rules never apply to dates, colours, sliders, email and web addresses.
-    if (tag === 'input' && !TEXT_TYPES.has(type) && type !== 'month') {
-      if (DATE_TYPES.has(type) || type === 'email' || type === 'url') return null;
-    }
+    // Words never decide about dates, colours, sliders, email and web addresses.
+    if (!picked && (DATE_TYPES.has(type) || type === 'email' || type === 'url')) return null;
     // An editable box is called by its words like any other; an element with only a token is not.
-    if (!control) return el.matches(EDITABLE) ? says(el, look) : null;
-    // 2 and 3. What the field is called. A drop-down holds no secret but a card's expiry.
-    if (tag !== 'select' && type !== 'month') {
-      const found = says(el, look);
-      if (found) return found;
-      // 4. One character a box.
-      if (splitBoxes(el, look)) return { kind: 'code', reason: 'split-code' };
-    }
-    const said = wordsOf(el, look);
-    const plain = said.visible.every(rule.neutral);
-    if (
-      (said.visible.some((text) => rule.cardRest(text, true)) ||
-        said.names.some((text) => rule.cardRest(text, plain))) &&
-      holdsCard(scopeOf(el), look)
-    )
-      return { kind: 'card', reason: 'beside-card' };
-    // 5. `new-password`, which proves nothing alone.
-    if (tag === 'select' || type === 'month' || !autocomplete.includes('new-password')) return null;
-    if (said.visible.some(rule.identity)) return null;
-    const labelled = said.visible.length > 0;
-    if (besideReveal(el, labelled)) return { kind: 'password', reason: 'sign-in' };
-    const form = signInForm(scopeOf(el), look);
-    // A label in a language the words do not have leaves the page's own name for it: `pass1`. A
-    // form that puts the token on all its boxes is a data form, where `pwd` can be a measurement.
-    const topic = said.visible.some((text) => rule.label(text)?.kind === 'topic');
-    const named = said.names.some(
-      (name) =>
-        rule.name(name)?.kind === 'password' &&
-        !said.visible.some((text) => rule.explains(text, name)) &&
-        (form.tokens < 4 || !rule.needsSign(name.replace(/[\d_-]+$/, '')))
+    const control = tag === 'input' || tag === 'textarea' || tag === 'select';
+    if (!control && !el.matches(EDITABLE)) return null;
+    // 2 and 3. Its words, and the kind of form it stands in.
+    const asked = rule.asks(
+      {
+        labels: words.visible,
+        description: words.description,
+        names: words.names,
+        postal: tokens.includes('postal-code'),
+        fresh: tokens.includes('new-password'),
+        lines: tag === 'textarea' || attr(el, 'aria-multiline') === 'true',
+        picked,
+        group: () => groupOf(el, look),
+        ...plainOf(el),
+      },
+      () => kindOf(el, look)
     );
-    if (named && !topic) return { kind: 'password', reason: 'sign-in' };
-    // A labelled box in such a form is one of its other questions, unless it is the only one.
-    if (!(labelled ? form.lone : form.yes)) return null;
-    return { kind: 'password', reason: 'sign-in' };
+    if (asked) return { kind: asked.kind, reason: REASONS[asked.by] };
+    if (picked || tag !== 'input' || words.visible.some(rule.identity)) return null;
+    if (isSplitCode(el, look)) return { kind: 'code', reason: 'split-code' };
+    return besideReveal(el, words.visible.length > 0)
+      ? { kind: 'password', reason: 'show-control' }
+      : null;
   };
 
   const elementOf = (target: unknown): Element | null => {
@@ -1470,86 +936,258 @@ export function protectedFieldWorld(
     const scope = scopeOf(el);
     return { small, all: /^(body|html)$/.test(scope.localName) ? small : scope };
   };
+  /** What one protected field holds, how to find it in a text, and where the page may draw it. */
+  type Held = {
+    value: string;
+    /** No ordinary text has it: it is left out everywhere, not only beside its field. */
+    telling: boolean;
+    find: RegExp;
+    /** The few boxes around it, and its form or dialog. */
+    small: Element;
+    all: Element;
+    el: Element;
+  };
+  const bareOf = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, '');
+  const literal = (text: string) =>
+    text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&').replace(/ /g, '\\s+');
+  const heldIn = (el: Element, value: string): Held => {
+    const telling = value.length >= 6 && /[^\p{L}\s]/u.test(value);
+    const bare = [...bareOf(value)];
+    // "4111 1111 1111 1111" on the picture of the card is the number in the box.
+    const spread = bare.length >= 4 && bare.length <= 40 && bare.some((it) => /\p{N}/u.test(it));
+    const said = [literal(value), ...(spread ? [bare.join('[^\\p{L}\\p{N}]{0,3}')] : [])].join('|');
+    const find = telling ? said : `(?<![\\p{L}\\p{N}])(?:${said})(?![\\p{L}\\p{N}])`;
+    return { value, telling, find: new RegExp(find, 'gu'), el, ...besideOf(el) };
+  };
+  const holds = (held: Held, text: string) => text.search(held.find) >= 0;
+  /** What the protected fields hold now. */
+  const holding = (fields: Element[]): Held[] => {
+    for (const each of asked) {
+      const el = each.deref();
+      if (el && el.isConnected && !fields.includes(el)) fields.push(el);
+    }
+    const out: Held[] = [];
+    let row: Array<{ el: Element; value: string }> = [];
+    /** Boxes of one character each hold one code. */
+    const endRow = () => {
+      if (row.length > 3) out.push(heldIn(row[0].el, row.map((each) => each.value).join('')));
+      row = [];
+    };
+    for (const el of fields) {
+      const own = el.matches('input,textarea,select') ? valueOf(el) : el.textContent || '';
+      const value = squeeze(own);
+      if (value.length !== 1) endRow();
+      else row.push({ el, value });
+      if (value) out.push(heldIn(el, value));
+    }
+    endRow();
+    return out.sort((a, b) => b.value.length - a.value.length);
+  };
+  /** Every element and text under `top` in the order of the page, open shadow roots included. */
+  const walk = (top: Node, visit: (node: Node) => void) => {
+    let left = 20_000;
+    const under = (from: Node) => {
+      const walker = document.createTreeWalker(from, 5);
+      for (let node: Node | null = from; node && left > 0; node = walker.nextNode()) {
+        left -= 1;
+        visit(node);
+        const inside = node.nodeType === 1 && (node as Element).shadowRoot;
+        if (inside) under(inside);
+      }
+    };
+    under(top);
+  };
+  /**
+   * What the page draws in pieces, one after the other: a card number in groups of four, a code
+   * with one character in each box. The boxes of a code are often no part of the form its input
+   * is in, so every short text of the document is strung together, and the value looked up there.
+   */
+  const inPieces = (held: Held[], fields: Set<Element>) => {
+    const pieces: Array<Text | null> = [];
+    const skipped = new Set<Node>();
+    walk(document.body || document.documentElement, (node) => {
+      const by = node.parentElement;
+      if (by && skipped.has(by)) skipped.add(node);
+      if (node.nodeType === 1) {
+        const el = node as Element;
+        if (fields.has(el) || /^(?:script|style|select|datalist)$/.test(el.localName))
+          skipped.add(el);
+        return;
+      }
+      // A shadow root is walked too, and has no text of its own.
+      if (node.nodeType !== 3 || skipped.has(node)) return;
+      const text = (node as Text).data;
+      if (text.trim() === '') return;
+      // A sentence is no piece of a value, and no two pieces stand around one.
+      pieces.push(text.trim().length <= 40 ? (node as Text) : null);
+    });
+    /** The pieces as one text without what `drop` finds, and where each character of it is from. */
+    const strung = (drop: RegExp) => {
+      const from: Array<{ piece: number; at: number }> = [];
+      const said: string[] = [];
+      pieces.forEach((node, piece) =>
+        [...(node ? node.data : '\n')].reduce((at, char) => {
+          if (!node || !drop.test(char)) {
+            said.push(char);
+            for (let unit = 0; unit < char.length; unit += 1) from.push({ piece, at: at + unit });
+          }
+          return at + char.length;
+        }, 0)
+      );
+      return { said: said.join(''), from };
+    };
+    const forms = [/\s/u, /[^\p{L}\p{N}]/u].map((drop) => ({ drop, ...strung(drop) }));
+    const single = (node: Text | null | undefined) => !!node && [...node.data.trim()].length === 1;
+    const out: Array<{ nodes: Text[]; says: string[] }> = [];
+    for (const { value, telling, small, all } of held)
+      for (const { drop, said, from } of forms) {
+        const key = [...value].filter((char) => !drop.test(char)).join('');
+        if (key.length < 2) continue;
+        for (let i = said.indexOf(key); i >= 0; i = said.indexOf(key, i + 1)) {
+          const [first, last] = [from[i], from[i + key.length - 1]];
+          const nodes = pieces.slice(first.piece, last.piece + 1) as Text[];
+          if (nodes.length < 2) continue;
+          const [before, after] = [
+            nodes[0].data.slice(0, first.at),
+            nodes[nodes.length - 1].data.slice(last.at + 1),
+          ];
+          if (/[\p{L}\p{N}]$/u.test(before) || /^[\p{L}\p{N}]/u.test(after)) continue;
+          const near = nodes.every((node) => (value.length > 3 ? all : small).contains(node));
+          // "4", "8", "2", "1" far from the field is its code only when the row has no more.
+          const row =
+            nodes.every(single) &&
+            (near ||
+              (value.length > 3 &&
+                !single(pieces[first.piece - 1]) &&
+                !single(pieces[last.piece + 1])));
+          if (!row && !(key.length >= 6 && (telling || near))) continue;
+          const says = nodes.map((_, at) => (at === 0 ? `${before}(hidden)` : ''));
+          says[says.length - 1] = after;
+          out.push({ nodes, says });
+        }
+      }
+    return out;
+  };
+  /**
+   * The words around a text ask for a secret: its own line, or the line before it when no value
+   * stands there. "CVC <b>737</b>" on the picture of a card, "PIN" over "4821" in a summary. The
+   * last label of a form is no line before the paragraph that follows the form.
+   */
+  const isAskedFor = (node: Node, held: Held[]): boolean => {
+    for (let by = up(node), level = 0; by && level < 4; by = up(by), level += 1) {
+      const lines = textOf(by, 4000, undefined, node).split('\n');
+      const i = lines.findIndex((line) => line.includes(HERE));
+      if (i < 0) return false;
+      const own = lines[i].replace(HERE, ' ');
+      if (own.length <= 300 && rule.form(own)) return true;
+      if (by.querySelector('input:not([type="hidden"]),textarea,select')) return false;
+      const before = lines[i - 1];
+      if (before)
+        return before.length <= 300 && rule.form(before) && !held.some((it) => holds(it, before));
+      if (/^(?:body|main|html)$/.test(by.localName)) return false;
+    }
+    return false;
+  };
+  /** Where the page itself draws them, and the words beside a field that have its value in them. */
+  const drawing = (held: Held[], fields: Set<Element>) => {
+    const drawn = new Map<Node, string | null>();
+    const beside = new Set<string>();
+    for (const each of held) {
+      const { el, value, small, all } = each;
+      // Three characters or less are in many words: only a text that is nothing else counts.
+      const isNear = (text: string, by: Element) =>
+        value.length >= 4
+          ? holds(each, text)
+          : text === value && (value.length === 3 || small.contains(by));
+      const note = (text: string, by: Element) => {
+        const said = squeeze(text.slice(0, 400));
+        if (said.length <= 300 && isNear(said, by)) beside.add(said);
+      };
+      const visit = (node: Node) => {
+        const near = all.contains(node) || node.getRootNode() !== document;
+        if (node.nodeType === 1) {
+          const by = node as Element;
+          if (near) for (const name of ['aria-label', 'title', 'alt']) note(attr(by, name), by);
+          // A second box that shows the same text.
+          const same = by.matches(TEXT_FIELDS) && !fields.has(by) ? squeeze(valueOf(by)) : '';
+          if (same && isNear(same, by)) drawn.set(by, same === value ? '(hidden)' : null);
+          return;
+        }
+        if (node.nodeType !== 3) return;
+        const text = squeeze((node as Text).data);
+        let by = node.parentElement;
+        if (!text || el.contains(node) || (by && /^(?:script|style)$/.test(by.localName))) return;
+        if (isNear(text, by || all)) drawn.set(node, null);
+        if (!near) return;
+        // "Your PIN is <b>4821</b>" is one text to a reader of names.
+        note(text, by || all);
+        for (let level = 0; by && by !== all && level < 2; level += 1, by = by.parentElement)
+          if (by.childNodes.length > 1 && by.childNodes.length < 12) note(by.textContent || '', by);
+      };
+      walk((each.telling && document.body) || all, visit);
+    }
+    // A short value, or a plain word, is in many texts: it is this one where the words say so.
+    const short = held.filter((each) => !each.telling && each.value.length > 1);
+    if (short.length > 0) {
+      const any = new RegExp(short.map((each) => each.find.source).join('|'), 'u');
+      let left = 400;
+      walk(document.body || document.documentElement, (node) => {
+        if (node.nodeType !== 3 || drawn.has(node) || !any.test((node as Text).data)) return;
+        const by = node.parentElement;
+        if (by && (/^(?:script|style)$/.test(by.localName) || by.closest('textarea,option')))
+          return;
+        if (short.some((each) => each.el.contains(node))) return;
+        left -= 1;
+        if (left >= 0 && isAskedFor(node, held)) drawn.set(node, null);
+      });
+    }
+    for (const { nodes, says } of inPieces(held, fields)) {
+      nodes.forEach((node, i) => {
+        if (typeof drawn.get(node) !== 'string') drawn.set(node, says[i]);
+      });
+      beside.add(squeeze(nodes.map((node) => node.data).join(' ')));
+    }
+    return { drawn, beside };
+  };
   /**
    * Leaves what the protected fields hold now out of a text. A value that no ordinary text has is
    * left out everywhere. A short one, or a plain word, only where the text asks for it or stands
    * beside the field: elsewhere it says nothing, and leaving it out would say that it is the one.
    */
   const hiding = (): ((text: string, near?: boolean, at?: Node | null) => string) => {
-    const held = new Set<string>();
     const fields = api.scan().elements;
-    for (const each of asked) {
-      const el = each.deref();
-      if (el && el.isConnected && !fields.includes(el)) fields.push(el);
-    }
-    const places: Array<{ value: string; all: Element }> = [];
-    /** Words beside a field that are, or hold, what is in it. */
-    const beside = new Set<string>();
-    for (const el of fields) {
-      const own = el.matches('input,textarea,select') ? valueOf(el) : el.textContent || '';
-      const value = squeeze(own);
-      if (!value) continue;
-      held.add(value);
-      const { small, all } = besideOf(el);
-      places.push({ value, all });
-      const note = (text: string, by: Element) => {
-        const said = squeeze(text.slice(0, 400));
-        if (said.length > 300 || !said.includes(value)) return;
-        if (value.length >= 4 || (said === value && (value.length === 3 || small.contains(by))))
-          beside.add(said);
-      };
-      const walker = document.createTreeWalker(all, 5);
-      for (
-        let i = 0, node = walker.nextNode();
-        node && i < 5000;
-        i += 1, node = walker.nextNode()
-      ) {
-        if (node.nodeType === 1) {
-          const by = node as Element;
-          for (const name of ['aria-label', 'title', 'alt']) note(attr(by, name), by);
-          continue;
-        }
-        if (!(node as Text).data.trim()) continue;
-        // "Your PIN is <b>4821</b>" is one text to a reader of names.
-        let by = node.parentElement;
-        note((node as Text).data, by || all);
-        for (let level = 0; by && by !== all && level < 2; level += 1, by = by.parentElement)
-          if (by.childNodes.length > 1 && by.childNodes.length < 12) note(by.textContent || '', by);
-      }
-    }
-    if (held.size === 0) return (text) => text;
-    const values = [...held].sort((a, b) => b.length - a.length);
-    const isWord = (char: string | undefined) => !!char && /[\p{L}\p{N}]/u.test(char);
+    const held = holding(fields);
+    if (held.length === 0) return (text) => text;
+    const { drawn, beside } = drawing(held, new Set(fields));
+    const cut = (text: string, close: boolean, at: Node | null) =>
+      held.reduce((said, each) => {
+        const inForm = !!at && each.value.length >= 4 && each.all.contains(at);
+        return each.telling || close || inForm ? said.replace(each.find, '(hidden)') : said;
+      }, text);
     return (given, near = false, at = null) => {
+      const own = at && at.nodeType === 3 && squeeze(given) === squeeze((at as Text).data);
+      const instead = own ? drawn.get(at) : null;
       // How many dots a browser draws says how long the value is.
-      let text = given.replace(/[\u2022\u25cf\u2b24\u2219\u25e6\u26ab]{2,}/g, '(hidden)');
-      const line = squeeze(text);
-      const found = values.filter((value) => line.includes(value));
-      if (found.length === 0) return text;
-      const close = near || beside.has(line) || (text.length <= 300 && rule.form(text));
-      text = line === text ? text : found.some((value) => !text.includes(value)) ? line : text;
-      for (const value of found) {
-        const telling = value.length >= 6 && /[^\p{L}\s]/u.test(value);
-        const inForm = () =>
-          !!at &&
-          value.length >= 4 &&
-          places.some((place) => place.value === value && place.all.contains(at));
-        if (!telling && !close && !inForm()) continue;
-        let from = 0;
-        for (let i = text.indexOf(value); i >= 0; i = text.indexOf(value, from)) {
-          const end = i + value.length;
-          if (telling || (!isWord(text[i - 1]) && !isWord(text[end]))) {
-            text = `${text.slice(0, i)}(hidden)${text.slice(end)}`;
-            from = i + '(hidden)'.length;
-          } else from = i + 1;
-        }
-      }
-      return text;
+      const text = (instead ?? given).replace(
+        /[\u2022\u25cf\u2b24\u2219\u25e6\u26ab]{2,}/g,
+        '(hidden)'
+      );
+      if (!held.some((each) => holds(each, text))) return text;
+      if (near || beside.has(squeeze(text)) || (own && drawn.has(at))) return cut(text, true, at);
+      // "PIN" on one line and the value on the next; a list with a PIN and a number of beds.
+      let asks = false;
+      const lines = text.split('\n').map((line) => {
+        const own = line.length <= 300 && rule.form(line);
+        const said = cut(line, own || asks, at);
+        asks = own && !said.includes('(hidden)');
+        return said;
+      });
+      return cut(lines.join('\n'), false, at);
     };
   };
 
   const api: ProtectedFieldWorld = {
-    check(target) {
+    check(target, name = '') {
       onChange(observer.takeRecords());
       let el = elementOf(target);
       // A closed shadow root is watched from the first time one of its nodes is asked about.
@@ -1565,6 +1203,10 @@ export function protectedFieldWorld(
       }
       if (!el) return null;
       roots();
+      if (name.trim()) {
+        named.delete(el);
+        named.set(el, { name, words: wordsOf(el, newLook()).visible.join('\n') });
+      }
       const found = judge(el, newLook());
       if (!found) return null;
       const field = el;
@@ -1586,6 +1228,11 @@ export function protectedFieldWorld(
         }
       }
       return { elements, fields };
+    },
+    drawn() {
+      const fields = api.scan().elements;
+      const { drawn } = drawing(holding(fields), new Set(fields));
+      return { nodes: [...drawn.keys()], says: [...drawn.values()] };
     },
     mark(target) {
       const el = elementOf(target);
@@ -1669,21 +1316,55 @@ export function watchProtectedFields(
 export const AGENT_WORLD = 'biorouter-agent';
 
 /** An expression that installs the rule where it runs and answers its `ProtectedFieldWorld`. */
-export const PROTECTED_FIELD_WORLD = `(${protectedFieldWorld.toString()})((${protectedWordRule.toString()})(${JSON.stringify(words)}))`;
+export const PROTECTED_FIELD_WORLD = `(${protectedFieldWorld.toString()})((${protectedWordRule.toString()})(${JSON.stringify(PROTECTED_WORDS)}))`;
 
 /** Starts the watch in a new document. The value is true, so nothing of the page is answered. */
 export const WATCH_PROTECTED_FIELDS = `(() => { ${PROTECTED_FIELD_WORLD}; return true; })()`;
 
 /** The same for a document and its frames of the same site, from one script in the main frame. */
 export const WATCH_PROTECTED_FRAMES = `(() => {
-  const rule = (${protectedWordRule.toString()})(${JSON.stringify(words)});
+  const rule = (${protectedWordRule.toString()})(${JSON.stringify(PROTECTED_WORDS)});
   const world = ${protectedFieldWorld.toString()};
   const watchProtectedFields = ${watchProtectedFields.toString()};
   return watchProtectedFields((view) => world(rule, view));
 })()`;
 
-/** `this` is an element; the arguments are none. Answers a `ProtectedField` or null. */
-export const CHECK_PROTECTED_FUNCTION = `function () { return ${PROTECTED_FIELD_WORLD}.check(this); }`;
+/**
+ * `this` is the field a text is about to be inserted into. With true it watches the insert: a
+ * protected field that gets the focus before the text arrived loses it again at once, and the caret
+ * with it, because Chromium inserts at the caret. A page that moves only the caret is stopped at
+ * `textInput`, the last event before the text is there. With false it stops, and answers 'arrived', that other field, or null.
+ */
+export const WATCH_INSERT_FUNCTION = `function (start) {
+  const KEY = Symbol.for('biorouter.insert');
+  const known = globalThis[KEY];
+  if (known) known.stop();
+  delete globalThis[KEY];
+  if (!start) return known ? (known.arrived ? 'arrived' : known.other) : null;
+  const rule = ${PROTECTED_FIELD_WORLD};
+  const own = this;
+  const roots = new Set([document, own.getRootNode()]);
+  const state = { arrived: false, other: null };
+  const isOwn = (to) => to === own || (to.nodeType === 1 && (own.contains(to) || to.contains(own)));
+  const watch = (event) => {
+    const to = event.composedPath()[0];
+    if (!event.isTrusted || !to || state.arrived) return;
+    if (event.type === 'input' && isOwn(to)) state.arrived = true;
+    else if (!isOwn(to) && rule.check(to)) {
+      state.other = to;
+      if (event.type === 'focus') { to.blur(); to.ownerDocument.getSelection()?.removeAllRanges(); }
+      else { event.preventDefault(); event.stopImmediatePropagation(); }
+    }
+  };
+  const types = ['focus', 'beforeinput', 'textInput', 'input'];
+  for (const root of roots) for (const type of types) root.addEventListener(type, watch, true);
+  state.stop = () => { for (const root of roots) for (const type of types) root.removeEventListener(type, watch, true); };
+  globalThis[KEY] = state;
+  return true;
+}`;
+
+/** `this` is an element; the argument is the browser's name for it, or none. */
+export const CHECK_PROTECTED_FUNCTION = `function (name) { return ${PROTECTED_FIELD_WORLD}.check(this, name); }`;
 
 /** `this` is an element that is or was a password input, found where script cannot look. */
 export const MARK_PROTECTED_FUNCTION = `function () { return ${PROTECTED_FIELD_WORLD}.mark(this); }`;

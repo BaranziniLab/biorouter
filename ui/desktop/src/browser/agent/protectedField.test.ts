@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import cases from '../../../../../crates/biorouter-mcp/src/protected_fields/cases.json';
+import corpus from '../../../../../crates/biorouter-mcp/src/protected_fields/corpus.json';
 import {
   PROTECTED_FIELD_WORLD,
   PROTECTED_WORDS,
@@ -12,6 +13,7 @@ import {
   type ProtectedFieldWorld,
   type WordRule,
 } from './protectedField';
+import type { AskedBox, FormBox, FormFacts } from './protectedWords';
 
 /**
  * The decision table (`cases.json`), asked of the rule twice: the functions as imported, and the
@@ -60,6 +62,45 @@ describe.each(rules)('the words (%s)', (_, rule) => {
   });
   it.each(cases.words.ordinaryNames)('is an ordinary name: %s', (text) => {
     expect(secret(rule.name(text))).toBeNull();
+  });
+
+  type Row = Partial<FormFacts> &
+    Pick<AskedBox, 'description' | 'lines'> & {
+      name: string;
+      form: string | null;
+      kind: string | null;
+      target: number;
+      boxes: FormFacts['boxes'];
+    };
+  it.each(cases.forms as Row[])('judges a form: $name', (row) => {
+    const { form, kind, target, boxes, description, lines, ...words } = row;
+    const verdict = rule.formOf({
+      buttons: [],
+      headings: [],
+      above: '',
+      text: '',
+      ...words,
+      boxes: boxes.map((box: FormBox) => ({ ...box, who: box.labels.some(rule.identity) })),
+    });
+    expect(verdict.kind).toBe(form);
+    const asked = rule.asks({ ...boxes[target], description, lines }, () => verdict);
+    expect(asked?.kind ?? null).toBe(kind);
+  });
+
+  it('leaves every study question alone, whatever a program calls its box', () => {
+    const questions = Object.values(corpus.questions).flat();
+    expect(questions.length).toBeGreaterThan(500);
+    const refused: string[] = [];
+    for (const size of [1, 2, 3, 8, 40])
+      for (let start = 0; start < questions.length; start += size) {
+        const boxes = questions.slice(start, start + size).map((said) => ({ labels: [said] }));
+        const form = rule.formOf({ boxes, buttons: ['Save'], headings: [], above: '', text: '' });
+        for (const box of boxes)
+          for (const name of corpus.names)
+            if (rule.asks({ ...box, names: [name] }, () => form))
+              refused.push(`${box.labels[0]}, named ${name}, ${size} a form`);
+      }
+    expect(refused).toEqual([]);
   });
 });
 
@@ -302,7 +343,7 @@ describe('remembering a password field', () => {
     ['show-compass', false],
     ['button', false],
   ])('reads the control class %s beside a new-password box', (name, protectedBox) => {
-    document.body.innerHTML = `<form><div><label for="c">Aðgangsorð</label><input id="c" name="q7" type="text" autocomplete="new-password"><button type="button" class="${name}">Fela</button></div></form>`;
+    document.body.innerHTML = `<form><div><label for="c">Zorvalo</label><input id="c" name="q7" type="text" autocomplete="new-password"><button type="button" class="${name}">Fela</button></div></form>`;
     expect(open().check(document.querySelector('input')!) !== null).toBe(protectedBox);
   });
 

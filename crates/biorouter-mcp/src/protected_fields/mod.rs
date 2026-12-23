@@ -1,10 +1,11 @@
 //! Which field names ask for something only the person enters: a password, a one time code, a
 //! payment card value or an API key.
 //!
-//! The words are data, `words.json`, and this is the Rust half of `protectedWordRule` in
-//! `ui/desktop/src/browser/agent/protectedField.ts`. Both must pass `cases.json`. The Biorouter
-//! Browser reads a whole page and has better evidence than a name; Biorouter Copilot
-//! ([`crate::computer_use`]) and the forms Biorouter draws ([`crate::a2ui`]) have the name.
+//! The words are data, `words.json`, and this is the Rust twin of `protectedWordRule` in
+//! `ui/desktop/src/browser/agent/protectedWords.ts`: names here, kinds of form in [`forms`]. Both
+//! must pass `cases.json` and `corpus.json`. The Biorouter Browser reads a page and Biorouter
+//! Copilot ([`crate::computer_use`]) a window; the forms Biorouter draws ([`crate::a2ui`]) have
+//! only a name.
 //!
 //! A name counts in two weights. A strong word ("Password", "Verification code") counts wherever
 //! the name asks for it. A weak one ("PIN", "Token") counts only when it is the whole name, so
@@ -14,11 +15,14 @@
 //! A form Biorouter draws has nothing but its label to go by, and no person sees a page around it.
 //! There [`form_asks_for_secret`] reads any mention of one of these things as asking for it, unless
 //! the label plainly asks about something else.
+use regex::Regex;
 use rmcp::model::{CallToolResult, Content};
 use serde::Deserialize;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use unicode_normalization::{char::is_combining_mark, UnicodeNormalization};
+
+pub mod forms;
 
 /// How every refusal about a protected field begins, in the Biorouter Browser and in Biorouter
 /// Copilot. The loop guards know a refusal by these words (it is an answer about one field, not a
@@ -44,6 +48,8 @@ pub enum Kind {
 }
 
 impl Kind {
+    const ALL: [Kind; 4] = [Self::Password, Self::Code, Self::Card, Self::Key];
+
     /// What a listing calls the field in place of its value.
     pub fn field(self) -> &'static str {
         match self {
@@ -75,12 +81,19 @@ pub enum Verdict {
     Topic,
 }
 
+impl Verdict {
+    /// What the name asks for, by a strong or a weak word.
+    fn asks(self) -> Option<Kind> {
+        match self {
+            Self::Strong(kind) | Self::Weak(kind) => Some(kind),
+            Self::BareCode | Self::Topic => None,
+        }
+    }
+}
+
 /// The kind of protected field this name asks for, or `None` for an ordinary field.
 pub fn protected_name(text: &str) -> Option<Kind> {
-    match label(text) {
-        Some(Verdict::Strong(kind) | Verdict::Weak(kind)) => Some(kind),
-        _ => None,
-    }
+    label(text)?.asks()
 }
 
 /// The same question for the name a program gives a field: `userPassword`, `api_key`. Only a
@@ -94,305 +107,206 @@ pub fn protected_identifier(text: &str) -> Option<Kind> {
 
 /// Whether a label of a form Biorouter draws asks for one of these things, or may do so.
 pub fn form_asks_for_secret(text: &str) -> bool {
-    matches!(label(text), Some(Verdict::Strong(_) | Verdict::Weak(_))) || RULE.form(text)
+    label(text).is_some_and(|verdict| verdict.asks().is_some()) || RULE.form(text)
 }
 
 /// Whether these are the words of a control that shows or hides a password, and nothing more.
 pub fn is_reveal(text: &str) -> bool {
-    RULE.reveal.contains(&tokens(text))
+    RULE.reveal.0.contains(&tokens(text))
 }
 
-/// Whether this name is an abbreviation a clinic uses for something else too: "PWd" is a wall of
-/// the heart, "CVC" a line and "MFA" a scan. A window has to show one more sign ([`Signs`]) before
-/// its box is one of these things.
-pub fn needs_sign(text: &str) -> bool {
-    RULE.whole(text, &RULE.needs_sign)
+/// Whether they name the password: "Show password", never "Show" alone.
+pub fn reveals_password(text: &str) -> bool {
+    let all = tokens(text);
+    is_reveal(text) && RULE.strong_in(&all, false).hit == Some(Kind::Password)
 }
 
-/// What the words of a window say about its boxes, for the names that need a sign.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Signs {
-    /// A user name, or a button that signs a person in.
-    account: bool,
-    /// A card number or a CVV.
-    card: bool,
-    /// A card's code, its expiry, a payment. "CVC" and an expiry date are also on the box of a
-    /// catheter, so it takes two of these.
-    card_code: bool,
-    expiry: bool,
-    paying: bool,
-}
-
-impl Signs {
-    /// Count one text of the window. `button` is the name of something to press.
-    pub fn read(&mut self, text: &str, button: bool) {
-        let rule = &*RULE;
-        match label(text) {
-            Some(Verdict::Strong(Kind::Card)) => self.card = true,
-            Some(Verdict::Weak(Kind::Card)) => self.card_code = true,
-            _ => {}
-        }
-        let mail = ["mail", "courriel", "correo"];
-        self.account |= rule.whole(text, &rule.identity)
-            && !mail.iter().any(|word| plain(text).contains(word))
-            || button && (rule.whole(text, &rule.sign_in) || rule.whole(text, &rule.proves));
-        self.expiry |= rule.whole(text, &rule.expiry);
-        self.paying |= has(&tokens(text), &rule.paying);
-    }
-
-    /// A box of the window that hides what is typed in it.
-    pub fn password_box(&mut self) {
-        self.account = true;
-    }
-
-    /// Whether a box called by an abbreviation for `kind` means it in this window.
-    pub fn show(&self, kind: Kind) -> bool {
-        match kind {
-            Kind::Card => {
-                self.card
-                    || self.card_code && self.expiry
-                    || (self.card_code || self.expiry) && self.paying
-            }
-            _ => self.account,
-        }
-    }
-}
-
+/// The words of one phrase.
 type Phrase = Vec<String>;
-type ByKind<T> = [(Kind, T); 4];
 
+/// A list of `words.json`, read as phrases.
+#[derive(Default, Deserialize)]
+#[serde(from = "Vec<String>")]
+struct Phrases(Vec<Phrase>);
+
+impl From<Vec<String>> for Phrases {
+    fn from(list: Vec<String>) -> Self {
+        let phrases = list.iter().map(|text| tokens(text));
+        Self(phrases.filter(|phrase| !phrase.is_empty()).collect())
+    }
+}
+
+impl Phrases {
+    /// One of them stands somewhere in `all`.
+    fn within(&self, all: &[String]) -> bool {
+        self.0.iter().any(|phrase| find(all, phrase, 0).is_some())
+    }
+
+    /// `all` begins with one of them.
+    fn starts(&self, all: &[String]) -> bool {
+        self.0.iter().any(|phrase| all.starts_with(phrase))
+    }
+}
+
+/// A list of `words.json`, read as single words.
+#[derive(Default, Deserialize)]
+#[serde(from = "Vec<String>")]
+struct Set(HashSet<String>);
+
+impl From<Vec<String>> for Set {
+    fn from(list: Vec<String>) -> Self {
+        Self(list.iter().map(|text| tokens(text).join(" ")).collect())
+    }
+}
+
+impl Set {
+    fn has(&self, word: &str) -> bool {
+        self.0.contains(word)
+    }
+
+    fn any(&self, all: &[String]) -> bool {
+        all.iter().any(|word| self.has(word))
+    }
+}
+
+/// A list for a script written without spaces between words.
+#[derive(Default, Deserialize)]
+#[serde(from = "Vec<String>")]
+struct Squashed(Vec<String>);
+
+impl From<Vec<String>> for Squashed {
+    fn from(list: Vec<String>) -> Self {
+        Self(list.iter().map(|text| squash(text)).collect())
+    }
+}
+
+/// A list for each kind of field.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Table {
-    password: Vec<String>,
-    code: Vec<String>,
-    card: Vec<String>,
-    key: Vec<String>,
+struct Table<T> {
+    password: T,
+    code: T,
+    card: T,
+    key: T,
 }
 
-/// The lists of several tables together, each read by `read`.
-fn by_kind<T>(tables: &[&Table], read: impl Fn(&[String]) -> T) -> ByKind<T> {
-    let all = |list: fn(&Table) -> &Vec<String>| {
-        let words: Vec<String> = tables
-            .iter()
-            .flat_map(|table| list(table))
-            .cloned()
-            .collect();
-        read(&words)
-    };
-    [
-        (Kind::Password, all(|table| &table.password)),
-        (Kind::Code, all(|table| &table.code)),
-        (Kind::Card, all(|table| &table.card)),
-        (Kind::Key, all(|table| &table.key)),
-    ]
+impl<T> Table<T> {
+    fn of(&self, kind: Kind) -> &T {
+        match kind {
+            Kind::Password => &self.password,
+            Kind::Code => &self.code,
+            Kind::Card => &self.card,
+            Kind::Key => &self.key,
+        }
+    }
 }
 
-/// The lists of `words.json` a name needs. The rest are for the page rule.
+impl Table<Phrases> {
+    fn every(&self) -> impl Iterator<Item = (Kind, &Phrase)> {
+        let of = move |kind| self.of(kind).0.iter().map(move |phrase| (kind, phrase));
+        Kind::ALL.into_iter().flat_map(of)
+    }
+}
+
+/// "Employee PIN", "Slack token": a word, and the words before it that make it a secret.
+#[derive(Default, Deserialize)]
+struct Headed {
+    heads: Set,
+    after: Set,
+}
+
+/// The lists of `words.json`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Words {
-    strong: Table,
-    label_only: Table,
-    asked: Vec<String>,
-    asked_other: Vec<String>,
-    asked_after: Vec<String>,
-    weak: Table,
-    unspaced: Table,
-    unspaced_whole: Table,
-    unspaced_topic: Vec<String>,
-    card_number: Vec<String>,
-    card_pay: Vec<String>,
-    hint: Vec<String>,
-    topic_after: Vec<String>,
-    topic_before: Vec<String>,
-    topic_said: Vec<String>,
-    needs_sign: Table,
-    identity: Vec<String>,
-    sign_in: Vec<String>,
-    proves: Vec<String>,
-    expiry: Vec<String>,
-    paying: Vec<String>,
-    question: Vec<String>,
-    ask: Vec<String>,
-    ask_below: Vec<String>,
-    ask_below_what: Vec<String>,
-    not: Vec<String>,
-    filler: Vec<String>,
-    bare_code: Vec<String>,
-    code_other: Vec<String>,
-    sent: Vec<String>,
-    sent_to: Vec<String>,
-    delivered: Vec<String>,
-    contact: Vec<String>,
-    reveal: Vec<String>,
-    name_tail: Vec<String>,
-    name_filler: Vec<String>,
-    name_channel: Vec<String>,
-    name_ends: Table,
-    name_whole: Table,
-    name_weak: Table,
-    form: FormWords,
+struct Rule {
+    strong: Table<Phrases>,
+    label_only: Table<Phrases>,
+    asked: Set,
+    asked_other: Phrases,
+    asked_after: Set,
+    services: Phrases,
+    token_other: Set,
+    headed: Table<Headed>,
+    weak: Table<Phrases>,
+    unspaced: Table<Squashed>,
+    unspaced_whole: Table<Squashed>,
+    unspaced_topic: Squashed,
+    card_number: Phrases,
+    card_pay: Set,
+    card_study: Set,
+    hint: Set,
+    topic_after: Set,
+    topic_before: Phrases,
+    topic_said: Phrases,
+    record_before: Phrases,
+    record_after: Set,
+    record_sure: Set,
+    note: Phrases,
+    note_rest: Set,
+    record_answer: Phrases,
+    question: Phrases,
+    asks_what: Phrases,
+    ask: Set,
+    ask_below: Phrases,
+    ask_below_what: Phrases,
+    not: Set,
+    filler: Set,
+    bare_code: Set,
+    code_other: Set,
+    sent: Phrases,
+    sent_to: Set,
+    proof: Phrases,
+    proof_of: Set,
+    delivered: Phrases,
+    contact: Phrases,
+    tells_note: Set,
+    reveal: Phrases,
+    name_tail: Set,
+    name_filler: Set,
+    name_channel: Set,
+    name_ends: Table<Phrases>,
+    name_whole: Table<Phrases>,
+    name_weak: Table<Phrases>,
+    form: Drawn,
+    /// "apikey", "passphrase": a phrase of several words written as one.
+    #[serde(skip)]
+    joined: HashMap<String, Kind>,
 }
 
 /// The stricter reading of a form Biorouter draws.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FormWords {
-    holds: Table,
-    measured: Vec<String>,
-    measures: Vec<String>,
-    allow: Vec<String>,
-    question: Vec<String>,
-    receive: Vec<String>,
-    whole: Table,
-    credential: Vec<String>,
-    credential_degree: Vec<String>,
-    credential_login: Vec<String>,
-    account: Vec<String>,
-    account_other: Vec<String>,
-    account_bank: Vec<String>,
-}
-
-struct Rule {
-    /// What a label asks for, and what the end of an identifier says.
-    strong: ByKind<Vec<Phrase>>,
-    strong_names: ByKind<Vec<Phrase>>,
-    asked: HashSet<String>,
-    asked_other: Vec<Phrase>,
-    asked_after: HashSet<String>,
-    weak: ByKind<Vec<Phrase>>,
-    unspaced: ByKind<Vec<String>>,
-    unspaced_whole: ByKind<Vec<String>>,
-    unspaced_topic: Vec<String>,
-    card_number: Vec<Phrase>,
-    card_pay: HashSet<String>,
-    hint: HashSet<String>,
-    topic_after: HashSet<String>,
-    topic_before: Vec<Phrase>,
-    topic_said: Vec<Phrase>,
-    needs_sign: Vec<Phrase>,
-    identity: Vec<Phrase>,
-    sign_in: Vec<Phrase>,
-    proves: Vec<Phrase>,
-    expiry: Vec<Phrase>,
-    paying: Vec<Phrase>,
-    question: Vec<Phrase>,
-    ask: HashSet<String>,
-    ask_below: Vec<Phrase>,
-    ask_below_what: Vec<Phrase>,
-    not: HashSet<String>,
-    filler: HashSet<String>,
-    bare_code: HashSet<String>,
-    code_other: HashSet<String>,
-    sent: Vec<Phrase>,
-    sent_to: HashSet<String>,
-    delivered: Vec<Phrase>,
-    contact: Vec<Phrase>,
-    reveal: Vec<Phrase>,
-    name_tail: HashSet<String>,
-    name_filler: HashSet<String>,
-    name_channel: HashSet<String>,
-    name_whole: ByKind<Vec<Phrase>>,
-    name_weak: ByKind<Vec<Phrase>>,
-    form: FormRule,
-}
-
-struct FormRule {
-    holds: Vec<Phrase>,
-    measured: Vec<Phrase>,
-    measures: HashSet<String>,
-    allow: Vec<Phrase>,
-    question: Vec<Phrase>,
-    receive: Vec<Phrase>,
-    whole: Vec<Phrase>,
-    credential: Vec<Phrase>,
-    credential_degree: HashSet<String>,
-    credential_login: HashSet<String>,
-    account: Vec<Phrase>,
-    account_other: HashSet<String>,
-    account_bank: HashSet<String>,
+struct Drawn {
+    holds: Table<Phrases>,
+    measured: Phrases,
+    measures: Set,
+    allow: Phrases,
+    question: Phrases,
+    receive: Phrases,
+    whole: Table<Phrases>,
+    credential: Phrases,
+    credential_degree: Set,
+    credential_login: Set,
+    account: Phrases,
+    account_other: Set,
+    account_bank: Set,
+    pin_clinic: Set,
+    token_after: Set,
 }
 
 static RULE: LazyLock<Rule> = LazyLock::new(|| {
-    let words: Words =
+    let mut rule: Rule =
         serde_json::from_str(include_str!("words.json")).expect("words.json is valid");
-    let phrases = |list: &[String]| -> Vec<Phrase> {
-        list.iter()
-            .map(|text| tokens(text))
-            .filter(|phrase| !phrase.is_empty())
-            .collect()
-    };
-    let set = |list: &[String]| -> HashSet<String> {
-        list.iter().map(|text| tokens(text).join(" ")).collect()
-    };
-    let squashed =
-        |list: &[String]| -> Vec<String> { list.iter().map(|text| squash(text)).collect() };
-    let every = |tables: &[&Table]| -> Vec<Phrase> {
-        let [password, code, card, key] = by_kind(tables, phrases).map(|(_, list)| list);
-        [password, code, card, key].concat()
-    };
-    let form = &words.form;
-    Rule {
-        strong: by_kind(&[&words.strong, &words.label_only], phrases),
-        strong_names: by_kind(&[&words.strong, &words.name_ends], phrases),
-        asked: set(&words.asked),
-        asked_other: phrases(&words.asked_other),
-        asked_after: set(&words.asked_after),
-        weak: by_kind(&[&words.weak], phrases),
-        unspaced: by_kind(&[&words.unspaced], squashed),
-        unspaced_whole: by_kind(&[&words.unspaced_whole], squashed),
-        unspaced_topic: squashed(&words.unspaced_topic),
-        card_number: phrases(&words.card_number),
-        card_pay: set(&words.card_pay),
-        hint: set(&words.hint),
-        topic_after: set(&words.topic_after),
-        topic_before: phrases(&words.topic_before),
-        topic_said: phrases(&words.topic_said),
-        needs_sign: every(&[&words.needs_sign]),
-        identity: phrases(&words.identity),
-        sign_in: phrases(&words.sign_in),
-        proves: phrases(&words.proves),
-        expiry: phrases(&words.expiry),
-        paying: phrases(&words.paying),
-        question: phrases(&words.question),
-        ask: set(&words.ask),
-        ask_below: phrases(&words.ask_below),
-        ask_below_what: phrases(&words.ask_below_what),
-        not: set(&words.not),
-        filler: set(&words.filler),
-        bare_code: set(&words.bare_code),
-        code_other: set(&words.code_other),
-        sent: phrases(&words.sent),
-        sent_to: set(&words.sent_to),
-        delivered: phrases(&words.delivered),
-        contact: phrases(&words.contact),
-        reveal: phrases(&words.reveal),
-        name_tail: set(&words.name_tail),
-        name_filler: set(&words.name_filler),
-        name_channel: set(&words.name_channel),
-        name_whole: by_kind(&[&words.name_whole], phrases),
-        name_weak: by_kind(&[&words.weak, &words.name_weak], phrases),
-        form: FormRule {
-            holds: every(&[&words.strong, &words.label_only, &form.holds]),
-            measured: phrases(&form.measured),
-            measures: set(&form.measures),
-            allow: phrases(&[form.allow.clone(), words.asked_other.clone()].concat()),
-            question: phrases(&form.question),
-            receive: phrases(&form.receive),
-            whole: every(&[&form.whole]),
-            credential: phrases(&form.credential),
-            credential_degree: set(&form.credential_degree),
-            credential_login: set(&form.credential_login),
-            account: phrases(&form.account),
-            account_other: set(&form.account_other),
-            account_bank: set(&form.account_bank),
-        },
-    }
+    let joined = rule.strong.every().chain(rule.label_only.every());
+    rule.joined = joined
+        .filter(|(_, phrase)| phrase.len() > 1)
+        .map(|(kind, phrase)| (phrase.concat(), kind))
+        .collect();
+    rule
 });
 
 /// How much of a name is read.
-const MAX_CHARS: usize = 600;
+const MAX_CHARS: usize = 1200;
 
 /// Lower case, without accents, compatibility forms folded, one form of sigma, and `#` read as
 /// "number".
@@ -444,14 +358,6 @@ fn places<'a>(all: &'a [String], phrase: &'a [String]) -> impl Iterator<Item = u
     })
 }
 
-fn has(all: &[String], list: &[Phrase]) -> bool {
-    list.iter().any(|phrase| find(all, phrase, 0).is_some())
-}
-
-fn any(all: &[String], list: &HashSet<String>) -> bool {
-    all.iter().any(|word| list.contains(word))
-}
-
 fn is_number(word: &str) -> bool {
     word.chars().all(char::is_numeric)
 }
@@ -475,45 +381,48 @@ struct Strong {
 
 impl Rule {
     fn empty_word(&self, word: &str) -> bool {
-        self.filler.contains(word) || is_number(word)
+        self.filler.has(word) || is_number(word)
     }
 
     /// The words that carry meaning: not "Enter your", not a number.
     fn meaning(&self, all: &[String]) -> Phrase {
-        all.iter()
-            .filter(|word| !self.empty_word(word))
-            .cloned()
-            .collect()
+        let mut all = all.to_vec();
+        all.retain(|word| !self.empty_word(word));
+        all
     }
 
     /// Only filler between a word that asks ("Enter") and position `end`.
     fn asked_for(&self, all: &[String], end: usize) -> bool {
-        for word in all[..end].iter().rev() {
-            if self.ask.contains(word) {
-                return true;
-            }
-            if !self.empty_word(word) {
-                return false;
-            }
-        }
-        false
+        let mut before = all[..end].iter().rev();
+        before
+            .find(|word| self.ask.has(word) || !self.empty_word(word))
+            .is_some_and(|word| self.ask.has(word))
     }
 
     fn is_question(&self, all: &[String]) -> bool {
-        all.len() > 2 && self.question.iter().any(|phrase| all.starts_with(phrase))
+        all.len() > 2 && self.question.starts(all)
+    }
+
+    /// "Do you share your password with anyone?", "Passwords: how many?": about it, not for it.
+    fn asks_about(&self, text: &str) -> bool {
+        static ONE: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^\s*¿?([^.!?;:\n。！？；：]+:)?([^.!?;:\n。！？；：]+)[?？]\s*$")
+                .expect("a pattern")
+        });
+        ONE.captures(text).is_some_and(|said| {
+            let all = tokens(&said[2]);
+            all.len() > if said.get(1).is_some() { 3 } else { 4 } && !self.asks_what.starts(&all)
+        })
     }
 
     /// "Type it here", "enter a new one": it asks for what the sentence before only talked about.
     fn asks_below(&self, text: &str) -> bool {
         sentences(text).iter().any(|all| {
-            self.ask_below.iter().any(|phrase| {
+            self.ask_below.0.iter().any(|phrase| {
                 places(all, phrase).any(|i| {
                     // "Do not paste it here", "don't".
-                    !any(&all[i.saturating_sub(2)..i], &self.not)
-                        && self
-                            .ask_below_what
-                            .iter()
-                            .any(|what| all[i + phrase.len()..].starts_with(what))
+                    !self.not.any(&all[i.saturating_sub(2)..i])
+                        && self.ask_below_what.starts(&all[i + phrase.len()..])
                 })
             })
         })
@@ -521,14 +430,44 @@ impl Rule {
 
     /// The word before position `i` names a code of its own: "kit code", "site code".
     fn other_code(&self, all: &[String], i: usize) -> bool {
-        i > 0 && self.code_other.contains(&all[i - 1])
+        i > 0 && self.code_other.has(&all[i - 1])
+    }
+
+    /// What is written down is when, how often or whether: "Date password was last changed", "Time
+    /// to enter passcode", "Verification code received (Y/N)", "API key rotation date". Any other
+    /// word after the phrase, a number among them, and it is a request with a note: "sent to your
+    /// phone". So is "Enter your password, date" and "Date and password".
+    fn is_recorded(&self, all: &[String], start: usize, end: usize) -> bool {
+        let before = &all[..start];
+        let first = all.iter().position(|word| !self.filler.has(word));
+        let heads = first.is_some_and(|i| i < start && self.record_before.starts(&before[i..]));
+        let joins = |i: usize| {
+            let next = before.get(i + 1);
+            (before[i] == "and" || before[i] == "or")
+                && !next.is_some_and(|word| self.record_sure.has(word))
+        };
+        if heads && !(0..before.len()).any(joins) {
+            return true;
+        }
+        if self.asked_for(all, start) {
+            return false;
+        }
+        let mut after = all[end..].to_vec();
+        after.retain(|word| word != "s");
+        let answers = |phrase: &Phrase| after.ends_with(phrase);
+        self.record_answer.0.iter().any(answers)
+            || after.first().is_some_and(|word| word != "and")
+                && self.record_sure.any(&after)
+                && after.iter().all(|word| {
+                    word == "and" || self.record_sure.has(word) || self.record_after.has(word)
+                })
     }
 
     /// "Password policy", and "Kit code sent to the site", which has a code of its own.
     fn is_other(&self, all: &[String], start: usize, end: usize) -> bool {
-        all.get(end)
-            .is_some_and(|word| self.topic_after.contains(word))
-            || (self.bare_code.contains(&all[start]) && self.other_code(all, start))
+        all.get(end).is_some_and(|word| self.topic_after.has(word))
+            || self.asked_other.starts(&all[start..])
+            || (self.bare_code.has(&all[start]) && self.other_code(all, start))
     }
 
     fn talk_of(&self, all: &[String], start: usize, end: usize) -> Option<Talk> {
@@ -536,16 +475,16 @@ impl Rule {
             return Some(Talk::About);
         }
         let before = &all[..start];
-        if any(before, &self.not) {
+        if self.not.any(before) || self.is_recorded(all, start, end) {
             return Some(Talk::Said);
         }
         if self.asked_for(all, start) {
             return None;
         }
-        if self.is_question(all) || has(before, &self.topic_said) {
+        if self.is_question(all) || self.topic_said.within(before) {
             return Some(Talk::Said);
         }
-        has(before, &self.topic_before).then_some(Talk::About)
+        self.topic_before.within(before).then_some(Talk::About)
     }
 
     /// A name in a script written without spaces between words.
@@ -555,152 +494,318 @@ impl Rule {
             return None;
         }
         let bare: String = all.chars().filter(|c| c.is_alphanumeric()).collect();
-        for ((kind, parts), (_, whole)) in self.unspaced.iter().zip(&self.unspaced_whole) {
-            if parts.iter().any(|word| all.contains(word)) {
-                let topic = self.unspaced_topic.iter().any(|word| all.contains(word));
-                return Some(if topic {
+        let within = |list: &Squashed| list.0.iter().any(|word| all.contains(word));
+        for kind in Kind::ALL {
+            if within(self.unspaced.of(kind)) {
+                return Some(if within(&self.unspaced_topic) {
                     Verdict::Topic
                 } else {
-                    Verdict::Strong(*kind)
+                    Verdict::Strong(kind)
                 });
             }
-            if whole.contains(&bare) {
-                return Some(Verdict::Weak(*kind));
+            if self.unspaced_whole.of(kind).0.contains(&bare) {
+                return Some(Verdict::Weak(kind));
             }
         }
         None
     }
 
-    fn strong_in(&self, all: &[String]) -> Strong {
+    /// The strong words of one sentence. `only_asked` keeps what the sentence itself asks for.
+    fn strong_in(&self, all: &[String], only_asked: bool) -> Strong {
         let mut out = Strong::default();
         // Whether the words at `start` ask for the thing.
         let wants = |out: &mut Strong, kind: Kind, start: usize, end: usize| -> bool {
             match self.talk_of(all, start, end) {
                 Some(Talk::About) => out.about = true,
                 Some(Talk::Said) => out.said = out.said.or(Some(kind)),
-                None => out.hit = Some(kind),
+                None => {
+                    let first = || self.meaning(&all[..start]).is_empty();
+                    if !only_asked || self.asked_for(all, start) || first() {
+                        out.hit = Some(kind);
+                    }
+                }
             }
             out.hit.is_some()
         };
-        for (kind, list) in &self.strong {
-            for phrase in list {
+        for kind in Kind::ALL {
+            let lists = [self.strong.of(kind), self.label_only.of(kind)];
+            for phrase in lists.into_iter().flat_map(|list| &list.0) {
                 for i in places(all, phrase) {
-                    if wants(&mut out, *kind, i, i + phrase.len()) {
+                    if wants(&mut out, kind, i, i + phrase.len()) {
                         return out;
                     }
                 }
             }
         }
-        for phrase in &self.card_number {
+        for phrase in &self.card_number.0 {
             let Some(i) = find(all, phrase, 0) else {
                 continue;
             };
             let end = i + phrase.len();
             let mut rest = self.meaning(&all[end..]);
-            rest.retain(|word| !self.hint.contains(word) && word != "card");
+            rest.retain(|word| !self.hint.has(word) && word != "card");
             rest.extend(self.meaning(&all[..i]));
-            if !rest.is_empty() && !any(&rest, &self.card_pay) {
+            let pays = rest.is_empty() || self.card_pay.any(&rest);
+            if !pays || self.card_study.any(&rest) {
                 out.about = true;
             } else if wants(&mut out, Kind::Card, i, end) {
                 return out;
             }
         }
+        for (i, word) in all.iter().enumerate() {
+            let next = all.get(i + 1);
+            if let Some(kind) = self.joined.get(word) {
+                if wants(&mut out, *kind, i, i + 1) {
+                    return out;
+                }
+            }
+            // "Employee PIN", "Slack token", "DB pass": the word before says whose or what for.
+            let ends = next.is_none_or(|next| {
+                self.asked_after.has(next) || self.empty_word(next) || next == "for" || next == "on"
+            });
+            let whose = match i.checked_sub(1).map(|i| all[i].as_str()) {
+                Some("s") => i.checked_sub(2).map(|i| all[i].as_str()),
+                other => other,
+            };
+            for kind in Kind::ALL {
+                let Headed { heads, after } = self.headed.of(kind);
+                let said = ends && heads.has(word) && whose.is_some_and(|word| after.has(word));
+                if said && wants(&mut out, kind, i, i + 1) {
+                    return out;
+                }
+            }
+            // "OpenAI key", "Hugging Face token": a key alone can be the key of a map.
+            let secret = matches!(word.as_str(), "key" | "token" | "secret");
+            let service = secret && ends && {
+                let before = |phrase: &Phrase| all[..i].ends_with(phrase);
+                self.services.0.iter().any(before)
+            };
+            if service && wants(&mut out, Kind::Key, i, i + 1) {
+                return out;
+            }
+        }
         // "OTP" and "MFA" are other things too: they count where the words ask for one.
         for (i, word) in all.iter().enumerate() {
-            if !self.asked.contains(word) {
-                continue;
-            }
             let yours = i > 0 && matches!(all[i - 1].as_str(), "your" | "my");
-            let last = all
-                .get(i + 1)
-                .is_none_or(|next| self.asked_after.contains(next));
-            if (yours || self.asked_for(all, i)) && last && wants(&mut out, Kind::Code, i, i + 1) {
+            let last = all.get(i + 1).is_none_or(|next| self.asked_after.has(next));
+            let asks = self.asked.has(word) && last && (yours || self.asked_for(all, i));
+            if asks && wants(&mut out, Kind::Code, i, i + 1) {
                 return out;
             }
         }
         out
     }
 
+    /// The first "code" with no word of its own before it: "the code", never "site code".
+    fn code_at(&self, all: &[String]) -> Option<usize> {
+        (0..all.len()).find(|&i| {
+            self.bare_code.has(&all[i])
+                && !self.other_code(all, i)
+                // "Code of conduct".
+                && !self.asked_other.starts(&all[i..])
+        })
+    }
+
+    /// The sentence is about something that reached the person: "the code we emailed you".
+    fn arrives(&self, all: &[String]) -> bool {
+        self.delivered.within(all)
+            || self.sent.within(all) && self.sent_to.any(all)
+            || self.proof.within(all) && self.proof_of.any(all)
+    }
+
     /// "The code we emailed you": a code that reached the person, and nobody else's.
     fn label_arrives(&self, all: &[String]) -> bool {
-        let code =
-            (0..all.len()).find(|&i| self.bare_code.contains(&all[i]) && !self.other_code(all, i));
-        let Some(i) = code else {
-            return false;
-        };
-        let arrives =
-            has(all, &self.delivered) || (has(all, &self.sent) && any(all, &self.sent_to));
-        let before = &all[..i];
-        arrives
-            && !any(before, &self.not)
-            && !has(before, &self.contact)
-            && (self.asked_for(all, i) || !self.is_question(all))
+        self.code_at(all).is_some_and(|i| {
+            let before = &all[..i];
+            self.arrives(all)
+                && !self.not.any(before)
+                && !self.contact.within(before)
+                && (self.asked_for(all, i) || !self.is_question(all))
+        })
     }
 
     /// The words are one of `list` and nothing more, but for "Enter your" and "(no spaces)".
-    fn whole(&self, text: &str, list: &[Phrase]) -> bool {
+    fn whole(&self, text: &str, list: &Phrases) -> bool {
         let all = tokens(text);
         let rest = self.meaning(&all);
-        let short: Phrase = rest
+        let mut short = rest.clone();
+        short.retain(|word| !self.hint.has(word));
+        list.0
             .iter()
-            .filter(|word| !self.hint.contains(*word))
-            .cloned()
-            .collect();
-        list.iter()
             .any(|phrase| [&all, &rest, &short].contains(&phrase))
     }
 
+    /// A word before "token" that makes it a thing of a study or a game.
+    fn is_token_other(&self, word: &str) -> bool {
+        self.token_other.has(word) || self.code_other.has(word) || self.card_study.has(word)
+    }
+
+    /// "Zulip token": whose token it is and nothing more, whatever the service. A study has tokens
+    /// of its own, "Reward token" and "Participant token".
+    fn is_service_token(&self, text: &str) -> bool {
+        let mut all = tokens(text);
+        all.retain(|word| !self.hint.has(word) && !self.tells_note.has(word));
+        let start = all.iter().position(|word| !self.filler.has(word));
+        let said = &all[start.unwrap_or(0)..];
+        let other = |word: &String| self.empty_word(word) || self.is_token_other(word);
+        said.split_last().is_some_and(|(last, whose)| {
+            last == "token"
+                && (1..5).contains(&whose.len())
+                && !self.is_question(said)
+                && !whose.iter().any(other)
+        })
+    }
+
     fn form(&self, text: &str) -> bool {
+        let text = &without_rules(text);
+        self.form_of_label(text) || without_note(text).is_some_and(|bare| self.form_of_label(&bare))
+    }
+
+    fn form_of_label(&self, text: &str) -> bool {
         let form = &self.form;
-        if self.whole(text, &form.whole) {
+        // "TFA (%)" is a trans fatty acid.
+        let whole = |kind| {
+            (kind != Kind::Code || !text.contains('%')) && self.whole(text, form.whole.of(kind))
+        };
+        if Kind::ALL.into_iter().any(whole) {
             return true;
         }
         let every = tokens(text);
-        if has(&every, &form.credential)
-            && (any(&every, &form.credential_login) || !any(&every, &form.credential_degree))
+        if form.credential.within(&every)
+            && (form.credential_login.any(&every) || !form.credential_degree.any(&every))
         {
             return true;
         }
-        if has(&every, &form.account)
-            && (any(&every, &form.account_bank) || !any(&every, &form.account_other))
+        if form.account.within(&every)
+            && (form.account_bank.any(&every) || !form.account_other.any(&every))
         {
             return true;
         }
+        let words = [&self.strong, &self.label_only, &form.holds];
+        let holds = || words.iter().flat_map(|table| table.every());
+        let aside = self.asks_about(text);
+        let below = self.asks_below(text);
         sentences(text).iter().any(|all| {
-            let habit = form.question.iter().any(|phrase| all.starts_with(phrase));
-            if habit && !self.asks_below(text) {
+            // "How often do you ...", and any whole question that has no "enter" or "type" in it.
+            let habitual = form.question.starts(all) || aside && !self.ask.any(all);
+            if habitual && !below {
                 return false;
             }
-            let allowed = has(all, &form.allow);
-            form.holds.iter().any(|phrase| {
+            if form.allow.within(all) || self.asked_other.within(all) {
+                return false;
+            }
+            let asks = |phrase: &Phrase, card: bool| {
                 places(all, phrase).any(|i| {
                     let before = &all[..i];
+                    let next = all.get(i + phrase.len());
                     // "PWd (mm)", "PW thickness".
-                    let measure = form.measured.contains(phrase) && any(all, &form.measures);
-                    !(allowed
-                        || measure
+                    let measure = form.measured.0.contains(phrase) && form.measures.any(all);
+                    // "Pin site" is a place on a bone.
+                    let pin =
+                        phrase[0] == "pin" && next.is_some_and(|word| form.pin_clinic.has(word));
+                    // "Token test", "Token given at visit end" and "Reward token"; "Token for the
+                    // bot" asks for one.
+                    let token = phrase[0] == "token"
+                        && (next.is_some_and(|word| !form.token_after.has(word))
+                            || before.last().is_some_and(|word| self.is_token_other(word)));
+                    !(measure
+                        || pin
+                        || token
+                        || card && self.card_study.any(all)
                         || self.is_other(all, i, i + phrase.len())
-                        || any(before, &self.not)
-                        || has(before, &form.receive))
+                        || !below && self.is_recorded(all, i, i + phrase.len())
+                        || self.not.any(before)
+                        || form.receive.within(before))
                 })
-            })
+            };
+            holds().any(|(_, phrase)| asks(phrase, false))
+                || self.card_number.0.iter().any(|phrase| asks(phrase, true))
         })
     }
 }
 
+/// "Password (min. 8 characters)" is "Password": what to choose is no topic of its own. And
+/// "Password / date" asks for two things, as "Password and date" does.
+fn without_rules(text: &str) -> String {
+    static JOINED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\s*[,/&+]\s*(date|time)\b").expect("a pattern"));
+    let text = JOINED.replace_all(text, " and $1");
+    static ASIDE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[(\[（]([^()\[\]（）]*)[)\]）]").expect("a pattern"));
+    let aside = |found: &regex::Captures<'_>| {
+        if forms::is_rules(&found[1]) {
+            " ".to_string()
+        } else {
+            found[0].to_string()
+        }
+    };
+    ASIDE.replace_all(&text, aside).into_owned()
+}
+
+/// "Password (change it after login)", "PIN sent to your phone" and "To continue, enter your PIN"
+/// say the name and then something to the person, as "PIN - at least 4 digits" does. A note never
+/// makes the name another thing. It is one only when all of it is: "PIN sent (Y/N)" and "Password
+/// expires on" are records. Before "enter" the end of it is enough: "Time to sign in: enter".
+///
+/// Only a name that asks for nothing as a whole is read again without its note: in "Enter the code
+/// we sent to your phone" the note is what says which code. `None` when there is no note.
+fn without_note(text: &str) -> Option<String> {
+    if text.contains(['?', '？']) {
+        return None;
+    }
+    let rule = &*RULE;
+    let all = tokens(text);
+    let rest = |some: &[String]| {
+        let mut some = some.iter();
+        some.all(|word| rule.note_rest.has(word) || is_number(word))
+    };
+    let asked = (1..all.len()).find(|&i| rule.ask.has(&all[i]));
+    let start = asked
+        .filter(|&i| (0..i).any(|from| rule.note.starts(&all[from..]) && rest(&all[from..i])))
+        .unwrap_or(0);
+    let first = (start..all.len()).find(|&i| !rule.filler.has(&all[i]))?;
+    let end = (first + 1..all.len()).find(|&i| {
+        let tail = &all[i..];
+        rule.note.starts(tail) && rest(tail) || forms::is_rules(&tail.join(" "))
+    });
+    if start == 0 && end.is_none() {
+        return None;
+    }
+    let name = all[start..end.unwrap_or(all.len())].join(" ");
+    // "TFA (%)" stays a measure.
+    Some(if text.contains('%') {
+        name + " %"
+    } else {
+        name
+    })
+}
+
 /// What a field's name asks for. `None` for a name that mentions none of these things.
 pub fn label(text: &str) -> Option<Verdict> {
+    let text = &without_rules(text);
+    let found = label_of(text);
+    if found.is_some_and(|verdict| verdict.asks().is_some()) {
+        return found;
+    }
+    let named = without_note(text).and_then(|bare| label_of(&bare));
+    named.filter(|verdict| verdict.asks().is_some()).or(found)
+}
+
+fn label_of(text: &str) -> Option<Verdict> {
     let rule = &*RULE;
     if let Some(verdict) = rule.unspaced(text) {
         return Some(verdict);
     }
     let all = sentences(text);
+    let aside = rule.asks_about(text);
     let mut about = false;
     let mut said = None;
     for sentence in &all {
-        let found = rule.strong_in(sentence);
-        if let Some(kind) = found.hit {
-            return Some(Verdict::Strong(kind));
+        let found = rule.strong_in(sentence, false);
+        match found.hit {
+            Some(_) if aside => return Some(Verdict::Topic),
+            Some(kind) => return Some(Verdict::Strong(kind)),
+            None => {}
         }
         about |= found.about;
         said = said.or(found.said);
@@ -714,17 +819,28 @@ pub fn label(text: &str) -> Option<Verdict> {
         _ => return Some(Verdict::Topic),
     }
     let rest = rule.meaning(&tokens(text));
-    for (kind, list) in &rule.weak {
+    for kind in Kind::ALL {
+        let list = rule.weak.of(kind);
         // "Enter your clave de acceso": its own "de" is a word without meaning too.
         let same = |phrase: &Phrase| !rest.is_empty() && rest == rule.meaning(phrase);
-        if rule.whole(text, list) || list.iter().any(same) {
-            return Some(Verdict::Weak(*kind));
+        if rule.whole(text, list) || list.0.iter().any(same) {
+            return Some(Verdict::Weak(kind));
         }
     }
-    match rest.as_slice() {
-        [word] if rule.bare_code.contains(word) => Some(Verdict::BareCode),
-        _ => (any(&rest, &rule.asked) || has(&rest, &rule.asked_other)).then_some(Verdict::Topic),
+    if rule.is_service_token(text) {
+        return Some(Verdict::Weak(Kind::Key));
     }
+    match rest.as_slice() {
+        [word] if rule.bare_code.has(word) => Some(Verdict::BareCode),
+        _ => (rule.asked.any(&rest) || rule.asked_other.within(&rest)).then_some(Verdict::Topic),
+    }
+}
+
+/// What a line beside a field asks for in so many words: "Enter your password".
+fn description(text: &str) -> Option<Kind> {
+    sentences(text)
+        .iter()
+        .find_map(|all| RULE.strong_in(all, true).hit)
 }
 
 /// The words of an identifier: `userPassword2` is "user password".
@@ -763,7 +879,7 @@ fn identifier_words(text: &str) -> Phrase {
 fn identifier(text: &str) -> Option<Verdict> {
     let rule = &*RULE;
     let mut all = identifier_words(text);
-    while all.len() > 1 && all.last().is_some_and(|word| rule.name_tail.contains(word)) {
+    while all.len() > 1 && all.last().is_some_and(|word| rule.name_tail.has(word)) {
         all.pop();
     }
     let last = all.last()?;
@@ -772,9 +888,10 @@ fn identifier(text: &str) -> Option<Verdict> {
         let want = phrase.concat();
         (0..all.len()).rev().find(|&i| all[i..].concat() == want)
     };
-    for (kind, list) in &rule.strong_names {
-        if list.iter().any(|phrase| ends_with(phrase).is_some()) {
-            return Some(Verdict::Strong(*kind));
+    let ends = rule.strong.every().chain(rule.name_ends.every());
+    for (kind, phrase) in ends {
+        if ends_with(phrase).is_some() {
+            return Some(Verdict::Strong(kind));
         }
     }
     if ["password", "passwd", "passphrase"]
@@ -783,16 +900,16 @@ fn identifier(text: &str) -> Option<Verdict> {
     {
         return Some(Verdict::Strong(Kind::Password));
     }
-    let without = |all: &[String], drop: &[&HashSet<String>]| -> Phrase {
-        all.iter()
-            .filter(|word| !drop.iter().any(|list| list.contains(*word)))
-            .cloned()
-            .collect()
+    let without = |all: &[String], drop: &[&Set]| -> Phrase {
+        let kept = all
+            .iter()
+            .filter(|word| !drop.iter().any(|list| list.has(word)));
+        kept.cloned().collect()
     };
-    if let Some(start) = rule.card_number.iter().find_map(ends_with) {
+    if let Some(start) = rule.card_number.0.iter().find_map(ends_with) {
         let mut rest = without(&all[..start], &[&rule.name_filler]);
         rest.retain(|word| word != "cc");
-        return Some(if rest.is_empty() || any(&rest, &rule.card_pay) {
+        return Some(if rest.is_empty() || rule.card_pay.any(&rest) {
             Verdict::Strong(Kind::Card)
         } else {
             Verdict::Topic
@@ -804,17 +921,17 @@ fn identifier(text: &str) -> Option<Verdict> {
         rest.clone(),
         without(&all, &[&rule.name_filler, &rule.name_channel]).concat(),
     ];
-    for (kind, list) in &rule.name_whole {
-        if list.iter().any(|phrase| forms.contains(&phrase.concat())) {
-            return Some(Verdict::Strong(*kind));
+    for (kind, phrase) in rule.name_whole.every() {
+        if forms.contains(&phrase.concat()) {
+            return Some(Verdict::Strong(kind));
         }
     }
-    for (kind, list) in &rule.name_weak {
-        if list.iter().any(|phrase| phrase.concat() == rest) {
-            return Some(Verdict::Weak(*kind));
+    for (kind, phrase) in rule.weak.every().chain(rule.name_weak.every()) {
+        if phrase.concat() == rest {
+            return Some(Verdict::Weak(kind));
         }
     }
-    rule.bare_code.contains(&rest).then_some(Verdict::BareCode)
+    rule.bare_code.has(&rest).then_some(Verdict::BareCode)
 }
 
 #[cfg(test)]

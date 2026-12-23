@@ -15,6 +15,9 @@ const REASONS: Array<[ProtectedReason, ProtectedField['kind'], string]> = [
   ['beside-card', 'card', 'goes with a payment card number'],
   ['split-code', 'code', 'its boxes ask for a one time code'],
   ['sign-in', 'password', 'the password box of a sign-in form'],
+  ['show-control', 'password', 'shows or hides what is typed'],
+  ['verify-step', 'code', 'checks a one time code'],
+  ['payment-form', 'card', 'in a payment form'],
 ];
 
 describe('the refusal of a protected field', () => {

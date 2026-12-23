@@ -1,260 +1,593 @@
 {
-  "about": "Words that show a field asks for a password, a one time code, a payment card or an API key. Read by ui/desktop/src/browser/agent/protectedField.ts, ui/desktop/src/a2ui and crates/biorouter-mcp/src/protected_fields/mod.rs. cases.json is the table both must pass.",
+  "about": "Words that show a field asks for a password, a one time code, a payment card or an API key, and words that show what kind of form it stands in. Read by ui/desktop/src/browser/agent/protectedWords.ts (the Biorouter Browser and ui/desktop/src/a2ui) and crates/biorouter-mcp/src/protected_fields/mod.rs (Biorouter Copilot and the forms Biorouter draws). cases.json is the table both must pass.",
   "strong": {
     "password": [
-      "password", "pass word", "passphrase", "pass phrase", "passwd",
-      "contraseña", "palabra de paso", "senha", "palavra passe",
-      "mot de passe", "mots de passe", "passwort", "kennwort", "passwörter",
-      "wachtwoord", "parola d'ordine", "parola di accesso", "lösenord", "adgangskode", "passord",
-      "salasana", "hasło", "heslo", "jelszó", "parolă", "şifre", "пароль", "mật khẩu", "kata sandi", "sandi baru",
-      "κωδικός πρόσβασης", "κωδικού πρόσβασης", "νέος κωδικός", "επιβεβαίωση κωδικού", "συνθηματικό",
-      "lozinka", "lozinku", "lozinke", "geslo", "парола", "parool", "contrasenya",
-      "pswd", "recovery phrase", "recoveryphrase", "seed phrase", "seedphrase", "network security key", "wi fi key", "wifi key"
+      "password", "pass word", "passphrase", "pass phrase", "passwd", "contraseña", "palabra de paso", "senha", "palavra passe", "mot de passe",
+      "mots de passe", "passwort", "kennwort", "passwörter", "wachtwoord", "parola d'ordine", "parola di accesso", "lösenord", "adgangskode", "passord",
+      "salasana", "hasło", "heslo", "jelszó", "parolă", "şifre", "пароль", "mật khẩu", "kata sandi", "sandi baru", "κωδικός πρόσβασης",
+      "κωδικού πρόσβασης", "νέος κωδικός", "επιβεβαίωση κωδικού", "συνθηματικό", "lozinka", "lozinku", "lozinke", "geslo", "парола", "parool",
+      "contrasenya", "pswd", "recovery phrase", "recoveryphrase", "seed phrase", "seedphrase", "network security key", "wi fi key", "wifi key",
+      "aðgangsorð", "lykilorð", "slaptažodis", "slaptažodį", "salasõna", "kodeord", "wagwoord", "pasahitza", "contrasinal", "fjalëkalimi", "cyfrinair",
+      "pasfhocal", "focal faire", "лозинка", "kata laluan", "nenosiri", "neno la siri", "pasvorto", "contraseñas", "şifrə", "parolanız", "wachtwoorden",
+      "пароля"
     ],
     "code": [
-      "one time code", "one time password", "one time passcode", "one time pin", "one time token",
-      "onetime code", "onetime password", "onetime passcode",
-      "verification code", "verification number", "authentication code", "authenticator code",
-      "two factor code", "two step code", "2fa code", "mfa code", "2fa token", "mfa token",
-      "card pin", "bank pin", "atm pin",
-      "sign in code", "login code", "log in code", "sms code", "text message code",
-      "code we sent", "code we just sent", "code we have sent", "code we ve sent",
-      "code we emailed", "code we texted", "code that we sent", "code that was sent",
-      "code sent to", "code you received", "code from your authenticator", "code from your app",
-      "código de verificación", "código de autenticación", "código de un solo uso",
-      "código de verificação", "código de autenticação",
-      "code de vérification", "code d'authentification", "code à usage unique",
-      "bestätigungscode", "verifizierungscode", "einmalcode", "einmalpasswort", "sicherheitscode",
-      "verificatiecode", "codice di verifica", "код подтверждения", "проверочный код"
+      "one time code", "one time password", "one time passcode", "one time pin", "one time token", "onetime code", "onetime password", "onetime passcode",
+      "verification code", "verification number", "authentication code", "authenticator code", "two factor code", "two step code", "2fa code", "mfa code",
+      "2fa token", "mfa token", "card pin", "bank pin", "atm pin", "sign in code", "login code", "log in code", "sms code", "text message code",
+      "code we sent", "code we just sent", "code we have sent", "code we ve sent", "code we emailed", "code we texted", "code that we sent",
+      "code that was sent", "code sent to", "code you received", "code from your authenticator", "code from your app", "código de verificación",
+      "código de autenticación", "código de un solo uso", "código de verificação", "código de autenticação", "code de vérification",
+      "code d'authentification", "code à usage unique", "bestätigungscode", "verifizierungscode", "einmalcode", "einmalpasswort", "sicherheitscode",
+      "verificatiecode", "codice di verifica", "код подтверждения", "проверочный код", "verify code", "texted code", "emailed code",
+      "two factor authentication code", "two step verification code", "authenticator app code", "sms tan", "mtan", "photo tan", "sms verification",
+      "código de confirmación", "código de confirmação", "code de confirmation", "code reçu par sms", "codice di conferma", "kod weryfikacyjny",
+      "ověřovací kód", "bekräftelsekod", "bekreftelseskode", "bekræftelseskode", "vahvistuskoodi", "doğrulama kodu", "mã xác minh", "kode verifikasi",
+      "tfa code", "tfa codes", "code from your phone"
     ],
     "card": [
-      "cvv", "cvv2", "cvc2", "card verification code", "card verification value", "card security code",
-      "cardholder verification value",
-      "kreditkartennummer", "creditcardnummer", "kreditkortsnummer", "kreditkortnummer", "kredittkortnummer",
-      "bankkártyaszám", "hitelkártyaszám", "số thẻ tín dụng",
-      "номер банковской карты", "номер кредитной карты", "номер на кредитна карта", "номер на банкова карта",
-      "číslo kreditní karty", "číslo platební karty", "číslo kreditnej karty", "číslo platobnej karty",
-      "αριθμός πιστωτικής κάρτας", "αριθμός χρεωστικής κάρτας", "broj kreditne kartice", "številka kreditne kartice"
+      "cvv", "cvv2", "cvc2", "card verification code", "card verification value", "card security code", "cardholder verification value",
+      "kreditkartennummer", "creditcardnummer", "kreditkortsnummer", "kreditkortnummer", "kredittkortnummer", "bankkártyaszám", "hitelkártyaszám",
+      "số thẻ tín dụng", "номер банковской карты", "номер кредитной карты", "номер на кредитна карта", "номер на банкова карта", "číslo kreditní karty",
+      "číslo platební karty", "číslo kreditnej karty", "číslo platobnej karty", "αριθμός πιστωτικής κάρτας", "αριθμός χρεωστικής κάρτας",
+      "broj kreditne kartice", "številka kreditne kartice"
     ],
     "key": [
-      "api key", "api token", "api secret", "access token", "refresh token", "bearer token",
-      "auth token", "authentication token", "personal access token", "secret key", "private key",
-      "secret access key", "client secret", "ssh key", "session token", "github token", "gitlab token", "clave de api", "chave de api", "clé api",
-      "api schlüssel", "clave privada", "clé privée", "chave privada"
+      "api key", "api token", "api secret", "access token", "refresh token", "bearer token", "auth token", "authentication token", "personal access token",
+      "secret key", "private key", "secret access key", "client secret", "ssh key", "session token", "github token", "gitlab token", "clave de api",
+      "chave de api", "clé api", "api schlüssel", "clave privada", "clé privée", "chave privada"
     ]
   },
   "labelOnly": {
     "password": ["secret answer", "security answer", "security question answer", "answer to your security question", "passkey"],
     "code": [
-      "passcode", "pass code", "otp code", "totp code", "otp number", "otp sent", "mobile otp", "email otp", "sms otp",
-      "phone otp", "authenticator app code", "token code", "sign in pin", "signin pin", "log in pin", "voicemail pin",
-      "device pin", "unlock pin", "sim pin", "security pin", "pin for this account", "pin for your account", "pin to sign in"
+      "passcode", "pass code", "otp code", "totp code", "otp number", "otp sent", "mobile otp", "email otp", "sms otp", "phone otp",
+      "authenticator app code", "token code", "sign in pin", "signin pin", "log in pin", "voicemail pin", "device pin", "unlock pin", "sim pin",
+      "security pin", "pin for this account", "pin for your account", "pin to sign in"
     ],
     "card": ["mastercard number", "amex number", "american express number", "security code on the back"],
-    "key": ["webhook secret", "signing secret", "shared secret", "consumer secret", "encryption key"]
+    "key": [
+      "webhook secret", "signing secret", "shared secret", "consumer secret", "encryption key", "connection string", "pre shared key", "preshared key",
+      "wpa key", "wpa2 key", "access key secret", "secret access key", "shared access key", "service account key", "signing key", "deploy key", "hmac key",
+      "jwt secret", "cadena de conexión", "chaîne de connexion", "cadeia de conexão", "verbindungszeichenfolge", "network key", "license key",
+      "licence key", "product key", "activation key", "subscription key", "service account json", "mnemonic phrase", "12 word phrase", "24 word phrase",
+      "database url", "connection url", "service role key", "recovery key", "kubeconfig", "kube config", "anon key", "jwt signing key",
+      "api credentials", "api credential", "storage account key", "backup key", "master key", "basic auth header", "mongodb uri", "mongo uri",
+      "postgres uri", "postgres url", "redis url", "redis uri", "database uri", "storage key"
+    ]
   },
   "asked": ["otp", "totp", "hotp", "mfa", "2fa", "tfa"],
-  "askedOther": ["opioid", "opiate", "methadone", "anisotropy", "factor analysis"],
-  "askedAfter": ["sent", "from", "we", "you", "that", "shown", "displayed", "generated", "received", "below", "here", "texted", "emailed", "to", "code", "number"],
+  "askedOther": [
+    "opioid", "opiate", "methadone", "anisotropy", "factor analysis", "senha de atendimento", "recovery key worker", "recovery key stage",
+    "recovery key finding", "code of conduct", "code of practice", "code of ethics"
+  ],
+  "askedAfter": [
+    "sent", "from", "we", "you", "that", "shown", "displayed", "generated", "received", "below", "here", "texted", "emailed", "to", "code", "number"
+  ],
+  "services": [
+    "aws", "azure", "gcp", "google cloud", "google maps", "google", "slack", "discord", "telegram", "twilio", "stripe", "sendgrid", "openai",
+    "anthropic", "claude", "gemini", "mistral", "cohere", "groq", "replicate", "hugging face", "huggingface", "hf", "npm", "pypi", "docker",
+    "docker hub", "jenkins", "zapier", "okta", "auth0", "databricks", "snowflake", "dropbox", "notion", "figma", "airtable", "mapbox", "heroku",
+    "cloudflare", "datadog", "sentry", "gitea", "bitbucket", "github", "gitlab", "pagerduty", "netlify", "vercel", "supabase", "firebase", "algolia",
+    "mailgun", "mailchimp", "postmark", "paypal", "shopify", "plaid", "grafana", "splunk", "new relic", "opsgenie", "asana", "trello", "intercom",
+    "hubspot", "salesforce", "zendesk", "mixpanel", "pinecone", "elasticsearch", "digitalocean", "digital ocean", "linode", "ncbi", "entrez",
+    "openweather", "baseten", "wandb", "kaggle", "zenodo", "figshare", "dataverse", "qualtrics"
+  ],
+  "tokenOther": [
+    "reward", "rewards", "gift", "bus", "parking", "laundry", "meal", "food", "taxi", "travel", "subway", "transit", "train", "metal", "plastic",
+    "wooden", "poker", "casino", "arcade", "game", "play", "toy", "queue", "waiting", "ticket", "first", "last", "next", "each", "per", "every",
+    "correct", "incorrect", "wrong", "target", "word", "words", "lexical", "speech", "spoken", "sentence", "stimulus", "stimuli", "test", "trial",
+    "practice", "experiment", "experimental", "allocation", "coin", "economy", "earned", "spent", "given", "received", "lost", "found", "used",
+    "number", "total", "mean", "average", "type", "unique", "family", "incentive", "prize", "raffle", "entry", "drink", "coat", "cloakroom",
+    "behavior", "behaviour", "survey", "questionnaire", "link", "respondent", "phoneme", "vowel", "consonant", "noun", "verb", "color", "colour",
+    "red", "blue", "green", "yellow", "gold", "silver", "bronze", "white", "black", "not", "no", "never", "second", "third", "left", "right", "small",
+    "large", "big", "circle", "square", "round", "shape", "matching", "memory", "visual", "auditory", "semantic", "nonword", "novel", "familiar",
+    "standard", "deviant", "real", "fake", "virtual", "physical", "paper", "chip", "picture", "image", "object", "response", "cue", "probe", "audio",
+    "video", "baseline", "reference", "daily", "weekly", "remaining", "exchange", "behavioral", "behavioural", "aphasia", "memorial"
+  ],
   "weak": {
-    "password": ["pw", "pwd", "clave", "clave de acceso", "clave secreta", "passwords", "secret word", "κωδικός", "sandi"],
-    "code": [
-      "pin", "pin code", "pin number", "pin no", "passcode number", "secret pin", "personal identification number",
-      "passcode", "pass code", "access code", "security code", "recovery code", "recovery codes",
-      "backup code", "backup codes", "confirmation code", "secret code", "unlock code",
-      "otp", "totp", "2fa", "mfa", "email code", "text code",
-      "código de acceso", "código de seguridad", "código de acesso", "código de segurança",
-      "code d'accès", "code de sécurité", "code pin", "código pin", "zugangscode", "geheimzahl", "пин код", "пин"
+    "password": [
+      "pw", "pwd", "clave", "clave de acceso", "clave secreta", "passwords", "secret word", "κωδικός", "sandi", "palavra chave", "memorable word",
+      "login word", "log in word", "login credentials", "sign in credentials", "admin credentials", "user credentials", "access credentials"
     ],
-    "card": ["cvc", "csc", "cvc code", "cvc number", "csc code", "cv2", "cvn", "card code", "credit card", "debit card"],
-    "key": ["secret", "token", "secret token", "security token", "app secret", "application secret"]
+    "code": [
+      "pin", "pin code", "pin number", "pin no", "passcode number", "secret pin", "personal identification number", "passcode", "pass code", "access code",
+      "security code", "recovery code", "recovery codes", "backup code", "backup codes", "confirmation code", "secret code", "unlock code", "otp", "totp",
+      "2fa", "mfa", "email code", "text code", "código de acceso", "código de seguridad", "código de acesso", "código de segurança", "code d'accès",
+      "code de sécurité", "code pin", "código pin", "zugangscode", "geheimzahl", "пин код", "пин", "two factor authentication", "two step verification",
+      "two step authentication", "multi factor authentication", "2 step verification", "google authenticator", "microsoft authenticator",
+      "authenticator app", "code confidentiel", "sms code", "puk", "puk code", "código puk", "code puk", "puk number", "sim puk", "auth code",
+      "authorization code", "authorisation code", "door code", "gate code", "alarm code", "garage code", "keypad code", "lock code", "lockbox code",
+      "lock box code", "padlock code", "safe code", "safe combination", "lock combination", "combination to the safe", "pin code de la carte",
+      "code pin de la carte", "code de la carte", "code de carte", "code secret", "code secret de la carte", "pin de la tarjeta", "pin de tarjeta",
+      "código de la tarjeta", "clave de la tarjeta", "clave del cajero", "pin do cartão", "senha do cartão", "código do cartão", "kartenpin",
+      "karten pin", "pin der karte", "pin della carta", "codice pin", "codice segreto", "pincode", "pin kod", "kod pin", "código secreto",
+      "geheimcode", "türcode", "code de porte", "código de la puerta", "sim puk code", "front door code", "garage door code", "door entry code",
+      "door access code", "building access code", "bike lock combination", "locker combination", "padlock combination"
+    ],
+    "card": [
+      "cvc", "csc", "cvc code", "cvc number", "csc code", "cv2", "cvn", "card code", "credit card", "debit card", "credit debit card", "debit credit card",
+      "credit or debit card", "debit or credit card", "credit card debit card", "bank card", "payment card", "p card", "purchasing card", "corporate card",
+      "procurement card", "carte de crédit", "carte de débit", "carte bancaire", "carte bleue", "tarjeta de crédito", "tarjeta de débito",
+      "cartão de crédito", "cartão de débito", "carta di credito", "carta di debito", "kreditkarte", "debitkarte", "creditcard", "kreditkort",
+      "kredittkort", "luottokortti", "karta kredytowa", "karta płatnicza", "kreditní karta", "platební karta", "кредитная карта", "банковская карта",
+      "kredi kartı", "cryptogramme visuel", "kartenprüfnummer"
+    ],
+    "key": [
+      "secret", "token", "secret token", "security token", "app secret", "application secret", "psk", "pre shared secret", "mnemonic", "access key",
+      "access key id", "access keys", "security key", "session cookie", "authorization header", "auth header", "cookie header",
+      "clave de acceso secreta", "clé d'accès", "clé secrète", "clave de recuperación", "chave de acesso", "zugriffsschlüssel", "zugangsschlüssel"
+    ]
   },
   "cardNumber": [
-    "card number", "card no", "card num", "cardnumber", "kartennummer", "número de tarjeta", "número de la tarjeta",
-    "número do cartão", "número de cartão", "numéro de carte", "numéro de la carte", "n de carte", "no de carte", "n de tarjeta", "no de tarjeta",
-    "numero carta", "numero della carta", "numero di carta", "número de targeta", "kaartnummer", "kortnummer",
-    "kortin numero", "luottokortin numero", "номер карты", "номер на карта", "numer karty", "číslo karty",
-    "kártyaszám", "numărul cardului", "număr card", "kart numarası", "kartı numarası", "nomor kartu",
-    "αριθμός κάρτας", "broj kartice", "številka kartice", "kaardi number"
+    "card number", "card no", "card num", "cardnumber", "kartennummer", "número de tarjeta", "número de la tarjeta", "número do cartão",
+    "número de cartão", "numéro de carte", "numéro de la carte", "n de carte", "no de carte", "n de tarjeta", "no de tarjeta", "numero carta",
+    "numero della carta", "numero di carta", "número de targeta", "kaartnummer", "kortnummer", "kortin numero", "luottokortin numero", "номер карты",
+    "номер на карта", "numer karty", "číslo karty", "kártyaszám", "numărul cardului", "număr card", "kart numarası", "kartı numarası", "nomor kartu",
+    "αριθμός κάρτας", "broj kartice", "številka kartice", "kaardi number", "number on card", "number on the card", "number on your card", "cc number",
+    "cc no", "cc num", "korttinumero", "kreditkarten nummer"
   ],
-  "cardNumberWhole": ["number", "pan", "card", "número", "numéro", "nummer", "numer", "номер", "číslo", "karte", "carte", "tarjeta", "cartão", "carta", "kaart", "kort"],
+  "cardNumberWhole": [
+    "number", "pan", "card", "número", "numéro", "nummer", "numer", "номер", "číslo", "karte", "carte", "tarjeta", "cartão", "carta", "kaart", "kort"
+  ],
+  "cardBox": [
+    "card information", "card details", "card info", "credit card information", "credit card details", "credit card info", "debit card details",
+    "debit card information", "payment card details", "payment card information", "bank card details", "credit or debit card details",
+    "datos de la tarjeta", "datos de tarjeta", "informations de carte", "données de la carte", "coordonnées de la carte", "détails de la carte",
+    "kartendaten", "kreditkartendaten", "dados do cartão", "dati della carta", "kaartgegevens", "kortuppgifter", "kortoplysninger"
+  ],
   "expiry": [
-    "expiry", "expiration", "expires", "exp", "expiry date", "expiration date", "expiry month", "expiry year",
-    "expiration month", "expiration year", "exp date", "exp month", "exp year", "valid thru", "valid through", "valid until",
-    "mm yy", "mm yyyy", "expiry date mm yy", "expiration date mm yy", "expiry mm yy", "expiration mm yy", "expires mm yy",
-    "fecha de caducidad", "fecha de vencimiento", "caducidad", "vencimiento", "validade", "date d'expiration", "ablaufdatum", "gültig bis"
-  ],
-  "paying": [
-    "pay", "payment", "payments", "paying", "billing", "checkout", "check out", "purchase", "buy", "donate", "donation", "subscribe",
-    "card details", "card information", "card info", "credit card", "debit card", "credit or debit", "bank card", "visa", "mastercard",
-    "pago", "pagar", "pagamento", "pagamenti", "paga", "paiement", "payer", "carte bancaire", "zahlung", "bezahlen", "zahlen", "kreditkarte",
-    "betaling", "betalen", "betala", "betalning", "оплата", "оплатить", "płatność", "zapłać", "platba", "zaplatit", "fizetés", "plată", "ödeme"
+    "expiry", "expiration", "expires", "exp", "expiry date", "expiration date", "expiry month", "expiry year", "expiration month", "expiration year",
+    "exp date", "exp month", "exp year", "valid thru", "valid through", "valid until", "mm yy", "mm yyyy", "expiry date mm yy", "expiration date mm yy",
+    "expiry mm yy", "expiration mm yy", "expires mm yy", "fecha de caducidad", "fecha de vencimiento", "caducidad", "vencimiento", "validade",
+    "date d'expiration", "ablaufdatum", "gültig bis"
   ],
   "cardPay": [
-    "credit", "debit", "gift", "payment", "pay", "bank", "billing", "visa", "mastercard", "amex", "cardholder",
-    "crédito", "débito", "crédit", "débit", "banque", "bancaria", "bancário", "kredit", "bank card",
-    "bancaire", "bancaires", "bancària", "bancar", "kredi", "banka", "kredytowej", "płatniczej", "bankowej", "kreditní", "platební",
-    "кредитной", "банковской", "кредитна", "банкова", "creditcard", "bankkort", "πιστωτικής", "χρεωστικής", "kreditne", "bankovne"
+    "credit", "debit", "gift", "payment", "pay", "bank", "billing", "visa", "mastercard", "amex", "cardholder", "crédito", "débito", "crédit", "débit",
+    "banque", "bancaria", "bancário", "kredit", "bank card", "bancaire", "bancaires", "bancària", "bancar", "kredi", "banka", "kredytowej", "płatniczej",
+    "bankowej", "kreditní", "platební", "кредитной", "банковской", "кредитна", "банкова", "creditcard", "bankkort", "πιστωτικής", "χρεωστικής",
+    "kreditne", "bankovne", "p", "corporate", "purchasing", "procurement", "company", "business", "full", "long", "whole", "complete", "prepaid",
+    "virtual", "charge", "saved", "primary", "cc", "main", "another", "discover", "maestro", "unionpay", "jcb", "diners"
   ],
-  "needsSign": { "password": ["pw", "pwd", "κωδικός"], "code": ["mfa", "tfa"], "card": ["cvc", "csc", "cvn"] },
+  "needsSign": {
+    "password": ["pw", "pwd", "κωδικός"],
+    "code": ["mfa", "tfa"],
+    "card": ["cvc", "csc", "cvn"]
+  },
   "proves": ["verify", "authenticate", "unlock", "connect", "submit code"],
-  "hint": ["no", "spaces", "space", "without", "dashes", "hyphens", "long", "front", "back", "printed", "on", "only", "shown", "it", "appears", "as"],
+  "hint": [
+    "no", "spaces", "space", "without", "dashes", "hyphens", "long", "front", "back", "printed", "on", "only", "shown", "it", "appears", "as", "file"
+  ],
   "cardRest": [
-    "expiry", "expiration", "expires", "expiry date", "expiration date", "expiry month", "expiry year",
-    "expiration month", "expiration year", "exp date", "exp month", "exp year",
-    "valid thru", "valid through", "valid until", "mm yy", "mm yyyy",
-    "name on card", "name on the card", "cardholder name", "cardholder", "card holder", "card holder name",
-    "security code", "cvc", "csc", "cv2", "fecha de caducidad", "fecha de vencimiento", "caducidad", "vencimiento", "validade",
-    "date d'expiration", "ablaufdatum", "gültig bis", "karteninhaber"
+    "expiry", "expiration", "expires", "expiry date", "expiration date", "expiry month", "expiry year", "expiration month", "expiration year",
+    "exp date", "exp month", "exp year", "valid thru", "valid through", "valid until", "mm yy", "mm yyyy", "name on card", "name on the card",
+    "cardholder name", "cardholder", "card holder", "card holder name", "security code", "cvc", "csc", "cv2", "fecha de caducidad",
+    "fecha de vencimiento", "caducidad", "vencimiento", "validade", "date d'expiration", "ablaufdatum", "gültig bis", "karteninhaber"
   ],
   "cardRestWhole": ["month", "year", "exp", "cid", "code", "titular", "titulaire", "mes", "año", "monat", "jahr"],
   "unspaced": {
-    "password": ["密码", "密碼", "口令", "パスワード", "暗証番号", "비밀번호", "패스워드", "รหัสผ่าน", "كلمة المرور", "كلمة السر", "סיסמה", "رمز عبور", "کلمه عبور", "گذرواژه", "पासवर्ड"],
+    "password": [
+      "密码", "密碼", "口令", "パスワード", "暗証番号", "비밀번호", "패스워드", "รหัสผ่าน", "كلمة المرور", "كلمة السر", "סיסמה", "رمز عبور", "کلمه عبور", "گذرواژه", "पासवर्ड"
+    ],
     "code": ["验证码", "驗證碼", "校验码", "校驗碼", "动态码", "認証コード", "確認コード", "検証コード", "인증번호", "인증코드", "인증 코드", "رمز التحقق", "קוד אימות"],
     "card": ["信用卡号", "信用卡號", "银行卡号", "銀行卡號", "クレジットカード番号", "신용카드 번호", "신용카드번호", "رقم بطاقة الائتمان", "क्रेडिट कार्ड नंबर"],
-    "key": ["密钥", "密鑰", "アクセストークン", "시크릿 키"]
+    "key": ["密钥", "密鑰", "アクセストークン", "시크릿 키", "アクセスキー", "秘密鍵", "APIキー", "액세스 키", "API 키", "개인 키"]
   },
   "unspacedWhole": {
     "card": ["卡号", "卡號", "カード番号", "카드번호", "카드 번호", "رقم البطاقة", "شماره کارت", "מספר כרטיס", "หมายเลขบัตร", "कार्ड नंबर"],
-    "code": ["安全码", "安全碼", "セキュリティコード", "보안코드", "보안 코드"]
+    "code": ["安全码", "安全碼", "セキュリティコード", "보안코드", "보안 코드"],
+    "password": ["암호", "암호 입력", "암호 확인", "새 암호", "현재 암호", "기존 암호", "로그인 암호"]
   },
-  "unspacedTopic": [
-    "多久", "是否", "频率", "頻率", "管理器", "管理工具", "如何", "吗", "嗎", "変更頻度", "どのくらい", "ですか",
-    "マネージャー", "얼마나", "자주", "관리자", "習慣", "习惯"
-  ],
+  "unspacedTopic": ["多久", "是否", "频率", "頻率", "管理器", "管理工具", "如何", "吗", "嗎", "変更頻度", "どのくらい", "ですか", "マネージャー", "얼마나", "자주", "관리자", "習慣", "习惯"],
   "topicAfter": [
-    "manager", "managers", "management", "policy", "policies", "habit", "habits", "hygiene", "strength",
-    "practice", "practices", "behavior", "behaviour", "change", "changes", "changed", "reuse", "sharing",
-    "frequency", "freq", "length", "rules", "requirement", "requirements", "reset", "resets", "recovery",
-    "protected", "protection", "problem", "problems", "issue", "issues", "name", "names", "label",
-    "description", "type", "types", "expiry", "expiration", "expires", "expired", "scope", "scopes",
-    "permission", "permissions", "count", "usage", "owner", "status", "id", "method", "system",
-    "administrador", "gestor", "gestionnaire", "verwaltung"
+    "manager", "managers", "management", "policy", "policies", "habit", "habits", "hygiene", "strength", "practice", "practices", "behavior",
+    "behaviour", "change", "changes", "changed", "reuse", "sharing", "frequency", "freq", "length", "rules", "requirement", "requirements", "reset",
+    "resets", "recovery", "protected", "protection", "problem", "problems", "issue", "issues", "name", "names", "label", "description", "type", "types",
+    "expiry", "expiration", "expires", "expired", "scope", "scopes", "permission", "permissions", "count", "usage", "owner", "status", "id", "method",
+    "system", "administrador", "gestor", "gestionnaire", "verwaltung", "score", "scores", "figure", "figures", "attempt", "attempts", "rotation",
+    "rotations", "age", "complexity", "recall", "vault", "vaults", "storage", "history", "audit", "delivery", "error", "errors", "fatigue"
+  ],
+  "recordAfter": [
+    "last", "previously", "received", "sent", "delivered", "lock", "was", "were", "been", "on", "at", "of", "next", "entered", "entry", "shared",
+    "stored", "used", "issued", "recorded", "written", "down", "known", "mm", "yyyy", "yy", "hh", "ss", "min", "mins", "sec", "secs"
+  ],
+  "recordSure": [
+    "changed", "attempts", "attempt", "rotation", "rotated", "enabled", "disabled", "date", "dates", "time", "times", "days", "weeks", "months",
+    "years", "hours", "hrs", "minutes", "seconds", "ms", "count", "counts", "dd", "dmy", "ymd", "mdy", "datetime", "timestamp", "latency", "duration",
+    "updated", "renewed", "revoked"
+  ],
+  "note": [
+    "expires in", "expire in", "expires after", "valid", "is valid", "good for", "change it", "you can change", "you will change", "will be changed",
+    "sent to your", "sent to you", "sent by", "we sent", "we send", "we texted", "we emailed", "we email", "you received", "you got", "you were",
+    "given to you", "issued to you", "assigned to you", "shared with you", "received by", "from your", "to continue", "to proceed", "to sign",
+    "to log", "to unlock", "to confirm", "to verify", "case sensitive", "is case sensitive", "second time", "for today", "enviado a su",
+    "enviado a tu", "para continuar", "envoyé à votre", "pour continuer", "an ihr", "um fortzufahren", "enviado para seu", "enviado para o seu",
+    "sent to", "on the card", "on your card", "on back", "on the back", "on the front", "digits on", "for your card", "for your account",
+    "from the letter", "you chose", "you created", "you set up", "you saved", "you use", "that you"
+  ],
+  "noteRest": [
+    "you", "your", "it", "is", "be", "we", "will", "can", "must", "case", "sensitive", "valid", "expires", "change", "changed", "sent", "given",
+    "issued", "assigned", "shared", "received", "by", "from", "with", "for", "to", "at", "after", "until", "once", "in", "on", "the", "a", "an",
+    "this", "first", "next", "second", "time", "login", "logon", "sign", "log", "session", "use", "now", "today", "later", "soon", "continue",
+    "proceed", "unlock", "confirm", "verify", "phone", "mobile", "email", "e", "mail", "post", "text", "sms", "message", "app", "authenticator",
+    "letter", "device", "computer", "screen", "account", "identity", "and", "or", "min", "mins", "minute", "minutes", "sec", "secs", "second",
+    "seconds", "h", "hour", "hours", "day", "days", "su", "tu", "seu", "o", "para", "móvil", "teléfono", "correo", "celular", "votre", "téléphone",
+    "pour", "ihr", "handy", "telefon", "were", "was", "code", "card", "back", "front", "of", "digit", "digits", "tablet", "laptop", "invitation",
+    "chose", "created", "set", "up", "saved", "that", "number"
+  ],
+  "recordAnswer": [
+    "y n", "yes no", "n y", "no yes", "true false", "sí no", "si no", "oui non", "ja nein", "sim não", "ja nee", "score", "scale", "rating",
+    "questionnaire"
+  ],
+  "recordBefore": [
+    "date", "dates", "last time", "time when", "time that", "time to", "time taken", "time since", "time spent", "time of", "time between",
+    "days since", "weeks since", "months since", "years since", "hours since", "days until", "duration", "count of", "fecha", "datum", "data da",
+    "data do", "data de", "data della", "date du", "tiempo para", "temps pour", "zeit bis", "tempo para"
   ],
   "topicBefore": ["for", "receive", "receives", "send", "sending", "get", "where", "about", "number of", "frequency of", "name of", "type of", "kind of"],
-  "topicSaid": ["forgot", "forgotten", "lost"],
+  "topicSaid": ["forgot", "forgotten", "lost", "trouble remembering", "difficulty remembering", "hard to remember"],
   "question": [
-    "how", "do", "does", "did", "have", "has", "had", "are", "is", "was", "were", "when", "why", "which",
-    "who", "whom", "whose", "where", "would", "should", "can", "could", "if", "rate", "describe",
-    "con que frecuencia", "cada cuanto", "cómo", "cuantas", "cuándo", "com que frequência", "como", "quantas",
-    "à quelle fréquence", "comment", "avez", "utilisez", "wie", "haben", "benutzen", "verwenden", "как", "hoe"
+    "how", "do", "does", "did", "have", "has", "had", "are", "is", "was", "were", "when", "why", "which", "who", "whom", "whose", "where", "would",
+    "should", "can", "could", "if", "rate", "describe", "con que frecuencia", "cada cuanto", "cómo", "cuantas", "cuándo", "com que frequência", "como",
+    "quantas", "à quelle fréquence", "comment", "avez", "utilisez", "wie", "haben", "benutzen", "verwenden", "как", "hoe"
   ],
   "ask": [
-    "enter", "type", "input", "insert", "provide", "give", "write", "paste", "confirm", "repeat", "reenter", "retype",
-    "introduce", "introduzca", "ingrese", "ingresa", "escriba", "digite", "insira", "entrez", "saisissez",
-    "eingeben", "geben", "voer", "введите"
+    "enter", "type", "input", "insert", "provide", "give", "write", "paste", "confirm", "repeat", "reenter", "retype", "introduce", "introduzca",
+    "ingrese", "ingresa", "escriba", "digite", "insira", "entrez", "saisissez", "eingeben", "geben", "voer", "введите", "escribir", "introducir",
+    "ingresar", "digitar", "inserir", "saisir", "entrer", "angeben", "mitteilen"
   ],
-  "askBelow": ["enter", "type", "paste", "put", "write", "send", "share", "tell", "give", "copy", "text", "email", "provide", "submit", "insert", "leave", "reply with"],
+  "askBelow": [
+    "enter", "type", "paste", "put", "write", "send", "share", "tell", "give", "copy", "text", "email", "provide", "submit", "insert", "leave",
+    "reply with"
+  ],
   "askBelowWhat": ["it", "them", "here", "below", "this", "me", "us", "a new one", "the new one", "new one", "another one"],
   "not": ["not", "never", "don", "dont", "without", "no", "nunca", "sin", "jamais", "sans", "nicht", "kein", "keine"],
   "filler": [
-    "a", "an", "the", "your", "my", "our", "this", "that", "is", "s", "what", "whats", "in", "of", "to", "here", "below",
-    "enter", "type", "input", "insert", "provide", "give", "write", "paste", "please", "confirm", "repeat", "again",
-    "re", "reenter", "retype", "new", "old", "current", "existing", "optional", "required", "digit", "digits",
-    "character", "characters", "numeric", "field", "box", "user", "account", "login", "personal",
-    "four", "five", "six", "eight", "create", "choose", "set", "x",
-    "su", "tu", "el", "la", "de", "por", "favor", "introduce", "introduzca", "ingrese", "ingresa", "escriba",
-    "seu", "sua", "digite", "insira", "votre", "le", "les", "entrez", "saisissez", "veuillez",
-    "ihr", "ihre", "ihren", "der", "die", "das", "den", "bitte", "eingeben", "geben", "sie", "ein",
-    "uw", "je", "voer", "ваш", "введите"
+    "a", "an", "the", "your", "my", "our", "this", "that", "is", "s", "what", "whats", "in", "of", "to", "here", "below", "enter", "type", "input",
+    "insert", "provide", "give", "write", "paste", "please", "confirm", "repeat", "again", "re", "reenter", "retype", "new", "old", "current",
+    "existing", "optional", "required", "digit", "digits", "character", "characters", "numeric", "field", "box", "user", "account", "login", "personal",
+    "four", "five", "six", "eight", "create", "choose", "set", "x", "su", "tu", "el", "la", "de", "por", "favor", "introduce", "introduzca", "ingrese",
+    "ingresa", "escriba", "seu", "sua", "digite", "insira", "votre", "le", "les", "entrez", "saisissez", "veuillez", "ihr", "ihre", "ihren", "der",
+    "die", "das", "den", "bitte", "eingeben", "geben", "sie", "ein", "uw", "je", "voer", "ваш", "введите"
   ],
   "bareCode": ["code", "codes", "código", "codice", "код"],
-  "sent": [
-    "sent", "send", "sending", "texted", "emailed", "sms", "authenticator", "verify", "verifying", "verification",
-    "two factor", "two step", "2fa", "mfa", "one time", "your app", "enviado", "enviamos", "envoyé", "gesendet", "отправили"
-  ],
+  "sent": ["sent", "send", "sending", "texted", "emailed", "sms", "enviado", "enviamos", "envoyé", "gesendet", "отправили", "on its way"],
   "delivered": [
-    "we texted", "we emailed", "we sent", "we just sent", "we have sent", "we ve sent", "texted you", "texted your", "texted to",
-    "emailed you", "emailed your", "emailed to", "sent you", "sent to your", "was sent to", "was just sent", "been sent to",
-    "text message", "authenticator"
+    "we texted", "we emailed", "we sent", "we just sent", "we have sent", "we ve sent", "texted you", "texted your", "texted to", "emailed you",
+    "emailed your", "emailed to", "sent you", "sent to your", "was sent to", "was just sent", "been sent to", "text message", "authenticator"
   ],
   "deliveredApart": ["texted", "emailed", "text message", "authenticator", "sms"],
   "codeOther": [
-    "participant", "patient", "subject", "study", "site", "center", "centre", "consent", "kit", "sample", "specimen", "slide",
-    "diagnosis", "procedure", "billing", "icd", "cpt", "postal", "zip", "post", "area", "country", "region", "language",
-    "randomization", "randomisation", "treatment", "arm", "drug", "product", "batch", "lot", "bar", "qr", "error", "genetic", "colour", "color"
+    "participant", "patient", "subject", "study", "site", "center", "centre", "consent", "kit", "sample", "specimen", "slide", "diagnosis", "procedure",
+    "billing", "icd", "cpt", "postal", "zip", "post", "area", "country", "region", "language", "randomization", "randomisation", "treatment", "arm",
+    "drug", "product", "batch", "lot", "bar", "qr", "error", "genetic", "colour", "color", "promo", "promotion", "promotional", "coupon", "discount",
+    "voucher", "referral", "campaign", "dial", "dialing", "tax", "currency", "department", "job", "visit", "centro", "muestra", "paciente",
+    "diagnóstico", "échantillon", "amostra", "probe", "zentrums"
   ],
-  "boxOther": ["id", "identifier", "date", "birth", "dob", "year", "month", "day", "initials", "time", "serial", "record"],
+  "boxOther": ["id", "identifier", "date", "birth", "dob", "year", "month", "day", "initials", "time", "serial", "record", "visit"],
   "contact": ["phone number", "mobile number", "cell number", "telephone number", "email address", "e mail address"],
-  "neutral": ["it", "code", "codes", "number", "value", "from", "app", "and", "or", "we", "continue", "next", "verify", "go"],
+  "purpose": [
+    "for", "to", "where", "used", "if", "so", "when", "which", "that", "we", "associated", "linked", "registered", "para", "pour", "für", "onde",
+    "donde", "où"
+  ],
+  "nameLinks": [
+    "or", "and", "from", "by", "via", "in", "with", "on", "sent", "received", "o", "ou", "oder", "und", "y", "et", "von", "aus", "del", "desde",
+    "par", "dans", "per", "da"
+  ],
+  "neutral": ["it", "code", "codes", "number", "from", "app", "and", "or", "we", "continue", "next", "verify", "go"],
   "place": ["group", "part", "block", "segment", "section"],
   "nameOther": [
-    "phone", "mobile", "tel", "telephone", "email", "mail", "user", "username", "login", "name", "firstname", "lastname", "surname",
-    "address", "city", "state", "search", "query", "zip", "postal", "postcode", "country", "comment", "comments", "note", "notes"
+    "phone", "mobile", "tel", "telephone", "email", "mail", "user", "username", "login", "name", "firstname", "lastname", "surname", "address", "city",
+    "state", "search", "query", "zip", "postal", "postcode", "country", "comment", "comments", "note", "notes"
   ],
-  "sentTo": [
-    "you", "your", "phone", "mobile", "email", "app", "device", "sms", "identity",
-    "su", "tu", "seu", "votre", "ihr", "ihre", "вам"
-  ],
+  "sentTo": ["you", "phone", "mobile", "email", "app", "device", "sms", "identity", "su", "tu", "seu", "votre", "ihr", "ihre", "вам"],
+  "proof": ["authenticator", "verify", "verifying", "verification", "two factor", "two step", "2fa", "mfa", "one time", "your app"],
+  "proofOf": ["phone", "mobile", "email", "app", "device", "sms", "identity", "account"],
   "identity": [
-    "user name", "username", "user id", "userid", "login id", "login name", "user", "login", "email", "e mail",
-    "email address", "usuario", "nombre de usuario", "correo", "correo electrónico", "usuário", "nome de usuário",
-    "identifiant", "nom d'utilisateur", "courriel", "adresse e mail", "benutzername", "benutzer", "gebruikersnaam",
-    "имя пользователя", "логин", "account name", "netid", "mfa id", "campus id"
+    "user name", "username", "user id", "userid", "login id", "login name", "user", "login", "email", "e mail", "email address", "usuario",
+    "nombre de usuario", "correo", "correo electrónico", "usuário", "nome de usuário", "identifiant", "nom d'utilisateur", "courriel", "adresse e mail",
+    "benutzername", "benutzer", "gebruikersnaam", "имя пользователя", "логин", "account name", "netid", "mfa id", "campus id", "メールアドレス", "ユーザー名",
+    "ユーザーid", "邮箱", "电子邮箱", "用户名", "이메일", "아이디"
   ],
   "signIn": [
-    "sign in", "signin", "log in", "login", "log on", "logon", "sign up", "signup", "create account", "create an account",
-    "create your account", "reset password", "reset your password", "change password", "change your password",
-    "set password", "set your password", "set a password", "set new password", "forgot password", "update password",
-    "iniciar sesión", "acceder", "crear cuenta", "entrar", "criar conta", "connexion", "se connecter",
-    "créer un compte", "anmelden", "einloggen", "konto erstellen", "inloggen", "войти"
+    "sign in", "signin", "log in", "login", "log on", "logon", "create account", "create an account", "create your account", "iniciar sesión", "acceder",
+    "crear cuenta", "entrar", "criar conta", "connexion", "se connecter", "créer un compte", "anmelden", "einloggen", "konto erstellen", "inloggen",
+    "войти", "sign me in", "continue to sign in", "log me in", "fazer login", "iniciar sessão", "s'identifier", "aanmelden", "accedi", "logga in",
+    "logg inn", "log ind", "kirjaudu", "zaloguj", "zaloguj się", "přihlásit", "přihlásit se", "bejelentkezés", "giriş yap", "вход",
+    "connect to your account", "ログイン", "サインイン", "로그인", "登录", "登入", "تسجيل الدخول", "התחברות", "σύνδεση", "увійти"
   ],
   "signInAfter": ["to", "with", "using", "into", "as", "here", "now", "your", "en", "a", "an", "bei", "in", "or", "for"],
   "reveal": [
-    "show", "hide", "reveal", "unmask", "show password", "hide password", "reveal password", "view password",
-    "toggle password", "toggle password visibility", "password visibility", "toggle visibility", "show hide",
-    "show hide password", "show value", "hide value", "show characters", "show text",
-    "mostrar", "ocultar", "mostrar contraseña", "mostrar senha", "afficher", "masquer", "afficher le mot de passe",
-    "anzeigen", "verbergen", "passwort anzeigen", "tonen"
+    "show", "hide", "reveal", "unmask", "show password", "hide password", "reveal password", "view password", "toggle password",
+    "toggle password visibility", "password visibility", "toggle visibility", "show hide", "show hide password", "show value", "hide value",
+    "show characters", "show text", "mostrar", "ocultar", "mostrar contraseña", "mostrar senha", "afficher", "masquer", "afficher le mot de passe",
+    "anzeigen", "verbergen", "passwort anzeigen", "tonen", "show code", "hide code", "show pin", "hide pin", "show key", "hide key", "show token",
+    "hide token", "show secret", "hide secret", "reveal secret", "ocultar contraseña", "ocultar senha", "masquer le mot de passe", "passwort verbergen",
+    "wachtwoord tonen"
   ],
   "nameTail": [
-    "field", "input", "box", "txt", "text", "value", "val", "confirm", "confirmation", "conf", "repeat", "again",
-    "verify", "check", "new", "old", "current", "hidden", "visible", "plain", "label"
+    "field", "input", "box", "txt", "text", "value", "val", "confirm", "confirmation", "conf", "repeat", "again", "verify", "check", "new", "old",
+    "current", "hidden", "visible", "plain", "label"
   ],
-  "nameEnds": { "card": ["cc number", "cc num", "cc no", "cc card number"] },
+  "nameEnds": {
+    "card": ["cc number", "cc num", "cc no", "cc card number"]
+  },
   "nameWhole": {
     "code": ["otp", "totp", "hotp", "2fa", "otp code", "totp code", "otp pin", "totp pin", "otp token", "totp token"],
     "card": ["credit card", "debit card"]
   },
-  "nameWeak": { "password": ["pass", "user pass"], "code": ["otc", "mfa", "tfa"], "card": ["pan"] },
+  "nameWeak": {
+    "password": ["pass", "user pass"],
+    "code": ["otc", "mfa", "tfa"],
+    "card": ["pan"]
+  },
   "nameChannel": ["sms", "email", "phone", "mobile", "google", "authenticator", "auth", "app", "attempt"],
+  "namePass": ["pass", "pwd", "psw", "pword", "pw", "passwd", "pswd", "passw", "pwort", "mdp"],
   "nameFiller": [
-    "user", "my", "your", "login", "signin", "account", "acct", "admin", "input", "txt", "text", "field", "form", "the",
-    "new", "old", "current", "confirm", "enter", "box", "value", "val", "verify", "frm", "ctl", "ctl00", "main", "content",
-    "body", "number", "no"
+    "user", "my", "your", "login", "signin", "account", "acct", "admin", "input", "txt", "text", "field", "form", "the", "new", "old", "current",
+    "confirm", "enter", "box", "value", "val", "verify", "frm", "ctl", "ctl00", "main", "content", "body", "number", "no"
   ],
   "form": {
     "holds": {
       "password": ["passwords", "pw", "pwd"],
-      "code": ["security code", "recovery code", "recovery codes", "backup code", "backup codes", "otp", "totp"],
+      "code": ["security code", "recovery code", "recovery codes", "backup code", "backup codes", "otp", "totp", "mfa", "2fa", "pin"],
       "key": ["secret", "token"]
     },
-    "measured": ["pw", "pwd"],
+    "measured": ["pw", "pwd", "mfa"],
     "measures": [
-      "mm", "cm", "ms", "um", "μm", "nm", "hz", "mv", "msec", "thickness", "width", "wall", "doppler", "diastole", "diastolic", "systole",
-      "systolic", "wave", "velocity", "gradient", "interval", "duration", "stage", "syndrome"
+      "mm", "cm", "ms", "um", "μm", "nm", "hz", "mv", "msec", "thickness", "width", "wall", "doppler", "diastole", "diastolic", "systole", "systolic",
+      "wave", "velocity", "gradient", "interval", "duration", "stage", "syndrome", "score", "anisotropy", "fractional", "callosum", "tract", "roi", "fa",
+      "diffusion", "region", "mean"
     ],
-    "allow": ["secret santa", "token economy", "token number", "token score", "token reward", "food security code", "otp enrollment"],
+    "allow": [
+      "secret santa", "food security code", "otp enrollment", "anesthesia recovery code", "anaesthesia recovery code", "anesthesia recovery codes",
+      "recovery room code", "two step test"
+    ],
     "question": [
-      "how often", "how many", "how long", "how do you", "do you", "have you", "did you", "are you", "does", "has", "have",
-      "is", "was", "were", "enrolled", "number of"
+      "how often", "how many", "how long", "how do you", "do you", "have you", "did you", "are you", "does", "has", "have", "is", "was", "were",
+      "enrolled", "number of"
     ],
     "receive": ["receive", "receives"],
-    "whole": { "password": ["credential", "credentials"], "card": ["bank account"] },
+    "whole": {
+      "password": ["credential", "credentials"],
+      "code": ["tfa", "tfa if enabled", "tfa if required", "tfa one time", "pin entry"],
+      "card": ["bank account"]
+    },
     "credential": ["credential", "credentials"],
     "credentialDegree": [
-      "provider", "clinician", "nurse", "nursing", "physician", "doctor", "therapist", "staff", "professional", "academic", "teaching",
-      "author", "educator", "rater", "grader", "examiner", "assessor", "coordinator", "investigator", "interviewer", "signer",
-      "degree", "degrees", "license", "licence", "certification", "certifications", "md", "rn", "phd", "np", "pa"
+      "provider", "clinician", "nurse", "nursing", "physician", "doctor", "therapist", "staff", "professional", "academic", "teaching", "author",
+      "educator", "rater", "grader", "examiner", "assessor", "coordinator", "investigator", "interviewer", "signer", "degree", "degrees", "license",
+      "licence", "certification", "certifications", "md", "rn", "phd", "np", "pa"
     ],
     "credentialLogin": [
-      "login", "sign", "log", "password", "api", "database", "server", "access", "account", "user", "admin", "cloud", "aws", "ssh",
-      "service", "network", "system", "portal"
+      "login", "sign", "log", "password", "api", "database", "server", "access", "account", "user", "admin", "cloud", "aws", "ssh", "service", "network",
+      "system", "portal"
     ],
     "account": ["account number", "account no", "account num"],
-    "accountOther": [
-      "hospital", "patient", "medical", "clinic", "lab", "laboratory", "study", "sponsor", "guarantor", "visit", "encounter"
+    "accountOther": ["hospital", "patient", "medical", "clinic", "lab", "laboratory", "study", "sponsor", "guarantor", "visit", "encounter"],
+    "accountBank": ["bank", "card", "checking", "savings", "payment", "credit", "debit", "deposit", "routing", "payee", "financial", "iban"],
+    "pinClinic": [
+      "site", "sites", "tract", "track", "care", "infection", "insertion", "removal", "placement", "loosening", "count", "type", "size", "diameter",
+      "position", "prick", "fixation", "depth", "hole", "entry"
     ],
-    "accountBank": ["bank", "card", "checking", "savings", "payment", "credit", "debit", "deposit", "routing", "payee", "financial", "iban"]
-  }
+    "tokenAfter": [
+      "for", "from", "of", "to", "on", "in", "that", "you", "we", "here", "below", "value", "string", "key", "secret", "required", "optional", "shown",
+      "generated", "starting"
+    ]
+  },
+  "headed": {
+    "code": {
+      "heads": ["pin"],
+      "after": [
+        "employee", "staff", "user", "signature", "signer", "signing", "esignature", "phone", "laptop", "computer", "tablet", "badge", "account", "login",
+        "work", "personal", "keypad", "door", "alarm", "safe", "manager", "supervisor", "cashier", "clinician", "nurse", "physician", "doctor", "provider",
+        "approver", "operator", "worker", "admin", "administrator", "parent", "parental", "online", "banking", "portal", "app", "smartcard", "piv",
+        "yubikey", "sms", "email", "mail", "text"
+      ]
+    },
+    "key": {
+      "heads": ["token", "secret"],
+      "after": [
+        "redcap", "slack", "bot", "aws", "azure", "gcp", "google", "sas", "deploy", "deployment", "discord", "telegram", "twilio", "stripe", "sendgrid",
+        "openai", "anthropic", "npm", "pypi", "docker", "jira", "jenkins", "zapier", "zoom", "teams", "okta", "vault", "databricks", "snowflake", "box",
+        "dropbox", "notion", "figma", "airtable", "mapbox", "heroku", "cloudflare", "datadog", "sentry", "gitea", "bitbucket", "hf", "huggingface", "oauth",
+        "oidc", "jwt", "webhook", "service", "server", "app", "application", "integration", "project", "device", "registration", "push", "csrf", "ci",
+        "runner", "machine", "plugin", "platform", "admin", "api", "rest", "graphql", "hub", "key", "account"
+      ]
+    },
+    "password": {
+      "heads": ["pass", "pw", "pwd"],
+      "after": [
+        "smtp", "imap", "db", "database", "root", "admin", "administrator", "ftp", "sftp", "ssh", "mysql", "postgres", "postgresql", "mongo", "redis",
+        "wifi", "fi", "server", "router", "vpn", "ldap", "proxy", "mail", "email", "mailbox", "login", "keystore", "sudo", "rds", "oracle"
+      ]
+    }
+  },
+  "setPassword": [
+    "reset password", "reset your password", "change password", "change your password", "set password", "set your password", "set a password",
+    "set new password", "set a new password", "create password", "create a password", "create your password", "forgot password", "forgot your password",
+    "update password", "update your password", "choose a password", "choose a new password", "new password", "save password", "cambiar contraseña",
+    "cambiar la contraseña", "restablecer contraseña", "restablecer la contraseña", "crear contraseña", "changer le mot de passe",
+    "changer de mot de passe", "modifier le mot de passe", "réinitialiser le mot de passe", "passwort ändern", "passwort zurücksetzen", "neues passwort",
+    "alterar senha", "redefinir senha", "mudar senha", "wachtwoord wijzigen", "wachtwoord herstellen"
+  ],
+  "verifying": [
+    "two factor authentication", "two factor verification", "two step verification", "two step authentication", "two step login", "2 step verification",
+    "multi factor authentication", "2fa", "verify it is you", "verify it s you", "verify that it s you", "verify that it is you", "verify it was you",
+    "make sure it s you", "verify your identity", "confirm your identity", "confirm it is you", "confirm it s you", "confirm that it s you",
+    "confirm that it is you", "confirm who you are", "prove your identity", "identity verification", "resend code", "resend the code", "send a new code",
+    "send new code", "send code again", "get a new code", "didn t get a code", "didn t receive a code", "didn t get the code", "didn t receive the code",
+    "did not get a code", "did not receive a code", "did not receive the code", "verificación en dos pasos", "verificación de identidad",
+    "verifique su identidad", "verifica tu identidad", "confirme su identidad", "confirma tu identidad", "autenticación de dos factores",
+    "vérification en deux étapes", "vérifiez votre identité", "confirmez votre identité", "double authentification", "authentification à deux facteurs",
+    "bestätigung in zwei schritten", "identität bestätigen", "bestätigen sie ihre identität", "verificação em duas etapas", "verificação de identidade",
+    "verifique sua identidade", "confirme sua identidade", "verificatie in twee stappen", "verifica in due passaggi", "2 step authentication",
+    "2 factor authentication", "2 factor verification", "two factor sign in", "two factor login", "two step sign in", "multi factor verification",
+    "multifactor authentication", "multifactor verification", "authenticator app", "authenticator code", "google authenticator", "microsoft authenticator",
+    "verificación de dos pasos", "verificación en 2 pasos", "verificación de dos factores", "autenticación en dos pasos", "authentification en deux étapes",
+    "validation en deux étapes", "zwei faktor authentifizierung", "zwei faktor authentisierung", "zwei faktor bestätigung", "zwei faktor anmeldung",
+    "zwei schritt verifizierung", "zwei schritt authentifizierung", "autenticação de dois fatores", "verificação de dois fatores",
+    "autenticação em duas etapas", "verificação de duas etapas", "tweestapsverificatie", "autenticazione a due fattori", "it is really you",
+    "it s really you", "prove who you are", "verify who you are", "your code expires", "your code will expire", "this code expires",
+    "this code will expire", "the code expires in", "the code will expire in", "confirming your identity", "verifying your identity",
+    "proving your identity", "confirm your id", "verify your id", "your authenticator", "from the authenticator", "in the authenticator",
+    "open the authenticator", "use the authenticator", "use an authenticator", "authentication app"
+  ],
+  "verifyWhole": [
+    "verify your phone", "verify your email", "verify your e mail", "verify your account", "verify your device", "verify your number",
+    "verify your mobile", "verify your sign in", "verify your login", "verify phone", "verify email", "verify account", "verify device",
+    "check your authenticator", "open your authenticator", "confirm identity", "confirming identity", "verify identity", "verifying identity",
+    "identity confirmation", "authenticator", "authenticator required", "use your authenticator", "identity verification required"
+  ],
+  "verifyTail": ["address", "number", "phone", "mobile", "to", "continue", "proceed", "now", "below", "here", "first", "and", "sign", "log", "in", "finish"],
+  "codeAsk": ["enter", "type", "use", "paste", "introduzca", "ingrese", "ingresa", "digite", "insira", "entrez", "saisissez", "geben", "voer", "введите"],
+  "codeFrom": [
+    "phone", "mobile", "cell", "cellphone", "email", "mail", "sms", "app", "inbox", "message", "messages", "authenticator", "tv", "teléfono", "celular",
+    "móvil", "correo", "téléphone", "courriel", "telefon", "handy", "telefone"
+  ],
+  "codeFromWith": [
+    "en", "shown", "displayed", "that", "appears", "appeared", "you", "see", "on", "from", "e", "text", "que", "aparece", "desde", "del", "tu", "sur",
+    "affiché", "dans", "auf", "aus", "ihrem", "dem", "angezeigten", "em", "no", "do"
+  ],
+  "checkYours": [
+    "check your phone", "check your email", "check your e mail", "check your inbox", "check your messages", "check your mobile", "check your texts",
+    "check your authenticator"
+  ],
+  "payNow": [
+    "pay", "pay now", "pay securely", "pay with card", "pay by card", "confirm and pay", "pagar", "pagar ahora", "pagar agora", "payer", "bezahlen",
+    "jetzt bezahlen", "zahlungspflichtig bestellen", "betalen", "betala", "betal", "paga", "paga ora", "zapłać", "zaplatit", "ödeme yap", "оплатить"
+  ],
+  "payAmount": [
+    "submit payment", "make payment", "make a payment", "send payment", "donate", "donate now", "give now", "donar", "doar", "faire un don", "spenden",
+    "jetzt spenden"
+  ],
+  "order": [
+    "buy", "buy now", "checkout", "check out", "place order", "place your order", "purchase", "complete order", "complete purchase", "confirm order",
+    "order now", "submit order", "comprar", "finalizar compra", "acheter", "commander", "passer la commande", "kaufen", "jetzt kaufen", "bestellen",
+    "jetzt bestellen", "acquista", "kup", "koupit", "купить"
+  ],
+  "amount": [
+    "amount", "donation amount", "payment amount", "gift amount", "total", "importe", "monto", "montant", "montant du don", "betrag", "valor", "bedrag"
+  ],
+  "owed": [
+    "order total", "amount due", "total due", "balance due", "subtotal", "grand total", "total to pay", "total price", "importe total", "total a pagar",
+    "total à payer", "montant total", "gesamtbetrag", "gesamtsumme", "zwischensumme", "total do pedido", "totaalbedrag"
+  ],
+  "cardSaid": [
+    "card details", "card information", "card info", "credit card", "credit cards", "debit card", "debit cards", "credit or debit", "bank card",
+    "payment card", "card payment", "payment method", "payment details", "payment information", "billing details", "billing information", "billing address",
+    "visa mastercard", "datos de pago", "datos de la tarjeta", "tarjeta de crédito", "método de pago", "forma de pago", "carte bancaire", "carte de crédit",
+    "moyen de paiement", "détails du paiement", "informations de paiement", "kreditkarte", "kartendaten", "zahlungsart", "zahlungsmethode", "zahlungsdaten",
+    "cartão de crédito", "dados do cartão", "dados de pagamento", "forma de pagamento", "método de pagamento", "carta di credito", "metodo di pagamento",
+    "betaalmethode", "betaalgegevens", "kortuppgifter", "способ оплаты", "metoda płatności", "platební metoda", "ödeme yöntemi"
+  ],
+  "payTitle": [
+    "payment", "payments", "secure payment", "secure checkout", "pago", "paiement", "zahlung", "bezahlung", "pagamento", "betaling", "betalning", "оплата",
+    "płatność", "platba", "fizetés", "plată", "ödeme"
+  ],
+  "cardExpiry": [
+    "card expiry", "card expiry date", "card expiration", "card expiration date", "expiry of card", "card valid until", "valid thru", "good thru"
+  ],
+  "cardHolder": [
+    "name on card", "name on the card", "name on your card", "cardholder name", "cardholder", "card holder", "card holder name", "titular de la tarjeta",
+    "titulaire de la carte", "titular do cartão", "karteninhaber"
+  ],
+  "cardCode": ["security code", "código de seguridad", "código de segurança", "code de sécurité"],
+  "cardWard": [
+    "catheter", "catheters", "lumen", "lumens", "picc", "insertion", "inserted", "dressing", "sterile", "lot", "kit", "implant", "ward", "nurse",
+    "nursing", "icu", "vein", "jugular", "subclavian", "femoral", "site", "side", "gauge", "french", "specimen", "sample", "patient", "participant",
+    "catéter", "cathéter", "katheter", "cateter"
+  ],
+  "elsewhere": [
+    "name", "names", "family", "surname", "forename", "nickname", "suffix", "prefix", "salutation", "mr", "mrs", "nombre", "nombres", "apellido",
+    "apellidos", "nom", "prénom", "vorname", "nachname", "familienname", "nome", "sobrenome", "naam", "voornaam", "achternaam", "imię", "nazwisko",
+    "namn", "navn", "imya", "имя", "фамилия", "email", "mail", "mails", "correo", "electrónico", "courriel", "user", "username", "usuario", "usuário",
+    "identifiant", "benutzername", "netid", "handle", "phone", "telephone", "tel", "mobile", "cell", "cellphone", "fax", "contact", "extension",
+    "teléfono", "telefono", "móvil", "celular", "téléphone", "portable", "telefon", "telefonnummer", "handy", "handynummer", "telefone", "telemóvel",
+    "telefoon", "телефон", "address", "addresses", "street", "house", "building", "apartment", "apt", "suite", "unit", "floor", "city", "town",
+    "village", "county", "state", "province", "region", "district", "country", "postal", "post", "zip", "postcode", "shipping", "delivery", "billing",
+    "mailing", "residential", "dirección", "calle", "ciudad", "provincia", "país", "estado", "adresse", "rue", "ville", "pays", "straße", "strasse",
+    "hausnummer", "ort", "stadt", "land", "plz", "postleitzahl", "endereço", "rua", "bairro", "cidade", "cep", "complemento", "adres", "straat",
+    "plaats", "адрес", "город", "страна", "company", "organization", "organisation", "institution", "institute", "university", "school", "college",
+    "department", "division", "lab", "laboratory", "group", "team", "employer", "clinic", "hospital", "empresa", "organización", "institución",
+    "universidad", "departamento", "société", "entreprise", "université", "département", "firma", "universität", "abteilung", "instituição",
+    "universidade", "organização", "role", "job", "title", "position", "occupation", "profession", "specialty", "speciality", "degree", "rol", "puesto",
+    "cargo", "fonction", "poste", "beruf", "função", "orcid", "npi", "website", "url", "link", "web", "site", "homepage", "bio", "biography", "age",
+    "gender", "sex", "pronouns", "language", "nationality", "citizenship", "timezone", "zone", "edad", "sexo", "idioma", "âge", "sexe", "langue",
+    "alter", "geschlecht", "sprache", "idade", "fecha", "nacimiento", "naissance", "geburtsdatum", "geburt", "nascimento", "data", "datum", "amount",
+    "total", "sum", "price", "tip", "quantity", "qty", "currency", "subtotal", "importe", "monto", "cantidad", "montant", "betrag", "menge", "valor",
+    "quantia", "quantidade", "bedrag", "coupon", "promo", "promotion", "promotional", "discount", "voucher", "referral", "campaign", "cupón",
+    "descuento", "promoción", "bon", "réduction", "gutschein", "rabatt", "cupom", "desconto", "order", "invoice", "reference", "ref", "po", "purchase",
+    "memo", "vat", "tax", "customer", "client", "factura", "facture", "rechnung", "fatura", "pedido", "search", "find", "filter", "query", "keyword",
+    "keywords", "buscar", "búsqueda", "rechercher", "recherche", "suchen", "suche", "pesquisar", "busca", "zoeken", "note", "notes", "comment",
+    "comments", "message", "description", "reason", "subject", "feedback", "remarks", "instructions", "comentario", "comentarios", "notas", "mensaje",
+    "motivo", "commentaire", "commentaires", "remarque", "motif", "kommentar", "kommentare", "bemerkung", "bemerkungen", "nachricht", "grund",
+    "comentário", "comentários", "observações", "mensagem", "hear", "date", "cardholder", "holder", "titular", "titulaire", "karteninhaber", "host",
+    "hostname", "server", "port", "domain", "tenant", "workspace", "database", "schema", "path", "folder", "file", "protocol", "realm", "environment",
+    "instance", "project", "version", "timeout", "sender", "recipient", "birthday", "birthdate", "birth", "reply", "caption", "filename", "tag", "tags"
+  ],
+  "elsewhereWith": [
+    "number", "no", "num", "card", "gift", "recovery", "backup", "alternate", "alternative", "secondary", "primary", "other", "work", "office", "home",
+    "and", "or", "if", "any", "for", "with", "at", "on", "from", "by", "how", "did", "about", "us", "you", "del", "du", "des", "da", "do", "dos", "le",
+    "los", "las", "und", "oder", "y", "o", "et", "ou", "e", "optional", "updates", "first", "last", "middle", "full", "given", "preferred", "legal",
+    "display", "line", "question", "questions", "details", "information", "info", "additional", "write", "send", "new"
+  ],
+  "cardStudy": [
+    "study", "studies", "vaccine", "vaccination", "immunization", "insurance", "medicare", "medicaid", "participant", "patient", "library", "health",
+    "id", "identity", "identification", "blood", "spot", "sorting", "member", "membership", "loyalty", "sample", "specimen", "hospital", "clinic", "kit",
+    "appointment", "visit", "transit", "bus", "sim", "score", "residence", "resident", "green", "social", "trial", "report", "donor", "index",
+    "identità", "vitale", "sanitaria", "sus", "пациента", "santé", "saúde", "salud", "krankenversicherung", "versicherten"
+  ],
+  "elsewhereNot": [
+    "pin", "passcode", "password", "secret", "token", "key", "security", "pass", "credential", "credentials", "cvv", "cvc", "csc", "cid", "word",
+    "phrase", "verification", "authentication", "authenticator"
+  ],
+  "signUp": [
+    "sign up", "signup", "register", "registrarse", "registrarme", "inscribirse", "cadastrar", "cadastre se", "s'inscrire", "inscription", "registrieren",
+    "jetzt registrieren", "registreren", "registrati", "register now"
+  ],
+  "registration": ["registration", "inscription", "inscripción", "registro", "cadastro", "registrierung", "anmeldung", "registratie"],
+  "articles": [
+    "a", "an", "the", "your", "my", "our", "this", "new", "una", "un", "une", "su", "tu", "votre", "ein", "eine", "einen", "ihr", "ihre", "uma", "um",
+    "seu", "sua", "een", "uw"
+  ],
+  "accountThing": [
+    "account", "accounts", "user", "users", "profile", "member", "membership", "login", "password", "access", "portal", "free", "email", "continue",
+    "start", "started", "cuenta", "perfil", "usuario", "compte", "profil", "utilisateur", "konto", "benutzer", "benutzerkonto", "conta", "usuário",
+    "gebruiker"
+  ],
+  "saves": ["save", "add", "guardar", "enregistrer", "speichern", "salvar", "opslaan", "spara", "lagre", "gem"],
+  "signature": ["signature", "esignature", "electronically", "firmar", "unterschrift", "unterschreiben", "assinar", "assinatura", "signer"],
+  "signsOn": ["in", "up", "on", "out", "off", "me"],
+  "tellsTo": [
+    "enter", "type", "input", "insert", "provide", "write", "paste", "reenter", "retype", "introduzca", "ingrese", "ingresa", "escriba", "digite", "insira",
+    "entrez", "saisissez", "eingeben", "voer", "введите"
+  ],
+  "tellsRest": [
+    "a", "an", "the", "your", "this", "that", "it", "in", "to", "here", "below", "field", "box", "digit", "digits", "character", "characters", "numeric",
+    "please", "required", "optional", "aquí", "ici", "hier", "aqui", "su", "tu", "votre", "ihr", "ihre", "seu", "sua", "favor", "por"
+  ],
+  "tellsNote": ["please", "required", "optional", "veuillez", "bitte"],
+  "rulesTo": [
+    "min", "minimum", "max", "maximum", "at", "must", "should", "use", "choose", "pick", "make", "leave", "between", "include", "includes",
+    "including", "contains", "contain", "needs", "only", "something", "up", "more", "letters", "upper", "lower", "uppercase", "lowercase", "avoid",
+    "mindestens", "mínimo", "al", "au", "minimaal", "minstens", "almeno", "pelo", "laissez", "leer", "dejar", "deje", "deixe"
+  ],
+  "rulesRest": [
+    "least", "most", "to", "be", "have", "char", "chars", "character", "characters", "letter", "letters", "digit", "digits", "number", "numbers",
+    "numeral", "numerals", "symbol", "symbols", "special", "upper", "lower", "uppercase", "lowercase", "capital", "case", "sensitive", "mixed", "mix",
+    "combination", "and", "or", "the", "a", "an", "one", "two", "three", "of", "with", "in", "it", "this", "field", "box", "blank", "empty", "keep",
+    "current", "existing", "same", "old", "unchanged", "change", "changing", "don", "t", "do", "not", "if", "you", "want", "your", "for", "no",
+    "spaces", "wisely", "carefully", "strong", "secure", "unique", "memorable", "good", "different", "secret", "hard", "guess", "easy", "remember",
+    "more", "longer", "than", "long", "including", "containing", "contain", "using", "only", "know", "else", "random", "min", "minimum", "max",
+    "maximum", "new", "please", "zeichen", "buchstaben", "zahlen", "caracteres", "menos", "moins", "caractères", "tekens", "letras", "números",
+    "lettres", "chiffres", "caratteri", "minimo", "en", "blanco", "vide", "lassen", "vacío", "para", "no", "cambiar", "ne", "pas", "changer", "pour",
+    "le", "und", "et", "e", "y", "o"
+  ],
+  "asksWhat": ["what", "what s", "which", "cuál", "quel", "quelle", "qual", "wie lautet", "was ist", "welk", "wat is", "enter", "type"],
+  "signInId": [
+    "customer number", "customer id", "client number", "client id", "member id", "member number", "membership number", "account number", "account id",
+    "portal id", "online id", "access id", "employee id", "employee number", "staff id", "student id", "student number", "patient id", "kundennummer",
+    "número de cliente", "numéro client", "número do cliente", "klantnummer"
+  ]
 }

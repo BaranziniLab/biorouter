@@ -48,8 +48,15 @@ function because(kind: ProtectedKind, reason: ProtectedReason): string {
       return 'it goes with a payment card number';
     case 'split-code':
       return 'its boxes ask for a one time code';
+    case 'show-control':
+      return 'a button beside it shows or hides what is typed in it';
+    // The next three stand in a form where only a box that plainly asks for something else is free.
     case 'sign-in':
-      return 'it is the password box of a sign-in form';
+      return 'it may be the password box of a sign-in form';
+    case 'verify-step':
+      return 'the page checks a one time code here';
+    case 'payment-form':
+      return 'it is in a payment form and may hold card details';
     case 'says':
       return SAYS[kind];
   }
