@@ -14389,7 +14389,8 @@ pub(crate) mod tests {
         let c = client();
         let target = seeded_target(&c, "turn-target").await;
         let services = FakeServices::with_gui(true).busy(&target).install();
-        let caller = unique_id("closer");
+        // A chat that can be read: one that cannot be is not named.
+        let caller = seeded_target(&c, "closer").await;
 
         let result = close(
             &c,
@@ -14438,7 +14439,8 @@ pub(crate) mod tests {
         let c = client();
         let target = seeded_target(&c, "agent-target").await;
         let services = FakeServices::with_gui(true).busy(&target).install();
-        let caller = unique_id("closer");
+        // A chat that can be read: one that cannot be is not named.
+        let caller = seeded_target(&c, "closer").await;
 
         let result = close(
             &c,
