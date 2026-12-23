@@ -2971,6 +2971,26 @@ impl WorkspaceClient {
         }
     }
 
+    /// [`Self::notify_target`] of what this conversation did to the target: `what`, that
+    /// another agent did it, its id where the target may know it
+    /// ([`Self::caller_provenance`]), then `detail`.
+    async fn notify_change(
+        &self,
+        caller_session_id: &str,
+        cap: crate::privacy::CallCapability,
+        (session_id, target): (&str, Option<crate::privacy::SessionClassification>),
+        what: &str,
+        detail: &str,
+    ) {
+        let provenance = self.caller_provenance(caller_session_id, cap, target).await;
+        let sender = its_id(&provenance);
+        self.notify_target(
+            session_id,
+            format!("{what} by another agent{sender}{detail}"),
+        )
+        .await;
+    }
+
     /// The RECORD half of the first-crossing disclosure — the half that decides
     /// a pair has crossed and may stop being asked about.
     ///
@@ -3743,16 +3763,12 @@ impl WorkspaceClient {
         // §5 autonomous-mode visibility: every change surfaces on the target tab.
         // (The always-confirm inspector, Task 10, has already run for the
         // security-relevant subset — this toast is what covers the rest.)
-        let provenance = self
-            .caller_provenance(caller_session_id, cap, write_target)
-            .await;
-        self.notify_target(
-            &args.session_id,
-            format!(
-                "Tools changed by another agent{}: {}{toast_skill_notices}",
-                its_id(&provenance),
-                applied.join(", ")
-            ),
+        self.notify_change(
+            caller_session_id,
+            cap,
+            (&args.session_id, write_target),
+            "Tools changed",
+            &format!(": {}{toast_skill_notices}", applied.join(", ")),
         )
         .await;
 
@@ -4754,10 +4770,12 @@ impl WorkspaceClient {
                         return Err("scope:\"turn\" requires the BioRouter daemon".into())
                     }
                 };
-                let provenance = self.caller_provenance(caller_session_id, cap, target).await;
-                self.notify_target(
-                    &args.session_id,
-                    format!("Turn cancelled by another agent{}.", its_id(&provenance)),
+                self.notify_change(
+                    caller_session_id,
+                    cap,
+                    (&args.session_id, target),
+                    "Turn cancelled",
+                    ".",
                 )
                 .await;
                 Ok(vec![Content::text(reply)])
@@ -4786,10 +4804,12 @@ impl WorkspaceClient {
                     return Err("scope:\"agent\" requires the BioRouter daemon".into());
                 };
                 services.stop_agent(&args.session_id).await?;
-                let provenance = self.caller_provenance(caller_session_id, cap, target).await;
-                self.notify_target(
-                    &args.session_id,
-                    format!("Agent stopped by another agent{}.", its_id(&provenance)),
+                self.notify_change(
+                    caller_session_id,
+                    cap,
+                    (&args.session_id, target),
+                    "Agent stopped",
+                    ".",
                 )
                 .await;
                 Ok(vec![Content::text(format!(
