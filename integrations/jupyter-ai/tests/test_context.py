@@ -1,6 +1,8 @@
 """What the persona tells Biorouter about JupyterLab, and when."""
 
+import logging
 import unittest
+from unittest.mock import Mock, patch
 
 from support import PersonaTestCase
 
@@ -62,6 +64,21 @@ class ContextWithAPrompt(PersonaTestCase):
 
         self.assertEqual(self.shown(persona), ["reply to hello. "])
         self.assertEqual(len(self.sent()[0]["prompt"]), 1)
+
+    async def test_the_log_gets_the_kind_of_a_failure_and_not_its_text(self):
+        persona = self.open_chat()
+        await persona.get_session_response()
+        logging.disable(logging.NOTSET)
+        failure = Mock(side_effect=OSError("zebraword.chat"))
+        with (
+            patch.object(persona.parent, "get_chat_dir", failure),
+            self.assertLogs(persona.log, "WARNING") as logged,
+        ):
+            await self.finish(self.say(persona, "hello"))
+
+        text = "\n".join(logged.output)
+        self.assertIn("Could not describe JupyterLab's folders: OSError", text)
+        self.assertNotIn("zebraword", text)
 
 
 class ContextText(unittest.TestCase):
