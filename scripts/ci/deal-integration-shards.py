@@ -19,6 +19,8 @@ import sys
 # Seconds each binary took on ubuntu-latest in run 51072592747 (2026-12-22), the
 # first since the regex engine, the vault's key derivation and the JavaScript
 # interpreter are compiled optimised for tests. Earlier runs timed other builds.
+# acp_told_to_end and cut_off_turn_daemon came after it: run 51334695980
+# (2026-12-23) timed them.
 SECONDS = {
     "dictation_routes": 92,
     "crew_tools_signin": 47,
@@ -44,13 +46,15 @@ SECONDS = {
     "icon_cli": 12,
     "dictation_cli": 11,
     "first_request_budget_subagent": 10,
+    "acp_told_to_end": 8,
     "dictation_terminal_frontends": 8,
     "broker_contract": 7,
     "nested_shell_cancellation": 7,
     "output_recovery_agent_loop": 7,
     "settings_watcher": 7,
+    "cut_off_turn_daemon": 2,
 }
-# The other 309 binaries took 285 seconds between them.
+# The other 309 binaries of the first run took 285 seconds between them.
 DEFAULT = 1
 # Building and linking one more test binary: shard 1, whose bin targets step
 # has built everything else by then, spent about 160 seconds on 113 of them in
