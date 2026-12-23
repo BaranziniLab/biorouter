@@ -53,7 +53,7 @@ The active-work list gives each live watch a daemon-local cancel handle and show
 
 **Process-local observation.** Other status calls, including complex argument objects, job IDs containing a colon or slash, and `developer__shell_status`, use the existing process-local path. It makes a judged check in the creating turn and ends on daemon restart. Shell watches also keep output drained by later checks.
 
-The app or daemon is required for `watch_job`. A standalone CLI session can use `wait_for`.
+The app or daemon is required for `watch_job`. A standalone CLI session can use `wait_for`. A chat hosted over [ACP](../integrations/acp.md#tools-that-need-the-app), in an editor or a notebook, is not offered `watch_job`.
 
 ## Waiting inside a script
 

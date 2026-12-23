@@ -988,14 +988,14 @@ pub(super) fn report_text(
                 duration_words(report.elapsed_secs),
                 checks_words(report.checks)
             ),
-            None => format!(
+            None => super::job_watch::advice(format!(
                 "wait_for timed out after {} ({}): the job is still running. Call \
                  code_execution__wait_for again with the same arguments to keep waiting (one \
                  model turn per wait instead of one per check), or code_execution__watch_job \
                  and end your turn to be woken when it finishes (no model turn until then).",
                 duration_words(report.elapsed_secs),
                 checks_words(report.checks)
-            ),
+            )),
         },
         WaitEnd::Failed(error) => {
             return Err(format!(

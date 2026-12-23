@@ -3021,6 +3021,21 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Store new messages, in this order, all of them or none. Each gets an id of its own.
+    pub(crate) async fn add_new_messages(&self, id: &str, messages: &mut [Message]) -> Result<()> {
+        for message in &mut *messages {
+            message.id = Some(new_message_id());
+        }
+        let Some(deferral) = self.deferral(id) else {
+            return self.storage.add_new_messages(id, messages).await;
+        };
+        // A run whose store is full keeps what it could not store, so none is left out.
+        for message in messages {
+            deferral.add_message(&self.storage, message).await?;
+        }
+        Ok(())
+    }
+
     /// Settlement may race a completed write whose caller was cancelled before
     /// it removed the queued steer. Keep that row and mark it unanswered.
     pub(crate) async fn persist_unanswered_steer(
@@ -8654,9 +8669,32 @@ impl SessionStorage {
         msg_uid: &str,
         incarnation: Option<i64>,
     ) -> Result<bool> {
-        let pool = self.pool().await?;
-        let mut tx = pool.begin().await?;
+        let mut tx = self.pool().await?.begin().await?;
+        let inserted = Self::insert_row(&mut tx, session_id, message, msg_uid, incarnation).await?;
+        if inserted {
+            tx.commit().await?;
+        }
+        Ok(inserted)
+    }
 
+    async fn add_new_messages(&self, session_id: &str, messages: &[Message]) -> Result<()> {
+        let mut tx = self.pool().await?.begin().await?;
+        for message in messages {
+            let uid = message.id.as_deref().context("a new message has an id")?;
+            Self::insert_row(&mut tx, session_id, message, uid, None).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// What [`Self::insert_message`] does, inside the caller's transaction.
+    async fn insert_row(
+        tx: &mut sqlx::Transaction<'_, Sqlite>,
+        session_id: &str,
+        message: &Message,
+        msg_uid: &str,
+        incarnation: Option<i64>,
+    ) -> Result<bool> {
         let metadata_json = serde_json::to_string(&message.metadata)?;
 
         // BR-7: lift an oversized tool-result payload into the blob side table
@@ -8684,7 +8722,7 @@ impl SessionStorage {
         .bind(incarnation)
         .bind(session_id)
         .bind(incarnation)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         if insert.rows_affected() == 0 {
             return Ok(false);
@@ -8692,14 +8730,14 @@ impl SessionStorage {
 
         // Same transaction as the message row: a stub can never be persisted
         // without the payload it points at.
-        Self::insert_blobs(&mut tx, session_id, blobs).await?;
+        Self::insert_blobs(tx, session_id, blobs).await?;
 
         // Keep the FTS recall index in sync with the new row (BR-17). Indexed
         // from the *original* message: recall renders a tool response as a
         // placeholder, so externalization cannot change what is searchable.
-        let fts_available = Self::messages_fts_exists(&mut *tx).await;
+        let fts_available = Self::messages_fts_exists(&mut **tx).await;
         Self::index_message_fts(
-            &mut tx,
+            tx,
             session_id,
             insert.last_insert_rowid(),
             message,
@@ -8709,10 +8747,9 @@ impl SessionStorage {
 
         sqlx::query("UPDATE sessions SET updated_at = datetime('now') WHERE id = ?")
             .bind(session_id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
 
-        tx.commit().await?;
         Ok(true)
     }
 
@@ -9711,6 +9748,7 @@ impl SessionStorage {
         };
 
         tx.commit().await?;
+        crate::agents::open_turn::forget(self.session_dir(), session_id);
         self.remove_checkpoint_repository(session_id).await;
         self.retire_crew_grants(vec![(session_id.to_string(), incarnation)])
             .await;
@@ -9942,6 +9980,7 @@ impl SessionStorage {
         // `neither_a_history_reset_nor_a_reopen_restarts_the_ids` is what fails
         // if it is ever added here.
         tx.commit().await?;
+        crate::agents::open_turn::forget_all(self.session_dir());
         self.retire_crew_grants(deleted).await;
         Ok(count as u64)
     }
