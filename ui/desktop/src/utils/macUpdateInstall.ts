@@ -23,6 +23,8 @@
  * sees either progress or a reason. Pure apart from the injected dependencies.
  */
 
+import { errorKind } from './logText';
+
 export type MacInstallStage = 'idle' | 'staging' | 'staged' | 'installing';
 
 /** An opaque timer handle: whatever `setTimer` returns, `clearTimer` takes. */
@@ -85,7 +87,8 @@ export class MacInstallCoordinator {
       () =>
         this.fail(
           `macOS did not finish preparing Biorouter ${version} for installation. Try again, ` +
-            'or download the new version from the Biorouter website.'
+            'or download the new version from the Biorouter website.',
+          'Squirrel.Mac did not finish staging it in time'
         ),
       this.deps.stagingTimeoutMs ?? STAGING_TIMEOUT_MS
     );
@@ -115,13 +118,13 @@ export class MacInstallCoordinator {
     return true;
   }
 
-  /** Something stopped the staging or the install. */
-  fail(message: string): void {
+  /** Something stopped the staging or the install. `message` is for the person, `kind` for the log. */
+  fail(message: string, kind: string): void {
     const wasInstalling = this.stage === 'installing';
     this.clearTimer();
     this.stage = 'idle';
     this.installWhenStaged = false;
-    this.deps.log(`Update could not be installed: ${message}`);
+    this.deps.log(`Update could not be installed: ${kind}`);
     this.deps.emit('install-failed', { version: this.version, message });
     if (wasInstalling) this.deps.ensureWindow();
   }
@@ -151,7 +154,7 @@ export class MacInstallCoordinator {
     try {
       this.deps.quitAndInstall();
     } catch (error) {
-      this.fail(error instanceof Error ? error.message : String(error));
+      this.fail(error instanceof Error ? error.message : String(error), errorKind(error));
       return;
     }
     // Reaching this timer at all means the app is still running.
@@ -159,7 +162,8 @@ export class MacInstallCoordinator {
       () =>
         this.fail(
           'Biorouter could not close to install the update. Quit Biorouter and open it ' +
-            'again: the update installs when it quits.'
+            'again: the update installs when it quits.',
+          'the app did not quit in time'
         ),
       this.deps.quitTimeoutMs ?? QUIT_TIMEOUT_MS
     );

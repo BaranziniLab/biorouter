@@ -26,13 +26,17 @@ fn refresh_base_blocking(svc: &KnowledgeService, kb_id: &str) {
     if let Err(e) = svc.migrate_schema_if_needed(kb_id) {
         tracing::warn!(
             "knowledge: could not migrate schema.md for '{kb_id}', continuing on the \
-             schema already on disk: {e:#}"
+             schema already on disk: {}",
+            crate::log_text::error_kind(&e)
         );
     }
     // Refresh the graph cache so any stale 0-edge cache produced by the
     // pre-fix wiki-link deriver is replaced with a freshly derived one.
     if let Err(e) = svc.rebuild_graph_cache(kb_id) {
-        tracing::warn!("knowledge: could not rebuild the graph cache for '{kb_id}': {e:#}");
+        tracing::warn!(
+            "knowledge: could not rebuild the graph cache for '{kb_id}': {}",
+            crate::log_text::error_kind(&e)
+        );
     }
 }
 

@@ -107,7 +107,10 @@ pub async fn set_figure_look(
         Ok(Some(quick)) => Json(FigureLookResponse { quick }).into_response(),
         Ok(None) => plain(StatusCode::NOT_FOUND, "There is no chat with that id."),
         Err(error) => {
-            tracing::error!("could not keep a figure's look: {error:#}");
+            tracing::error!(
+                "could not keep a figure's look: {}",
+                biorouter::logging::error_kind(&error)
+            );
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }

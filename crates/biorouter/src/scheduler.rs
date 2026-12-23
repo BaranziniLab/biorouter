@@ -241,6 +241,21 @@ pub enum SchedulerError {
     AnyhowError(anyhow::Error),
 }
 
+impl SchedulerError {
+    /// What a log may say of a run that [`Scheduler::run_now_armed`] did not finish.
+    ///
+    /// The run's own error can quote the chat, a command or what one printed, and so can a panic.
+    /// The person who asked for the run is told it, and it is the job's last error. A log, which
+    /// every chat shares, gets this.
+    pub fn run_failure_for_log(&self) -> String {
+        match self {
+            SchedulerError::AnyhowError(_) => "if it ran, its last error says why".to_owned(),
+            SchedulerError::SchedulerInternalError(_) => "the run ended unexpectedly".to_owned(),
+            other => other.to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for SchedulerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -278,7 +293,8 @@ impl From<io::Error> for SchedulerError {
 
 impl From<serde_json::Error> for SchedulerError {
     fn from(err: serde_json::Error) -> Self {
-        SchedulerError::PersistError(err.to_string())
+        // Several of the log's lines hold this error.
+        SchedulerError::PersistError(crate::logging::json_error(&err))
     }
 }
 
@@ -824,10 +840,11 @@ fn read_jobs_file(storage_path: &Path) -> Result<Vec<ScheduledJob>, io::Error> {
             Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!(
-                    "{} is not a valid schedule list ({e}). Refusing to continue: the next write \
+                    "{} is not a valid schedule list ({}). Refusing to continue: the next write \
                      would replace it with an empty one. {kept} Repair or delete the file to \
                      resume scheduling.",
                     storage_path.display(),
+                    crate::logging::json_error(&e),
                 ),
             ))
         }
@@ -984,24 +1001,28 @@ struct RunCompletion {
     uncount: bool,
 }
 
+/// The kind of a run's failure.
+///
+/// This is what a log says of it. The error itself can quote the chat, a command or what one
+/// printed, so it goes on the job ([`RunCompletion`]), where the person reads it, and in no log.
+fn failure_kind(error: &anyhow::Error) -> String {
+    if let Some(abort) = error.downcast_ref::<ScheduledTurnFailure>() {
+        abort.kind.clone()
+    } else if error.downcast_ref::<ScheduledRunLimited>().is_some() {
+        "usage_limit".to_string()
+    } else if let Some(provider) = error.downcast_ref::<crate::providers::errors::ProviderError>() {
+        provider.kind().wire_code().to_string()
+    } else {
+        "unknown".to_string()
+    }
+}
+
 impl RunCompletion {
     fn from_result(result: &Result<String>, finished_at: DateTime<Utc>) -> Self {
         Self {
             finished_at,
             error: result.as_ref().err().map(|e| format!("{e:#}")),
-            failure_kind: result.as_ref().err().map(|error| {
-                if let Some(abort) = error.downcast_ref::<ScheduledTurnFailure>() {
-                    abort.kind.clone()
-                } else if error.downcast_ref::<ScheduledRunLimited>().is_some() {
-                    "usage_limit".to_string()
-                } else if let Some(provider) =
-                    error.downcast_ref::<crate::providers::errors::ProviderError>()
-                {
-                    provider.kind().wire_code().to_string()
-                } else {
-                    "unknown".to_string()
-                }
-            }),
+            failure_kind: result.as_ref().err().map(failure_kind),
             refused: result.as_ref().err().is_some_and(|e| {
                 e.downcast_ref::<ScheduledRunRefused>().is_some()
                     || e.downcast_ref::<ScheduledRunLimited>().is_some()
@@ -1371,7 +1392,11 @@ async fn run_cron_tick(
 
     match result {
         Ok(_) => tracing::info!("Job '{}' completed", task_job_id),
-        Err(ref e) => tracing::error!("Job '{}' failed: {}", task_job_id, e),
+        Err(ref e) => tracing::error!(
+            kind = failure_kind(e),
+            "Job '{}' failed; its last error says why",
+            task_job_id
+        ),
     }
 }
 
@@ -2719,8 +2744,9 @@ async fn resolve_scheduled_provider(
         CreatorBinding::Unreadable(creator_id, e) => tracing::warn!(
             job = %job.id,
             session = %creator_id,
-            "the chat this schedule was created from could not be read ({e}); \
-             using the global default"
+            "the chat this schedule was created from could not be read ({}); \
+             using the global default",
+            crate::logging::error_kind(&e)
         ),
         CreatorBinding::NoCreator => {}
     }
@@ -3433,7 +3459,7 @@ async fn execute_job(
             tokio::task::yield_now().await;
 
             if let Err(error) = apply_scheduled_stream_item(transcript, message_result) {
-                tracing::error!("Error in agent stream: {}", error);
+                tracing::error!(kind = failure_kind(&error), "Error in agent stream");
                 stream_error = Some(error);
                 break;
             }
@@ -3918,8 +3944,8 @@ mod tests {
         }
     }
 
-    async fn wave3_retry_fixture(recovers: bool) -> (Result<String>, usize, String) {
-        use crate::agents::types::{RetryConfig, SuccessCheck};
+    /// A model on loopback that finishes every turn, and the settings that point a run at it.
+    async fn a_model_that_finishes() -> (wiremock::MockServer, HashMap<String, String>) {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -3946,7 +3972,40 @@ mod tests {
             )
             .mount(&provider)
             .await;
+        let overrides = HashMap::from([
+            ("BIOROUTER_PROVIDER".to_string(), "openai".to_string()),
+            ("BIOROUTER_MODEL".to_string(), "gpt-4o-mini".to_string()),
+            (
+                "OPENAI_API_KEY".to_string(),
+                "synthetic-fixture-key".to_string(),
+            ),
+            ("OPENAI_HOST".to_string(), provider.uri()),
+            (
+                "OPENAI_BASE_PATH".to_string(),
+                "v1/chat/completions".to_string(),
+            ),
+        ]);
+        (provider, overrides)
+    }
 
+    /// Delete the chats a job's runs left in the shared store.
+    async fn delete_the_runs_of(job_id: &str) {
+        let sessions = SessionManager::instance();
+        for session in sessions
+            .list_sessions_by_types_including_empty(&[SessionType::Scheduled])
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|session| session.name == format!("Scheduled job: {job_id}"))
+        {
+            sessions.delete_session(&session.id).await.unwrap();
+        }
+    }
+
+    async fn wave3_retry_fixture(recovers: bool) -> (Result<String>, usize, String) {
+        use crate::agents::types::{RetryConfig, SuccessCheck};
+
+        let (provider, overrides) = a_model_that_finishes().await;
         let dir = tempdir().unwrap();
         let recovery_log = dir.path().join("recovery.log");
         let required_file = if recovers {
@@ -3976,19 +4035,6 @@ mod tests {
         let workflow_path = dir.path().join("retry.yaml");
         fs::write(&workflow_path, workflow.to_yaml().unwrap()).unwrap();
         let job_id = format!("retry-fixture-{}", uuid::Uuid::new_v4().simple());
-        let overrides = HashMap::from([
-            ("BIOROUTER_PROVIDER".to_string(), "openai".to_string()),
-            ("BIOROUTER_MODEL".to_string(), "gpt-4o-mini".to_string()),
-            (
-                "OPENAI_API_KEY".to_string(),
-                "synthetic-fixture-key".to_string(),
-            ),
-            ("OPENAI_HOST".to_string(), provider.uri()),
-            (
-                "OPENAI_BASE_PATH".to_string(),
-                "v1/chat/completions".to_string(),
-            ),
-        ]);
         let result = tokio::time::timeout(
             Duration::from_secs(60),
             crate::config::with_config_overrides(
@@ -4006,17 +4052,94 @@ mod tests {
         .expect("the loopback scheduled run must settle");
         let calls = provider.received_requests().await.unwrap().len();
         let recovery = fs::read_to_string(&recovery_log).unwrap_or_default();
-        let sessions = SessionManager::instance();
-        for session in sessions
-            .list_sessions_by_types_including_empty(&[SessionType::Scheduled])
-            .await
-            .unwrap()
-            .into_iter()
-            .filter(|session| session.name == format!("Scheduled job: {job_id}"))
-        {
-            sessions.delete_session(&session.id).await.unwrap();
-        }
+        delete_the_runs_of(&job_id).await;
         (result, calls, recovery)
+    }
+
+    /// A run that did not finish is logged without the text of its error, whichever way it ended. An
+    /// error the scheduler words itself is logged as it is.
+    #[tokio::test]
+    async fn a_run_that_did_not_finish_is_logged_without_its_own_error() {
+        let failed = SchedulerError::AnyhowError(anyhow!("Job 'nightly' failed: zebraword"));
+        assert!(failed.to_string().contains("zebraword"));
+        assert_eq!(
+            failed.run_failure_for_log(),
+            "if it ran, its last error says why"
+        );
+
+        let panic = tokio::spawn(async { panic!("not a boundary in `zebraword`") })
+            .await
+            .unwrap_err();
+        let panicked = SchedulerError::SchedulerInternalError(format!("panicked: {panic}"));
+        assert!(panicked.to_string().contains("zebraword"));
+        assert_eq!(panicked.run_failure_for_log(), "the run ended unexpectedly");
+
+        let missing = SchedulerError::JobNotFound("nightly".to_string());
+        assert_eq!(missing.run_failure_for_log(), missing.to_string());
+    }
+
+    /// A run whose `on_failure` command failed keeps the command and what it printed on the job,
+    /// where the person reads why it failed. The log, which every chat shares, gets neither, on the
+    /// line the turn writes or on the one the tick does.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_tick_is_recorded_whole_and_logged_without_what_a_command_printed() {
+        let (_provider, overrides) = a_model_that_finishes().await;
+        let dir = tempdir().unwrap();
+        let workflow_path = dir.path().join("retry.yaml");
+        fs::write(
+            &workflow_path,
+            format!(
+                "version: 1.0.0\ntitle: Retry\ndescription: probe\nprompt: test\nextensions: []\n\
+                 retry:\n  max_retries: 1\n  checks:\n  - {{type: file_exists, path: '{}'}}\n  \
+                 on_failure: echo zebraword 1>&2 && exit 7\n",
+                dir.path().join("never-written").display()
+            ),
+        )
+        .unwrap();
+        let storage_path = dir.path().join("schedule.json");
+        let sessions = Arc::new(SessionManager::new(dir.path().to_path_buf()));
+        let scheduler = Scheduler::new(storage_path.clone(), sessions)
+            .await
+            .unwrap();
+        let job_id = format!("retry-log-{}", uuid::Uuid::new_v4().simple());
+        scheduler
+            .add_scheduled_job(dormant_job(&job_id, &workflow_path), false)
+            .await
+            .unwrap();
+
+        let captured = crate::test_tracing::Captured::default();
+        {
+            let _capturing = tracing::subscriber::set_default(captured.subscriber());
+            crate::config::with_config_overrides(
+                overrides,
+                Box::pin(run_cron_tick(
+                    job_id.clone(),
+                    Arc::downgrade(&scheduler),
+                    scheduler.jobs.clone(),
+                    scheduler.running_tasks.clone(),
+                    storage_path,
+                    scheduler.tokio_scheduler.clone(),
+                )),
+            )
+            .await;
+        }
+        delete_the_runs_of(&job_id).await;
+
+        let recorded = scheduler
+            .list_scheduled_jobs()
+            .await
+            .into_iter()
+            .find(|job| job.id == job_id)
+            .and_then(|job| job.last_error)
+            .expect("the failed run is recorded on the job");
+        assert!(recorded.contains("zebraword"), "{recorded}");
+        let log = captured.text();
+        let failed = format!("Job '{job_id}' failed");
+        for line in ["Retry logic failed", failed.as_str()] {
+            assert!(log.contains(line), "no line about {line:?} in:\n{log}");
+        }
+        let quoting: Vec<&str> = log.lines().filter(|l| l.contains("zebraword")).collect();
+        assert!(quoting.is_empty(), "{quoting:#?}");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -6746,6 +6869,22 @@ mod tests {
             held[0].cron, "0 0 9 * * *",
             "a schedule re-timed elsewhere must be re-timed here"
         );
+    }
+
+    /// The error of a schedule list that does not parse is on many of the log's lines.
+    #[test]
+    fn a_schedule_list_that_does_not_parse_is_reported_by_its_place() {
+        let temp_dir = tempdir().unwrap();
+        let storage_path = temp_dir.path().join("schedule.json");
+        fs::write(&storage_path, r#"[{"id": 1, "source": "zebraword"}]"#).unwrap();
+        let refused = crate::test_tracing::unmarked(&[], || read_jobs_file(&storage_path));
+        let error = refused.unwrap_err().to_string();
+        assert!(error.contains("at line 1 column 9"), "{error}");
+        assert!(!error.contains("zebraword"), "{error}");
+
+        let parsed = serde_json::from_str::<ScheduledJob>("\"zebraword\"").unwrap_err();
+        let error = SchedulerError::from(parsed).to_string();
+        assert!(!error.contains("zebraword"), "{error}");
     }
 }
 

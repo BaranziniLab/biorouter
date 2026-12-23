@@ -71,8 +71,7 @@ use crate::conversation::message::{
 };
 use crate::conversation::tool_result_serde::call_tool_result;
 use crate::conversation::{
-    debug_conversation_fix, fix_conversation, has_native_replay_content, has_signed_reasoning,
-    Conversation,
+    fix_conversation, has_native_replay_content, has_signed_reasoning, Conversation,
 };
 use crate::managed::ManagedPolicy;
 use crate::mcp_utils::ToolResult;
@@ -3180,7 +3179,7 @@ async fn apply_sidecar_after_success(
     warn!(
         session_id,
         tool = tool_name,
-        "checklist update on a tool call was not applied in full: {e:#}"
+        "checklist update on a tool call was not applied in full"
     );
     // Every sidecar error already opens with "todo" and says what was and was
     // not applied.
@@ -3437,7 +3436,7 @@ fn configured_max_turns(raw: Option<serde_json::Value>) -> Option<u32> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if last.as_deref() != Some(shown.as_str()) {
         tracing::warn!(
-            "BIOROUTER_MAX_TURNS is set to {shown}, which is not a whole non-negative number; \
+            "BIOROUTER_MAX_TURNS is not a whole non-negative number; \
              using the unlimited default"
         );
         *last = Some(shown);
@@ -7475,7 +7474,10 @@ async fn run_background_compaction(
         }
         Ok(_) => {}
         Err(e) => {
-            warn!("BR-12: eager compaction failed for session {session_id}: {e}");
+            warn!(
+                "BR-12: eager compaction failed for session {session_id}: {}",
+                crate::logging::error_kind(&e)
+            );
         }
     }
 }
@@ -8919,7 +8921,8 @@ impl Agent {
             }
             Ok(Err(error)) => {
                 warn!(
-                    "provider rejected live steering; deferring to the next loop boundary: {error}"
+                    "provider rejected live steering; deferring to the next loop boundary: {}",
+                    crate::logging::provider_error(&error)
                 );
                 self.revert_in_flight_steers();
                 Ok(LiveAckLanding::Disabled)
@@ -9657,19 +9660,10 @@ impl Agent {
         working_dir: &std::path::Path,
         provider: &Arc<dyn Provider>,
     ) -> Result<ReplyContext> {
-        // BR-56: the pre-fix copy exists only to render the debug diff, so only pay
-        // for it when that log line will actually be emitted. The `Conversation`
-        // clone itself is now a refcount bump.
-        let unfixed_messages =
-            tracing::enabled!(tracing::Level::DEBUG).then(|| unfixed_conversation.clone());
         let (conversation, issues) = self.normalizer.normalize(unfixed_conversation);
         if !issues.is_empty() {
-            if let Some(unfixed) = &unfixed_messages {
-                debug!(
-                    "Conversation issue fixed: {}",
-                    debug_conversation_fix(unfixed.messages(), conversation.messages(), &issues)
-                );
-            }
+            // The issues name what was wrong and where, never what a message said.
+            debug!(session_id, ?issues, "Conversation issue fixed");
         }
         // Cheap now that the transcript is Arc-shared: this is the pre-turn
         // snapshot the retry path restores from.
@@ -11091,8 +11085,9 @@ impl Agent {
                 Err(e) => {
                     self.record_failed_compaction_spend(session_id, &e).await;
                     warn!(
-                        "Retry summarization for session {session_id} failed ({e}); continuing \
-                         in memory with the first compaction"
+                        "Retry summarization for session {session_id} failed ({}); continuing \
+                         in memory with the first compaction",
+                        crate::logging::error_kind(&e)
                     );
                     return Ok(OverflowCompactionSwap::unpersisted(compacted, usages));
                 }
@@ -11983,7 +11978,7 @@ impl Agent {
                      falling back to the session provider (exploration caps still apply)",
                     effort.as_str(),
                     provider.get_name(),
-                    e
+                    crate::logging::error_kind(&e)
                 );
                 Ok(None)
             }
@@ -13057,7 +13052,8 @@ impl Agent {
     }
 
     /// [`Self::dispatch_tool_call`] once the checklist sidecar is off the call.
-    #[instrument(skip(self, tool_call, request_id), fields(input, output))]
+    // `skip_all`: a span writes every argument it does not skip into the debug log.
+    #[instrument(skip_all, fields(session_id = %session.id))]
     #[allow(clippy::too_many_lines)]
     async fn dispatch_tool_call_after_sidecar(
         &self,
@@ -13689,12 +13685,13 @@ impl Agent {
                     // Single, always-on, structured record of every tool result:
                     // one info line per tool call keyed `target: "tool_result"`,
                     // carrying tool name, ok/error, and (on failure) the error
-                    // text. This is the one place every dispatched tool call's
-                    // outcome is inspectable regardless of extension, error
-                    // surface (a hard `Err(ErrorData)` OR an `Ok` result flagged
-                    // `is_error`), or interface (GUI/CLI). Kept cheap: the error
-                    // string is only materialised on the failure path. See
-                    // docs/agent-loop/tool-routing.md ("Tool-result logging").
+                    // code and how long its text is. The text itself is a tool
+                    // result, so it stays in the chat and out of the log. This
+                    // is the one place every dispatched tool call's outcome is
+                    // inspectable regardless of extension, error surface (a hard
+                    // `Err(ErrorData)` OR an `Ok` result flagged `is_error`), or
+                    // interface (GUI/CLI). See docs/agent-loop/tool-routing.md
+                    // ("Tool-result logging").
                     match &inner_result {
                         Err(e) => tracing::info!(
                             target: "tool_result",
@@ -13702,23 +13699,23 @@ impl Agent {
                             id = %exec_request_id,
                             ok = false,
                             dur_ms,
-                            error = %e.message,
+                            code = e.code.0,
+                            error_chars = e.message.chars().count(),
                             "tool call failed",
                         ),
                         Ok(r) if r.is_error == Some(true) => {
-                            let error_text = r
+                            let error_chars: usize = r
                                 .content
                                 .iter()
-                                .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
-                                .collect::<Vec<_>>()
-                                .join(" ");
+                                .filter_map(|c| c.as_text().map(|t| t.text.chars().count()))
+                                .sum();
                             tracing::info!(
                                 target: "tool_result",
                                 tool = %exec_tool_name,
                                 id = %exec_request_id,
                                 ok = false,
                                 dur_ms,
-                                error = %error_text,
+                                error_chars,
                                 "tool call returned error result",
                             );
                         }
@@ -14838,7 +14835,7 @@ impl Agent {
         }
     }
 
-    #[instrument(skip(self, user_message, session_config), fields(user_message))]
+    #[instrument(skip_all, fields(session_id = %session_config.id))]
     #[allow(clippy::too_many_lines)]
     pub async fn reply(
         &self,
@@ -15001,7 +14998,9 @@ impl Agent {
                 if let Some(invalid) =
                     e.downcast_ref::<crate::action_required_manager::InvalidElicitationAnswer>()
                 {
-                    tracing::info!("Elicitation response for {id} refused: {invalid}");
+                    tracing::info!(
+                        "Elicitation response for {id} refused: it does not fit the form"
+                    );
                     let notice = Message::assistant()
                         .with_system_notification(
                             SystemNotificationType::InlineMessage,
@@ -15179,8 +15178,9 @@ impl Agent {
                         ),
                         Err(e) => warn!(
                             session_id = %session_config.id,
-                            "could not rebind to the provider the session row names ({e}); \
-                             keeping the live provider"
+                            "could not rebind to the provider the session row names ({}); \
+                             keeping the live provider",
+                            crate::logging::error_kind(&e)
                         ),
                     }
                 }
@@ -17885,7 +17885,10 @@ impl Agent {
         {
             Ok(needed) => needed,
             Err(e) => {
-                debug!("mid-turn compaction check failed ({e}); not compacting");
+                debug!(
+                    "mid-turn compaction check failed ({}); not compacting",
+                    crate::logging::error_kind(&e)
+                );
                 false
             }
         };
@@ -17936,7 +17939,10 @@ impl Agent {
         {
             Ok(swap) => swap,
             Err(e) => {
-                warn!("mid-turn compaction failed for session {session_id}: {e}");
+                warn!(
+                    "mid-turn compaction failed for session {session_id}: {}",
+                    crate::logging::error_kind(&e)
+                );
                 events.push(AgentEvent::Message(inline_notice(
                     "Compaction did not complete. Continuing with the full history.",
                 )));
@@ -20390,7 +20396,10 @@ impl Agent {
                                     break;
                                 }
                                 Err(e) => {
-                                    error!("Compaction failed: {}", e);
+                                    error!(
+                                        "Compaction failed: {}",
+                                        crate::logging::error_kind(&e)
+                                    );
                                     break;
                                 }
                             }
@@ -20795,7 +20804,8 @@ impl Agent {
                                 }
                             }
                             Err(e) => {
-                                error!("Retry logic failed: {}", e);
+                                // The reason quotes the command and what it printed: for the chat.
+                                error!(session_id = %session_config.id, "Retry logic failed");
                                 yield AgentEvent::Message(
                                     assistant_text(format!("Retry logic encountered an error: {}", e))
                                 );
@@ -21510,7 +21520,10 @@ impl Agent {
             .maybe_update_name(session_id, Arc::clone(&provider))
             .await
         {
-            warn!("Failed to generate session description: {}", e);
+            warn!(
+                "Failed to generate session description: {}",
+                crate::logging::error_kind(&e)
+            );
         }
         if let Some(generation) = composite_generation {
             match self
@@ -22206,9 +22219,11 @@ impl Agent {
         let (result, usage) = workflow_provider
             .complete(&system_prompt, &provider_messages, &tools)
             .await
-            .map_err(|e| {
-                tracing::error!("Provider completion failed during workflow creation: {}", e);
-                e
+            .inspect_err(|e| {
+                tracing::error!(
+                    "Provider completion failed during workflow creation: {}",
+                    crate::logging::provider_error(e)
+                );
             })?;
         if let Some(session_id) = session_id {
             self.record_workflow_usage(session_id, workflow_provider.get_name(), &usage)
@@ -22394,8 +22409,12 @@ impl Agent {
             .and_then(|json| json.get("parameters"))
             .map(crate::workflow::parse_generated_parameters)
             .and_then(|(parameters, notes)| {
-                for note in notes {
-                    tracing::warn!("Generated workflow parameters: {note}");
+                if !notes.is_empty() {
+                    // Not the notes: one can quote the value the model wrote.
+                    tracing::warn!(
+                        parameters = notes.len(),
+                        "Generated workflow parameters were repaired or dropped"
+                    );
                 }
                 (!parameters.is_empty()).then_some(parameters)
             });
@@ -37698,6 +37717,13 @@ mod max_turns_setting_tests {
         );
         assert_eq!(configured_max_turns(Some(json!(true))), None);
         assert_eq!(configured_max_turns(Some(json!(3))), Some(3));
+    }
+
+    #[test]
+    fn a_limit_that_is_not_a_number_stays_out_of_the_log() {
+        crate::test_tracing::unmarked(&["BIOROUTER_MAX_TURNS is not a whole"], || {
+            assert_eq!(configured_max_turns(Some("zebraword".into())), None);
+        });
     }
 }
 

@@ -47,6 +47,18 @@ pub enum InspectionAction {
     Warn,
 }
 
+impl InspectionAction {
+    /// The action without the text it carries, which can quote the call it is about.
+    fn label(&self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Deny => "deny",
+            Self::RequireApproval(_) => "require_approval",
+            Self::Warn => "warn",
+        }
+    }
+}
+
 /// Trait for all tool inspectors
 #[async_trait]
 pub trait ToolInspector: Send + Sync {
@@ -304,7 +316,7 @@ impl ToolInspectionManager {
                 Err(e) => {
                     tracing::error!(
                         inspector_name = inspector.name(),
-                        error = %e,
+                        error = crate::logging::error_kind(&e),
                         "Tool inspector failed"
                     );
                     // Continue with other inspectors even if one fails
@@ -461,9 +473,8 @@ pub fn apply_inspection_results_to_permissions(
         tracing::info!(
             inspector_name = result.inspector_name,
             tool_request_id = %result.tool_request_id,
-            action = ?result.action,
+            action = result.action.label(),
             confidence = result.confidence,
-            reason = %result.reason,
             finding_id = ?result.finding_id,
             applied = ?strongest.get(result.tool_request_id.as_str()),
             "Applying inspection result"
@@ -1036,5 +1047,35 @@ mod tests {
             "an advisory Warn is not a permission verdict; req_2 stays approved"
         );
         assert_eq!(merged.approved[0].id, "req_2");
+    }
+
+    /// An inspector's error can quote the call, or a hook that failed on it.
+    #[test]
+    fn a_failed_inspector_is_logged_by_the_kind_of_its_error() {
+        struct Failing;
+        #[async_trait]
+        impl ToolInspector for Failing {
+            fn name(&self) -> &'static str {
+                "failing"
+            }
+            fn as_any(&self) -> &dyn std::any::Any {
+                self
+            }
+            async fn inspect(
+                &self,
+                _tool_requests: &[ToolRequest],
+                _messages: &[Message],
+                _biorouter_mode: BioRouterMode,
+                _session: &Session,
+            ) -> Result<Vec<InspectionResult>> {
+                anyhow::bail!("no zebraword")
+            }
+        }
+        let mut manager = ToolInspectionManager::new();
+        manager.add_inspector(Box::new(Failing));
+        let requests = [request("call-1")];
+        let session = Session::default();
+        let inspected = manager.inspect_tools(&requests, &[], BioRouterMode::Auto, &session);
+        crate::test_tracing::unmarked_after(&["Tool inspector failed"], inspected).unwrap();
     }
 }

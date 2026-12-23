@@ -1273,7 +1273,6 @@ where
                         .map(map_stop_reason);
 
                     if let Some(usage_data) = event.data.get("usage") {
-                        tracing::debug!("🔍 Anthropic message_delta usage data (cumulative): {}", serde_json::to_string_pretty(usage_data).unwrap_or_else(|_| format!("{:?}", usage_data)));
                         let delta_usage = get_usage(usage_data).unwrap_or_default();
                         tracing::debug!("🔍 Anthropic message_delta parsed usage: input_tokens={:?}, output_tokens={:?}, total_tokens={:?}",
                                 delta_usage.input_tokens, delta_usage.output_tokens, delta_usage.total_tokens);
@@ -1337,7 +1336,6 @@ where
                 "message_stop" => {
                     // Message finished, extract final usage if available
                     if let Some(usage_data) = event.data.get("usage") {
-                        tracing::debug!("🔍 Anthropic streaming usage data: {}", serde_json::to_string_pretty(usage_data).unwrap_or_else(|_| format!("{:?}", usage_data)));
                         let usage = get_usage(usage_data).unwrap_or_default();
                         tracing::debug!("🔍 Anthropic parsed usage: input_tokens={:?}, output_tokens={:?}, total_tokens={:?}",
                                 usage.input_tokens, usage.output_tokens, usage.total_tokens);
@@ -3259,5 +3257,21 @@ data: [DONE]
             "expected finish_reason == Some(\"stop\") on end_turn"
         );
         Ok(())
+    }
+
+    /// The counts are logged as they were read, not the object they came in.
+    #[test]
+    fn a_reply_that_reports_its_usage_is_logged_by_its_counts() {
+        use tokio_stream::StreamExt;
+
+        let usage = r#"{"input_tokens":7,"output_tokens":8,"note":"zebraword"}"#;
+        let lines = [
+            r#"data: {"type":"message_start","message":{"id":"m","model":"claude","usage":{"input_tokens":7,"output_tokens":1}}}"#.to_owned(),
+            format!(r#"data: {{"type":"message_delta","delta":{{"stop_reason":"end_turn"}},"usage":{usage}}}"#),
+            format!(r#"data: {{"type":"message_stop","usage":{usage}}}"#),
+        ];
+        let stream = tokio_stream::iter(lines.map(Ok));
+        let read = response_to_streaming_message_batching(stream, true).collect::<Vec<_>>();
+        crate::test_tracing::unmarked_after(&["output_tokens=Some(8)"], read);
     }
 }

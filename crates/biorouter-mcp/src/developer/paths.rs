@@ -42,10 +42,7 @@ async fn get_shell_path_async() -> Result<String> {
         if allowed.contains(&s.as_str()) {
             s
         } else {
-            tracing::warn!(
-                "$SHELL '{}' is not in allowed list, falling back to /bin/bash",
-                s
-            );
+            tracing::warn!("$SHELL is not in allowed list, falling back to /bin/bash");
             "/bin/bash".to_string()
         }
     };
@@ -80,8 +77,8 @@ async fn get_unix_path_async(shell: &str) -> Result<String> {
         .map_err(|e| anyhow::anyhow!("Failed to execute shell command: {}", e))?;
 
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow::anyhow!("Shell command failed: {}", stderr));
+        // The log gets this, and the person's start files can print anything.
+        return Err(anyhow::anyhow!("the shell ended with {}", output.status));
     }
 
     let path = String::from_utf8(output.stdout)
@@ -128,8 +125,8 @@ async fn get_windows_path_async(shell: &str) -> Result<String> {
     let output = output.map_err(|e| anyhow::anyhow!("Failed to execute shell command: {}", e))?;
 
     if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(anyhow::anyhow!("Shell command failed: {}", stderr));
+        // The log gets this, and the person's start files can print anything.
+        return Err(anyhow::anyhow!("the shell ended with {}", output.status));
     }
 
     let path = String::from_utf8(output.stdout)
@@ -202,5 +199,31 @@ mod tests {
         .await
         .expect("cancelling PATH discovery must kill and reap its shell child");
         cleanup.0 = None;
+    }
+
+    /// The setting is a path or a whole command, and the shell's start files can print anything.
+    #[test]
+    fn the_shell_that_is_asked_stays_out_of_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = dir.path().join("fake-shell");
+        crate::test_sandbox::write_executable(
+            &shell,
+            "#!/bin/sh\necho zebraword >&2\nexit 3\n",
+            0o700,
+        );
+        let refused = crate::test_tracing::unmarked_after(&[], async {
+            get_unix_path_async(shell.to_str().unwrap()).await
+        });
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "the shell ended with exit status: 3"
+        );
+
+        let _guard = env_lock::lock_env([("SHELL", Some("/opt/zebraword"))]);
+        crate::test_tracing::unmarked_after(
+            &["$SHELL is not in allowed list"],
+            get_shell_path_async(),
+        )
+        .unwrap();
     }
 }

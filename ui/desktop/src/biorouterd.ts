@@ -6,6 +6,7 @@ import { createServer } from 'net';
 import os from 'node:os';
 import path from 'node:path';
 import log from './utils/logger';
+import { errorKind, linkForLog } from './utils/logText';
 import { App } from 'electron';
 import { Buffer } from 'node:buffer';
 import { StringDecoder } from 'node:string_decoder';
@@ -297,7 +298,7 @@ export const externalBackendUrlFromEnv = (env: Record<string, string | undefined
 };
 
 const connectToExternalBackend = (workingDir: string, url: string): BiorouterdResult => {
-  log.info(`Using external biorouterd backend at ${url}`);
+  log.info(`Using external biorouterd backend at ${linkForLog(url)}`);
 
   const mockProcess = {
     pid: undefined,
@@ -540,7 +541,7 @@ async function inspectExistingDaemon(app: App, runtime: DaemonRuntime): Promise<
     try {
       version = await daemonVersion(runtime);
     } catch (error) {
-      return { kind: 'unusable', why: `its version could not be read (${String(error)})` };
+      return { kind: 'unusable', why: `its version could not be read (${errorKind(error)})` };
     }
     if (version !== appVersion)
       return {
@@ -827,7 +828,7 @@ async function startOrAttachBiorouterd(
     // loop, fatally aborting the Electron main process with no usable
     // diagnostic. Record the failure so checkServerStatus can surface it
     // through the normal startup error path instead.
-    log.error(`Failed to start biorouterd on port ${port} and dir ${dir}`, err);
+    log.error(`Failed to start biorouterd on port ${port} and dir ${dir}`, errorKind(err));
     // "error:" prefix matches checkServerStatus's fatal() predicate so the
     // startup probe short-circuits with a useful error rather than waiting
     // out the 10s status-poll timeout. Appended through the same bounded
@@ -901,7 +902,10 @@ async function startOrAttachBiorouterd(
         try {
           removeUserActionKey(wroteKeyFor);
         } catch (removeError) {
-          log.warn('Could not remove the saved user-action key of a failed start:', removeError);
+          log.warn(
+            'Could not remove the saved user-action key of a failed start:',
+            errorKind(removeError)
+          );
         }
       }
       const stopped = await stopFailedSharedStartup(biorouterdProcess);
@@ -928,7 +932,7 @@ async function startOrAttachBiorouterd(
         biorouterdProcess.kill?.();
       }
     } catch (error) {
-      log.error('Error while terminating biorouterd process:', error);
+      log.error('Error while terminating biorouterd process:', errorKind(error));
     }
   };
 
@@ -1018,7 +1022,7 @@ export const getBiorouterdBinaryPath = (app: Electron.App): string => {
         }
       }
     } catch (error) {
-      log.error(`Error checking path ${binPath}:`, error);
+      log.error(`Error checking path ${binPath}:`, errorKind(error));
     }
   }
 

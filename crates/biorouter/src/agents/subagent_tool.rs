@@ -4206,7 +4206,7 @@ pub(crate) async fn resolve_child_privacy(
                 let reason = default_worker::fallback_reason(&error);
                 tracing::info!(
                     worker = %worker.label(),
-                    %reason,
+                    reason = default_worker::fallback_reason_for_log(&error),
                     "a subagent runs on its chat's model, not the default worker model"
                 );
                 default_worker_note = Some(default_worker::fallback_note(&worker, &reason));

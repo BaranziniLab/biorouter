@@ -43,8 +43,6 @@ where
             let sanitized = sanitize_unicode_tags(original);
             if *original != sanitized {
                 tracing::info!(
-                    original = %original,
-                    sanitized = %sanitized,
                     removed_count = original.len() - sanitized.len(),
                     "Unicode Tags sanitized during Message deserialization"
                 );

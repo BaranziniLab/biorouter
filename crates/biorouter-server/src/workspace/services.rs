@@ -162,7 +162,10 @@ impl ServerWorkspaceServices {
             match state.get_agent(session_for_spawn.id.clone()).await {
                 Ok(agent) => agent.load_extensions_from_session(&session_for_spawn).await,
                 Err(e) => {
-                    tracing::warn!("workspace start_session: agent create failed: {e}");
+                    tracing::warn!(
+                        "workspace start_session: agent create failed: {}",
+                        biorouter::logging::error_kind(&e)
+                    );
                     vec![]
                 }
             }

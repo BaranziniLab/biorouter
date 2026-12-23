@@ -50,6 +50,22 @@ pub enum ExtensionManagerToolError {
     DeserializationError(#[from] serde_json::Error),
 }
 
+impl ExtensionManagerToolError {
+    /// The chat gets the whole error. The model's arguments and an extension's own launch error are
+    /// quoted in some of them, so the log gets the kind.
+    fn for_log(&self) -> String {
+        match self {
+            Self::UnknownTool { .. } => "no such tool".to_owned(),
+            Self::InvalidAction { .. } => "the action is neither enable nor disable".to_owned(),
+            Self::OperationFailed { .. } => "the operation failed".to_owned(),
+            Self::DeserializationError(error) => {
+                format!("the arguments are {}", crate::logging::json_error(error))
+            }
+            Self::ManagerUnavailable | Self::MissingParameter { .. } => self.to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ManageExtensionAction {
@@ -4124,8 +4140,11 @@ impl McpClientTrait for ExtensionManagerClient {
         match result {
             Ok(content) => Ok(CallToolResult::success(content)),
             Err(error) => {
-                // Log the error for debugging
-                error!("Extension manager tool '{}' failed: {}", name, error);
+                error!(
+                    "Extension manager tool '{}' failed: {}",
+                    name,
+                    error.for_log()
+                );
 
                 // Return proper error result with is_error flag set
                 Ok(CallToolResult {
@@ -8399,6 +8418,34 @@ mod tests {
             production,
             "extension_manager_extension.rs",
         );
+    }
+
+    /// The chat gets the whole error, and the model's own arguments can be in it.
+    #[test]
+    fn a_failed_manager_tool_is_logged_without_its_arguments() {
+        for arguments in [
+            serde_json::json!({ "action": "zebraword", "extension_name": "x" }),
+            serde_json::json!({ "action": "enable", "extension_name": "zebraword" }),
+        ] {
+            let call = async {
+                let (_dir, _em, client, session_id) = a_live_tool_client().await;
+                client
+                    .call_tool(
+                        MANAGE_EXTENSIONS_TOOL_NAME,
+                        arguments.as_object().cloned(),
+                        McpMeta::new(
+                            &session_id,
+                            CallCapability::for_test(ProviderTier::Public, true),
+                        ),
+                        CancellationToken::default(),
+                    )
+                    .await
+                    .unwrap()
+            };
+            let result = crate::test_tracing::unmarked_after(&["Extension manager tool"], call);
+            let shown = format!("{:?}", result.content);
+            assert!(shown.contains("zebraword"), "{shown}");
+        }
     }
 }
 

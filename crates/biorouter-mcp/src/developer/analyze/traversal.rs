@@ -98,21 +98,15 @@ impl<'a> FileTraverser<'a> {
         path: &Path,
         max_depth: u32,
     ) -> Result<Vec<PathBuf>, ErrorData> {
-        tracing::debug!(
-            "Collecting files from {:?} with max_depth {}",
-            path,
-            max_depth
-        );
-
         if max_depth == 0 {
-            tracing::warn!("Unlimited depth traversal requested for {:?}", path);
+            tracing::warn!("Unlimited depth traversal requested");
         }
 
         let mut remaining = MAX_ANALYSIS_ENTRIES;
         let files =
             self.collect_files_recursive(path, 0, max_depth, &mut HashSet::new(), &mut remaining)?;
 
-        tracing::info!("Collected {} files from {:?}", files.len(), path);
+        tracing::info!("Collected {} files", files.len());
         Ok(files)
     }
 
@@ -197,8 +191,6 @@ impl<'a> FileTraverser<'a> {
     where
         F: Fn(&Path) -> Result<AnalysisResult, ErrorData> + Sync,
     {
-        tracing::debug!("Collecting directory results from {:?}", path);
-
         // First collect all files to analyze
         let mut remaining = MAX_ANALYSIS_ENTRIES;
         let files_to_analyze =

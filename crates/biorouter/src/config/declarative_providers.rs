@@ -387,8 +387,11 @@ pub fn load_custom_providers(dir: &Path) -> Result<Vec<DeclarativeProviderConfig
         })
         .map(|path| {
             let content = std::fs::read_to_string(&path)?;
-            serde_json::from_str(&content)
-                .map_err(|e| anyhow::anyhow!("Failed to parse {}: {}", path.display(), e))
+            serde_json::from_str(&content).map_err(|e| {
+                // The parser's error stays the cause: the log takes the place from it.
+                let failed = format!("Failed to parse {}: {e}", path.display());
+                anyhow::Error::new(e).context(failed)
+            })
         })
         .collect()
 }
@@ -1147,5 +1150,17 @@ mod tests {
             );
             assert!(matches!(config.engine, ProviderEngine::OpenAI));
         }
+    }
+
+    #[test]
+    fn a_provider_file_that_does_not_parse_stays_out_of_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("mine.json"), r#"{"models": "zebraword"}"#).unwrap();
+        let error = load_custom_providers(dir.path()).unwrap_err();
+        assert!(error.to_string().contains("zebraword"), "{error}");
+        assert_eq!(
+            crate::logging::error_kind(&error),
+            "a value of the wrong kind at line 1 column 22"
+        );
     }
 }

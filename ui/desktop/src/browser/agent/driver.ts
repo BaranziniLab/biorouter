@@ -1,5 +1,6 @@
 import type { BrowserWindow, WebContents } from 'electron';
 import log from 'electron-log';
+import { errorKind } from '../../utils/logText';
 import {
   agentBrowserTab,
   agentBrowserTabByPanelId,
@@ -2720,7 +2721,7 @@ export async function runAgentBrowserOperation(
             ? failure.message
             : `The browser could not do that: ${error instanceof Error ? error.message : String(error)}`;
         if (!failure && !controller.signal.aborted)
-          log.warn('[BiorouterBrowser] agent operation failed:', String(error));
+          log.warn('[BiorouterBrowser] agent operation failed:', errorKind(error));
         return {
           ok: false,
           detail: reason,

@@ -180,21 +180,14 @@ fn parse_diff_content(diff_content: &str) -> Result<Vec<mpatch::Patch>, ErrorDat
     })
 }
 
-/// Reports partial failures from patch application
+/// Logs how many hunks of a patch did not find their context (matched at 70% similarity). A hunk is
+/// file content, so none is quoted.
 fn report_partial_failures(failed_hunks: &[String]) {
     if !failed_hunks.is_empty() {
-        let error_msg = format!(
-            "Some patches were only partially applied (fuzzy matching at 70% similarity):\n\n{}\n\n\
-            The files have been modified but some hunks couldn't find their context.\n\
-            This usually happens when:\n\
-            • The file has changed significantly from when the diff was created\n\
-            • Line numbers in the diff are incorrect\n\
-            • The context lines don't match exactly\n\n\
-            Review the changes and use 'undo_edit' if needed.",
-            failed_hunks.join("\n")
+        tracing::warn!(
+            hunks = failed_hunks.len(),
+            "Some hunks of a patch were not applied: their context was not found in the file"
         );
-
-        tracing::warn!("{}", error_msg);
     }
 }
 
@@ -783,11 +776,9 @@ pub(crate) async fn text_editor_replace_bounded(
                         .with_priority(0.2),
                 ]);
             }
-            Err(e) => {
-                tracing::debug!(
-                    "Editor API call failed: {}, falling back to string replacement",
-                    e
-                );
+            // Its text can hold the editor service's address and what the service answered.
+            Err(_) => {
+                tracing::debug!("Editor API call failed, falling back to string replacement");
                 // Fall through to traditional path below
             }
         }

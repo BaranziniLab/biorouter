@@ -81,7 +81,8 @@ fn api_error(
     status: StatusCode,
     error: impl std::fmt::Display,
 ) -> (StatusCode, Json<ResetErrorResponse>) {
-    tracing::error!("App data reset failed: {error}");
+    // The answer carries the reason, which can quote a setting.
+    tracing::error!(status = status.as_u16(), "App data reset failed");
     (
         status,
         Json(ResetErrorResponse {
@@ -697,5 +698,14 @@ mod tests {
             heard,
             ["reset-broken", "reset-one", "reset-two", "reset-unfinished"]
         );
+    }
+
+    #[test]
+    fn a_failed_reset_is_logged_by_its_status() {
+        let (_, answer) =
+            biorouter_mcp::test_tracing::unmarked(&["App data reset failed", "status=500"], || {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, "zebraword")
+            });
+        assert_eq!(answer.message, "zebraword");
     }
 }

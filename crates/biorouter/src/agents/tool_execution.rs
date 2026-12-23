@@ -421,20 +421,20 @@ impl Agent {
                     // honoured — the card below is shown as if no hook had run.
                     // (Its `additionalContext` / `systemMessage` were already
                     // staged above and still reach the turn.)
-                    Some(crate::hooks::HookDecision::Allow { reason }) if requires_a_human => {
+                    // A hook's reason is written about this call, so it is not logged.
+                    Some(crate::hooks::HookDecision::Allow { .. }) if requires_a_human => {
                         tracing::warn!(
                             counter.biorouter.non_delegable_approval_hook_ignored = 1,
                             tool_name = %tool_call.name,
                             tool_request_id = %request.id,
-                            reason = reason.as_deref().unwrap_or(""),
                             "PermissionRequest hook tried to auto-approve a security-raised \
                              approval; asking the user instead"
                         );
                     }
-                    Some(crate::hooks::HookDecision::Allow { reason }) => {
+                    Some(crate::hooks::HookDecision::Allow { .. }) => {
                         tracing::info!(
                             tool_name = %tool_call.name,
-                            reason = reason.as_deref().unwrap_or(""),
+                            tool_request_id = %request.id,
                             "PermissionRequest hook auto-approved tool call"
                         );
                         let (req_id, tool_result) = self.dispatch_model_tool_call(tool_call.clone(), request.id.clone(), cancellation_token.clone(), session, true).await;
@@ -454,7 +454,7 @@ impl Agent {
                     Some(crate::hooks::HookDecision::Deny { reason }) => {
                         tracing::info!(
                             tool_name = %tool_call.name,
-                            reason = %reason,
+                            tool_request_id = %request.id,
                             "PermissionRequest hook denied tool call"
                         );
                         if let Some(response_msg) = request_to_response_map.get(&request.id) {

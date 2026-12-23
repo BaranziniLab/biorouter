@@ -327,7 +327,10 @@ impl GithubCopilotProvider {
             let info = match self.refresh_api_info().await {
                 Ok(data) => data,
                 Err(err) => {
-                    tracing::warn!("failed to refresh api info: {}", err);
+                    tracing::warn!(
+                        "failed to refresh api info: {}",
+                        crate::logging::error_kind(&err)
+                    );
                     continue;
                 }
             };
@@ -366,7 +369,6 @@ impl GithubCopilotProvider {
             .error_for_status()?
             .text()
             .await?;
-        tracing::trace!("copilot token response: {}", resp);
         let info: CopilotTokenInfo = serde_json::from_str(&resp)?;
         Ok(info)
     }
@@ -376,7 +378,10 @@ impl GithubCopilotProvider {
             tracing::trace!("attempt {} to get access token", attempt + 1);
             match self.login().await {
                 Ok(token) => return Ok(token),
-                Err(err) => tracing::warn!("failed to get access token: {}", err),
+                Err(err) => tracing::warn!(
+                    "failed to get access token: {}",
+                    crate::logging::error_kind(&err)
+                ),
             }
         }
         Err(anyhow!("failed to get access token after 3 attempts"))
@@ -451,9 +456,6 @@ impl GithubCopilotProvider {
                 .json::<AccessTokenResponse>()
                 .await
                 .context("failed to parse response while polling for access token")?;
-            if resp.access_token.is_some() {
-                tracing::trace!("successful authorization: {:#?}", resp,);
-            }
             if let Some(access_token) = resp.access_token {
                 return Ok(access_token);
             } else if resp
@@ -467,7 +469,10 @@ impl GithubCopilotProvider {
                     MAX_ATTEMPTS
                 );
             } else {
-                tracing::debug!("unexpected response: {:#?}", resp);
+                tracing::debug!(
+                    code = crate::logging::reply_code(&serde_json::json!({ "error": resp.error })),
+                    "unexpected response while waiting for authorization"
+                );
             }
             tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
         }

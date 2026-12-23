@@ -469,29 +469,31 @@ impl Provider for DatabricksProvider {
         {
             Ok(resp) => resp,
             Err(e) => {
-                tracing::warn!("Failed to fetch Databricks models: {}", e);
+                tracing::warn!(
+                    "Failed to fetch Databricks models: {}",
+                    crate::logging::error_kind(&e)
+                );
                 return Ok(None);
             }
         };
 
         if !response.status().is_success() {
-            let status = response.status();
-            if let Ok(error_text) = response.text().await {
-                tracing::warn!(
-                    "Failed to fetch Databricks models: {} - {}",
-                    status,
-                    error_text
-                );
-            } else {
-                tracing::warn!("Failed to fetch Databricks models: {}", status);
-            }
+            let status = response.status().as_u16();
+            let body = response.json().await.unwrap_or_default();
+            tracing::warn!(
+                "Failed to fetch Databricks models: {}",
+                crate::logging::refusal(status, &body)
+            );
             return Ok(None);
         }
 
         let json: Value = match response.json().await {
             Ok(json) => json,
             Err(e) => {
-                tracing::warn!("Failed to parse Databricks API response: {}", e);
+                tracing::warn!(
+                    "Failed to parse Databricks API response: {}",
+                    crate::logging::request_error(&e)
+                );
                 return Ok(None);
             }
         };
@@ -559,6 +561,18 @@ impl EmbeddingCapable for DatabricksProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_model_list_is_logged_by_its_status_and_code() {
+        let text = crate::test_tracing::logged_when_the_model_list_is_refused(|host| {
+            let model = ModelConfig::new_or_fail(DATABRICKS_DEFAULT_MODEL);
+            DatabricksProvider::from_params(host, "fixture".into(), model).unwrap()
+        });
+        for why in ["HTTP 403 (code no_access)\n", "HTTP 502\n"] {
+            let line = format!("Failed to fetch Databricks models: {why}");
+            assert!(text.contains(&line), "no {line:?} in:\n{text}");
+        }
+    }
 
     #[test]
     fn default_model_is_listed_first() {

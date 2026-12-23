@@ -57,8 +57,6 @@ impl Settings {
         match result {
             Ok(settings) => Ok(settings),
             Err(err) => {
-                tracing::debug!("Configuration error: {:?}", &err);
-
                 // Handle both NotFound and missing field message variants
                 let error_str = err.to_string();
                 if error_str.starts_with("missing field") {

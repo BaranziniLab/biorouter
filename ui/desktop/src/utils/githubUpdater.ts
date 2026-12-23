@@ -7,6 +7,7 @@ import { createWriteStream } from 'fs';
 import { Readable, Transform } from 'stream';
 import { pipeline } from 'stream/promises';
 import log from './logger';
+import { errorTrace, linkForLog } from './logText';
 import { safeJsonParse } from './conversionUtils';
 import { biorouterVersion } from './biorouterVersion';
 
@@ -57,7 +58,7 @@ export class GitHubUpdater {
     const startTime = Date.now();
     try {
       log.info('=== GitHubUpdater: STARTING UPDATE CHECK ===');
-      log.info(`GitHubUpdater: API URL: ${this.apiUrl}`);
+      log.info(`GitHubUpdater: API: ${linkForLog(this.apiUrl)}`);
       log.info(`GitHubUpdater: Current app version: ${biorouterVersion(app)}`);
       log.info(`GitHubUpdater: Timestamp: ${new Date().toISOString()}`);
 
@@ -79,12 +80,10 @@ export class GitHubUpdater {
       clearTimeout(timeoutId);
       const fetchDuration = Date.now() - startTime;
       log.info(
-        `GitHubUpdater: GitHub API response status: ${response.status} ${response.statusText} (took ${fetchDuration}ms)`
+        `GitHubUpdater: GitHub API response status: ${response.status} (took ${fetchDuration}ms)`
       );
 
       if (!response.ok) {
-        const errorText = await response.text();
-        log.error(`GitHubUpdater: GitHub API error response: ${errorText}`);
         throw new Error(`GitHub API returned ${response.status}: ${response.statusText}`);
       }
 
@@ -194,16 +193,7 @@ export class GitHubUpdater {
         releaseUrl: release.html_url,
       };
     } catch (error) {
-      log.error('GitHubUpdater: Error checking for updates:', error);
-      log.error('GitHubUpdater: Error details:', {
-        message: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : 'No stack',
-        name: error instanceof Error ? error.name : 'Unknown',
-        code:
-          error instanceof Error && 'code' in error
-            ? (error as Error & { code: unknown }).code
-            : undefined,
-      });
+      log.error('GitHubUpdater: Error checking for updates:', errorTrace(error));
       return {
         updateAvailable: false,
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -219,7 +209,7 @@ export class GitHubUpdater {
     const downloadStartTime = Date.now();
     try {
       log.info('=== GitHubUpdater: STARTING DOWNLOAD ===');
-      log.info(`GitHubUpdater: Download URL: ${downloadUrl}`);
+      log.info(`GitHubUpdater: Downloading from: ${linkForLog(downloadUrl)}`);
       log.info(`GitHubUpdater: Version: ${latestVersion}`);
       log.info(`GitHubUpdater: Timestamp: ${new Date().toISOString()}`);
 
@@ -227,7 +217,7 @@ export class GitHubUpdater {
       const response = await fetch(downloadUrl);
       const fetchDuration = Date.now() - downloadStartTime;
       log.info(
-        `GitHubUpdater: Download response received in ${fetchDuration}ms - Status: ${response.status} ${response.statusText}`
+        `GitHubUpdater: Download response received in ${fetchDuration}ms - Status: ${response.status}`
       );
 
       if (!response.ok) {
@@ -372,12 +362,7 @@ export class GitHubUpdater {
     } catch (error) {
       const duration = Date.now() - downloadStartTime;
       log.error(`=== GitHubUpdater: DOWNLOAD FAILED after ${duration}ms ===`);
-      log.error('GitHubUpdater: Error downloading update:', error);
-      log.error('GitHubUpdater: Download error details:', {
-        message: error instanceof Error ? error.message : 'Unknown error',
-        stack: error instanceof Error ? error.stack : 'No stack',
-        name: error instanceof Error ? error.name : 'Unknown',
-      });
+      log.error('GitHubUpdater: Error downloading update:', errorTrace(error));
       return {
         success: false,
         error: error instanceof Error ? error.message : 'Unknown error',

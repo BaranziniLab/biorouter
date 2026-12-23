@@ -11,6 +11,7 @@ use tracing::warn;
 use super::event::HookEvent;
 use super::matcher::{self, InputMatcher};
 use crate::config::{Config, ConfigError};
+use crate::logging::yaml_error;
 
 /// File name of the project-level hooks file, relative to the session
 /// working directory.
@@ -122,6 +123,54 @@ impl HooksConfig {
     }
 }
 
+/// An event name that is not one of Biorouter's, for a log. Only what looks like a name is quoted: a
+/// key of the wrong mapping can be anything.
+fn unknown_event(name: &str) -> String {
+    if name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphabetic()) {
+        format!("unknown event '{name}'")
+    } else {
+        "an event whose name is not one word".to_owned()
+    }
+}
+
+/// Which part of an event's value is not what it should be, and what belongs there. A log gets this
+/// in place of the parser's error, which quotes what it found: a hook's command can hold a key.
+fn malformed_part(value: &serde_json::Value) -> String {
+    let Some(groups) = value.as_array() else {
+        return "its value is not a list of groups".to_owned();
+    };
+    let malformed = groups
+        .iter()
+        .zip(1..)
+        .find(|(group, _)| HookMatcherGroup::deserialize(*group).is_err());
+    let Some((group, number)) = malformed else {
+        return "a group is not of the right form".to_owned();
+    };
+    if !group.is_object() {
+        return format!("group {number} is not a mapping with `hooks`");
+    }
+    let Some(hooks) = group.get("hooks") else {
+        return format!("group {number} has no `hooks`");
+    };
+    let Some(hooks) = hooks.as_array() else {
+        return format!("`hooks` of group {number} is not a list");
+    };
+    match hooks
+        .iter()
+        .position(|hook| HookDefinition::deserialize(hook).is_err())
+    {
+        Some(index) => format!(
+            "hook {} of group {number} is neither `type: command` with a `command` nor \
+             `type: prompt` with a `prompt`, or its `timeout` is not a whole number of seconds",
+            index + 1
+        ),
+        None => format!(
+            "`matcher` of group {number} is not text, or its `input_matcher` is not text or a \
+             mapping of fields to text"
+        ),
+    }
+}
+
 // Unknown event names and malformed groups are skipped with a warning rather
 // than failing the whole config, so future event names stay forward-compatible.
 impl<'de> Deserialize<'de> for HooksConfig {
@@ -137,16 +186,17 @@ impl<'de> Deserialize<'de> for HooksConfig {
                 continue;
             }
             let Some(event) = HookEvent::from_str_opt(&key) else {
-                warn!("hooks config: unknown event '{}' ignored", key);
+                warn!("hooks config: {} ignored", unknown_event(&key));
                 continue;
             };
-            match serde_json::from_value::<Vec<HookMatcherGroup>>(value) {
+            match Vec::<HookMatcherGroup>::deserialize(&value) {
                 Ok(groups) => {
                     config.events.insert(event, groups);
                 }
-                Err(e) => {
-                    warn!("hooks config: invalid groups for event '{}': {}", key, e);
-                }
+                Err(_) => warn!(
+                    "hooks config: no hook of {event} from this file will run: {}",
+                    malformed_part(&value)
+                ),
             }
         }
         Ok(config)
@@ -160,7 +210,11 @@ pub fn load_global_config() -> HooksConfig {
         Ok(config) => config,
         Err(ConfigError::NotFound(_)) => HooksConfig::default(),
         Err(e) => {
-            warn!("hooks: failed to load global hooks config: {}", e);
+            warn!(
+                "hooks: no hook of the global configuration will run: {}. `hooks` is a mapping of \
+                 event names to lists of groups",
+                e.for_log()
+            );
             HooksConfig::default()
         }
     }
@@ -183,7 +237,11 @@ pub fn parse_project_hooks(contents: &str) -> Option<HooksConfig> {
         Ok(config) if !config.is_empty() => Some(config),
         Ok(_) => None,
         Err(e) => {
-            warn!("hooks: failed to parse project hooks file: {}", e);
+            warn!(
+                "hooks: no hook of {PROJECT_HOOKS_FILE} will run: {}. The file is a mapping of \
+                 event names to lists of groups",
+                yaml_error(&e)
+            );
             None
         }
     }
@@ -272,6 +330,74 @@ Stop:
         assert_eq!(config.events.len(), 1);
         assert!(config.events.contains_key(&HookEvent::Stop));
     }
+
+    /// A parser's error quotes the text it found, and a hook's command can hold a key. The log says
+    /// which event, which group and which hook, and what belongs there.
+    #[test]
+    fn a_malformed_hooks_entry_is_logged_by_its_place() {
+        let captured = crate::test_tracing::Captured::default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        tracing::subscriber::with_default(captured.subscriber(), || {
+            for (entry, _) in MALFORMED {
+                assert!(parse_project_hooks(entry).is_none(), "{entry}");
+            }
+            let global = HashMap::from([("HOOKS".to_owned(), "curl -H zebraword".to_owned())]);
+            let loaded = runtime
+                .block_on(crate::config::base::with_config_overrides(global, async {
+                    load_global_config()
+                }));
+            assert!(loaded.is_empty());
+        });
+
+        let text = captured.text();
+        for (entry, line) in MALFORMED {
+            assert!(text.contains(line), "{entry}: no {line:?} in:\n{text}");
+        }
+        let line = "no hook of the global configuration will run: a value is not of the kind it";
+        assert!(text.contains(line), "no {line:?} in:\n{text}");
+        assert!(!text.contains("zebraword"), "{text}");
+    }
+
+    const MALFORMED: &[(&str, &str)] = &[
+        (
+            "Stop: curl -H zebraword",
+            "no hook of Stop from this file will run: its value is not a list of groups",
+        ),
+        (
+            "PreCompact: [curl -H zebraword]",
+            "no hook of PreCompact from this file will run: group 1 is not a mapping with `hooks`",
+        ),
+        (
+            "PreToolUse: [{hooks: [{type: command, command: ok}]}, {command: zebraword}]",
+            "no hook of PreToolUse from this file will run: group 2 has no `hooks`",
+        ),
+        (
+            "PostToolUse: [{hooks: curl -H zebraword}]",
+            "no hook of PostToolUse from this file will run: `hooks` of group 1 is not a list",
+        ),
+        (
+            "SessionStart: [{hooks: [{type: command, command: ok}, curl -H zebraword]}]",
+            "no hook of SessionStart from this file will run: hook 2 of group 1 is neither",
+        ),
+        (
+            "SessionEnd: [{hooks: [{type: command, command: ok, timeout: zebraword}]}]",
+            "no hook of SessionEnd from this file will run: hook 1 of group 1 is neither",
+        ),
+        (
+            "Notification: [{matcher: [zebraword], hooks: []}]",
+            "no hook of Notification from this file will run: `matcher` of group 1 is not text",
+        ),
+        (
+            "curl -H zebraword: []",
+            "an event whose name is not one word ignored",
+        ),
+        (
+            "- curl -H zebraword",
+            "no hook of .biorouter/hooks.yaml will run: not the YAML it should be at line 1",
+        ),
+    ];
 
     #[test]
     fn malformed_group_is_skipped_not_fatal() {

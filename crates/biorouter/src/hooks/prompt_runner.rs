@@ -105,9 +105,13 @@ pub async fn run_prompt_hook_in_session(
         }
         Ok(Err(e)) => {
             return HookOutcome {
-                error: Some(format!("prompt hook provider error: {e}")),
+                // Logged by the dispatcher, and a provider's text can quote the request.
+                error: Some(format!(
+                    "prompt hook: {}",
+                    crate::logging::provider_error(&e)
+                )),
                 ..Default::default()
-            }
+            };
         }
         Err(_) => {
             return HookOutcome {
@@ -117,8 +121,14 @@ pub async fn run_prompt_hook_in_session(
         }
     };
 
-    debug!("hooks: prompt hook verdict for {}: {}", event, response);
-    match parse_verdict(&response) {
+    let verdict = parse_verdict(&response);
+    // The verdict, not the reply: a judge explains itself by quoting the chat.
+    debug!(
+        ok = ?verdict.as_ref().map(|verdict| verdict.ok),
+        response_chars = response.chars().count(),
+        "hooks: prompt hook verdict for {event}"
+    );
+    match verdict {
         Some(JudgeVerdict { ok: true, .. }) => HookOutcome::default(),
         Some(JudgeVerdict { ok: false, reason }) => HookOutcome {
             decision: Some(HookDecision::Deny {
@@ -127,9 +137,10 @@ pub async fn run_prompt_hook_in_session(
             ..Default::default()
         },
         None => HookOutcome {
+            // Logged by the dispatcher, so it says how much came back and not what.
             error: Some(format!(
-                "prompt hook returned unparseable verdict: {}",
-                response.chars().take(200).collect::<String>()
+                "prompt hook returned unparseable verdict ({} characters)",
+                response.chars().count()
             )),
             ..Default::default()
         },
@@ -177,5 +188,23 @@ mod tests {
     #[test]
     fn garbage_is_none() {
         assert!(parse_verdict("I think it's fine").is_none());
+    }
+
+    #[test]
+    fn a_refused_judge_is_reported_by_its_class() {
+        let judged = run_prompt_hook(
+            Arc::new(crate::test_tracing::Refusing),
+            HookEvent::PreToolUse,
+            "allow",
+            "{}",
+            Duration::from_secs(5),
+        );
+        let outcome = crate::test_tracing::unmarked_after(&[], judged);
+        let error = outcome.error.unwrap();
+        assert!(
+            error.starts_with("prompt hook: a provider error ("),
+            "{error}"
+        );
+        assert!(!error.contains(crate::test_tracing::MARKED), "{error}");
     }
 }

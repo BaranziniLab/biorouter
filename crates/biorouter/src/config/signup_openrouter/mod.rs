@@ -78,7 +78,10 @@ impl PkceAuthFlow {
         // Start the server in a background task
         tokio::spawn(async move {
             if let Err(e) = server::run_callback_server(code_tx, shutdown_rx).await {
-                eprintln!("Server error: {}", e);
+                tracing::warn!(
+                    "the sign-in callback server failed: {}",
+                    crate::logging::error_kind(&e)
+                );
             }
         });
 
@@ -91,31 +94,30 @@ impl PkceAuthFlow {
     }
 
     pub async fn exchange_code(&self, code: String) -> Result<String> {
+        self.exchange_code_at(OPENROUTER_TOKEN_URL, code).await
+    }
+
+    /// Nothing here prints: the desktop app keeps what the daemon prints in a log, and the code can
+    /// still be exchanged for a key.
+    async fn exchange_code_at(&self, url: &str, code: String) -> Result<String> {
         let client = Client::new();
 
         let request_body = TokenRequest {
-            code: code.clone(),
+            code,
             code_verifier: self.code_verifier.clone(),
             code_challenge_method: "S256".to_string(),
         };
 
-        eprintln!("Exchanging code for API key...");
-        eprintln!("Code: {}", code);
-        eprintln!("Code verifier length: {}", self.code_verifier.len());
-        eprintln!("Code challenge: {}", self.code_challenge);
-
-        let response = client
-            .post(OPENROUTER_TOKEN_URL)
-            .json(&request_body)
-            .send()
-            .await?;
+        let response = client.post(url).json(&request_body).send().await?;
 
         if !response.status().is_success() {
             let status = response.status();
             let error_text = response.text().await.unwrap_or_default();
-            eprintln!("Token exchange failed!");
-            eprintln!("Status: {}", status);
-            eprintln!("Error response: {}", error_text);
+            let body = serde_json::from_str(&error_text).unwrap_or_default();
+            tracing::warn!(
+                "OpenRouter refused the sign-in code: {}",
+                crate::logging::refusal(status.as_u16(), &body)
+            );
             return Err(anyhow!(
                 "Failed to exchange code: {} - {}",
                 status,
@@ -132,10 +134,10 @@ impl PkceAuthFlow {
         let auth_url = self.get_auth_url();
 
         println!("Opening browser for authentication...");
-        eprintln!("Auth URL: {}", auth_url);
+        println!("Auth URL: {}", auth_url);
 
         if let Err(e) = webbrowser::open(&auth_url) {
-            eprintln!("Failed to open browser automatically: {}", e);
+            tracing::warn!("could not open the browser for the sign-in: {e}");
             println!("Please open this URL manually: {}", auth_url);
         }
 
@@ -143,7 +145,6 @@ impl PkceAuthFlow {
         let code = self.start_server().await?;
 
         println!("Authorization code received. Exchanging for API key...");
-        eprintln!("Received code: {}", code);
 
         let api_key = self.exchange_code(code).await?;
 

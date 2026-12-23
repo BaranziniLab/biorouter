@@ -1406,7 +1406,7 @@ impl CodexProvider {
             Ok(Ok(response)) => Self::assert_subscription_auth(response.get("account")),
             Ok(Err(e)) => {
                 tracing::debug!(
-                    error = %e,
+                    error = crate::logging::provider_error(&e),
                     "codex app-server did not answer account/read; continuing without the \
                      subscription check"
                 );

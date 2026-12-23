@@ -1111,9 +1111,8 @@ impl DecisionInstaller {
             .await;
             match &outcome {
                 Ok(_) => tracing::info!(model = model.name, "decision model installed"),
-                Err(error) => {
-                    tracing::warn!(model = model.name, %error, "decision model install failed")
-                }
+                // Why is on the model's row. It can be what Ollama or the download's server said.
+                Err(_) => tracing::warn!(model = model.name, "decision model install failed"),
             }
             update(&slot, id, |job| match outcome {
                 Ok(_) => job.state = InstallState::Installed,
@@ -1188,8 +1187,8 @@ impl DecisionInstaller {
             let outcome = installing.await;
             match &outcome {
                 Ok(_) => tracing::info!(model = catalog.name, "local decision model installed"),
-                Err(error) => {
-                    tracing::warn!(model = catalog.name, %error, "local decision model install failed")
+                Err(_) => {
+                    tracing::warn!(model = catalog.name, "local decision model install failed")
                 }
             }
             update(&slot, id, |job| match outcome {

@@ -1461,7 +1461,10 @@ impl Drop for PreviousProviderSettings {
     fn drop(&mut self) {
         if self.armed {
             if let Err(error) = self.restore() {
-                tracing::warn!("could not put the previous provider settings back: {error}");
+                tracing::warn!(
+                    "could not put the previous provider settings back: {}",
+                    biorouter::logging::error_kind(&error)
+                );
             }
         }
     }

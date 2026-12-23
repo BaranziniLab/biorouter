@@ -1508,8 +1508,8 @@ impl ExtensionInstallTransaction {
                     // card, so these are unreachable by construction. Treating
                     // them as a refusal keeps the fail-safe direction if that
                     // ever changes.
-                    other => {
-                        warn!("Unexpected outcome for a credential card: {other:?}");
+                    _ => {
+                        warn!("A credential card was answered with an outcome it cannot have");
                         Ok(Collected::Cancelled)
                     }
                 }

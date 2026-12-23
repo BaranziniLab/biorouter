@@ -1,5 +1,6 @@
 import type { WebContents } from 'electron';
 import log from 'electron-log';
+import { errorKind } from '../../utils/logText';
 
 /**
  * The in-process CDP client of one browser tab (BB-11): `webContents.debugger`, attached when the
@@ -65,7 +66,7 @@ export class TabCdp {
       autoAttach: true,
       waitForDebuggerOnStart: false,
       flatten: true,
-    }).catch((error) => log.info('[BiorouterBrowser] no frame auto-attach:', String(error)));
+    }).catch((error) => log.info('[BiorouterBrowser] no frame auto-attach:', errorKind(error)));
   }
 
   detach(): void {
@@ -132,7 +133,7 @@ export class TabCdp {
       try {
         listener({ method, params, sessionId: sessionId || undefined });
       } catch (error) {
-        log.warn('[BiorouterBrowser] CDP listener failed:', String(error));
+        log.warn('[BiorouterBrowser] CDP listener failed:', errorKind(error));
       }
     }
   };

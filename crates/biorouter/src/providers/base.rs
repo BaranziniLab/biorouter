@@ -1070,9 +1070,9 @@ pub trait Provider: Send + Sync {
             Err(e) => {
                 if fast_config.model_name != model_config.model_name {
                     tracing::warn!(
-                        "Fast model {} failed with error: {}. Falling back to regular model {}",
+                        error_type = e.telemetry_type(),
+                        "Fast model {} failed. Falling back to regular model {}",
                         fast_config.model_name,
-                        e,
                         model_config.model_name
                     );
                     self.complete_with_model(&model_config, system, messages, tools)

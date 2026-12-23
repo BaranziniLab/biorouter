@@ -961,8 +961,9 @@ impl PendingUserActions {
             return ResolveOutcome::Unknown;
         }
         if !entry.request.accepts(&outcome) {
+            // Not the answer: it is what the person typed.
             debug!(
-                "Refusing a {outcome:?} for {id}, which asked for {}",
+                "Refusing an answer of the wrong kind for {id}, which asked for {}",
                 entry.request.describe()
             );
             return ResolveOutcome::Rejected;
@@ -972,10 +973,9 @@ impl PendingUserActions {
         if let (UserActionRequest::Elicitation(request), UserActionOutcome::Provided { data }) =
             (&entry.request, &outcome)
         {
-            if let Some(problem) =
-                crate::elicitation_answer::answer_problem(&request.requested_schema, data)
+            if crate::elicitation_answer::answer_problem(&request.requested_schema, data).is_some()
             {
-                debug!("Refusing an answer for {id}: {problem}");
+                debug!("Refusing an answer for {id} that does not fit its form");
                 return ResolveOutcome::Rejected;
             }
         }

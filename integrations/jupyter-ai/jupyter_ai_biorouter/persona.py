@@ -220,8 +220,10 @@ class BioRouterAcpPersona(BaseAcpPersona):
             return
         try:
             context = jupyter_context(self.parent.root_dir, self.get_chat_dir())
-        except Exception:
-            self.log.warning("Could not describe JupyterLab's folders.", exc_info=True)
+        except Exception as error:
+            # Its text can name the chat's file, so the log gets its kind.
+            kind = type(error).__name__
+            self.log.warning("Could not describe JupyterLab's folders: %s", kind)
             return
         if context != self._context_sent:
             self._context_sent = context

@@ -511,7 +511,7 @@ export function AppInner() {
   useEffect(() => {
     const handleOpenSharedSession = async (_event: IpcRendererEvent, ...args: unknown[]) => {
       const link = args[0] as string;
-      window.electron.logInfo(`Opening shared session from deep link ${link}`);
+      window.electron.logInfo('Opening shared session from a deep link');
       setIsLoadingSharedSession(true);
       setSharedSessionError(null);
       try {

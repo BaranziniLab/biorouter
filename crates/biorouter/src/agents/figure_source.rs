@@ -258,7 +258,10 @@ impl FigureCall {
                     }
                 }
             }
-            Err(error) => tracing::warn!("could not read a chat's figures: {error}"),
+            Err(error) => tracing::warn!(
+                "could not read a chat's figures: {}",
+                crate::logging::error_kind(&error)
+            ),
         }
         found
     }
@@ -283,7 +286,10 @@ impl FigureCall {
         let off = figure_looks::take_off(&call.sessions, &call.session_id, &id, &taken).await;
         if let Err(error) = off {
             // The page still shows what the person chose; only the next change finds it twice.
-            tracing::warn!("could not take a figure's chosen looks off: {error}");
+            tracing::warn!(
+                "could not take a figure's chosen looks off: {}",
+                crate::logging::error_kind(&error)
+            );
         }
     }
     fn finish_vega(&mut self, result: &mut CallToolResult) {

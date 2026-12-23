@@ -123,17 +123,15 @@ impl VeniceProvider {
             // Read response body for more details on error
             let error_body = response.text().await.unwrap_or_default();
 
-            // Log full error response for debugging
-            tracing::debug!("Full Venice error response: {}", error_body);
-
             // Try to parse the error response
-            if let Ok(json) = serde_json::from_str::<serde_json::Value>(&error_body) {
-                // Print the full JSON error for better debugging
-                println!(
-                    "Venice API error response: {}",
-                    serde_json::to_string_pretty(&json).unwrap_or_else(|_| json.to_string())
-                );
+            let error_json = serde_json::from_str::<Value>(&error_body).ok();
+            tracing::debug!(
+                status = status.as_u16(),
+                code = error_json.as_ref().and_then(crate::logging::reply_code),
+                "Venice returned an error"
+            );
 
+            if let Some(json) = &error_json {
                 // Check for tool support errors
                 if let Some(details) = json.get("details") {
                     // Specifically look for tool support issues
@@ -170,15 +168,15 @@ impl VeniceProvider {
             }
 
             // Use the common error mapping function
-            let error_json = serde_json::from_str::<Value>(&error_body).ok();
             return Err(map_http_error_to_provider_error(status, error_json));
         }
 
         let response_text = response.text().await?;
         serde_json::from_str(&response_text).map_err(|e| {
             ProviderError::RequestFailed(format!(
-                "Failed to parse JSON: {}\nResponse: {}",
-                e, response_text
+                "Venice's reply of {} bytes could not be read: {}",
+                response_text.len(),
+                crate::logging::json_error(&e)
             ))
         })
     }
@@ -343,6 +341,73 @@ mod tests {
             .mount(&server)
             .await;
         server
+    }
+
+    /// An error body can quote the request. The caller is told what it says, and the log keeps the
+    /// status and the code, when the code is one and not a sentence.
+    #[test]
+    fn an_error_body_stays_out_of_the_log() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for (code, logged) in [
+            (json!("invalid_request"), Some("code=\"invalid_request\"")),
+            (json!(4001), Some("code=\"4001\"")),
+            (json!("no such tool: zebraword"), None),
+        ] {
+            let captured = crate::test_tracing::Captured::default();
+            let error = tracing::subscriber::with_default(captured.subscriber(), || {
+                runtime.block_on(async {
+                    let server = MockServer::start().await;
+                    Mock::given(method("POST"))
+                        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                            "error": {"code": code, "message": "zebraword is not valid"},
+                            "details": {"request": "zebraword"},
+                        })))
+                        .mount(&server)
+                        .await;
+                    model_refresh_provider(&server)
+                        .post(VENICE_DEFAULT_BASE_PATH, &json!({}))
+                        .await
+                        .unwrap_err()
+                })
+            });
+            assert!(error.to_string().contains("zebraword"), "{error}");
+
+            let text = captured.text();
+            let line = text
+                .lines()
+                .find(|line| line.contains("Venice returned an error"))
+                .unwrap_or_else(|| panic!("no line about the error in:\n{text}"));
+            assert!(line.contains("status=400"), "{line}");
+            match logged {
+                Some(logged) => assert!(line.contains(logged), "{line}"),
+                None => assert!(!line.contains("code="), "{line}"),
+            }
+            assert!(!text.contains("zebraword"), "{text}");
+        }
+    }
+
+    /// A reply that is not JSON can quote the request, and the error about it is stored with the
+    /// chat and logged further up.
+    #[tokio::test]
+    async fn a_reply_that_is_not_json_stays_out_of_the_error() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<p>zebraword</p>"))
+            .mount(&server)
+            .await;
+        let error = model_refresh_provider(&server)
+            .post(VENICE_DEFAULT_BASE_PATH, &json!({}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("reply of 16 bytes could not be read: not valid JSON at line 1"),
+            "{error}"
+        );
+        assert!(!error.contains("zebraword"), "{error}");
     }
 
     async fn model_refresh_payload(server: &MockServer) -> Value {

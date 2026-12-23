@@ -491,7 +491,10 @@ impl InstalledStateSchema {
             }
             Err(e) => Some(format!(
                 "the app's surface.state_schema does not compile, so shared state writes are \
-                 checked against the structural caps only: {e}"
+                 checked against the structural caps only: {} at `{}`",
+                // The log gets this. Masked, it does not quote the schema.
+                e.masked(),
+                e.instance_path
             )),
         }
     }
@@ -7556,5 +7559,18 @@ mod tests {
         // With no receiver attached, it reports failure instead of panicking.
         drop(rx);
         assert!(!bridge.emit_frame(json!({ "x": 1 })));
+    }
+
+    /// The report is a line of the log.
+    #[test]
+    fn an_uncompilable_state_schema_is_reported_without_what_it_says() {
+        for broken in [
+            json!({ "properties": { "count": { "type": "zebraword" } } }),
+            json!({ "required": "zebraword" }),
+        ] {
+            let mut slot = InstalledStateSchema::default();
+            let report = slot.install(Some(&broken)).unwrap();
+            assert!(!report.contains("zebraword"), "{report}");
+        }
     }
 }

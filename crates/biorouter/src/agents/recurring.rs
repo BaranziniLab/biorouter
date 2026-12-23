@@ -720,7 +720,7 @@ impl Agent {
                 let id = rest.to_string();
                 tokio::spawn(async move {
                     if let Err(e) = scheduler.run_now_armed(&id, standing).await {
-                        tracing::error!("/schedule run '{}' failed: {}", id, e);
+                        tracing::error!("/schedule run '{id}' failed: {}", e.run_failure_for_log());
                     }
                 });
                 Ok(Some(Message::assistant().with_text(format!(
@@ -1516,6 +1516,36 @@ mod standing_tests {
                 format!("the list{end}")
             );
         }
+    }
+
+    /// A background run's reason can quote what the workflow holds. It is on the job, where the
+    /// person reads it, and the log says that the run failed.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_failed_schedule_run_is_logged_without_its_reason() {
+        let chat = chat(Some(ProviderTier::Private)).await;
+        let creator = row(&chat, None, true).await;
+        seed(&chat, "task-broken", &creator, false).await;
+        let source = job(&chat, "task-broken").await.unwrap().source;
+        std::fs::write(source, "prompt: probe\nretry: zebraword\n").unwrap();
+
+        let failed = "/schedule run 'task-broken' failed: if it ran, its last error says why";
+        let captured = crate::test_tracing::Captured::default();
+        {
+            let _capturing = tracing::subscriber::set_default(captured.subscriber());
+            let reply = say(&chat, "/schedule run task-broken").await;
+            assert!(reply.contains("Requested a background run"), "{reply}");
+            for _ in 0..200 {
+                if captured.text().contains("/schedule run 'task-broken'") {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+        let log = captured.text();
+        assert!(log.contains(failed), "{log}");
+        assert!(!log.contains("zebraword"), "{log}");
+        let recorded = job(&chat, "task-broken").await.unwrap().last_error.unwrap();
+        assert!(recorded.contains("zebraword"), "{recorded}");
     }
 
     /// `/schedule sessions <id>` filters rather than refuses, as `GET

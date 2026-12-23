@@ -7,6 +7,7 @@ use crate::knowledge::{
         RegistryEntry, SourceMeta,
     },
 };
+use crate::log_text::error_kind;
 use anyhow::{Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::Utc;
@@ -1184,14 +1185,17 @@ impl KnowledgeService {
             locks: Arc::new(DashMap::new()),
         };
         if let Err(e) = svc.resume_pending_import_cleanup() {
-            tracing::warn!("knowledge: could not recover an interrupted base publication: {e:#}");
+            tracing::warn!(
+                "knowledge: could not recover an interrupted base publication: {}",
+                error_kind(&e)
+            );
         }
         // Issue #56. Best-effort: `new` is infallible and a failure here must
         // not stop the app from opening. A root that never migrates reads every
         // base PUBLIC (the file is absent ⇒ "not migrated"), which is AR-2's
         // accepted direction, not a new one.
         if let Err(e) = svc.ensure_tiers_migrated() {
-            tracing::warn!("knowledge: could not migrate kb tiers: {e:#}");
+            tracing::warn!("knowledge: could not migrate kb tiers: {}", error_kind(&e));
         }
         svc
     }
@@ -2413,8 +2417,9 @@ impl KnowledgeService {
                 // So the log line has to carry the path: it is the only thing
                 // that tells a user with N bases which one to go and look at.
                 Err(err) => tracing::warn!(
-                    "knowledge: skipping a base whose manifest could not be read at {}: {err:#}",
-                    e.path.display()
+                    "knowledge: skipping a base whose manifest could not be read at {}: {}",
+                    e.path.display(),
+                    error_kind(&err)
                 ),
             }
         }
@@ -3746,10 +3751,13 @@ impl KnowledgeService {
             let invalidation = crate::knowledge::graph::invalidate_cache(&kb_root);
             match invalidation {
                 Ok(()) => tracing::warn!(
-                    "knowledge: could not rewrite the graph cache for '{kb_id}', removed the old cache: {e:#}"
+                    "knowledge: could not rewrite the graph cache for '{kb_id}', removed the old cache: {}",
+                    error_kind(&e)
                 ),
                 Err(invalidate_error) => tracing::warn!(
-                    "knowledge: could not rewrite the graph cache for '{kb_id}': {e:#}; stale cache removal also failed: {invalidate_error:#}"
+                    "knowledge: could not rewrite the graph cache for '{kb_id}': {}; stale cache removal also failed: {}",
+                    error_kind(&e),
+                    error_kind(&invalidate_error)
                 ),
             }
         }
@@ -8744,6 +8752,24 @@ mod tests {
         assert!(
             logs.contains("broken"),
             "the report must name the base whose manifest failed, got: {logs}"
+        );
+    }
+
+    #[test]
+    fn a_manifest_that_does_not_parse_stays_out_of_the_log() {
+        let (dir, svc) = svc();
+        svc.create_base("broken", "Broken", None).unwrap();
+        std::fs::write(
+            dir.path().join("broken").join("manifest.yaml"),
+            "zebraword\n",
+        )
+        .unwrap();
+        crate::test_tracing::unmarked(
+            &[
+                "whose manifest could not be read",
+                "not the YAML it should be",
+            ],
+            || svc.list_bases().unwrap(),
         );
     }
 

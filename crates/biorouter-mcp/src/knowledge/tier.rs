@@ -275,8 +275,9 @@ fn load(root: &Path) -> StoreState {
         Ok(store) => StoreState::Parsed(store),
         Err(e) => {
             tracing::error!(
-                "knowledge: {} is not parseable ({e}); every base reads PRIVATE until it is",
-                p.display()
+                "knowledge: {} is not parseable ({}); every base reads PRIVATE until it is",
+                p.display(),
+                crate::log_text::json_error(&e)
             );
             StoreState::Unreadable
         }
@@ -1620,5 +1621,16 @@ mod tests {
         assert_eq!(parsed["schema"], 2);
         assert_eq!(parsed["bases"]["omop"], "private");
         assert_eq!(parsed["affiliations"]["omop"][0], "ucsf");
+    }
+
+    #[test]
+    fn a_record_that_does_not_parse_stays_out_of_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = crate::knowledge::paths::kb_tiers_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "\"zebraword\"").unwrap();
+        crate::test_tracing::unmarked(&["is not parseable (a value of the wrong kind"], || {
+            load(dir.path())
+        });
     }
 }

@@ -226,7 +226,10 @@ impl Provider for LiteLLMProvider {
                 Ok(Some(model_names))
             }
             Err(e) => {
-                tracing::warn!("Failed to fetch models from LiteLLM: {}", e);
+                tracing::warn!(
+                    "Failed to fetch models from LiteLLM: {}",
+                    crate::logging::provider_error(&e)
+                );
                 Ok(None)
             }
         }
@@ -344,4 +347,37 @@ fn parse_custom_headers(headers_str: String) -> HashMap<String, String> {
         }
     }
     headers
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_model_list_is_logged_by_its_class() {
+        let ((), text) = crate::test_tracing::logged_by(async {
+            let server = wiremock::MockServer::start().await;
+            // Redirected to an address that nothing answers.
+            wiremock::Mock::given(wiremock::matchers::method("GET"))
+                .respond_with(
+                    wiremock::ResponseTemplate::new(302)
+                        .insert_header("location", "http://127.0.0.1:1/zebraword"),
+                )
+                .mount(&server)
+                .await;
+            let provider = LiteLLMProvider {
+                api_client: ApiClient::new(server.uri(), AuthMethod::Custom(Box::new(NoAuth)))
+                    .unwrap(),
+                base_path: String::new(),
+                model: ModelConfig::new_or_fail("m"),
+                name: "litellm".to_owned(),
+            };
+            assert_eq!(provider.fetch_supported_models().await.unwrap(), None);
+        });
+        assert!(
+            text.contains("Failed to fetch models from LiteLLM: a provider error"),
+            "{text}"
+        );
+        assert!(!text.contains("zebraword"), "{text}");
+    }
 }

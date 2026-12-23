@@ -6820,7 +6820,11 @@ impl WorkspaceClient {
         let rows = match crate::agents::subagent_roster::session_subagents(sm, session_id).await {
             Ok(roster) => roster.subagents,
             Err(e) => {
-                tracing::warn!(session_id, "subagent roster unreadable: {e}");
+                tracing::warn!(
+                    session_id,
+                    "subagent roster unreadable: {}",
+                    crate::logging::error_kind(&e)
+                );
                 Vec::new()
             }
         };

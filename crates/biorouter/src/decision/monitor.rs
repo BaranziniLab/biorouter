@@ -1856,7 +1856,8 @@ impl MonitorRegistry {
             Some(Err(error)) => {
                 tracing::warn!(
                     session_id,
-                    "could not read the chat's monitor state; no latch is restored: {error}"
+                    "could not read the chat's monitor state; no latch is restored: {}",
+                    crate::logging::json_error(&error)
                 );
                 entry.persisted = None;
                 return;
@@ -6421,5 +6422,12 @@ mod tests {
         assert!((spend - 0.26).abs() < 1e-9, "{spend}");
         assert_eq!(take_turn_decision_spend(turn), 0.0, "drained");
         super::super::turns::end_turn(session, turn);
+    }
+
+    #[test]
+    fn a_stored_state_that_does_not_parse_stays_out_of_the_log() {
+        crate::test_tracing::unmarked(&["could not read the chat's monitor state"], || {
+            MonitorRegistry::default().seed_persisted("s", Some("\"zebraword\""));
+        });
     }
 }

@@ -562,7 +562,8 @@ async fn restore_delegated_runtime_profile(
         Err(e) => {
             tracing::error!(
                 session_id,
-                "turn: failed to restore subagent runtime profile: {e}"
+                "turn: failed to restore subagent runtime profile: {}",
+                biorouter::logging::error_kind(&e)
             );
             evict_partially_restored_child(state, session_id).await;
             publish_turn_error(
@@ -651,7 +652,10 @@ async fn prepare_turn(
     let agent = match state.get_agent(session_id.to_string()).await {
         Ok(agent) => agent,
         Err(e) => {
-            tracing::error!("turn: failed to get session agent: {e}");
+            tracing::error!(
+                "turn: failed to get session agent: {}",
+                biorouter::logging::error_kind(&e)
+            );
             publish_turn_error(
                 session_id,
                 format!("Failed to get session agent: {e}"),
@@ -701,7 +705,8 @@ async fn prepare_turn(
     if let Err(e) = agent.restore_persisted_provider_if_missing(&session).await {
         tracing::error!(
             session_id,
-            "turn: failed to restore persisted provider: {e}"
+            "turn: failed to restore persisted provider: {}",
+            biorouter::logging::error_kind(&e)
         );
         abandon_prepared_turn(session_id, &agent).await;
         publish_turn_error(
@@ -1166,7 +1171,10 @@ async fn drive_turn_with_continuations<'a>(
                 {
                     tracing::error!("turn: failed to settle accepted interrupts: {settle}");
                 }
-                tracing::error!("turn: failed to continue the turn for a steer: {error:?}");
+                tracing::error!(
+                    "turn: failed to continue the turn for a steer: {}",
+                    biorouter::logging::error_kind(&error)
+                );
                 publish_turn_error(
                     session_id,
                     error.to_string(),
@@ -1333,7 +1341,10 @@ async fn report_reply_start_failure(
     turn_messages: (&Conversation, usize),
     outcome: &AtomicU8,
 ) {
-    tracing::error!("turn: failed to start reply stream: {error:?}");
+    tracing::error!(
+        "turn: failed to start reply stream: {}",
+        biorouter::logging::error_kind(error)
+    );
     // Before the terminal, so the child's chat says why the turn stopped first.
     let cancelled = cancel_token.is_cancelled();
     let stop_cause = note_child_turn_stop_cause(state, session_id, cancelled).await;
@@ -1696,7 +1707,10 @@ async fn publish_stream_failure(
             return;
         }
     }
-    tracing::error!("turn: stream error: {error}");
+    tracing::error!(
+        "turn: stream error: {}",
+        biorouter::logging::error_kind(&error)
+    );
     publish_turn_error(
         session_id,
         error.to_string(),
@@ -5035,5 +5049,36 @@ mod tests {
             .iter()
             .filter_map(|c| c.as_text())
             .any(|t| t.contains(needle))
+    }
+
+    /// The chat is told what went wrong. An error's text can quote the chat, so the log is not.
+    #[test]
+    fn a_failed_reply_stream_is_logged_by_the_kind_of_its_error() {
+        let sid = "stream-error-out-of-the-log";
+        let mut told = session_events::subscribe(sid);
+        let failed = async {
+            let stream = futures::stream::iter(vec![Err(anyhow::anyhow!("zebraword"))]);
+            drive_stream(
+                sid,
+                stream.boxed(),
+                (
+                    &CancellationToken::new(),
+                    &crate::state::TurnStopRecord::detached(true),
+                ),
+                &mut Conversation::new_unvalidated(Vec::new()),
+                None,
+                &mut Vec::new(),
+            )
+            .await
+        };
+        assert!(biorouter_mcp::test_tracing::unmarked_after(
+            &["turn: stream error: unknown"],
+            failed
+        ));
+        let mut answered = Vec::new();
+        while let Ok(event) = told.try_recv() {
+            answered.push(format!("{event:?}"));
+        }
+        assert!(answered.concat().contains("zebraword"), "{answered:?}");
     }
 }

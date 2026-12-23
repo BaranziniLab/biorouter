@@ -75,7 +75,7 @@ The diagnostics ZIP file contains several folders:
 diagnostics_abc123def.zip
 ├── logs/
 │   ├── llm_request.0.jsonl          # This session's own request logs
-│   ├── cli/<name>.log               # WARN and ERROR lines only
+│   ├── cli/<name>.log               # WARN and ERROR lines only; ACP's are <name>-acp.log
 │   └── server/<name>.log            # WARN and ERROR lines only
 ├── logs-summary.txt      # What the log sweep found, and what it left out
 ├── session.json          # Your session messages, in full
@@ -92,7 +92,7 @@ Broken out by kind:
 - **System information**: app version, operating system, architecture, provider, model, enabled extensions, timestamp.
 - **Session data**: your conversation, including every tool call and every tool response.
 - **Configuration**: your [configuration file](../configuration/config-file-reference.md), with any value whose key looks like a credential — and every value inside an extension's `envs` map — replaced.
-- **Log files**: this session's own LLM request logs, plus the tail of the CLI and daemon logs filtered to `WARN` and `ERROR`. `logs-summary.txt` always says how many of each were included and why any were left out, so an empty `logs/` is never ambiguous.
+- **Log files**: this session's own LLM request logs, plus the end of the newest command line, ACP and daemon logs that have a `WARN` or `ERROR` line, and only those lines. A log that a version before 1.96.1 wrote stays out, because it [can hold what a chat said](../security/log-files.md). To report a problem from before an update, make it happen again first. `logs-summary.txt` always says how many of each were included and why any were left out, so an empty `logs/` is never ambiguous.
 
 > **Warning.** `session.json` is **not** redacted. It carries your whole conversation — every message, every tool call, every tool response — and your working directory path. Only `config.yaml` is scrubbed. Read the bundle before sharing it, and treat it as you would the conversation itself.
 
@@ -174,7 +174,7 @@ When certain types of error occur in biorouter Desktop (such as failures to acti
 
 For issues not resolved by diagnostics:
 
-- **Session and system logs**: `~/.local/state/biorouter/logs/` on macOS and Linux (`%APPDATA%\UCSF\biorouter\data\logs` on Windows) — the LLM request logs at its root, and the CLI and daemon's own logs under `cli/` and `server/`. The desktop app's main-process log is separate, under Electron's own application-support directory. The bundle above collects the relevant ones under `logs/` and says in `logs-summary.txt` what it took.
+- **Session and system logs**: `~/.local/state/biorouter/logs/` on macOS and Linux (`%APPDATA%\UCSF\biorouter\data\logs` on Windows) — the LLM request logs at its root, and the CLI and daemon's own logs under `cli/` and `server/`. The desktop app's main-process log is separate, under Electron's own application-support directory. The bundle above collects the relevant ones under `logs/` and says in `logs-summary.txt` what it took. [Biorouter's own log files](../security/log-files.md) says what they hold, who can read them and how long they stay. An agent cannot open this folder, so save Diagnostics rather than asking a chat to read the logs.
 - **[Telemetry export](../configuration/environment-variables.md#observability)**: configure telemetry for performance analysis and production monitoring.
 
 ## Related documentation
