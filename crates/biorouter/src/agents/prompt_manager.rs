@@ -276,6 +276,11 @@ struct SystemPromptContext {
     /// WP-22). `None` in a private chat, with the master switch off, or when
     /// nothing private is enabled.
     privacy_withheld_note: Option<String>,
+    /// The chat's model is private and a tool that fills in a form is on the roster. A private
+    /// model used to stop at a clinical data entry form as if the data itself were secret; one
+    /// sentence says which values are its work and which stay with the person. It moves no check:
+    /// what a protected field is does not depend on the model.
+    private_form_entry: bool,
 }
 
 pub struct SystemPromptBuilder<'a, M> {
@@ -291,6 +296,7 @@ pub struct SystemPromptBuilder<'a, M> {
     tool_families: Option<&'a FamilyProjection>,
     context_available: bool,
     privacy_withheld_note: Option<String>,
+    private_model: bool,
     variant: PromptVariant,
     biorouter_mode: BioRouterMode,
 }
@@ -359,6 +365,13 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
         self
     }
 
+    /// Whether the chat's model is private. Pass `ExtensionsPromptView::private_model` from the
+    /// view whose `infos` went to [`Self::with_extensions`].
+    pub fn with_private_model(mut self, private: bool) -> Self {
+        self.private_model = private;
+        self
+    }
+
     pub fn with_hints(mut self, working_dir: &Path) -> Self {
         let config = Config::global();
         let hints_filenames = config
@@ -423,6 +436,7 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
             tool_families,
             context_available,
             privacy_withheld_note,
+            private_model,
             variant,
             biorouter_mode,
         } = self;
@@ -465,6 +479,7 @@ impl<'a> SystemPromptBuilder<'a, PromptManager> {
         }
         context.privacy_withheld_note =
             privacy_withheld_note.map(|note| sanitize_unicode_tags(&note));
+        context.private_form_entry &= private_model;
         let base_prompt = render_base_prompt(manager, variant, &context);
         append_system_prompt_extras(manager, base_prompt, hints, biorouter_mode)
     }
@@ -810,6 +825,8 @@ fn build_system_prompt_context(
             && (!info.tool_roster_known || !info.available_tools.is_empty())
     });
     let copilot_tools_available = copilot.is_some();
+    let private_form_entry =
+        copilot_tools_available || capability_has_tool(&capabilities, "browser", "browser_fill");
     let show_browser_fallback = !capability_has_tool(&capabilities, "browser", "browser_open")
         && !copilot.is_some_and(|info| {
             info.instructions
@@ -883,6 +900,8 @@ fn build_system_prompt_context(
         workspace_watch_call: None,
         todo_sidecar: false,
         privacy_withheld_note: None,
+        // Half of the answer: the builder adds whether the model is private.
+        private_form_entry,
     }
 }
 
@@ -1115,6 +1134,7 @@ impl PromptManager {
             tool_families: None,
             context_available: false,
             privacy_withheld_note: None,
+            private_model: false,
             variant: PromptVariant::Default,
             biorouter_mode: BioRouterMode::Auto,
         }
@@ -1913,6 +1933,36 @@ mod tests {
             .with_extension(capability_with_tools("computercontroller", &["list_apps"]))
             .build();
         assert_eq!(offered.matches("## computercontroller\n").count(), 1);
+    }
+
+    /// A private model that can fill in a form is told clinical data entry is its work, and which
+    /// values stay with the person. A public model is told nothing new, and neither is a chat
+    /// with no tool that fills in a form.
+    #[test]
+    fn a_private_chat_that_can_fill_in_a_form_is_told_which_values_are_its_work() {
+        const SENTENCE: &str = "This chat's model is private: entering the clinical data the \
+             person asked for is ordinary work.";
+        let manager = PromptManager::with_timestamp(DateTime::<Utc>::from_timestamp(0, 0).unwrap());
+        let copilot = || capability_with_tools("computercontroller", &["type_text"]);
+        let browser = || capability_with_tools("browser", &["browser_fill"]);
+        for (roster, private, expected) in [
+            (vec![browser()], true, 1),
+            (vec![copilot()], true, 1),
+            (vec![copilot(), browser()], true, 1),
+            (vec![], true, 0),
+            (vec![copilot(), browser()], false, 0),
+        ] {
+            let prompt = manager
+                .builder()
+                .with_extensions(roster.into_iter())
+                .with_private_model(private)
+                .build();
+            assert_eq!(prompt.matches(SENTENCE).count(), expected, "{prompt}");
+            assert_eq!(
+                prompt.contains("Passwords, codes and card numbers stay with the person."),
+                expected == 1
+            );
+        }
     }
 
     /// The pointer to webdocuments for a chat without the Biorouter Browser is said once,

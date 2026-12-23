@@ -1,4 +1,5 @@
 import type { DragMark } from './dragAffordance';
+import { protectedMark, type FieldAnswer } from './protectedRefusal';
 
 /**
  * A page as a compact accessibility tree with `@e` references (BB-12).
@@ -9,14 +10,16 @@ import type { DragMark } from './dragAffordance';
  *
  *   @e1 [searchbox] "Search" value="multiple sclerosis"
  *   @e6 [button] icon:"filter"
- *   @e7 [textbox] "Password" value="(hidden)"
+ *   @e7 [textbox] "Password" [person fills this: password field, filled]
  *     frame "Cookie settings" (https://consent.example)
  *     @e8 [button] "Accept all"
  *
  * By default it keeps interactive and landmark nodes and drops empty structure (agent-browser's
  * `-i -c`). A control with an empty or duplicated name gets a hint from the DOM, in this order:
- * `icon:`, `img:`, `testid:`, `name:`, `id:`, `in:` (the text of its row). Values of password,
- * verification code and card fields are never shown.
+ * `icon:`, `img:`, `testid:`, `name:`, `id:`, `in:` (the text of its row). The value of a
+ * protected field (`protectedField.ts`) is never shown, nor how long it is: only whether it is
+ * filled in. A field nobody could judge says `[value not read]`. An open dialog says its first
+ * sentence, because that is usually why nothing behind it can be used.
  *
  * Something a person would drag (AD-17) gets a line and a reference too, even when its role is
  * plain structure: `@e9 [draggable] "Write the report"`, or `[listitem] "Item 1" [draggable]`
@@ -64,6 +67,8 @@ export type SnapshotFrame = {
   title: string;
   nodes: AXNode[];
   dom: Map<number, DomFacts>;
+  /** The frame's protected fields by backend node id; null when the rule could not be asked. */
+  fields: Map<number, FieldAnswer> | null;
 };
 
 export type SnapshotOptions = {
@@ -205,37 +210,27 @@ const ROW_ROLES: ReadonlySet<string> = new Set([
   'treeitem',
 ]);
 
-export const PROTECTED_AUTOCOMPLETE: ReadonlySet<string> = new Set([
-  'current-password',
-  'new-password',
-  'one-time-code',
-  'cc-number',
-  'cc-csc',
-  'cc-exp',
-  'cc-exp-month',
-  'cc-exp-year',
-  'cc-name',
-  'cc-given-name',
-  'cc-family-name',
-  'cc-type',
+/** Roles whose value is shown. */
+const VALUE_ROLES: ReadonlySet<string> = new Set([
+  'textbox',
+  'searchbox',
+  'combobox',
+  'spinbutton',
+  'slider',
+  'textfield',
+  'date',
+  'datetime',
+  'inputtime',
 ]);
+
+/** Roles that interrupt the page: a snapshot says what they say. */
+const DIALOG_ROLES: ReadonlySet<string> = new Set(['dialog', 'alertdialog', 'alert']);
 
 const NAME_MAX = 200;
 const VALUE_MAX = 200;
 const HINT_MAX = 60;
 const URL_MAX = 300;
-
-/**
- * Whether a field holds a credential the agent may never type into or read (BB-13): a password
- * input, or a field whose `autocomplete` names a password, a one time code or a card value.
- */
-export function isProtectedField(facts: Pick<DomFacts, 'tag' | 'attributes'> | undefined): boolean {
-  if (!facts) return false;
-  const type = (facts.attributes.type ?? '').toLowerCase();
-  if (facts.tag === 'input' && type === 'password') return true;
-  const tokens = (facts.attributes.autocomplete ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-  return tokens.some((token) => PROTECTED_AUTOCOMPLETE.has(token));
-}
+const DIALOG_TEXT_MAX = 200;
 
 function str(value: AXValue | undefined): string {
   const raw = value?.value;
@@ -285,6 +280,10 @@ type Item =
       facts: DomFacts | undefined;
       rowName: string | null;
       interactive: boolean;
+      /** The rule's answer for a control whose value would be shown. */
+      field?: FieldAnswer;
+      /** What an open dialog says. */
+      says?: string;
       /**
        * A drag item or drop zone (AD-17): its role is shown as `draggable` or `dropzone` when the
        * real one says nothing.
@@ -319,7 +318,50 @@ export function buildSnapshot(
       start = frame.nodes.find((node) => !node.parentId) ?? frame.nodes[0];
     }
     if (!start) return;
+    /** Null for an ordinary field, and for anything whose value is not shown. */
+    const fieldOf = (node: AXNode): FieldAnswer => {
+      const id = node.backendDOMNodeId;
+      const known = id === undefined ? undefined : frame.fields?.get(id);
+      if (known) return known;
+      if (!VALUE_ROLES.has(roleOf(node).toLowerCase())) return null;
+      return !frame.fields || id === undefined || !frame.dom.has(id) ? 'unknown' : null;
+    };
+    // A scope inside a protected field shows the field, never the text it holds.
+    for (
+      let at: AXNode | undefined = start;
+      at;
+      at = at.parentId ? byId.get(at.parentId) : undefined
+    )
+      if (fieldOf(at)) start = at;
     const rowNames: Array<string | null> = [];
+
+    /** The first words of a dialog, without its controls and its own name. */
+    const dialogText = (dialog: AXNode, title: string): string => {
+      const said: string[] = [];
+      let length = 0;
+      const collect = (node: AXNode) => {
+        if (length > DIALOG_TEXT_MAX || fieldOf(node)) return;
+        const role = roleOf(node);
+        if (!node.ignored && INTERACTIVE_ROLES.has(role.toLowerCase())) return;
+        if (role === 'StaticText') {
+          const text = str(node.name).replace(/\s+/g, ' ').trim();
+          if (text && text !== title) {
+            said.push(text);
+            length += text.length + 1;
+          }
+          return;
+        }
+        for (const childId of node.childIds ?? []) {
+          const child = byId.get(childId);
+          if (child) collect(child);
+        }
+      };
+      for (const childId of dialog.childIds ?? []) {
+        const child = byId.get(childId);
+        if (child) collect(child);
+      }
+      return said.join(' ');
+    };
 
     const visit = (node: AXNode, level: number) => {
       if (options.maxDepth !== undefined && level > options.maxDepth) return;
@@ -342,6 +384,7 @@ export function buildSnapshot(
           ? facts.drag
           : undefined;
       let printed = false;
+      const field = ignored ? null : fieldOf(node);
 
       if (!ignored && facts?.frameId && frames.has(facts.frameId)) {
         const child = frames.get(facts.frameId)!;
@@ -366,6 +409,8 @@ export function buildSnapshot(
           facts,
           rowName: [...rowNames].reverse().find((row) => row) ?? null,
           interactive,
+          field,
+          says: DIALOG_ROLES.has(role) ? dialogText(node, name) : undefined,
           drag,
         });
         printed = true;
@@ -380,6 +425,7 @@ export function buildSnapshot(
           facts,
           rowName: null,
           interactive: false,
+          field,
           drag,
         });
         printed = true;
@@ -406,12 +452,15 @@ export function buildSnapshot(
             facts,
             rowName: null,
             interactive: false,
+            field,
           });
           printed = true;
         }
       }
 
       if (interactive && LEAF_CONTROL_ROLES.has(role.toLowerCase())) return;
+      // What is inside a protected field is its value, as text.
+      if (field) return;
       const isRow = ROW_ROLES.has(role) && name !== '';
       rowNames.push(isRow ? clean(name, 40) : null);
       for (const childId of node.childIds ?? []) {
@@ -513,28 +562,23 @@ function formatNode(
   }
   if (item.drag && item.role !== markRole(item.drag)) parts.push(`[${markRole(item.drag)}]`);
   const node = item.node;
-  const protectedField = isProtectedField(item.facts);
-  const valueRoles = new Set([
-    'textbox',
-    'searchbox',
-    'combobox',
-    'spinbutton',
-    'slider',
-    'textfield',
-    'date',
-    'datetime',
-    'inputtime',
-  ]);
-  if (valueRoles.has(item.role.toLowerCase())) {
-    const value = str(node.value);
-    if (protectedField) parts.push('value="(hidden)"');
-    else if (value) parts.push(`value="${clean(value, VALUE_MAX)}"`);
+  if (item.field) parts.push(protectedMark(item.field));
+  else if (VALUE_ROLES.has(item.role.toLowerCase())) {
+    // The browser reports the middle of the range for a slider that does not say where it stands.
+    const unset =
+      item.role === 'slider' &&
+      item.facts?.tag !== 'input' &&
+      item.facts?.attributes['aria-valuenow'] === undefined;
+    const value = unset ? '' : str(node.value);
+    if (value) parts.push(`value="${clean(value, VALUE_MAX)}"`);
+    else if (item.role === 'slider') parts.push('[value unknown]');
   }
   if (item.facts?.tag === 'select' && item.facts.options?.length) {
     const shown = item.facts.options.slice(0, 20).map((option) => clean(option, 40));
     const more = item.facts.options.length > 20 ? `|+${item.facts.options.length - 20}` : '';
     parts.push(`options="${shown.join('|')}${more}"`);
   }
+  if (item.says) parts.push(`says:"${clean(item.says, DIALOG_TEXT_MAX)}"`);
   const level = property(node, 'level');
   if (item.role === 'heading' && typeof level === 'number') parts.push(`[level=${level}]`);
   const checked = property(node, 'checked');

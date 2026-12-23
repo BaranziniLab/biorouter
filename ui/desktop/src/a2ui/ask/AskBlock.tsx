@@ -209,6 +209,7 @@ function OpenBlock({
     : [];
   const needsConfirmation = pending.length > 0;
   const ready = Object.keys(wrong).length === 0 && !needsConfirmation;
+  const skipOnly = ask.skipOnly === true;
   const canSend = state === 'open' || state === 'waiting';
   const waiting = state === 'waiting';
   const chips = useMemo(() => isChips(ask), [ask]);
@@ -233,7 +234,7 @@ function OpenBlock({
   }, []);
 
   const submit = (anyway = false) => {
-    if (!canSend || needsConfirmation) return;
+    if (!canSend || needsConfirmation || skipOnly) return;
     if (!ready) {
       setTried(true);
       const first = fields.find(({ name }) => wrong[name]);
@@ -351,7 +352,7 @@ function OpenBlock({
   const title = ask.title ?? (single ? ask.fields[0].label : undefined);
   // Words are drawn once: a lone field's label may be the title, a title may be the question that the
   // one field answers, and a table's columns name themselves.
-  const { type } = ask.fields[0];
+  const type = ask.fields[0]?.type;
   const asked = type !== 'boolean' && /\?\s*$/.test(ask.title ?? '');
   const titled = single && (!ask.title || asked || type === 'table');
   const titleId = `${base}title`;
@@ -452,18 +453,20 @@ function OpenBlock({
         </div>
       )}
       <div className="br-ask-actions">
-        <Button
-          type="button"
-          data-send=""
-          disabled={!canSend || !ready || busy}
-          onClick={() => submit(!!keyFrom)}
-        >
-          {keyFrom
-            ? KEY_PASTE_COPY.sendAnyway
-            : rows
-              ? `${COPY.send} ${rows} ${rows === 1 ? 'row' : 'rows'}`
-              : COPY.send}
-        </Button>
+        {!skipOnly && (
+          <Button
+            type="button"
+            data-send=""
+            disabled={!canSend || !ready || busy}
+            onClick={() => submit(!!keyFrom)}
+          >
+            {keyFrom
+              ? KEY_PASTE_COPY.sendAnyway
+              : rows
+                ? `${COPY.send} ${rows} ${rows === 1 ? 'row' : 'rows'}`
+                : COPY.send}
+          </Button>
+        )}
         {canSend && needsConfirmation && (
           <Button
             type="button"

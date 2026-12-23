@@ -33,9 +33,10 @@
 > it wrote; see "Free text" and "Here-documents" below. Since 2026-12-18 (wave 1e) a command or
 > script that captures the screen, reads which app or window is in front or fakes clicks or key
 > presses is refused in every chat, whether or not Biorouter Copilot is offered; see "Screen, front
-> app and fake input" below. Since 2026-12-23 an argument that holds text is known by every word of
-> its name and read word by word as written, whichever tool takes it, and a refusal names the
-> argument and the word; see "Free text" below.
+> app and fake input" below. Since 2026-12-22 the rule for the fields only a person fills in is
+> described and measured here; see "Fields only a person fills in" below. Since 2026-12-23 an
+> argument that holds text is known by every word of its name and read word by word as written,
+> whichever tool takes it, and a refusal names the argument and the word; see "Free text" below.
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -1198,7 +1199,18 @@ recognises credential material in a tool result and replaces the value with a ma
   JSON shape is, and `PGPASSWORD`, `MYSQL_PWD`, `REDISCLI_AUTH`, `SSHPASS` and
   `RCLONE_CONFIG_PASS` count as secret names beside the suffix rule;
 - provider tokens with unambiguous prefixes (`sk-ant-`, `sk-proj-`, `AIza`, `ghp_`,
-  `github_pat_`, `xox?-`, `hf_`);
+  `github_pat_`, `xox?-`, `hf_`, and since 2026-12-22 `glpat-`, `gsk_`, `xai-`, `sk_live_` and
+  `rk_live_`), and a signed web token (JWT);
+- since 2026-12-22, the same secret names assigned in R (`API_KEY <- "…"`), and a REDCap API token:
+  32 or 64 upper-case hex digits under a name that ends in `token`;
+- since 2026-12-22, a value that looks generated under a name that ends in `password`, `passwd`,
+  `passphrase`, `api key` or `private key`, in any case and spelling (`Password:`, `db_password`,
+  `x-api-key:`, `apiKey`), and under `Pwd` in a connection string (`;Pwd=…`). Generated means 8 to
+  200 characters with a letter and a digit. A value without quotes also has to mix three kinds of
+  characters or be 20 letters and digits;
+- since 2026-12-22, a value of 20 or more characters that mixes capitals, small letters and digits
+  under a name that ends in `client_secret`, `access_token`, `refresh_token` or `id_token` (`accessToken`
+  too);
 - since 2026-11-28, the password in a URL's user information (`https://user:token@host`,
   `postgres://app:pass@db`, and with its slashes JSON-escaped, `https:\/\/user:token@host`),
   keeping the user name and host, unless it is a placeholder (`password`, `${TOKEN}`, `<pass>`);
@@ -1211,6 +1223,19 @@ recognises credential material in a tool result and replaces the value with a ma
   -n` and `grep -rno` write it). A hex `key` beside other fields on one line, as in a cache entry,
   is left alone.
 
+Study data can have the shape of a credential, and a value withheld by mistake is a wrong answer
+nobody can see. Since 2026-12-22 these pass: a peptide that begins with the letters of an AWS key
+id (on a line that does not speak of AWS, a key or a credential), degrees under `CREDENTIALS`
+(`"MD, PhD"`, from a fixed list), and a subject number under a name that is only a study word and
+`TOKEN`, when it is written as that word or one letter and a number (`SUBJECT_TOKEN=SUBJ-0042`).
+Anything else under such a name is withheld. Quoted text under a name that is exactly `TOKEN` passes
+when it is a word, a phrase, a term such as `interleukin-6`, a date or a dose, because tables of
+clinical text name a column so. A `password` in lower or title case keeps a value that is a word, a
+reference, a placeholder, a file name or a sentence. The paired tests are
+`study_data_and_code_pass_untouched` and `secrets_in_the_shapes_research_code_uses_are_withheld`; the
+strings of a structured result are read by the same names
+(`a_structured_result_loses_the_same_values`).
+
 It runs inside the future `dispatch_tool_call` returns, so the agent loop, the Claude Code and
 Codex tool bridge (whose results never pass the agent loop's own output guardrail),
 `POST /agent/call_tool` and code execution's sub-calls all receive the redacted result. The served
@@ -1222,12 +1247,159 @@ result carries `_meta.biorouterSecretRedaction` (`{count, kinds}`); the agent lo
 a `[BIOROUTER GUARDRAIL]` line above the untrusted-data frame, and the daemon logs a warning that
 names the tool and the kinds — never a value. There is no switch.
 
+A result that was JSON is still JSON after its secrets are withheld. The quotes around a value stay in
+place, whatever the case of the name (`{"DB_PASSWORD":"[REDACTED:secret-value]"}`), and so do an
+escaped quote and the escaped line ends of a private key. The test is `every_json_result_still_parses`.
+
+## Fields only a person fills in
+
+The other half of keeping secrets from a model is not letting it type into, read or picture a field
+that holds one. One rule decides this for the [Biorouter Browser](../desktop-ui/built-in-browser.md#protected-fields-one-rule),
+for [Biorouter Copilot](../extensions/built-in/computer-controller.md#protected-fields) and for the
+questions Biorouter draws in a chat ([Asking](../a2ui/asking.md)). It looks at the kind of form first:
+
+- **Any form.** A password input, a masked field, a field marked for a card, a one time code or the
+  current password, and a field with its own show or hide button are protected.
+- **A sign-in, sign-up or password form, a verification step and a payment form** fail closed. Every
+  one-line box is protected unless it is plainly something else, such as a user name or an amount.
+- **Every other form** is for data entry. A field is protected only when its visible name as a whole
+  asks for a secret. A form that orders laboratory tests, registers a sample or records a two-factor
+  design is one of these.
+
+A desktop app tells the system which of its boxes is the password box. So when Copilot reads a window
+that has one, the kind of window alone does not protect another box whose name says that it is for
+something else: "Service name", "Type" and "Project code" beside "Password" can be filled in, in a sign-in
+window too. A box without a name of its own, or with one that does not say what it is for ("Code", "Again",
+"Enter the number"), is still judged by the kind of window. So is every box of a window that reports no
+password box, because the password may be shown there as text. Every other reason holds as before: a name
+that asks for a secret ("New password" shown as text), card details beside a card number, a show or hide
+button, and a password that is shown as text now. The browser does not read a page this way.
+
+A question drawn in a chat has no form around it to go by, and its answer is kept in the chat, so the
+words are stricter there. "Study PIN" and "Participant PIN" are ordinary fields of a page, where they are
+study numbers, and are refused in a drawn question. So is asking for a secret in a longer sentence ("Can I
+have your password so I can sign in?"), which counts on a page too. A question about habits ("How often
+do you change your password?") is ordinary on a page and refused in a chat. The list of English words
+that decided there until 1.96.1 still holds, with no exceptions, so harmless study questions such as "Pin
+site infection" and "Password policy" stay refused in a chat. The refusal names the question, so the agent
+can word it differently or ask the rest.
+
+### How the protected field rule was measured
+
+Until 1.96.1 the browser went by the marks on a field alone: a password input, or `autocomplete` with
+a password, a one time code or a card in it. REDCap writes `autocomplete="new-password"` on every text
+box, so every text box of such a form was refused. On 2026-12-22 the rule of commit `ad443c440` and the
+rule now were asked the same questions on the same pages in headless Chromium. The questions and pages
+are invented.
+
+| Asked | Set | Before | Now |
+|---|---|---|---|
+| Study questions refused, with REDCap's attributes, in forms of 1, 2, 3, 8 and 40 boxes | Kept, 562 questions (553 different ones) | 17,984 of 17,984 | 0 of 17,984 |
+| | Second, 200 questions | 6,400 of 6,400 | 32 of 6,400 |
+| Text boxes that ask for a secret and were missed, without a mark | Kept, 486 labels in 66 kinds of page | 486 | 0 |
+| | Second, 140 labels in 30 kinds of page | 140 | 1 |
+| The same boxes, marked `new-password` | Kept | 0 | 0 |
+| | Second | 0 | 1 |
+
+How to read it:
+
+- **Neither set is a clean test.** The rule was corrected with both, and the kept set has almost all of
+  the second in it. On its first run over the second set the rule refused 388 of 6,400 and missed 16 of
+  140 labels. Expect something between those figures and the ones above on pages nobody has tried.
+- **The boxes without a mark are plain text boxes on purpose.** The old rule knew no words, so it could
+  not find one of them. Password inputs were never missed, before or now.
+- **All 32 refusals are one question**, "Recovery phrase of the breathing test", under each program
+  name.
+- **The one label missed is "Publishable key"**, a key made to be public.
+- **The marks the old rule went by were checked one by one.** On every page of both sets, a password
+  input, `current-password`, `one-time-code` and each card mark give the same answer as before. One
+  case outside the sets differs by design: a user name box that a page marks `current-password` beside
+  its password box is no longer protected.
+- **A third set holds pages that only look like one of the three forms**, and pages that are one without
+  the usual words: a laboratory order under **Place order**, a two-factor design, a sample to register, a
+  long sign-in. The rule was written with it. Of 926 boxes in the first kind, 920 were judged wrongly
+  before and none is now. Of 259 boxes in the second, 37 were before and none is now.
+
+The sets hold wordings somebody thought of. So the names of 24 secrets were also put together with 23
+beginnings and 85 endings, 46,920 labels for each kind of form, all marked `new-password` and so all
+protected before. Most of them are odd, and many only speak of a secret, so these counts are no rate of
+errors. They show where the new rule lets go:
+
+| Form | Left alone now | What they are |
+|---|---|---|
+| Sign-in form, code step | 72 | "Time to enter your password or email" and the like |
+| Payment form | 64 | The same |
+| Data entry form | 14,658 | More than half begin with "Last time", "Duration" and other words for when or how long. The rest are two things in one label ("PIN and date"), "history", "count" or "hours" after the name, "CVC" (a catheter), and a PIN, a code or a card number with words the rule does not know as a note ("PIN last 4 digits") |
+| Question drawn in a chat | 0 of the 35,190 refused before | Nothing. Another 8,463 are refused only now |
+
+This is how "Password (change it after login)" and "PIN sent to your phone" were found, which both sets
+had missed.
+
+The words were also put to the questions Biorouter draws as they are written in the sets and in
+`cases.json`, last on 2026-12-23. Of 543 labels that ask for a secret, 300 were refused before and 490
+are now. Of the 702 other labels, study questions and names that the rule for a page leaves alone, 134
+were refused before and 141 are now: the same 134, and seven questions about habits in Spanish, French,
+German and Portuguese, which the old list could not read. `cases.json` holds many of them on purpose. Of
+the 553 different study questions of the kept set, 54 were refused before and 61 are now.
+
+One test in TypeScript and one in Rust check that every question the old list refuses is refused, with no
+exceptions. Each holds the list as it was in a copy of its own, and asks it of the words in `corpus.json`
+and `cases.json` and of over 100,000 put together from the list.
+
+The kept set is `corpus.json` in `crates/biorouter-mcp/src/protected_fields/`, without the breathing test
+and "Publishable key". Beside it, `cases.json` has the answers for single labels, forms and pages. The
+tests ask them of different readers:
+
+| Data | Asked of |
+|---|---|
+| Study questions of `corpus.json` | The browser's rule in Node and in headless Chromium, and the Rust rule Copilot uses |
+| Pages of `corpus.json` that ask for a secret | The browser's rule in headless Chromium only |
+| Words and forms of `cases.json` | The TypeScript rule and the Rust rule |
+| Pages of `cases.json` | The TypeScript rule only |
+
 ## Known gaps
 
 This is a safety net against mistakes and against a cooperative model being steered, not a
 boundary against a determined adversary — the same ruling that governs
 [privacy tiers](privacy-tiers.md).
 
+- **A `client_secret`, `access_token`, `refresh_token` or `id_token` in lower or mixed case** is
+  still shown when its value is under 20 characters, or has no capital, no small letter or no digit,
+  as a key of only hex digits has. In JSON the three tokens are withheld from 40 characters whatever
+  they are made of. What such OAuth fields show was decided on its own
+  (`oauth_shaped_values_main_shows_pass_untouched`).
+- **A password, passphrase, API key or private key in lower or title case that does not look
+  generated** is still shown, because code and prose say it in the same shape: one under 8
+  characters (`password: hunter2`), without a digit (`Password: correct horse`), with a space, with a
+  word such as "test", "key" or "pass" in it, or without quotes and made of only two kinds of
+  characters (`password: zebra-41` has three, `password: zebra4141` two).
+- **Other names** are not read: `auth`, and `pwd` outside a connection string, in any case; and
+  `secret`, `passcode`, `credentials` and `token` in lower or title case, unless a `token` is a
+  REDCap one in capitals.
+- **A secret told in a sentence** ("the password is …") is not read in a tool result. A bug report
+  leaves it out ([Reporting a bug](../agent-loop/bug-reporting.md)).
+- **A protected field** can still be missed. A field marked `new-password` whose visible name Biorouter
+  does not know as a secret is taken for an ordinary one in a data entry form, because that is how
+  REDCap marks every box. A form with an email box and **Sign in** but no password box that asks more
+  than three things the rule cannot place is judged as data entry. In a longer form with one password box,
+  the other boxes are judged by their own names. A text area is protected only when its own name asks for
+  a secret, in a sign-in form too. In a desktop window with a hidden password box, Copilot takes a second
+  password or a one time code shown as text for an ordinary box when its name does not say so in words the
+  rule knows ("Duo code").
+  In a data entry form, a question of five words or more that names a secret only as its subject ("Which
+  password did you use for the portal last year?") is ordinary, also when the study asks it to check who
+  somebody is. In a chat,
+  vague labels such as "Code", "Card" and "Enter the 6-digit code" are drawn as questions, as before. The
+  other way round, "Recovery phrase of the breathing test" is refused, and so is a surgical pin written in
+  capitals ("Tibial PIN"), because a name that ends in "PIN" is read as asking for one. "Pin type 1 or 2"
+  and "Pin type No. 2" are refused too, though "Pin type 2" is an ordinary field of a page. A page headed
+  "New participant PIN" or "NEW PIN SITE" can be taken for a password form when it asks only a few things.
+  Up to three boxes whose names the rule cannot place are then protected, also when the name is clear to a
+  person ("Pain score", "Quality"). A chat cannot draw a survey about passwords or PINs as a form: "How
+  often do you change your password?" is refused there, and so is a question that only sounds like it ("Is
+  there a family secret you never told?") or names a surgical pin or a study card ("Pin site infection",
+  "Study card number"). The agent can ask such a question in words. The browser's own limits are listed in
+  [Protected fields, one rule](../desktop-ui/built-in-browser.md#protected-fields-one-rule).
 - **An array assignment** (`A=(~/.aws/cred*)`, then `cat "$A"`) is not read as one. Its
   parentheses are read as a zsh glob qualifier and dropped, so the elements are never judged,
   though bash and zsh glob them and `$A` names the first. Found by reading on 2026-12-03, not yet
@@ -1375,6 +1547,8 @@ boundary against a determined adversary — the same ruling that governs
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard h1_ bb_23_ extension
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --test developer_guard_execution
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- secret_output extension_manager guardrails::tool_output
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- protected_fields a2ui computer_use
+(cd ui/desktop && npx vitest run src/browser/agent src/a2ui)
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- op_p0_03_
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard::declared brief1_
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- marketplace_declarations

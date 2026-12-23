@@ -1750,6 +1750,7 @@ impl Agent {
     ) -> Result<(
         Vec<crate::agents::extension::ExtensionInfo>,
         Option<String>,
+        bool,
         GuideSet,
     )> {
         // Prepare system prompt. The view's note names the enabled private
@@ -1759,6 +1760,7 @@ impl Agent {
         // coding-agent bridge's included.
         let extensions_view = self.extension_manager.get_extensions_prompt_view().await;
         let privacy_withheld_note = extensions_view.withheld_for_privacy;
+        let private_model = extensions_view.private_model;
         let mut extensions_info = extensions_view.infos;
         add_core_platform_capability(&mut extensions_info, prompt_tools);
         attach_effective_tool_rosters(&mut extensions_info, prompt_tools, tools);
@@ -1787,7 +1789,12 @@ impl Agent {
                 .await?;
             attach_skill_inventory(&mut extensions_info, &inventory);
         }
-        Ok((extensions_info, privacy_withheld_note, guides))
+        Ok((
+            extensions_info,
+            privacy_withheld_note,
+            private_model,
+            guides,
+        ))
     }
 
     pub(super) async fn prepare_tools_and_prompt_for_provider(
@@ -1885,7 +1892,7 @@ impl Agent {
 
         let prompt_tools = active_bridge_plan
             .map_or_else(|| effective_tools.as_slice(), |plan| plan.tools.as_slice());
-        let (extensions_info, privacy_withheld_note, guides) = self
+        let (extensions_info, privacy_withheld_note, private_model, guides) = self
             .prepare_extension_prompt(
                 session_id,
                 prompt_tools,
@@ -1929,6 +1936,7 @@ impl Agent {
             .with_extensions(extensions_info.into_iter())
             .with_tool_families(&projection)
             .with_privacy_withheld_note(privacy_withheld_note)
+            .with_private_model(private_model)
             .with_frontend_instructions(if tools.is_empty() {
                 None
             } else {

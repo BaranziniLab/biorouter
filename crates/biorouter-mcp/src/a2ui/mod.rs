@@ -4,6 +4,7 @@
 pub mod answer;
 mod express;
 mod project;
+mod secret_words;
 mod summary;
 pub mod tools;
 mod validate;
@@ -13,6 +14,7 @@ mod tests;
 
 use regex::Regex;
 use serde_json::{json, Value};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
@@ -42,9 +44,12 @@ const MAX_COMPONENTS: usize = 256;
 const MAX_DEPTH: usize = 32;
 
 type Checked<T> = Result<T, &'static str>;
+/// Why a view is not drawn. Owned only when it quotes the question that asks for a secret.
+type Refusal = Cow<'static, str>;
 
 /// Parse one tagged Express block, object, JSON list or JSON Lines group. Validate a
-/// whole group before publishing any of it. Errors never quote supplied data.
+/// whole group before publishing any of it. Errors quote no supplied data but the words of a
+/// question that asks for a secret.
 pub fn parse_messages(source: &str) -> Result<Vec<Value>, String> {
     if source.len() > MAX_BYTES {
         return Err("A2UI content exceeds 1 MiB.".into());
@@ -74,7 +79,7 @@ fn decode(source: &str) -> Checked<Vec<Value>> {
 pub fn summarize(messages: &[Value]) -> String {
     fold(messages)
         .map(|surfaces| summary::render(&surfaces))
-        .unwrap_or_else(project::unavailable)
+        .unwrap_or_else(|reason| project::unavailable(&reason))
 }
 
 /// [`summarize`] for an answer, whose other words are read as Markdown. There a line after a list
@@ -131,9 +136,9 @@ struct Surface {
     components: HashMap<String, Value>,
 }
 
-fn fold(messages: &[Value]) -> Checked<Vec<Surface>> {
+fn fold(messages: &[Value]) -> Result<Vec<Surface>, Refusal> {
     if messages.is_empty() || messages.len() > MAX_MESSAGES {
-        return Err("Expected 1 to 256 A2UI messages.");
+        return Err("Expected 1 to 256 A2UI messages.".into());
     }
     let mut surfaces: Vec<(&str, Surface)> = Vec::new();
     let mut input_budget = MAX_BYTES;
@@ -144,7 +149,7 @@ fn fold(messages: &[Value]) -> Checked<Vec<Surface>> {
             .as_object()
             .ok_or("Expected an A2UI message object.")?;
         if envelope.len() != 2 || message["version"] != "1.0" {
-            return Err("Expected one A2UI 1.0 operation.");
+            return Err("Expected one A2UI 1.0 operation.".into());
         }
         let (operation, body) = envelope
             .iter()
@@ -161,30 +166,30 @@ fn fold(messages: &[Value]) -> Checked<Vec<Surface>> {
             "updateComponents" => &["surfaceId", "components"],
             "updateDataModel" => &["surfaceId", "path", "value"],
             "deleteSurface" => &["surfaceId"],
-            _ => return Err("Unsupported A2UI operation."),
+            _ => return Err("Unsupported A2UI operation.".into()),
         };
         if !body
             .as_object()
             .is_some_and(|fields| fields.keys().all(|k| allowed.contains(&k.as_str())))
         {
-            return Err("Unexpected fields in an A2UI operation.");
+            return Err("Unexpected fields in an A2UI operation.".into());
         }
         let id = validate::id(&body["surfaceId"])?;
         let existing = surfaces.iter().position(|(key, _)| *key == id);
         if operation == "createSurface" {
             if existing.is_some() || surfaces.len() >= MAX_SURFACES {
-                return Err("Duplicate surface or too many A2UI surfaces.");
+                return Err("Duplicate surface or too many A2UI surfaces.".into());
             }
             if body["catalogId"] != CATALOG_ID
                 || body
                     .get("sendDataModel")
                     .is_some_and(|v| v.as_bool() != Some(false))
             {
-                return Err("Use the Biorouter catalog without data sharing.");
+                return Err("Use the Biorouter catalog without data sharing.".into());
             }
             let model = body.get("dataModel").cloned().unwrap_or_else(|| json!({}));
             if !model.is_object() {
-                return Err("A surface data model must be an object.");
+                return Err("A surface data model must be an object.".into());
             }
             validate::safe_json(&model, 0, false)?;
             let mut surface = Surface {

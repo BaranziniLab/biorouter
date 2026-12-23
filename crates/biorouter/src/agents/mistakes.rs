@@ -39,12 +39,13 @@
 //!
 //! ## What does not count as a mistake
 //!
-//! Only failures the model can actually learn from. A call the **user declined**,
-//! a call that needed approval in a run with **nobody to ask** (#543), and a call
-//! a **loop guard refused to run** are policy verdicts, not the model's failures:
+//! Only failures the model can actually learn from. A call the **user declined**
+//! or **nobody allowed**, a call that needed approval in a run with **nobody to
+//! ask** (#543), a **protected field** left to the person, and a call a **loop
+//! guard refused to run** are policy verdicts, not the model's failures:
 //! counting them would nudge the model for a decision it never made, and pile a
 //! second warning on top of the one BR-29/30/31 already sent. The reply loop
-//! drops guard denials by request id; the other two are dropped here by
+//! drops guard denials by request id; the others are dropped here by
 //! [`is_approval_refusal`].
 //!
 //! Everything is config-gated — `BIOROUTER_MISTAKE_STREAK_DETECTION=false` turns
@@ -56,7 +57,7 @@ use super::provider_recovery::{failure_reason, Repair, POLICY_STOP};
 use crate::agents::tool_errors::{InnerRefusal, ToolErrorKind};
 use crate::config::Config;
 use crate::providers::errors::ProviderError;
-use crate::tool_monitor::ToolOutcome;
+use crate::tool_monitor::{is_protected_field_refusal, ToolOutcome};
 
 /// Consecutive failed tool calls that earn the reflect-and-replan nudge.
 ///
@@ -451,15 +452,16 @@ impl MistakeTracker {
 
 /// Is this outcome a call refused at its approval rather than a failure of the
 /// model's? Either the *user* declined it, or nobody allowed it, or it needed a
-/// person's approval in a run that had nobody to ask (#543). Each already tells the
-/// model, in the tool result itself, what to do next; counting it as a mistake would
-/// nudge the model for a decision it did not make.
+/// person's approval in a run that had nobody to ask (#543), or the browser or Copilot
+/// left one protected field to the person. Each already tells the model, in the tool
+/// result itself, what to do next; counting it as a mistake would nudge the model for a
+/// decision it did not make.
 pub fn is_approval_refusal(outcome: &ToolOutcome) -> bool {
     outcome.failure.as_deref().is_some_and(|signature| {
         signature.starts_with(DECLINE_SIGNATURE_PREFIX)
             || signature.starts_with(NOT_ALLOWED_SIGNATURE_PREFIX)
             || signature.starts_with(UNATTENDED_SIGNATURE_PREFIX)
-    })
+    }) || is_protected_field_refusal(outcome)
 }
 
 /// The structured reflect-and-replan nudge. It does not tell the model *what* to

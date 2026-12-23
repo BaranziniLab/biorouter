@@ -34,8 +34,7 @@ import {
   DESCRIBE_TARGET_FUNCTION,
   ELEMENT_FACTS_FUNCTION,
   LOCATE_FUNCTION,
-  PROTECTED_DRAG_REFUSAL,
-  PROTECTED_FIELD_REFUSAL,
+  PAGE_SHOWS_FUNCTION,
   SET_VALUE_INPUT_TYPES,
   STABLE_BOX_FUNCTION,
   UNFILLABLE_INPUT_TYPES,
@@ -44,13 +43,26 @@ import {
   clickPoint,
   dropPointIn,
   isPlainLinkClick,
-  isProtectedInput,
   isStable,
   type Box,
   type ElementFacts,
 } from './actionability';
-import { TabCdp, type CdpEvent } from './cdp';
-import { parseChord, strokeForCharacter, type KeyStroke } from './keys';
+import { TabCdp, type CdpEvent, type IsolatedWorld } from './cdp';
+import { fieldsInClosedRoots, type ClosedField } from './closedRoots';
+import { onlyMoves, parseChord, strokeForCharacter, type KeyStroke } from './keys';
+import {
+  AGENT_WORLD,
+  CHECK_PROTECTED_FUNCTION,
+  HIDE_PROTECTED_FUNCTION,
+  MARK_PROTECTED_FUNCTION,
+  PROTECTED_FIELD_WORLD,
+  PROTECTED_WORDS,
+  WATCH_INSERT_FUNCTION,
+  WATCH_PROTECTED_FIELDS,
+  protectedWordRule,
+  type ProtectedField,
+} from './protectedField';
+import { protectedRefusal, type FieldAnswer, type ProtectedAct } from './protectedRefusal';
 import { READ_AS_MARKDOWN_FUNCTION } from './readPage';
 import { RefStore, fallbackMatch, type RefTarget } from './refs';
 import { buildSnapshot, type AXNode, type DomFacts, type SnapshotFrame } from './snapshot';
@@ -79,6 +91,9 @@ import {
  * - **Checked actions** (BB-13): references resolve through the stored `backendNodeId`, the
  *   target is scrolled into view, must be visible, enabled, stable and not covered, and is
  *   flashed with the inspector overlay before the input is dispatched.
+ * - **Protected fields** (BB-13): one rule (`protectedField.ts`) decides which fields only the
+ *   person fills. Every step that could put a value in one, change it or show it asks the rule
+ *   first, again just before each piece of input, and a rule that cannot be asked counts as yes.
  * - **Never the operating system focus.** Input goes through CDP into this web contents only;
  *   no operation focuses the view, moves the system cursor or raises the window.
  */
@@ -103,6 +118,10 @@ type TabState = {
   stopListening: () => void;
   /** Each child frame's address as last seen, so a reference into it is judged by its site. */
   frameUrls: Map<string, string>;
+  /** The sessions whose memory of password fields, from before the attach, was taken over. */
+  carried: Set<string | undefined>;
+  /** The field the agent wrote in last, until something else takes the focus. */
+  edited: { frameKey: string; backendNodeId: number } | null;
 };
 
 const tabStates = new WeakMap<WebContents, TabState>();
@@ -189,7 +208,8 @@ const SETTLE_START_MS = 500;
 const SNAPSHOT_BYTES_MAX = 96 * 1024;
 const VIEWPORT_LONG_SIDE = 1_568;
 const FULL_PAGE_MAX_CSS_HEIGHT = 8_000;
-const ISOLATED_WORLD = 'biorouter-agent';
+/** Leaving a field lets the page check it: a form's own check often runs a moment after. */
+const LEAVE_FIELD_MS = 100;
 
 class OpFailure extends Error {
   constructor(
@@ -267,7 +287,7 @@ function fitText(text: string, maxChars: number): { text: string; cut: boolean }
 function stateFor(contents: WebContents): TabState {
   let state = tabStates.get(contents);
   if (state) return state;
-  const cdp = new TabCdp(contents);
+  const cdp = new TabCdp(contents, { source: WATCH_PROTECTED_FIELDS, worldName: AGENT_WORLD });
   const refs = new RefStore();
   const created: TabState = {
     cdp,
@@ -279,6 +299,8 @@ function stateFor(contents: WebContents): TabState {
     download: null,
     stopListening: () => undefined,
     frameUrls: new Map(),
+    carried: new Set(),
+    edited: null,
   };
   created.stopListening = cdp.on((event: CdpEvent) => onCdpEvent(created, contents, event));
   contents.once('destroyed', () => {
@@ -298,6 +320,7 @@ function onCdpEvent(state: TabState, contents: WebContents, event: CdpEvent): vo
     const url = contents.isDestroyed() ? '' : contents.getURL();
     if (!frame.parentId && !event.sessionId) {
       state.mainNavigations += 1;
+      state.edited = null;
       state.refs.invalidateAll(url);
     } else {
       state.refs.invalidateFrame(frame.id, url);
@@ -314,6 +337,97 @@ function onCdpEvent(state: TabState, contents: WebContents, event: CdpEvent): vo
   } else if (event.method === 'Page.javascriptDialogClosed') {
     state.dialog = null;
   }
+}
+
+/**
+ * Take control of the tab, and take over what is remembered of its password fields. The panel
+ * watches a page's password inputs from the moment it is ready, long before an agent looks at it
+ * (`embeddedBrowser.ts`), in an isolated world of its own, and this driver did in the world it
+ * had before developer tools took the debugger away. Those elements are marked in the world the
+ * driver asks the rule in now. Elements only: their values are never read.
+ */
+async function attachTab(state: TabState): Promise<void> {
+  if (!state.cdp.isAttached) state.carried.clear();
+  await state.cdp.attach();
+  await carryAll(state, undefined);
+}
+
+/** The same for one session: the page's own, or that of a frame of another site. */
+async function carryAll(state: TabState, sessionId: string | undefined): Promise<void> {
+  const { cdp, carried } = state;
+  if (carried.has(sessionId)) return;
+  // A frame's worlds are reported before this answers.
+  if (sessionId) await cdp.send('Runtime.enable', {}, sessionId);
+  for (const [key, world] of [...cdp.isolatedWorlds]) {
+    if (world.sessionId !== sessionId) continue;
+    try {
+      await carryRemembered(state, world);
+    } catch (error) {
+      // A document that went away took its fields with it. Anything else is not known.
+      if (cdp.isolatedWorlds.has(key)) throw error;
+    }
+  }
+  carried.add(sessionId);
+}
+
+async function carryRemembered(state: TabState, world: IsolatedWorld): Promise<void> {
+  const { cdp } = state;
+  const { contextId, sessionId, frameId } = world;
+  const found = await cdp.send<{ result: { objectId?: string } }>(
+    'Runtime.evaluate',
+    {
+      expression: `(() => {
+        const known = globalThis[Symbol.for('biorouter.protectedFields')];
+        const fields = known && known.document === document ? known.api.remembered() : [];
+        return fields.length > 0 ? fields : null;
+      })()`,
+      contextId,
+      returnByValue: false,
+    },
+    sessionId
+  );
+  if (!found.result.objectId) return;
+  const agent = await cdp.send<{ executionContextId: number }>(
+    'Page.createIsolatedWorld',
+    { frameId, worldName: AGENT_WORLD, grantUniveralAccess: false },
+    sessionId
+  );
+  if (agent.executionContextId === contextId) return;
+  for (const objectId of await itemsOf(cdp, found.result.objectId, sessionId)) {
+    const { node } = await cdp.send<{ node: { backendNodeId: number } }>(
+      'DOM.describeNode',
+      { objectId },
+      sessionId
+    );
+    const resolved = await cdp.send<{ object: { objectId?: string } }>(
+      'DOM.resolveNode',
+      { backendNodeId: node.backendNodeId, executionContextId: agent.executionContextId },
+      sessionId
+    );
+    await cdp.send(
+      'Runtime.callFunctionOn',
+      {
+        objectId: resolved.object.objectId,
+        functionDeclaration: MARK_PROTECTED_FUNCTION,
+        returnByValue: true,
+      },
+      sessionId
+    );
+  }
+}
+
+/** The object id of each item of an array in the page. */
+async function itemsOf(
+  cdp: TabCdp,
+  objectId: string,
+  sessionId: string | undefined
+): Promise<string[]> {
+  const { result } = await cdp.send<{
+    result: Array<{ name: string; value?: { objectId?: string } }>;
+  }>('Runtime.getProperties', { objectId, ownProperties: true }, sessionId);
+  return result
+    .filter((entry) => /^\d+$/.test(entry.name) && entry.value?.objectId)
+    .map((entry) => entry.value!.objectId!);
 }
 
 /** Tests only: forget every chat's current tab. */
@@ -438,10 +552,11 @@ async function worldFor(ctx: Context, frameKey: string): Promise<number> {
   const cached = ctx.worlds.get(frameKey);
   if (cached !== undefined) return cached;
   const sessionId = sessionForFrame(ctx, frameKey);
+  if (sessionId) await carryAll(ctx.state, sessionId);
   const frameId = frameKey === 'main' || sessionId ? await mainFrameId(ctx, sessionId) : frameKey;
   const world = await ctx.state.cdp.send<{ executionContextId: number }>(
     'Page.createIsolatedWorld',
-    { frameId, worldName: ISOLATED_WORLD, grantUniveralAccess: false },
+    { frameId, worldName: AGENT_WORLD, grantUniveralAccess: false },
     sessionId
   );
   ctx.worlds.set(frameKey, world.executionContextId);
@@ -516,6 +631,146 @@ async function resolveNodeObject(
   }
 }
 
+/**
+ * Page text on its way to the model, without what a protected field of that frame holds: a name
+ * can carry the value of the field inside it. `near` marks what stands around such a field. Null
+ * when the page did not answer.
+ */
+async function hideHeld(
+  ctx: Context,
+  frameKey: string,
+  texts: string[],
+  near: boolean[] = []
+): Promise<string[] | null> {
+  if (texts.every((text) => text === '')) return texts;
+  try {
+    const answer = await ctx.state.cdp.send<{ result: { value?: string[] } }>(
+      'Runtime.callFunctionOn',
+      {
+        functionDeclaration: HIDE_PROTECTED_FUNCTION,
+        executionContextId: await worldFor(ctx, frameKey),
+        arguments: [{ value: texts }, { value: near }],
+        returnByValue: true,
+      },
+      sessionForFrame(ctx, frameKey)
+    );
+    const { value } = answer.result;
+    return Array.isArray(value) && value.length === texts.length ? value : null;
+  } catch (error) {
+    if (ctx.signal.aborted) throw error;
+    return null;
+  }
+}
+
+/** One such text; nothing at all when the page did not answer. */
+async function hideHeldIn(
+  ctx: Context,
+  frameKey: string,
+  text: string,
+  near = false
+): Promise<string> {
+  return (await hideHeld(ctx, frameKey, [text], [near]))?.[0] ?? '';
+}
+
+/**
+ * The accessibility names of one frame, and the hints a snapshot adds to them, without the values
+ * of its protected fields. With no answer the names around every field are left out.
+ */
+async function hideHeldInTree(
+  ctx: Context,
+  frameKey: string,
+  nodes: AXNode[],
+  found: FrameFields | null,
+  dom: Map<number, DomFacts>
+): Promise<void> {
+  const fields = found && found.fields;
+  const holds = (node: AXNode) => {
+    if (node.backendDOMNodeId === undefined) return false;
+    if (fields === null) return dom.get(node.backendDOMNodeId)?.tag === 'input';
+    const field = fields.get(node.backendDOMNodeId);
+    return !!field && (field === 'unknown' || !field.empty);
+  };
+  const holding = nodes.filter(holds);
+  if (holding.length === 0) return;
+  const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+  const parentOf = (node: AXNode) => (node.parentId ? byId.get(node.parentId) : undefined);
+  const around = new Set<AXNode>();
+  for (const field of holding) {
+    for (let at = parentOf(field); at && !around.has(at); at = parentOf(at)) around.add(at);
+  }
+  const texts: string[] = [];
+  const near: boolean[] = [];
+  const put: Array<(text: string) => void> = [];
+  const add = (text: unknown, close: boolean, set: (text: string) => void) => {
+    if (typeof text !== 'string' || text === '') return;
+    texts.push(text);
+    near.push(close);
+    put.push(set);
+  };
+  /** Around a field, in the label that holds one, or named by other elements of the page. */
+  const isNear = (node: AXNode) => {
+    if (around.has(node)) return true;
+    const attributes = dom.get(node.backendDOMNodeId ?? -1)?.attributes;
+    if (attributes?.['aria-labelledby'] || attributes?.['aria-describedby']) return true;
+    let at = parentOf(node);
+    while (at && !around.has(at)) at = parentOf(at);
+    return at?.role?.value === 'LabelText';
+  };
+  const lines = new Map<AXNode, string>();
+  /** The words in a node, enough of them to tell a line from a page. */
+  const textIn = (node: AXNode): string => {
+    let text = lines.get(node);
+    if (text === undefined) {
+      text =
+        node.role?.value === 'StaticText'
+          ? String(node.name?.value ?? '')
+          : (node.childIds ?? [])
+              .map((id) => byId.get(id))
+              .map((child) => (child ? textIn(child) : ''))
+              .join(' ')
+              .slice(0, 400);
+      lines.set(node, text);
+    }
+    return text;
+  };
+  /** "Your PIN is <b>4821</b>" comes in two pieces: the line asks for it, the piece does not. */
+  const lineAsks = (node: AXNode) => {
+    if (node.role?.value !== 'StaticText') return false;
+    let at = parentOf(node);
+    for (let level = 0; at && level < 3; level += 1, at = parentOf(at)) {
+      const line = textIn(at);
+      if (line.length > 300) return false;
+      if (WORD_RULE.form(line)) return true;
+      if (at.role?.value === 'paragraph') return false;
+    }
+    return false;
+  };
+  for (const node of nodes) {
+    const drawn = found?.drawn.get(node.backendDOMNodeId ?? -1);
+    const part = node.role?.value === 'StaticText' ? node.name : node.value;
+    if (typeof drawn === 'string' && part) part.value = drawn;
+    const close = drawn !== undefined || isNear(node) || lineAsks(node);
+    for (const part of [node.name, node.value])
+      if (part) add(part.value, close, (text) => (part.value = text));
+    const facts = node.backendDOMNodeId === undefined ? undefined : dom.get(node.backendDOMNodeId);
+    if (!facts) continue;
+    const { attributes, drag, options } = facts;
+    add(attributes.title, close, (text) => (attributes.title = text));
+    add(facts.iconHint, close, (text) => (facts.iconHint = text));
+    add(facts.imgAlt, close, (text) => (facts.imgAlt = text));
+    if (drag) {
+      add(drag.text, close, (text) => (drag.text = text));
+      add(drag.context, close, (text) => (drag.context = text));
+    }
+    options?.forEach((option, i) => add(option, close, (text) => (options[i] = text)));
+  }
+  const hidden = fields === null ? null : await hideHeld(ctx, frameKey, texts, near);
+  put.forEach((set, i) => {
+    if (hidden) set(hidden[i]);
+    else if (near[i]) set('');
+  });
+}
+
 /** Resolve a reference (BB-12), with the unique role and name fallback. */
 async function resolveRef(ctx: Context, ref: unknown): Promise<Resolved> {
   if (typeof ref !== 'string') throw new OpFailure('Pass an @e reference from browser_snapshot.');
@@ -557,15 +812,18 @@ async function resolveRef(ctx: Context, ref: unknown): Promise<Resolved> {
         sessionId
       )
       .catch(() => ({ nodes: [] as AXNode[] }));
-    const candidates = tree.nodes
-      .filter((node) => !node.ignored && node.backendDOMNodeId !== undefined)
-      .map((node) => ({
-        backendNodeId: node.backendDOMNodeId as number,
-        role: String(node.role?.value ?? ''),
-        name: String(node.name?.value ?? '')
-          .replace(/\s+/g, ' ')
-          .trim(),
-      }));
+    const shown = tree.nodes.filter((node) => !node.ignored && node.backendDOMNodeId !== undefined);
+    // The reference keeps the name the snapshot showed, which holds no protected value.
+    const names = await hideHeld(
+      ctx,
+      target.frameKey,
+      shown.map((node) => String(node.name?.value ?? ''))
+    );
+    const candidates = shown.map((node, i) => ({
+      backendNodeId: node.backendDOMNodeId as number,
+      role: String(node.role?.value ?? ''),
+      name: (names?.[i] ?? '').replace(/\s+/g, ' ').trim(),
+    }));
     const match = fallbackMatch(target, candidates);
     if (!match.ok) {
       ctx.state.refs.forget(target.ref, url);
@@ -629,6 +887,9 @@ async function resolveLocator(
   ctx: Context,
   locator: Exclude<Locator, { ref: string }>
 ): Promise<Resolved> {
+  await refuseValueSelector(ctx, 'selector' in locator ? locator.selector : locator.scope);
+  if ('text' in locator && (await pageShows(ctx, locator.text, true)) === 'held')
+    throw new OpFailure(locatorProblem(locator, describeLocator(locator), { problem: 'none' }));
   const world = await worldFor(ctx, 'main');
   const args =
     'selector' in locator
@@ -666,6 +927,7 @@ async function resolveLocator(
     undefined,
     DESCRIBE_TARGET_FUNCTION
   ).catch(() => ({ role: 'element', name: '' }));
+  const name = await hideHeldIn(ctx, 'main', label.name, true);
   const existing = ctx.state.refs.find('main', backendNodeId);
   const target =
     existing ??
@@ -674,7 +936,7 @@ async function resolveLocator(
         backendNodeId,
         frameKey: 'main',
         role: label.role,
-        name: label.name,
+        name,
         unique: false,
       });
       return ctx.state.refs.get(ref)!;
@@ -739,6 +1001,243 @@ function locatorProblemText(
     default:
       return `No visible element matches ${what}${hidden ? ` (${hidden} match but are hidden)` : ''}. Take a browser_snapshot, or browser_read for the page's words.`;
   }
+}
+
+/**
+ * What the rule says about one element, `name` being the accessibility tree's name for it. No
+ * answer counts as protected (BB-13 step 2).
+ */
+async function protectedAt(
+  ctx: Context,
+  objectId: string,
+  sessionId: string | undefined,
+  name = ''
+): Promise<FieldAnswer> {
+  try {
+    const answer = await callOn<ProtectedField | null | undefined>(
+      ctx,
+      objectId,
+      sessionId,
+      CHECK_PROTECTED_FUNCTION,
+      [name]
+    );
+    return answer === undefined ? 'unknown' : answer;
+  } catch (error) {
+    if (ctx.signal.aborted) throw error;
+    return 'unknown';
+  }
+}
+
+function protectedFailure(
+  act: ProtectedAct,
+  label: string,
+  field: ProtectedField | 'unknown',
+  before = ''
+): OpFailure {
+  return new OpFailure(`${before}${protectedRefusal(act, label, field)}`, {
+    error_kind: 'protected_field',
+  });
+}
+
+/** Refuse an act on a field only the person fills in. */
+async function refuseProtected(ctx: Context, node: Resolved, act: ProtectedAct): Promise<void> {
+  const field = await protectedAt(ctx, node.objectId, node.sessionId, node.target.name);
+  if (field) throw protectedFailure(act, node.target.name, field);
+}
+
+/** What `PAGE_SHOWS_FUNCTION` says about a text of the page itself; no answer is a "no". */
+async function pageShows(
+  ctx: Context,
+  text: string,
+  loose: boolean
+): Promise<'yes' | 'no' | 'held'> {
+  const answer = await ctx.state.cdp
+    .send<{ result: { value?: 'yes' | 'no' | 'held' } }>('Runtime.callFunctionOn', {
+      functionDeclaration: PAGE_SHOWS_FUNCTION,
+      executionContextId: await worldFor(ctx, 'main'),
+      arguments: [{ value: text }, { value: loose }],
+      returnByValue: true,
+    })
+    .catch(() => null);
+  return answer?.result.value ?? 'no';
+}
+
+/**
+ * `[value^="4"]` asks what a field holds one character at a time, so it finds nothing while a
+ * protected field is filled in. The refusal says nothing about the value.
+ */
+async function refuseValueSelector(ctx: Context, selector: string | null): Promise<void> {
+  if (!selector || !/\[[^\]]*(?:value|\\)/i.test(selector)) return;
+  const filled = await ctx.state.cdp
+    .send<{ result: { value?: boolean } }>('Runtime.evaluate', {
+      expression: `${PROTECTED_FIELD_WORLD}.scan().fields.some((field) => !field.empty)`,
+      contextId: await worldFor(ctx, 'main'),
+      returnByValue: true,
+    })
+    .catch(() => ({ result: { value: true } }));
+  if (filled.result.value !== false)
+    throw new OpFailure(
+      'A selector cannot ask for the value of a field while this page holds a password, a code or a card number. Use an @e reference from browser_snapshot, or a selector without the value.'
+    );
+}
+
+type FocusedElement = {
+  objectId: string;
+  sessionId: string | undefined;
+  frameKey: string;
+  backendNodeId: number;
+  field: FieldAnswer;
+};
+
+const ACTIVE_ELEMENT = `(root) => {
+  let el = root.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  return el || null;
+}`;
+
+/**
+ * The element that would get the next key, with what the rule says about it: through open and
+ * closed shadow roots and into frames. Null when nothing has the focus; `unknown` when the page
+ * did not say, which a caller treats as protected.
+ */
+async function focusedElement(ctx: Context): Promise<FocusedElement | 'unknown' | null> {
+  const { cdp } = ctx.state;
+  try {
+    let frameKey = 'main';
+    for (let depth = 0; depth < 8; depth += 1) {
+      const sessionId = sessionForFrame(ctx, frameKey);
+      const contextId = await worldFor(ctx, frameKey);
+      const active = await cdp.send<{ result: { objectId?: string } }>(
+        'Runtime.evaluate',
+        { expression: `(${ACTIVE_ELEMENT})(document)`, contextId, returnByValue: false },
+        sessionId
+      );
+      let objectId = active.result.objectId;
+      if (!objectId) return null;
+      let node: DomNode;
+      for (;;) {
+        node = (await cdp.send<{ node: DomNode }>('DOM.describeNode', { objectId }, sessionId))
+          .node;
+        const shut = (node.shadowRoots ?? []).find((root) => root.shadowRootType === 'closed');
+        if (!shut) break;
+        const root = await resolveNodeObject(ctx, frameKey, shut.backendNodeId);
+        if (!root) return 'unknown';
+        const inside: { result: { objectId?: string } } = await cdp.send(
+          'Runtime.callFunctionOn',
+          {
+            objectId: root,
+            functionDeclaration: `function () { return (${ACTIVE_ELEMENT})(this); }`,
+            returnByValue: false,
+          },
+          sessionId
+        );
+        if (!inside.result.objectId) break;
+        objectId = inside.result.objectId;
+      }
+      if (/^i?frame$/i.test(node.nodeName)) {
+        if (!node.frameId) return 'unknown';
+        frameKey = node.frameId;
+        continue;
+      }
+      return {
+        objectId,
+        sessionId,
+        frameKey,
+        backendNodeId: node.backendNodeId,
+        field: await protectedAt(ctx, objectId, sessionId),
+      };
+    }
+    return 'unknown';
+  } catch (error) {
+    if (ctx.signal.aborted) throw error;
+    return 'unknown';
+  }
+}
+
+/** The accessible name of an element, for a refusal about a field no reference named. */
+async function nameOf(
+  ctx: Context,
+  element: { objectId: string; sessionId: string | undefined; frameKey: string }
+): Promise<string> {
+  const tree = await ctx.state.cdp
+    .send<{
+      nodes: AXNode[];
+    }>(
+      'Accessibility.getPartialAXTree',
+      { objectId: element.objectId, fetchRelatives: false },
+      element.sessionId
+    )
+    .catch(() => ({ nodes: [] as AXNode[] }));
+  return hideHeldIn(ctx, element.frameKey, String(tree.nodes[0]?.name?.value ?? ''), true);
+}
+
+/** Nothing more is sent to the page once the operation was stopped or ran out of time. */
+function stopIfAborted(ctx: Context): void {
+  if (ctx.signal.aborted) throw abortError(ctx.signal);
+}
+
+async function insertText(ctx: Context, text: string): Promise<void> {
+  stopIfAborted(ctx);
+  await untilDialog(ctx, ctx.state.cdp.send('Input.insertText', { text }));
+}
+
+/**
+ * Inserts the text into the field that has the focus, and nowhere else. A page can move the focus
+ * the moment the text comes in: the watch in the page takes the focus out of a protected field
+ * before anything lands there, and the focus is read again after, across frames.
+ */
+async function insertInto(ctx: Context, at: FocusedElement, text: string): Promise<void> {
+  const watched = await callOn<boolean>(ctx, at.objectId, at.sessionId, WATCH_INSERT_FUNCTION, [
+    true,
+  ]);
+  if (watched !== true) throw protectedFailure('type', await nameOf(ctx, at), 'unknown');
+  await insertText(ctx, text);
+  if (ctx.state.dialog) return;
+  const after = await ctx.state.cdp
+    .send<{ result: { type?: string; subtype?: string; value?: unknown; objectId?: string } }>(
+      'Runtime.callFunctionOn',
+      {
+        objectId: at.objectId,
+        functionDeclaration: WATCH_INSERT_FUNCTION,
+        arguments: [{ value: false }],
+        returnByValue: false,
+      },
+      at.sessionId
+    )
+    .catch(() => null);
+  // The text went where it was meant to go, or the page is another one now.
+  if (!after || after.result.value === 'arrived') return;
+  const { objectId } = after.result;
+  const to = objectId
+    ? { ...at, objectId, field: await protectedAt(ctx, objectId, at.sessionId) }
+    : await focusedElement(ctx);
+  if (to === null || to === 'unknown' || !to.field) return;
+  if (!objectId && to.backendNodeId === at.backendNodeId) return;
+  throw protectedFailure('type', await nameOf(ctx, to), to.field, MOVED_FOCUS);
+}
+
+const MOVED_FOCUS = 'The page moved the text to another field while it was typed. ';
+
+/** The value of an ordinary field now, or null for a protected one and for anything else. */
+const READ_VALUE_FUNCTION = `function () {
+  if (${PROTECTED_FIELD_WORLD}.check(this)) return null;
+  const el = this.nodeType === 1 ? this : this.parentElement;
+  if (!el) return null;
+  const value = typeof el.value === 'string' ? el.value : el.isContentEditable ? el.innerText : null;
+  return value === null ? null : value.slice(0, 20000);
+}`;
+
+/** What an ordinary field holds after the agent wrote in it, for the result's sentence. */
+async function readBack(ctx: Context, element: { objectId: string; sessionId?: string }) {
+  if (ctx.state.dialog) return null;
+  return callOn<string | null>(ctx, element.objectId, element.sessionId, READ_VALUE_FUNCTION).catch(
+    () => null
+  );
+}
+
+function quoteValue(value: string): string {
+  const line = value.replace(/\s+/g, ' ').trim();
+  return JSON.stringify(line.length > 120 ? `${line.slice(0, 119)}…` : line);
 }
 
 async function factsOf(ctx: Context, node: Resolved): Promise<ElementFacts> {
@@ -865,9 +1364,10 @@ async function coverAt(
     { objectId: hitObject },
   ]).catch(() => true);
   if (inside) return null;
-  return callOn<string>(ctx, hitObject, node.sessionId, DESCRIBE_COVER_FUNCTION).catch(
-    () => 'another element'
+  const said = await callOn<string>(ctx, hitObject, node.sessionId, DESCRIBE_COVER_FUNCTION).catch(
+    () => ''
   );
+  return (await hideHeldIn(ctx, node.target.frameKey, said)) || 'another element';
 }
 
 /** BB-13 step 7: flash the target, drawn by the inspector overlay without touching the DOM. */
@@ -890,7 +1390,11 @@ async function highlight(ctx: Context, node: Resolved): Promise<() => Promise<vo
     if (ctx.signal.aborted) throw error;
   }
   return async () => {
-    await ctx.state.cdp.send('Overlay.hideHighlight', {}, node.sessionId).catch(() => undefined);
+    const hidden = ctx.state.cdp
+      .send('Overlay.hideHighlight', {}, node.sessionId)
+      .catch(() => undefined);
+    // A page waiting in a dialog does this once the dialog is answered.
+    if (!ctx.state.dialog) await hidden;
   };
 }
 
@@ -900,6 +1404,8 @@ async function dispatchMouse(
   point: { x: number; y: number },
   extra: Record<string, unknown> = {}
 ): Promise<void> {
+  // A button that went down always comes up, also after a stop.
+  if (type !== 'mouseReleased') stopIfAborted(ctx);
   await ctx.state.cdp.send('Input.dispatchMouseEvent', {
     type,
     x: point.x,
@@ -924,7 +1430,210 @@ async function untilDialog(ctx: Context, work: Promise<unknown>): Promise<void> 
   }
 }
 
+/** The same, with what the work answered; undefined when a dialog came first. */
+async function answerOrDialog<T>(ctx: Context, work: Promise<T>): Promise<T | undefined> {
+  let answer: T | undefined;
+  await untilDialog(
+    ctx,
+    work.then((value) => {
+      answer = value;
+    })
+  );
+  return answer;
+}
+
+function dialogFailure(dialog: NonNullable<TabState['dialog']>): OpFailure {
+  return new OpFailure(
+    `A ${dialog.type} dialog is open and the page is waiting for it. Answer it with browser_dialog first.`,
+    { dialog: { type: dialog.type, message: dialog.message } }
+  );
+}
+
+/** Whether `this` is an option of an open list, menu or calendar, which leaving a field closes. */
+const IN_POPUP_FUNCTION = `function () {
+  const el = this.nodeType === 1 ? this : this.parentElement;
+  return !!el && !!el.closest('[role=listbox],[role=menu],[role=grid],[role=tree],[role=option],[role=menuitem],[popover],.ui-datepicker,.ui-autocomplete');
+}`;
+
+const HAS_FOCUS_FUNCTION = `function () {
+  return this.isConnected && this.getRootNode().activeElement === this;
+}`;
+
+const FOCUS_FUNCTION = 'function () { if (typeof this.focus === "function") this.focus(); }';
+
+const IS_SHOWN_FUNCTION = `function () {
+  const box = this.getBoundingClientRect();
+  return this.isConnected && box.width > 0 && box.height > 0 && getComputedStyle(this).visibility !== 'hidden';
+}`;
+
+/**
+ * How long a press on `this` waits for what the page says about `field`, which loses the focus to
+ * it. Not at all for a suggestion or a calendar day, which close with their field. Shortly for a
+ * button in the field's own small box (its Apply button, a suggestion drawn as a plain button).
+ */
+const PRESS_WAIT_FUNCTION = `function (field, wait) {
+  const el = this.nodeType === 1 ? this : this.parentElement;
+  if (!el || (${IN_POPUP_FUNCTION}).call(el)) return 0;
+  const control = el.closest('button,input,select,summary,label,a[href],[role=button],[role=link]');
+  let box = field && field.parentElement;
+  for (let level = 0; box && level < 4; level += 1) {
+    if (/^(form|table|tr|body|html|dialog)$/.test(box.localName)) break;
+    if (box.querySelectorAll('input:not([type=hidden]),textarea,select').length > 1) break;
+    if (box.contains(el)) return control ? Math.min(wait, 30) : 0;
+    box = box.parentElement;
+  }
+  return wait;
+}`;
+
+type PageElement = {
+  objectId: string;
+  sessionId: string | undefined;
+  frameKey: string;
+  backendNodeId: number;
+};
+
+/** The field the agent wrote in last, when it still has the focus and `node` is another one. */
+async function fieldLeft(ctx: Context, node: Resolved): Promise<PageElement | null> {
+  const { edited } = ctx.state;
+  if (!edited) return null;
+  const same =
+    edited.frameKey === node.target.frameKey && edited.backendNodeId === node.target.backendNodeId;
+  if (same) return null;
+  const objectId = await resolveNodeObject(ctx, edited.frameKey, edited.backendNodeId).catch(
+    () => null
+  );
+  const field = objectId
+    ? { ...edited, objectId, sessionId: sessionForFrame(ctx, edited.frameKey) }
+    : null;
+  if (field && (await hasFocus(ctx, field))) return field;
+  ctx.state.edited = null;
+  return null;
+}
+
+async function hasFocus(ctx: Context, field: PageElement): Promise<boolean> {
+  if (field.frameKey !== 'main') {
+    // A frame's document keeps its active element when the focus goes to the page around it.
+    const now = await focusedElement(ctx);
+    if (now === null || now === 'unknown') return false;
+    return now.frameKey === field.frameKey && now.backendNodeId === field.backendNodeId;
+  }
+  return callOn<boolean>(ctx, field.objectId, field.sessionId, HAS_FOCUS_FUNCTION).catch(
+    () => false
+  );
+}
+
+/**
+ * Go on from the field the agent wrote in last to `node`, the way the Tab key does, and give the
+ * page the moment it takes to check the value it just lost. A message about it ("the value is out
+ * of range") then covers the next field, which is said instead of writing under it.
+ */
+async function moveOnTo(
+  ctx: Context,
+  node: Resolved,
+  facts: ElementFacts,
+  needsEnabled: boolean
+): Promise<void> {
+  await actionablePoint(ctx, node, facts, needsEnabled);
+  const left = await fieldLeft(ctx, node);
+  if (!left) return;
+  await focusNode(ctx, node);
+  if (await hasFocus(ctx, left)) return;
+  ctx.state.edited = null;
+  await untilDialog(ctx, delay(LEAVE_FIELD_MS, ctx.signal));
+  if (ctx.state.dialog) throw dialogFailure(ctx.state.dialog);
+  await actionablePoint(ctx, node, facts, needsEnabled);
+}
+
+/**
+ * Press the mouse on `node` and let it go. When that takes the focus from the field the agent
+ * wrote in, the page's check of the value runs between the two, as it does under a person's hand:
+ * what it opens is seen before the button comes up, so nothing is saved over a bad value.
+ *
+ * Answers `hidden` when the target went away with the field's focus and `moved` when it is no
+ * longer under the pointer; the click then did not reach it.
+ */
+async function pressAt(
+  ctx: Context,
+  node: Resolved,
+  point: Point,
+  left: PageElement | null
+): Promise<'clicked' | 'hidden' | 'moved'> {
+  const { state } = ctx;
+  await dispatchMouse(ctx, 'mouseMoved', point);
+  const wait = left
+    ? await callOn<number>(ctx, node.objectId, node.sessionId, PRESS_WAIT_FUNCTION, [
+        left.frameKey === node.target.frameKey ? { objectId: left.objectId } : null,
+        LEAVE_FIELD_MS,
+      ]).catch(() => LEAVE_FIELD_MS)
+    : 0;
+  let outcome: 'clicked' | 'hidden' | 'moved' = 'clicked';
+  const shown = () =>
+    callOn<boolean>(ctx, node.objectId, node.sessionId, IS_SHOWN_FUNCTION).catch(() => false);
+  // Off the target the button comes up without a click on it.
+  const letGo = (at: Point) => dispatchMouse(ctx, 'mouseReleased', at);
+  try {
+    await untilDialog(ctx, dispatchMouse(ctx, 'mousePressed', point));
+    if (left && wait > 0 && !state.dialog && !(await hasFocus(ctx, left))) {
+      state.edited = null;
+      const until = Date.now() + wait;
+      while (outcome === 'clicked' && !state.dialog && Date.now() < until) {
+        await untilDialog(ctx, delay(10, ctx.signal));
+        if (state.dialog) break;
+        const local = localTo(node, point);
+        if (!(await shown())) outcome = 'hidden';
+        else if (await coverAt(ctx, node, local, await viewportOf(ctx, node.sessionId)))
+          // It can go away between the two questions, and then nothing covers it.
+          outcome = (await shown()) ? 'moved' : 'hidden';
+      }
+    }
+  } catch (error) {
+    void letGo({ x: 0, y: 0 }).catch(() => undefined);
+    throw error;
+  }
+  if (state.dialog) {
+    // The page answers nothing until its dialog is answered.
+    void letGo({ x: 0, y: 0 }).catch(() => undefined);
+    throw dialogFailure(state.dialog);
+  }
+  await untilDialog(ctx, letGo(point));
+  return outcome;
+}
+
+/** The value of the field the agent wrote in, to see whether a suggestion was taken. */
+const readField = (ctx: Context, field: PageElement) =>
+  callOn<string | null>(ctx, field.objectId, field.sessionId, READ_VALUE_FUNCTION).catch(
+    () => null
+  );
+
+/** Click `node` at `point`, once, whatever the page does as the field before it loses the focus. */
+async function clickNode(
+  ctx: Context,
+  node: Resolved,
+  facts: ElementFacts,
+  point: Point
+): Promise<void> {
+  const left = await fieldLeft(ctx, node);
+  const held = left ? await readField(ctx, left) : null;
+  const outcome = await pressAt(ctx, node, point, left);
+  if (outcome === 'clicked' || ctx.state.dialog) return;
+  if (outcome === 'hidden' && left) {
+    // A list that closes soon after its field loses the focus: a person's click is quicker. It
+    // may have taken the choice as the button went down.
+    if ((await readField(ctx, left)) !== held) return;
+    await answerOrDialog(ctx, callOn(ctx, left.objectId, left.sessionId, FOCUS_FUNCTION));
+    for (let tries = 0; tries < 10 && !ctx.state.dialog; tries += 1) {
+      const shown = await callOn<boolean>(ctx, node.objectId, node.sessionId, IS_SHOWN_FUNCTION);
+      if (shown) break;
+      await delay(30, ctx.signal);
+    }
+    if (ctx.state.dialog) throw dialogFailure(ctx.state.dialog);
+  }
+  // The message a page opens is named here as what covers the target.
+  await pressAt(ctx, node, await actionablePoint(ctx, node, facts, true), null);
+}
+
 async function pressStroke(ctx: Context, stroke: KeyStroke): Promise<void> {
+  stopIfAborted(ctx);
   const base = {
     key: stroke.key,
     code: stroke.code,
@@ -1159,7 +1868,7 @@ async function refuseFocusInApproval(ctx: Context): Promise<void> {
 async function collectFrames(ctx: Context): Promise<Map<string, SnapshotFrame>> {
   const frames = new Map<string, SnapshotFrame>();
   const cdp = ctx.state.cdp;
-  const mainDom = await domFacts(ctx, undefined);
+  const { facts: mainDom, closed } = await domFacts(ctx, undefined);
   const tree = await cdp.send<{ frameTree: FrameTreeNode }>('Page.getFrameTree');
   const mainId = tree.frameTree.frame.id;
   const visit = async (node: FrameTreeNode) => {
@@ -1175,12 +1884,20 @@ async function collectFrames(ctx: Context): Promise<Map<string, SnapshotFrame>> 
       .catch(() => null);
     if (!isMain) ctx.state.frameUrls.set(key, node.frame.url);
     if (ax) {
+      const found = await protectedFields(
+        ctx,
+        key,
+        closed.filter((field) => (field.frameId ?? mainId) === node.frame.id),
+        ax.nodes
+      );
+      await hideHeldInTree(ctx, key, ax.nodes, found, mainDom);
       frames.set(key, {
         frameKey: key,
         url: node.frame.url,
         title: isMain ? ctx.contents.getTitle() : (node.frame.name ?? ''),
         nodes: ax.nodes,
         dom: mainDom,
+        fields: found && found.fields,
       });
     }
     for (const child of node.childFrames ?? []) await visit(child);
@@ -1197,15 +1914,112 @@ async function collectFrames(ctx: Context): Promise<Map<string, SnapshotFrame>> 
       .send<{ nodes: AXNode[] }>('Accessibility.getFullAXTree', {}, sessionId)
       .catch(() => null);
     if (!ax) continue;
+    const dom = await domFacts(ctx, sessionId);
+    const found = await protectedFields(ctx, frameId, dom.closed, ax.nodes);
+    await hideHeldInTree(ctx, frameId, ax.nodes, found, dom.facts);
     frames.set(frameId, {
       frameKey: frameId,
       url: childTree?.frameTree.frame.url ?? '',
       title: '',
       nodes: ax.nodes,
-      dom: await domFacts(ctx, sessionId),
+      dom: dom.facts,
+      fields: found && found.fields,
     });
   }
   return frames;
+}
+
+/** By backend node id: the protected fields of a frame, and where it draws what they hold. */
+type FrameFields = {
+  fields: Map<number, FieldAnswer>;
+  /** What to read there instead; null for a text that only has the value in it. */
+  drawn: Map<number, string | null>;
+};
+
+const TYPED_ROLES = new Set(['textbox', 'searchbox', 'spinbutton', 'combobox']);
+
+/**
+ * The protected fields of one frame, for a snapshot: the whole document's by one scan, and each
+ * field inside a closed shadow root on its own, which also makes the rule watch that root from now
+ * on. A field whose name in the accessibility tree asks for a secret is asked about once more with
+ * that name, which the page's own rule may not have found. Null when the frame did not answer.
+ */
+async function protectedFields(
+  ctx: Context,
+  frameKey: string,
+  closed: ClosedField[],
+  nodes: AXNode[]
+): Promise<FrameFields | null> {
+  const { cdp } = ctx.state;
+  const sessionId = sessionForFrame(ctx, frameKey);
+  const fields = new Map<number, FieldAnswer>();
+  try {
+    for (const { backendNodeId } of closed) {
+      const element = await resolveNodeObject(ctx, frameKey, backendNodeId);
+      const field = element ? await protectedAt(ctx, element, sessionId) : 'unknown';
+      if (field) fields.set(backendNodeId, field);
+    }
+    for (const node of nodes) {
+      const name = String(node.name?.value ?? '');
+      const asks = node.backendDOMNodeId !== undefined && WORD_RULE.label(name);
+      if (!asks || !TYPED_ROLES.has(String(node.role?.value ?? ''))) continue;
+      const element = await resolveNodeObject(ctx, frameKey, node.backendDOMNodeId!);
+      if (element) await protectedAt(ctx, element, sessionId, name);
+    }
+    const contextId = await worldFor(ctx, frameKey);
+    const scan = await cdp.send<{ result: { objectId?: string } }>(
+      'Runtime.evaluate',
+      {
+        expression: `(() => { const rule = ${PROTECTED_FIELD_WORLD}; return { ...rule.scan(), ...rule.drawn() }; })()`,
+        contextId,
+        returnByValue: false,
+      },
+      sessionId
+    );
+    const objectId = scan.result.objectId;
+    if (!objectId) return null;
+    const { answers, says } = await callOn<{
+      answers: ProtectedField[];
+      says: Array<string | null>;
+    }>(
+      ctx,
+      objectId,
+      sessionId,
+      'function () { return { answers: this.fields, says: this.says }; }'
+    );
+    if (!Array.isArray(answers) || !Array.isArray(says)) return null;
+    /** One list of nodes by backend id, with what was answered about each. */
+    const byNode = async <T>(list: 'elements' | 'nodes', about: T[], into: Map<number, T>) => {
+      if (about.length === 0) return true;
+      const held = await cdp.send<{ result: { objectId?: string } }>(
+        'Runtime.callFunctionOn',
+        {
+          objectId,
+          functionDeclaration: `function () { return this.${list}; }`,
+          returnByValue: false,
+        },
+        sessionId
+      );
+      const items = await itemsOf(cdp, held.result.objectId!, sessionId);
+      if (items.length !== about.length) return false;
+      for (const [index, item] of items.entries()) {
+        const described = await cdp.send<{ node: { backendNodeId: number } }>(
+          'DOM.describeNode',
+          { objectId: item },
+          sessionId
+        );
+        into.set(described.node.backendNodeId, about[index]);
+      }
+      return true;
+    };
+    const drawn = new Map<number, string | null>();
+    if (!(await byNode<FieldAnswer>('elements', answers, fields))) return null;
+    if (!(await byNode('nodes', says, drawn))) return null;
+    return { fields, drawn };
+  } catch (error) {
+    if (ctx.signal.aborted) throw error;
+    return null;
+  }
 }
 
 type FrameTreeNode = {
@@ -1225,6 +2039,7 @@ type DomNode = {
   shadowRoots?: DomNode[];
   contentDocument?: DomNode;
   frameId?: string;
+  shadowRootType?: string;
 };
 
 const ICON_CLASS =
@@ -1292,12 +2107,12 @@ function subtreeHints(node: DomNode): Pick<DomFacts, 'imgAlt' | 'iconHint' | 'op
 async function domFacts(
   ctx: Context,
   sessionId: string | undefined
-): Promise<Map<number, DomFacts>> {
+): Promise<{ facts: Map<number, DomFacts>; closed: ClosedField[] }> {
   const facts = new Map<number, DomFacts>();
   const document = await ctx.state.cdp
     .send<{ root: DomNode }>('DOM.getDocument', { depth: -1, pierce: true }, sessionId)
     .catch(() => null);
-  if (!document) return facts;
+  if (!document) return { facts, closed: [] };
   // The same walk records the element tree the drag affordances are judged on (AD-17).
   const dragNodes = new Map<number, DragDomNode>();
   const order: number[] = [];
@@ -1361,7 +2176,7 @@ async function domFacts(
     const entry = facts.get(backendNodeId);
     if (entry) entry.drag = mark;
   }
-  return facts;
+  return { facts, closed: fieldsInClosedRoots(document.root) };
 }
 
 async function opSnapshot(ctx: Context): Promise<BrowserAgentResult> {
@@ -1378,6 +2193,7 @@ async function opSnapshot(ctx: Context): Promise<BrowserAgentResult> {
     const node = await resolveRef(ctx, args.scope.ref);
     scope = { frameKey: node.target.frameKey, backendNodeId: node.target.backendNodeId };
   } else if (args.scope?.selector) {
+    await refuseValueSelector(ctx, args.scope.selector);
     const doc = await ctx.state.cdp.send<{ root: { nodeId: number } }>('DOM.getDocument', {
       depth: 0,
     });
@@ -1410,7 +2226,7 @@ async function opSnapshot(ctx: Context): Promise<BrowserAgentResult> {
   );
   if (result.scopeMissing)
     throw new OpFailure('That element is not in the accessibility tree (it may be hidden).');
-  const title = ctx.contents.getTitle();
+  const title = await hideHeldIn(ctx, 'main', ctx.contents.getTitle());
   const owner = ctx.info.openedBy === 'agent' ? 'opened by Biorouter' : 'opened by the person';
   const header = [
     `Page: ${title.replace(/\s+/g, ' ').slice(0, 300)}  ${agentBrowserTab(ctx.window, ctx.info.viewId)?.url ?? ''}`,
@@ -1642,17 +2458,7 @@ async function opWait(ctx: Context): Promise<BrowserAgentResult> {
         if (ready === 'loading') return false;
       }
     }
-    if (args.text) {
-      const world = await worldFor(ctx, 'main');
-      const found = await ctx.state.cdp
-        .send<{ result: { value?: boolean } }>('Runtime.evaluate', {
-          expression: `(() => { const b = document.body; return !!b && b.innerText.includes(${JSON.stringify(args.text)}); })()`,
-          contextId: world,
-          returnByValue: true,
-        })
-        .catch(() => ({ result: { value: false } }));
-      if (found.result.value !== true) return false;
-    }
+    if (args.text && (await pageShows(ctx, args.text, false)) !== 'yes') return false;
     if (args.ref) {
       let node: Resolved | null = null;
       try {
@@ -1707,9 +2513,7 @@ async function opClick(ctx: Context): Promise<BrowserAgentResult> {
   const stopDownloads = withDownloads(ctx);
   try {
     await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
-    await dispatchMouse(ctx, 'mouseMoved', point);
-    await dispatchMouse(ctx, 'mousePressed', point);
-    await untilDialog(ctx, dispatchMouse(ctx, 'mouseReleased', point));
+    await clickNode(ctx, node, facts, point);
   } finally {
     endAgentInput(ctx.window, ctx.info.viewId);
     await hide();
@@ -1726,24 +2530,65 @@ async function opClick(ctx: Context): Promise<BrowserAgentResult> {
   }
 }
 
+/** Focus the element, or stop when leaving the field before it opened a dialog. */
 async function focusNode(ctx: Context, node: Resolved): Promise<void> {
-  await callOn(
-    ctx,
-    node.objectId,
-    node.sessionId,
-    'function () { if (typeof this.focus === "function") this.focus(); }'
-  );
+  await answerOrDialog(ctx, callOn(ctx, node.objectId, node.sessionId, FOCUS_FUNCTION));
+  if (ctx.state.dialog) throw dialogFailure(ctx.state.dialog);
 }
 
-function refuseProtected(facts: ElementFacts): void {
-  if (isProtectedInput(facts))
-    throw new OpFailure(PROTECTED_FIELD_REFUSAL, { error_kind: 'protected_field' });
+/**
+ * The focused element just before input goes to it: `node`, something inside it or the editor
+ * around it, and still an ordinary field. A page can move the focus the moment a field gets it.
+ */
+async function focusedFor(ctx: Context, node: Resolved): Promise<FocusedElement> {
+  const focused = await focusedElement(ctx);
+  if (focused === 'unknown') throw protectedFailure('type', node.target.name, 'unknown');
+  if (focused?.field) {
+    const same = focused.backendNodeId === node.target.backendNodeId;
+    const name = same ? node.target.name : await nameOf(ctx, focused);
+    throw protectedFailure('type', name, focused.field);
+  }
+  const related =
+    focused !== null &&
+    focused.frameKey === node.target.frameKey &&
+    (focused.backendNodeId === node.target.backendNodeId ||
+      (await callOn<boolean>(ctx, focused.objectId, focused.sessionId, CONTAINS_FUNCTION, [
+        { objectId: node.objectId },
+      ])) ||
+      (await callOn<boolean>(ctx, node.objectId, node.sessionId, CONTAINS_FUNCTION, [
+        { objectId: focused.objectId },
+      ])));
+  if (!related) {
+    throw new OpFailure(
+      `The page did not keep the focus in ${node.label}, so nothing was typed. A message or a dialog may have opened: take a browser_snapshot.`
+    );
+  }
+  return focused;
+}
+
+/** Sets a value the browser would otherwise ask for with a picker, after asking the rule once more. */
+const SET_VALUE_FUNCTION = `function (value) {
+  if (${PROTECTED_FIELD_WORLD}.check(this)) return 'protected';
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  setter.call(this, value);
+  this.dispatchEvent(new Event('input', { bubbles: true }));
+  this.dispatchEvent(new Event('change', { bubbles: true }));
+  return 'set';
+}`;
+
+/** "; the page shows ..." when the field does not hold what was written, else nothing. */
+function changedNote(now: string | null, wrote: string): string {
+  const same = (text: string) => text.replace(/\r\n?/g, '\n').trim();
+  if (now === null || same(now) === same(wrote)) return '';
+  if (now === '')
+    return ', but the field is empty now: the page did not take the value. Check the format it asks for';
+  return `, but the page changed it to ${quoteValue(now)}. Check that it is right`;
 }
 
 async function opFill(ctx: Context): Promise<BrowserAgentResult> {
   const node = await resolveRef(ctx, ctx.request.args.ref);
   const facts = await factsOf(ctx, node);
-  refuseProtected(facts);
+  await refuseProtected(ctx, node, 'type');
   const value = String(ctx.request.args.value ?? '');
   if (facts.tag === 'select') throw new OpFailure(`${node.label} is a select; use browser_select.`);
   const fillable =
@@ -1756,24 +2601,18 @@ async function opFill(ctx: Context): Promise<BrowserAgentResult> {
     );
   }
   if (facts.readOnly) throw new OpFailure(`${node.label} is read-only.`);
-  await actionablePoint(ctx, node, facts, true);
+  await moveOnTo(ctx, node, facts, true);
   const hide = await highlight(ctx, node);
   try {
     await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
     await focusNode(ctx, node);
     if (facts.tag === 'input' && SET_VALUE_INPUT_TYPES.has(facts.type)) {
-      await callOn(
+      stopIfAborted(ctx);
+      const set = await answerOrDialog(
         ctx,
-        node.objectId,
-        node.sessionId,
-        `function (value) {
-          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-          setter.call(this, value);
-          this.dispatchEvent(new Event('input', { bubbles: true }));
-          this.dispatchEvent(new Event('change', { bubbles: true }));
-        }`,
-        [value]
+        callOn<string>(ctx, node.objectId, node.sessionId, SET_VALUE_FUNCTION, [value])
       );
+      if (set === 'protected') await refuseProtected(ctx, node, 'type');
     } else {
       await callOn(
         ctx,
@@ -1785,81 +2624,143 @@ async function opFill(ctx: Context): Promise<BrowserAgentResult> {
           const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
         }`
       );
+      const at = await focusedFor(ctx, node);
       if (value) {
-        await ctx.state.cdp.send('Input.insertText', { text: value });
+        await insertInto(ctx, at, value);
       } else {
-        await pressStroke(ctx, { key: 'Backspace', code: 'Backspace', keyCode: 8, modifiers: 0 });
+        await untilDialog(
+          ctx,
+          pressStroke(ctx, { key: 'Backspace', code: 'Backspace', keyCode: 8, modifiers: 0 })
+        );
       }
     }
+    ctx.state.edited = {
+      frameKey: node.target.frameKey,
+      backendNodeId: node.target.backendNodeId,
+    };
   } finally {
     endAgentInput(ctx.window, ctx.info.viewId);
     await hide();
   }
-  return { ok: true, detail: `filled ${node.label}` };
+  return {
+    ok: true,
+    detail: `filled ${node.label}${changedNote(await readBack(ctx, node), value)}`,
+  };
 }
 
-async function focusedIsProtected(ctx: Context): Promise<'protected' | 'frame' | 'ok'> {
-  const world = await worldFor(ctx, 'main');
-  const result = await ctx.state.cdp
-    .send<{ result: { value?: string } }>('Runtime.evaluate', {
-      expression: `(() => {
-        let el = document.activeElement;
-        while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-        if (!el) return 'ok';
-        if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') return 'frame';
-        const type = (el.getAttribute('type') || '').toLowerCase();
-        const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-        if (el.tagName === 'INPUT' && type === 'password') return 'protected';
-        if (/(^|\\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\\s|$)/.test(ac)) return 'protected';
-        return 'ok';
-      })()`,
-      contextId: world,
-      returnByValue: true,
-    })
-    .catch(() => ({ result: { value: 'ok' } }));
-  return (result.result.value as 'protected' | 'frame' | 'ok') ?? 'ok';
+/** Whether `this`, in the page's own document, still has the focus and is still ordinary. */
+const STILL_ORDINARY_FUNCTION = `function () {
+  if (!this.isConnected || this.getRootNode().activeElement !== this) return false;
+  return !${PROTECTED_FIELD_WORLD}.check(this);
+}`;
+
+/** Whether the next character still goes where the last one went. */
+async function stillThere(ctx: Context, at: FocusedElement): Promise<boolean> {
+  // In a frame the focus can move to the page around it, which only the slow way sees.
+  if (at.frameKey !== 'main') return false;
+  return callOn<boolean>(ctx, at.objectId, at.sessionId, STILL_ORDINARY_FUNCTION).catch(
+    () => false
+  );
 }
 
 async function opType(ctx: Context): Promise<BrowserAgentResult> {
   const text = String(ctx.request.args.text ?? '');
+  const characters = [...text];
+  if (characters.includes('\t')) {
+    throw new OpFailure(
+      'browser_type cannot type a Tab. Type this field, then use browser_press Tab to go to the next one.'
+    );
+  }
   let label = 'the focused element';
+  let node: Resolved | null = null;
   if (typeof ctx.request.args.ref === 'string') {
-    const node = await resolveRef(ctx, ctx.request.args.ref);
+    node = await resolveRef(ctx, ctx.request.args.ref);
     const facts = await factsOf(ctx, node);
-    refuseProtected(facts);
-    await actionablePoint(ctx, node, facts, true);
+    await refuseProtected(ctx, node, 'type');
+    await moveOnTo(ctx, node, facts, true);
     await focusNode(ctx, node);
     label = node.label;
   } else {
     await refuseFocusInApproval(ctx);
-    const focused = await focusedIsProtected(ctx);
-    if (focused === 'protected')
-      throw new OpFailure(PROTECTED_FIELD_REFUSAL, { error_kind: 'protected_field' });
-    if (focused === 'frame') {
-      throw new OpFailure(
-        'The focused element is inside a frame. Pass ref so the field can be checked before typing.'
-      );
-    }
+  }
+  let at = await focusedElement(ctx);
+  if (at === 'unknown') throw protectedFailure('type', node?.target.name ?? '', 'unknown');
+  if (at?.field) throw protectedFailure('type', await nameOf(ctx, at), at.field);
+  if (!node && at && at.frameKey !== 'main') {
+    throw new OpFailure(
+      'The focused element is inside a frame. Pass ref so the field can be checked before typing.'
+    );
   }
   const before = ctx.state.mainNavigations;
+  const first = at;
+  let typed = 0;
   try {
     await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
-    for (const char of text) {
-      if (ctx.signal.aborted) throw abortError(ctx.signal);
+    for (const char of characters) {
+      stopIfAborted(ctx);
+      if (typed > 0 && at && !(await stillThere(ctx, at))) {
+        const now = await focusedElement(ctx);
+        const soFar = `Typed ${typed} of ${characters.length} characters into ${label}, then stopped: `;
+        if (now === null) {
+          throw new OpFailure(
+            `${soFar}the page took the focus away. Take a browser_snapshot before going on.`
+          );
+        }
+        if (now === 'unknown' || now.field) {
+          const name = now === 'unknown' ? '' : await nameOf(ctx, now);
+          throw protectedFailure(
+            'type',
+            name,
+            now === 'unknown' ? now : now.field!,
+            `${soFar}the focus moved on. `
+          );
+        }
+        at = now;
+      }
       const stroke = strokeForCharacter(char);
-      if (stroke.keyCode === 0) await ctx.state.cdp.send('Input.insertText', { text: char });
+      if (stroke.keyCode === 0) await insertText(ctx, char);
       else await untilDialog(ctx, pressStroke(ctx, stroke));
+      typed += 1;
       if (ctx.state.dialog) break;
     }
   } finally {
     endAgentInput(ctx.window, ctx.info.viewId);
   }
   const navigated = ctx.state.dialog ? false : await afterAction(ctx, before);
+  let shows = '';
+  if (first && !navigated) {
+    ctx.state.edited = { frameKey: first.frameKey, backendNodeId: first.backendNodeId };
+    const now = await readBack(ctx, first);
+    if (now !== null) shows = `; it holds ${quoteValue(now)} now`;
+  }
+  const count = typed === characters.length ? `${typed}` : `${typed} of ${characters.length}`;
   return {
     ok: true,
-    detail: `typed ${[...text].length} characters into ${label}`,
+    detail: `typed ${count} characters into ${label}${shows}`,
     data: { navigated, refs_invalidated: navigated },
   };
+}
+
+/** Whether a key may go to the focused element: any key to an ordinary one, else only a move. */
+async function refuseKeyInProtected(ctx: Context, stroke: KeyStroke): Promise<void> {
+  const focused = await focusedElement(ctx);
+  if (focused === null || (focused !== 'unknown' && !focused.field)) return;
+  const facts =
+    focused === 'unknown'
+      ? null
+      : await callOn<ElementFacts>(
+          ctx,
+          focused.objectId,
+          focused.sessionId,
+          ELEMENT_FACTS_FUNCTION
+        ).catch(() => null);
+  // Nothing known about the field: only the keys that change none.
+  if (facts ? onlyMoves(stroke, facts) : onlyMoves(stroke, { tag: 'select', type: '' })) return;
+  throw protectedFailure(
+    'press',
+    focused === 'unknown' ? '' : await nameOf(ctx, focused),
+    focused === 'unknown' ? focused : focused.field!
+  );
 }
 
 async function opPress(ctx: Context): Promise<BrowserAgentResult> {
@@ -1868,7 +2769,7 @@ async function opPress(ctx: Context): Promise<BrowserAgentResult> {
   if (typeof ctx.request.args.ref === 'string') {
     const node = await resolveRef(ctx, ctx.request.args.ref);
     const facts = await factsOf(ctx, node);
-    await actionablePoint(ctx, node, facts, false);
+    await moveOnTo(ctx, node, facts, false);
     await focusNode(ctx, node);
   } else {
     await refuseFocusInApproval(ctx);
@@ -1877,7 +2778,11 @@ async function opPress(ctx: Context): Promise<BrowserAgentResult> {
   const stopDownloads = withDownloads(ctx);
   try {
     await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
+    await refuseKeyInProtected(ctx, parsed.stroke);
     await untilDialog(ctx, pressStroke(ctx, parsed.stroke));
+  } catch (error) {
+    stopDownloads();
+    throw error;
   } finally {
     endAgentInput(ctx.window, ctx.info.viewId);
   }
@@ -1901,17 +2806,22 @@ async function opSelect(ctx: Context): Promise<BrowserAgentResult> {
       `${node.label} is not a select element. Click it, then click the option you want.`
     );
   }
-  await actionablePoint(ctx, node, facts, true);
+  await refuseProtected(ctx, node, 'select');
+  await moveOnTo(ctx, node, facts, true);
   const values = (ctx.request.args.values as unknown[]).map(String).slice(0, 100);
   const hide = await highlight(ctx, node);
-  let outcome: { chosen?: string[]; missing?: string };
+  let outcome: { chosen?: string[]; missing?: string; refused?: true } | undefined;
   try {
     await raceAbort(beginAgentInput(ctx.window, ctx.info.viewId), ctx.signal);
-    outcome = await callOn(
+    stopIfAborted(ctx);
+    outcome = await answerOrDialog(
       ctx,
-      node.objectId,
-      node.sessionId,
-      `function (values) {
+      callOn(
+        ctx,
+        node.objectId,
+        node.sessionId,
+        `function (values) {
+        if (${PROTECTED_FIELD_WORLD}.check(this)) return { refused: true };
         const options = Array.from(this.options);
         const chosen = [];
         const picks = this.multiple ? values : values.slice(0, 1);
@@ -1927,19 +2837,37 @@ async function opSelect(ctx: Context): Promise<BrowserAgentResult> {
         this.dispatchEvent(new Event('change', { bubbles: true }));
         return { chosen };
       }`,
-      [values]
+        [values]
+      )
     );
   } finally {
     endAgentInput(ctx.window, ctx.info.viewId);
     await hide();
   }
+  if (!outcome) {
+    // The page asked something while it handled the choice, so its answer is not here yet.
+    return {
+      ok: true,
+      detail: `chose ${values.map((v) => JSON.stringify(v)).join(', ')} in ${node.label}; the page opened a dialog about it`,
+    };
+  }
+  if (outcome.refused) await refuseProtected(ctx, node, 'select');
   if (outcome.missing !== undefined) {
     throw new OpFailure(`${node.label} has no option ${JSON.stringify(outcome.missing)}.`);
   }
+  const chosen = (await hideHeld(ctx, node.target.frameKey, outcome.chosen ?? [])) ?? [];
   return {
     ok: true,
-    detail: `chose ${(outcome.chosen ?? []).map((v) => JSON.stringify(v)).join(', ')} in ${node.label}`,
+    detail: `chose ${chosen.map((v) => JSON.stringify(v)).join(', ')} in ${node.label}`,
   };
+}
+
+const WORD_RULE = protectedWordRule(PROTECTED_WORDS);
+
+/** A page's own prompt that asks for a password or code: its message is the only label it has. */
+function asksForSecret(dialog: { type: string; message: string }): boolean {
+  if (dialog.type !== 'prompt') return false;
+  return Boolean(WORD_RULE.label(dialog.message) ?? WORD_RULE.description(dialog.message));
 }
 
 async function opDialog(ctx: Context): Promise<BrowserAgentResult> {
@@ -1948,6 +2876,12 @@ async function opDialog(ctx: Context): Promise<BrowserAgentResult> {
   const accept = ctx.request.args.accept === true;
   const promptText =
     typeof ctx.request.args.prompt_text === 'string' ? ctx.request.args.prompt_text : undefined;
+  if (accept && promptText && asksForSecret(dialog)) {
+    throw new OpFailure(
+      'This dialog asks for a password or code, which only the person enters. Dismiss it with browser_dialog accept=false, or ask the person to answer it in the panel.',
+      { error_kind: 'protected_field' }
+    );
+  }
   await ctx.state.cdp.send(
     'Page.handleJavaScriptDialog',
     { accept, ...(promptText !== undefined ? { promptText } : {}) },
@@ -2003,15 +2937,19 @@ function frameRefusal(where: string, act: 'drag' | 'drop'): string {
 }
 
 /**
- * A drag end (AD-17) must be an element the browser can check: never a password, verification
- * code or card field (a drop types the dragged text into it), and never a frame, which hosts
- * another document the checks cannot see into. A selector or text resolves in the main
- * document, so `iframe#pay` names the frame element itself, and its drop point would land on
- * whatever the frame shows there.
+ * A drag end (AD-17) must be an element the browser can check: never a protected field (a drop
+ * types the dragged text into it, and dragging from one carries its value), and never a frame,
+ * which hosts another document the checks cannot see into. A selector or text resolves in the
+ * main document, so `iframe#pay` names the frame element itself, and its drop point would land
+ * on whatever the frame shows there.
  */
-function refuseDragEnd(facts: ElementFacts, node: Resolved, act: 'drag' | 'drop'): void {
-  if (isProtectedInput(facts))
-    throw new OpFailure(PROTECTED_DRAG_REFUSAL, { error_kind: 'protected_field' });
+async function refuseDragEnd(
+  ctx: Context,
+  facts: ElementFacts,
+  node: Resolved,
+  act: 'drag' | 'drop'
+): Promise<void> {
+  await refuseProtected(ctx, node, act);
   if (FRAME_TAGS.has(facts.tag)) {
     const advice =
       act === 'drop'
@@ -2034,8 +2972,7 @@ async function frameIdOf(ctx: Context, node: Resolved | null): Promise<string | 
  * AD-17: what a drag presses or drops on at `local` must be something the browser can check.
  * `local` is in the viewport of `node`'s frame, or of the page when `node` is null (a drop at a
  * point). The point is hit tested (`DOM.getNodeForLocation`, `DOM.describeNode`, no page
- * script) and refused when it lands on a password, verification code or card field, on a frame
- * element, or on content of another frame than `node`'s: a container named as a drag end
+ * script) and refused when it lands on a protected field, on a frame element, or on content of another frame than `node`'s: a container named as a drag end
  * (`#login-form`) gets a drop point past its middle, which may be the password field inside it.
  * `where` names the point in a refusal.
  */
@@ -2065,24 +3002,20 @@ async function refuseUncheckablePoint(
   const frame = await frameIdOf(ctx, node);
   const described = await ctx.state.cdp
     .send<{
-      node: { nodeName?: string; attributes?: string[] };
+      node: { nodeName?: string };
     }>('DOM.describeNode', { backendNodeId: hit.backendNodeId }, sessionId)
     .catch(() => null);
   if (!described) throw new OpFailure(uncheckablePointRefusal(where, act));
   const tag = (described?.node.nodeName ?? '').toLowerCase();
   if ((hit.frameId && frame && hit.frameId !== frame) || FRAME_TAGS.has(tag))
     throw new OpFailure(frameRefusal(where, act));
-  const attributes: Record<string, string> = {};
-  const list = described?.node.attributes ?? [];
-  for (let i = 0; i + 1 < list.length; i += 2) attributes[list[i].toLowerCase()] = list[i + 1];
-  if (
-    isProtectedInput({
-      tag,
-      type: (attributes.type ?? '').toLowerCase(),
-      autocomplete: (attributes.autocomplete ?? '').toLowerCase(),
-    })
-  ) {
-    throw new OpFailure(PROTECTED_DRAG_REFUSAL, { error_kind: 'protected_field' });
+  const element = await resolveNodeObject(ctx, node?.target.frameKey ?? 'main', hit.backendNodeId);
+  if (!element) throw new OpFailure(uncheckablePointRefusal(where, act));
+  const field = await protectedAt(ctx, element, sessionId);
+  if (field) {
+    const frameKey = node?.target.frameKey ?? 'main';
+    const name = await nameOf(ctx, { objectId: element, sessionId, frameKey });
+    throw protectedFailure(act, name || where, field);
   }
 }
 
@@ -2123,8 +3056,8 @@ const PLACE_NOW_FUNCTION = `function () {
  * gesture is `performDrag` in `drag.ts`). Each end is an @e reference or, in the main document,
  * the one visible element a CSS selector or text names (`resolveTarget`). The source passes
  * BB-13's checks (visible, enabled, stable, not covered); the destination must be visible
- * together with it and not covered at the drop point. Neither end may be a password,
- * verification code or card field or a frame, and neither the press point nor the drop point
+ * together with it and not covered at the drop point. Neither end may be a protected field or a
+ * frame, and neither the press point nor the drop point
  * may land on such a field, on a frame, or in another frame than its end's
  * (`refuseUncheckablePoint`); the drop point is judged again just before a native drop, where
  * the page may have moved things since.
@@ -2139,7 +3072,7 @@ async function opDrag(ctx: Context): Promise<BrowserAgentResult> {
   }
   const source = await resolveTarget(ctx, ctx.request.args.from);
   const sourceFacts = await factsOf(ctx, source);
-  refuseDragEnd(sourceFacts, source, 'drag');
+  await refuseDragEnd(ctx, sourceFacts, source, 'drag');
   const from = await actionablePoint(ctx, source, sourceFacts, true);
   await refuseUncheckablePoint(
     ctx,
@@ -2163,7 +3096,7 @@ async function opDrag(ctx: Context): Promise<BrowserAgentResult> {
         `${source.label} is both the thing to drag and the place to drop it. Name a different destination.`
       );
     }
-    refuseDragEnd(await factsOf(ctx, target), target, 'drop');
+    await refuseDragEnd(ctx, await factsOf(ctx, target), target, 'drop');
     const drop = await dropPoint(ctx, target, from);
     if (!drop)
       throw new OpFailure(
@@ -2235,11 +3168,17 @@ async function opDrag(ctx: Context): Promise<BrowserAgentResult> {
       into?: string | null;
     } | null>(ctx, source.objectId, source.sessionId, PLACE_NOW_FUNCTION).catch(() => null);
     if (place?.state === 'moved') {
-      const where = place.into
-        ? `into ${place.into}${place.after ? `, after ${place.after}` : ''}`
-        : place.after
-          ? `after ${place.after}`
-          : 'to the start of its list';
+      const [into, after] = (await hideHeld(ctx, source.target.frameKey, [
+        place.into ?? '',
+        place.after ?? '',
+      ])) ?? ['', ''];
+      const where = into
+        ? `into ${into}${after ? `, after ${after}` : ''}`
+        : after
+          ? `after ${after}`
+          : place.into || place.after
+            ? 'to another place'
+            : 'to the start of its list';
       outcome = `the page moved it ${where}`;
     } else if (place?.state === 'same') {
       outcome =
@@ -2308,7 +3247,7 @@ function tabFacts(ctx: Context, before: Set<string>): NonNullable<BrowserAgentRe
       ? {
           type: dialog.type,
           message: dialog.message,
-          default_prompt: dialog.defaultPrompt || undefined,
+          default_prompt: asksForSecret(dialog) ? undefined : dialog.defaultPrompt || undefined,
         }
       : null,
     download: ctx.state.download,
@@ -2461,7 +3400,7 @@ async function runOnCopy(
     copy,
   };
   const run = async (): Promise<BrowserAgentResult> => {
-    await raceAbort(state.cdp.attach(), controller.signal);
+    await raceAbort(attachTab(state), controller.signal);
     return raceAbort(OPERATIONS[request.op](ctx), controller.signal);
   };
   try {
@@ -2680,10 +3619,7 @@ export async function runAgentBrowserOperation(
     }
     const state = stateFor(contents);
     if (state.dialog && request.op !== 'dialog') {
-      throw new OpFailure(
-        `A ${state.dialog.type} dialog is open and the page is waiting for it. Answer it with browser_dialog first.`,
-        { dialog: { type: state.dialog.type, message: state.dialog.message } }
-      );
+      throw dialogFailure(state.dialog);
     }
     const before = new Set(agentBrowserTabs(window, request.sessionId).map((tab) => tab.viewId));
     const run = async (): Promise<BrowserAgentResult> => {
@@ -2710,7 +3646,7 @@ export async function runAgentBrowserOperation(
         if (blocksGuestDictation)
           await raceAbort(beginAgentInput(window, shownInfo.viewId), controller.signal);
         // Inside the deadline: attaching waits for the tab's renderer.
-        await raceAbort(state.cdp.attach(), controller.signal);
+        await raceAbort(attachTab(state), controller.signal);
         const result = await raceAbort(OPERATIONS[request.op](ctx), controller.signal);
         return { ...result, data: { ...tabFacts(ctx, before), ...result.data } };
       } catch (error) {
@@ -2840,7 +3776,7 @@ export async function picturePanelPage(
   const state = stateFor(info.contents);
   const deadlineMs = Math.min(10_000, Math.max(1_000, request.deadlineMs ?? 6_000));
   const take = async () => {
-    await state.cdp.attach();
+    await attachTab(state);
     return guardedPicture(state.cdp, {
       tier: request.tier,
       closedFrame: (frameUrl) =>

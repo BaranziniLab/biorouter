@@ -1,5 +1,6 @@
 use super::answer::{cell, choices, label_for};
-use super::{Checked, CATALOG, MAX_DEPTH};
+use super::secret_words::{label_asks_for_secret, name_asks_for_secret};
+use super::{Checked, Refusal, CATALOG, MAX_DEPTH};
 use crate::untrusted_text::plain_text;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -160,50 +161,99 @@ fn bind(value: &mut Value, model: &Value, remaining: &mut usize) -> Checked<()> 
     Ok(())
 }
 
-pub(super) fn resolve(component: &mut Value, model: &Value, budget: &mut usize) -> Checked<()> {
+pub(super) fn resolve(
+    component: &mut Value,
+    model: &Value,
+    budget: &mut usize,
+) -> Result<(), Refusal> {
     let mut available = *budget;
     bind(component, model, &mut available)?;
     charge(component, budget)?;
     safe_json(component, 0, false)?;
     catalog(component)?;
-    semantic_checks(component)
+    no_secret_asked(component)?;
+    semantic_checks(component)?;
+    Ok(())
 }
 
-/// What no question asks for or suggests: the catalog's `neverAsked`, which the app reads too. An
-/// extra check for what is plainly a secret. A model that asks in other words is why a key shape in
-/// an answer is held back as well, and the secret guard still refuses to read a protected file.
+/// The shapes of keys and secret files, which no question suggests. What its words may not ask for is
+/// in `secret_words.rs`; the app reads the catalog's `neverAsked` too. This is an extra check for what
+/// is plainly a secret. A model that asks in other words is why a key shape in an answer is held back
+/// as well, and the secret guard still refuses to read a protected file.
 struct NeverAsked {
-    label_parts: Vec<&'static str>,
-    label_words: Vec<&'static str>,
     key: Regex,
     path: Regex,
 }
 
 static NEVER_ASKED: LazyLock<NeverAsked> = LazyLock::new(|| {
-    let words = |key: &str| {
-        let words = list(&CATALOG["neverAsked"][key]).iter();
-        words.filter_map(Value::as_str).collect()
-    };
     let pattern = |key: &str| CATALOG["neverAsked"][key].as_str().expect("a pattern");
     NeverAsked {
-        label_parts: words("labelParts"),
-        label_words: words("labelWords"),
         key: Regex::new(pattern("keys")).expect("a valid pattern"),
         path: Regex::new(&format!("(?i){}", pattern("paths"))).expect("a valid pattern"),
     }
 });
 
 const CREDENTIALS: &str = "A2UI cannot request credentials.";
+const QUOTED: usize = 80;
 
-fn input_label(value: &Value) -> Checked<()> {
-    let label = plain_text(value.as_str().unwrap_or_default(), false).to_lowercase();
-    let words: Vec<&str> = label.split(|c: char| !c.is_ascii_alphanumeric()).collect();
-    let joined = words.concat();
-    let never = &*NEVER_ASKED;
-    if never.label_parts.iter().any(|&part| joined.contains(part))
-        || words.iter().any(|word| never.label_words.contains(word))
-    {
-        return Err(CREDENTIALS);
+/// The words of a component that ask, and the names a model gives its fields.
+fn no_secret_asked(c: &Value) -> Result<(), Refusal> {
+    match c["component"].as_str() {
+        Some("Question") => input_label(&c["question"])?,
+        Some("Form") => input_label(&c["title"])?,
+        Some("TextField") => {
+            input_label(&c["label"])?;
+            return input_name(&c["id"]);
+        }
+        Some("ParameterForm") => {
+            for field in list(&c["fields"]).iter().filter(|f| f["type"] == "text") {
+                input_label(&field["label"])?;
+                input_name(&field["name"])?;
+            }
+            return Ok(());
+        }
+        Some("Controls") => {}
+        _ => return Ok(()),
+    }
+    input_label(&c["note"])?;
+    for field in list(&c["fields"]) {
+        input_label(&field["label"])?;
+        input_label(&field["help"])?;
+        input_name(&field["name"])?;
+        list(&field["edit"]).iter().try_for_each(input_label)?;
+    }
+    Ok(())
+}
+
+/// Words a person reads: a label, a question, a note.
+fn input_label(value: &Value) -> Result<(), Refusal> {
+    asked(value, label_asks_for_secret)
+}
+
+/// The name a model gives a field, which can say more than its label.
+fn input_name(value: &Value) -> Result<(), Refusal> {
+    asked(value, name_asks_for_secret)
+}
+
+/// Refuses words that ask for a secret, and quotes them, so the model knows which question of a
+/// long form to leave out. A label that holds a key itself is not repeated.
+fn asked(value: &Value, is_secret: fn(&str) -> bool) -> Result<(), Refusal> {
+    let label = plain_text(value.as_str().unwrap_or_default(), false);
+    if is_secret(&label) {
+        if NEVER_ASKED.key.is_match(&label) {
+            return Err(CREDENTIALS.into());
+        }
+        let line = label.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut quoted: String = line.chars().take(QUOTED).collect();
+        if quoted.len() < line.len() {
+            quoted = format!("{}…", quoted.trim_end());
+        }
+        return Err(format!(
+            "A2UI cannot request credentials: \"{quoted}\" asks for a password, a code, a payment \
+             card, a key or an account number. The person enters those where they belong, never in \
+             a chat. Ask for the rest without that question."
+        )
+        .into());
     }
     Ok(())
 }
@@ -240,10 +290,6 @@ fn form(fields: &[Value]) -> Checked<()> {
     for field in fields {
         id(&field["name"])?;
         match field["type"].as_str() {
-            Some("text") => {
-                input_label(&field["label"])?;
-                input_label(&field["name"])?;
-            }
             Some("number") => {
                 let min = field["min"].as_f64().unwrap_or(f64::NEG_INFINITY);
                 let max = field["max"].as_f64().unwrap_or(f64::INFINITY);
@@ -343,7 +389,6 @@ fn table(c: &Value) -> Checked<()> {
     }
     let mut edited = HashSet::new();
     for name in edit {
-        input_label(name)?;
         let name = cell(name);
         let mut found = (0..columns.len()).filter(|&i| columns[i] == name);
         let at = match (found.next(), found.next()) {
@@ -380,9 +425,6 @@ fn file(c: &Value) -> Checked<()> {
 fn fields(c: &Value) -> Checked<()> {
     let mut names = HashSet::new();
     for field in list(&c["fields"]) {
-        for key in ["name", "label", "help"] {
-            input_label(&field[key])?;
-        }
         if cell(&field["label"]).is_empty() {
             return Err("A field needs a label.");
         }
@@ -473,23 +515,12 @@ fn semantic_checks(c: &Value) -> Checked<()> {
     }
     match kind {
         "Question" => {
-            input_label(&c["question"])?;
-            input_label(&c["note"])?;
             if cell(&c["question"]).is_empty() {
                 return Err("A question needs words.");
             }
             choice(c)?;
         }
-        "Form" => {
-            input_label(&c["title"])?;
-            input_label(&c["note"])?;
-            fields(c)?;
-        }
-        "Controls" => fields(c)?,
-        "TextField" => {
-            input_label(&c["label"])?;
-            input_label(&c["id"])?;
-        }
+        "Form" | "Controls" => fields(c)?,
         "ParameterForm" => form(list(&c["fields"]))?,
         "Button" => {
             id(&c["action"]["event"]["name"])?;
@@ -551,8 +582,105 @@ fn semantic_checks(c: &Value) -> Checked<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::NEVER_ASKED;
+    use super::{input_label, input_name, NEVER_ASKED};
     use crate::secret_guard::SecretGuard;
+    use serde_json::{json, Value};
+
+    /// The table every reader of `protected_fields/words.json` passes, and what only a form adds.
+    #[test]
+    fn a_form_asks_for_measurements_and_never_for_a_secret() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../protected_fields/cases.json")).unwrap();
+        let rows = |key: &str| cases["words"][key].as_array().unwrap().clone();
+        let form = |key: &str| cases["words"]["form"][key].as_array().unwrap().clone();
+        // "Study PIN", "Pin site infection" and a question about habits are questions of a page, and
+        // refused here.
+        let refused = [form("protected"), form("drawnOnly")].concat();
+        for label in rows("ordinary") {
+            assert!(
+                input_label(&label).is_ok() != refused.contains(&label),
+                "{label}"
+            );
+        }
+        for row in rows("protected") {
+            assert!(input_label(&row["text"]).is_err(), "{}", row["text"]);
+        }
+        for label in form("ordinary") {
+            assert_eq!(input_label(&label), Ok(()), "{label}");
+        }
+        for label in refused {
+            assert!(input_label(&label).is_err(), "{label}");
+        }
+        for row in rows("protectedNames") {
+            assert!(input_name(&row["text"]).is_err(), "{}", row["text"]);
+        }
+        for name in rows("ordinaryNames") {
+            let refused = form("drawnOnlyNames").contains(&name);
+            assert_eq!(input_name(&name).is_err(), refused, "{name}");
+        }
+        for label in [
+            "Your credentials",
+            "SSN",
+            "Social security number",
+            "Bank account number",
+            "Routing number",
+            "Wallet seed phrase",
+            "Your OTP code from the app",
+        ] {
+            assert!(input_label(&json!(label)).is_err(), "{label}");
+        }
+    }
+
+    /// The refusal names the question, so the model can ask the other nine, on every way in.
+    #[test]
+    fn a_refused_form_says_which_question_asks_for_a_secret() {
+        let ask = |label: &str| {
+            json!([{"version": "1.0", "createSurface": {
+                "surfaceId": "s", "catalogId": super::super::CATALOG_ID, "components": [{
+                    "id": "root", "component": "Form", "title": "Visit 1", "fields": [
+                        {"name": "quality", "label": "Quality", "type": "text"},
+                        {"name": "extra", "label": label, "type": "text"},
+                    ],
+                }],
+            }}])
+            .to_string()
+        };
+        for label in [
+            "Portal password",
+            "Employee PIN",
+            "P-card number",
+            "Pin site infection",
+            "What is the password policy",
+        ] {
+            let error = super::super::parse_messages(&ask(label)).unwrap_err();
+            let named = format!("cannot request credentials: \"{label}\" asks for");
+            assert!(error.contains(&named), "{error}");
+            let express = format!(
+                "root = Form(title=\"Visit 1\", fields=[{{\"name\": \"extra\", \
+                 \"label\": \"{label}\", \"type\": \"text\"}}])"
+            );
+            let error = super::super::compile_express(&express).unwrap_err();
+            assert!(error.contains(&named), "{error}");
+            let shown = super::super::project_text(&format!("<a2ui>\n{express}\n</a2ui>"));
+            assert!(shown.contains(&named), "{shown}");
+        }
+        for label in ["Token economy score", "Anesthesia recovery room code"] {
+            super::super::parse_messages(&ask(label)).unwrap();
+        }
+        // Long words are cut, and a key in a label is never repeated.
+        let long = format!("{} password", "very ".repeat(40));
+        let error = input_label(&json!(long)).unwrap_err();
+        assert!(
+            error.contains("very…\"") && !error.contains("password\""),
+            "{error}"
+        );
+        let key = format!("API key sk-ant-{}", "x1Y2".repeat(12));
+        let error = input_label(&json!(key)).unwrap_err();
+        assert!(!error.contains("x1Y2"), "{error}");
+        // The name a model gives a field, when that is what asks.
+        let error = input_name(&json!("userPassword")).unwrap_err();
+        assert!(error.contains("\"userPassword\""), "{error}");
+    }
 
     /// A path the secret guard would refuse to read is not one to suggest either, and an ordinary
     /// data file is.

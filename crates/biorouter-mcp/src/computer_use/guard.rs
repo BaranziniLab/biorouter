@@ -6,6 +6,8 @@
 //! likes. Every refusal is a sentence written for the model that names the reason and what to do
 //! instead, and every list here is matched case-insensitively against both the process name and
 //! the bundle identifier (or desktop id) the engine reports.
+use super::render::Protection;
+use crate::protected_fields;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -23,24 +25,61 @@ controls Biorouter's own windows, because they show other chats and Biorouter's 
 controls. For a web page use the browser_* tools where this chat offers them; otherwise ask the \
 person.";
 
-pub const SECURITY_PROMPT_REFUSAL: &str = "That is a system security or password prompt. \
-Biorouter Copilot never observes or controls those; ask the person to answer it themselves.";
+pub const SECURITY_PROMPT_REFUSAL: &str = "That is a system security prompt or a password \
+manager. Biorouter Copilot never observes or controls those; ask the person to use it themselves.";
 
 pub const LOCKED_REFUSAL: &str = "The screen is locked or a secure system prompt holds the \
 display, so Biorouter Copilot did nothing. Ask the person to unlock the computer, then try again.";
 
-pub const SECURE_INPUT_REFUSAL: &str = "A password field somewhere on this computer holds the \
-keyboard right now (secure keyboard input), so Biorouter Copilot will not send keys or text. Ask \
-the person to finish or close it.";
+/// macOS says that some app holds the keyboard for secure entry, never which one. The model used
+/// to read this as "the field I named is a password field" and give up on an ordinary form.
+pub const SECURE_INPUT_REFUSAL: &str = "Another part of this computer holds the keyboard for \
+secure entry right now, so Biorouter Copilot cannot send keys or text to any app. It can be a \
+password field the person has open, or an app that keeps secure keyboard entry on, such as \
+Terminal or a password manager. The field you named is not the problem. Ask the person to finish \
+there or turn secure keyboard entry off, then try again.";
 
-pub const PASSWORD_FIELD_REFUSAL: &str = "That is a password field. Biorouter Copilot never types \
-into, sets or clears password fields; ask the person to enter it themselves.";
+/// Before keys go to an app, the wrapper asks whether a protected field it recorded there holds
+/// the keyboard.
+pub const FOCUSED_PASSWORD_REFUSAL: &str = "Protected field, left for the person: a password, \
+code or card field in that app holds the keyboard, so Biorouter Copilot will not send keys to it. \
+Click another field first, or ask the person to enter this one.";
 
-/// Windows and Linux have no secure input flag, so before keys go to an app the wrapper asks
-/// whether a password field it recorded there holds the keyboard.
-pub const FOCUSED_PASSWORD_REFUSAL: &str = "A password field in that app holds the keyboard, so \
-Biorouter Copilot will not send keys to it. Ask the person to enter it themselves, or click \
-another field first.";
+/// More password boxes than the wrapper asks about before a key, so the one that holds the keyboard
+/// could be among those it did not ask about.
+pub const TOO_MANY_PASSWORDS_REFUSAL: &str = "Protected field, left for the person: Biorouter \
+Copilot has seen too many password fields in that app to check that none of them holds the \
+keyboard, so it sent no key. Use type_text, set_value or click with a reference to the field or \
+button you mean, or ask the person to press the key.";
+
+/// A picture shows what the listing leaves out.
+pub const SHOWN_SECRET_REFUSAL: &str = "Protected field, left for the person: this window shows \
+what is in a password, code or card field as text, so Biorouter Copilot took no picture of it. \
+Work from get_app_state, which leaves that value out, or ask the person to hide or clear it.";
+
+/// The window could not be read again before a picture, and it has a protected field.
+pub const UNREAD_PICTURE_REFUSAL: &str = "Biorouter Copilot took no picture: this app has a \
+password, code or card field, and the window could not be read to check that its value is hidden. \
+Call get_app_state, then try again.";
+
+/// One end of a drag given in pixels lands on, or may land on, a protected field.
+pub const POINT_REFUSAL: &str = "Protected field, left for the person: that point is on a \
+password, code or card field, or Biorouter Copilot could not check that it is not. Call \
+get_app_state and drag by reference instead.";
+
+/// Refuse one act on one protected field: which field, why, and what to do next.
+pub fn protected_refusal(did_not: &str, name: &str, protection: Protection) -> String {
+    let name = match crate::untrusted_text::framed_label(name, 40).trim() {
+        "" => "that field".to_owned(),
+        name => format!("\"{name}\""),
+    };
+    format!(
+        "{} {did_not} {name}: {}. Only this field is blocked. Fill in the other fields, then ask \
+         the person to enter this one. Do not use another tool for it.",
+        protected_fields::REPLY,
+        protection.because()
+    )
+}
 
 pub const TERMINAL_REFUSAL: &str = "That app is a terminal. Typing, keys or drops there would run \
 commands outside the Developer tools, their permission mode and folder access, so Biorouter \
@@ -83,7 +122,8 @@ pub fn is_biorouter_bundle(facts: &AppFacts) -> bool {
     matches_any(facts, &[], BIOROUTER_BUNDLES)
 }
 
-/// System security and password prompts (AD-12), plus the two password stores macOS ships.
+/// System security and password prompts, and password managers (AD-12): everything they show is
+/// a secret, whatever its fields are called.
 pub fn is_security_prompt(facts: &AppFacts) -> bool {
     const NAMES: &[&str] = &[
         // macOS
@@ -112,6 +152,30 @@ pub fn is_security_prompt(facts: &AppFacts) -> bool {
         "ssh-askpass",
         "ksshaskpass",
         "seahorse",
+        // Password managers, on any system.
+        "1password",
+        "1password 7",
+        "bitwarden",
+        "keepass",
+        "keepassxc",
+        "keepassx",
+        "macpass",
+        "strongbox",
+        "lastpass",
+        "dashlane",
+        "enpass",
+        "nordpass",
+        "proton pass",
+        "protonpass",
+        "roboform",
+        "keeper password manager",
+        "keeperpasswordmanager",
+        "authy",
+        "authy desktop",
+        "kwalletmanager",
+        "kwalletmanager5",
+        "kwalletd5",
+        "kwalletd6",
     ];
     const BUNDLES: &[&str] = &[
         "com.apple.securityagent",
@@ -121,6 +185,24 @@ pub fn is_security_prompt(facts: &AppFacts) -> bool {
         "com.apple.keychainaccess",
         "com.apple.passwords",
         "org.gnome.seahorse",
+        "com.1password.1password",
+        "com.agilebits.onepassword7",
+        "com.agilebits.onepassword-osx",
+        "com.bitwarden.desktop",
+        "org.keepassxc.keepassxc",
+        "org.keepassx.keepassx",
+        "com.hicknhacksoftware.macpass",
+        "com.markmcguill.strongbox",
+        "com.lastpass.lastpassmacdesktop",
+        "com.dashlane.dashlanephonefinal",
+        "in.sinew.enpass-desktop",
+        "com.nordsec.nordpass",
+        "me.proton.pass.electron",
+        "com.callpod.keepermac",
+        "com.authy.authy-mac",
+        "org.gnome.world.secrets",
+        "org.kde.kwalletmanager5",
+        "org.kde.kwalletmanager",
     ];
     matches_any(facts, NAMES, BUNDLES) || base_name(&facts.name).starts_with("pinentry")
 }
@@ -714,6 +796,10 @@ mod tests {
             app("pinentry-gnome3", None),
             app("gcr-prompter", None),
             app("Keychain Access", Some("com.apple.keychainaccess")),
+            app("1Password", Some("com.1password.1password")),
+            app("Bitwarden.exe", None),
+            app("keepassxc", None),
+            app("Secrets", Some("org.gnome.World.Secrets")),
         ] {
             assert!(is_security_prompt(&facts), "{facts:?}");
         }

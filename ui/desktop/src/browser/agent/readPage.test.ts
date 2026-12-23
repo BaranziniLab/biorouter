@@ -61,9 +61,42 @@ describe('readAsMarkdown', () => {
     expect(long.text.length).toBeLessThanOrEqual(500);
   });
 
+  const inPage = () => {
+    delete (globalThis as unknown as Record<symbol, unknown>)[
+      Symbol.for('biorouter.protectedFields')
+    ];
+    return new Function(`return (${READ_AS_MARKDOWN_FUNCTION})`)() as typeof readAsMarkdown;
+  };
+
   it('is self-contained source, so it can run inside the page', () => {
-    const fn = new Function(`return (${READ_AS_MARKDOWN_FUNCTION})`)() as typeof readAsMarkdown;
     document.body.innerHTML = '<h2>Hi</h2><p>there</p>';
-    expect(fn.call(undefined, 1000).text).toBe('## Hi\n\nthere');
+    expect(inPage().call(undefined, 1000).text).toBe('## Hi\n\nthere');
+  });
+
+  it('leaves out a short PIN and a plain word that a protected field holds, block by block', () => {
+    const long = '<p>The clinic keeps its visit list here. </p>'.repeat(20);
+    document.body.innerHTML = `<form><label>PIN <input type="password" value="4821"></label></form>
+      ${long}<p>Your PIN is <b>4821</b></p><p>Room 4821</p>
+      <table><tr><th>What</th><th>Set to</th></tr><tr><td>PIN</td><td>4821</td></tr><tr><td>Beds</td><td>4821</td></tr></table>
+      <ul><li>PIN: 4821</li><li>Beds: 4821</li></ul>`;
+    const { text } = inPage().call(undefined, 20_000);
+    expect(text).toContain('Your PIN is **(hidden)**');
+    expect(text).toContain('| PIN | (hidden) |');
+    expect(text).toContain('- PIN: (hidden)');
+    // Elsewhere the number is a number.
+    expect(text).toContain('Room 4821');
+    expect(text).toContain('| Beds | 4821 |');
+    expect(text).toContain('- Beds: 4821');
+
+    document.body.innerHTML = `<form><label>Password <input type="password" value="correcthorse"></label>
+      <div>correcthorse</div><p>It is correcthorse now</p></form>${long}`;
+    expect(inPage().call(undefined, 20_000).text).not.toContain('correcthorse');
+  });
+
+  it('leaves a value out before the text is cut, so half of it never shows', () => {
+    document.body.innerHTML = `<form><label>Password <input type="password" value="zebra-41-lake"></label></form>
+      <p>${'x'.repeat(480)} zebra-41-lake</p>`;
+    const { text } = inPage().call(undefined, 505);
+    expect(text).not.toContain('zebra');
   });
 });

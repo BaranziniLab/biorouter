@@ -261,6 +261,37 @@ impl ToolOutcome {
     }
 }
 
+/// Did the Biorouter Browser or Biorouter Copilot refuse one field that only the person fills in
+/// (BB-13, AD-12)? That is a rule's answer about one field, like a declined call, and it says
+/// nothing about the next field: a form with six of them is not six failures of one kind, and
+/// must not block the seventh field. The exact-repeat and near-duplicate guards still see the
+/// call.
+///
+/// Known by the words the reply starts with, alone or behind the taxonomy's header. The tool
+/// name is checked, so no other tool's text can claim it.
+pub fn is_protected_field_refusal(outcome: &ToolOutcome) -> bool {
+    use biorouter_mcp::protected_fields::REPLY;
+    static BEGINNINGS: std::sync::LazyLock<[String; 2]> = std::sync::LazyLock::new(|| {
+        let header = crate::agents::tool_errors::ToolError::new(
+            ToolErrorKind::PermissionDenied,
+            REPLY.to_string(),
+        )
+        .header();
+        [
+            error_signature(REPLY),
+            error_signature(&format!("{header}\n{REPLY}")),
+        ]
+    });
+    ["browser__", "computercontroller__"]
+        .iter()
+        .any(|server| outcome.tool_name.starts_with(server))
+        && outcome.failure.as_deref().is_some_and(|signature| {
+            BEGINNINGS
+                .iter()
+                .any(|beginning| signature.starts_with(beginning))
+        })
+}
+
 /// Normalize an error message into a comparison signature: lowercased,
 /// whitespace-collapsed, digit runs folded to `#`, truncated to the headline.
 ///
@@ -437,6 +468,11 @@ pub fn tool_outcomes_since_last_user_turn(messages: &[Message]) -> Vec<ToolOutco
     outcomes
 }
 
+/// The outcomes the failure run of `tool_name` is made of.
+fn counts_for(outcome: &ToolOutcome, tool_name: &str) -> bool {
+    outcome.tool_name == tool_name && !is_protected_field_refusal(outcome)
+}
+
 /// Length of the trailing run of failures of `tool_name` whose error signatures
 /// all match the most recent one. `0` when that tool's last call succeeded, or
 /// when it has not run since the last user turn.
@@ -452,7 +488,7 @@ pub fn failing_streak(outcomes: &[ToolOutcome], tool_name: &str, threshold: f32)
     let mut own = outcomes
         .iter()
         .rev()
-        .filter(|outcome| outcome.tool_name == tool_name);
+        .filter(|outcome| counts_for(outcome, tool_name));
 
     let Some(mut latest) = own.next().filter(|latest| latest.failure.is_some()) else {
         return 0;
@@ -515,7 +551,7 @@ pub fn latest_failure_kind(outcomes: &[ToolOutcome], tool_name: &str) -> Option<
     outcomes
         .iter()
         .rev()
-        .find(|outcome| outcome.tool_name == tool_name)
+        .find(|outcome| counts_for(outcome, tool_name))
         .filter(|outcome| outcome.failure.is_some())
         .and_then(|outcome| outcome.kind)
 }
@@ -525,7 +561,7 @@ fn streak_is_retryable(outcomes: &[ToolOutcome], tool_name: &str) -> bool {
     outcomes
         .iter()
         .rev()
-        .find(|outcome| outcome.tool_name == tool_name)
+        .find(|outcome| counts_for(outcome, tool_name))
         .is_some_and(ToolOutcome::retryable)
 }
 
@@ -2724,6 +2760,117 @@ mod tests {
         assert!(inspector
             .inspect_failure_loop("req-1", "fetch", &outcomes)
             .is_some());
+    }
+
+    /// What the browser answers for a protected field, as the loop records it: with the
+    /// taxonomy's header, or without it when the taxonomy is off.
+    fn protected_result(label: &str, annotated: bool) -> ToolResult<CallToolResult> {
+        use biorouter_mcp::protected_fields::{refusal, REPLY};
+        let result = Ok(refusal(vec![rmcp::model::Content::text(format!(
+            "{REPLY} \"{label}\" is a password field. Only the person fills it in."
+        ))]));
+        let config = crate::agents::tool_errors::ToolErrorTaxonomyConfig {
+            enabled: annotated,
+            annotate: annotated,
+        };
+        crate::agents::tool_errors::annotate_tool_result(result, config).0
+    }
+
+    /// The guards the reply loop runs, over the conversation it would hold: refusals on seven
+    /// fields let the next field through, and one field asked for again and again is stopped.
+    #[tokio::test]
+    async fn seven_refused_fields_pass_and_one_refused_field_repeated_is_stopped() {
+        let inspector = RepetitionInspector::staged(3, 5);
+        let tool = "browser__browser_fill";
+        let fill = |field: usize| serde_json::json!({"ref": format!("@s1:e{field}"), "text": "7"});
+        let mut messages = vec![Message::user().with_text("Fill in this form")];
+        for field in 0..7 {
+            let result = protected_result(&format!("Secret question {field}"), true);
+            completed_call(&mut messages, tool, fill(field), result);
+        }
+        let next = inspect_next(&inspector, &messages, tool, fill(7)).await;
+        assert!(
+            next.iter()
+                .all(|finding| finding.action != InspectionAction::Deny),
+            "{next:?}"
+        );
+
+        let mut messages = vec![Message::user().with_text("Fill in this form")];
+        for _ in 0..4 {
+            completed_call(
+                &mut messages,
+                tool,
+                fill(1),
+                protected_result("Password", true),
+            );
+        }
+        let again = inspect_next(&inspector, &messages, tool, fill(1)).await;
+        assert_eq!(again[0].action, InspectionAction::Deny, "{again:?}");
+    }
+
+    /// A page with six protected fields is six answers, not six failures of one kind: the next
+    /// ordinary field is still filled in, and nothing tells the model its plan is wrong.
+    #[test]
+    fn refused_protected_fields_do_not_block_the_next_field() {
+        let config = FailureLoopConfig::default();
+        let inspector = RepetitionInspector::new(None).with_failure_loop(config.clone());
+        for (tool, annotated) in [
+            ("browser__browser_fill", true),
+            ("browser__browser_fill", false),
+            ("computercontroller__type_text", true),
+        ] {
+            let refused: Vec<ToolOutcome> = [
+                "Password",
+                "New password",
+                "Confirm password",
+                "PIN",
+                "Verification code",
+                "Card number",
+                "Security code",
+            ]
+            .into_iter()
+            .map(|label| tool_outcome(tool, &protected_result(label, annotated)))
+            .collect();
+            for outcome in &refused {
+                assert!(is_protected_field_refusal(outcome), "{outcome:?}");
+                assert!(!outcome.retryable(), "{outcome:?}");
+                assert!(crate::agents::mistakes::is_approval_refusal(outcome));
+            }
+            assert_eq!(
+                failing_streak(&refused, tool, config.similarity_threshold),
+                0
+            );
+            assert!(failure_loop_nudge(&config, &refused, tool).is_none());
+            assert!(inspector
+                .inspect_failure_loop("req", tool, &refused)
+                .is_none());
+
+            // A real failure still counts, whatever refusals sit between two of them.
+            let mut mixed = Vec::new();
+            for outcome in refused.iter().take(6) {
+                mixed.push(failed(tool, "Biorouter Browser could not do that: covered"));
+                mixed.push(outcome.clone());
+            }
+            assert_eq!(failing_streak(&mixed, tool, config.similarity_threshold), 6);
+            assert!(inspector
+                .inspect_failure_loop("req", tool, &mixed)
+                .is_some());
+        }
+    }
+
+    /// Only the browser's own reply reads as a refusal: not another tool's text, and not a
+    /// browser failure that quotes the words further in.
+    #[test]
+    fn only_the_browsers_own_reply_is_a_protected_field_refusal() {
+        use biorouter_mcp::protected_fields::REPLY;
+        assert!(!is_protected_field_refusal(&failed(
+            "shell",
+            &format!("{REPLY} nothing to see")
+        )));
+        assert!(!is_protected_field_refusal(&failed(
+            "browser__browser_click",
+            &format!("Biorouter Browser could not do that: {REPLY}")
+        )));
     }
 
     fn completed_call(

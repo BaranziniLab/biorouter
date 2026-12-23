@@ -1,12 +1,14 @@
 import type { TabCdp } from './cdp';
-import { PROTECTED_AUTOCOMPLETE } from './snapshot';
+import { fieldsInClosedRoots, type PiercedNode } from './closedRoots';
+import { AGENT_WORLD, PROTECTED_FIELD_WORLD } from './protectedField';
 
 /**
  * A picture of a page that never shows a password, a code or a card number (context.md 4.4).
  *
- * Before the picture, every protected field in every frame this page's debugger reaches (the
- * main frame, its same-process frames and the flattened sessions of its cross-site frames) is
- * made to draw nothing, from an isolated world: `color` and `caret-color` transparent,
+ * Before the picture, every protected field (`protectedField.ts`), and every text and box where
+ * the page draws the value of one again, in every frame this page's debugger reaches (the main frame, its same-process frames and the flattened sessions of its
+ * cross-site frames), closed shadow roots included, is made to draw nothing, from an isolated
+ * world: `color`, `caret-color` and `-webkit-text-fill-color` transparent,
  * `-webkit-text-security: disc` and `text-shadow: none`, all important inline styles. A frame
  * that does not answer within 500 ms has its element hidden for the picture; when that cannot be
  * done either there is no picture. With a public model a frame of a site the rule closes is
@@ -36,42 +38,50 @@ export type GuardedPictureOptions = {
 export const PICTURE_FRAME_ANSWER_MS = 500;
 export const PICTURE_TRY_MS = 1_500;
 export const PICTURE_TRIES = 3;
-const GUARD_WORLD = 'biorouter-picture-guard';
+const DOM_ANSWER_MS = 2_000;
 
-/** Hides every protected field of the document and its open shadow roots; answers how many. */
+/** Remembers one element's style and makes it draw nothing. */
+const HIDE_ELEMENT = `const KEY = Symbol.for('biorouter.pictureGuard');
+  const saved = globalThis[KEY] || (globalThis[KEY] = []);
+  const hide = (el) => {
+    if (saved.some((item) => item[0] === el)) return;
+    saved.push([el, el.getAttribute('style')]);
+    el.style.setProperty('color', 'transparent', 'important');
+    el.style.setProperty('caret-color', 'transparent', 'important');
+    el.style.setProperty('-webkit-text-fill-color', 'transparent', 'important');
+    el.style.setProperty('-webkit-text-security', 'disc', 'important');
+    el.style.setProperty('text-shadow', 'none', 'important');
+    if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') el.style.setProperty('fill', 'transparent', 'important');
+  };`;
+
+/**
+ * Hides every protected field of the document and its open shadow roots, and every other place
+ * where the page itself draws what one of them holds; answers how many.
+ */
 export const HIDE_PROTECTED_FIELDS = `(() => {
-  const KEY = Symbol.for('biorouter.pictureGuard');
-  const tokens = new Set(${JSON.stringify([...PROTECTED_AUTOCOMPLETE])});
-  const isProtected = (el) => {
-    if (el.localName === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'password') return true;
-    const ac = (el.getAttribute('autocomplete') || '').toLowerCase().split(/\\s+/);
-    return ac.some((token) => tokens.has(token));
-  };
-  const saved = globalThis[KEY] || [];
-  const seen = new Set(saved.map((item) => item[0]));
-  const visit = (root) => {
-    for (const el of root.querySelectorAll('*')) {
-      if (!seen.has(el) && isProtected(el)) {
-        seen.add(el);
-        saved.push([el, el.getAttribute('style')]);
-        el.style.setProperty('color', 'transparent', 'important');
-        el.style.setProperty('caret-color', 'transparent', 'important');
-        el.style.setProperty('-webkit-text-security', 'disc', 'important');
-        el.style.setProperty('text-shadow', 'none', 'important');
-      }
-      if (el.shadowRoot) visit(el.shadowRoot);
-    }
-  };
-  if (document.documentElement) visit(document);
-  globalThis[KEY] = saved;
+  const rule = ${PROTECTED_FIELD_WORLD};
+  const drawn = rule.drawn().nodes.map((node) => (node.nodeType === 1 ? node : node.parentElement));
+  ${HIDE_ELEMENT}
+  for (const el of [...rule.scan().elements, ...drawn]) if (el) hide(el);
   return saved.length;
 })()`;
+
+/** Hides `this`, a field inside a closed shadow root, when it is protected. */
+const HIDE_IF_PROTECTED = `function () {
+  const found = ${PROTECTED_FIELD_WORLD}.check(this);
+  if (!found) return false;
+  ${HIDE_ELEMENT}
+  hide(this);
+  return true;
+}`;
 
 /** Puts back every style `HIDE_PROTECTED_FIELDS` changed; answers how many. */
 export const RESTORE_PROTECTED_FIELDS = `(() => {
   const KEY = Symbol.for('biorouter.pictureGuard');
   const saved = globalThis[KEY] || [];
   for (const [el, style] of saved) {
+    // Read first: Chromium leaves an empty attribute behind for a style it has not written out.
+    el.getAttribute('style');
     if (style === null) el.removeAttribute('style');
     else el.setAttribute('style', style);
   }
@@ -86,6 +96,7 @@ const HIDE_OWNER = `function () {
 }`;
 
 const RESTORE_OWNER = `function (old) {
+  this.getAttribute('style');
   if (old === null) this.removeAttribute('style');
   else this.setAttribute('style', old);
 }`;
@@ -158,6 +169,37 @@ async function framesOf(cdp: PictureCdp): Promise<PictureFrame[] | null> {
   return out;
 }
 
+/** Each frame's form fields inside closed shadow roots, by frame id. Null when unreadable. */
+async function closedFieldsOf(
+  cdp: PictureCdp,
+  frames: PictureFrame[]
+): Promise<Map<string, number[]> | null> {
+  const out = new Map<string, number[]>();
+  // One tree per session, asked from the frame that session starts at.
+  const tops = frames.filter(
+    (frame) => frame.parentId === null || cdp.frameSessions.get(frame.frameId) === frame.session
+  );
+  for (const top of tops) {
+    if (top.parentId !== null && top.session === undefined) continue;
+    const tree = await within(
+      cdp
+        .send<{ root: PiercedNode }>('DOM.getDocument', { depth: -1, pierce: true }, top.session)
+        .catch(() => null),
+      DOM_ANSWER_MS
+    );
+    if (!tree || tree === TIMED_OUT) {
+      // A cross-site frame that does not answer is hidden below; the page itself cannot be.
+      if (top.parentId === null) return null;
+      continue;
+    }
+    for (const field of fieldsInClosedRoots(tree.root)) {
+      const frameId = field.frameId ?? top.frameId;
+      out.set(frameId, [...(out.get(frameId) ?? []), field.backendNodeId]);
+    }
+  }
+  return out;
+}
+
 async function isolatedWorld(
   cdp: PictureCdp,
   frameId: string,
@@ -165,7 +207,7 @@ async function isolatedWorld(
 ): Promise<number> {
   const world = await cdp.send<{ executionContextId: number }>(
     'Page.createIsolatedWorld',
-    { frameId, worldName: GUARD_WORLD, grantUniveralAccess: false },
+    { frameId, worldName: AGENT_WORLD, grantUniveralAccess: false },
     session
   );
   return world.executionContextId;
@@ -191,6 +233,9 @@ export async function guardedPicture(
   if (!viewport || viewport.clientWidth < 1 || viewport.clientHeight < 1) return null;
   const frames = await framesOf(cdp);
   if (!frames) return null;
+  const closedFields = await closedFieldsOf(cdp, frames);
+  // A tree that cannot be read may hold a field in a closed shadow root.
+  if (!closedFields) return null;
 
   const undo: Array<() => Promise<unknown>> = [];
   let finished = false;
@@ -272,7 +317,26 @@ export async function guardedPicture(
               frame.session
             )
           );
-          return typeof result.result.value === 'number';
+          if (typeof result.result.value !== 'number') return false;
+          for (const backendNodeId of closedFields.get(frame.frameId) ?? []) {
+            const resolved = await cdp.send<{ object: { objectId?: string } }>(
+              'DOM.resolveNode',
+              { backendNodeId, executionContextId: context },
+              frame.session
+            );
+            if (!resolved.object.objectId) return false;
+            const one = await cdp.send<{ result: { value?: unknown } }>(
+              'Runtime.callFunctionOn',
+              {
+                objectId: resolved.object.objectId,
+                functionDeclaration: HIDE_IF_PROTECTED,
+                returnByValue: true,
+              },
+              frame.session
+            );
+            if (typeof one.result.value !== 'boolean') return false;
+          }
+          return true;
         })().catch(() => false),
         PICTURE_FRAME_ANSWER_MS
       );

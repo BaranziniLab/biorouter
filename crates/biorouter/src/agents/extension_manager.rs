@@ -628,6 +628,8 @@ struct ExtensionReach {
     /// NAMES them (never their tools or prose) so the model can tell the person
     /// why they are missing (WP-22). Nothing decides reach from this list.
     withheld: Vec<String>,
+    /// The caller's own tier is private.
+    private_model: bool,
     /// The sampled capability was public because a decision model lowered a
     /// private chat (DR-33). Picks the withheld note's remedy; decides nothing.
     lowered_by_decision: bool,
@@ -644,6 +646,9 @@ pub struct ExtensionsPromptView {
     pub(super) first_use_guide_keys: std::collections::BTreeSet<String>,
     pub infos: Vec<ExtensionInfo>,
     pub withheld_for_privacy: Option<String>,
+    /// The chat's model is private, on the same sample that chose `infos`. It words one prompt
+    /// sentence and decides nothing.
+    pub private_model: bool,
 }
 
 pub struct ExtensionManager {
@@ -4207,6 +4212,7 @@ impl ExtensionManager {
             allowed,
             mut withheld,
             lowered_by_decision,
+            private_model,
             ..
         } = self.extension_reach(admitted).await;
         // E-3: a builtin that cannot work here has no section; one waiting for the person to
@@ -4266,6 +4272,7 @@ impl ExtensionManager {
         ExtensionsPromptView {
             first_use_guide_keys,
             infos,
+            private_model,
             withheld_for_privacy: crate::privacy::refusal::withheld_extensions_note(
                 &withheld,
                 lowered_by_decision,
@@ -4579,6 +4586,7 @@ impl ExtensionManager {
         let enforce = cap.enforced();
         let mut reach = ExtensionReach {
             lowered_by_decision: cap.lowered_by_decision(),
+            private_model: caller == crate::privacy::ProviderTier::Private,
             ..ExtensionReach::default()
         };
         let mut visible = Vec::new();
@@ -13432,6 +13440,7 @@ mod tests {
     async fn a_public_chat_is_told_which_enabled_private_extensions_were_withheld() {
         let (_dir, em) = a_manager_with_a_private_a_public_and_a_capability().await;
         let view = em.extensions_prompt_view(Some(a_public_caller())).await;
+        assert!(!view.private_model);
 
         let listed: Vec<&str> = view.infos.iter().map(|i| i.name.as_str()).collect();
         assert!(
@@ -13464,6 +13473,7 @@ mod tests {
     async fn a_private_chat_gets_no_withheld_note() {
         let (_dir, em) = a_manager_with_a_private_a_public_and_a_capability().await;
         let view = em.extensions_prompt_view(Some(a_private_caller())).await;
+        assert!(view.private_model);
         assert_eq!(view.withheld_for_privacy, None);
         let listed: Vec<&str> = view.infos.iter().map(|i| i.name.as_str()).collect();
         assert!(listed.contains(&"ucsfomopagent"), "{listed:?}");

@@ -44,14 +44,30 @@ Some actions use physical input: a double or triple click, a click at coordinate
 These are checked before anything runs, whatever the person allowed:
 
 - Biorouter's own windows and processes, including the terminal running the Biorouter CLI.
-- The lock screen, sign-in and secure desktops, system security and password prompts, and the system's own password stores (Keychain Access and Passwords on macOS, Seahorse on Linux).
-- A screenshot of a whole display while a Biorouter window, a security prompt or one of those password stores is on that display; capture an app window instead.
-- Password fields: Copilot never types into, sets or clears them, and never reads their values.
-- Keys and text while macOS secure keyboard input is on. Windows and Linux have no such flag, so there keys are refused while a password field Copilot has seen in that app during the request has the keyboard; a password field that appeared after its last look is not seen.
+- The lock screen, sign-in and secure desktops, system security and password prompts, and password managers: the system's own (Keychain Access and Passwords on macOS, Seahorse on Linux) and common ones such as 1Password, Bitwarden and KeePassXC.
+- A screenshot of a whole display while a Biorouter window, a security prompt or one of those password managers is on that display; capture an app window instead.
+- [Protected fields](#protected-fields): Copilot never types into, sets, clears or drags a password, one time code, payment card or API key field, never opens its menu, and never reads its value.
+- Keys while a protected field Copilot has seen in that app during the request holds the keyboard, on every system. A field that appeared after its last look is not seen. When Copilot has seen more than 32 different password fields in the app, it cannot check them all and sends no key. Looking at the same field again does not add to that number. Of the other protected fields it checks at most eight, those of the newest observation first.
+- Keys and text while macOS secure keyboard entry is on. macOS says that some app holds the keyboard, not which one, so this can come from a password field elsewhere, or from Terminal or a password manager that keeps it on. The message says so, and that the field Copilot was asked to fill is not the problem.
 - Text that looks like a secret (private keys, cloud keys, provider credentials).
 - Typing, keys or drops in terminal apps, which would run commands outside the Developer tools.
 - Changes in privacy, security, users and sign-in settings; Copilot can still read them.
 - The clipboard, notifications, quitting apps, rearranging windows and launching an app with options or a debugging port: none of these is in the tool set.
+
+### Protected fields
+
+The rule is the one the [Biorouter Browser](browser.md#protected-fields) uses, with one difference: a desktop app tells the system which of its fields is the password field, so the kind of window counts for less beside such a field. It looks at the kind of window first:
+
+- **Any window.** A field is protected when the system marks it as a password field, or when it was one earlier in the request and now shows its text (under another name or in another place too).
+- **A window that signs you in, checks a code or takes a payment.** Every one-line box is protected unless it is plainly something else, such as a user name, an email address or an amount. One password field in a window whose only button is **Save** does not make it one, because that button may keep a document.
+- **Beside a password field that the system marks as one.** There the kind of window alone does not protect a field whose name plainly says that it is for something else. "Service name", "Type" and "Project code" beside "Password" are ordinary fields. These stay protected: a field whose name asks for a secret, such as "New password" shown as text; card details beside a card number, such as "Expiry" and "Name on card"; a field with its own show or hide button; a password that is shown as text now; and, in one of the windows above, a field without a name or with one that does not say what it is for ("Code", "Again", "Enter the number"). Some names with "code" in them stay protected in those windows too, although they are for something else. "Code for the project" is one, because it reads like the code that was sent.
+- **Every other window.** A field is protected only when its name as a whole asks for a password, a one time code, a card value or a key. "Quality", "Pin site infection" and "Token number" are ordinary fields. For a field without a name, the text right before it counts as its name, past a star, "(required)" or a rule such as "At least 8 characters".
+
+A list to choose from is judged by the plain words only.
+
+An observation shows a protected field without its value, and shows `(hidden)` where the text of something else repeats it. Copilot looks again before it takes a picture of a window, and takes none while a protected field shows its contents as text. A refusal names the field and blocks only that one.
+
+**What this cannot stop.** An app whose elements cannot be read, and that never showed a protected field during the request, is still pictured. A picture of a whole display checks at most 12 windows. A second password or a one time code shown as text beside a hidden password is not recognized when its name does not say so in words Biorouter knows ("Duo code"). A password shown as text is not recognized when nothing names it and Copilot never saw it hidden in this request, or when the app changed most of what is written around it at the same moment. A window with more than 1,200 characters of loose text is not read as one that checks a code.
 
 ## Approval and privacy
 

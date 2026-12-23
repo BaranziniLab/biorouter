@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn a_reason_is_one_short_line_without_a_credential() {
-        let secret = format!("AKIA{}", "Q".repeat(16));
+        let secret = format!("{}{}", "AKIA", "FAKEFAKEFAKE0000");
         let error = ExtensionError::SetupError(format!("refused {secret}\n{}", "x".repeat(400)));
         let shown = Failure::new("spoke".into(), &error).why;
         assert!(!shown.contains(&secret), "{shown}");
