@@ -32,6 +32,7 @@ import {
 } from '../state/connectFailure';
 import { crewObservationCopy } from '../state/copy';
 import { useCrew } from '../state/CrewControllerContext';
+import { comesBackByItself } from '../state/crewLink';
 import { reconnectDaemon, useDaemonConnection } from '../state/daemonConnection';
 import {
   DIALOG_FOCUS_FALLBACKS,
@@ -335,7 +336,8 @@ export function ConnectionBar({ className }: ConnectionBarProps) {
     hosts: crew.isHost ? true : (joinContext.hosts ?? null),
     hostName: joinContext.hostDisplayName ?? joinContext.hostUsername ?? null,
   };
-  const unreachable = failure?.kind === 'unreachable';
+  // Only for a Connect the person made: what Biorouter finds by itself is the main area's to say.
+  const unreachable = failure?.kind === 'unreachable' && !failure.background;
   const workspace = workspaceLabel(crew, crew.snapshot ?? crew.lastVerified?.snapshot ?? null);
   // The app is not attached to its background service (RES2-N7): nothing here can reach a
   // workspace until it is, so the bar says that, with Reconnect, and offers no Retry that could
@@ -388,7 +390,9 @@ export function ConnectionBar({ className }: ConnectionBarProps) {
   // The daemon's "Reconnecting to …; try again in a moment" answer, while the offline screen under
   // the bar says the same with its time and Connect (RES2-N5): one state, not two that disagree.
   const redialShownBelow =
-    offlineCardShown && actionError?.code === CREW_RECONNECTING && crew.redialSince != null;
+    offlineCardShown &&
+    actionError?.code === CREW_RECONNECTING &&
+    (crew.redialSince != null || comesBackByItself(connection));
   const staleChannelLoss =
     actionError?.source === 'observer' &&
     actionError.code === CHANNEL_LOST_ERROR_CODE &&

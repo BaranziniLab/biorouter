@@ -93,6 +93,8 @@ export interface LastConnectFailure {
   code?: string;
   /** Bounded, redacted OpenSSH output for "Copy details" only. */
   detail?: string;
+  /** Biorouter found it while connecting by itself: nobody pressed Connect (`failureOnShow`). */
+  background?: true;
 }
 
 /** Join status reported by `GET /crew/connections/{id}/join` (naming slice S3a). */
@@ -414,10 +416,10 @@ export interface CrewController {
    */
   reconnecting?: boolean;
   /**
-   * When the daemon first said it is dialling the selected connection again by itself (a request
-   * answered `crew_reconnecting`, W2-DMN-6), in ms since the epoch, while that stands: the main
-   * area then says so, with the time and Connect, rather than "offline" under a bar that says
-   * "Reconnecting" (RES2-N5). Null or absent otherwise.
+   * Since when the daemon is connecting the selected connection again by itself, in ms since the
+   * epoch, while its `link` says so: the main area then says it, with the time and Connect, rather
+   * than "offline" (RES2-N5). Null or absent otherwise. A stand-in without `link` has the time of
+   * the first request answered `crew_reconnecting` (W2-DMN-6).
    */
   redialSince?: number | null;
   lastConnectFailure: LastConnectFailure | null;

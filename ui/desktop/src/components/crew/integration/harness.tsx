@@ -15,7 +15,7 @@
  * and call `installResizeObserverStub()`. This module then drives those mocks through the same
  * module instance.
  */
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, type InitialEntry } from 'react-router-dom';
 import type { Mock } from 'vitest';
 import { CREW_APP_OPTIONS } from '../CrewApp';
@@ -30,6 +30,7 @@ import {
 } from '../crewApi';
 import { CrewLayout } from '../layout/CrewLayout';
 import { CrewControllerProvider } from '../state/CrewControllerContext';
+import { dispatchCrewChanged } from '../state/useCrewChanges';
 import { useCrewController } from '../state/useCrewController';
 import type { CrewController } from '../state/types';
 
@@ -456,6 +457,21 @@ export function renderCrew(entry: InitialEntry = '/crew') {
     <MemoryRouter initialEntries={[entry]}>
       <CapturedCrewApp />
     </MemoryRouter>
+  );
+}
+
+let linkRevision = 0;
+
+/** The change feed says the daemon connected or lost `connectionId` by itself, as it does. */
+export function tellOfLinkChange(connectionId: string): void {
+  linkRevision += 1;
+  const change = { channel_id: null, session_id: null, run_id: null, job_id: null };
+  act(() =>
+    dispatchCrewChanged({
+      revision: linkRevision,
+      truncated: false,
+      changes: [{ ...change, revision: linkRevision, kind: 'link', connection_id: connectionId }],
+    })
   );
 }
 

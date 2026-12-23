@@ -11,11 +11,14 @@ import {
   usePeopleDirectory,
   workspaceName,
 } from '../identity';
+import { connectErrorText } from '../channel/ConnectionBar';
+import { connectionBarCopy } from '../channel/copy';
 import type { Invitation, Snapshot } from '../crewApi';
 import { serverLabel } from '../sidebar/sidebarView';
 import { savedFailureKind, type ConnectFailureKind } from '../state/connectFailure';
 import { crewObservationCopy } from '../state/copy';
 import { useCrew } from '../state/CrewControllerContext';
+import { comesBackByItself, waitsForApproval } from '../state/crewLink';
 import { canFocus, focusIsLost, restoreFocusSoon } from '../state/focusReturn';
 import type { CrewController } from '../state/types';
 import { emptyCopy } from './copy';
@@ -124,9 +127,9 @@ export function ConnectingCard() {
 }
 
 /**
- * The failures the daemon keeps re-dialling by itself (`keepalive::worth_retrying`: a network
- * failure, and an SSH failure it could not classify). A sign-in, host-key or setup failure is
- * final until a person acts, so "Crew keeps trying" is never said for one (Q4-06).
+ * Without the daemon's `link`, the failures it keeps retrying by itself: a network failure, and an
+ * SSH failure it could not classify. A sign-in, host-key or setup failure is final until a person
+ * acts, so "Crew keeps trying" is never said for one (Q4-06).
  */
 const RETRIED_FAILURES: readonly ConnectFailureKind[] = ['unreachable', 'ssh_failed'];
 
@@ -150,9 +153,13 @@ export function OfflineState() {
   const workspace = useConnectionLabel();
   const server = useServer();
   const joinContext = useJoinContext(connectionId);
+  const link = connection?.link;
   // Why it is offline, when this computer knows: the last connect's answer, else the daemon's own
-  // saved code (its keepalive keeps it with the saved error, W2-DMN-5).
-  const cause = lastConnectFailure?.kind ?? savedFailureKind(connection);
+  // saved code (W2-DMN-5). While Biorouter still tries by itself its `link` has the reason, and the
+  // saved code may be from a try before the last.
+  const cause =
+    lastConnectFailure?.kind ??
+    (comesBackByItself(connection) ? undefined : savedFailureKind(connection));
   const connectRef = useRef<HTMLButtonElement>(null);
   const pending = isPending('connect');
   const triedId = useId();
@@ -162,16 +169,14 @@ export function OfflineState() {
   // click that fails the same way still visibly did something (Q4-07). Read-only: the controller
   // decides nothing from it.
   const triedAt = connectionId ? (connectTriedAt.get(connectionId) ?? null) : null;
+  const own = lastConnectFailure?.background ? null : lastConnectFailure;
   const tried =
-    lastConnectFailure && triedAt !== null
+    own && triedAt !== null
       ? emptyCopy.triedAgain(
           attemptTime(triedAt),
-          emptyCopy.failureReason(lastConnectFailure.kind, server || workspace)
+          emptyCopy.failureReason(own.kind, server || workspace)
         )
       : null;
-  const keepsTrying = Boolean(
-    tried && lastConnectFailure && RETRIED_FAILURES.includes(lastConnectFailure.kind)
-  );
 
   // The screen replaced what had focus (Retry's note, a closed dialog's opener): put it on the one
   // thing to do here rather than leave it on the page (Q2-20).
@@ -190,12 +195,54 @@ export function OfflineState() {
   const keyRefused = cause === 'ssh_key_refused';
   // The daemon is dialling it again by itself (RES2-N5): one state for the wait, with its time.
   const redialing = typeof redialSince === 'number' && !keyRefused;
+  // The first tries failed and it goes on, more and more slowly. The network says so in its own
+  // words; anything else in the daemon's sentence, when that says more than the title.
+  const retrying = link?.state === 'retrying' && !keyRefused;
+  const unreachable = cause === 'unreachable';
+  const said = connectErrorText(
+    savedFailureKind(connection),
+    connection?.last_error ?? '',
+    server || workspace
+  );
+  const title = keyRefused
+    ? emptyCopy.keyRefusedTitle(server || workspace)
+    : redialing
+      ? emptyCopy.redialTitle(workspace)
+      : retrying
+        ? unreachable
+          ? emptyCopy.cantReachTitle(server || workspace)
+          : emptyCopy.cantConnectTitle(server || workspace)
+        : emptyCopy.offlineTitle(workspace);
   const description = keyRefused
     ? emptyCopy.keyRefusedBody(
         server || workspace,
         sshUsername(connection?.ssh_target) ?? joinContext.username ?? null
       )
-    : emptyCopy.offlineBody;
+    : redialing
+      ? emptyCopy.redialBody(attemptTime(redialSince))
+      : retrying
+        ? unreachable
+          ? emptyCopy.keepsTrying
+          : [said === connectionBarCopy.cantConnect(server || workspace) ? '' : said]
+              .concat(emptyCopy.keepsTryingAnyway)
+              .filter(Boolean)
+              .join(' ')
+        : waitsForApproval(connection)
+          ? emptyCopy.waitsForApprovalBody(server || workspace)
+          : emptyCopy.offlineBody;
+  // After the person's own try, that Crew goes on, unless the screen says so above it.
+  const goesOn =
+    !tried || !own || brokerStopped
+      ? null
+      : link
+        ? link.state !== 'reconnecting'
+          ? null
+          : own.kind === 'unreachable'
+            ? emptyCopy.keepsTrying
+            : emptyCopy.keepsTryingAnyway
+        : RETRIED_FAILURES.includes(own.kind)
+          ? emptyCopy.keepsTrying
+          : null;
 
   const actions = (
     <div className="crew-onboard-offline-actions">
@@ -243,7 +290,7 @@ export function OfflineState() {
           data-testid="crew-offline-tried"
         >
           {tried}
-          {keepsTrying ? ` ${emptyCopy.keepsTrying}` : null}
+          {goesOn ? ` ${goesOn}` : null}
         </p>
       ) : null}
     </div>
@@ -288,14 +335,8 @@ export function OfflineState() {
     <SetupScreen>
       <EmptyState
         icon={keyRefused ? KeyRound : Server}
-        title={
-          keyRefused
-            ? emptyCopy.keyRefusedTitle(server || workspace)
-            : redialing
-              ? emptyCopy.redialTitle(workspace)
-              : emptyCopy.offlineTitle(workspace)
-        }
-        description={redialing ? emptyCopy.redialBody(attemptTime(redialSince)) : description}
+        title={title}
+        description={description}
         actions={actions}
       />
     </SetupScreen>

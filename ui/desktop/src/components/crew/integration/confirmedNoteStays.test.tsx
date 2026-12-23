@@ -4,7 +4,7 @@ import { accessCopy } from '../access/copy';
 import { forgetUnconfirmedRevocations, UNCONFIRMED_REVOKE_WATCH_MS } from '../access/useCrewGrants';
 import { CrewHttpError } from '../crewApi';
 import { paneCopy } from '../pane/copy';
-import { OFFLINE_FOLLOW_INTERVAL_MS } from '../state/useCrewConnections';
+import { CREW_CHANGED_DEBOUNCE_MS } from '../state/useCrewChanges';
 import { installResizeObserverStub } from '../test/crewTestUtils';
 import {
   channelReady,
@@ -15,6 +15,7 @@ import {
   mocked,
   renderCrew,
   richMessages,
+  tellOfLinkChange,
   type ScriptedDaemon,
 } from './harness';
 
@@ -117,7 +118,8 @@ async function revokeOfflineThenConfirm() {
 
   // The daemon's re-dial: Crew follows it back to the channel, and the pane's body mounts again.
   saved = { ...connection, status: 'connected' };
-  await wait(OFFLINE_FOLLOW_INTERVAL_MS);
+  tellOfLinkChange(connection.id);
+  await wait(CREW_CHANGED_DEBOUNCE_MS);
   await channelReady();
   await waitFor(() => expect(currentCrew().screen).toBe('channel'));
 }
