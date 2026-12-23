@@ -38,7 +38,8 @@ async fn keep(manager: &CrewManager, stop: CancellationToken) {
         return;
     };
     keeper.keep_all_soon(true);
-    // The person's own names for the servers, for the first list, which does not wait for them.
+    // Asked for now, so that a first list has the person's own names for the servers when it can:
+    // no list waits for them.
     for saved in &manager.registry.lock().await.connections {
         known_label(&saved.ssh_target, saved.port);
     }

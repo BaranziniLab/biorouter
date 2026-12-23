@@ -775,9 +775,9 @@ fn a_list_never_waits_for_the_ssh_config() {
     );
 }
 
-/// Nothing corrects the one list that `biorouter crew connections` prints.
+/// Before anyone asks for a list, which answers with the address while a name is looked up.
 #[test]
-fn the_first_list_has_the_persons_own_name_for_a_server() {
+fn the_start_of_the_service_looks_up_each_servers_name() {
     let service = Service::start(&[("lab.crew.test", false)], WORKS);
     service.until("the names are looked up", || {
         let changes = service.get("/crew/changes?since=0&timeout_ms=0");
