@@ -477,7 +477,7 @@ impl CrewManager {
     }
 
     /// Whoever connected, a revocation the workspace has not confirmed is asked again (F3).
-    async fn ask_again_for_revocations(&self, id: &str) {
+    pub(super) async fn ask_again_for_revocations(&self, id: &str) {
         if !self.unconfirmed_revocations(id).await.is_empty() {
             self.schedule_revocation_retries(id);
         }

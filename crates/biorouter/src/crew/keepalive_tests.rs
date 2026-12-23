@@ -5925,3 +5925,68 @@ async fn a_sign_in_can_follow_one_that_ended() {
     assert!(is_up(&f.manager, CONNECTION_ID).await);
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
 }
+
+/// Reading the device key may make the system ask for a password. So what the service would sign
+/// by itself waits until the person has used the workspace here, unless the key is kept where
+/// nothing asks.
+#[tokio::test]
+async fn no_background_step_reads_the_device_key_before_a_person_does() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let mut f = fixture("key-at-rest", &["serve"], timing).await;
+    let signs = |n: usize| {
+        let root = f.root.clone();
+        async move || methods_on(&root, n).contains(&"auth.challenge".to_owned())
+    };
+    let [second, third, fourth, fifth] = [2, 3, 4, 5].map(signs);
+    std::env::set_var("BIOROUTER_DISABLE_KEYRING", "false");
+    let key = hex(&device_key().to_bytes());
+    f.manager
+        .write_credential(&format!("device:{CONNECTION_ID}"), &key)
+        .unwrap();
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    use_it(&f).await;
+    until(async || saved_choice(&f).is_some_and(|choice| choice.member)).await;
+    // Two things are to be signed: a stop the workspace has not confirmed, and the question
+    // after a dial whether the device is still known.
+    grant_worker(&f).await;
+    f.manager
+        .update_registry(|r| {
+            let scope = r.scopes.get_mut(WORKER).unwrap();
+            scope.expired = true;
+            scope.revocation = Some(Revocation::Unconfirmed);
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    f.manager = another_service(&f, timing);
+    until(async || status(&f.manager).await.0 == "connected").await;
+    a_while().await;
+    assert!(!second().await, "{:?}", methods_on(&f.root, 2));
+    end_bridge(&f.root, 2);
+    until(async || spawns(&f.root) == 3 && status(&f.manager).await.0 == "connected").await;
+    a_while().await;
+    assert!(!third().await, "{:?}", methods_on(&f.root, 3));
+
+    // The person opens Crew. What waited is done, and the next dial asks its question.
+    use_it(&f).await;
+    until(async || revokes_of(&f.root, "keepalive-run") == 1).await;
+    end_bridge(&f.root, 3);
+    until(fourth).await;
+
+    // Nothing asks for a key in a file.
+    std::env::set_var("BIOROUTER_DISABLE_KEYRING", "true");
+    f.manager = another_service(&f, timing);
+    until(fifth).await;
+}
+
+/// One thing a person does in Crew.
+async fn use_it(f: &Fixture) {
+    f.manager
+        .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
+        .await
+        .unwrap();
+}

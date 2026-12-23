@@ -732,16 +732,16 @@ impl CrewManager {
 
     /// After the keeper connected `id`: one person-signed read, so that a device the workspace
     /// revoked while this computer slept or was offline is noticed now rather than at the next
-    /// request someone makes. Only for a device the workspace accepted in this process, whose key
-    /// has been read then: reading it for the first time may ask the person something. The
-    /// read's refusal, if any, is handled where every signed request's is.
+    /// request someone makes. Only for a device the workspace accepted before, and only when
+    /// reading its key asks nobody ([`CrewManager::background_reads`]). The read's refusal, if
+    /// any, is handled where every signed request's is.
     ///
     /// For a connection whose account devices this computer watches, the read is the snapshot
     /// itself ([`DEVICES_PROBE`]): it is refused for a device the workspace no longer knows
     /// exactly as [`MEMBERSHIP_PROBE`] is, and it reports a device added while the bridge was
     /// down (AO-10), still with one request per dial.
     pub(super) async fn probe_membership(&self, id: &str) {
-        if self.members_here().get(id) != Some(&true) {
+        if !self.was_member(id) || !self.background_reads(id) {
             return;
         }
         let probe = if self.watches_devices(id).await {

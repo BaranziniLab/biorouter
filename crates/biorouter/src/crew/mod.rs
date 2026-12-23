@@ -1308,6 +1308,8 @@ pub struct CrewManager {
     /// The bridges being checked now, by address, each with what ends its check. A check may
     /// take as long as a request.
     checking: StdMutex<HashMap<usize, CancellationToken>>,
+    /// The connections whose device key was read here, first for something a person did.
+    keys_read: StdMutex<HashSet<String>>,
     /// The live sign-ins others can go over, by the connection whose control socket each is
     /// at, with the logins it was made to.
     sign_ins: StdMutex<HashMap<String, Vec<String>>>,
@@ -2209,6 +2211,7 @@ impl CrewManager {
             #[cfg(test)]
             keepers_runtime: std::sync::OnceLock::new(),
             checking: StdMutex::default(),
+            keys_read: StdMutex::default(),
             sign_ins: StdMutex::default(),
             root,
             registry: Mutex::new(registry),
@@ -4390,7 +4393,29 @@ impl CrewManager {
             return Err(CrewRefusal::device_not_recognized(&workspace).into());
         }
         ensure!(matches, DEVICE_KEY_MISMATCH);
+        if !self.background_reads(&c.id) {
+            self.keys_read().insert(c.id.clone());
+            self.ask_again_for_revocations(&c.id).await;
+        }
         Ok(signer)
+    }
+    /// Whether Biorouter may sign for `id` by itself. Reading the device key can make the system
+    /// ask the person something, which only what they do themselves may. It does not for a vault,
+    /// a file or the Windows store, nor, as a rule, for a key it gave this process before.
+    pub(super) fn background_reads(&self, id: &str) -> bool {
+        let asks_nobody = || {
+            let vault = self.credential_vault.vault_state();
+            vault.is_ok_and(|vault| vault.initialized)
+        };
+        cfg!(windows)
+            || file_credentials_enabled()
+            || self.keys_read().contains(id)
+            || asks_nobody()
+    }
+    fn keys_read(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.keys_read
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
     /// Note that the workspace server named `uid` as the account `id`'s bridge signs in as.
     fn note_account_uid(&self, id: &str, uid: u64) {
