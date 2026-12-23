@@ -849,6 +849,23 @@ enum Lost {
     WhileCarrying,
 }
 
+const REQUEST_CANCELLED: &str = "The Crew request was cancelled";
+
+/// `work`, given up as soon as the request it is `bound` for is cancelled.
+async fn unless_cancelled<T>(
+    bound: dial::Bound<'_>,
+    work: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    let Some((_, cancel)) = bound else {
+        return work.await;
+    };
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => anyhow::bail!(REQUEST_CANCELLED),
+        done = work => done,
+    }
+}
+
 /// A request's failure, typed by what the person can know about it (W2-DMN-7). The transport's
 /// own error stays underneath, so a caller that classifies the SSH failure (connect, the
 /// keepalive's retries) still finds it; the routes answer the refusal on top:
@@ -3728,7 +3745,7 @@ impl CrewManager {
         bound: dial::Bound<'_>,
     ) -> Result<()> {
         if let Some((expected, cancel)) = bound {
-            ensure!(!cancel.is_cancelled(), "The Crew request was cancelled");
+            ensure!(!cancel.is_cancelled(), REQUEST_CANCELLED);
             ensure!(
                 !self.is_unreadable()
                     && connection_binding(connection)? == connection_binding(expected)?,
@@ -4291,8 +4308,13 @@ impl CrewManager {
     ) -> Result<Value> {
         check_door(door, method)?;
         ensure!(params.is_object(), "Crew params must be an object");
+        let mut patience = self.patience();
         let lifecycle = if bound.is_some() {
-            let guard = self.connection_guard(id).await?;
+            let guard = async {
+                self.wait_for_a_check(id, &mut patience).await?;
+                self.connection_guard(id).await
+            };
+            let guard = unless_cancelled(bound, guard).await?;
             self.refresh_registry().await;
             Some(guard)
         } else {
@@ -4319,7 +4341,7 @@ impl CrewManager {
         let live = if bound.is_some() {
             // The lifecycle guard pins the published bridge, so no other can come while this
             // waits.
-            self.published_bridge(id).await
+            unless_cancelled(bound, self.published_bridge(id, &mut patience)).await
         } else {
             self.live_bridge(id).await
         };

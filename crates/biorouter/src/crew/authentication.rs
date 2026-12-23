@@ -3722,7 +3722,7 @@ impl CrewManager {
         let LiveBridge {
             bridge: transport,
             held: mut locked,
-        } = self.published_bridge(id).await?;
+        } = self.published_bridge(id, &mut self.patience()).await?;
         let staged = Connection {
             public_key: pending.public_key.clone(),
             device_id: pending.device_id.clone(),

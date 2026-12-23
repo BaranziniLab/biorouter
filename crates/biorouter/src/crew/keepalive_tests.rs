@@ -5185,6 +5185,77 @@ async fn a_request_on_a_frozen_bridge_answers_in_four_seconds() {
     );
 }
 
+/// A request that a person approved for the connection as it was then keeps everybody else from
+/// changing it while it is sent, and a silent bridge can be asked for 45 s whether it still
+/// answers. The request waits for that as briefly as any other, and nobody waits for it.
+#[tokio::test]
+async fn a_bound_request_on_a_silent_bridge_keeps_nobody_waiting() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = KeepaliveTiming {
+        request_wait: KeepaliveTiming::default().request_wait,
+        ..slept()
+    };
+    for meanwhile in ["disconnected", "cancelled", "nothing"] {
+        let label = format!("bound-{meanwhile}");
+        let f = fixture(&label, &["freeze-after-1"], timing).await;
+        f.manager.connect(CONNECTION_ID).await.unwrap();
+        let seen = f.manager.connection(CONNECTION_ID).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        let manager = Arc::clone(&f.manager);
+        let asks = tokio::spawn(async move {
+            manager
+                .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
+                .await
+        });
+        let bridge = f.manager.transports.lock().await[CONNECTION_ID].clone();
+        until(async || f.manager.is_being_checked(&bridge)).await;
+
+        let cancel = CancellationToken::new();
+        let post = {
+            let (manager, cancel) = (Arc::clone(&f.manager), cancel.clone());
+            tokio::spawn(async move {
+                let post = json!({"channel_id": "general", "body": "hello"});
+                manager.post_message_bound(&seen, post, None, &cancel).await
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!post.is_finished(), "it waits");
+        match meanwhile {
+            "disconnected" => within(AT_ONCE, "Disconnect", f.manager.disconnect(CONNECTION_ID))
+                .await
+                .unwrap(),
+            "cancelled" => cancel.cancel(),
+            _ => {}
+        }
+        let limit = if meanwhile == "nothing" {
+            A_REQUEST
+        } else {
+            AT_ONCE
+        };
+        let error = within(limit, "the post", post).await.unwrap().unwrap_err();
+        match meanwhile {
+            "disconnected" => {
+                let refused = CrewRefusal::find(&error).expect("typed");
+                assert_eq!(refused.code(), refusal::NOT_CONNECTED);
+            }
+            "cancelled" => assert!(error.to_string().contains("cancelled"), "{error:#}"),
+            _ => assert_reconnecting(&error),
+        }
+        if meanwhile != "disconnected" {
+            // A check that began in between, when the guard is already held.
+            let _guard = f.manager.connection_guard(CONNECTION_ID).await.unwrap();
+            let mut patience = f.manager.patience();
+            let bridge = f.manager.published_bridge(CONNECTION_ID, &mut patience);
+            let bridge = within(A_REQUEST, "the bridge", bridge).await;
+            assert_reconnecting(&bridge.err().expect("it is silent"));
+        }
+        asks.await.unwrap().unwrap_err();
+        assert_eq!(methods_on(&f.root, 1), ["hello", "hello"], "nothing sent");
+    }
+}
+
 #[tokio::test]
 async fn a_disconnect_ends_a_hanging_dial_at_once() {
     if !crate::test_sandbox::in_a_process_of_its_own() {

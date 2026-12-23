@@ -141,7 +141,7 @@ pub(super) struct LiveBridge {
 }
 
 /// How long one request has left to wait, from its first wait on.
-struct Patience {
+pub(super) struct Patience {
     limit: Duration,
     until: Option<Instant>,
 }
@@ -338,10 +338,7 @@ impl CrewManager {
     /// guard: what it waits for needs that.
     pub(super) async fn live_bridge(&self, id: &str) -> Result<LiveBridge> {
         let timing = self.keepalive_timing();
-        let mut patience = Patience {
-            limit: timing.request_wait,
-            until: None,
-        };
+        let mut patience = self.patience();
         let mut asked = false;
         loop {
             let published = self.transports.lock().await.get(id).cloned();
@@ -386,12 +383,42 @@ impl CrewManager {
         }
     }
 
+    pub(super) fn patience(&self) -> Patience {
+        Patience {
+            limit: self.keepalive_timing().request_wait,
+            until: None,
+        }
+    }
+
     /// `id`'s bridge as it is, held for one request of a caller that holds the connection's
-    /// lifecycle guard.
-    pub(super) async fn published_bridge(&self, id: &str) -> Result<LiveBridge> {
+    /// lifecycle guard. That caller waits for a check with [`Self::wait_for_a_check`] first.
+    pub(super) async fn published_bridge(
+        &self,
+        id: &str,
+        patience: &mut Patience,
+    ) -> Result<LiveBridge> {
         let bridge = self.transport(id).await?;
-        let held = bridge.clone().lock_owned().await;
-        Ok(LiveBridge { bridge, held })
+        match self.wait_for_a_turn(&bridge, patience).await {
+            Some(held) => Ok(LiveBridge { bridge, held }),
+            None => Err(self.coming_back(id).await),
+        }
+    }
+
+    /// Wait until `id`'s bridge is not being checked any more, no longer than `patience`. For a
+    /// caller that is about to take the connection's lifecycle guard: with that held, nobody
+    /// could disconnect meanwhile, nor could a dial replace a bridge that stays silent.
+    pub(super) async fn wait_for_a_check(&self, id: &str, patience: &mut Patience) -> Result<()> {
+        loop {
+            let bridge = self.transports.lock().await.get(id).cloned();
+            if !bridge.is_some_and(|bridge| self.is_being_checked(&bridge)) {
+                return Ok(());
+            }
+            let left = patience.left();
+            if left.is_zero() {
+                return Err(self.coming_back(id).await);
+            }
+            tokio::time::sleep(LOOK_AGAIN.min(left)).await;
+        }
     }
 
     /// Ask the keeper for `id`, once, and look again in a moment. An error when it will not be
