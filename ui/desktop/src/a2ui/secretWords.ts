@@ -1,5 +1,5 @@
 import catalog from '../../../../crates/biorouter-mcp/src/a2ui/catalog.json';
-import { PROTECTED_WORDS, protectedWordRule } from '../browser/agent/protectedField';
+import { PROTECTED_WORDS, protectedWordRule } from '../browser/agent/protectedWords';
 import { plainText } from './plainText';
 
 // What no question asks for. The words for a password, a code, a card and a key are the ones the

@@ -160,24 +160,21 @@ const { keys, paths } = catalog.neverAsked;
 const KEY = new RegExp(keys);
 const SECRET_PATH = new RegExp(paths, 'i');
 
-/** Words a person reads: a label, a question, a note. */
-function checkInput(...labels: unknown[]) {
-  for (const label of labels) {
-    if (typeof label !== 'string') continue;
-    check(
-      !labelAsksForSecret(label) && !asksForAccount(label),
-      `A2UI forms cannot collect credentials: "${plainText(label).slice(0, 80)}".`
-    );
-  }
+/** Quotes the words, so a person can tell the model which question of a long form to leave out. */
+function refuseSecret(words: unknown, isSecret: (words: string) => boolean) {
+  if (typeof words !== 'string' || (!isSecret(words) && !asksForAccount(words))) return;
+  const line = plainText(words).replace(/\s+/g, ' ').trim();
+  // One that holds a key itself is not repeated.
+  const quoted = KEY.test(line) ? '' : `: "${Array.from(line).slice(0, 80).join('')}"`;
+  check(false, `A2UI forms cannot collect credentials${quoted}.`);
 }
 
+/** Words a person reads: a label, a question, a note. */
+const checkInput = (...labels: unknown[]) =>
+  labels.forEach((label) => refuseSecret(label, labelAsksForSecret));
+
 /** The name a model gives a field, which can say more than its label. */
-function checkName(name: unknown) {
-  check(
-    typeof name !== 'string' || (!nameAsksForSecret(name) && !asksForAccount(name)),
-    'A2UI forms cannot collect credentials.'
-  );
-}
+const checkName = (name: unknown) => refuseSecret(name, nameAsksForSecret);
 
 /** No text of a question, its answers and suggested values included, holds a provider's key. */
 function checkNoKey(value: unknown) {
@@ -264,8 +261,8 @@ function checkTable(c: Record<string, unknown>) {
 function checkFields(c: Component) {
   const names = new Set<string>();
   for (const field of list(c.fields).filter(record)) {
-    checkName(field.name);
     checkInput(field.label, field.help);
+    checkName(field.name);
     check(shown(field.label), 'A field needs a label.');
     check(
       !record(field.when) || names.has(field.when.name as string),
@@ -360,8 +357,8 @@ export function validateContent(c: Component) {
       break;
     }
     case 'TextField':
-      checkName(c.id);
       checkInput(c.label);
+      checkName(c.id);
       break;
     case 'Question':
       checkInput(c.question, c.note);
@@ -434,8 +431,8 @@ export function validateContent(c: Component) {
       for (const field of fields) {
         identifier(field.name);
         if (field.type === 'text') {
-          checkName(field.name);
           checkInput(field.label);
+          checkName(field.name);
         }
         if (field.options) {
           unique(field.options);

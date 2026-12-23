@@ -8,8 +8,10 @@ import { asksForAccount, labelAsksForSecret, nameAsksForSecret } from './secretW
 const { ordinary, protected: secret, protectedNames, ordinaryNames, form } = cases.words;
 
 describe('what a question may ask for', () => {
-  // The server's half passes the same table (`a2ui/validate.rs`).
-  it.each([...new Set([...ordinary, ...form.ordinary])])('asks for %s', (label) => {
+  // The server's half passes the same table (`a2ui/validate.rs`). "Study PIN" is a question of a
+  // page, and refused here: a drawn form has nothing but its label to go by.
+  const asked = ordinary.filter((label) => !form.protected.includes(label));
+  it.each([...new Set([...asked, ...form.ordinary])])('asks for %s', (label) => {
     expect(labelAsksForSecret(label) || asksForAccount(label)).toBe(false);
   });
 
@@ -50,5 +52,47 @@ describe('what a question may ask for', () => {
     expect(() => field('Pin site infection')).not.toThrow();
     expect(() => field('Server password')).toThrow(A2UIError);
     expect(() => field('Server password')).toThrow('"Server password"');
+  });
+
+  it('names the question it refuses, and lets a research question through', () => {
+    const form = (label: string, name = 'extra') =>
+      foldMessages(
+        parseMessages(
+          JSON.stringify([
+            {
+              version: '1.0',
+              createSurface: {
+                surfaceId: 's',
+                catalogId: CATALOG_ID,
+                components: [
+                  {
+                    id: 'root',
+                    component: 'Form',
+                    fields: [
+                      { name: 'quality', label: 'Quality', type: 'text' },
+                      { name, label, type: 'text' },
+                    ],
+                  },
+                ],
+              },
+            },
+          ])
+        )
+      );
+    for (const label of ['Pin site infection', 'Anesthesia recovery code'])
+      expect(() => form(label), label).not.toThrow();
+    for (const label of [
+      'Server password',
+      'Employee PIN',
+      'P-card number',
+      'Badge PIN',
+      'Study PIN',
+    ]) {
+      expect(() => form(label), label).toThrow(A2UIError);
+      expect(() => form(label), label).toThrow(`"${label}"`);
+    }
+    expect(() => form('Quality now', 'userPassword')).toThrow('"userPassword"');
+    // A key in a label is not repeated.
+    expect(() => form(`API key sk-ant-${'x1Y2'.repeat(9)}`)).toThrow(/^[^"]*$/);
   });
 });

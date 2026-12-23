@@ -34,12 +34,14 @@ components and their limits are in the embedded catalog,
 - No question asks for a secret. A question, label or note that names a password, a passcode, an
   API key, a card PIN or a card or account number, text shaped like a provider key, and a
   suggested path to a credentials file such as `~/.ssh` or `.env` are refused with "A2UI cannot
-  request credentials". The words for passwords, codes, cards and keys are the ones the
+  request credentials". The refusal quotes the question it means, so the agent can ask the rest. The
+  words for passwords, codes, cards and keys are the ones the
   [Biorouter Browser](../extensions/built-in/browser.md#protected-fields) goes by
   (`protected_fields/words.json`), so "Pin site infection" and "Zip code" are questions like any
-  other. The part named `form` there holds words that count only in a question ("card number",
-  "bank account number") and the study words that look like them ("Library card number", "Hospital
-  account number"). Social security and bank routing numbers are
+  other. A PIN is refused whoever it belongs to, "Study PIN" too. The part named `form` there holds
+  words that count only in a question ("card number", "bank account number") and the study words that
+  look like them ("Library card number", "Hospital account number"). Social security and bank routing
+  numbers are
   in `neverAsked` in `catalog.json` (`input_label`, `no_key` and `file` in
   [`validate.rs`](../../crates/biorouter-mcp/src/a2ui/validate.rs)).
 - An A2UI question can be answered when it is in the agent's own prose or in a result of

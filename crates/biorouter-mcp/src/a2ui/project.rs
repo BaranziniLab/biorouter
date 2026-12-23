@@ -1,5 +1,6 @@
-use super::{compile_express, decode, fold, summary, MAX_BYTES};
+use super::{decode, express::compile, fold, summary, Refusal, MAX_BYTES};
 use serde_json::Value;
+use std::borrow::Cow;
 
 pub(super) fn unavailable(reason: &str) -> String {
     format!("[A2UI display unavailable. {reason}]")
@@ -245,7 +246,7 @@ impl TextProjector {
         if let Some(block) = &mut self.block {
             if block.closes(prefix) {
                 let block = self.block.take().expect("active A2UI block");
-                let text = self.complete(block).unwrap_or_else(unavailable);
+                let text = self.complete(block).unwrap_or_else(|e| unavailable(&e));
                 output.push_str(&text);
                 if let Some(end) = ending {
                     output.push(end);
@@ -274,12 +275,14 @@ impl TextProjector {
         self.pending.clear();
     }
 
-    fn complete(&mut self, block: Block) -> super::Checked<String> {
+    fn complete(&mut self, block: Block) -> Result<String, Refusal> {
         let source = block.source?;
         let messages = match block.delimiter {
             Delimiter::Json(_) => decode(&source)?,
-            Delimiter::Express => compile_express(&source)
-                .map_err(|_| "Invalid or unsupported A2UI Express content.")?,
+            Delimiter::Express => compile(&source).map_err(|reason| match reason {
+                Cow::Owned(_) => reason,
+                Cow::Borrowed(_) => "Invalid or unsupported A2UI Express content.".into(),
+            })?,
         };
         let summary = super::in_prose(&messages, summary::render(&fold(&messages)?));
         if let Some(captured) = &mut self.captured {
