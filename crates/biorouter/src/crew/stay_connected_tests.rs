@@ -283,6 +283,79 @@ fn an_unsaved_choice_holds_here_and_is_saved_later() {
     assert!(store.read().wants(VERIFIED));
 }
 
+/// A clock that was set back leaves times in the file that are still to come. They keep nobody
+/// from choosing.
+#[test]
+fn a_choice_with_a_time_ahead_of_the_clock_overtakes_nothing() {
+    let profile = older_profile();
+    let choices = open(&profile);
+    let ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(3600);
+    choices.choose_as_of(VERIFIED, Change::Want, ahead).unwrap();
+    choices.choose(VERIFIED, Change::Unwant).unwrap();
+    assert!(!open(&profile).read().wants(VERIFIED));
+}
+
+/// An old choice that could not be saved does not bring back a connection that was removed
+/// since, in another process.
+#[test]
+fn an_unsaved_choice_never_brings_a_removed_connection_back() {
+    let profile = older_profile();
+    let (here, there) = (open(&profile), open(&profile));
+    here.upgrade().unwrap();
+    let lock = profile.path().join("stay-connected.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    here.choose(VERIFIED, Change::Want).unwrap_err();
+    fs::remove_dir(&lock).unwrap();
+    CrewManager::new(profile.path().to_path_buf())
+        .unwrap()
+        .persist(&Registry::default())
+        .unwrap();
+    there.choose(VERIFIED, Change::Forget).unwrap();
+    assert!(!here.read().wants(VERIFIED));
+    here.change(|_| ()).unwrap();
+    assert!(!open(&profile).read().connections.contains_key(VERIFIED));
+}
+
+/// Of two choices the later one holds, also when the earlier one is the one saved last.
+#[test]
+fn an_old_unsaved_choice_never_undoes_a_later_one() {
+    let profile = older_profile();
+    let (here, there) = (open(&profile), open(&profile));
+    here.upgrade().unwrap();
+    // A folder where the lock file goes: nothing can be saved.
+    let lock = profile.path().join("stay-connected.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    here.choose(VERIFIED, Change::Want).unwrap_err();
+    here.choose(MEMBER, Change::Unwant).unwrap_err();
+    here.choose(NEVER_VERIFIED, Change::Want).unwrap_err();
+    let saved = here.read();
+    assert!(saved.wants(VERIFIED) && !saved.wants(MEMBER) && saved.wants(NEVER_VERIFIED));
+
+    // The person changes their mind in another process, which can save again.
+    fs::remove_dir(&lock).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    there.choose(VERIFIED, Change::Unwant).unwrap();
+    there.choose(MEMBER, Change::Want).unwrap();
+    // A workspace that let this account go later than the Connect did so for good.
+    let ended = |saved: &mut Saved| {
+        let choice = saved.connections.get_mut(NEVER_VERIFIED).unwrap();
+        choice.end(Ended::Membership);
+    };
+    there.change(ended).unwrap();
+    let hold = |saved: &Saved| {
+        assert!(!saved.wants(VERIFIED), "disconnected since");
+        assert!(saved.wants(MEMBER), "connected since");
+        assert!(!saved.wants(NEVER_VERIFIED), "ended since");
+    };
+    hold(&here.read());
+    here.change(|_| ()).unwrap();
+    assert!(!here.has_unsaved());
+    hold(&here.read());
+    hold(&open(&profile).read());
+}
+
 #[test]
 fn a_mark_and_a_time_ahead_of_the_clock_are_brought_up_to_now() {
     let mut saved = Saved::default();

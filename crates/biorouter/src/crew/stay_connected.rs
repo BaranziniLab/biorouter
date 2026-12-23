@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 pub(super) const FILE: &str = "stay-connected.json";
 const LOCK_FILE: &str = "stay-connected.lock";
@@ -45,7 +45,7 @@ pub(super) enum Ended {
     WorkspaceDeleted,
 }
 
-/// What is kept for one connection. Times here and below are Unix seconds.
+/// What is kept for one connection. Times here and below are Unix seconds, but for `said_ms`.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
 pub(super) struct Choice {
@@ -56,12 +56,16 @@ pub(super) struct Choice {
     pub(super) ended: Option<Ended>,
     /// When it was last connected: the most recent one is dialled first.
     pub(super) up_at: Option<u64>,
+    /// When the last word on `wanted` and `ended` was said, in Unix milliseconds. A choice from
+    /// before it says nothing any more, however late it is saved.
+    pub(super) said_ms: u64,
 }
 
 impl Choice {
     /// The workspace no longer has this account, or is gone.
     pub(super) fn end(&mut self, why: Ended) {
         self.ended = Some(why);
+        self.said_ms = unix_ms(SystemTime::now());
         if why == Ended::Membership {
             // It has to join again, and until then a refusal is that of a computer that joins.
             self.member = false;
@@ -188,9 +192,21 @@ impl Saved {
         }
     }
 
-    fn apply(&mut self, id: &str, change: Change, in_registry: bool) {
+    fn apply(&mut self, choice: &Unsaved, in_registry: bool) {
+        let Unsaved {
+            ref id, change, at, ..
+        } = *choice;
         if change == Change::Forget && !in_registry {
             self.connections.remove(id);
+            return;
+        }
+        let overtaken = match self.connections.get(id) {
+            // A later time than now is from a clock that was set back, and overtakes nothing.
+            Some(kept) => (at + 1..=unix_ms(SystemTime::now())).contains(&kept.said_ms),
+            // Removed since, in another process.
+            None => choice.known,
+        };
+        if overtaken {
             return;
         }
         if change == Change::Member {
@@ -202,6 +218,7 @@ impl Saved {
             return;
         }
         let choice = self.connections.entry(id.into()).or_default();
+        choice.said_ms = at;
         // A removal the registry could not save leaves the connection there, and off.
         choice.wanted = change == Change::Want;
         if choice.wanted {
@@ -238,8 +255,19 @@ struct Here {
     stamp: Option<Option<FileStamp>>,
     /// What the file says; empty while there is none or it cannot be read.
     file: Arc<Saved>,
-    /// Choices made here that could not be saved yet, oldest first. They hold here meanwhile.
-    unsaved: Vec<(String, Change)>,
+    /// Choices made here that could not be saved yet, oldest first. They hold here meanwhile,
+    /// each until a later one is saved elsewhere.
+    unsaved: Vec<Unsaved>,
+}
+
+#[derive(Clone)]
+struct Unsaved {
+    id: String,
+    change: Change,
+    /// When it was made, in Unix milliseconds.
+    at: u64,
+    /// Whether anything was kept for the connection then.
+    known: bool,
 }
 
 /// What a write finds in the file.
@@ -280,8 +308,8 @@ impl StayConnected {
             return here.file.clone();
         }
         let mut saved = Saved::clone(&here.file);
-        for (id, change) in &here.unsaved {
-            saved.apply(id, *change, true);
+        for choice in &here.unsaved {
+            saved.apply(choice, true);
         }
         Arc::new(saved)
     }
@@ -295,7 +323,18 @@ impl StayConnected {
     /// Record `change` for connection `id`. An error means that it holds in this process only:
     /// it is tried again with every later write.
     pub(super) fn choose(&self, id: &str, change: Change) -> Result<()> {
-        self.here().unsaved.push((id.into(), change));
+        self.choose_as_of(id, change, SystemTime::now())
+    }
+
+    /// [`Self::choose`] for a choice the person made at `at`. One made since stands.
+    pub(super) fn choose_as_of(&self, id: &str, change: Change, at: SystemTime) -> Result<()> {
+        let choice = Unsaved {
+            id: id.into(),
+            change,
+            at: unix_ms(at),
+            known: self.read().connections.contains_key(id),
+        };
+        self.here().unsaved.push(choice);
         self.write(|_| ())
     }
 
@@ -334,17 +373,17 @@ impl StayConnected {
                 // Only the person's own Connect says enough to start over without what the file
                 // may hold: that one is wanted, and no other is until they connect it too.
                 ensure!(
-                    unsaved.iter().any(|(_, change)| *change == Change::Want),
+                    unsaved.iter().any(|choice| choice.change == Change::Want),
                     "Crew's saved choices can't be read"
                 );
                 self.set_aside(&bytes)?;
                 (None, no_choices(&registry().unwrap_or_default()))
             }
         };
-        for (id, change) in &unsaved {
-            let in_registry = *change == Change::Forget
-                && registry()?.connections.iter().any(|known| known.id == *id);
-            saved.apply(id, *change, in_registry);
+        for choice in &unsaved {
+            let in_registry = choice.change == Change::Forget
+                && registry()?.connections.iter().any(|c| c.id == choice.id);
+            saved.apply(choice, in_registry);
         }
         let out = edit(&mut saved);
         let nothing_to_save = before.is_none() && saved == Saved::default();
@@ -424,6 +463,13 @@ impl StayConnected {
             }
         }
     }
+}
+
+fn unix_ms(at: SystemTime) -> u64 {
+    let since_1970 = at
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    u64::try_from(since_1970.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Write one file in Crew's settings folder, atomically and durably: half a file would want
