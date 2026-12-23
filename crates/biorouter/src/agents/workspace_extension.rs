@@ -4939,14 +4939,8 @@ impl WorkspaceClient {
             .await;
         }
 
-        // A watched chat can turn private while this call is parked, and the report
-        // can carry its text. Every id is judged again, and the whole call is
-        // refused as it is at entry.
-        if cap.restricts_private_data() {
-            for id in &args.session_ids {
-                self.refuse_unless_visible(cap, id).await?;
-            }
-        }
+        self.refuse_unless_still_visible(cap, &args.session_ids)
+            .await?;
 
         let still_running: Vec<&String> = args
             .session_ids
@@ -4975,6 +4969,22 @@ impl WorkspaceClient {
             report.commit_collections_if_inline(remains_inline);
         }
         Ok(vec![Content::text(report.text)])
+    }
+
+    /// A watched chat can turn private while the call is parked, and the report can
+    /// carry its text. Every id is judged again, and the whole call is refused as it
+    /// is at entry.
+    async fn refuse_unless_still_visible(
+        &self,
+        cap: crate::privacy::CallCapability,
+        watched: &[String],
+    ) -> Result<(), String> {
+        if cap.restricts_private_data() {
+            for id in watched {
+                self.refuse_unless_visible(cap, id).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Park on behalf of `caller_session_id`, listening for a steer the person
