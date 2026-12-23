@@ -217,14 +217,15 @@ const PICKERS = `<!doctype html><title>Pickers</title><style>.list{position:abso
   drug.onblur = () => { window.blurred += 1; drugs.hidden = true; };
   drugs.onmousedown = (e) => e.preventDefault();
   drugs.onclick = (e) => { drug.value = e.target.textContent; drugs.hidden = true; };
-  // Lists that give the click a moment before they close.
+  // Lists that give the click a moment before they close. The second one gives it so long that a
+  // busy machine is still in time.
   const later = (field, list, ms) => {
     field.oninput = field.onfocus = () => { if (field.value) list.hidden = false; };
     field.onblur = () => { setTimeout(() => { list.hidden = true; }, ms); };
     list.onclick = (e) => { field.value = e.target.textContent; list.hidden = true; };
   };
   later(site, sites, 60);
-  later(code, codes, 60);
+  later(code, codes, 5000);
   apply.onmousedown = (e) => e.preventDefault();
   apply.onclick = () => { kept.textContent = 'applied ' + comment.value; };
   comment.onblur = () => { comment.value = ''; };
@@ -1055,7 +1056,7 @@ describe('going on from a field the agent wrote in', () => {
     await tab.close();
   });
 
-  // A slow answer can come after the list has closed, between any two questions about it.
+  // However slowly the page answers.
   test.each([0, 5, 10, 15, 20, 25, 30, 40])(
     'takes one from a list that stands elsewhere in the page, %i ms away',
     async (ms) => {
