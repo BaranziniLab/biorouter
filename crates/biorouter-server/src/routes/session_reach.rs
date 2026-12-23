@@ -960,6 +960,7 @@ pub async fn schedule_reach(
     if !enforced {
         return Ok(ScheduleAdmission {
             private_reach: None,
+            by_the_person: false,
         });
     }
     let capability = caller_capability(headers).await;
@@ -985,6 +986,7 @@ pub async fn schedule_reach(
     refuse_unless_reachable(enforced, target, capability, proof)
         .map(|()| ScheduleAdmission {
             private_reach: Some(private_reach),
+            by_the_person: proof == UserActionProof::Proven,
         })
         .map_err(SessionOutOfReach::for_schedule)
 }
@@ -1000,6 +1002,11 @@ pub struct ScheduleAdmission {
     ///
     /// Handed to the scheduler as `ScheduledJob::armed_with_private_reach`.
     pub private_reach: Option<bool>,
+    /// The request carried the user-action proof, so it is the person's own. Only
+    /// then does a resume or a save also decide that private work may run on a
+    /// public model (`Scheduler::accept_public_model`): a stated private capability
+    /// reaches the schedule, and is not the person.
+    pub by_the_person: bool,
 }
 
 impl From<biorouter::scheduler::ScheduleWork> for TargetTier {
@@ -5678,6 +5685,7 @@ mod bypass_tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         };
 
         for (headers, sees_private) in [(Vec::new(), false), (vec![PROOF], true)] {

@@ -256,10 +256,16 @@ schedule's `last_error` says why.
   Deleting a public chat needs nothing but the secret, so this case needs no request to the
   schedule at all.
 
+The other direction is held too, since 1.96.1. A schedule that belongs to private work is not run on
+a public model unless the person decided so by resuming or saving it on the Scheduler page. A
+program cannot record that decision: it takes the user-action proof, and a stated private model is
+not enough. What counts as private work, and the way out, are in
+[Which model a run uses](../workflows/scheduled-jobs.md#which-model-a-run-uses).
+
 Otherwise the run starts as it always has: a schedule that names no chat runs on the configured
-default, and one whose creating chat still records a model runs on that model. To run a refused
-schedule, the person resumes or re-saves it in the desktop app, or a program on a private model does
-the same through these routes. `POST /schedule/{id}/run_now`, and a `manage_schedule` `run_now` the
+default, and one whose creating chat still records a model runs on that model. To run a schedule
+refused for a private model, the person resumes or re-saves it in the desktop app, or a program on
+a private model does the same through these routes. `POST /schedule/{id}/run_now`, and a `manage_schedule` `run_now` the
 person allowed on its card, hold the one run they start to their own caller and record nothing on
 the schedule.
 
@@ -295,7 +301,7 @@ the caller could not open:
 
 | Route | What a caller without the header or the proof gets |
 |---|---|
-| `GET /schedule/list` | **Every** schedule, including idle and paused ones — but with `current_session_id` and `creator_session_id` omitted from any row naming a chat the caller could not open. ⚠ The one listing that REDACTS FIELDS instead of dropping rows, because a schedule is not a chat: it names chats, and an idle one names none, so a row-level rule would empty the Schedules view for every ordinary caller rather than close an association. |
+| `GET /schedule/list` | **Every** schedule, including idle and paused ones — but with `current_session_id` and `creator_session_id` omitted from any row naming a chat the caller could not open, and `last_attempt` and `last_error` (the model and chat of the last run, and how it failed) omitted when the schedule's work is private or its last run names such a chat. ⚠ The one listing that REDACTS FIELDS instead of dropping rows, because a schedule is not a chat: it names chats, and an idle one names none, so a row-level rule would empty the Schedules view for every ordinary caller rather than close an association. |
 | `GET /sessions`, `GET /sessions/sidebar`, `GET /schedule/{id}/sessions` | The public chats only. A private chat is omitted, never redacted. It is not shown with its title removed. The sidebar still pages cleanly: follow `next_cursor` as returned and do not parse it: it names the last row the page returned, so it is not a position and counts nothing that was left out. |
 | Every `/knowledge/bases/{id}…` route: pages, graph, history, location, export, preview, and the writes | A private base is refused with a knowledge-base twin of the chat refusal. A base that does not exist, and a malformed id, get the same refusal. |
 | `GET /knowledge/bases`, `GET`/`POST /knowledge/active` | The public bases only. A write to the selection cannot hide, reveal or unpin a base the caller cannot see. |

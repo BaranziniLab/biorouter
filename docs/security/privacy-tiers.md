@@ -133,8 +133,18 @@ this section is the ledger.
     private model. Independent QA measured the gap each closes: with only the secret, re-time a
     schedule made from a public chat, delete that chat, and the next tick started a private chat
     on the default model; and, against the first repair, the same with the re-time left out.
+    The other direction is held too (2026-12-22). A run of a schedule that belongs to private work
+    never starts on a public model by itself: the chat it was made from is private, or that chat is
+    gone and the last standing recorded is `Some(true)`, or one of its earlier runs is a private
+    chat, or the store cannot say (`scheduler::private_work_refusal`). The run is refused before a
+    provider is built, and again of the built one before a chat exists. The person decides otherwise
+    by resuming or saving the schedule on the Scheduler page: those two routes, on the user-action
+    proof alone, record `ScheduledJob::accepted_public_model`, and only when the runs would be
+    refused without it. Run now, `/schedule resume`, an approval card and a stated private
+    capability record nothing. A row without the field, from an older file or an older program,
+    decides nothing, so its runs are refused. A public schedule whose chat is gone keeps running.
     ⚠ The daemon follows `schedule.json`, which a chat's shell can write, so the file remains a way
-    around these routes, the recorded standing included.
+    around these routes, the recorded standing and that decision included.
   - **The `/schedule` and `/loop` commands** answer to the same definition, with the chat they are
     typed into as the caller (2026-09-14). `Agent::reply` runs a slash command before any model
     call, and a public chat accepts a message from anything holding the secret, so the commands
@@ -1584,6 +1594,12 @@ but never send it a prompt makes the permission useless — it would forbid exac
 private-leader/public-worker arrangement R2 names. But the prompt text *is* private-origin content
 crossing into a public model, so the first `workspace_send_prompt` / `workspace_set_tools` from a
 given caller into a given public target raises an approval showing the exact payload.
+
+The payload is what the person saw and allowed, and the message says no more than that about where
+it came from. A chat's title is written from its contents, so a private sender's title and id stay
+out of a message to a chat that is not private: out of its text, its stored provenance and the
+notice on the target's tab (`WorkspaceClient::caller_provenance`). The sender is private by its
+stored mark or by the model of this call, and a sender that cannot be read counts as private.
 
 **The matrix.** `✓` allowed · `✓!` allowed, first crossing requires approval showing the payload ·
 `✗` refused with a teaching message · `∅` omitted from results entirely. Nine columns became four:

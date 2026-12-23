@@ -2376,6 +2376,31 @@ impl SessionManager {
         self.storage.session_incarnation(id).await
     }
 
+    /// Where a schedule came from, as far as the store remembers it: the stored mark
+    /// of the chat that made it, `None` when that chat is gone, and whether any chat
+    /// one of its runs started is private. One read, so the two agree. A mark this
+    /// build cannot read is Private ([`SessionClassification::from_stored`]).
+    pub(crate) async fn schedule_origin(
+        &self,
+        creator_id: &str,
+        schedule_id: &str,
+    ) -> Result<ScheduleOrigin> {
+        let pool = self.storage.pool().await?;
+        let (creator, private_run): (Option<String>, bool) = sqlx::query_as(
+            "SELECT (SELECT IFNULL(privacy_tier, '') FROM sessions WHERE id = ?), \
+                    EXISTS(SELECT 1 FROM sessions \
+                           WHERE schedule_id = ? AND IFNULL(privacy_tier, '') <> 'public')",
+        )
+        .bind(creator_id)
+        .bind(schedule_id)
+        .fetch_one(pool)
+        .await?;
+        Ok(ScheduleOrigin {
+            creator: creator.as_deref().map(SessionClassification::from_stored),
+            private_run,
+        })
+    }
+
     /// The identity, tier and institutions of one stored row, from a single read.
     pub async fn dictation_session_facts(&self, id: &str) -> Result<Option<HistorySessionFacts>> {
         use sqlx::Row;
@@ -4567,6 +4592,13 @@ fn read_privacy_tier(row: &sqlx::sqlite::SqliteRow) -> SessionClassification {
             tracing::error!("privacy_tier missing from projection; reading Private");
             SessionClassification::Private
         })
+}
+
+/// What [`SessionManager::schedule_origin`] read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScheduleOrigin {
+    pub creator: Option<SessionClassification>,
+    pub private_run: bool,
 }
 
 /// What the one-time backfill did, in the four buckets a support conversation

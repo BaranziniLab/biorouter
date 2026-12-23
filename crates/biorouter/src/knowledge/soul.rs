@@ -862,6 +862,7 @@ pub async fn ensure_meditation_schedule(
         last_attempt: None,
         owns_source: None,
         armed_with_private_reach: None,
+        accepted_public_model: None,
     };
     scheduler
         .add_scheduled_job(job, true)
@@ -1292,6 +1293,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }];
         let metadata_before = serde_json::to_value(&jobs[0]).unwrap();
 
@@ -1437,6 +1439,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }];
         let metadata_before = serde_json::to_value(&jobs[0]).unwrap();
         assert_eq!(

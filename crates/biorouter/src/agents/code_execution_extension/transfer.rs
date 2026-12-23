@@ -1833,7 +1833,17 @@ mod tests {
         assert_eq!(terminal.progress.status, OperationStatus::Cancelled);
         assert_eq!(terminal.binding.operation_id, id);
         assert!(terminal.retained_slot.is_none());
-        assert!(reserve_partial(&sessions, other, Some(slot)).is_ok());
+        // A process another test starts can hold a copy of the lock for a moment, so
+        // the slot is asked for until it is free.
+        let mut released = false;
+        for _ in 0..200 {
+            released = reserve_partial(&sessions, other, Some(slot)).is_ok();
+            if released {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(released);
         crate::folder_access::FolderAccessManager::global().end_session(&session.id);
     }
 

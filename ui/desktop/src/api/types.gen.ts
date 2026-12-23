@@ -8427,6 +8427,22 @@ export type ScheduleWorkflowRequest = {
 
 export type ScheduledJob = {
     /**
+     * Issue #56. Did the person decide that this schedule, which belongs to
+     * private work, runs on a public model from now on?
+     *
+     * `Some(true)` comes from [`Scheduler::accept_public_model`] alone: the
+     * daemon's routes ask for it after a resume or a save that carried the
+     * person's own proof, and it records only when the schedule's runs would be
+     * refused without it ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a
+     * chat, an approval card and a caller that states a private model never
+     * record it.
+     *
+     * `None` decides nothing, and such a run is refused. It is what every row
+     * written before this field reads as, and every row an older program wrote
+     * again.
+     */
+    accepted_public_model?: boolean | null;
+    /**
      * Issue #56. Could whoever last ARMED this schedule — created it, re-timed
      * it, resumed it, or scheduled its workflow — reach private work? A run
      * reads it back ([`scheduled_run_refusal`]).
@@ -18999,7 +19015,7 @@ export type ReplyErrors = {
      */
     400: unknown;
     /**
-     * Refused by a privacy boundary (issue #56 Task 58 / #47): the named chat is private (or absent, and an unproven caller is told the same thing for both) and the request carried no proof it came from the user (body = plain text). Or the request carried `conversation_so_far` for a chat whose Crew access has ended: nothing was written, and the body is the plain sentence the chat's next turn would be refused with
+     * Refused by a privacy boundary (issue #56 Task 58 / #47): the named chat is private (or absent, and an unproven caller is told the same thing for both) and the request carried no proof it came from the user (body = plain text). A chat not marked private is answered the same way when a new turn there would run on a private model. Or the request carried `conversation_so_far` for a chat whose Crew access has ended: nothing was written, and the body is the plain sentence the chat's next turn would be refused with
      */
     403: unknown;
     /**

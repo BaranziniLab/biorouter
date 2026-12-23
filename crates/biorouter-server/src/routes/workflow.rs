@@ -524,6 +524,7 @@ async fn schedule_workflow(
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         });
     let admission = crate::routes::session_reach::schedule_reach(
         state.session_manager(),
@@ -771,6 +772,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }
     }
 

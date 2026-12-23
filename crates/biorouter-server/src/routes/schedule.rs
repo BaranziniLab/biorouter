@@ -139,6 +139,7 @@ async fn create_schedule(
         last_attempt: None,
         owns_source: None,
         armed_with_private_reach: None,
+        accepted_public_model: None,
     };
     let admission =
         crate::routes::session_reach::schedule_reach(state.session_manager(), Some(&job), &headers)
@@ -700,7 +701,26 @@ async fn unpause_schedule(
             }
             .into_response()
         })?;
+    accept_public_model(admission.by_the_person, scheduler.as_ref(), &id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Issue #56: a person who resumes a schedule, or saves it again, has decided
+/// where its runs go when a refusal asked them to
+/// (`scheduler::SCHEDULED_RUN_PRIVATE_WORK`). Records nothing for any other caller,
+/// or when nothing was refused.
+async fn accept_public_model(
+    by_the_person: bool,
+    scheduler: &dyn biorouter::scheduler_trait::SchedulerTrait,
+    id: &str,
+) -> Result<(), Response> {
+    if !by_the_person {
+        return Ok(());
+    }
+    scheduler.accept_public_model(id).await.map_err(|e| {
+        tracing::error!("Could not record the decision on schedule '{id}': {e}");
+        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    })
 }
 
 #[utoipa::path(
@@ -767,6 +787,7 @@ async fn update_schedule(
             }
             .into_response()
         })?;
+    accept_public_model(admission.by_the_person, scheduler.as_ref(), &id).await?;
 
     let Some(updated_job) = named_schedule(&state, &id).await else {
         return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
@@ -1220,6 +1241,7 @@ mod tests {
                 }),
                 owns_source: None,
                 armed_with_private_reach: None,
+                accepted_public_model: None,
             };
         let (public_run, private_run) = (Some(public.as_str()), Some(private.as_str()));
         let mut running = row("runs-in-a-private-chat", &public, public_run, None);

@@ -285,6 +285,7 @@ fn a_chats_settings_change_applies_directly_or_on_the_persons_card() {
                     last_attempt: None,
                     owns_source: None,
                     armed_with_private_reach: None,
+                    accepted_public_model: None,
                 },
                 true,
             )
