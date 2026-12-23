@@ -204,27 +204,33 @@ fn a_choice_in_one_process_is_seen_by_the_other() {
     here.choose(VERIFIED, Change::Unwant).unwrap();
     assert!(!there.read().wants(VERIFIED));
     // Neither writes the other's change away.
-    there
-        .choose(MEMBER, Change::Ended(Ended::Membership))
-        .unwrap();
+    let end = |saved: &mut Saved| {
+        let choice = saved.connections.get_mut(MEMBER).unwrap();
+        assert!(choice.member);
+        choice.end(Ended::Membership);
+    };
+    there.change(end).unwrap();
     let saved = here.read();
     assert!(!saved.wants(VERIFIED));
     assert!(!saved.wants(MEMBER));
     assert_eq!(saved.connections[MEMBER].ended, Some(Ended::Membership));
+    // What it was accepted for before says nothing about a membership that ended.
+    there.choose(MEMBER, Change::Member).unwrap();
+    assert!(!here.read().was_member(MEMBER));
     // The person's own Connect is what brings an ended one back.
     here.choose(MEMBER, Change::Want).unwrap();
     assert!(there.read().wants(MEMBER));
     assert_eq!(there.read().connections[MEMBER].ended, None);
     here.choose(NEVER_VERIFIED, Change::Member).unwrap();
-    here.choose(NEVER_VERIFIED, Change::Up(1_766_400_000))
-        .unwrap();
     let saved = there.read();
-    let answered = &saved.connections[NEVER_VERIFIED];
-    assert_eq!(
-        (answered.member, answered.up_at),
-        (true, Some(1_766_400_000))
+    assert!(saved.was_member(NEVER_VERIFIED));
+    assert!(
+        !saved.wants(NEVER_VERIFIED),
+        "only the person's own action makes it so"
     );
-    assert!(!answered.wanted, "only the person's own action makes it so");
+    // Nothing is kept about a connection that is gone.
+    here.choose("removed", Change::Member).unwrap();
+    assert!(!there.read().connections.contains_key("removed"));
 }
 
 #[test]
@@ -267,11 +273,13 @@ fn an_unsaved_choice_holds_here_and_is_saved_later() {
     assert!(!store.read().wants(VERIFIED));
     assert!(open(&profile).read().wants(VERIFIED));
     drop(held);
-    store.save_again().unwrap();
+    assert!(store.has_unsaved());
+    store.change(|_| ()).unwrap();
+    assert!(!store.has_unsaved());
     assert!(!open(&profile).read().wants(VERIFIED));
     // Saved once: a later choice made elsewhere is not overwritten by the old one.
     open(&profile).choose(VERIFIED, Change::Want).unwrap();
-    store.save_again().unwrap();
+    store.change(|_| ()).unwrap();
     assert!(store.read().wants(VERIFIED));
 }
 

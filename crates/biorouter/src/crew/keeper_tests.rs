@@ -859,6 +859,34 @@ async fn a_dial_that_cannot_be_marked_is_not_made() {
     assert_eq!(bench.state_of("a"), LinkState::Connected);
 }
 
+/// The workspace is not tried again, and does not read as if it were, until the end is saved.
+#[tokio::test(start_paused = true)]
+async fn an_end_that_cannot_be_saved_holds_and_is_saved_later() {
+    let memory = Arc::new(Memory::default());
+    let member = Choice {
+        wanted: true,
+        member: true,
+        ..Choice::default()
+    };
+    let connections = [("a".to_owned(), member)];
+    memory.saved.lock().unwrap().connections = connections.into();
+    let bench = Bench::on(memory.clone(), &[("a", &["me@lab"])], 1);
+    minutes(1).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    memory.broken.store(true, Ordering::SeqCst);
+    bench.keeper.refused("a", Kind::Ended(Ended::Membership));
+    minutes(30).await;
+    assert_eq!(bench.state_of("a"), LinkState::Ended);
+    assert_eq!(bench.store.read().connections["a"].ended, None);
+    memory.broken.store(false, Ordering::SeqCst);
+    minutes(1).await;
+    let saved = bench.store.read();
+    assert_eq!(saved.connections["a"].ended, Some(Ended::Membership));
+    assert!(!saved.was_member("a"));
+    assert_eq!(bench.state_of("a"), LinkState::Ended);
+    assert_eq!(bench.world.count(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_new_network_and_a_wake_try_at_once() {
     let bench = Bench::new(&[("a", &["me@lab"])]);

@@ -58,6 +58,7 @@ use super::keeper::Kind;
 use super::stay_connected::Ended;
 use super::{keeper, transport, CrewManager, SshFailure, WorkspaceIdentityError};
 use anyhow::Result;
+use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, Weak};
 use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard};
@@ -509,6 +510,8 @@ impl CrewManager {
             .any(|cause| cause.is::<WorkspaceIdentityError>())
         {
             Some("crew_workspace_identity_mismatch")
+        } else if error.is::<MembershipOver>() {
+            Some(MEMBERSHIP_ENDED)
         } else {
             error
                 .chain()
@@ -606,26 +609,30 @@ impl CrewManager {
         }
     }
 
-    /// Record that the workspace accepted a person-signed request from `id`'s device.
+    /// Record that the workspace accepted a person-signed request from `id`'s device, here and
+    /// for the next start.
     pub(super) fn note_member(&self, id: &str) {
-        self.members
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(id.to_owned());
+        let known = self.members_here().insert(id.to_owned(), true);
+        if known != Some(true) && !self.choices.read().was_member(id) {
+            self.save_member(id);
+        }
     }
 
-    fn was_member(&self, id: &str) -> bool {
-        self.members
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(id)
+    /// Whether the workspace accepted this device before, in this process or an earlier one.
+    pub(super) fn was_member(&self, id: &str) -> bool {
+        let here = self.members_here().get(id).copied();
+        here.unwrap_or_else(|| self.choices.read().was_member(id))
     }
 
-    fn forget_member(&self, id: &str) {
+    /// The membership ended, so what an earlier process saved no longer counts either.
+    pub(super) fn forget_member(&self, id: &str) {
+        self.members_here().insert(id.to_owned(), false);
+    }
+
+    fn members_here(&self) -> std::sync::MutexGuard<'_, HashMap<String, bool>> {
         self.members
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(id);
     }
 
     /// The typed code beside `connection`'s `last_error`, while that error is still the one
@@ -686,10 +693,7 @@ impl CrewManager {
         // A person's Connect verifies from scratch: until the workspace accepts this device
         // again, its refusals are those of a computer still joining.
         self.forget_member(id);
-        let message = format!(
-            "This computer is no longer a member of {}.",
-            self.workspace_label(id).await
-        );
+        let message = MembershipOver(self.workspace_label(id).await).to_string();
         tracing::warn!(
             connection = id,
             "The Crew workspace no longer knows this device; disconnecting and not dialling again"
@@ -705,7 +709,8 @@ impl CrewManager {
 
     /// After the keeper connected `id`: one person-signed read, so that a device the workspace
     /// revoked while this computer slept or was offline is noticed now rather than at the next
-    /// request someone makes. Only for a device the workspace accepted in this process; the
+    /// request someone makes. Only for a device the workspace accepted in this process, whose key
+    /// has been read then: reading it for the first time may ask the person something. The
     /// read's refusal, if any, is handled where every signed request's is.
     ///
     /// For a connection whose account devices this computer watches, the read is the snapshot
@@ -713,7 +718,7 @@ impl CrewManager {
     /// exactly as [`MEMBERSHIP_PROBE`] is, and it reports a device added while the bridge was
     /// down (AO-10), still with one request per dial.
     pub(super) async fn probe_membership(&self, id: &str) {
-        if !self.was_member(id) {
+        if self.members_here().get(id) != Some(&true) {
             return;
         }
         let probe = if self.watches_devices(id).await {
@@ -729,6 +734,11 @@ impl CrewManager {
         }
     }
 }
+
+/// The account behind this computer is no longer in the workspace of this name.
+#[derive(Debug, thiserror::Error)]
+#[error("This computer is no longer a member of {0}.")]
+pub(super) struct MembershipOver(pub(super) String);
 
 /// Whether the workspace refused a person-signed request because it does not know the device
 /// that signed it (`unauthorized: unknown device`), the one refusal AO-9 asks `account.status`

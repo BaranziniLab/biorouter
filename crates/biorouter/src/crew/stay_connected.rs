@@ -56,6 +56,17 @@ pub(super) struct Choice {
     pub(super) up_at: Option<u64>,
 }
 
+impl Choice {
+    /// The workspace no longer has this account, or is gone.
+    pub(super) fn end(&mut self, why: Ended) {
+        self.ended = Some(why);
+        if why == Ended::Membership {
+            // It has to join again, and until then a refusal is that of a computer that joins.
+            self.member = false;
+        }
+    }
+}
+
 /// What is kept for one login: a server with the account and key files used there.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default)]
@@ -127,6 +138,11 @@ impl Saved {
             .is_some_and(|choice| choice.wanted && choice.ended.is_none())
     }
 
+    /// Whether the workspace of `id` ever answered this device as a member.
+    pub(super) fn was_member(&self, id: &str) -> bool {
+        self.connections.get(id).is_some_and(|choice| choice.member)
+    }
+
     /// Record that a try over `logins` begins at `now`.
     pub(super) fn mark<'a>(&mut self, logins: impl IntoIterator<Item = &'a str>, now: u64) {
         for login in logins {
@@ -175,17 +191,19 @@ impl Saved {
             self.connections.remove(id);
             return;
         }
-        let choice = self.connections.entry(id.into()).or_default();
-        match change {
-            Change::Want => {
-                choice.wanted = true;
-                choice.ended = None;
+        if change == Change::Member {
+            // Only while there still is something to be a member with.
+            let choice = self.connections.get_mut(id);
+            if let Some(choice) = choice.filter(|choice| choice.ended.is_none()) {
+                choice.member = true;
             }
-            // A removal the registry could not save leaves the connection there, and off.
-            Change::Unwant | Change::Forget => choice.wanted = false,
-            Change::Ended(ended) => choice.ended = Some(ended),
-            Change::Member => choice.member = true,
-            Change::Up(at) => choice.up_at = Some(at),
+            return;
+        }
+        let choice = self.connections.entry(id.into()).or_default();
+        // A removal the registry could not save leaves the connection there, and off.
+        choice.wanted = change == Change::Want;
+        if choice.wanted {
+            choice.ended = None;
         }
     }
 }
@@ -197,14 +215,8 @@ pub(super) enum Change {
     Want,
     /// The person disconnected, or is removing it.
     Unwant,
-    #[allow(dead_code)] // the keeper records an end with the other results of its dials
-    Ended(Ended),
     /// The workspace answered this device as a member.
-    #[allow(dead_code)]
     Member,
-    /// It was connected at this time.
-    #[allow(dead_code)] // likewise
-    Up(u64),
     /// It was removed: the entry goes once the registry no longer holds the connection.
     Forget,
 }
@@ -280,19 +292,15 @@ impl StayConnected {
     }
 
     /// Record `change` for connection `id`. An error means that it holds in this process only:
-    /// it is tried again with every later write and by [`Self::save_again`].
+    /// it is tried again with every later write.
     pub(super) fn choose(&self, id: &str, change: Change) -> Result<()> {
         self.here().unsaved.push((id.into(), change));
         self.write(|_| ())
     }
 
-    /// Save the choices that could not be saved before, if any.
-    #[allow(dead_code)]
-    pub(super) fn save_again(&self) -> Result<()> {
-        if self.here().unsaved.is_empty() {
-            return Ok(());
-        }
-        self.write(|_| ())
+    /// Whether a choice made here still has to be saved. Any write saves it.
+    pub(super) fn has_unsaved(&self) -> bool {
+        !self.here().unsaved.is_empty()
     }
 
     /// Change what is kept for logins and servers, on the file as it is now. Nothing is kept

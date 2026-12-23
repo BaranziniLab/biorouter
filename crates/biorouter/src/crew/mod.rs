@@ -1307,9 +1307,10 @@ pub struct CrewManager {
     /// Connections whose bridge is being checked now, which may take as long as a request.
     checking: StdMutex<HashSet<String>>,
     /// Connections whose device the workspace accepted a person-signed request from in this
-    /// process (Q3-12). Only these can have a membership that *ended*: a device the workspace
-    /// never knew is one still joining, which keeps its bridge (see `keepalive.rs`).
-    members: StdMutex<std::collections::HashSet<String>>,
+    /// process (Q3-12), or `false` once that membership ended here; `choices` knows about earlier
+    /// ones. Only these can have a membership that *ended*: a device the workspace never knew is
+    /// one still joining, which keeps its bridge (see `keepalive.rs`).
+    members: StdMutex<HashMap<String, bool>>,
     /// The typed code beside a connection's `last_error`, with the text it was set with, so
     /// it never outlives that text: process state, like `status` and `last_error` (D8).
     error_codes: StdMutex<HashMap<String, (&'static str, String)>>,
@@ -2216,7 +2217,7 @@ impl CrewManager {
             session_store: StdMutex::new(None),
             this: std::sync::OnceLock::new(),
             keepalive: StdMutex::new(keepalive::KeepaliveTiming::default()),
-            members: StdMutex::new(std::collections::HashSet::new()),
+            members: StdMutex::default(),
             error_codes: StdMutex::new(HashMap::new()),
             run_reads: StdMutex::new(HashMap::new()),
             revocation_retries: StdMutex::new(HashMap::new()),

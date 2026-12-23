@@ -1690,7 +1690,7 @@ const MAX_ANSWER_NAME_BYTES: usize = 256;
 impl AccountStatus {
     /// `account.status`'s answer, refused when its role is not one of the five. Every other
     /// field that is missing, of another type or not plain text is left out.
-    fn read(answer: &Value) -> Result<Self> {
+    pub(super) fn read(answer: &Value) -> Result<Self> {
         let role = answer["role"]
             .as_str()
             .and_then(AccountRole::read)

@@ -16,6 +16,8 @@
 //!
 //! Background dials sign nothing and read no key, so they never raise a credential prompt.
 
+use super::authentication::{AccountRole, AccountStatus};
+use super::keepalive::MembershipOver;
 use super::keeper::{
     By, Dialler, Keeper, Kind, LinkState, Pace, Parts, Route, SameNetwork, Stop, Tried, WallClock,
 };
@@ -96,6 +98,7 @@ fn route_over(hops: &[Hop], needs_sign_in: bool, over_sign_in: bool, verified: b
 fn tried(error: &anyhow::Error, passed: usize, hosts: usize) -> Tried {
     match CrewRefusal::find(error).map(CrewRefusal::code) {
         Some(refusal::WORKSPACE_DELETED) => Tried::failed(Kind::Ended(Ended::WorkspaceDeleted)),
+        _ if error.is::<MembershipOver>() => Tried::failed(Kind::Ended(Ended::Membership)),
         // One computer never mixes institutions on one server; only an edit changes that.
         Some(refusal::INSTITUTION_MISMATCH) => Tried::failed(Kind::PolicyRefused),
         _ => Tried::from_error(error, passed, hosts),
@@ -425,8 +428,12 @@ impl CrewManager {
                 return tried(&error, 0, hosts);
             }
         };
-        let greeted =
-            tokio::time::timeout(GREETING_LIMIT, self.greet(id, &c, &mut transport)).await;
+        let greeted = async {
+            let greeting = self.greet(id, &c, &mut transport).await?;
+            self.check_membership(id, &greeting, &mut transport).await?;
+            Ok(greeting)
+        };
+        let greeted = tokio::time::timeout(GREETING_LIMIT, greeted).await;
         let greeted = match greeted {
             Ok(greeted) => greeted,
             Err(_) => Err(transport.give_up().await),
@@ -465,6 +472,45 @@ impl CrewManager {
                 tried(&error, hosts, hosts)
             }
         }
+    }
+
+    /// Ask a workspace that accepted this device before whether it still counts the account in:
+    /// it may have ended the membership while Biorouter was not running. Not signed, because the
+    /// device key may be behind a question. An answer that cannot be read ends nothing.
+    async fn check_membership(
+        &self,
+        id: &str,
+        greeting: &Greeting,
+        transport: &mut Transport,
+    ) -> Result<()> {
+        let broker = &greeting.verified.broker;
+        let can_say = broker
+            .capabilities
+            .iter()
+            .any(|capability| capability == authentication::ACCOUNT_IDENTITY_CAPABILITY);
+        if !can_say || !self.was_member(id) {
+            return Ok(());
+        }
+        let answer = transport
+            .request("account.status", json!({}), None, None, None)
+            .await;
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) if transport.has_ended() => return Err(error),
+            Err(_) => return Ok(()),
+        };
+        let role = AccountStatus::read(&answer).map(|status| status.role);
+        if !matches!(role, Ok(AccountRole::Removed | AccountRole::None)) {
+            return Ok(());
+        }
+        self.forget_member(id);
+        let signed_name = broker.workspace_name.clone();
+        let workspace = match signed_name.filter(|name| biorouter_crew::workspace_name_valid(name))
+        {
+            Some(name) => name,
+            None => self.workspace_label(id).await,
+        };
+        Err(MembershipOver(workspace).into())
     }
 
     /// The second half of the keeper's dial: make `transport` the bridge of `id`, if the person
@@ -562,6 +608,37 @@ impl CrewManager {
         self.note_error_code(id, error, &message);
     }
 
+    /// Save, for the next start, that `id`'s workspace accepted this device. Nobody waits.
+    pub(super) fn save_member(&self, id: &str) {
+        let (choices, choosing, id) = (self.choices.clone(), self.choosing.clone(), id.to_owned());
+        tokio::spawn(async move {
+            let in_order = choosing.lock_owned().await;
+            // Unsaved, it holds here and is saved with the next choice that can be.
+            let _ = tokio::task::spawn_blocking(move || {
+                let _in_order = in_order;
+                choices.choose(&id, Change::Member)
+            })
+            .await;
+        });
+    }
+
+    /// End `id`'s bridge if the person disconnected or removed it in another Biorouter.
+    async fn close_unwanted(&self, id: &str) -> Result<()> {
+        let _lifecycle = self.connection_guard(id).await?;
+        let choices = self.choices.read();
+        let unwanted = if choices.connections.contains_key(id) {
+            !choices.wants(id)
+        } else {
+            // Removed, or nothing about anybody could be read, which ends nothing.
+            self.refresh_registry().await;
+            self.connection(id).await.is_err()
+        };
+        if unwanted {
+            self.disconnect_locked(id).await?;
+        }
+        Ok(())
+    }
+
     /// After the keeper connected `id`: ask again about what is unconfirmed there, and find out
     /// whether this computer is still a member. On its own, since both send requests.
     fn look_around_after_a_dial(&self, id: &str) {
@@ -634,6 +711,15 @@ impl Dialler for Dials {
         manager
             .dial_unattended(id, &way, route.over_sign_in, generation)
             .await
+    }
+
+    async fn close(&self, id: &str) {
+        let Some(manager) = self.manager.upgrade() else {
+            return;
+        };
+        if let Err(error) = manager.close_unwanted(id).await {
+            tracing::warn!(connection = id, %error, "Couldn't end a Crew connection that was disconnected in another Biorouter");
+        }
     }
 }
 

@@ -196,6 +196,10 @@ pub(super) trait Store: Send + Sync {
     fn read(&self) -> Arc<Saved>;
     /// Change the file under its lock. An error means that nothing was saved.
     fn change(&self, edit: &mut dyn FnMut(&mut Saved)) -> Result<()>;
+    /// Whether a choice of the person still has to be saved, which any change does.
+    fn has_unsaved(&self) -> bool {
+        false
+    }
 }
 
 impl Store for StayConnected {
@@ -204,6 +208,9 @@ impl Store for StayConnected {
     }
     fn change(&self, edit: &mut dyn FnMut(&mut Saved)) -> Result<()> {
         StayConnected::change(self, |saved| edit(saved))
+    }
+    fn has_unsaved(&self) -> bool {
+        StayConnected::has_unsaved(self)
     }
 }
 
@@ -292,6 +299,9 @@ pub(super) trait Dialler: Send + Sync + 'static {
     /// Dial `id` over `route` and, if it answers as the workspace it is pinned to, make that its
     /// connection, unless `generation` is no longer the link's.
     async fn dial(&self, id: &str, route: &Route, generation: u64, by: By) -> Tried;
+    /// `id` is up, and nothing here says that the person wants it. End its bridge if they
+    /// disconnected or removed it in another Biorouter, and tell [`Keeper::dropped`].
+    async fn close(&self, _id: &str) {}
 }
 
 /// Why a link is not up.
@@ -647,7 +657,7 @@ impl Record {
             }
             Fact::Ended(id, ended) => {
                 if let Some(choice) = saved.connections.get_mut(id) {
-                    choice.ended = Some(*ended);
+                    choice.end(*ended);
                 }
             }
         }
@@ -1090,7 +1100,7 @@ impl Keeper {
     }
 
     async fn write_records(self: &Arc<Self>) {
-        if self.state().0.unwritten.is_empty() {
+        if self.state().0.unwritten.is_empty() && !self.parts.store.has_unsaved() {
             return;
         }
         let keeper = self.clone();
@@ -1107,6 +1117,10 @@ impl Keeper {
             return None;
         }
         state.follow(&saved, now);
+        for id in state.up_unwanted() {
+            let dialler = self.parts.dialler.clone();
+            tokio::spawn(async move { dialler.close(&id).await });
+        }
         state.look_at_addresses(&saved, &*self.parts.addresses, now);
         if state.events_at.is_some_and(|at| at <= now) {
             state.events_at = None;
@@ -1128,7 +1142,7 @@ impl Keeper {
                 local: None,
             });
         }
-        state.next_look(now)
+        state.next_look(now, self.parts.store.has_unsaved())
     }
 
     /// One try, from reading the route to its result.
@@ -1375,8 +1389,18 @@ impl State {
 
     /// Follow the person's choices, and notice a try that ended without a word.
     fn follow(&mut self, saved: &Saved, now: Duration) {
+        // An end that could not be saved yet holds here all the same.
+        let unsaved_ends: HashMap<String, Ended> = self
+            .unwritten
+            .iter()
+            .filter_map(|record| match &record.fact {
+                Fact::Ended(id, why) => Some((id.clone(), *why)),
+                _ => None,
+            })
+            .collect();
         for (id, choice) in &saved.connections {
-            let wanted = saved.wants(id);
+            let ended = choice.ended.or(unsaved_ends.get(id).copied());
+            let wanted = choice.wanted && ended.is_none();
             if self.keep_all && wanted {
                 self.link(id).kept = true;
             }
@@ -1384,7 +1408,7 @@ impl State {
                 continue;
             };
             link.up_at = choice.up_at;
-            link.ended = choice.ended;
+            link.ended = ended;
             // Another process may keep it, and here only its settings were changed.
             link.wanted = wanted && link.kept;
         }
@@ -1419,6 +1443,15 @@ impl State {
         for dials in self.event_dials.values_mut() {
             dials.retain(|at| *at + window > now);
         }
+    }
+
+    /// The links that are up although nobody is known to want them.
+    fn up_unwanted(&self) -> Vec<String> {
+        self.links
+            .iter()
+            .filter(|(_, link)| !link.wanted && matches!(link.stage, Stage::Up(_)))
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// Notice a network change by the address this computer would use for each first server.
@@ -1654,9 +1687,9 @@ impl State {
             .map(|(id, _)| id.clone())
     }
 
-    /// How long until something is due; `None` while nothing is wanted. What is due and cannot go
-    /// yet waits for another dial to end, which wakes the keeper.
-    fn next_look(&self, now: Duration) -> Option<Duration> {
+    /// How long until something is due; `None` while nothing is wanted, up or still to be saved.
+    /// What is due and cannot go yet waits for another dial to end, which wakes the keeper.
+    fn next_look(&self, now: Duration, unsaved: bool) -> Option<Duration> {
         let tick = now + self.pace.tick;
         let wanted = || self.links.iter().filter(|(_, link)| link.wanted);
         let mut times: Vec<Duration> = wanted()
@@ -1670,7 +1703,11 @@ impl State {
             .chain(self.events_at)
             .chain(self.next_start())
             .collect();
-        if wanted().next().is_some() || !self.unwritten.is_empty() {
+        let is_up = |link: &Link| matches!(link.stage, Stage::Up(_));
+        if self.links.values().any(|link| link.wanted || is_up(link))
+            || !self.unwritten.is_empty()
+            || unsaved
+        {
             times.push(tick);
         }
         times

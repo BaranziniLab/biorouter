@@ -148,7 +148,8 @@ fn signed_hello(node: &str, v2: bool, capabilities: &[&str]) -> Value {
 /// both leave their pid in `hung-<spawn>` ([`hung`]). `closed-early` ends as a server that closes
 /// the connection before the sign-in does, and `quota` as a bridge the workspace has no place left
 /// for. `freeze-after-N` answers N requests and then none, though it still runs. `slow-hello` takes
-/// a second to answer each `hello`. With `-M` the script is a sign-in's master, which `-O check`
+/// a second to answer each `hello`. `account-<role>` knows which account asks: it offers
+/// `account_identity_v1` and answers `account.status` with that role. With `-M` the script is a sign-in's master, which `-O check`
 /// finds and `-O exit` ends; masters are not counted as spawns.
 fn write_fake_ssh(root: &Path, plan: &[&str]) {
     let bin = root.join("bin");
@@ -158,6 +159,8 @@ fn write_fake_ssh(root: &Path, plan: &[&str]) {
     let hello_v2 = signed_hello(NODE, true, &["human_chat"]).to_string();
     let hello_other = signed_hello(&"5d".repeat(32), false, &["human_chat"]).to_string();
     let hello_join = signed_hello(NODE, false, &["human_chat", "join_by_name_v1"]).to_string();
+    let hello_account =
+        signed_hello(NODE, true, &["human_chat", "account_identity_v1"]).to_string();
     let hello_storage = storage_stopped_hello().to_string();
     let hello_deleted = deleted_hello().to_string();
     let manifest = manifest().to_string();
@@ -179,6 +182,7 @@ fn write_fake_ssh(root: &Path, plan: &[&str]) {
         &hello_v2,
         &hello_other,
         &hello_join,
+        &hello_account,
         &hello_storage,
         &hello_deleted,
         &manifest,
@@ -283,6 +287,7 @@ while IFS= read -r line; do
       v2-then-v1) [ "$answered" -eq 1 ] && body='{hello_v2}' ;;
       other-node-after-1) [ "$answered" -gt 1 ] && body='{hello_other}' ;;
       join-drop-after-*) body='{hello_join}' ;;
+      account-*) body='{hello_account}' ;;
     esac
     [ -e "$root/storage-stopped" ] && body='{hello_storage}'
     [ -e "$root/hello-deleted" ] && body='{hello_deleted}'
@@ -293,6 +298,8 @@ while IFS= read -r line; do
     printf '{{"id":"%s","error":{{"code":"forbidden","message":"forbidden: channel unavailable"}}}}\n' "$id"
   elif [ "$plan" = refuse-revoke ] && printf '%s\n' "$line" | grep -q '"method":"run.revoke"'; then
     printf '{{"id":"%s","error":{{"code":"forbidden","message":"forbidden: owned run unavailable"}}}}\n' "$id"
+  elif printf '%s\n' "$line" | grep -q '"method":"account.status"'; then
+    printf '{{"id":"%s","result":{{"role":"%s"}}}}\n' "$id" "${{plan#account-}}"
   elif printf '%s\n' "$line" | grep -q '"method":"enrollment.pending"'; then
     printf '{{"id":"%s","result":{{"invited":false}}}}\n' "$id"
   elif printf '%s\n' "$line" | grep -q '"method":"auth.challenge"'; then
@@ -5280,4 +5287,276 @@ async fn sign_in(id: &str) -> Result<()> {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     panic!("the sign-in was never taken over");
+}
+
+/// Another service on `f`'s profile that keeps what the person wants connected, from its start.
+/// In place of `f.manager`, it is the same service after a restart.
+fn another_service(f: &Fixture, timing: KeepaliveTiming) -> Arc<CrewManager> {
+    let service = CrewManager::shared(f.manager.root.clone()).unwrap();
+    service.set_keepalive_timing(timing);
+    service.keeper().unwrap().keep_all();
+    service
+}
+
+/// What `stay-connected.json` says about the fixture's connection.
+fn saved_choice(f: &Fixture) -> Option<stay_connected::Choice> {
+    let bytes = fs::read(f.manager.root.join(stay_connected::FILE)).ok()?;
+    let saved: stay_connected::Saved = serde_json::from_slice(&bytes).unwrap();
+    saved.connections.get(CONNECTION_ID).cloned()
+}
+
+fn is_wanted(f: &Fixture) -> bool {
+    saved_choice(f).is_some_and(|choice| choice.wanted && choice.ended.is_none())
+}
+
+/// Several gaps and looks at the file, in which nothing may be dialled.
+async fn a_while() {
+    tokio::time::sleep(Duration::from_millis(600)).await;
+}
+
+#[tokio::test]
+async fn a_disconnect_survives_a_restart() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let mut f = fixture("disconnect-restart", &["serve"], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    // Wanted: after a restart it comes back by itself.
+    f.manager = another_service(&f, timing);
+    until(async || status(&f.manager).await.0 == "connected").await;
+    assert_eq!(spawns(&f.root), 2);
+
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
+    assert!(!is_wanted(&f));
+    f.manager = another_service(&f, timing);
+    a_while().await;
+    assert_eq!(spawns(&f.root), 2, "the person disconnected it");
+    assert_eq!(status(&f.manager).await.0, "disconnected");
+    assert!(!owed(&f.manager));
+}
+
+/// A finished sign-in is a Connect, though it never passes through one.
+#[tokio::test]
+async fn a_sign_in_after_a_disconnect_is_wanted_after_a_restart() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("sign-in-restart", &["serve"], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
+    assert!(!is_wanted(&f));
+    sign_in(CONNECTION_ID).await.unwrap();
+    assert!(is_wanted(&f));
+    assert_eq!(spawns(&f.root), 2);
+    let restarted = another_service(&f, timing);
+    until(async || status(&restarted).await.0 == "connected").await;
+    assert_eq!(spawns(&f.root), 3);
+}
+
+/// The choice holds and the person hears that it could not be saved. It is saved as soon as
+/// that works again, without another word from them.
+#[tokio::test]
+async fn a_disconnect_that_cannot_be_saved_says_so() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let mut f = fixture("disconnect-unsaved", &["serve"], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    // Nothing else is left to save, which would take the choice along.
+    until(async || saved_choice(&f).is_some_and(|choice| choice.up_at.is_some())).await;
+    // A folder where the lock file goes: no choice can be saved, and everything else can.
+    let lock = f.manager.root.join("stay-connected.lock");
+    until(async || fs::remove_file(&lock).is_ok() && fs::create_dir(&lock).is_ok()).await;
+    let error = f.manager.disconnect(CONNECTION_ID).await.unwrap_err();
+    let refused = CrewRefusal::find(&error).expect("typed");
+    assert_eq!(refused.code(), "crew_disconnect_not_saved");
+    assert_eq!(
+        refused.to_string(),
+        "Disconnected for now. Crew couldn’t save this, so it may connect again when Biorouter \
+         restarts."
+    );
+    assert_eq!(status(&f.manager).await.0, "disconnected");
+    a_while().await;
+    assert_eq!(spawns(&f.root), 1, "and it holds");
+    assert!(is_wanted(&f), "as the file still says");
+
+    fs::remove_dir(&lock).unwrap();
+    until(async || !is_wanted(&f)).await;
+    f.manager = another_service(&f, timing);
+    a_while().await;
+    assert_eq!(spawns(&f.root), 1);
+}
+
+/// The removal holds in this process, as every one does. It could not be written, so the
+/// connection is there again after a restart, and off.
+#[tokio::test]
+async fn a_failed_removal_stays_off() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let mut f = fixture("failed-removal", &["serve"], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    let lock = f.manager.root.join("connections.lock");
+    until(async || fs::remove_file(&lock).is_ok() && fs::create_dir(&lock).is_ok()).await;
+    f.manager.remove(CONNECTION_ID).await.unwrap_err();
+    assert!(f.manager.transports.lock().await.is_empty());
+    a_while().await;
+    assert_eq!(spawns(&f.root), 1);
+
+    fs::remove_dir(&lock).unwrap();
+    f.manager = another_service(&f, timing);
+    a_while().await;
+    assert_eq!(status(&f.manager).await.0, "disconnected");
+    assert_eq!(spawns(&f.root), 1, "what the person removed is not dialled");
+    assert_eq!(saved_choice(&f).map(|choice| choice.wanted), Some(false));
+    // The next try works, and leaves nothing behind.
+    f.manager.remove(CONNECTION_ID).await.unwrap();
+    assert_eq!(saved_choice(&f), None);
+}
+
+#[tokio::test]
+async fn a_disconnect_in_one_service_closes_the_bridge_in_the_other() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = fixture("disconnect-elsewhere", &["serve"], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    let other = another_service(&f, timing);
+    until(async || status(&other).await.0 == "connected").await;
+    assert_eq!(spawns(&f.root), 2, "each has its own");
+
+    other.disconnect(CONNECTION_ID).await.unwrap();
+    until(async || status(&f.manager).await.0 == "disconnected").await;
+    assert!(f.manager.transports.lock().await.is_empty());
+    assert!(!owed(&f.manager));
+    a_while().await;
+    assert_eq!(spawns(&f.root), 2, "nor is it dialled again");
+
+    // A file that cannot be read says nothing about anybody: what is up stays up.
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    fs::write(f.manager.root.join(stay_connected::FILE), b"{").unwrap();
+    a_while().await;
+    assert_eq!(status(&f.manager).await.0, "connected");
+}
+
+#[tokio::test]
+async fn an_ended_membership_is_never_dialled_after_a_restart() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let mut f = fixture("ended-restart", &["member-then-revoked", "serve"], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    let read = |manager: Arc<CrewManager>| async move {
+        manager
+            .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
+            .await
+    };
+    read(Arc::clone(&f.manager)).await.unwrap();
+    // The next service must know it too, or the first refusal there would read as that of a
+    // computer that never joined.
+    until(async || saved_choice(&f).is_some_and(|choice| choice.member)).await;
+    read(Arc::clone(&f.manager)).await.unwrap_err();
+    assert!(membership_ended(&f.manager).await);
+    until(async || saved_choice(&f).is_some_and(|choice| choice.ended.is_some())).await;
+    let choice = saved_choice(&f).unwrap();
+    assert_eq!(choice.ended, Some(stay_connected::Ended::Membership));
+    assert!(!choice.member, "it has to join again");
+
+    f.manager = another_service(&f, timing);
+    a_while().await;
+    assert_eq!(spawns(&f.root), 1);
+    // Only the person tries it again.
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    assert!(is_wanted(&f));
+}
+
+/// The workspace says on the new bridge that the account is no longer in, before the connection
+/// ever reads as connected, and without a signature: the device key may be behind a question.
+#[tokio::test]
+async fn a_membership_ended_while_off_is_found_by_the_first_dial() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    for (role, plan) in [
+        ("removed", ["account-member", "account-removed"]),
+        ("none", ["account-member", "account-none"]),
+    ] {
+        let mut f = fixture(&format!("ended-while-off-{role}"), &plan, timing).await;
+        f.manager.connect(CONNECTION_ID).await.unwrap();
+        f.manager
+            .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
+            .await
+            .unwrap();
+        until(async || saved_choice(&f).is_some_and(|choice| choice.member)).await;
+
+        f.manager = another_service(&f, timing);
+        until(async || {
+            assert_ne!(status(&f.manager).await.0, "connected", "{role}");
+            saved_choice(&f).is_some_and(|choice| choice.ended.is_some())
+        })
+        .await;
+        assert_eq!(methods_on(&f.root, 2), ["hello", "account.status"]);
+        assert!(membership_ended(&f.manager).await, "{role}");
+        a_while().await;
+        assert_eq!(spawns(&f.root), 2, "{role}: once is enough");
+    }
+
+    // Still a member, or never one: the answer changes nothing.
+    for (role, was_member) in [("member", true), ("none", false)] {
+        let plan = format!("account-{role}");
+        let mut f = fixture(&format!("still-{role}"), &["account-member", &plan], timing).await;
+        f.manager.connect(CONNECTION_ID).await.unwrap();
+        if was_member {
+            f.manager
+                .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
+                .await
+                .unwrap();
+            until(async || saved_choice(&f).is_some_and(|choice| choice.member)).await;
+        }
+        f.manager = another_service(&f, timing);
+        until(async || status(&f.manager).await.0 == "connected").await;
+        let asked = methods_on(&f.root, 2).contains(&"account.status".to_owned());
+        assert_eq!(asked, was_member);
+        assert!(is_wanted(&f));
+    }
+}
+
+/// Closing the window says nothing about whether the person wants the workspace connected.
+#[tokio::test]
+async fn closing_the_sign_in_window_keeps_the_choice() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("closed-window", &["serve"], timing).await;
+    let open_and_close = async || {
+        let [request, controller] = [(); 2].map(|()| uuid::Uuid::new_v4().to_string());
+        let session = authentication::prepare(CONNECTION_ID, &request, &controller, 80, 24)
+            .await
+            .unwrap();
+        let _output = authentication::attach(&session.authentication_id, &controller)
+            .await
+            .unwrap();
+        authentication::cancel_and_disconnect(&session.authentication_id, &controller)
+            .await
+            .unwrap();
+    };
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    open_and_close().await;
+    assert!(is_wanted(&f));
+    until(async || status(&f.manager).await.0 == "connected").await;
+
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
+    let before = spawns(&f.root);
+    open_and_close().await;
+    assert!(!is_wanted(&f));
+    a_while().await;
+    assert_eq!(spawns(&f.root), before);
 }
