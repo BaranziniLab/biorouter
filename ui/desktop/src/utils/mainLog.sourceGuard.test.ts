@@ -10,12 +10,12 @@ import { beforeAll, describe, expect, it } from 'vitest';
  *
  * The app used to write the whole first message of a new window and every deep link to `main.log`.
  * This reads every log call in the code the main process and the preload script load, and every
- * `logInfo(` call that a page forwards to the main log, and refuses a value whose name says that it
- * holds words, a link, a setting or a caught error. A count, an id or a version is fine, and so is
- * anything handed to a function of `logText.ts`.
+ * `logInfo(` call that a page forwards to the main log. It refuses what a `catch` was given, whatever
+ * its name, and a value whose name says that it holds words, a link, a setting or an error. A count,
+ * an id or a version is fine, and so is anything handed to a function of `logText.ts`.
  *
- * It reads names, not values: a message kept in a variable called `x` is not found. It reads syntax,
- * not text, so a comment never counts.
+ * It reads names, not values: a message kept in a variable called `x` is not found, nor an error
+ * that was given another name first. It reads syntax, not text, so a comment never counts.
  */
 const SRC = join(__dirname, '..');
 const ROOTS = ['main.ts', 'preload.ts'];
@@ -88,7 +88,7 @@ function parse(file: string, text: string): ts.SourceFile {
   return ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 }
 
-/** Whether a call writes to the log: `log.info`, `log[level]`, `deps.log`, `logInfo`. */
+/** Whether a call writes to the log or prints: `log.info`, `log[level]`, `deps.log`, `logInfo`. */
 function isLogCall(call: ts.CallExpression): boolean {
   const callee = call.expression;
   if (ts.isIdentifier(callee)) return callee.text === 'log' || callee.text === 'logInfo';
@@ -98,13 +98,36 @@ function isLogCall(call: ts.CallExpression): boolean {
   if (method === 'logInfo') return true;
   const owner = callee.expression.getText();
   if (method === 'log') return owner !== 'Math';
+  if (method === 'write') return /^process\.std(?:out|err)$/.test(owner);
   return LOG_METHODS.test(method) && LOGGERS.test(owner);
+}
+
+/** Whether a function is what `.catch(..)` or the second place of `.then(..)` calls with an error. */
+function isGivenTheError(callback: ts.Node): boolean {
+  const call = callback.parent;
+  if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
+  const place = { catch: 0, then: 1 }[call.expression.name.text];
+  return place !== undefined && call.arguments[place] === callback;
+}
+
+/** Whether a name is what a `catch` around it was given: `failure` in `.catch((failure) => ..)`. */
+function isCaught(name: ts.Identifier): boolean {
+  const isIt = (declared?: ts.Node) => declared?.getText() === name.text;
+  for (let scope: ts.Node = name.parent; scope; scope = scope.parent) {
+    if (ts.isCatchClause(scope) && isIt(scope.variableDeclaration?.name)) return true;
+    if (ts.isFunctionLike(scope) && scope.parameters.some((given) => isIt(given.name))) {
+      return isGivenTheError(scope);
+    }
+  }
+  return false;
 }
 
 /** The values in `node` that could reach the log line as words. */
 function wordy(node: ts.Node): ts.Node[] {
   if (ts.isIdentifier(node) && node.text === 'JSON') return [];
-  if (ts.isIdentifier(node)) return HOLDS_WORDS.has(lastWord(node.text)) ? [node] : [];
+  if (ts.isIdentifier(node)) {
+    return HOLDS_WORDS.has(lastWord(node.text)) || isCaught(node) ? [node] : [];
+  }
   if (ts.isPropertyAccessExpression(node)) {
     if (COUNTS.has(node.name.text)) return [];
     // `error.code` is a code whatever holds it; `data.title` is a title.
@@ -282,6 +305,10 @@ describe('what the desktop app writes to its own log', () => {
     ["console.log('Raw stdout from ps|grep command:', output);", 'output'],
     ['deps.log(`Update failed: ${message}`);', 'message'],
     ['window.electron?.logInfo?.(`Opening ${link}`);', 'link'],
+    ['process.stdout.write(initialMessage);', 'initialMessage'],
+    ["start().catch((failure) => log.error('Failed:', failure));", 'failure'],
+    ['start().then(go, (failure) => log.warn(`Failed: ${failure}`));', 'failure'],
+    ["try { go(); } catch (thrown) { log.warn('Failed:', String(thrown)); }", 'thrown'],
   ])('refuses %s', (call, value) => {
     expect(readCalls('old.ts', call)).toEqual({ calls: 1, findings: [{ at: 'old.ts:1', value }] });
   });
@@ -291,6 +318,8 @@ describe('what the desktop app writes to its own log', () => {
     "log.info('Processing pending deep link:', linkForLog(pendingDeepLink));",
     "log.error('Failed:', errorKind(error));",
     'log.warn(`Not accessible (${error.code}): ${workingDir}`);',
+    "start().catch((failure) => log.error('Failed:', errorKind(failure), failure.code));",
+    "try { go(); } catch (at) { ids.forEach((at) => log.info('Tried', at)); }",
     "log.info('Update available:', info.version);",
     "// log.info('A comment is not a call:', initialMessage);\nlog.info('React ready');",
   ])('accepts %s', (call) => {

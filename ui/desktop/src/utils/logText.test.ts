@@ -129,4 +129,9 @@ describe('libraryLine', () => {
     );
     expect(libraryLine(new Error(SECRET))).toBe('Error');
   });
+
+  it('keeps the reason that macOS gives for refusing an update', () => {
+    const reason = 'Error: Error: Could not get code signature for running application';
+    expect(libraryLine(`${reason}\n    at AutoUpdater.emit (node:events:519:28)`)).toBe(reason);
+  });
 });

@@ -70,10 +70,15 @@ remove the older ones sooner than Biorouter does, see
 [How long the files stay](#how-long-the-files-stay).
 
 The desktop app also keeps a log of its own, `main.log`, in the `logs` folder of its application data. It
-holds what the app did and what the daemon printed, and it gives a message's length, a link's kind or host
-and an error's class or code in place of the text. A line from before version 1.96.1 can hold the first
-message of a new window, or a whole link with a shared chat's address, a workflow or an extension's
-settings in it.
+holds what the app did and what the daemon printed. The app's own lines give a message's length, a link's
+kind or host, and an error's class and codes in place of the text. For a crash and some other failures they
+also give the functions and files the error came from. Two kinds of line keep an error's words:
+
+- a line from the update library keeps the first line of the error, with each link cut to its host;
+- a line about a terminal module that did not load keeps what the loader said, which can name a file.
+
+A line from before version 1.96.1 can hold the first message of a new window, or a whole link with a
+shared chat's address, a workflow or an extension's settings in it.
 
 `RUST_LOG` replaces the default filter. With a wide setting such as `RUST_LOG=debug`, libraries that
 Biorouter uses write lines of their own, and some of those quote messages. Remove the setting when
@@ -122,9 +127,11 @@ delete the `server` and `cli` folders and the `llm_request` files.
   a log of its own. A panic prints its message there, so do not put a person's text in one.
 - In the desktop app, use `errorKind`, `errorTrace` and `linkForLog` from
   `ui/desktop/src/utils/logText.ts`. `mainLog.sourceGuard.test.ts` in the same folder reads every log
-  call of the main process and refuses one that writes a text, a whole link, a setting or a caught error.
-- Change `FORMAT_LINE` in the same file when what a log may hold changes. Diagnostics then leaves out
-  the logs written before.
+  call of the main process. It refuses one that passes what a `catch` was given, or a value whose name
+  says it holds a text, a link, a setting or an error. It reads names, not values, so a text with a
+  neutral name gets past it.
+- Change `FORMAT_LINE` in `crates/biorouter/src/logging.rs` when what a `server` or `cli` log may hold
+  changes. Diagnostics then leaves out the logs written before.
 - `#[instrument]` records every argument it is not told to skip, on every line written while the
   function runs. Use `skip_all` and name what a line needs in `fields(..)`. A test reads every
   `#[instrument]` in the workspace.

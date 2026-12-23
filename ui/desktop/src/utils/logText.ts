@@ -128,6 +128,9 @@ const MAX_LIBRARY_LINE = 500;
  * A line that a library writes through the app's log: its first line, with each link cut to its
  * host. electron-updater puts the whole address, the headers and the reply of a request that failed
  * under the first line of its error.
+ *
+ * That first line is the error's own text. It stays because it says why macOS refused an update,
+ * which a support request needs, and because it is about the release and the app.
  */
 export function libraryLine(message: unknown): string {
   if (typeof message !== 'string') return errorKind(message);
