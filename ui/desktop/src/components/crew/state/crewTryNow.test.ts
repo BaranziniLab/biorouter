@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { act, render, renderHook } from '@testing-library/react';
 import { createElement } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -123,6 +125,14 @@ describe('the main process tells the service to try now', () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     process.off('unhandledRejection', unhandled);
     expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  // Against the source, as `main.menuBarIcon.test.ts` is: nothing can import `main.ts` here.
+  it('is listening once the app is ready', () => {
+    const main = readFileSync(join(__dirname, '../../../main.ts'), 'utf8');
+    const ready = main.indexOf('async function appMain()');
+    expect(ready).toBeGreaterThan(-1);
+    expect(main.slice(ready)).toMatch(/^ {2}installCrewTryNowSignals\(\{ app, powerMonitor, /m);
   });
 });
 

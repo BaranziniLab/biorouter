@@ -6,6 +6,7 @@ import { SidebarProvider } from '../ui/sidebar';
 
 const mocks = vi.hoisted(() => ({
   unread: 0,
+  crewHttp: vi.fn(async () => ({})),
   options: null as null | { onCrewRoute: boolean; onOpenChannel(a: string, b: string): void },
 }));
 
@@ -17,6 +18,10 @@ vi.mock('../../api', () => ({
 }));
 vi.mock('../../hooks/chatStreamStore', () => ({ useRunningChats: () => [] }));
 vi.mock('./SidebarUpdateButton', () => ({ default: () => null }));
+vi.mock('../crew/crewApi', async () => ({
+  ...(await vi.importActual<typeof import('../crew/crewApi')>('../crew/crewApi')),
+  crewHttp: mocks.crewHttp,
+}));
 vi.mock('../crew/attention/useCrewAttention', () => ({
   useCrewAttention: (options: NonNullable<typeof mocks.options>) => {
     mocks.options = options;
@@ -85,5 +90,23 @@ describe('the Crew item counts unread Crew messages (M2)', () => {
     expect(mocks.options?.onCrewRoute).toBe(false);
     act(() => mocks.options?.onOpenChannel('conn-1', 'c-general'));
     expect(screen.getByTestId('where')).toHaveTextContent('/crew');
+  });
+});
+
+describe('the network coming back', () => {
+  it('has the service try Crew’s workspaces at once, whatever page shows', () => {
+    const { unmount } = renderSidebar('/');
+    mocks.crewHttp.mockClear();
+    act(() => void window.dispatchEvent(new Event('online')));
+    expect(mocks.crewHttp).toHaveBeenCalledTimes(1);
+    expect(mocks.crewHttp).toHaveBeenCalledWith(
+      '/try-now',
+      'POST',
+      { why: 'network' },
+      expect.anything()
+    );
+    unmount();
+    window.dispatchEvent(new Event('online'));
+    expect(mocks.crewHttp).toHaveBeenCalledTimes(1);
   });
 });
