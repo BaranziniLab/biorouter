@@ -4517,9 +4517,9 @@ impl CrewManager {
         tokio::spawn(async move {
             let result = running.drive().await;
             running.end(result);
-            // A sign-in the job opened and nobody finished holds the server's key for nothing
-            // now; a master it adopted stays, for the start, Create and the connect.
-            authentication::end_setup_sign_ins(&ended);
+            // A sign-in the job opened and nobody finished holds the server's key and logins
+            // for nothing now; a master it adopted stays, for the start, Create and the connect.
+            authentication::end_setup_sign_ins(&running.manager, &ended);
         });
         Ok(job.status(&job_id))
     }

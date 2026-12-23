@@ -1112,6 +1112,12 @@ impl Keeper {
         self.wake.notify_one();
     }
 
+    /// The connections whose sign-in holds its logins now.
+    #[cfg(test)]
+    pub(super) fn open_sign_ins(&self) -> Vec<String> {
+        self.state().0.signing_in.keys().cloned().collect()
+    }
+
     /// Whether another connection the person wants goes through the same logins as `id`, so that
     /// one sign-in is enough for both.
     pub(super) fn shares_logins(&self, id: &str) -> bool {

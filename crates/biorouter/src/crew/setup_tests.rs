@@ -2209,7 +2209,8 @@ async fn a_setup_master_serves_only_the_route_it_signed_in_to() {
 }
 
 /// G2: a sign-in a setup job opened and nobody finished ends with the job, so the next job for
-/// the same server can open its own; one left by a job this daemon no longer knows is replaced.
+/// the same server can open its own, and nothing waits for its login any more; one left by a job
+/// this daemon no longer knows is replaced.
 #[tokio::test]
 async fn a_sign_in_left_open_by_an_ended_job_is_let_go() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
@@ -2241,6 +2242,8 @@ async fn a_sign_in_left_open_by_an_ended_job_is_let_go() {
     let _output = authentication::attach(&session.authentication_id, &controller)
         .await
         .unwrap();
+    let keeper = server.manager.keeper().unwrap();
+    assert_eq!(keeper.open_sign_ins(), [key.as_str()]);
     // Nobody finishes it: the job is stopped.
     assert!(cancel_setup(&first.job_id));
     assert_eq!(settled(&first.job_id).await.state, SetupState::Cancelled);
@@ -2256,6 +2259,15 @@ async fn a_sign_in_left_open_by_an_ended_job_is_let_go() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(gone, "the stopped job's sign-in ended with it");
+    // The other workspaces behind that login are dialled again now, not when the window would
+    // have been given up.
+    for _ in 0..100 {
+        if keeper.open_sign_ins().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(keeper.open_sign_ins().is_empty(), "its login is free again");
     // A sign-in for a job this daemon no longer knows holds the key for nothing.
     let plan = AuthenticationPlan {
         program: "ssh".into(),

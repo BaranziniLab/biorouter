@@ -497,22 +497,21 @@ pub(super) fn retire_setup_masters(key: &str, keep_route: Option<&[u8]>) -> bool
 /// A setup job ended (G2): the sign-ins it opened that nobody finished hold its server's key
 /// for nothing, so they end. A master it adopted stays, for the start, Create and the connect
 /// that follow; the next job or connect for another route ends it ([`retire_setup_masters`]).
-pub(super) fn end_setup_sign_ins(job_id: &str) {
-    let ended: Vec<Arc<AuthSession>> = {
-        let mut sessions = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
-        let ids: Vec<String> = sessions
-            .iter()
-            .filter(|(_, session)| {
-                !session.adopted.load(Ordering::Acquire)
-                    && matches!(&session.purpose, Purpose::Setup { job_id: job, .. } if job == job_id)
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
-        ids.iter().filter_map(|id| sessions.remove(id)).collect()
-    };
+pub(super) fn end_setup_sign_ins(manager: &super::CrewManager, job_id: &str) {
+    let ended = end_sessions(|_, session| {
+        !session.adopted.load(Ordering::Acquire)
+            && matches!(&session.purpose, Purpose::Setup { job_id: job, .. } if job == job_id)
+    });
     for session in ended {
-        *session.started.lock().unwrap() = true;
-        session.runtime.lock().unwrap().take();
+        let_go_of_logins(manager, &session.info.connection_id);
+    }
+}
+
+/// Nothing waits any longer for a sign-in at `key`, unless one is there.
+fn let_go_of_logins(manager: &super::CrewManager, key: &str) {
+    let sessions = SESSIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    if !sessions.values().any(|s| s.info.connection_id == key) {
+        manager.sign_in_over(key, false);
     }
 }
 
@@ -919,8 +918,10 @@ pub fn input(id: &str, controller: &str, data: &str) -> Result<()> {
     drop(runtime);
     *session.used.lock().unwrap() = SystemTime::now();
     if !session.adopted.load(Ordering::Acquire) {
-        let (id, logins) = (&session.info.connection_id, &session.logins);
-        session_manager(&session)?.sign_in_open(id, logins, LEFT_OPEN_AFTER);
+        let (key, manager) = (&session.info.connection_id, session_manager(&session)?);
+        manager.sign_in_open(key, &session.logins, LEFT_OPEN_AFTER);
+        // It may have ended meanwhile.
+        let_go_of_logins(&manager, key);
     }
     Ok(())
 }
@@ -950,8 +951,8 @@ pub(super) fn cancel_unfinished(connection: &str) {
         session.info.connection_id == connection && !session.adopted.load(Ordering::Acquire)
     });
 }
-/// End every sign-in, by ID, that `over` picks out.
-fn end_sessions(over: impl Fn(&str, &AuthSession) -> bool) {
+/// End every sign-in, by ID, that `over` picks out, and answer them.
+fn end_sessions(over: impl Fn(&str, &AuthSession) -> bool) -> Vec<Arc<AuthSession>> {
     let removed: Vec<_> = {
         let mut sessions = SESSIONS.lock().unwrap();
         let ids: Vec<_> = sessions
@@ -961,10 +962,11 @@ fn end_sessions(over: impl Fn(&str, &AuthSession) -> bool) {
             .collect();
         ids.iter().filter_map(|id| sessions.remove(id)).collect()
     };
-    for session in removed {
+    for session in &removed {
         *session.started.lock().unwrap() = true;
         session.runtime.lock().unwrap().take();
     }
+    removed
 }
 pub fn shutdown() {
     let sessions: Vec<_> = SESSIONS.lock().unwrap().drain().map(|(_, s)| s).collect();
