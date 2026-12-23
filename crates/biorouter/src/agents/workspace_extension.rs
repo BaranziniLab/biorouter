@@ -20616,8 +20616,16 @@ pub(crate) mod tests {
                 json!({"session_ids": [target], "timeout_s": 20}),
                 public_caller(),
             );
+            // A watch subscribes after its first look, so the chat turns private only
+            // once that look has passed.
             let turning = async {
-                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    while crate::session_events::observer_count(&target) == 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("the watch passed its first look and is waiting");
                 turn_goes_private_and_answers(&c, &target).await;
             };
             let (answer, ()) = tokio::join!(waiting, turning);
