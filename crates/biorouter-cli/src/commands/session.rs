@@ -2890,6 +2890,42 @@ mod tests {
         assert!(saved.exists());
     }
 
+    /// `session diagnostics` asks nothing about a chat's privacy, so in a public chat's shell it
+    /// writes a private chat's transcript to a file. The page on patient data says so. If this
+    /// command gets a gate, this test fails, and that page changes with it.
+    #[tokio::test]
+    async fn the_patient_data_page_says_diagnostics_writes_a_private_transcript() {
+        let dir = TempDir::new().unwrap();
+        let sm = SessionManager::new(dir.path().to_path_buf());
+        let id = private_session_of_type(&sm, &dir, SessionType::User, "turn:versa_azure").await;
+        assert_eq!(
+            sm.get_session(&id, false).await.unwrap().privacy_tier,
+            biorouter::privacy::SessionClassification::Private
+        );
+
+        let saved = dir.path().join("private.zip");
+        diagnostics_in(&sm, &id, Some(saved.clone())).await.unwrap();
+        let mut bundle = zip::ZipArchive::new(fs::File::open(&saved).unwrap()).unwrap();
+        let mut transcript = String::new();
+        std::io::Read::read_to_string(
+            &mut bundle.by_name("session.json").unwrap(),
+            &mut transcript,
+        )
+        .unwrap();
+        assert!(transcript.contains("patient MRN 12345"), "{transcript}");
+
+        let page = include_str!("../../../../docs/security/data-privacy-and-phi.md")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            page.contains(
+                "`biorouter session diagnostics` can write a private chat's transcript to a file"
+            ),
+            "the page no longer says what `session diagnostics` gives a public chat's shell"
+        );
+    }
+
     /// W1-30 (c): `--regex` that matches nothing fails, as a `--name` that matches nothing
     /// does, and removes nothing.
     #[tokio::test]

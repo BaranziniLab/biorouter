@@ -156,8 +156,9 @@ private:
   default. With them a public chat can read any other public chat, and with Workspace Control steer
   it, so patient data typed into a chat that was never marked is within reach of whichever model is
   driving. A private chat is left out of their lists and results, and refused when it is named.
-- **The `biorouter` command lists every chat.** In a public chat's shell, `biorouter session list`
-  prints the names of private chats too, though not their transcripts.
+- **The `biorouter` command does not know which chat runs it.** In a public chat's shell,
+  `biorouter session list` prints the names of private chats too, and `biorouter session diagnostics`
+  can write a private chat's transcript to a file, which the shell can then read.
 
 That is why the guidance below still matters: **de-identify first, and pick the right provider
 first.** The enforcement is a backstop for a chat that drifts into sensitive territory, not a licence
