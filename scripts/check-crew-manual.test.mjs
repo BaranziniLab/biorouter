@@ -1102,6 +1102,45 @@ test('app-sentences: the manual quotes the members add line, the share note and 
   );
 });
 
+test('app-sentences: the manual quotes what Crew says while it connects by itself', () => {
+  const ONBOARDING_COPY = 'ui/desktop/src/components/crew/onboarding/copy.ts';
+  const ACCESS_COPY = 'ui/desktop/src/components/crew/access/copy.ts';
+  // The sentence of an earlier release, as the page still had it after the code changed.
+  assertCaught(
+    {
+      [TROUBLE]: swap(
+        '"Crew has been reconnecting by itself since {time}. Nothing reaches the workspace until it connects. You can connect now instead."',
+        '"The connection dropped, and Crew has been dialling it again by itself since {time}."'
+      ),
+    },
+    'app-sentences',
+    /connections-and-troubleshooting\.md does not quote the re-dial state/
+  );
+  // Each sentence of the offline screen has its place.
+  for (const quoted of [
+    '"Crew keeps trying by itself. If your institution needs a VPN, check that it is on."',
+    '"{server} did not finish the last sign-in. It may be waiting for your approval, so Crew waits for you to connect."',
+    '"An identity check failed, so Crew waits for you. Connect to see what it found."',
+  ]) {
+    assertCaught(
+      { [TROUBLE]: swap(quoted, 'something else') },
+      'app-sentences',
+      /connections-and-troubleshooting\.md does not quote the offline screen's sentences/
+    );
+  }
+  // The code rewords one and the manual keeps the old words.
+  assertCaught(
+    { [ONBOARDING_COPY]: swap('check that it is on.', 'connect to it first.') },
+    'app-sentences',
+    /quotes "Crew keeps trying by itself\. If your institution needs a VPN, check that it is on\.", which is not how/
+  );
+  assertCaught(
+    { [ACCESS_COPY]: swap("'Crew is reconnecting by itself.'", "'Crew is reconnecting by itself now.'") },
+    'app-sentences',
+    /agents-and-chat-access\.md quotes "Crew is reconnecting by itself\.", which is not how/
+  );
+});
+
 test('data-paths: every folder Crew writes on a member computer has a row (T3-DOC-2)', () => {
   const ADMINISTRATION = 'docs/crew/administration.md';
   // The table as the live check found it: no task records, receipts or task folder.

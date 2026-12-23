@@ -1072,6 +1072,10 @@ export function checkCrewManual(tree = repoTree()) {
   const opening = (texts, opens) =>
     texts.map((text) => text.trim()).filter((text) => opens.test(sameQuotes(text)));
   const cliLiterals = CLI_SOURCES.flatMap((path) => rustLiterals(tree.read(path) || ''));
+  const offlineScreenOpens =
+    /^(?:Crew keeps trying by itself\. |An identity check failed\b|\S+ did not finish the last sign-in\b)/;
+  const chatReconnectOpens =
+    /^Crew is (?:offline\. It will reconnect by itself|reconnecting by itself)\b/;
   // A person added to a team or channel. A device's "Added September 24, 2026" is another string.
   const addedOpens = /^Added\b(?! [A-Z][a-z]+ \d)/;
   holdToFamilies('app-sentences', [
@@ -1216,14 +1220,31 @@ export function checkCrewManual(tree = repoTree()) {
     },
     {
       name: `the re-dial state in ${ONBOARDING_COPY}`,
-      opens: /^The connection dropped, and Crew has been dialling\b/,
+      opens: /^Crew has been reconnecting by itself since\b/,
       templates: opening(
         tsLiterals(onboardingSource || ''),
-        /^The connection dropped, and Crew has been dialling\b/
+        /^Crew has been reconnecting by itself since\b/
       ),
       source: onboardingSource,
       requiredIn: [TROUBLESHOOTING],
       requiredWhole: true,
+    },
+    {
+      // What the offline screen says once the first tries failed, or Crew waits for the person.
+      name: `the offline screen's sentences in ${ONBOARDING_COPY}`,
+      opens: offlineScreenOpens,
+      templates: opening(tsLiterals(onboardingSource || ''), offlineScreenOpens),
+      source: onboardingSource,
+      requiredIn: [TROUBLESHOOTING],
+      requiredEach: true,
+    },
+    {
+      name: `the chat's sentences while Crew connects by itself in ${ACCESS_COPY}`,
+      opens: chatReconnectOpens,
+      templates: opening(tsLiterals(accessSource || ''), chatReconnectOpens),
+      source: accessSource,
+      requiredIn: [AGENTS_PAGE],
+      requiredEach: true,
     },
     {
       name: `the stopped-server sentence for a member in ${ONBOARDING_COPY} and ${BAR_COPY}`,
