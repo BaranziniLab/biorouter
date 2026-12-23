@@ -1277,7 +1277,7 @@ errors. They show where the new rule lets go:
 |---|---|---|
 | Sign-in form, code step | 72 | "Time to enter your password or email" and the like |
 | Payment form | 64 | The same |
-| Data entry form | 14,658 | More than half begin with "Last time", "Duration" and other words for when or how long. The rest are two things in one label ("Date and PIN"), "history", "count" or "hours" after the name, "CVC" (a catheter), and a PIN, a code or a card number with words the rule does not know as a note ("PIN last 4 digits") |
+| Data entry form | 14,658 | More than half begin with "Last time", "Duration" and other words for when or how long. The rest are two things in one label ("PIN and date"), "history", "count" or "hours" after the name, "CVC" (a catheter), and a PIN, a code or a card number with words the rule does not know as a note ("PIN last 4 digits") |
 | Question drawn in a chat | 0 of the 35,190 refused before | Nothing. Another 8,463 are refused only now |
 
 This is how "Password (change it after login)" and "PIN sent to your phone" were found, which both sets
