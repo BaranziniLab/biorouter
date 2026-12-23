@@ -8459,6 +8459,9 @@ export type ScheduledJob = {
      * * A person's proof-backed approval of `platform__manage_schedule`'s
      * `unpause` — `Some(true)`, exactly as the desktop's Resume button.
      *
+     * A resume or a re-time leaves it alone where `Some(true)` would do nothing but
+     * stop the next run ([`Scheduler::reach_to_record`]).
+     *
      * What each value lets a run do:
      * * `Some(true)` — the person at the keyboard, or a caller or chat on a
      * private model. Its runs may bind whatever model they resolve.
