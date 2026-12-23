@@ -3688,9 +3688,21 @@ fn inline_notice_user_only<S: Into<String>>(text: S) -> Message {
 /// lands between the read and this question changes neither. It is the provider the
 /// chat holds, as every gate asks of (DR-33), never one rebuilt for a reasoning
 /// effort.
-fn public_only_turn_ended(public_only: bool, model: &Arc<dyn Provider>) -> Option<AgentEvent> {
+///
+/// `unanswered` is the turn's [`OpenTurn::failure`]. The turn has stored its message by
+/// now, and its stream ends as that of a finished turn does.
+///
+/// [`OpenTurn::failure`]: crate::agents::open_turn::OpenTurn::failure
+fn public_only_turn_ended(
+    public_only: bool,
+    model: &Arc<dyn Provider>,
+    unanswered: Option<&Arc<AtomicBool>>,
+) -> Option<AgentEvent> {
     let ends = public_only && crate::privacy::privacy_tiers_enabled() && model.tier().is_private();
     ends.then(|| {
+        if let Some(unanswered) = unanswered {
+            unanswered.store(true, Ordering::SeqCst);
+        }
         AgentEvent::Message(
             Message::assistant().with_text(crate::privacy::refusal::public_only_turn_refusal()),
         )
@@ -15623,11 +15635,13 @@ impl Agent {
             }));
         }
 
+        let turn_failed = open_turn.as_ref().map(|turn| turn.failure());
+
         // A decision model bound as this chat's main model answers the prompt
         // itself: no LLM loop, no tools, no compaction. Gate B above has run
         // (the bind is Gate A's); Gate H runs inside the decision service.
         if let Some(provider) = self.bound_decision_chat_provider().await {
-            let ended = public_only_turn_ended(public_only, &provider);
+            let ended = public_only_turn_ended(public_only, &provider, turn_failed.as_ref());
             let text = prompt_index
                 .and_then(|index| prestream_persisted.get(index))
                 .map(Message::as_concat_text)
@@ -15786,7 +15800,6 @@ impl Agent {
         }
 
         let conversation_to_compact = stored_conversation.clone();
-        let turn_failed = open_turn.as_ref().map(|turn| turn.failure());
 
         Ok(Box::pin(async_stream::try_stream! {
             // Issue #56: the turn's ceiling lives exactly as long as this stream.
@@ -15818,7 +15831,7 @@ impl Agent {
                 // Read once, so the model that was asked about is the one that is sent
                 // the history.
                 let summarizer = self.provider().await?;
-                if let Some(ended) = public_only_turn_ended(public_only, &summarizer) {
+                if let Some(ended) = public_only_turn_ended(public_only, &summarizer, turn_failed.as_ref()) {
                     yield ended;
                     return;
                 }
@@ -15944,7 +15957,7 @@ impl Agent {
             };
 
             // Boxed: this generator's frame sits under the whole agent loop (`reply`'s note).
-            let mut reply_stream = Box::pin(self.reply_internal(final_conversation, rewrite_basis, session_config, session, cancel_token, planning_signal, dictionary_pending.take(), public_only)).await?;
+            let mut reply_stream = Box::pin(self.reply_internal(final_conversation, rewrite_basis, session_config, session, cancel_token, planning_signal, dictionary_pending.take(), public_only, turn_failed)).await?;
             while let Some(event) = reply_stream.next().await {
                 yield event?;
             }
@@ -17963,6 +17976,7 @@ impl Agent {
         planning_signal: Option<crate::agents::planning_gate::MultiStep>,
         dictionary_pending: Option<(String, u64)>,
         public_only: bool,
+        turn_failed: Option<Arc<AtomicBool>>,
     ) -> Result<BoxStream<'_, Result<AgentEvent>>> {
         let session_manager = self.config.session_manager.clone();
         let mut memory_scan_on_first_request = session.workflow.is_none()
@@ -17980,7 +17994,7 @@ impl Agent {
         // The slot is read once, so the model that is asked about below is the one
         // this turn runs on, at any effort.
         let bound = self.provider().await?;
-        if let Some(ended) = public_only_turn_ended(public_only, &bound) {
+        if let Some(ended) = public_only_turn_ended(public_only, &bound, turn_failed.as_ref()) {
             return Ok(Box::pin(futures::stream::iter([Ok(ended)])));
         }
         let turn_provider = self.provider_with_effort(&bound, effort).await?;
@@ -35138,6 +35152,37 @@ mod gate_b_turn_tests {
         );
     }
 
+    /// The turn stored its message and did not answer it, so it leaves the mark of a
+    /// turn that ended early and not that of one that finished.
+    fn assert_left_unanswered(agent: &Agent, id: &str) {
+        let left = agent.left_by_the_last_turn(id).0;
+        assert!(
+            left.as_ref().is_some_and(|left| left.person_knows),
+            "the turn counts as one that finished: {left:?}"
+        );
+    }
+
+    /// The chat's next message is not read as one request with the message a
+    /// public-only turn left unanswered: a note for the model stands between them.
+    async fn assert_a_note_before(sm: &SessionManager, id: &str, next: &str) {
+        let row = sm.get_session(id, true).await.unwrap();
+        let stored = row.conversation.unwrap();
+        let place = |text: &str| {
+            stored
+                .messages()
+                .iter()
+                .position(|message| message.as_concat_text() == text)
+                .unwrap_or_else(|| panic!("`{text}` is not stored: {stored:?}"))
+        };
+        let (left, next) = (place("from another chat"), place(next));
+        assert!(
+            stored.messages()[left..next]
+                .iter()
+                .any(crate::agents::stopped_turn::closes_a_turn),
+            "{stored:?}"
+        );
+    }
+
     /// Make the chat's next turn on `model` start by compacting it: the model last
     /// reported a full window, and the chat's own text is most of it.
     async fn fill_the_window_of(model: &dyn Provider, sm: &SessionManager, id: &str) {
@@ -35200,6 +35245,7 @@ mod gate_b_turn_tests {
                 rendered(&events)
             );
             assert_no_reply_and_no_mark(&sm, &s.id).await;
+            assert_left_unanswered(&agent, &s.id);
 
             // The person's own turn on the new model is not held to that limit. It
             // compacts the same chat first exactly when that was due.
@@ -35220,6 +35266,9 @@ mod gate_b_turn_tests {
                 "{}",
                 rendered(&events)
             );
+            if !compaction_due {
+                assert_a_note_before(&sm, &s.id, "mine").await;
+            }
         }
     }
 
@@ -35312,6 +35361,7 @@ mod gate_b_turn_tests {
                 rendered(&events)
             );
             assert_no_reply_and_no_mark(&sm, &s.id).await;
+            assert_left_unanswered(&agent, &s.id);
         }
     }
 
@@ -35383,6 +35433,7 @@ mod gate_b_turn_tests {
         assert!(ended_as_public_only(&events), "{}", rendered(&events));
         assert_eq!(completions.load(Ordering::SeqCst), 0);
         assert_no_reply_and_no_mark(&sm, &s.id).await;
+        assert_left_unanswered(&agent, &s.id);
     }
 
     #[tokio::test]
