@@ -412,15 +412,23 @@ mod tests {
     /// written.
     #[test]
     fn a_turn_leaves_the_calls_that_are_not_stored() {
+        let start = |folder: &Path| {
+            let (turn, calls) = turn(folder, "first");
+            calls.started("1", "shell");
+            calls.started("2", "read");
+            calls.started("3", "shell");
+            (turn, calls)
+        };
         let folder = tempfile::tempdir().unwrap();
-        let (turn, calls) = turn(folder.path(), "first");
-        calls.started("1", "shell");
-        calls.started("2", "read");
-        calls.started("3", "shell");
+        // Windows lets nobody else read the file while the turn holds it.
+        drop(start(folder.path()));
         assert_eq!(
             std::fs::read_to_string(mark(folder.path())).unwrap(),
             "open first\n[\"shell\",\"read\",\"shell\"]\n"
         );
+
+        let folder = tempfile::tempdir().unwrap();
+        let (turn, calls) = start(folder.path());
         calls.stored(&[Message::assistant().with_text("Counting."), result("1")]);
         assert_eq!(left_by(folder.path(), turn), ran(&["read", "shell"]));
     }
