@@ -14,8 +14,9 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 /// The refusal, word for word: people read it, and it is listed with the job.
 const REFUSED: &str =
     "This run was not started. This schedule belongs to private work, and the model the run would \
-     have used is public. Nothing was run. To run it on this model from now on, resume it or save \
-     it again on the Scheduler page of the desktop app.";
+     have used is public. Nothing was run. To let it run on a public model from now on, choose \
+     Edit on the Scheduler page of the desktop app and save it. If it is paused, you can also \
+     resume it there.";
 
 /// A skill no install has, so a run that passes the privacy checks stops at its
 /// workflow's own setup, before its model is asked anything.
@@ -596,11 +597,19 @@ async fn a_refused_loop_keeps_its_firings_and_run_now_says_the_same() {
         "refused ticks paused a loop that never ran"
     );
 
-    // Run now, by a person: the same sentence, and no decision recorded.
-    scheduler
-        .update_schedule(&id, "0 0 0 1 1 *".to_string())
-        .await
-        .unwrap();
+    // Run now, by a person: the same sentence, and no decision recorded. The loop still
+    // fires every second, and a schedule takes no new time while a run of it is in
+    // progress, so ask again until it is between two.
+    let mut retimed = false;
+    for _ in 0..600 {
+        let yearly = "0 0 0 1 1 *".to_string();
+        if scheduler.update_schedule(&id, yearly).await.is_ok() {
+            retimed = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(retimed, "the loop never took a new time: {:?}", on_disk());
     let pressed = scheduler.run_now_armed(&id, Some(true)).await;
     assert!(
         pressed
@@ -755,6 +764,75 @@ async fn a_press_before_a_run_was_refused_decides_nothing() {
             }
             let result = fixture.run(&model.settings).await;
             assert!(result.is_ok(), "{label}: {result:?}");
+        }
+    }
+}
+
+/// A refusal on a private default says nothing about a public model. When the person then
+/// makes a public model the default and presses, that press only takes the old reason
+/// back. The next run is refused with the reason that is true now, and the press after
+/// that one is the decision.
+#[tokio::test(flavor = "current_thread")]
+async fn a_press_after_another_refusal_does_not_decide_about_a_public_model() {
+    let private = DefaultModel::private().await;
+    let public = DefaultModel::public().await;
+    for (maker, armed, earlier, told) in [
+        (Maker::Deleted, None, Some(true), SCHEDULED_RUN_CREATOR_GONE),
+        (
+            Maker::Deleted,
+            Some(false),
+            Some(true),
+            SCHEDULED_RUN_NEEDS_PRIVATE_REACH,
+        ),
+        (
+            Maker::NoModel { private: true },
+            None,
+            None,
+            SCHEDULED_RUN_CREATOR_GONE,
+        ),
+        (
+            Maker::NoModel { private: true },
+            Some(false),
+            None,
+            SCHEDULED_RUN_NEEDS_PRIVATE_REACH,
+        ),
+    ] {
+        for resume in [true, false] {
+            let label = format!("{maker:?}, {armed:?}, resume {resume}");
+            let mut fixture = Fixture::new(maker, armed, earlier).await;
+            let refused = fixture.run(&private.settings).await;
+            assert_eq!(refusal(&refused), Some(told), "{label}: {refused:?}");
+            fixture.job = after_the_run(fixture.job, &refused);
+            fixture.job.paused = resume;
+
+            // The default is a public model from here on. The first press.
+            for job in fixture.pressed_by_the_person(&public.settings).await {
+                assert_eq!(job.accepted_public_model, None, "{label}");
+                assert_eq!(job.last_error, None, "{label}");
+                fixture.job = job;
+            }
+            let sent = public.requests().await;
+            let refused = fixture.run(&public.settings).await;
+            assert_eq!(refusal(&refused), Some(REFUSED), "{label}: {refused:?}");
+            assert_eq!(public.requests().await, sent, "{label}: something was sent");
+            assert!(fixture.chats_started().await.is_empty(), "{label}");
+
+            // The second press, now that the reason was given.
+            fixture.job = after_the_run(fixture.job, &refused);
+            fixture.job.paused = resume;
+            fs::remove_file(fixture.dir.path().join("schedule.json")).unwrap();
+            for job in fixture.pressed_by_the_person(&public.settings).await {
+                assert_eq!(job.accepted_public_model, Some(true), "{label}");
+                assert_eq!(job.last_error, None, "{label}");
+                fixture.job = job;
+            }
+            let result = fixture.run(&public.settings).await;
+            assert!(result.is_ok(), "{label}: {result:?}");
+            assert!(
+                public.requests().await > sent,
+                "{label}: its model was never asked"
+            );
+            assert_eq!(fixture.chats_started().await.len(), 1, "{label}");
         }
     }
 }

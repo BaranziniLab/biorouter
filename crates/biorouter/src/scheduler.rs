@@ -340,7 +340,7 @@ pub struct ScheduledJob {
     /// line, and a scheduled run mints a fresh session each time, so there was
     /// no surface anywhere that a repeating job had been failing since the day
     /// it was created. Cleared by the next successful run, and by the person's
-    /// resume or save when it is a refusal that asks for one
+    /// save or resume when it is a refusal that asks for one
     /// ([`Scheduler::accept_public_model`]).
     #[serde(default)]
     pub last_error: Option<String>,
@@ -419,11 +419,12 @@ pub struct ScheduledJob {
     /// private work, runs on a public model from now on?
     ///
     /// `Some(true)` comes from [`Scheduler::accept_public_model`] alone: the
-    /// daemon's routes ask for it after a resume or a save that carried the
-    /// person's own proof, and it records only when the last run was refused and the
-    /// next one would be too ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a
-    /// chat, an approval card and a caller that states a private model never
-    /// record it.
+    /// daemon's routes ask for it after a save or a resume that carried the
+    /// person's own proof, and it records only when the last run was refused for
+    /// this ([`SCHEDULED_RUN_PRIVATE_WORK`]) and the next one would be too, or when
+    /// the provider of the next run ships as private and is set to a public model.
+    /// A timer, a Run now, a chat, an approval card and a caller that states a
+    /// private model never record it.
     ///
     /// `None` decides nothing, and such a run is refused. It is what every row
     /// written before this field reads as, and every row an older program wrote
@@ -480,11 +481,13 @@ pub const SCHEDULED_RUN_CREATOR_GONE: &str =
 /// model it would run on is public ([`private_work_refusal`]).
 ///
 /// Fixed text, for the reason [`SCHEDULED_RUN_NEEDS_PRIVATE_REACH`] is: it names
-/// no model, chat or schedule.
+/// no model, chat or schedule. It names Edit first because a refused run does not
+/// pause its schedule, and the page offers Resume only for a paused one.
 pub const SCHEDULED_RUN_PRIVATE_WORK: &str =
     "This run was not started. This schedule belongs to private work, and the model the run would \
-     have used is public. Nothing was run. To run it on this model from now on, resume it or save \
-     it again on the Scheduler page of the desktop app.";
+     have used is public. Nothing was run. To let it run on a public model from now on, choose \
+     Edit on the Scheduler page of the desktop app and save it. If it is paused, you can also \
+     resume it there.";
 
 /// A run [`scheduled_run_refusal`] or [`private_work_refusal`] refused, as the
 /// error [`execute_job`] ends with. Its text is the refusal's, word for word, so
@@ -2456,22 +2459,27 @@ impl Scheduler {
         Ok(())
     }
 
-    /// The person resumed or saved this schedule again. When that is what its runs
+    /// The person saved this schedule again, or resumed it. When that is what its runs
     /// were waiting for, record it ([`ScheduledJob::accepted_public_model`]).
     ///
     /// ⚠ **Call it only for a request that carried the person's own proof**, after
-    /// the resume or the save. Nothing else decides this: a caller stating a private
+    /// the save or the resume. Nothing else decides this: a caller stating a private
     /// model, a chat and an approval card could reach the schedule, and none of them
     /// is the person saying where private work may go.
     ///
     /// Records nothing unless the last run was refused ([`last_run_was_refused`]). Until
-    /// one is, nobody has told the person that private work would use a public model, so a
-    /// resume or a new time decides nothing about it. Nor for a schedule that would run as
-    /// it is, so a private schedule resumed while its model is private is still refused if
-    /// that model later turns public. A schedule that is gone has nothing to record.
+    /// one is, nobody has told the person anything, so a resume or a new time decides
+    /// nothing about where private work goes. After a refusal it records only what
+    /// [`the_press_decides`] says the person was asked. The other two refusals are about a
+    /// private model. When the default has become a public one since, the person has not
+    /// been told that private work would use it, so the press only takes the refusal back,
+    /// the next run says so ([`SCHEDULED_RUN_PRIVATE_WORK`]), and the press after that
+    /// decides. Nor does it record anything for a schedule that would run as it is, so a
+    /// private schedule resumed while its model is private is still refused if that model
+    /// later turns public. A schedule that is gone has nothing to record.
     ///
-    /// The refusal is cleared, because it asks for the resume or the save this is, and the
-    /// next run can be a day away.
+    /// The refusal is cleared in every case, because it asks for the save or the resume
+    /// this is, and the next run can be a day away.
     pub async fn accept_public_model(&self, sched_id: &str) -> Result<(), SchedulerError> {
         self.sync_if_unknown(sched_id).await;
         let job = self
@@ -2486,7 +2494,7 @@ impl Scheduler {
         if !last_run_was_refused(&job) {
             return Ok(());
         }
-        let accepted = waits_for_the_person(&job, &self.session_manager).await;
+        let accepted = the_press_decides(&job, &self.session_manager).await;
         self.edit_row(sched_id, move |job| {
             if accepted {
                 job.accepted_public_model = Some(true);
@@ -2500,7 +2508,7 @@ impl Scheduler {
 
     /// A run was refused before it was started ([`scheduled_run_preflight`]). Keep the
     /// reason on the schedule, as a run refused when it starts does, so that the page
-    /// shows it and the person's resume or save answers it
+    /// shows it and the person's save or resume answers it
     /// ([`Self::accept_public_model`]).
     pub async fn record_refusal(
         &self,
@@ -2890,8 +2898,31 @@ async fn run_tier_before_building(
     (!saved_address).then_some(tier)
 }
 
+/// Is the person's save or resume of `job`, whose last run was refused, their decision
+/// that private work may use a public model?
+///
+/// It is when the next run needs that decision ([`waits_for_the_person`]) and the last
+/// refusal asked for it. It is also when the provider of the next run ships as private and
+/// is only set to a public model (a cloud model, another address). Such a run is first
+/// refused for the provider's name, by [`scheduled_run_refusal`], so the refusal that asks
+/// for the decision would come only after this press, and one press has to be enough.
+async fn the_press_decides(job: &ScheduledJob, session_manager: &SessionManager) -> bool {
+    if !waits_for_the_person(job, session_manager).await {
+        return false;
+    }
+    if job.last_error.as_deref() == Some(SCHEDULED_RUN_PRIVATE_WORK) {
+        return true;
+    }
+    match scheduled_run_provider_name(job, session_manager).await {
+        Some(name) => crate::workflow::privacy::declared_provider_tier(&name)
+            .await
+            .is_private(),
+        None => false,
+    }
+}
+
 /// Would a run of `job` started now be refused for [`SCHEDULED_RUN_PRIVATE_WORK`]?
-/// Asked after a refusal, so that the person's resume or save records only a decision
+/// Asked after a refusal, so that the person's save or resume records only a decision
 /// the next run needs.
 async fn waits_for_the_person(job: &ScheduledJob, session_manager: &SessionManager) -> bool {
     if job.accepted_public_model == Some(true)

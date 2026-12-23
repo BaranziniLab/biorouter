@@ -717,10 +717,11 @@ async fn unpause_schedule(
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// Issue #56: a person who resumes a schedule, or saves it again, after its last run
-/// was refused has decided where its runs go
-/// (`scheduler::SCHEDULED_RUN_PRIVATE_WORK`). Records nothing for any other caller,
-/// or when the last run was not refused.
+/// Issue #56: a person who saves a schedule again, or resumes it, after a run was
+/// refused because its private work would have used a public model
+/// (`scheduler::SCHEDULED_RUN_PRIVATE_WORK`) has decided that it may.
+/// `Scheduler::accept_public_model` says when the press is that decision. Records
+/// nothing for any other caller, or when the last run was not refused.
 async fn accept_public_model(
     by_the_person: bool,
     scheduler: &dyn biorouter::scheduler_trait::SchedulerTrait,

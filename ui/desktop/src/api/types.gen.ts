@@ -8431,11 +8431,12 @@ export type ScheduledJob = {
      * private work, runs on a public model from now on?
      *
      * `Some(true)` comes from [`Scheduler::accept_public_model`] alone: the
-     * daemon's routes ask for it after a resume or a save that carried the
-     * person's own proof, and it records only when the last run was refused and the
-     * next one would be too ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a
-     * chat, an approval card and a caller that states a private model never
-     * record it.
+     * daemon's routes ask for it after a save or a resume that carried the
+     * person's own proof, and it records only when the last run was refused for
+     * this ([`SCHEDULED_RUN_PRIVATE_WORK`]) and the next one would be too, or when
+     * the provider of the next run ships as private and is set to a public model.
+     * A timer, a Run now, a chat, an approval card and a caller that states a
+     * private model never record it.
      *
      * `None` decides nothing, and such a run is refused. It is what every row
      * written before this field reads as, and every row an older program wrote
@@ -8520,7 +8521,7 @@ export type ScheduledJob = {
      * line, and a scheduled run mints a fresh session each time, so there was
      * no surface anywhere that a repeating job had been failing since the day
      * it was created. Cleared by the next successful run, and by the person's
-     * resume or save when it is a refusal that asks for one
+     * save or resume when it is a refusal that asks for one
      * ([`Scheduler::accept_public_model`]).
      */
     last_error?: string | null;
