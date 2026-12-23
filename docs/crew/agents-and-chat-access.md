@@ -207,7 +207,7 @@ The first grant fixes the chat's workspace, channel and model permanently, and a
 
 ### When Crew goes offline
 
-"Crew is offline. It will reconnect by itself …" needs nothing from you. "Crew is offline. This chat can’t read or post …" needs you, for example to sign in. **Connect now** and **Connect in Crew** both open Crew on the chat's channel. **Revoke access** works offline. A reply that needs Crew fails with "Crew is offline".
+"Crew is offline. It will reconnect by itself …" needs nothing from you: Crew keeps trying, however long that takes ([Automatic reconnection](connections-and-troubleshooting.md#automatic-reconnection)). "Crew is offline. This chat can’t read or post …" may need you, for example to sign in ([When Crew waits for you](connections-and-troubleshooting.md#when-crew-waits-for-you)). **Connect now** and **Connect in Crew** both open Crew on the chat's channel. **Revoke access** works offline. A reply that needs Crew fails with "Crew is offline".
 
 Typing `/crew` in a chat that has access shows a note instead of the pane, with **Manage access** or, after access ends, **Grant again**. Both only open the Chat access pane.
 

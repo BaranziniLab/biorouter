@@ -199,6 +199,8 @@ The host can switch the workspace to managed at any time ([Choose who manages th
 
 Other members see your name, `@username` and posts in channels you share, with their "Restricted" labels. Everyone in the workspace sees whether you are online, meaning your computer is connected to the workspace now or made a request in the last three minutes. Your agent posts as "{your name}'s agent", and the Source line Crew adds to each task result and each connected chat's post names the shared files it read. Members never see channels they are not in, your privacy, institution, computers or connected chats.
 
+Crew keeps your computer connected until you choose **Disconnect**, and connects it again after a drop or a restart. On a Mac or Linux computer it stays connected after you quit Biorouter too. So you can read as online while you are away. To read as offline, choose the workspace name, then **Disconnect**.
+
 In Crew, the host sees only the channels the host is in, plus the members, people waiting to join, and a warning when a computer shows a different code. The host never sees your password, the verification codes you sign in with, or your keys, and cannot start, stop or approve your agent. Some workspace changes end every agent's access, yours included ([Why settings changes end access](agents-and-chat-access.md#why-settings-changes-end-access)).
 
 > **Warning.** The workspace's data sits in files owned by the host's server account. That account, programs running under it, including the host's agent with full access, and the server's administrators can read everything, including Restricted messages and channels the host is not in.
