@@ -32,6 +32,7 @@ import DaemonRestartNotice from './DaemonRestartNotice';
 import { Badge } from '../ui/badge';
 import { attentionBadgeText } from '../crew/attention/crewAttention';
 import { useCrewAttention } from '../crew/attention/useCrewAttention';
+import { useCrewOnlineSignal } from '../crew/state/crewTryNow';
 import { crewSelectRouteState } from '../crew/state/useCrewConnections';
 import RecentChats from './RecentChats';
 import useSidebarSessions, { sessionsInTurn, useAcpSidebarSessions } from './useSidebarSessions';
@@ -287,6 +288,9 @@ const AppSidebar: React.FC<SidebarProps> = ({ currentPath }) => {
 
     navigateToRoute(navigate, path);
   };
+
+  // Crew's workspaces may be reachable again once the network is back, whatever page shows.
+  useCrewOnlineSignal();
 
   // Crew's unread messages across every connected workspace, and a notification when one
   // arrives while this window is not showing Crew in front (M2). A clicked notification opens

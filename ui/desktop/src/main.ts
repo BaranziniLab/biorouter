@@ -153,6 +153,7 @@ import {
   attentionNotificationAllowed,
   parseAttentionRequest,
 } from './components/crew/attention/attentionMain';
+import { installCrewTryNowSignals } from './components/crew/state/crewTryNowMain';
 import { prepareArtifactHtml } from './utils/offlineArtifact';
 import { REMOTE_IMAGE_CHANNEL } from './utils/remoteImage';
 import { fetchRemoteImage } from './utils/remoteImageFetch';
@@ -9662,6 +9663,9 @@ async function appMain() {
       if (!win.isDestroyed()) win.webContents.send('dictation:lock-screen');
     }
   });
+
+  // Crew's workspaces may be reachable again: the services dial what waits.
+  installCrewTryNowSignals({ app, powerMonitor, daemons: () => windowDaemons.values() });
 
   registerGlobalKey('launcher.open', () => void createLauncher());
   registerGlobalKey('window.front', focusWindow);

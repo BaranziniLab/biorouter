@@ -509,6 +509,7 @@ interface CrewOperations {
     | Api.CrewPrepareDeviceData
     | Api.CrewHostStartData
     | Api.CrewResolveData
+    | Api.CrewTryNowData
     | Api.CrewTransferStartData
     | Api.CrewTransferPauseData
     | Api.CrewTransferResumeData
