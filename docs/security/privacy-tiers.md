@@ -146,7 +146,10 @@ this section is the ledger.
     unless a person or a private chat last set it going while that chat was there: the record is
     then `Some(true)`, nothing left says that the chat was public, and its runs wait for the same
     decision. Set going after the chat is gone, a schedule that runs on a public model gets no such
-    record, so the resume does not stop it (`Scheduler::reach_to_record`).
+    record, so the resume does not stop it (`Scheduler::reach_to_record`). The exception is a
+    provider that ships private and is set to a public model, such as an Ollama cloud model: the
+    first refusal goes by the provider's name, so the record is written, and the same press on the
+    Scheduler page records the decision that lets the next run go.
     ⚠ The daemon follows `schedule.json`, which a chat's shell can write, so the file remains a way
     around these routes, the recorded standing and that decision included.
   - **The `/schedule` and `/loop` commands** answer to the same definition, with the chat they are

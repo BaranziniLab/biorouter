@@ -21,6 +21,9 @@ const REFUSED: &str =
 /// workflow's own setup, before its model is asked anything.
 const MISSING_SKILL: &str = "no-such-skill-private-origin";
 
+/// A model a local Ollama passes on to ollama.com.
+const CLOUD_MODEL: &str = "gpt-oss:120b-cloud";
+
 /// A loopback server standing in for the configured default model.
 struct DefaultModel {
     server: MockServer,
@@ -71,7 +74,10 @@ impl DefaultModel {
             ("/api/version", serde_json::json!({"version": "0.40.13"})),
             (
                 "/api/tags",
-                serde_json::json!({"models": [{"name": "llama3.1:8b"}]}),
+                serde_json::json!({"models": [
+                    {"name": "llama3.1:8b"},
+                    {"name": CLOUD_MODEL},
+                ]}),
             ),
         ] {
             Mock::given(method("GET"))
@@ -94,6 +100,24 @@ impl DefaultModel {
             ("OLLAMA_HOST", &server.uri()),
         ]);
         Self { server, settings }
+    }
+
+    /// The provider for models on this machine, set to a model that does not run on it:
+    /// private by the provider's name and public by the model a run would use.
+    async fn private_by_name_only() -> [(&'static str, Self); 2] {
+        let mut cloud = Self::private().await;
+        cloud.set("BIOROUTER_MODEL", CLOUD_MODEL);
+        let mut elsewhere = Self::private().await;
+        let port = elsewhere.server.address().port();
+        elsewhere.set("OLLAMA_HOST", &format!("http://0.0.0.0:{port}"));
+        [
+            ("a cloud model", cloud),
+            ("a server that is not this machine", elsewhere),
+        ]
+    }
+
+    fn set(&mut self, key: &str, value: &str) {
+        self.settings.insert(key.to_string(), value.to_string());
     }
 
     async fn requests(&self) -> usize {
@@ -242,6 +266,38 @@ impl Fixture {
             ),
         )
         .await
+    }
+
+    /// What the Scheduler page's two routes do for a request that carries the person's
+    /// own proof: Resume for a paused schedule, and a save without a change for any
+    /// other. The schedule as this process holds it afterwards, and as its file does.
+    async fn pressed_by_the_person(&self, settings: &HashMap<String, String>) -> [ScheduledJob; 2] {
+        let file = self.dir.path().join("schedule.json");
+        let scheduler = Scheduler::new(file.clone(), Arc::new(SessionManager::instance()))
+            .await
+            .unwrap();
+        scheduler
+            .add_scheduled_job(self.job.clone(), false)
+            .await
+            .unwrap();
+        let (id, cron) = (&self.job.id, self.job.cron.clone());
+        crate::config::with_config_overrides(settings.clone(), async {
+            if self.job.paused {
+                scheduler.unpause_schedule_armed(id, Some(true)).await?;
+            } else {
+                scheduler
+                    .update_schedule_armed(id, cron, Some(true))
+                    .await?;
+            }
+            scheduler.accept_public_model(id).await
+        })
+        .await
+        .unwrap();
+        let held = scheduler.list_scheduled_jobs().await.remove(0);
+        let stored = serde_json::from_str::<Vec<ScheduledJob>>(&fs::read_to_string(&file).unwrap())
+            .unwrap()
+            .remove(0);
+        [held, stored]
     }
 
     /// The chats runs of this schedule started, whatever became of them.
@@ -883,4 +939,118 @@ async fn resuming_a_public_schedule_whose_chat_is_gone_does_not_stop_its_runs() 
             }
         }
     }
+}
+
+/// The person's resume or save lets a refused public schedule run when its default
+/// model is public but its provider is private by name. The refusal goes by the name,
+/// before a provider is built, so what the press records has to answer that refusal.
+#[tokio::test(flavor = "current_thread")]
+async fn the_person_clears_a_schedule_refused_for_its_providers_name() {
+    for (label, model) in DefaultModel::private_by_name_only().await {
+        for (maker, armed, want) in [
+            (Maker::Deleted, None, SCHEDULED_RUN_CREATOR_GONE),
+            (
+                Maker::Deleted,
+                Some(false),
+                SCHEDULED_RUN_NEEDS_PRIVATE_REACH,
+            ),
+            (
+                Maker::NoModel { private: false },
+                None,
+                SCHEDULED_RUN_CREATOR_GONE,
+            ),
+        ] {
+            for resume in [true, false] {
+                let label = format!("{label}, {maker:?}, {armed:?}, resume {resume}");
+                let mut fixture = Fixture::new(maker, armed, None).await.stopping_at_setup();
+                fixture.job.paused = resume;
+                assert_eq!(
+                    fixture.preflight(&model.settings, true).await,
+                    Some(want),
+                    "{label}"
+                );
+                let sent = model.requests().await;
+                let refused = fixture.run(&model.settings).await;
+                assert_eq!(refusal(&refused), Some(want), "{label}: {refused:?}");
+                assert_eq!(model.requests().await, sent, "{label}: something was sent");
+                assert!(fixture.chats_started().await.is_empty(), "{label}");
+
+                for job in fixture.pressed_by_the_person(&model.settings).await {
+                    fixture.job = job;
+                    assert_eq!(
+                        fixture.preflight(&model.settings, true).await,
+                        None,
+                        "{label}"
+                    );
+                    let result = fixture.run(&model.settings).await;
+                    assert_eq!(refusal(&result), None, "{label}: {result:?}");
+                    let error = format!("{:#}", result.expect_err("the skill is missing"));
+                    // Windows does not connect to the address the second model uses, so
+                    // there the run stops at its provider, after both privacy checks.
+                    if cfg!(unix) {
+                        assert!(error.contains(MISSING_SKILL), "{label}: {error}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The other way round: a provider the person added is public by name, and private when
+/// its address is this machine. Its runs need the record, so the press writes it.
+///
+/// In a process of its own: it saves a provider file.
+#[test]
+fn the_person_clears_a_schedule_on_a_private_model_of_their_own() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        const NAME: &str = "custom_private_origin";
+        let mut model = DefaultModel::private().await;
+        let folder = crate::config::declarative_providers::custom_providers_dir();
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join(format!("{NAME}.json")),
+            serde_json::json!({
+                "name": NAME,
+                "engine": "ollama",
+                "display_name": NAME,
+                "api_key_env": "CUSTOM_FIXTURE_KEY",
+                "base_url": model.server.uri(),
+                "models": [],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        model.set("BIOROUTER_PROVIDER", NAME);
+        assert_eq!(
+            crate::workflow::privacy::declared_provider_tier(NAME).await,
+            crate::privacy::ProviderTier::Public,
+            "precondition: public by name"
+        );
+
+        for resume in [true, false] {
+            let mut fixture = Fixture::new(Maker::Deleted, None, None)
+                .await
+                .stopping_at_setup();
+            fixture.job.paused = resume;
+            let refused = fixture.run(&model.settings).await;
+            assert_eq!(
+                refusal(&refused),
+                Some(SCHEDULED_RUN_CREATOR_GONE),
+                "{refused:?}"
+            );
+            for job in fixture.pressed_by_the_person(&model.settings).await {
+                assert_eq!(job.accepted_public_model, None, "resume {resume}");
+                let error = format!(
+                    "{:#}",
+                    run(job, &model.settings)
+                        .await
+                        .expect_err("the skill is missing")
+                );
+                assert!(error.contains(MISSING_SKILL), "resume {resume}: {error}");
+            }
+        }
+    });
 }

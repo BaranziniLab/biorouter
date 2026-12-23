@@ -2299,6 +2299,11 @@ impl Scheduler {
     /// that the schedule belongs to private work ([`belongs_to_private_work`]). A
     /// schedule that does not, and whose runs take a public model, needs no such
     /// record to run, and writing it would stop its next run. So nothing is written.
+    ///
+    /// Public means public to both refusals. [`scheduled_run_refusal`] first judges the
+    /// provider by its name, so a provider that ships private and is set to a public
+    /// model (a cloud model, another address) does need the record, or no resume would
+    /// ever let the run go. [`Self::accept_public_model`] then records the rest.
     async fn reach_to_record(&self, sched_id: &str, reach: Option<bool>) -> Option<bool> {
         if reach != Some(true) {
             return reach;
@@ -2309,8 +2314,9 @@ impl Scheduler {
         else {
             return reach;
         };
-        let tier = run_tier_before_building(&name, &model, source).await;
-        let stays_public = tier == Some(crate::privacy::ProviderTier::Public)
+        let public = crate::privacy::ProviderTier::Public;
+        let stays_public = crate::workflow::privacy::declared_provider_tier(&name).await == public
+            && run_tier_before_building(&name, &model, source).await == Some(public)
             && !belongs_to_private_work(&job, &self.session_manager).await;
         (!stays_public).then_some(true)
     }
