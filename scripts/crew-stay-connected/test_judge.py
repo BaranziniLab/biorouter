@@ -286,7 +286,7 @@ def speed(run, **numbers):
 
 
 def good_requests():
-    same = {name: [1.0 + n / 10 for n in range(20)] for name in ("connections", "sidebar", "first_token")}
+    same = {name: [1.0 + n / 50 for n in range(100)] for name in ("connections", "sidebar", "first_token")}
     return speed("requests", quiet=copy.deepcopy(same), hanging=copy.deepcopy(same),
                  still_hanging_at_the_end=[[5.0, 10, 10]] * 4)
 
@@ -297,8 +297,8 @@ SPEED = {
                       [(lambda r: r.update(ten_ms=[211 + n for n in range(20)]), "cost the start"),
                        (lambda r: r.update(ten_ms=r["ten_ms"][:5]), "samples")]),
     "requests": (good_requests, [
-        (lambda r: r["hanging"].update(sidebar=[1.0] * 18 + [40.0] * 2), "sidebar"),
-        (lambda r: r["hanging"].update(first_token=[30.0] * 20), "first_token"),
+        (lambda r: r["hanging"].update(sidebar=[1.0] * 90 + [40.0] * 10), "sidebar"),
+        (lambda r: r["hanging"].update(first_token=[30.0] * 100), "first_token"),
         (lambda r: r["hanging"].update(connections=[1.0] * 5), "connections"),
         (put(["still_hanging_at_the_end"], [[5.0, 0, 0]]), "hanging throughout")]),
     "frozen-read": (lambda: speed("frozen-read", read_s=[4.1] * 20, frozen=[5] * 4), [

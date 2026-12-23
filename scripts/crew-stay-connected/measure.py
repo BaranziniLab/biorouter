@@ -25,10 +25,15 @@ from service import ApiError, children_of, cpu_seconds
 DEAD = "192.0.2.{}"
 
 
+#: How many times each thing is measured, where 20 is not enough (see `requests`).
+SAMPLES = {"requests": 100}
+
+
 class Bench:
     def __init__(self, name, folder, options):
         self.folder, self.options = Path(folder), options
-        self.runs, self.scale = options.samples, options.scale
+        self.runs = options.samples or SAMPLES.get(name, 20)
+        self.scale = options.scale
         self.record = {"run": name, "image": options.image, "scale": self.scale, "label": options.label,
                        "started_at": round(time.time(), 3), "broken": None, "error": None, "notes": [],
                        "load": [round(one, 1) for one in os.getloadavg()]}
@@ -172,6 +177,8 @@ def _ask(service, session, count, keep):
 
 
 def requests(bench):
+    """A 95th percentile of 20 is the second slowest one, which on a busy computer is chance: with
+    nothing changed, 20 samples have said 30 ms more and 100 samples 4 ms less. So this takes 100."""
     model, address = stub_model.start()
     # Only made-up text goes to the stub, which runs in this program.
     service = bench.profile("a", {"BIOROUTER_PROVIDER": "openai", "BIOROUTER_MODEL": stub_model.MODEL,

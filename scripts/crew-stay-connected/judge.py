@@ -395,9 +395,9 @@ def _requests(record, _):
     for name in ("connections", "sidebar", "first_token"):
         quiet, hanging = record["quiet"][name], record["hanging"][name]
         more = round(percentile(hanging, .95) - percentile(quiet, .95), 1)
-        checks.add(f"{name}, 95th", len(hanging) >= 20 and more <= 10,
+        checks.add(f"{name}, 95th", len(hanging) >= 100 and more <= 10,
                    f"{more} ms more ({percentile(quiet, .95)} then {percentile(hanging, .95)}; medians "
-                   f"{median(quiet)} and {median(hanging)}; {len(hanging)} samples)", "at most 10 ms more, 20 samples")
+                   f"{median(quiet)} and {median(hanging)}; {len(hanging)} samples)", "at most 10 ms more, 100 samples")
     return checks
 
 

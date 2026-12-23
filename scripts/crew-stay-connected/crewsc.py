@@ -184,7 +184,7 @@ def main():
     several.add_argument("--jobs", type=int, default=4, help="how many at a time")
     speed = commands.add_parser("measure")
     speed.add_argument("name", choices=sorted(measure.MEASURES))
-    speed.add_argument("--samples", type=int, default=20)
+    speed.add_argument("--samples", type=int, help="20 unless given, 100 for requests")
     speed.add_argument("--against", type=Path, help="a record of the older version, made on this computer")
     speed.add_argument("--keep", action="store_true", help="leave the profile")
     for each in (one, several, speed):
