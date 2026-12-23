@@ -69,6 +69,7 @@ pub(crate) use provider_recovery::can_retry_unchanged;
 // The `models` capability (Model setup).
 pub mod models_extension;
 pub mod moim;
+pub(crate) mod open_turn;
 pub mod operation_outcome;
 // A chat's orchestration plan (phases of delegated work) and the roster of its
 // subagents that every interface reads.

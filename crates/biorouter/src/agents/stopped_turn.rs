@@ -48,12 +48,26 @@
 //!      "Stopped." line every stopped turn ended on before the cancel note. It
 //!      is for people only, as it always was, because the cancel note would
 //!      say a person did something nobody did.
+//!    - **Biorouter itself ended** while the turn ran (a crash, a kill, a
+//!      signal): the turn ends on [`TURN_CUT_OFF_NOTICE`], the same kind of row
+//!      as the cancel note, because the model needs it for the same reason. A
+//!      chat left without it ends on the person's message, the next message is
+//!      merged with that one (`fix_conversation`), and the model runs the old
+//!      request again. A process that could not store the note leaves it to the
+//!      chat's next message, whichever surface sends it: `Agent::reply` finds the
+//!      mark the turn left ([`crate::agents::open_turn`]). When that note cannot
+//!      be stored either, the message is refused with an error and the mark stays,
+//!      so sending it again tries again.
+//!    - **The turn failed**, and its error told the person: nothing is stored at
+//!      the time. The model never reads that error, so the chat's next message
+//!      stores [`TURN_ENDED_EARLY_NOTICE`] before itself, for the model alone.
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rmcp::model::Role;
 
-use crate::conversation::message::{Message, MessageContent};
+use crate::conversation::message::{Message, MessageContent, ProvenanceKind};
 
 /// The note a turn the person cancelled ends on: a plain record of what
 /// happened, which tells the model nothing about what to do next.
@@ -73,6 +87,18 @@ pub const TURN_STOPPED_NOTICE: &str = "The person canceled this turn before it f
 /// ⚠ Mirrored in the desktop as `TURN_ENDED_NOTICE`, beside the other.
 pub const TURN_ENDED_NOTICE: &str = "Stopped.";
 
+/// The note a turn ends on when Biorouter ended before the turn did. A record,
+/// like [`TURN_STOPPED_NOTICE`], stored and shown in the same way.
+///
+/// ⚠ Mirrored in the desktop under the same name, beside the other two.
+pub const TURN_CUT_OFF_NOTICE: &str =
+    "Biorouter stopped before it finished this turn. Some of its steps may have run.";
+
+/// The note for the model alone, for a turn that ended early in a way the person was
+/// told of: an error, or a cancel that left no note the model reads.
+pub const TURN_ENDED_EARLY_NOTICE: &str =
+    "This turn ended before it finished. Some of its steps may have run.";
+
 /// Who ended an unfinished turn, which decides the note it ends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TurnEnd {
@@ -82,6 +108,9 @@ pub enum TurnEnd {
     /// Something other than the person cancelled it: it ends on
     /// [`TURN_ENDED_NOTICE`], for people only.
     CancelledOtherwise,
+    /// Biorouter ended, or is about to: it ends on [`TURN_CUT_OFF_NOTICE`],
+    /// which the model reads on its next turn.
+    CutOff,
     /// The reply stream failed. Not a cancel, so no note: the turn's error says
     /// what happened.
     Failed,
@@ -98,6 +127,19 @@ impl TurnEnd {
     }
 }
 
+static PROCESS_ENDS: AtomicBool = AtomicBool::new(false);
+
+/// This process is about to leave, and stops what still runs in it. Nobody cancelled any of it,
+/// so none of it may be recorded that way: a turn keeps its mark open
+/// ([`crate::agents::open_turn`]) and a background tool job ends as interrupted.
+pub fn process_ends() {
+    PROCESS_ENDS.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn process_is_ending() -> bool {
+    PROCESS_ENDS.load(Ordering::SeqCst)
+}
+
 /// The cancel note, as it is stored: an assistant text row with default
 /// visibility, so the person and the model both read it.
 ///
@@ -108,29 +150,98 @@ impl TurnEnd {
 /// the break the model read "The telescope was invented inThe person
 /// cancelled…". Every reader compares the note's words trimmed.
 pub fn turn_stopped_note(after_the_agents_text: bool) -> Message {
+    note(TURN_STOPPED_NOTICE, after_the_agents_text)
+}
+
+/// The note a turn ends on when Biorouter ended before it. Stored and read as
+/// [`turn_stopped_note`] is.
+pub fn turn_cut_off_note(after_the_agents_text: bool) -> Message {
+    note(TURN_CUT_OFF_NOTICE, after_the_agents_text)
+}
+
+/// The note, for the model alone, of a turn whose end the person knows about
+/// ([`TURN_ENDED_EARLY_NOTICE`]).
+pub fn turn_ended_early_note(after_the_agents_text: bool) -> Message {
+    note(TURN_ENDED_EARLY_NOTICE, after_the_agents_text).agent_only()
+}
+
+fn note(words: &str, after_the_agents_text: bool) -> Message {
     let text = if after_the_agents_text {
-        format!("\n\n{TURN_STOPPED_NOTICE}")
+        format!("\n\n{words}")
     } else {
-        TURN_STOPPED_NOTICE.to_string()
+        words.to_string()
     };
     Message::assistant().with_text(text)
 }
 
+/// Do a turn's stored rows end before the agent's reply, so that the next message would
+/// be read together with them?
+///
+/// They do when the last row the model reads is the person's message, a tool's result, or
+/// a tool call with no result. Left out: rows the model gets nothing from (a notice, an
+/// approval card, a form and its answer), and a note another chat left here, which asks for
+/// no reply.
+///
+/// ⚠ This does not say that the turn was cut off. A chat the usage limit paused, one whose
+/// turn still runs and a compacted one all end like this. The mark a turn leaves says it
+/// ([`crate::agents::open_turn`]).
+pub(crate) fn ends_before_the_reply(messages: &[Message]) -> bool {
+    let nothing_for_the_model = |message: &Message| {
+        message.content.iter().all(|content| {
+            matches!(
+                content,
+                MessageContent::ActionRequired(_) | MessageContent::SystemNotification(_)
+            )
+        })
+    };
+    let left_by_another_chat = |message: &Message| {
+        message.metadata.pinned
+            && message
+                .metadata
+                .provenance
+                .as_ref()
+                .is_some_and(|from| from.kind == ProvenanceKind::AgentInjection)
+    };
+    messages
+        .iter()
+        .rev()
+        .filter(|message| message.is_agent_visible())
+        .find(|message| !nothing_for_the_model(message) && !left_by_another_chat(message))
+        .is_some_and(|last| last.role == Role::User || last.is_tool_call())
+}
+
 /// Does the next row after `previous` (the last row the model reads) join it
-/// as one reply? See [`turn_stopped_note`].
+/// as one reply? See [`turn_stopped_note`]. A tool call at its end does not count:
+/// with no result behind it, it is left out of the request.
 pub fn ends_on_the_agents_text(previous: Option<&Message>) -> bool {
     previous.is_some_and(|message| {
-        message.role == Role::Assistant
-            && matches!(message.content.last(), Some(MessageContent::Text(_)))
+        let mut sent = message.content.iter().rev();
+        let last = sent.find(|content| !matches!(content, MessageContent::ToolRequest(_)));
+        message.role == Role::Assistant && matches!(last, Some(MessageContent::Text(_)))
     })
 }
 
 /// Is this row the cancel note? Exact words (trimmed) and shape, nothing looser.
 pub fn is_turn_stopped_note(message: &Message) -> bool {
+    is_note(message, TURN_STOPPED_NOTICE)
+}
+
+/// Is this row one of the notes that close a turn for the model?
+pub(crate) fn closes_a_turn(message: &Message) -> bool {
+    [
+        TURN_STOPPED_NOTICE,
+        TURN_CUT_OFF_NOTICE,
+        TURN_ENDED_EARLY_NOTICE,
+    ]
+    .into_iter()
+    .any(|words| is_note(message, words))
+}
+
+fn is_note(message: &Message, words: &str) -> bool {
     message.role == Role::Assistant
         && matches!(
             message.content.as_slice(),
-            [MessageContent::Text(text)] if text.text.trim() == TURN_STOPPED_NOTICE
+            [MessageContent::Text(text)] if text.text.trim() == words
         )
 }
 
@@ -281,6 +392,7 @@ mod tests {
         for declaration in [
             format!("export const TURN_STOPPED_NOTICE = '{TURN_STOPPED_NOTICE}';"),
             format!("export const TURN_ENDED_NOTICE = '{TURN_ENDED_NOTICE}';"),
+            format!("export const TURN_CUT_OFF_NOTICE =\n  '{TURN_CUT_OFF_NOTICE}';"),
         ] {
             assert!(
                 source.contains(&declaration),
@@ -329,14 +441,119 @@ mod tests {
     fn the_note_opens_a_paragraph_only_after_the_agents_text() {
         let prose = Message::assistant().with_text("The telescope was invented in");
         let asked = Message::user().with_text("When?");
-        let call = Message::assistant().with_tool_request(
+        let only_a_call = Message::assistant().with_tool_request(
             "call-1",
             Err(rmcp::model::ErrorData::internal_error("x", None)),
         );
         assert!(ends_on_the_agents_text(Some(&prose)));
+        assert!(ends_on_the_agents_text(Some(&call())));
         assert!(!ends_on_the_agents_text(Some(&asked)));
-        assert!(!ends_on_the_agents_text(Some(&call)));
+        assert!(!ends_on_the_agents_text(Some(&only_a_call)));
         assert!(!ends_on_the_agents_text(None));
+    }
+
+    fn asked() -> Message {
+        Message::user().with_text("Run the script.")
+    }
+
+    fn call() -> Message {
+        Message::assistant()
+            .with_text("Let me run it.")
+            .with_tool_request(
+                "call-1",
+                Err(rmcp::model::ErrorData::internal_error("x", None)),
+            )
+    }
+
+    fn result() -> Message {
+        Message::user().with_tool_response(
+            "call-1",
+            Err(rmcp::model::ErrorData::internal_error("x", None)),
+        )
+    }
+
+    #[test]
+    fn rows_that_end_on_the_persons_side_end_before_the_reply() {
+        for rows in [
+            vec![asked()],
+            vec![asked(), call()],
+            vec![asked(), call(), result()],
+        ] {
+            assert!(ends_before_the_reply(&rows), "{rows:?}");
+            // The model reads neither of these, so they do not close the turn for it.
+            let mut noticed = rows.clone();
+            noticed.push(
+                Message::assistant()
+                    .with_system_notification(SystemNotificationType::InlineMessage, "Paused."),
+            );
+            noticed.push(
+                Message::assistant()
+                    .with_text("For people only.")
+                    .user_only(),
+            );
+            assert!(ends_before_the_reply(&noticed), "{noticed:?}");
+            assert!(!noticed.iter().any(closes_a_turn), "{noticed:?}");
+            // Any of the notes settles it, so none is ever stored twice.
+            for note in [
+                turn_stopped_note(false),
+                turn_cut_off_note(true),
+                turn_ended_early_note(false),
+            ] {
+                let mut settled = rows.clone();
+                settled.push(note);
+                assert!(!ends_before_the_reply(&settled), "{settled:?}");
+                assert!(settled.iter().any(closes_a_turn), "{settled:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn rows_that_end_on_the_agents_side_do_not_end_before_the_reply() {
+        let mut left_here = Message::user()
+            .with_text("The other chat finished its part.")
+            .with_provenance(crate::conversation::message::MessageProvenance {
+                kind: ProvenanceKind::AgentInjection,
+                from_session_id: None,
+                from_session_name: None,
+            });
+        left_here.metadata.pinned = true;
+        let answered = vec![
+            asked(),
+            call(),
+            result(),
+            Message::assistant().with_text("Done."),
+        ];
+        let mut with_a_note = answered.clone();
+        with_a_note.push(left_here);
+        let hidden_from_the_model = vec![Message::user().with_text("/clear").user_only()];
+        for rows in [
+            vec![],
+            answered,
+            with_a_note,
+            vec![asked(), turn_stopped_note(false)],
+            hidden_from_the_model,
+        ] {
+            assert!(!ends_before_the_reply(&rows), "{rows:?}");
+        }
+    }
+
+    #[test]
+    fn the_cut_off_note_is_read_like_the_cancel_note() {
+        let note = turn_cut_off_note(false);
+        assert!(note.is_user_visible() && note.is_agent_visible());
+        assert_eq!(note.as_concat_text(), TURN_CUT_OFF_NOTICE);
+        assert_eq!(
+            turn_cut_off_note(true).as_concat_text(),
+            format!("\n\n{TURN_CUT_OFF_NOTICE}")
+        );
+        assert!(
+            !is_turn_stopped_note(&note),
+            "nobody canceled a turn that ended with its process"
+        );
+        // The person was told when the turn ended, so this one is for the model.
+        let known = turn_ended_early_note(false);
+        assert!(!known.is_user_visible() && known.is_agent_visible());
+        assert_eq!(known.as_concat_text(), TURN_ENDED_EARLY_NOTICE);
     }
 
     #[test]

@@ -797,6 +797,10 @@ mod persisted_ordering {
         /// with the model-only rows the same turn wrote before its stream
         /// existed (a slash command's resolution, injected hook context).
         ClientPromptAndModelOnly,
+        /// The same batch, behind the note that closes the turn before it, which was cut
+        /// off. The client has drawn its prompt by now, so a frame would put the note after
+        /// it. The transcript shows it, in its place, the next time it is read.
+        ClientPromptAfterACutOffTurn,
     }
 
     /// Shape 1 — **yield, then name.** The `Message` frames for `yielded`,
@@ -3949,6 +3953,16 @@ fn model_only_user_text<S: Into<String>>(text: S) -> Message {
 /// [`model_only_user_text`] under a freshly minted message id.
 fn model_only_user_text_with_new_id<S: Into<String>>(text: S) -> Message {
     model_only_user_text(text).with_id(format!("msg_{}", Uuid::new_v4()))
+}
+
+/// Would a note stored now follow the agent's own text, and so open a new paragraph after it?
+/// The two rows reach the model as one reply
+/// ([`crate::agents::stopped_turn::turn_stopped_note`]).
+fn follows_the_agents_text(conversation: &Conversation) -> bool {
+    let rows = conversation.messages().iter();
+    crate::agents::stopped_turn::ends_on_the_agents_text(
+        rows.rev().find(|message| message.is_agent_visible()),
+    )
 }
 
 /// Whether the next completion goes on from the model's own text: the last
@@ -14802,18 +14816,55 @@ impl Agent {
                 &session_config.id,
             )
         });
+        // Held until the stream ends or is dropped, so that the chat's next message can tell
+        // a turn that was cut off from one that finished or still runs.
+        let mut open_turn = (!answers_an_elicitation)
+            .then(|| {
+                crate::agents::open_turn::OpenTurn::take(
+                    self.config.session_manager.storage().session_dir(),
+                    &session_config.id,
+                    cancel_token.clone(),
+                )
+            })
+            .flatten();
         // Built off this frame ([`boxed_off_frame`]): the reply prologue's
         // future is most of this one's, and a turn runner holds this one.
-        let mut replies = boxed_off_frame(|| {
-            self.reply_with_computer_use_scope(user_message, session_config, cancel_token)
+        let started = boxed_off_frame(|| {
+            self.reply_with_computer_use_scope(
+                user_message,
+                session_config,
+                cancel_token,
+                &mut open_turn,
+            )
         })
-        .await?;
+        .await;
+        let mut replies = match started {
+            Ok(replies) => replies,
+            Err(error) => {
+                if let Some(turn) = open_turn.as_mut() {
+                    turn.ended_early();
+                }
+                return Err(error);
+            }
+        };
         Ok(Box::pin(async_stream::try_stream! {
             let _task = task;
             let _browser_task = browser_task;
             let _decision_turn = decision_turn;
+            let mut open_turn = open_turn;
             while let Some(event) = replies.next().await {
+                // Every client shows the person each of these.
+                if let Some(turn) = open_turn.as_mut() {
+                    if turn.failed()
+                        || matches!(event, Err(_) | Ok(AgentEvent::TurnAborted { .. }))
+                    {
+                        turn.ended_early();
+                    }
+                }
                 yield event?;
+            }
+            if let Some(turn) = open_turn {
+                turn.finish();
             }
         }))
     }
@@ -14824,6 +14875,7 @@ impl Agent {
         user_message: Message,
         session_config: SessionConfig,
         cancel_token: Option<CancellationToken>,
+        open_turn: &mut Option<crate::agents::open_turn::OpenTurn>,
     ) -> Result<BoxStream<'_, Result<AgentEvent>>> {
         crate::agents::subagent_handle::admit_child_turn(&session_config.id);
         self.loop_phase
@@ -15320,6 +15372,24 @@ impl Agent {
 
         let command_result = self.execute_command(&message_text, &session_config).await;
 
+        // Only a message the model answers starts a turn, and only here is it certain to be
+        // stored: nothing above refused it.
+        let starts_a_turn = match &command_result {
+            Ok(Some(response)) => response.role != rmcp::model::Role::Assistant,
+            Ok(None) => true,
+            Err(_) => false,
+        };
+        let mut never_yielded = NeverYielded::ClientPromptAndModelOnly;
+        if let Some(turn) = open_turn.as_mut().filter(|_| starts_a_turn) {
+            let note =
+                boxed_off_frame(|| self.start_turn(&session_config.id, turn, &mut user_message))
+                    .await?;
+            if let Some(note) = note {
+                prestream_persisted.push(note);
+                never_yielded = NeverYielded::ClientPromptAfterACutOffTurn;
+            }
+        }
+
         match command_result {
             Err(e) => {
                 let error_message = Message::assistant()
@@ -15406,6 +15476,10 @@ impl Agent {
                 prestream_persisted.push(user_message.clone());
             }
         }
+        // The store names a message anew when its id is taken.
+        if let (Some(turn), Some(prompt)) = (open_turn.as_mut(), user_message.id.as_deref()) {
+            turn.start(prompt);
+        }
         // The prompt as the model would read it (a slash command's resolution
         // stands in for the command). A decision chat asks its question of it.
         let prompt_index = prestream_persisted.len().checked_sub(1);
@@ -15458,10 +15532,8 @@ impl Agent {
         // already holds, and the slash-command resolution and hook context are
         // model-only. So no id here can arrive ahead of its message — there is
         // no message frame for it to arrive ahead of.
-        let prestream_published = named_but_never_yielded(
-            prestream_persisted.iter(),
-            NeverYielded::ClientPromptAndModelOnly,
-        );
+        let prestream_published =
+            named_but_never_yielded(prestream_persisted.iter(), never_yielded);
 
         // A chat already at a usage limit: the message is stored above, the
         // durable notice names the limit, and no model request is made (no
@@ -15635,6 +15707,7 @@ impl Agent {
         }
 
         let conversation_to_compact = stored_conversation.clone();
+        let turn_failed = open_turn.as_ref().map(|turn| turn.failure());
 
         Ok(Box::pin(async_stream::try_stream! {
             // Issue #56: the turn's ceiling lives exactly as long as this stream.
@@ -15771,6 +15844,11 @@ impl Agent {
                         // summary and its retry): record it without moving the
                         // context gauge, since the history did not change.
                         self.record_failed_compaction_spend(&session_config.id, &e).await;
+                        // The person's message was not answered, and the stream ends as
+                        // that of a finished turn does.
+                        if let Some(failed) = &turn_failed {
+                            failed.store(true, Ordering::SeqCst);
+                        }
                         yield AgentEvent::Message(
                             assistant_text(compaction_failure_text(&e))
                         );
@@ -17167,8 +17245,8 @@ impl Agent {
     /// The cancel note a turn the person cancelled ends on
     /// ([`crate::agents::stopped_turn::TURN_STOPPED_NOTICE`], owner ruling
     /// 2026-11-17). Every door the person cancels a turn through calls this once,
-    /// and only for a turn the cancel cut short: the daemon's runner, ACP and the
-    /// terminal's two views.
+    /// and only for a turn the cancel cut short: the daemon's runner, ACP, the
+    /// terminal's two views and `biorouter web`.
     ///
     /// It is a record, not a guard. It is stored as the agent's own text
     /// ([`crate::agents::stopped_turn::turn_stopped_note`]), so the person reads
@@ -17183,40 +17261,113 @@ impl Agent {
     /// out on its own after the Stop reaches here without
     /// [`Self::settle_interrupted_turn`].
     pub async fn record_turn_stopped(&self, session_id: &str) -> Option<Message> {
+        // Rows that cannot be read cost the note its paragraph break, not the note.
+        let rows = self.read_unfinished_turn(session_id).await;
+        let note = crate::agents::stopped_turn::turn_stopped_note(follows_the_agents_text(
+            &rows.unwrap_or_default(),
+        ));
+        self.store_turn_note(session_id, note).await.ok()
+    }
+
+    /// Open the turn that `prompt` starts, just before `prompt` is stored, and answer the
+    /// note that closes the turn before it, when that one was cut off.
+    ///
+    /// The prompt's id is written down first, so a process that is killed while it stores
+    /// the prompt leaves a mark for it. A mark for a prompt the chat does not hold means
+    /// nothing.
+    ///
+    /// `Err` when the store cannot be read or does not take the note. The prompt must not be
+    /// stored then: the model would read it joined with the old one. The old mark is left as it
+    /// is, so the chat's next message tries again.
+    async fn start_turn(
+        &self,
+        session_id: &str,
+        turn: &mut crate::agents::open_turn::OpenTurn,
+        prompt: &mut Message,
+    ) -> Result<Option<Message>> {
+        const NOT_SENT: &str = "This message was not sent, because Biorouter could not update \
+                                this chat. Send it again.";
+        let id = prompt
+            .id
+            .get_or_insert_with(crate::conversation::message::new_message_id);
+        let note = match turn.left() {
+            // The same message again is a retry: its turn goes on.
+            Some(left) if left.prompt != *id => self
+                .close_cut_off_turn(session_id, left)
+                .await
+                .context(NOT_SENT)?,
+            _ => None,
+        };
+        turn.start(id);
+        Ok(note)
+    }
+
+    /// The note for a turn that did not finish and could not say so itself, because its
+    /// process ended or its reply failed. Without it the model reads the old message and
+    /// the next one as a single request, and runs the old one again.
+    ///
+    /// A turn whose end the person knows about gets the note for the model alone
+    /// ([`crate::agents::stopped_turn::turn_ended_early_note`]), any other the one both
+    /// read. `Ok(None)` when no note is due: the chat no longer holds the turn's prompt, or
+    /// the turn's rows end on the agent's reply or on a note already.
+    async fn close_cut_off_turn(
+        &self,
+        session_id: &str,
+        left: &crate::agents::open_turn::Unfinished,
+    ) -> Result<Option<Message>> {
+        use crate::agents::stopped_turn;
+        let conversation = self.read_unfinished_turn(session_id).await?;
+        let rows = conversation.messages();
+        let Some(started) = rows
+            .iter()
+            .position(|row| row.id.as_deref() == Some(left.prompt.as_str()))
+        else {
+            return Ok(None);
+        };
+        let turn = rows.get(started..).unwrap_or_default();
+        if turn.iter().any(stopped_turn::closes_a_turn)
+            || !stopped_turn::ends_before_the_reply(turn)
+        {
+            return Ok(None);
+        }
+        let after_the_agents_text = follows_the_agents_text(&conversation);
+        let mut note = if left.person_knows {
+            stopped_turn::turn_ended_early_note(after_the_agents_text)
+        } else {
+            stopped_turn::turn_cut_off_note(after_the_agents_text)
+        };
+        // As old as the turn it closes. An edit of the next message takes out every row
+        // from that message's time on, and this one belongs to the turn before.
+        note.created = turn.last().map_or(note.created, |last| last.created);
+        self.store_turn_note(session_id, note).await.map(Some)
+    }
+
+    /// The chat as a note for its unfinished turn finds it, once a retry note that nothing
+    /// answered is retired ([`Self::retire_unanswered_retry_note`]).
+    async fn read_unfinished_turn(&self, session_id: &str) -> Result<Conversation> {
         self.retire_unanswered_retry_note(session_id).await;
-        // After the prose a stopped reply had streamed, the note opens a new
-        // paragraph: the two rows reach the model as one reply. A store that
-        // cannot be read here fails the write below too.
-        let after_the_agents_text = match self
+        let read = self
             .config
             .session_manager
             .get_session(session_id, true)
-            .await
-        {
-            Ok(session) => crate::agents::stopped_turn::ends_on_the_agents_text(
-                session.conversation.as_ref().and_then(|conversation| {
-                    conversation
-                        .messages()
-                        .iter()
-                        .rev()
-                        .find(|message| message.is_agent_visible())
-                }),
-            ),
-            Err(_) => false,
-        };
-        let mut note = crate::agents::stopped_turn::turn_stopped_note(after_the_agents_text);
-        match self
+            .await;
+        if let Err(e) = &read {
+            warn!("could not read the chat of a turn that did not finish: {e}");
+        }
+        Ok(read?.conversation.unwrap_or_default())
+    }
+
+    /// Store `note` as the last row of a turn that did not finish.
+    async fn store_turn_note(&self, session_id: &str, mut note: Message) -> Result<Message> {
+        let stored = self
             .config
             .session_manager
             .add_message_adopting_uid(session_id, &mut note)
-            .await
-        {
-            Ok(()) => Some(note),
-            Err(e) => {
-                warn!("could not store the note that this turn was cancelled: {e}");
-                None
-            }
+            .await;
+        if let Err(e) = &stored {
+            warn!("could not store the note that this turn did not finish: {e}");
         }
+        stored.map(|()| note)
     }
 
     /// The short line a turn ends on when something other than the person
@@ -17241,8 +17392,9 @@ impl Agent {
     }
 
     /// The note `end` leaves: [`Self::record_turn_stopped`] for the person's
-    /// cancel, [`Self::record_turn_ended`] for any other cancel, and nothing for a
-    /// stream that failed.
+    /// cancel, [`Self::record_turn_ended`] for any other cancel, the cut-off note
+    /// for a turn that ends because Biorouter does (unless its reply is stored
+    /// already), and nothing for a stream that failed.
     pub async fn record_turn_end(
         &self,
         session_id: &str,
@@ -17252,6 +17404,15 @@ impl Agent {
         match end {
             TurnEnd::CancelledByThePerson => self.record_turn_stopped(session_id).await,
             TurnEnd::CancelledOtherwise => self.record_turn_ended(session_id).await,
+            TurnEnd::CutOff => {
+                use crate::agents::stopped_turn;
+                let conversation = self.read_unfinished_turn(session_id).await.ok()?;
+                if !stopped_turn::ends_before_the_reply(conversation.messages()) {
+                    return None;
+                }
+                let note = stopped_turn::turn_cut_off_note(follows_the_agents_text(&conversation));
+                self.store_turn_note(session_id, note).await.ok()
+            }
             TurnEnd::Failed => None,
         }
     }

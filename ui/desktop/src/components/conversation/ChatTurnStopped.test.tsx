@@ -146,6 +146,38 @@ describe('the stored cancel note', () => {
     expect(line.closest('[data-testid="message-container"]')?.querySelector('button')).toBeNull();
   });
 
+  // Alone, and as the new paragraph it is stored as after half a reply.
+  it.each(['', '\n\n'])(
+    'draws the note of a turn Biorouter cut off the same way',
+    async (opens) => {
+      const { TURN_CUT_OFF_NOTICE, transcriptEndsStopped } = await import('./turnStoppedNotice');
+      const cutOff = {
+        ...note,
+        content: [{ type: 'text', text: `${opens}${TURN_CUT_OFF_NOTICE}` }],
+      } as Message;
+      expect(transcriptEndsStopped([question, halfReply, cutOff])).toBe(true);
+
+      render(
+        <ProgressiveMessageList
+          messages={[question, halfReply, cutOff]}
+          onRunInTerminal={null}
+          chat={{ sessionId: 'stored-cut-off-note' }}
+          toolCallNotifications={new Map()}
+          isUserMessage={(m: Message) => m.role !== 'assistant'}
+          batchSize={15}
+          batchDelay={30}
+          showLoadingThreshold={30}
+          onOpenArtifact={vi.fn()}
+        />
+      );
+
+      const line = screen.getByTestId('chat-turn-stopped');
+      expect(line).toHaveTextContent(TURN_CUT_OFF_NOTICE);
+      expect(screen.getAllByText(TURN_CUT_OFF_NOTICE)).toHaveLength(1);
+      expect(line.closest('[data-testid="message-container"]')?.querySelector('button')).toBeNull();
+    }
+  );
+
   it('keeps drawing a chat stored before the note, which ended on the short line', async () => {
     const { isTurnStoppedNotice } = await import('./turnStoppedNotice');
     const older = {

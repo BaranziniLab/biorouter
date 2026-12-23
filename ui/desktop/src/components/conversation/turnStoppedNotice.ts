@@ -27,19 +27,30 @@ export const TURN_STOPPED_NOTICE = 'The person canceled this turn before it fini
 export const TURN_ENDED_NOTICE = 'Stopped.';
 
 /**
- * The words a stored stop row is drawn with, or `undefined` when the row is not
- * one: the cancel note (the agent's text, exactly the note, nothing else) or the
- * short line (an inline notice, exactly `Stopped.`). Exact text, nothing looser.
+ * The note a turn ends on when Biorouter ended before the turn did. Stored like
+ * the cancel note, and drawn as the same quiet line.
  *
- * The note's words are compared trimmed: after the prose a stopped reply had
+ * ⚠ Mirrors `TURN_CUT_OFF_NOTICE` in the same Rust file.
+ */
+export const TURN_CUT_OFF_NOTICE =
+  'Biorouter stopped before it finished this turn. Some of its steps may have run.';
+
+/**
+ * The words a stored stop row is drawn with, or `undefined` when the row is not
+ * one: the cancel note or the cut-off note (the agent's text, exactly the note,
+ * nothing else) or the short line (an inline notice, exactly `Stopped.`). Exact
+ * text, nothing looser.
+ *
+ * A note's words are compared trimmed: after the prose a stopped reply had
  * streamed, the daemon stores it as a new paragraph, because the model reads
  * the two rows as one reply.
  */
 export function turnStoppedNoticeText(message: Message | undefined): string | undefined {
   if (!message || message.role !== 'assistant' || message.content.length !== 1) return undefined;
   const [content] = message.content;
-  if (content.type === 'text' && content.text.trim() === TURN_STOPPED_NOTICE) {
-    return TURN_STOPPED_NOTICE;
+  if (content.type === 'text') {
+    const text = content.text.trim();
+    return [TURN_STOPPED_NOTICE, TURN_CUT_OFF_NOTICE].find((note) => note === text);
   }
   if (
     content.type === 'systemNotification' &&

@@ -9658,6 +9658,7 @@ impl SessionStorage {
         };
 
         tx.commit().await?;
+        crate::agents::open_turn::forget(self.session_dir(), session_id);
         self.remove_checkpoint_repository(session_id).await;
         self.retire_crew_grants(vec![(session_id.to_string(), incarnation)])
             .await;
@@ -9889,6 +9890,7 @@ impl SessionStorage {
         // `neither_a_history_reset_nor_a_reopen_restarts_the_ids` is what fails
         // if it is ever added here.
         tx.commit().await?;
+        crate::agents::open_turn::forget_all(self.session_dir());
         self.retire_crew_grants(deleted).await;
         Ok(count as u64)
     }

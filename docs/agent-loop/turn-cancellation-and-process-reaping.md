@@ -1,7 +1,7 @@
 # Turn cancellation and process reaping
 
 > **What this is.** The contract that makes Stop actually stop things: how a cancelled turn reaches a running OS process, why every link in that chain is cooperative, and the three rules a change to any link must not break.
-> **Status:** Current. Describes the code as it ships — `routes/reply.rs`, `workspace/turn.rs`, `agents/stopped_turn.rs`, `agents/mcp_client.rs`, `agents/code_execution_extension.rs`, and `biorouter-mcp/src/developer/{shell,rmcp_developer}.rs`. Written up after [#72](https://github.com/BaranziniLab/biorouter/issues/72), where one link was severed and Stop left a filesystem scan running.
+> **Status:** Current. Describes the code as it ships — `routes/reply.rs`, `workspace/turn.rs`, `agents/stopped_turn.rs`, `agents/open_turn.rs`, `biorouter-acp/src/ending.rs`, `agents/mcp_client.rs`, `agents/code_execution_extension.rs`, and `biorouter-mcp/src/developer/{shell,rmcp_developer}.rs`. Written up after [#72](https://github.com/BaranziniLab/biorouter/issues/72), where one link was severed and Stop left a filesystem scan running.
 > **Audience:** anyone touching the cancel path, the MCP client, or how the Developer capability spawns processes.
 
 ## The chain
@@ -82,7 +82,7 @@ The runner now settles a stopped turn the way it already settled the steers the 
 
 ### The cancel note
 
-Every surface the person can cancel a turn from leaves the same note at the point of the cancel: Stop on the desktop and on a `biorouter serve` page, `biorouter session cancel` (all three through `POST /agent/cancel`), `POST /agent/stop`, the terminal's classic view and full screen view, an editor's `session/cancel` over ACP, and a Crew task its owner cancels. It reads "The person canceled this turn before it finished." (`stopped_turn::TURN_STOPPED_NOTICE`, mirrored in `turnStoppedNotice.ts`).
+Every surface the person can cancel a turn from leaves the same note at the point of the cancel: Stop on the desktop and on a `biorouter serve` page, `biorouter session cancel` (all three through `POST /agent/cancel`), `POST /agent/stop`, the terminal's classic view and full screen view, Cancel on a `biorouter web` page, an editor's `session/cancel` over ACP, and a Crew task its owner cancels. It reads "The person canceled this turn before it finished." (`stopped_turn::TURN_STOPPED_NOTICE`, mirrored in `turnStoppedNotice.ts`).
 
 The note is a record, not a guard (owner ruling, 2026-11-17). It is there so the agent on its next turn, and anyone reading the chat later, can see that a cancel happened at that point. It states a fact and tells the model nothing: not to ignore, drop or answer the earlier request, and not to resume it either. The next message decides that.
 
@@ -90,7 +90,40 @@ It is stored as the agent's own text, which both the person and the model read: 
 
 Three things leave no cancel note. A cancel that lands after the turn finished cancels nothing: the turn has already left `drive_stream`, and its reply is whole. A steer (`POST /interrupt`) adds the person's words to the running turn and is never a cancel. And a turn something other than the person cancelled (another agent's `workspace_close`, the chat that started a subagent, a monitor, the orphan reaper, a Crew task's time limit) ends on the short "Stopped." line every stopped turn used to end on, for people only, because the note would say the person did something nobody did. The doors that cancel for the person say so as they cancel (`state::CancelledBy::Person`), and the runner reads it when it settles the turn.
 
-The reach gate on `/agent/cancel` (SD-11) is unchanged. Tests: `cancelled_turn_note.rs` in `biorouter` (one note, read once by the next request, with or without a half reply), `cancelled_turn_note_routes.rs` in `biorouter-server` (each door, the steer, and a cancel after the end), `test_acp_cancel_leaves_one_cancel_note` in `biorouter-acp`, `a_stopped_turn_keeps_the_text_it_streamed_and_says_it_was_stopped` and `a_turn_that_finishes_on_its_own_records_no_stop` in `workspace/turn.rs`, `a_settled_cancel_hands_back_the_rows_the_stop_wrote` in `routes/reply.rs`, and the stored cancel note cases in `ChatTurnStopped.test.tsx`.
+### A turn that ended with its process
+
+The reply loop stores a step's rows when the step ends, so a turn that is cut off leaves a chat whose last row is the person's message or a tool's result. The next message then followed that row, `fix_conversation` merged the two user rows, and the model read one request and could run the old one again.
+
+Such a turn ends on "Biorouter stopped before it finished this turn. Some of its steps may have run." (`stopped_turn::TURN_CUT_OFF_NOTICE`, mirrored in `turnStoppedNotice.ts`), a row of the same kind as the cancel note, drawn the same way, and for the same reason: a record that keeps the two requests apart. It is stored before the chat's next message, by `Agent::reply`, so every surface has it: the desktop and `biorouter serve`, the terminal, ACP, an application, a scheduled run's chat and a subagent's. It is not stored when the chat is opened, because opening a chat is not activity in it (R-30), and not when the next message is refused.
+
+**The mark.** The chat's rows cannot say that a turn was cut off. After a compaction a finished chat ends on the person's message as well, and so does a turn that another process still runs. So a turn keeps a mark while it runs (`agents/open_turn.rs`): a file for the chat in `open-turns/` beside the session database, holding the id of the turn's message and locked by the process that runs the turn. The operating system lets go of the lock when that process ends, however it ends. The next message reads it:
+
+| The mark | What happened | What the model reads before the next message |
+|---|---|---|
+| none, or empty | The turn finished, or stopped by itself with a notice (a usage limit, a denied approval). | Nothing more. |
+| locked | Another process still runs the turn. | Nothing more. |
+| open | The turn's process ended or was told to end, or the turn's stream was dropped and nobody had canceled the turn. | The note above, which the person sees too, unless the process stored it as it ended. |
+| told | The turn failed or was canceled, and the person was shown so. A compaction that failed before the first request is such a failure. | A cancel note that is there already, or "This turn ended before it finished. Some of its steps may have run." (`TURN_ENDED_EARLY_NOTICE`), which only the model reads. |
+
+So code that drops a turn's stream on purpose cancels the turn's token first, as an application does when a consulted worker passes its deadline (`run_until` in `routes/apps.rs`). Without that, the chat says that Biorouter stopped. `biorouter acp` does the same when a WebSocket client goes away in the middle of a turn, and when it cannot pass a step on to its client and answers the prompt with an error (`on_queued_prompt` and `on_prompt` in `biorouter-acp/src/server.rs`). Over stdio the process ends with its client, so there the mark stays open.
+
+When a note is due and the chat cannot be read or does not take it, the message is refused before it is stored: "This message was not sent, because Biorouter could not update this chat. Send it again." The mark stays as it is, so the message sent again gets the note. Letting the message through would run the old request again, and would lose the mark for good.
+
+A turn gets one note at most, and none when its last row is the agent's own reply. The same message sent again (Retry) goes on with its turn and gets none. A copy, a branch or an import of a chat has an id of its own and so no mark, and deleting a chat deletes its mark. The note carries the time of the turn it closes, so editing the next message keeps it and editing the turn's own message removes it.
+
+Known limits:
+
+- **A chat that an older version cut off** has no mark. Its next message still follows the old one directly.
+- **A chat that is copied, branched, exported or imported whole** after its turn was cut off and before its next message. The new chat gets the rows and not the mark, so its next message follows the old one directly too. The original chat still gets its note.
+- **Two processes that run one chat at once**, such as the desktop app and a terminal. Only the turn that started first holds the mark. If the other one is cut off, nothing says so. If the first one is cut off, its note is stored before the chat's next message, which can be far below the turn it is about, and it is not stored when the chat already ends on the other one's reply.
+
+**When `biorouter acp` is told to end.** On `SIGTERM` or `SIGINT` (`biorouter-acp/src/ending.rs`) it does not leave the note to the next message. It stops every turn as a Stop does, stores the note in place of the cancel note, ends the background jobs, and kills any command that is still there after two seconds. A signal that arrives together with the end of the connection counts as first. Nobody canceled any of this work, so none of it is recorded as canceled (`stopped_turn::process_ends`). A background tool job ends as interrupted, as it does when the process dies. A turn's mark stays open, so when the store does not take the note in time, the chat's next message brings it and the person still sees it. A program that a background job started can outlive the job's shell, so it also waits until those have ended (`stopped_jobs_still_run` in `developer/background.rs`). It waits up to three seconds for turns and commands, and up to one more to stop a local model server, inside the five seconds clients such as Jupyter AI allow.
+
+Tests, most of them at the request that reaches the provider: `cut_off_turn.rs` in `biorouter` (each ending, a chat after a compaction, a turn in another process, Retry, a refused message, a store that fails for a moment, an edit), `cut_off_turn_daemon.rs` in `biorouter-server` and `acp_told_to_end.rs` in `biorouter-cli` (the real binaries, told to end and killed, a store that takes nothing in time, a background tool job, and a client that goes away), `test_acp_a_failed_prompt_and_the_next_message_are_two_requests` and `a_turn_that_cannot_be_passed_on_was_not_cut_off` in `biorouter-acp`, `a_worker_that_ran_past_its_deadline_was_not_cut_off` in `routes/apps.rs`, and the unit tests in `open_turn.rs`, `ending.rs` and `stopped_turn.rs`.
+
+### Scope and tests of the cancel note
+
+The reach gate on `/agent/cancel` (SD-11) is unchanged. Tests: `cancelled_turn_note.rs` in `biorouter` (one note, read once by the next request, with or without a half reply), `cancelled_turn_note_routes.rs` in `biorouter-server` (each door, the steer, and a cancel after the end), `test_acp_cancel_leaves_one_cancel_note` in `biorouter-acp`, `a_turn_the_page_canceled_ends_on_the_cancel_note` in `commands/web.rs`, `a_stopped_turn_keeps_the_text_it_streamed_and_says_it_was_stopped` and `a_turn_that_finishes_on_its_own_records_no_stop` in `workspace/turn.rs`, `a_settled_cancel_hands_back_the_rows_the_stop_wrote` in `routes/reply.rs`, and the stored cancel note cases in `ChatTurnStopped.test.tsx`.
 
 ## Related documentation
 
