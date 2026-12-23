@@ -142,10 +142,13 @@ snapshots, page text and screenshots. It looks first at the kind of form, then a
    page, so a password shown with a **Show password** button stays protected. The page masks what is
    typed. The page marks the field for the current password, a one time code or a payment card
    (`autocomplete`). A show or hide button belongs to it.
-2. **A sign-in, sign-up or password form, a verification step and a payment form.** Here every box you
-   type in is protected unless it is plainly something else: a user name, an email address, a name, an
+2. **A sign-in, sign-up or password form, a verification step and a payment form.** Here every one-line
+   box is protected unless it is plainly something else: a user name, an email address, a name, an
    address, a phone number, an amount, a coupon, a search or a note. So a code box is protected
-   whatever the page calls it, in a language Biorouter has no words for too. A verification step
+   whatever the page calls it, in a language Biorouter has no words for too. A larger text area is
+   protected only when its own name asks for a secret. A form whose heading or button sets, changes or
+   resets a PIN is a password form too, when the PIN is written in capitals or as "pin code". "Change
+   pin" can be about a pin on a map or in a bone. A verification step
    speaks of a code that was sent or that you read on your phone, asks for nothing but a code, or
    speaks of two-factor or two-step verification, using your authenticator app or confirming who you
    are, and it asks at most three things. A button such as **Place order** or
@@ -156,18 +159,22 @@ snapshots, page text and screenshots. It looks first at the kind of form, then a
    visible name as a whole asks for a password, a passcode, a person's or a device's PIN, a one time
    code, a card number or its security code, an API key, a token or secret of a service, a private
    key, a recovery phrase or a connection string. A note to you changes nothing: "PIN sent to your
-   phone" asks for one. A question about when, how often or whether does not: "Password last changed
-   (date)". "Quality", "Pin site infection", "Token number" and
-   "How often do you change your password?" are ordinary fields.
+   phone" asks for one, and so does "Can you share the password with me?". A question about when, how
+   often or whether does not: "Password last changed (date)". "Quality", "Pin site infection", "Token
+   number", "Participant PIN", "How often do you change your password?" and "Can you share your thoughts
+   on passwords?" are ordinary fields.
 
 The visible name is what a person or the browser reads: the label, a picture's text in it, a caption
-right after the box, or the header of its column. What the program calls the box (`pwd`, `pass1`) does
-not count while the box has a visible name that asks for something else.
+right after the box, or the header of its column. When only a star, "(required)" or a rule such as "At
+least 8 characters" stands beside the box, the text before that is its name. What the program calls the
+box (`pwd`, `pass1`) does not count while the box has a visible name that asks for something else.
 
 A field marked `autocomplete="new-password"` is not protected for that alone. REDCap and other
 research forms put that mark on ordinary text and number boxes to stop the browser from filling them
 in. Before 1.96.1 Biorouter took the mark as proof of a password and refused fields such as
-"Quality". Now it counts only on a box without a visible name that the page also calls a password.
+"Quality". Now it counts only on a box without a visible name that the page also calls a password, and,
+in a form with a password box or a card number box, on a box without a name or with one that only repeats
+("Again").
 
 A snapshot says what the person has to enter, and whether it is filled in, never the value or its
 length: `[person fills this: password field, filled]`. When the page shows the value somewhere else,
@@ -185,7 +192,9 @@ and screenshots are refused.
 
 - A page that shows a secret as plain text from the start, under a name that says nothing about it and
   outside the three kinds of form above. The same goes for a PIN, a code or a card number there whose
-  name has words Biorouter does not know as a note, such as "PIN last 4 digits".
+  name has words Biorouter does not know as a note, such as "PIN last 4 digits", and for a question of
+  five words or more that only speaks of a secret, such as "Which password did you use for the portal
+  last year?".
 - A password in a frame from another site that was shown as text before the agent first looked.
 - A secret the page draws as a picture or from its style sheet.
 - A value of two or three characters that the page draws in pieces away from its field, or one of four or

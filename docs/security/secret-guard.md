@@ -1218,14 +1218,16 @@ questions Biorouter draws in a chat ([Asking](../a2ui/asking.md)). It looks at t
 - **Any form.** A password input, a masked field, a field marked for a card, a one time code or the
   current password, and a field with its own show or hide button are protected.
 - **A sign-in, sign-up or password form, a verification step and a payment form** fail closed. Every
-  field is protected unless it is plainly something else, such as a user name or an amount.
+  one-line box is protected unless it is plainly something else, such as a user name or an amount.
 - **Every other form** is for data entry. A field is protected only when its visible name as a whole
   asks for a secret. A form that orders laboratory tests, registers a sample or records a two-factor
   design is one of these.
 
 A question drawn in a chat has no form around it to go by, and its answer is kept in the chat, so the
 words are stricter there. "Study PIN" and "Participant PIN" are ordinary fields of a page, where they are
-study numbers, and are refused in a drawn question. A refused question is named in the refusal.
+study numbers, and are refused in a drawn question. So is asking for a secret in a longer sentence ("Can I
+have your password so I can sign in?"), which counts on a page too. A refused question is named in the
+refusal.
 
 ### How the protected field rule was measured
 
@@ -1272,22 +1274,30 @@ errors. They show where the new rule lets go:
 |---|---|---|
 | Sign-in form, code step | 72 | "Time to enter your password or email" and the like |
 | Payment form | 64 | The same |
-| Data entry form | 15,282 | Half begin with "Last time", "Duration" and other words for when or how long. The rest are two things in one label ("Date and PIN"), "history", "count" or "hours" after the name, "CVC" (a catheter), and a PIN, a code or a card number with words the rule does not know as a note ("PIN last 4 digits") |
-| Question drawn in a chat | 6,667 of the 35,190 refused before | Nearly all say when, how often or how long ("Last time password", "Password history"). The other 89 are questions of five words or more with a question mark ("Date of birth or password?"), "Card number for your visit date" and "Date and PIN entry" |
+| Data entry form | 14,658 | More than half begin with "Last time", "Duration" and other words for when or how long. The rest are two things in one label ("Date and PIN"), "history", "count" or "hours" after the name, "CVC" (a catheter), and a PIN, a code or a card number with words the rule does not know as a note ("PIN last 4 digits") |
+| Question drawn in a chat | 6,623 of the 35,190 refused before | Nearly all say when, how often or how long ("Last time password", "Password history"). The other 45 are "Card number for your visit date" and "Date and PIN entry" with other beginnings |
 
 This is how "Password (change it after login)" and "PIN sent to your phone" were found, which both sets
 had missed.
 
 The words were also put to the questions Biorouter draws as they are written in the sets and in
-`cases.json`. Of 425 labels that ask for a secret, 195 were refused before and 372 are now, and none that
-was refused before is drawn now. Of 658 study questions, 97 were refused before and 12 are now: two about
-a secret ballot, two about a surgical pin, "Clothes pin task, seconds", "Mfa value of white matter",
-"Totp of the assay", "Passwords forgotten this week", "Trouble remembering a PIN or password", "Which
-password tips did you find useful?", "Family secret" and the breathing test.
+`cases.json`. Of 522 labels that ask for a secret, or that `cases.json` says a drawn question may not
+have, 279 were refused before and 469 are now, and none that was refused before is drawn now. Of the 680
+other study questions, 114 were refused before and 11 are now: two about a secret ballot, two about a
+surgical pin, "Clothes pin task, seconds", "Mfa value of white matter", "Totp of the assay", "Passwords
+forgotten this week", "Trouble remembering a PIN or password", "Which password tips did you find useful?"
+and the breathing test.
 
-The kept set is `crates/biorouter-mcp/src/protected_fields/corpus.json`, without the breathing test and
-"Publishable key", and the browser and Copilot must give the right answer for all of it. The labels a
-drawn question may and may not have are in `cases.json` beside it.
+The kept set is `corpus.json` in `crates/biorouter-mcp/src/protected_fields/`, without the breathing test
+and "Publishable key". Beside it, `cases.json` has the answers for single labels, forms and pages. The
+tests ask them of different readers:
+
+| Data | Asked of |
+|---|---|
+| Study questions of `corpus.json` | The browser's rule in Node and in headless Chromium, and the Rust rule Copilot uses |
+| Pages of `corpus.json` that ask for a secret | The browser's rule in headless Chromium only |
+| Words and forms of `cases.json` | The TypeScript rule and the Rust rule |
+| Pages of `cases.json` | The TypeScript rule only |
 
 ## Known gaps
 
@@ -1312,11 +1322,16 @@ boundary against a determined adversary — the same ruling that governs
   leaves it out ([Reporting a bug](../agent-loop/bug-reporting.md)).
 - **A protected field** can still be missed. A field marked `new-password` whose visible name Biorouter
   does not know as a secret is taken for an ordinary one in a data entry form, because that is how
-  REDCap marks every box. The same goes for a text area in a sign-in form, for a form that signs in
-  without a password box and asks more than three things the rule cannot place, and for a password box
-  that stands alone in a longer form, which protects itself but not the boxes beside it. In a chat,
+  REDCap marks every box. A form with an email box and **Sign in** but no password box that asks more
+  than three things the rule cannot place is judged as data entry. In a longer form with one password box,
+  the other boxes are judged by their own names. A text area is protected only when its own name asks for
+  a secret, in a sign-in form too. In a data entry form, a question of five words or more that names a
+  secret only as its subject ("Which password did you use for the portal last year?") is ordinary, also
+  when the study asks it to check who somebody is. In a chat,
   vague labels such as "Code", "Card" and "Enter the 6-digit code" are drawn as questions, as before, and
-  so are "Study card number" and "Insurance card number". The browser's own limits are listed in
+  so are "Study card number" and "Insurance card number". The other way round, "Recovery phrase of the
+  breathing test" is refused, and so is a surgical pin written in capitals ("Tibial PIN"), because a name
+  that ends in "PIN" is read as asking for one. The browser's own limits are listed in
   [Protected fields, one rule](../desktop-ui/built-in-browser.md#protected-fields-one-rule).
 - **An array assignment** (`A=(~/.aws/cred*)`, then `cat "$A"`) is not read as one. Its
   parentheses are read as a zsh glob qualifier and dropped, so the elements are never judged,

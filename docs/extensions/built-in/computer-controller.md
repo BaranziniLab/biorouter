@@ -59,8 +59,8 @@ These are checked before anything runs, whatever the person allowed:
 The rule is the one the [Biorouter Browser](browser.md#protected-fields) uses, and it looks at the kind of form first:
 
 - **Any window.** A field is protected when the system marks it as a password field, or when it was one earlier in the request and now shows its text (under another name or in another place too).
-- **A window that signs you in, checks a code or takes a payment.** Every field you type in is protected unless it is plainly something else, such as a user name, an email address or an amount. One password field in a window whose only button is **Save** does not make it one, because that button may keep a document.
-- **Every other window.** A field is protected only when its name as a whole asks for a password, a one time code, a card value or a key. "Quality", "Pin site infection" and "Token number" are ordinary fields. For a field without a name, the text right before it counts as its name.
+- **A window that signs you in, checks a code or takes a payment.** Every one-line box is protected unless it is plainly something else, such as a user name, an email address or an amount. One password field in a window whose only button is **Save** does not make it one, because that button may keep a document.
+- **Every other window.** A field is protected only when its name as a whole asks for a password, a one time code, a card value or a key. "Quality", "Pin site infection" and "Token number" are ordinary fields. For a field without a name, the text right before it counts as its name, past a star, "(required)" or a rule such as "At least 8 characters".
 
 A list to choose from is judged by the plain words only.
 

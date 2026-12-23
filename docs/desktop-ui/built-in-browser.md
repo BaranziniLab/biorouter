@@ -492,26 +492,33 @@ The rule decides by the kind of form first and by words second. First match wins
    "Employee PIN", "Card number on file" and "REDCap token" ask for one, "Pin site infection",
    "Token number", "Study card number" and "How often do you change your password?" do not. Neither does
    a question about when, how often or whether: "Password last changed (date)", "Passcode attempts",
-   "Verification code received (Y/N)". A note to the person changes nothing: "PIN sent to your phone",
-   "PIN - at least 4 digits" and "Password (change it after login)" ask for one. "Hugging Face token" asks for one whatever the service, "Reward
-   token" does not. Short forms that a clinic uses too ("PWd", "CVC", "MFA"; `needsSign` in
-   `words.json`) need a sign in the form.
+   "Verification code received (Y/N)". Neither does a type ("Pin type"), though "Type your PIN" asks.
+   Words that ask the reader to hand it over do: "Can you share the password with me?". The secret
+   itself has to be what is asked for (`isHandedOver`), so "Can you share your thoughts on passwords?"
+   and "What is the secret to a long life?" do not. "PIN" in
+   capitals as the last word asks for one ("Locker PIN"), but for the study numbers in `pinOther`
+   ("Participant PIN"). A note to the person changes nothing: "PIN sent to your phone",
+   "PIN - at least 4 digits" and "Password (change it after login)" ask for one. "Hugging Face token"
+   asks for one whatever the service, "Reward token" does not. Short forms that a clinic uses too
+   ("PWd", "CVC", "MFA"; `needsSign` in `words.json`) need a sign in the form.
 3. **The form is a sign-in, sign-up or password form, a verification step or a payment form**
-   (`formOf`). These three fail closed: every text box is protected unless it is plainly something
+   (`formOf`). These three fail closed: every one-line box is protected unless it is plainly something
    else (`elsewhere` in `words.json`: user name, email, name, address, phone, amount, coupon, search,
    notes). "Email PIN" and "Code from your email" are no email, and "Recovery code for this month" is no
    date. The date and the holder of a card are protected beside a box for its number or code.
 4. **Every other form is a data entry form, and is quiet.** Only 1 and 2 decide there. The name a
    program gives the box (`pwd`, `pass1`, `user_password`) and `new-password` never decide while the box
    has a visible name of its own, be it only "User" or "Type". With no visible name, or one that only
-   says "Enter", "Type here" or what to choose ("At least 8 characters"), both together do. REDCap writes `new-password` on every text box, and
-   until 1.96.1 that alone refused them all.
+   says "Enter", "Type here" or what to choose ("At least 8 characters"), both together do. In a form
+   with a password box or a card number box, however long, `new-password` is enough on a box without a
+   name, or with one that only repeats ("Again", "Three digits"). REDCap writes `new-password` on every
+   text box, and until 1.96.1 that alone refused them all.
 
 What makes a form one of the three (`formOf` in `protectedWords.ts`, `forms.rs` in Rust):
 
 | Kind | It is one when |
 |---|---|
-| Sign-in, sign-up or password form | It has a password box with a user name or email box, a second password box, or a sign-in, sign-up or reset action, whatever else it asks. (Where nothing in the page holds the boxes together, a user name box or a second password box counts only up to twelve boxes and without a **Save** button.) Or it asks at most three things the rule cannot place, and has a password box and a button that sends it, or a user name or email box with such an action. |
+| Sign-in, sign-up or password form | It has a password box with a user name or email box, a second password box, or a sign-in, sign-up or reset action, whatever else it asks. (Where nothing in the page holds the boxes together, a user name box or a second password box counts only up to twelve boxes and without a **Save** button.) Or it asks at most three things the rule cannot place, and has a password box and a button that sends it, or a user name or email box with such an action. A heading or a button that sets, changes or resets a password, a passcode or a PIN is such an action. A PIN counts there only in capitals or as "pin code": **Set pin** is for a map and **Change pin** for a bone. |
 | Verification step | Its heading or the text near it says that a code was sent, asks for a code and nothing more ("Enter the 6-digit code") or for the one on something of the person's ("Enter the code shown on your phone"), tells the person to use an authenticator or has it as its whole heading ("Use your authenticator", "Authenticator app"), or asks for two-factor or two-step verification or to confirm who you are ("Confirm identity"). It asks at most three things, split boxes counting as one. "Two-factor ANOVA", "Authenticator use: not applicable", "Check your phone is charged", "Enter the code shown on the kit" and "Enter the 3-digit code" say none of these. |
 | Payment form | It asks for a card number or a security code, or has a button that pays. Or it has a box for an expiry date or a "CVC" with a second sign of a card, such as a box called "Card information". The two boxes together are one beside a price. Without a price they are one when the date is written "MM / YY" or the rule can place every other box, and no word such as "lumen" or "lot" speaks of a catheter. **Place order**, **Check out**, **Purchase** and **Donate** count only beside a price, an amount to give or a card: a ward orders tests and checks out samples with the same words. With a button that pays and a box for a card, it is a payment form whatever else it asks. With two boxes for a card it is one up to twelve boxes, unless its button is **Save**. With one sign it is one while it asks at most three things the rule cannot place. |
 
@@ -523,20 +530,25 @@ The visible name is what a person or the browser reads (`wordsOf`): `label`, `ar
 `aria-labelledby` with the target's own `aria-label`, a label put in through a slot, `alt` and an SVG
 `title` in a label, text from a style sheet beside the label, a caption right after the box in the
 same small box, the header of its column, and the name in the accessibility tree where the driver has
-it.
+it. A box without a label is named by the text before it in the same row or small group. Pieces that are
+no name (a star, "(required)", "At least 8 characters", a help sentence) are passed over when the text
+before them asks for a secret, never into the label of another box (`besideIt`; `caption` in
+`computer_use/render.rs` for Copilot).
 
 Two tables hold every reader to the same answers. `cases.json` beside the words has labels, names,
 forms and pages with the answer each must get; add a row there first when a field is misjudged.
 `corpus.json` has 562 invented study questions in five languages and 66 kinds of page that ask for a
-secret. Both run in Node, in headless Chromium and in Rust. How the rule compares with the one before
-it is measured in
+secret. The study questions run in Node, in headless Chromium and in Rust, the pages of `corpus.json` in
+headless Chromium only. The words and forms of `cases.json` run in TypeScript and in Rust, its pages in
+TypeScript only. How the rule compares with the one before it is measured in
 [Secret guard](../security/secret-guard.md#how-the-protected-field-rule-was-measured).
 
 - **A revealed password stays protected.** A watcher in the isolated world remembers each element
   that was a password input. It starts when the page loads, for the page and its frames of the same
   site. It keeps the element, never its value, and finds it again when the page swaps it for a text
   input in the same place. The first box of the next step of a form is not taken for it, nor is the
-  same element once the page empties it and gives it another name, id and label.
+  same element once the page empties it and shows another label beside it, whatever its name and id. A
+  box that was a password says something about the kind of the form only while it still has its label.
 - **What a protected field holds is left out everywhere.** A link, a row or a warning around it that
   repeats the value is printed with `(hidden)` in its place, in snapshots, page text and errors. That
   covers a value the page draws in pieces anywhere in the document, inside its form or not: one
@@ -578,7 +590,8 @@ it is measured in
     ordinary field, because "Answer key" and "Record key" are. So is "Entry code". A "token" needs no
     known service.
   - A label that says when, how often or whether, and wants the secret itself all the same ("Password
-    history"), is taken at its word.
+    history"), is taken at its word. So is a question of five words or more in a data entry form that
+    names a secret only as its subject ("Which password did you use for the portal last year?").
   - In a data entry form, a short name that means other things too ("PIN", "Recovery code", "Security
     code", "Card number") beside words the rule does not know as a note is an ordinary field: "PIN last
     4 digits", "PIN and date", "Recovery code for this month", "One of your recovery codes". A form with an account, a code step or a
@@ -593,8 +606,8 @@ it is measured in
   - A page that moves the text into a protected field in another frame: the reply says so after the
     fact. `browser_type` stops after the first character.
   - The text of a page's own `alert` is not checked while it blocks the page.
-  - "Recovery phrase of the breathing test" is still refused. A "Publishable key" is not, because such
-    a key is public.
+  - "Recovery phrase of the breathing test" is still refused, and so is a surgical pin in capitals
+    ("Tibial PIN"). A "Publishable key" is not, because such a key is public.
 
 `browser_click` on a node that is not an `<a>` with an `http` or `https` `href` to the page's own
 origin (and no `download` attribute) needs the act grant. Main finds this out when it resolves the

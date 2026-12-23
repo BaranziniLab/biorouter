@@ -34,7 +34,8 @@ components and their limits are in the embedded catalog,
 - No question asks for a secret. A question, label or note that names a password, a passcode, an
   API key, a card PIN or a card or account number, text shaped like a provider key, and a
   suggested path to a credentials file such as `~/.ssh` or `.env` are refused with "A2UI cannot
-  request credentials". The refusal quotes the question it means, so the agent can ask the rest. The
+  request credentials". Asking politely or at length changes nothing ("Is it possible to share your
+  password here?"). The refusal quotes the question it means, so the agent can ask the rest. The
   words for passwords, codes, cards and keys are the ones the
   [Biorouter Browser](../extensions/built-in/browser.md#protected-fields) goes by
   (`protected_fields/words.json`), so "Pin site infection" and "Zip code" are questions like any
