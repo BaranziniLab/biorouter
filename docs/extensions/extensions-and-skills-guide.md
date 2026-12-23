@@ -36,7 +36,7 @@ Additional in-process capabilities:
 | **Todo** | Manage task lists and track progress across sessions | Enabled |
 | **Skills** | Load and use agent skills from skill directories | Enabled |
 | **Extension Manager** | Discover, enable, and disable extensions during a session | Enabled |
-| **Chat Recall** | Search conversation content across all session history | Disabled |
+| **[Chat Recall](built-in/chat-recall.md)** | Search your earlier chats. A chat on a public model finds only public chats. | Enabled, unless your settings already list it as off |
 | **Code Execution** | Execute JavaScript in a sandboxed environment for tool discovery and calling | Enabled |
 | **Workspace Control** | Work across conversations and delegate to visible subagents | Enabled |
 | **Crew** | Lets a chat you connect with `/crew` read its Crew channels and post updates there. A chat has Crew tools only once you grant it access, and only Revoke ends that access. | Enabled |

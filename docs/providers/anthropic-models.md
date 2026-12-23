@@ -1,6 +1,6 @@
 # Anthropic and Claude Code models
 
-> **What this is.** The default models and optional tiers offered by Biorouter's Anthropic API and Claude Code providers.
+> **What this is.** The default models and optional tiers offered by Biorouter's Anthropic API and Claude Code providers, and what Biorouter sends on your Anthropic key during a long wait.
 > **Status:** Current, verified against official documentation on 2026-11-17.
 > **Audience:** end users and developers working on model providers.
 
@@ -37,8 +37,16 @@ Claude Code no longer lists Claude Fable 5.1, Claude Sonnet 5 or Claude Haiku 4.
 
 The direct API adapter sends adaptive thinking and the binding-control beta for Opus, Sonnet and Haiku 5.5 and Fable 5.1/5.2. When Biorouter changes an earlier system prompt or history prefix, the API may drop the affected signed thinking blocks instead of rejecting the next request. Visible text and tool history remain in the request. Claude Code manages its own request history. [Fable 5.2 migration behavior](https://platform.claude.com/docs/en/models/fable-5-2/whats-new-fable-5-2).
 
+## Keeping the prompt cache during long waits
+
+While a chat on your main Anthropic key waits, for example for a long command or a background job, Biorouter sends its last request again about every four minutes. The repeat asks for no output and keeps Anthropic's prompt cache from expiring, so the next real request costs less. Each repeat is billed to your key and counted in the chat's usage, and the repeats stop when another one would cost more than it saves.
+
+There is no setting for this. It does not happen on Claude Code, Amazon Bedrock, a custom address, or an added account such as `anthropic@work`.
+
 ## Related documentation
 
 - [Coding-agent providers](coding-agents/README.md) explains local CLI setup and account use.
 - [Coding-agent performance and limits](coding-agents/performance-and-limits.md) describes context and tool limits.
+- [Waiting on jobs](../agent-loop/waiting-on-jobs.md) explains how a chat waits for a job.
+- [Usage limits](../agent-loop/usage-limits.md) explains how to cap what a chat or a month can spend.
 - [Provider selection](README.md) lists the available providers.

@@ -6,13 +6,22 @@
 
 The Chat Recall capability lets BioRouter search across your saved session history. When you reference past work, or ask a question that needs historical context, BioRouter searches for relevant conversations or loads a summary of a specific session — you do not have to invoke it explicitly.
 
-Search runs entirely against session history stored on your own machine, under `~/.config/biorouter/sessions/` (a SQLite database). Nothing is sent to a remote search service, and sessions from other machines or other users are not visible.
+Search runs entirely against session history stored on your own machine, under `~/.config/biorouter/sessions/` (a SQLite database). Nothing is sent to a remote search service, and sessions from other machines or other users are not visible. What it finds goes to the model of the chat that asked, like any other tool result.
 
-Saved settings and each chat's capability selection apply. Chat Recall can search chat history independently of [suggested memory review](memory.md#review-suggested-memories).
+Chat Recall is on by default in new chats. It stays off when your settings already list it as off. Chats that are already open keep their own tools. Chat Recall can search chat history independently of [suggested memory review](memory.md#review-suggested-memories).
 
 ## Configuration
 
 To change the default for new chats, use the Chat Recall switch under **Settings → Advanced → New chats start with**. In the terminal, run `biorouter configure`, choose **Toggle Extensions**, and switch `chatrecall` on or off.
+
+Version 1.96.0 and earlier shipped Chat Recall off. Saving any extension setting in one of those versions could write that into your settings, even if you never chose it. If Chat Recall is missing from new chats after an update, check its switch.
+
+## Which chats it finds
+
+- **On a public model**, a chat finds only public chats.
+- **On a private model**, a chat can also find private chats. A chat that reads a private chat becomes private itself. Chats that hold another institution's data are left out, unless the model runs on this computer.
+
+These rules apply while privacy tiers are on. A public chat can still hold sensitive text, and its text can reach whichever model a later chat uses. Read [data privacy and protected health information](../../security/data-privacy-and-phi.md) before you work with such data.
 
 ## Available tool
 

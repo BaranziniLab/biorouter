@@ -175,6 +175,10 @@ Other spending doors follow the same rule:
   be reached, is counted the same way, as a side call on the chat (`SideCall::GateJudge`),
   and is not stopped either. So is a decision whose model is under a chat provider's name
   (`side:decision:<row id>`, `SideCall::Decision`), once per decision row.
+- **Prompt cache repeats.** While a chat on your Anthropic key waits, Biorouter
+  [repeats its last request](../providers/anthropic-models.md#keeping-the-prompt-cache-during-long-waits)
+  to keep the prompt cache. Each repeat is counted as a side call (`SideCall::CacheRefresh`).
+  None is sent once the chat or the month is at its limit.
 - **Workflow generation.** The model call that turns a chat into a workflow is added to
   the chat's usage, so it counts too.
 - **Chat titles.** A chat at a limit, or whose next request is estimated past one, is not
@@ -194,12 +198,12 @@ Other spending doors follow the same rule:
 In short, a limit holds these model calls: every request of a turn, a message sent to a
 paused chat, automatic, overflow and background compaction, `/compact`, the self-critique
 pass, the `/goal` judge and prompt Stop hooks, starting a subagent and each of its
-requests, a chat's title, a memory suggestion scan, the start of a scheduled run (monthly
-limit), and the start of a Crew task (the month, and the asking chat for `tasks_ask`). It
-does not hold decision models, a phase gate judged by the chat model, workflow generation,
-the stall check, the permission judge, MCP sampling or knowledge macros, which are counted
-but not stopped, nor prompt hooks on events other than Stop (for example `UserPromptSubmit`
-or `PreToolUse`).
+requests, a chat's title, a memory suggestion scan, a prompt cache repeat, the start of a
+scheduled run (monthly limit), and the start of a Crew task (the month, and the asking chat
+for `tasks_ask`). It does not hold decision models, a phase gate judged by the chat model,
+workflow generation, the stall check, the permission judge, MCP sampling or knowledge
+macros, which are counted but not stopped, nor prompt hooks on events other than Stop (for
+example `UserPromptSubmit` or `PreToolUse`).
 
 ## How the next request is estimated
 

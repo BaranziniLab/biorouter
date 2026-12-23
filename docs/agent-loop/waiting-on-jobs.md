@@ -92,6 +92,7 @@ A job tool helps the host most when its status result:
 - [Operation outcomes](operation-outcomes.md)
 - [Steering a running turn](steering-a-running-turn.md)
 - [Usage limits](usage-limits.md)
+- [Keeping the prompt cache during long waits](../providers/anthropic-models.md#keeping-the-prompt-cache-during-long-waits): what a waiting chat sends on your Anthropic key
 - [Long-running tasks](long-running-tasks.md)
 - [Turn cancellation and process reaping](turn-cancellation-and-process-reaping.md)
 - [Code Execution](../extensions/built-in/code-execution.md)
