@@ -109,7 +109,8 @@ and 12.2 in the other. Only about a minute is the tests, and moving `biorouter-c
 of the three larger crates there, would turn that round rather than close it.
 
 **How the integration shards are dealt.** `scripts/ci/deal-integration-shards.py` holds the
-recorded seconds of the 29 slowest binaries, all from run 51072592747. It takes the slowest first and
+recorded seconds of 31 binaries: the 29 slowest of run 51072592747, and `acp_told_to_end` and
+`cut_off_turn_daemon`, which came later, from run 51334695980. It takes the slowest first and
 gives each to the shard with the least work so far, counting what each shard spends on its other
 steps: 360 seconds in shard 1 (bin targets, Ollama, sandbox), 370 in shard 2 and 455 in shard 3 (both
 compile the workspace in the offline step, and shard 3 then builds and drives the served
