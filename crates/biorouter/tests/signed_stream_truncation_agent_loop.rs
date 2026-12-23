@@ -540,7 +540,7 @@ async fn a_truncated_signed_tool_call_leaves_the_chat_retryable() {
 }
 
 /// The rollback holds ACROSS a retry, which is the property the user actually
-/// experiences: two truncated turns in a row leave a transcript of two prompts
+/// experiences: two truncated turns in a row show a transcript of two prompts
 /// and nothing else.
 ///
 /// This is deliberately asserted on the stored transcript rather than on what
@@ -560,16 +560,38 @@ async fn a_retry_after_a_truncated_signed_turn_leaves_no_residue() {
     assert_eq!(provider.call_count(), 4, "each turn tries twice");
     assert_eq!(outcome.abort, Some(TurnAbortCode::SignedStreamTruncated));
 
-    let roles: Vec<_> = outcome.stored.iter().map(|m| m.role.clone()).collect();
-    assert_eq!(
-        roles,
-        vec![rmcp::model::Role::User, rmcp::model::Role::User],
-        "two abandoned turns must leave only the two prompts: {:?}",
+    // The second message here is a message of its own, not a Retry of the first
+    // row, so the turn that failed is closed before it by a note only the model
+    // reads. The person still sees the two prompts and nothing else.
+    let rows = || {
         outcome
             .stored
             .iter()
             .map(|m| (m.role.clone(), m.as_concat_text(), has_signed_thinking(m)))
             .collect::<Vec<_>>()
+    };
+    let seen: Vec<_> = outcome
+        .stored
+        .iter()
+        .filter(|m| m.is_user_visible())
+        .map(|m| m.role.clone())
+        .collect();
+    assert_eq!(
+        seen,
+        vec![rmcp::model::Role::User, rmcp::model::Role::User],
+        "two abandoned turns must show only the two prompts: {:?}",
+        rows()
+    );
+    let hidden: Vec<_> = outcome
+        .stored
+        .iter()
+        .filter(|m| !m.is_user_visible())
+        .map(|m| m.as_concat_text())
+        .collect();
+    assert!(
+        matches!(hidden.as_slice(), [note] if note.starts_with("Note from Biorouter")),
+        "nothing but the note that closes the first turn may be added: {:?}",
+        rows()
     );
 
     let second = provider.calls.lock().unwrap()[2].clone();

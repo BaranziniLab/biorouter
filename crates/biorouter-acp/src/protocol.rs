@@ -258,8 +258,8 @@ pub(super) async fn dispatch(
             let connection = cx.clone();
             let auto_title_updates = handler.auto_title_updates;
             let a2ui = handler.a2ui;
-            let turn = match agent.reserve_prompt(&req.session_id).await {
-                Ok(turn) => turn,
+            let waiting = match agent.queue_prompt(&req.session_id).await {
+                Ok(waiting) => waiting,
                 Err(error) => {
                     reply.respond_with_error(error)?;
                     return Ok(Handled::Yes);
@@ -268,7 +268,7 @@ pub(super) async fn dispatch(
             cx.spawn(async move {
                 reply.respond_with_result(
                     agent
-                        .on_prompt(req, &connection, auto_title_updates, turn, a2ui)
+                        .on_queued_prompt(req, &connection, auto_title_updates, waiting, a2ui)
                         .await
                         .map(|response| json!(response)),
                 )

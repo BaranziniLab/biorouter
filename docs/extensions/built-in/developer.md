@@ -136,21 +136,21 @@ The Developer instructions name that shell in one `shell:` line (`ShellKind::fac
 | Windows PowerShell 5.1 | `shell: Windows PowerShell 5.1 (powershell.exe); chain with ';' or 'if ($?) { ... }', not '&&'` |
 | cmd | `shell: cmd.exe; chain with '&&'` |
 
-The rest of the shell guidance follows the same kind (`shell_guidance`, `crates/biorouter-mcp/src/developer/rmcp_developer.rs:319`):
+The rest of the shell guidance follows the same kind (`shell_guidance`, `crates/biorouter-mcp/src/developer/rmcp_developer.rs:377`):
 
 - **A Unix shell:** find files and code with `rg`, and run a virtual environment's programs by path, as `venv/bin/python`.
 - **PowerShell, either version:** prefer `rg`, else `Get-ChildItem -Recurse -Filter` and `Select-String`; run `./venv/Scripts/python`; write paths with forward slashes, so a sequence such as `\n` in a path is not read as a newline. A virtual environment is used by path because the default execution policy of a Windows client refuses `Activate.ps1`.
 - **cmd:** prefer `rg`, else `dir /s /b` and `findstr`; run `venv\Scripts\python`; write paths with backslashes, because cmd's own commands read `/` as an option.
 
-No guidance names `&&`: how to chain commands is the `shell:` line's alone (`shell_guidance_names_each_kind_and_its_chaining`, `rmcp_developer.rs:4354`; `the_shell_tool_description_does_not_hard_code_and_and`, `rmcp_developer.rs:4654`). The opening on Windows has no Unix command list and no advice to read a file with `text_editor` rather than `cat` (`base_instructions`, `rmcp_developer.rs:252`).
+No guidance names `&&`: how to chain commands is the `shell:` line's alone (`shell_guidance_names_each_kind_and_its_chaining`, `rmcp_developer.rs:4432`; `the_shell_tool_description_does_not_hard_code_and_and`, `rmcp_developer.rs:4732`). The opening on Windows has no Unix command list and no advice to read a file with `text_editor` rather than `cat` (`base_instructions`, `rmcp_developer.rs:310`).
 
 ### What the instructions say, once
 
-The Developer instructions are the opening (what the capability is for and which tool does what, then the operating system, the working directory, the `shell:` line and whether this is a container), the version control block, the `text_editor` notes and the shell section (`get_info`, `rmcp_developer.rs:1097`). Each thing is said in one place (`the_developer_text_says_each_thing_once`, `rmcp_developer.rs:4584`):
+The Developer instructions are the opening (what the capability is for and which tool does what, then the operating system, the working directory, the `shell:` line and whether this is a container), the version control block, the `text_editor` notes and the shell section (`get_info`, `rmcp_developer.rs:1172`). Each thing is said in one place (`the_developer_text_says_each_thing_once`, `rmcp_developer.rs:4662`):
 
-- What a call returns, the foreground budget and background jobs are in the `shell` and `shell_status` tool descriptions, which go out with the tools on every operating system, and nowhere in the instructions (`background_advice_lives_in_the_tool_descriptions_only`, `rmcp_developer.rs:4517`).
-- The shell section holds only what no other text says: each command runs in its own process, so a directory change does not carry to the next call; the `Accept: text/markdown` hint for fetching web pages; and the guidance for the kind of shell (`shell_tool_instructions`, `rmcp_developer.rs:302`).
-- Inside a git repository the version control block names the branch and how many changes are uncommitted, and forbids history-rewriting or destructive git commands unless the person asks for them (`git_context_block`, `rmcp_developer.rs:208`). It says nothing about committing: the system prompt's rule, commit or push only when the person asks, is the one rule (`no_commit_mandate_in_the_git_block`, `rmcp_developer.rs:4669`).
+- What a call returns, the foreground budget and background jobs are in the `shell` and `shell_status` tool descriptions, which go out with the tools on every operating system, and nowhere in the instructions (`background_advice_lives_in_the_tool_descriptions_only`, `rmcp_developer.rs:4595`).
+- The shell section holds only what no other text says: each command runs in its own process, so a directory change does not carry to the next call; the `Accept: text/markdown` hint for fetching web pages; and the guidance for the kind of shell (`shell_tool_instructions`, `rmcp_developer.rs:360`).
+- Inside a git repository the version control block names the branch and how many changes are uncommitted, and forbids history-rewriting or destructive git commands unless the person asks for them (`git_context_block`, `rmcp_developer.rs:270`). It says nothing about committing: the system prompt's rule, commit or push only when the person asks, is the one rule (`no_commit_mandate_in_the_git_block`, `rmcp_developer.rs:4761`). A chat waits at most two seconds for `git` when it starts, and no other chat waits for it; a slower `git` leaves the block out (`GIT_CONTEXT_LIMIT`, `crates/biorouter-mcp/tests/developer_slow_programs.rs`).
 
 Under a composed prompt the guidance is narrowed to the Developer tools on the chat's roster, so a roster of `shell` alone is not told to wait with `shell_status` (`narrow_developer_guidance`, `crates/biorouter/src/agents/prompt_manager.rs:499`).
 
@@ -164,9 +164,9 @@ Inside a `code_execution__execute_code` script, `shell({ command })` hands the s
 
 | The command | What the script gets |
 | --- | --- |
-| Succeeds | Its output as a string. A printed number, `true` or quoted word is text too: a command that prints 120 returns `"120\n"`, so `.trim()` and `Number(out)` work as on any output (`a_tool_result_is_a_parsed_object_or_array_and_otherwise_its_text`, `code_execution_extension.rs:10046`). Output that a direct call would shorten, over 100 lines or 40,000 characters, still reaches the script whole; the person sees its first and last lines (`process_shell_output`, `crates/biorouter-mcp/src/developer/rmcp_developer.rs:2959`). |
+| Succeeds | Its output as a string. A printed number, `true` or quoted word is text too: a command that prints 120 returns `"120\n"`, so `.trim()` and `Number(out)` work as on any output (`a_tool_result_is_a_parsed_object_or_array_and_otherwise_its_text`, `code_execution_extension.rs:10046`). Output that a direct call would shorten, over 100 lines or 40,000 characters, still reaches the script whole; the person sees its first and last lines (`process_shell_output`, `crates/biorouter-mcp/src/developer/rmcp_developer.rs:3037`). |
 | Succeeds and prints one JSON object or array | The parsed value, so `out.name`, `out[0]`, `Array.isArray(out)` and `out.map(...)` work. Turned into a string, by `String(out)`, `` `${out}` ``, `"" + out` or `JSON.parse(out)` (which converts its argument first), it reads as the command's own text (`parse_result_to_js` and `reads_as_its_text`, `code_execution_extension.rs:2232` and `:2266`). Recorded with `record_result`, walked with `for...in` or passed to the next call, it is exactly the JSON. Only the top-level value reads as text; a nested object is an ordinary one. |
-| Exits non-zero or is ended by a signal | The call throws `Tool error from developer__shell: ` followed by the output and its `[shell: command exited with status N]` or `[shell: command terminated by a signal]` line (`rmcp_developer.rs:1993`; `completed_sub_call_outcome`, `code_execution_extension.rs:4561`). A `try` and `catch` in the script catches it. |
+| Exits non-zero or is ended by a signal | The call throws `Tool error from developer__shell: ` followed by the output and its `[shell: command exited with status N]` or `[shell: command terminated by a signal]` line (`rmcp_developer.rs:2071`; `completed_sub_call_outcome`, `code_execution_extension.rs:4561`). A `try` and `catch` in the script catches it. |
 | Is refused, or prints more than 400,000 characters | The call throws, naming `developer__shell` and the reason: `Dispatch error from` for a refusal before the tool runs, such as the secret guard's, and `Tool error from` for the tool's own, such as the foreground `sleep` rule or the output limit. Over that limit the error says that the command has already run and names the file that holds all of its output (`code_execution_extension.rs:4941` and `:4923`). |
 
 With `background: true`, a job that keeps running returns a structured `{job_id, kind, log_path}` to the script. A job that ends within two seconds reports its outcome immediately. An early failure throws like a foreground failure.
@@ -262,7 +262,7 @@ runs, in the foreground and as a background job: the secret guard reads a comman
 interpreter is given and the script files it runs, and refuses one that captures the screen,
 reads which app or window is in front or lists other apps' windows, or fakes clicks or key
 presses (`Reason::Desktop`, `crates/biorouter-mcp/src/secret_guard/resolve.rs:192`; checked at
-`crates/biorouter-mcp/src/developer/rmcp_developer.rs:1871`). The refusal names no capability and
+`crates/biorouter-mcp/src/developer/rmcp_developer.rs:1949`). The refusal names no capability and
 tells the model to tell the person, who can run the command in a terminal. Opening a file or an
 app, notifications, the clipboard, and installing, finding or testing these tools stay allowed
 ([Screen, front app and fake input](../../security/secret-guard.md#screen-front-app-and-fake-input)).

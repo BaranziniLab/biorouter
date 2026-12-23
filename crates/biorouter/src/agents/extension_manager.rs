@@ -34,6 +34,7 @@ use super::tool_errors::InnerRefusal;
 use super::tool_execution::ToolCallResult;
 use super::types::SharedProvider;
 use crate::agents::extension::{Envs, ProcessExit};
+use crate::agents::extension_limit::ExtensionLimit;
 use crate::agents::extension_malware_check;
 use crate::agents::mcp_client::{AskingServer, McpClient, McpClientBox, McpClientTrait, McpMeta};
 use crate::agents::mcp_pool::{PooledEntry, SharedMcpPool};
@@ -652,6 +653,12 @@ pub struct ExtensionsPromptView {
 
 pub struct ExtensionManager {
     client_extensions_only: bool,
+    /// The only extensions this manager may load, or `None` for no limit.
+    limit: Option<Arc<ExtensionLimit>>,
+    /// This chat's extensions that are not loaded now: switched off in the
+    /// profile, outside the limit, or failed to start. A roster write keeps
+    /// them, so reopening the chat elsewhere still finds its own choices.
+    held_back: Mutex<Vec<ExtensionConfig>>,
     pub computer_use: Arc<crate::security::computer_use::ComputerUseConsent>,
     /// BB-17: the Biorouter Browser's two grants for this chat.
     pub browser_use: Arc<crate::security::browser_use::BrowserUseConsent>,
@@ -2779,6 +2786,8 @@ impl ExtensionManager {
     ) -> Self {
         Self {
             client_extensions_only: false,
+            limit: None,
+            held_back: Mutex::default(),
             extensions: Mutex::new(HashMap::new()),
             context: PlatformExtensionContext {
                 extension_manager: None,
@@ -2816,6 +2825,40 @@ impl ExtensionManager {
     pub(super) fn with_client_extensions_only(mut self) -> Self {
         self.client_extensions_only = true;
         self
+    }
+
+    pub(super) fn with_extension_limit(mut self, limit: Option<Arc<ExtensionLimit>>) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    /// Refuse an extension the limit does not name. Every add from the profile, the chat
+    /// or the model asks it. A client's own servers and an app's in-process ones do not.
+    pub(super) fn within_limit(&self, config: &ExtensionConfig) -> Result<(), String> {
+        match &self.limit {
+            Some(limit) if !limit.allows(config) => Err(ExtensionLimit::refusal(&config.name())),
+            _ => Ok(()),
+        }
+    }
+
+    /// Remember `configs` as this chat's, though they are not loaded.
+    pub async fn hold_back(&self, configs: Vec<ExtensionConfig>) {
+        *self.held_back.lock().await = configs;
+    }
+
+    /// The roster to save for this chat: what is loaded, and what is its own but held back.
+    pub(super) async fn roster_to_save(&self) -> Vec<ExtensionConfig> {
+        let mut roster = self.get_extension_configs().await;
+        let loaded: HashSet<String> = roster.iter().map(ExtensionConfig::key).collect();
+        roster.extend(
+            self.held_back
+                .lock()
+                .await
+                .iter()
+                .filter(|config| !loaded.contains(&config.key()))
+                .cloned(),
+        );
+        roster
     }
 
     /// The chat's pinned install archives and allowed retries.
@@ -3320,6 +3363,8 @@ impl ExtensionManager {
                 "Only client MCP servers are allowed".into(),
             ));
         }
+        self.within_limit(&config)
+            .map_err(ExtensionError::ConfigError)?;
         let incoming = config.key();
         // A worklist, not recursion: an add can evict entries of a renamed
         // extension that were loaded through the projection, and each is
@@ -3964,7 +4009,7 @@ impl ExtensionManager {
         // J-P03: asked under the lock the insert takes, so a seal set while
         // this call waited cannot be passed.
         let mut extensions = self.extensions.lock().await;
-        if self.client_extensions_only {
+        if self.client_extensions_only || self.within_limit(&config).is_err() {
             return;
         }
         if self.is_sealed() {
@@ -4241,6 +4286,10 @@ impl ExtensionManager {
         }
         extensions.remove(&sanitized_name);
         drop(extensions);
+        self.held_back
+            .lock()
+            .await
+            .retain(|config| normalize(&config.key()) != sanitized_name);
         self.invalidate_tools_cache_and_bump_version().await;
         Ok(())
     }

@@ -6,9 +6,10 @@ use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
         CallToolResult, CancelledNotificationParam, Content, ErrorCode, ErrorData,
-        GetPromptRequestParams, GetPromptResult, Implementation, ListPromptsResult, LoggingLevel,
-        LoggingMessageNotificationParam, PaginatedRequestParams, ProgressToken, Prompt,
-        PromptArgument, PromptMessage, PromptMessageRole, Role, ServerCapabilities, ServerInfo,
+        GetPromptRequestParams, GetPromptResult, Implementation, InitializeRequestParams,
+        ListPromptsResult, LoggingLevel, LoggingMessageNotificationParam, PaginatedRequestParams,
+        ProgressToken, Prompt, PromptArgument, PromptMessage, PromptMessageRole, Role,
+        ServerCapabilities, ServerInfo,
     },
     schemars::JsonSchema,
     service::{NotificationContext, RequestContext},
@@ -20,9 +21,11 @@ use std::{
     env::join_paths,
     ffi::OsString,
     future::Future,
-    io::Cursor,
+    io::{Cursor, Read as _},
     path::{Path, PathBuf},
+    process::Stdio,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use tokio::{
@@ -56,7 +59,6 @@ use super::text_editor::{
 use super::undo_history::{self, FileHistory};
 use crate::file_access::{absolute_file_path, file_error, EditorAccess, EditorPath};
 use biorouter_sandbox::bounded_fs::{AccessMode, BoundedFs};
-use std::time::Duration;
 
 /// The `_meta` key Biorouter's MCP client writes the dispatching chat's id
 /// under, on every tool call (`McpMeta` / `session_context::SESSION_ID_HEADER`
@@ -198,35 +200,91 @@ fn with_progress_token(
     data
 }
 
+/// How long the `git` calls of [`git_context_block`] may take together when a server starts. The
+/// chat waits for them, so a slower `git` (a network home folder, a very large repository, a
+/// loaded computer) costs the chat its git lines and no more time.
+const GIT_CONTEXT_LIMIT: Duration = Duration::from_secs(2);
+
+/// `git` had not answered at the deadline.
+struct GitTooSlow;
+
+/// What `git` prints in `cwd`, trimmed, or `None` when it cannot be started or fails. One that
+/// is still running at `deadline` is ended.
+fn git_output(cwd: &Path, args: &[&str], deadline: Instant) -> Result<Option<String>, GitTooSlow> {
+    if Instant::now() >= deadline {
+        return Err(GitTooSlow);
+    }
+    let mut command = std::process::Command::new("git");
+    command
+        .args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    crate::developer::shell::strip_daemon_private_env_std(&mut command);
+    crate::developer::shell::no_console_window_std(&mut command);
+    let Ok(mut child) = command.spawn() else {
+        return Ok(None);
+    };
+    // Read on a thread of its own: `git` stops for good at a full pipe that nobody reads, and a
+    // program it started can keep the pipe open after it.
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let stdout = child.stdout.take();
+    let _ = std::thread::Builder::new().spawn(move || {
+        let mut printed = Vec::new();
+        let read = stdout.map(|mut stdout| stdout.read_to_end(&mut printed));
+        let _ = sender.send(matches!(read, Some(Ok(_))).then_some(printed));
+    });
+    let finished = receiver
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .ok()
+        .and_then(|printed| loop {
+            // Its output is closed, so it is ending.
+            match child.try_wait() {
+                Ok(Some(status)) => break Some((printed, status)),
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                _ => break None,
+            }
+        });
+    let Some((printed, status)) = finished else {
+        let _ = child.kill();
+        // Collected on a thread of its own: a process held in a disk or network call ends only
+        // when that call returns.
+        let _ = std::thread::Builder::new().spawn(move || child.wait());
+        return Err(GitTooSlow);
+    };
+    Ok(printed
+        .filter(|_| status.success())
+        .map(|printed| String::from_utf8_lossy(&printed).trim().to_string()))
+}
+
 /// Build a git context + version-control policy block for the extension
 /// instructions. If `cwd` is inside a git work tree, the agent is told the
 /// current branch and how many files are uncommitted, plus one rule forbidding
 /// destructive history ops without an explicit request. It says nothing about
 /// committing: the system prompt's rule (commit or push only when the user asks)
-/// is the one rule. Outside a repo this returns an empty string so it adds no
-/// noise to non-versioned tasks.
-fn git_context_block(cwd: &std::path::Path) -> String {
-    let git = |args: &[&str]| -> Option<String> {
-        let mut command = std::process::Command::new("git");
-        command.args(args).current_dir(cwd);
-        crate::developer::shell::strip_daemon_private_env_std(&mut command);
-        crate::developer::shell::no_console_window_std(&mut command);
-        let out = command.output().ok()?;
-        if !out.status.success() {
-            return None;
-        }
-        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
-    };
+/// is the one rule. Outside a repo, or when `git` takes longer than `limit`,
+/// this returns an empty string.
+fn git_context_block(cwd: &Path, limit: Duration) -> String {
+    git_context_lines(cwd, Instant::now() + limit).unwrap_or_default()
+}
+
+fn git_context_lines(cwd: &Path, deadline: Instant) -> Result<String, GitTooSlow> {
+    let git = |args: &[&str]| git_output(cwd, args, deadline);
 
     // Only emit anything when we're actually inside a work tree.
-    match git(&["rev-parse", "--is-inside-work-tree"]).as_deref() {
-        Some("true") => {}
-        _ => return String::new(),
+    if git(&["rev-parse", "--is-inside-work-tree"])?.as_deref() != Some("true") {
+        return Ok(String::new());
     }
 
     let branch =
-        git(&["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "unknown".to_string());
-    let dirty = git(&["status", "--porcelain"])
+        git(&["rev-parse", "--abbrev-ref", "HEAD"])?.unwrap_or_else(|| "unknown".to_string());
+    // Without `--no-optional-locks`, `git status` holds the repository's `index.lock` while it
+    // works. Ended at the deadline it would leave that file behind, and every later `git add` or
+    // `git commit` of the person's would refuse to run.
+    let dirty = git(&["--no-optional-locks", "status", "--porcelain"])?
         .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
         .unwrap_or(0);
     let dirty_str = if dirty == 0 {
@@ -235,14 +293,14 @@ fn git_context_block(cwd: &std::path::Path) -> String {
         format!("{dirty} uncommitted change(s)")
     };
 
-    formatdoc! {r#"
+    Ok(formatdoc! {r#"
 
         Version control (this directory is a git repository):
         - git: branch {branch}, {dirty_str}
         - Never run history-rewriting or destructive git commands (`git reset --hard`,
           `git push --force`, `git clean -fd`, `git rebase`, branch deletion) unless the
           user explicitly asks for them.
-    "#}
+    "#})
 }
 
 /// The opening of the Developer instructions: what the capability is for, then
@@ -1093,6 +1151,23 @@ pub struct DeveloperServer {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for DeveloperServer {
+    /// The default steps, with [`Self::get_info`] off the async thread: it runs `git`, and every
+    /// chat in the process shares the async threads.
+    async fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ServerInfo, ErrorData> {
+        if context.peer.peer_info().is_none() {
+            context.peer.set_peer_info(request);
+        }
+        let server = self.clone();
+        tokio::task::spawn_blocking(move || server.get_info())
+            .await
+            .map_err(|error| ErrorData::internal_error(error.to_string(), None))
+    }
+
+    /// Blocks while `git` runs, for [`GIT_CONTEXT_LIMIT`] at most.
     #[allow(clippy::too_many_lines)]
     fn get_info(&self) -> ServerInfo {
         // Get base instructions and working directory. Report the base the tools
@@ -1175,7 +1250,10 @@ impl ServerHandler for DeveloperServer {
 
         let shell_tool_desc = shell_tool_instructions(shell_kind());
 
-        let git_desc = cwd.as_deref().map(git_context_block).unwrap_or_default();
+        let git_desc = cwd
+            .as_deref()
+            .map(|cwd| git_context_block(cwd, GIT_CONTEXT_LIMIT))
+            .unwrap_or_default();
 
         let instructions =
             format!("{base_instructions}{git_desc}{editor_description}\n{shell_tool_desc}");
@@ -4662,19 +4740,28 @@ mod tests {
         }
     }
 
+    /// Enough for `git` on a very loaded computer.
+    const GIT_TEST_LIMIT: Duration = Duration::from_secs(60);
+
+    fn run_git(folder: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(folder)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+    }
+
     /// The system prompt's rule is to commit only when the user asks, so the git
     /// block keeps the branch and the destructive-git rule and asks for no
     /// commit.
     #[test]
     fn no_commit_mandate_in_the_git_block() {
         let repo = tempfile::tempdir().unwrap();
-        let init = std::process::Command::new("git")
-            .args(["init", "-q"])
-            .current_dir(repo.path())
-            .output()
-            .expect("git runs");
-        assert!(init.status.success(), "git init failed");
-        let block = git_context_block(repo.path());
+        run_git(repo.path(), &["init", "-q"]);
+        let block = git_context_block(repo.path(), GIT_TEST_LIMIT);
         assert!(
             block.contains("Version control (this directory is a git repository)"),
             "{block}"
@@ -4687,6 +4774,52 @@ mod tests {
                 "the git block asks for a commit: {line}"
             );
         }
+    }
+
+    /// The git lines word for word, in a clean repository and with a list of changes longer than
+    /// a pipe holds, and none at all outside a repository or once the time is up. Asking must not
+    /// write the repository's index: a `git` ended while it does leaves `index.lock` behind.
+    #[test]
+    fn the_git_block_says_the_branch_and_the_changes_and_writes_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let repo = folder.path();
+        assert_eq!(git_context_block(repo, GIT_TEST_LIMIT), "");
+
+        run_git(repo, &["init", "-q"]);
+        run_git(repo, &["symbolic-ref", "HEAD", "refs/heads/work"]);
+        let tracked = repo.join("tracked.txt");
+        std::fs::write(&tracked, "one\n").unwrap();
+        run_git(repo, &["add", "tracked.txt"]);
+        run_git(repo, &["commit", "-q", "-m", "one"]);
+        let block = |changes: &str| {
+            format!(
+                "\nVersion control (this directory is a git repository):\n\
+                 - git: branch work, {changes}\n\
+                 - Never run history-rewriting or destructive git commands (`git reset --hard`,\n  \
+                 `git push --force`, `git clean -fd`, `git rebase`, branch deletion) unless the\n  \
+                 user explicitly asks for them.\n"
+            )
+        };
+        assert_eq!(git_context_block(repo, GIT_TEST_LIMIT), block("clean"));
+
+        // The same contents at another time: `git status` alone would write the index again.
+        let earlier = std::time::SystemTime::now() - Duration::from_secs(3600);
+        let file = std::fs::File::options().write(true).open(&tracked).unwrap();
+        file.set_modified(earlier).unwrap();
+        drop(file);
+        let index = std::fs::read(repo.join(".git/index")).unwrap();
+        for n in 0..1500 {
+            std::fs::write(repo.join(format!("{n:0>60}")), "").unwrap();
+        }
+        assert_eq!(
+            git_context_block(repo, GIT_TEST_LIMIT),
+            block("1500 uncommitted change(s)")
+        );
+        assert!(
+            std::fs::read(repo.join(".git/index")).unwrap() == index,
+            "reading the changes wrote the repository's index"
+        );
+        assert_eq!(git_context_block(repo, Duration::ZERO), "");
     }
 
     /// The Developer text mentions no window or screen tools; it has none.

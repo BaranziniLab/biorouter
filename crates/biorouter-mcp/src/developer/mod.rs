@@ -1,5 +1,6 @@
 pub mod analyze;
 mod background;
+pub use background::stopped_jobs_still_run;
 mod editor_models;
 pub mod jail;
 mod lang;
