@@ -3,16 +3,17 @@ import { Button } from './ui/button';
 import { Disclosure } from './ui/disclosure';
 import { AlertTriangle } from './icons/app-icons';
 import { errorMessage } from '../utils/conversionUtils';
+import { errorKind, errorTrace, withoutQuery } from '../utils/logText';
 
 // Capture unhandled promise rejections
 window.addEventListener('unhandledrejection', (event) => {
-  window.electron?.logInfo?.(`[UNHANDLED REJECTION] ${event.reason}`);
+  window.electron?.logInfo?.(`[UNHANDLED REJECTION] ${errorTrace(event.reason)}`);
 });
 
 // Capture global errors
 window.addEventListener('error', (event) => {
   window.electron?.logInfo?.(
-    `[GLOBAL ERROR] ${event.message} at ${event.filename}:${event.lineno}:${event.colno}`
+    `[GLOBAL ERROR] ${errorKind(event.error)} at ${withoutQuery(event.filename)}:${event.lineno}:${event.colno}`
   );
 });
 
@@ -85,7 +86,9 @@ export class ErrorBoundary extends React.Component<
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     // Send error to main process
-    window.electron?.logInfo?.(`[ERROR] ${error.toString()}\n${errorInfo.componentStack}`);
+    window.electron?.logInfo?.(
+      `[ERROR] ${errorKind(error)}\n${withoutQuery(errorInfo.componentStack ?? '')}`
+    );
   }
 
   render() {

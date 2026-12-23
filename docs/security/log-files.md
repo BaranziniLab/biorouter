@@ -69,6 +69,12 @@ with the line `{"biorouter_log_format":2}`, and
 remove the older ones sooner than Biorouter does, see
 [How long the files stay](#how-long-the-files-stay).
 
+The desktop app also keeps a log of its own, `main.log`, in the `logs` folder of its application data. It
+holds what the app did and what the daemon printed, and it gives a message's length, a link's kind or host
+and an error's class or code in place of the text. A line from before version 1.96.1 can hold the first
+message of a new window, or a whole link with a shared chat's address, a workflow or an extension's
+settings in it.
+
 `RUST_LOG` replaces the default filter. With a wide setting such as `RUST_LOG=debug`, libraries that
 Biorouter uses write lines of their own, and some of those quote messages. Remove the setting when
 you are done, and treat the logs from that time as you would the chats.
@@ -114,6 +120,9 @@ delete the `server` and `cli` folders and the `llm_request` files.
   in `Unreadable`. `error_kind` cannot name a string, and writes `unknown`.
 - Write with `tracing`, never `println!` or `eprintln!`. The desktop app keeps what the daemon prints in
   a log of its own. A panic prints its message there, so do not put a person's text in one.
+- In the desktop app, use `errorKind`, `errorTrace` and `linkForLog` from
+  `ui/desktop/src/utils/logText.ts`. `mainLog.sourceGuard.test.ts` in the same folder reads every log
+  call of the main process and refuses one that writes a text, a whole link, a setting or a caught error.
 - Change `FORMAT_LINE` in the same file when what a log may hold changes. Diagnostics then leaves out
   the logs written before.
 - `#[instrument]` records every argument it is not told to skip, on every line written while the

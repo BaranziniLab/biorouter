@@ -23,6 +23,7 @@
 import { createHash } from 'crypto';
 import { createReadStream } from 'fs';
 import * as fs from 'fs/promises';
+import { errorKind } from './logText';
 
 /** One HTTP response for one part of the file, redirects already followed. */
 export interface PartResponse {
@@ -320,7 +321,7 @@ export async function downloadWithResume(options: ResumableDownloadOptions): Pro
         retryDelaysMs[Math.min(attemptsWithoutProgress - 1, retryDelaysMs.length - 1)] ?? 0;
       log(
         `Download interrupted at ${received}${total !== null ? ` of ${total}` : ''} bytes ` +
-          `(${errorText(error)}); resuming in ${delay} ms`
+          `(${errorKind(error)}); resuming in ${delay} ms`
       );
       await sleep(delay, signal);
     }

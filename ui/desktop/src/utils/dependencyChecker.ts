@@ -17,6 +17,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as fs from 'fs';
 import log from './logger';
+import { errorKind, errorTrace } from './logText';
 import { getBiorouterCliBinaryPath } from '../biorouterd';
 import { biorouterVersion } from './biorouterVersion';
 
@@ -651,7 +652,10 @@ async function checkViaBundledCli(): Promise<DependencyInfo[] | null> {
       required: d.required ?? true,
     }));
   } catch (err) {
-    log.warn('[DependencyChecker] bundled CLI check unavailable, using native probes:', err);
+    log.warn(
+      '[DependencyChecker] bundled CLI check unavailable, using native probes:',
+      errorKind(err)
+    );
     return null;
   }
 }
@@ -860,7 +864,7 @@ export function registerDependencyIpcHandlers(): void {
       const extra = await Promise.all([...new Set(asked)].map(checkOnRequestDependency));
       return [...deps, ...extra];
     } catch (err) {
-      log.error('[DependencyChecker] check error:', err);
+      log.error('[DependencyChecker] check error:', errorTrace(err));
       return [];
     }
   });
@@ -957,7 +961,7 @@ export function setupDependencyChecker(delayMs = 4000): void {
         );
         broadcastStartupResults(deps);
       } catch (err) {
-        log.error('[DependencyChecker] startup check error:', err);
+        log.error('[DependencyChecker] startup check error:', errorTrace(err));
       }
     })();
   }, delayMs);
@@ -975,6 +979,6 @@ export async function triggerDependencyCheck(window: BrowserWindow): Promise<voi
     }
   } catch (err) {
     if (manualCheckWindows.get(window) === request) manualCheckWindows.delete(window);
-    log.error('[DependencyChecker] manual check error:', err);
+    log.error('[DependencyChecker] manual check error:', errorTrace(err));
   }
 }

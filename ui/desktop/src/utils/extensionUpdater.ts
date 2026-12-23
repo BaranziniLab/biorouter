@@ -5,6 +5,7 @@ import { readBoundedResponse } from './boundedDownload';
 import { createHash, createHmac, randomBytes } from 'crypto';
 import { readCheckedZip, type CheckedZip } from './safeZip';
 import log from './logger';
+import { errorKind, errorTrace } from './logText';
 import { isRegistryDocument, type RegistryFetchResult } from './registryCache';
 import {
   checkBundleManifest,
@@ -130,14 +131,14 @@ async function loadUpdateRegistry(signal: AbortSignal): Promise<unknown> {
       if (result && isRegistryDocument(result.registry)) return result.registry;
       log.warn(
         '[ExtensionUpdater] The marketplace catalog could not be read; using the one bundled with the app.',
-        result?.error ?? ''
+        result?.error ? errorKind(result.error) : ''
       );
     } catch (err) {
       // The app is quitting: the run ends here, with nothing to warn about.
       if (signal.aborted) throw err;
       log.warn(
         '[ExtensionUpdater] The marketplace catalog could not be read; using the one bundled with the app.',
-        (err as Error).message
+        errorKind(err)
       );
     }
   }
@@ -423,10 +424,7 @@ async function checkExtensionUpdate(
     });
   } catch (err) {
     if (signal.aborted) throw err;
-    log.warn(
-      `[ExtensionUpdater] Cannot fetch release for ${manifest.name}:`,
-      (err as Error).message
-    );
+    log.warn(`[ExtensionUpdater] Cannot fetch release for ${manifest.name}:`, errorKind(err));
     onFailure?.();
     return null;
   }
@@ -585,7 +583,7 @@ async function applyUpdate(
       pending.get(host.id)?.delete(info.installKey);
     }
     const error = (err instanceof Error && err.message) || 'The extension update failed.';
-    log.error(`[ExtensionUpdater] Failed to update ${info.name}:`, error);
+    log.error(`[ExtensionUpdater] Failed to update ${info.name}:`, errorKind(err));
     send({ type: 'update-error', ext: info.name, error });
     return { error };
   }
@@ -855,7 +853,7 @@ async function checkInstalledExtensionUpdates(
     } catch (err) {
       if (signal.aborted) throw err;
       // Network/parse error — skip silently (offline fallback)
-      log.warn(`[ExtensionUpdater] Skipping ${extension.manifest.name}:`, (err as Error).message);
+      log.warn(`[ExtensionUpdater] Skipping ${extension.manifest.name}:`, errorKind(err));
       continue;
     }
 
@@ -970,7 +968,9 @@ export function scheduleExtensionUpdateCheck(delayMs = 15_000): void {
   if (quitting) return;
   const timer = setTimeout(() => {
     scheduledChecks.delete(timer);
-    runExtensionUpdateCheck().catch((err) => log.error('[ExtensionUpdater] Unhandled error:', err));
+    runExtensionUpdateCheck().catch((err) =>
+      log.error('[ExtensionUpdater] Unhandled error:', errorTrace(err))
+    );
   }, delayMs);
   scheduledChecks.add(timer);
 }

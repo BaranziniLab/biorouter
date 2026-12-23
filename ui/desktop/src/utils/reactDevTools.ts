@@ -1,5 +1,6 @@
 import type { Session } from 'electron';
 import type { ExtensionReference, InstallExtensionOptions } from 'electron-devtools-installer';
+import { errorKind } from './logText';
 
 /**
  * React Developer Tools for an unpackaged (development) app, installed so a failure can never
@@ -87,6 +88,6 @@ export async function installReactDevTools(
     await install(reference, { loadExtensionOptions: { allowFileAccess: true }, session });
     log.info('added react dev tools');
   } catch (error) {
-    log.info('failed to install react dev tools:', error);
+    log.info('failed to install react dev tools:', errorKind(error));
   }
 }
