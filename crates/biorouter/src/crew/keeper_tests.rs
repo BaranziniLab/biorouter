@@ -1135,6 +1135,44 @@ async fn a_late_refusal_of_a_silent_bridge_is_final() {
     assert_eq!((view.state, view.reason), expected);
 }
 
+/// A silent bridge ends the dial beside it when it speaks after all, whatever it says. That dial
+/// may have asked the person for something by then, so its marks stay.
+#[tokio::test(start_paused = true)]
+async fn a_dial_cut_by_a_silent_bridge_that_speaks_leaves_its_marks() {
+    for (what, cut_after, kept) in [
+        ("answers", 20 * SECOND, true),
+        ("refuses", 20 * SECOND, true),
+        ("answers", 3 * SECOND, false),
+        ("refuses", 3 * SECOND, false),
+    ] {
+        let bench = Bench::new(&[("a", &["me@lab"])]);
+        minutes(5).await;
+        // The bridge says nothing yet, and neither does the dial beside it.
+        bench.world.set("lab", Host::Dead);
+        bench.clock.step((5 * MINUTE).as_millis() as i64);
+        let asked = || !bench.world.checks.lock().unwrap().is_empty();
+        bench.world.until(|_| asked()).await;
+        bench.world.set("lab", Host::Silent);
+        bench.world.until(|dials| dials.len() == 2).await;
+        tokio::time::sleep(cut_after).await;
+        if what == "answers" {
+            let check = |state: &State| state.links["a"].check.as_ref().unwrap().number;
+            let number = check(&bench.keeper.state().0);
+            bench.keeper.checked("a", number, true);
+            assert_eq!(bench.state_of("a"), LinkState::Connected);
+        } else {
+            bench.keeper.refused("a", Kind::IdentityMismatch);
+            assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+        }
+        tokio::time::sleep(SECOND).await;
+        assert_eq!(bench.world.dials()[1].ending, Ending::Cancelled);
+        let saved = bench.store.read();
+        let login = saved.logins.get("me@lab");
+        let marked = login.is_some_and(|login| login.dialing.is_some());
+        assert_eq!(marked, kept, "{what} after {cut_after:?}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_unverified_workspace_is_tried_for_an_hour() {
     let bench = Bench::new(&[("a", &["me@typo"])]);
