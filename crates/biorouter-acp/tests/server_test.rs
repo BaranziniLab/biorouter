@@ -1181,11 +1181,14 @@ fn test_acp_cancel_leaves_one_cancel_note() {
 /// message must still not reach the model joined to the request that failed.
 #[test]
 fn test_acp_a_failed_prompt_and_the_next_message_are_two_requests() {
-    use biorouter::agents::stopped_turn::{TURN_CUT_OFF_NOTICE, TURN_ENDED_EARLY_NOTICE};
+    use biorouter::agents::stopped_turn::TURN_CUT_OFF_NOTICE;
     use biorouter::session::SessionManager;
 
     const FAILS: &str = "add one line to the lab log";
     const NEXT: &str = "try again";
+    const NOTE: &str = "Note from Biorouter, not from the assistant: this turn ended before it \
+                        finished. No tool call was running then, and every call that ran is \
+                        listed above.";
 
     run_async_test(async {
         let data_dir = tempfile::tempdir().unwrap();
@@ -1238,7 +1241,7 @@ fn test_acp_a_failed_prompt_and_the_next_message_are_two_requests() {
             .filter_map(|message| message["role"].as_str())
             .collect();
         assert_eq!(sides, ["user", "assistant", "user"], "{messages:#?}");
-        assert_eq!(messages[1]["content"], TURN_ENDED_EARLY_NOTICE);
+        assert_eq!(messages[1]["content"], NOTE);
         assert_eq!(messages[2]["content"], NEXT);
 
         let id = chat.lock().unwrap().take().unwrap();
@@ -1250,7 +1253,7 @@ fn test_acp_a_failed_prompt_and_the_next_message_are_two_requests() {
         for row in stored.conversation.unwrap_or_default().messages() {
             let text = row.as_concat_text();
             assert_ne!(text, TURN_CUT_OFF_NOTICE, "Biorouter did not stop");
-            assert!(text != TURN_ENDED_EARLY_NOTICE || !row.is_user_visible());
+            assert!(text != NOTE || !row.is_user_visible());
         }
         drop_mock_server(mock_server).await;
     });

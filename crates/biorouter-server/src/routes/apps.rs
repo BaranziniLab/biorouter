@@ -9257,7 +9257,6 @@ mod tests {
     #[tokio::test]
     async fn a_worker_that_ran_past_its_deadline_was_not_cut_off() {
         use async_trait::async_trait;
-        use biorouter::agents::stopped_turn::{TURN_CUT_OFF_NOTICE, TURN_ENDED_EARLY_NOTICE};
         use biorouter::conversation::message::Message;
         use biorouter::model::ModelConfig;
         use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage, Usage};
@@ -9350,10 +9349,10 @@ mod tests {
             .map(|message| message.as_concat_text())
             .collect();
         let at = |text: &str| request.iter().position(|said| said.contains(text));
-        assert_eq!(at(TURN_CUT_OFF_NOTICE), None, "{request:#?}");
+        assert_eq!(at("Biorouter stopped"), None, "{request:#?}");
         let (old, note, new) = (
             at("count the chairs").expect("the old request"),
-            at(TURN_ENDED_EARLY_NOTICE).expect("a line between the two requests"),
+            at("this turn ended before it finished.").expect("a line between the two requests"),
             at("name a colour").expect("the new request"),
         );
         assert!(old < note && note < new, "{request:#?}");

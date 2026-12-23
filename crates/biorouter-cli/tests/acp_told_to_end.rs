@@ -5,6 +5,8 @@
 //! right after the other, and kills the process after five seconds. By then the commands have to
 //! be gone, and the chat has to say that the turn did not finish. A process that is killed says
 //! nothing, so the next one does. A client that only goes away ends its turn and nothing else.
+//!
+//! The model is also told which commands were running, in a note that the person never sees.
 
 #![cfg(unix)]
 
@@ -17,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::response::IntoResponse;
-use biorouter::agents::stopped_turn::{TURN_CUT_OFF_NOTICE, TURN_ENDED_EARLY_NOTICE};
+use biorouter::agents::stopped_turn::{TURN_CUT_OFF_NOTICE, TURN_STOPPED_NOTICE};
 use biorouter::conversation::message::Message;
 use biorouter::session::SessionManager;
 use biorouter::workspace_services::{
@@ -51,6 +53,13 @@ const RUN_ALL: &str = "Run the commands.";
 const RUN_ONE: &str = "Start the program.";
 const RUN_JOB: &str = "Start the script.";
 const NEXT: &str = "Which program was it?";
+
+/// How the model's notes begin, for the two commands of [`RUN_ALL`] and for none.
+const FOR_THE_MODEL: &str = "Note from Biorouter, not from the assistant: ";
+const STOPPED: &str = "Biorouter stopped while 2 tool calls were running: `developer__shell`. ";
+const ENDED: &str = "this turn ended while 2 tool calls were running: `developer__shell`. ";
+const NONE_RAN: &str = "Biorouter stopped before it finished this turn. No tool call was running \
+                        then, and every call that ran is listed above.";
 
 type Requests = Arc<Mutex<Vec<Value>>>;
 
@@ -157,6 +166,8 @@ async fn pid_in(file: &Path) -> i32 {
 struct Client {
     say: tokio::sync::mpsc::UnboundedSender<String>,
     heard: tokio::sync::mpsc::UnboundedReceiver<String>,
+    /// What it said before it answered.
+    before_answers: String,
 }
 
 impl Client {
@@ -176,7 +187,11 @@ impl Client {
                 let _ = hear.send(line);
             }
         });
-        Self { say, heard }
+        Self {
+            say,
+            heard,
+            before_answers: String::new(),
+        }
     }
 
     async fn socket(address: &str) -> Self {
@@ -202,7 +217,11 @@ impl Client {
                 let _ = hear.send(text.to_string());
             }
         });
-        Self { say, heard }
+        Self {
+            say,
+            heard,
+            before_answers: String::new(),
+        }
     }
 
     fn send(&self, id: u64, method: &str, params: Value) {
@@ -212,6 +231,10 @@ impl Client {
 
     async fn ask(&mut self, id: u64, method: &str, params: Value) -> Value {
         self.send(id, method, params);
+        self.answer(id).await
+    }
+
+    async fn answer(&mut self, id: u64) -> Value {
         let answered = async {
             loop {
                 let line = self.heard.recv().await.expect("biorouter acp still runs");
@@ -219,9 +242,11 @@ impl Client {
                 if message["id"] == id && message.get("method").is_none() {
                     return message["result"].clone();
                 }
+                self.before_answers.push_str(&line);
             }
         };
-        tokio::time::timeout(STEP, answered).await.expect(method)
+        let answer = tokio::time::timeout(STEP, answered).await;
+        answer.unwrap_or_else(|_| panic!("no answer to {id}"))
     }
 
     async fn initialize(&mut self) {
@@ -330,6 +355,23 @@ impl Place {
 
     async fn last_row(&self, chat: &str) -> Message {
         self.rows(chat).await.pop().expect("a stored chat")
+    }
+
+    /// The person reads this sentence and not the model's note, in a client that opens the chat
+    /// again and in an export of it.
+    async fn the_person_reads_only(&self, sentence: &str, chat: &str) {
+        let mut acp = self.start(None).await;
+        self.load(&mut acp, chat).await;
+        let mut export = self.command(env!("CARGO_BIN_EXE_biorouter").as_ref());
+        export.args(["session", "export", "--session-id", chat]);
+        let exported = export.output().await.unwrap();
+        assert!(exported.status.success(), "{exported:?}");
+        let exported = String::from_utf8(exported.stdout).unwrap();
+        for read in [acp.client.before_answers, exported] {
+            assert!(read.contains(RUN_ALL), "{read}");
+            assert_eq!(read.matches(sentence).count(), 1, "{read}");
+            assert!(!read.contains(FOR_THE_MODEL.trim()), "{read}");
+        }
     }
 
     /// The store of the chats, opened past Biorouter.
@@ -441,9 +483,20 @@ async fn told_to_end_during_a_turn(socket: Option<&str>) {
         let message: Value = serde_json::from_str(&line).unwrap();
         assert_ne!(message["id"], 3, "the prompt was answered: {message}");
     }
-    let last = place.last_row(&chat).await;
-    assert_eq!(last.as_concat_text().trim(), TURN_CUT_OFF_NOTICE);
-    assert!(last.is_agent_visible() && last.is_user_visible());
+    let mut rows = place.rows(&chat).await;
+    let person = rows.pop().unwrap();
+    assert_eq!(person.as_concat_text(), TURN_CUT_OFF_NOTICE);
+    assert!(person.is_user_visible() && !person.is_agent_visible());
+    let model = rows.pop().unwrap();
+    let note = model.as_concat_text();
+    assert!(
+        note.starts_with(&format!("{FOR_THE_MODEL}{STOPPED}")),
+        "{note}"
+    );
+    assert!(model.is_agent_visible() && !model.is_user_visible());
+    place
+        .the_person_reads_only(TURN_CUT_OFF_NOTICE, &chat)
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -492,9 +545,40 @@ async fn after_a_kill_the_next_process_says_so_before_the_next_message() {
     let mut acp = place.start(None).await;
     started.0.push(acp.group);
     place.load(&mut acp, &chat).await;
+    place.the_next_requests_have(&mut acp, &chat, STOPPED).await;
     place
-        .the_next_requests_have(&mut acp, &chat, TURN_CUT_OFF_NOTICE)
+        .the_person_reads_only(TURN_CUT_OFF_NOTICE, &chat)
         .await;
+}
+
+/// Nobody answers whether the commands may run, and then the process is killed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn commands_that_wait_for_approval_did_not_run() {
+    let place = Place::new().await;
+    let mut command = place.command(env!("CARGO_BIN_EXE_biorouter").as_ref());
+    command.arg("acp").env("BIOROUTER_MODE", "approve");
+    let mut acp = Server::run(command, None).await;
+    let mut started = Started(vec![acp.group]);
+    let chat = place.new_chat(&mut acp).await;
+    acp.client.send(3, "session/prompt", prompt(&chat, RUN_ALL));
+    let asked = async {
+        while let Some(line) = acp.client.heard.recv().await {
+            if line.contains("session/request_permission") {
+                return;
+            }
+        }
+        panic!("the server ended");
+    };
+    tokio::time::timeout(STEP, asked).await.expect("it asks");
+    acp.child.kill().await.unwrap();
+
+    let mut acp = place.start(None).await;
+    started.0.push(acp.group);
+    place.load(&mut acp, &chat).await;
+    place
+        .the_next_requests_have(&mut acp, &chat, NONE_RAN)
+        .await;
+    assert!(!place.folder.join("foreground.pid").exists(), "premise");
 }
 
 /// The store takes nothing while the process ends, as when another process writes to it for
@@ -522,8 +606,32 @@ async fn a_note_that_could_not_be_stored_in_time_comes_with_the_next_message() {
     let mut acp = place.start(None).await;
     started.0.push(acp.group);
     place.load(&mut acp, &chat).await;
+    place.the_next_requests_have(&mut acp, &chat, STOPPED).await;
     place
-        .the_next_requests_have(&mut acp, &chat, TURN_CUT_OFF_NOTICE)
+        .the_person_reads_only(TURN_CUT_OFF_NOTICE, &chat)
+        .await;
+}
+
+/// The person cancels the prompt while its commands run, and the server goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_canceled_prompt_names_its_commands_to_the_model() {
+    let place = Place::new().await;
+    let mut acp = place.start(None).await;
+    let mut started = Started(vec![acp.group]);
+    let chat = place.new_chat(&mut acp).await;
+    acp.client.send(3, "session/prompt", prompt(&chat, RUN_ALL));
+    started.0.push(place.group_in("foreground.pid").await);
+    started.0.push(place.group_in("background.pid").await);
+    let cancel = json!({"jsonrpc": "2.0", "method": "session/cancel",
+        "params": {"sessionId": chat}});
+    acp.client.say.send(cancel.to_string()).unwrap();
+    assert_eq!(acp.client.answer(3).await["stopReason"], "cancelled");
+
+    place.the_next_requests_have(&mut acp, &chat, ENDED).await;
+    let last = place.requests.lock().unwrap().last().unwrap().to_string();
+    assert_eq!(last.matches(TURN_STOPPED_NOTICE).count(), 1, "{last}");
+    place
+        .the_person_reads_only(TURN_STOPPED_NOTICE, &chat)
         .await;
 }
 
@@ -549,14 +657,11 @@ async fn a_client_that_goes_away_ends_its_turn_and_not_biorouter() {
     }
     assert!(runs(background), "the server and its background job go on");
     place.load(&mut acp, &chat).await;
-    place
-        .the_next_requests_have(&mut acp, &chat, TURN_ENDED_EARLY_NOTICE)
-        .await;
+    place.the_next_requests_have(&mut acp, &chat, ENDED).await;
     for row in place.rows(&chat).await {
         let text = row.as_concat_text();
         assert_ne!(text.trim(), TURN_CUT_OFF_NOTICE);
-        let note = text.trim() == TURN_ENDED_EARLY_NOTICE;
-        assert!(!(note && row.is_user_visible()), "{row:?}");
+        assert!(!(text.contains(ENDED) && row.is_user_visible()), "{row:?}");
     }
 }
 

@@ -5,7 +5,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Message } from '../../api';
 import ProgressiveMessageList from '../ProgressiveMessageList';
 import { ChatTurnStopped } from './ChatTurnStopped';
-import { TURN_CUT_OFF_NOTICE } from './turnStoppedNotice';
 
 /** vitest runs with `ui/desktop` as its root — the idiom `BaseChat.privacy.test.tsx` uses. */
 const read = (...p: string[]) => readFileSync(path.join(process.cwd(), ...p), 'utf8');
@@ -147,19 +146,33 @@ describe('the stored cancel note', () => {
     expect(line.closest('[data-testid="message-container"]')?.querySelector('button')).toBeNull();
   });
 
-  // Alone, as the new paragraph it is stored as after half a reply, and in its first words,
-  // which are still the ones the person reads.
-  const CUT_OFF = 'Biorouter stopped before it finished this turn. Some of its steps may have run.';
-  it.each([TURN_CUT_OFF_NOTICE, `\n\n${TURN_CUT_OFF_NOTICE}`, CUT_OFF])(
-    'draws the note of a turn Biorouter cut off the same way (%j)',
-    async (stored) => {
-      const { transcriptEndsStopped } = await import('./turnStoppedNotice');
-      const cutOff = { ...note, content: [{ type: 'text', text: stored }] } as Message;
-      expect(transcriptEndsStopped([question, halfReply, cutOff])).toBe(true);
+  // Alone, and as the new paragraph it is stored as after half a reply. Shared with the model
+  // in chats from an earlier version. Now the model has a row of its own before it.
+  const forTheModel = {
+    ...note,
+    id: 'for-the-model',
+    content: [{ type: 'text', text: 'Note from Biorouter, not from the assistant: it stopped.' }],
+    metadata: { userVisible: false, agentVisible: true },
+  } as Message;
+  it.each([
+    ['', [forTheModel], false],
+    ['\n\n', [forTheModel], false],
+    ['', [], true],
+  ])(
+    'draws the note of a turn Biorouter cut off the same way (%j, %#)',
+    async (opens, before, agentVisible) => {
+      const { TURN_CUT_OFF_NOTICE, transcriptEndsStopped } = await import('./turnStoppedNotice');
+      const cutOff = {
+        ...note,
+        content: [{ type: 'text', text: `${opens}${TURN_CUT_OFF_NOTICE}` }],
+        metadata: { userVisible: true, agentVisible },
+      } as Message;
+      const messages = [question, halfReply, ...before, cutOff];
+      expect(transcriptEndsStopped(messages)).toBe(true);
 
       render(
         <ProgressiveMessageList
-          messages={[question, halfReply, cutOff]}
+          messages={messages}
           onRunInTerminal={null}
           chat={{ sessionId: 'stored-cut-off-note' }}
           toolCallNotifications={new Map()}
@@ -172,8 +185,9 @@ describe('the stored cancel note', () => {
       );
 
       const line = screen.getByTestId('chat-turn-stopped');
-      expect(line.textContent).toBe(CUT_OFF);
-      expect(screen.getAllByText(CUT_OFF)).toHaveLength(1);
+      expect(line).toHaveTextContent(TURN_CUT_OFF_NOTICE);
+      expect(screen.getAllByText(TURN_CUT_OFF_NOTICE)).toHaveLength(1);
+      expect(screen.queryByText(/not from the assistant/)).toBeNull();
       expect(line.closest('[data-testid="message-container"]')?.querySelector('button')).toBeNull();
     }
   );

@@ -6,6 +6,9 @@
 //! tests drive the real reply loop and look at the messages the next request hands the
 //! provider. A stream that is dropped leaves what a killed process leaves: the rows stored so
 //! far, and nothing after them.
+//!
+//! A call that was running is not among those rows, so the model's note says what is known of
+//! it. The person reads a short sentence instead, and neither reads the other's.
 
 biorouter::sandbox_this_test_binary!();
 
@@ -16,15 +19,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use biorouter::agents::stopped_turn::{
-    TurnEnd, TURN_CUT_OFF_NOTICE, TURN_ENDED_EARLY_NOTICE, TURN_STOPPED_NOTICE,
-};
+use biorouter::agents::stopped_turn::{TurnEnd, TURN_CUT_OFF_NOTICE, TURN_STOPPED_NOTICE};
 use biorouter::agents::usage_limit::{self, ChatLimitOverride};
 use biorouter::agents::{Agent, AgentConfig, AgentEvent, SessionConfig};
 use biorouter::config::permission::PermissionManager;
 use biorouter::config::BioRouterMode;
-use biorouter::conversation::message::Message;
+use biorouter::conversation::message::{ActionRequiredData, Message, MessageContent};
 use biorouter::model::ModelConfig;
+use biorouter::permission::permission_confirmation::PrincipalType;
+use biorouter::permission::{Permission, PermissionConfirmation};
 use biorouter::privacy::SessionClassification;
 use biorouter::providers::base::{
     MessageStream, Provider, ProviderMetadata, ProviderStreamItem, ProviderUsage, Usage,
@@ -33,9 +36,13 @@ use biorouter::providers::errors::ProviderError;
 use biorouter::session::session_manager::{SessionType, DB_NAME, SESSIONS_FOLDER};
 use biorouter::session::SessionManager;
 use futures::StreamExt;
-use rmcp::model::{CallToolRequestParams, Role, Tool};
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::model::{
+    CallToolRequestParams, CallToolResult, Content, Role, ServerCapabilities, ServerInfo, Tool,
+};
+use rmcp::{tool, tool_handler, tool_router, ErrorData, ServerHandler};
 use tempfile::TempDir;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 use tokio_util::sync::CancellationToken;
 
 /// How long a failing test takes to say so.
@@ -43,6 +50,19 @@ const BOUND: Duration = Duration::from_secs(30);
 
 const OLD: &str = "Count the chairs.";
 const NEW: &str = "Name a colour.";
+
+/// What the model reads when Biorouter ended before the turn did, and when the turn ended early
+/// while Biorouter lived on. Then come the words about its calls.
+const STOPPED: &str = "Biorouter stopped before it finished this turn.";
+const ENDED: &str = "this turn ended before it finished.";
+const NONE_RAN: &str = "No tool call was running then, and every call that ran is listed above.";
+const NOT_KNOWN: &str =
+    "Some of its steps may have run, and a step that was running is not listed above.";
+const WAIT_RAN: &str =
+    "while a call of `chairs__wait` was running. That call came after the calls \
+                        listed above and is not listed, but it had started and may have had \
+                        effects. The assistant must not say that it did not run: it should check, \
+                        or say that it cannot tell.";
 
 #[ctor::ctor]
 fn sandbox_global_config() {
@@ -59,8 +79,8 @@ fn sandbox_global_config() {
 enum Step {
     /// Stream this text, then nothing more.
     Stall(&'static str),
-    /// Call a tool that does not exist, so the turn goes on to another request.
-    Call,
+    /// Call these tools at once ([`Chairs`]). One that does not exist is answered too.
+    Call(&'static [&'static str]),
     /// Refuse the request for good.
     Fail,
 }
@@ -71,6 +91,8 @@ struct Script {
     stalled: mpsc::UnboundedSender<()>,
     /// Whether a title or a summary fails.
     no_summary: AtomicBool,
+    /// Whether it runs tools of its own, as a coding agent does.
+    coding_agent: AtomicBool,
 }
 
 impl Script {
@@ -81,6 +103,7 @@ impl Script {
             seen: Mutex::default(),
             stalled,
             no_summary: AtomicBool::new(false),
+            coding_agent: AtomicBool::new(false),
         };
         (Arc::new(script), reached)
     }
@@ -155,21 +178,26 @@ impl Provider for Script {
         messages: &[Message],
         _tools: &[Tool],
     ) -> Result<MessageStream, ProviderError> {
-        self.seen.lock().unwrap().push(messages.to_vec());
+        let request = {
+            let mut seen = self.seen.lock().unwrap();
+            seen.push(messages.to_vec());
+            seen.len()
+        };
         let step = self.steps.lock().unwrap().pop_front();
         let (reply, stalls) = match step {
             None => (Message::assistant().with_text("Answered."), false),
-            Some(Step::Call) => {
-                let call = CallToolRequestParams {
-                    meta: None,
-                    name: "chairs__count".into(),
-                    arguments: None,
-                    task: None,
-                };
-                (
-                    Message::assistant().with_tool_request("call-1", Ok(call)),
-                    false,
-                )
+            Some(Step::Call(tools)) => {
+                let mut reply = Message::assistant();
+                for (at, tool) in tools.iter().enumerate() {
+                    let call = CallToolRequestParams {
+                        meta: None,
+                        name: (*tool).into(),
+                        arguments: None,
+                        task: None,
+                    };
+                    reply = reply.with_tool_request(format!("call-{request}-{at}"), Ok(call));
+                }
+                (reply, false)
             }
             Some(Step::Stall(text)) => (Message::assistant().with_text(text), true),
             Some(Step::Fail) => {
@@ -217,6 +245,57 @@ impl Provider for Script {
     fn get_name(&self) -> &str {
         "mock-cut-off"
     }
+
+    fn uses_tool_bridge(&self) -> bool {
+        self.coding_agent.load(Ordering::SeqCst)
+    }
+}
+
+/// The chat's tools.
+struct Chairs {
+    tool_router: ToolRouter<Self>,
+    counted: Notify,
+    /// Told when a call waits for ever.
+    waits: mpsc::UnboundedSender<()>,
+}
+
+#[tool_router]
+impl Chairs {
+    fn new(waits: mpsc::UnboundedSender<()>) -> Self {
+        Self {
+            tool_router: Self::tool_router(),
+            counted: Notify::new(),
+            waits,
+        }
+    }
+
+    #[tool(description = "Count the chairs")]
+    async fn count(&self) -> Result<CallToolResult, ErrorData> {
+        self.counted.notify_one();
+        Ok(CallToolResult::success(vec![Content::text("four")]))
+    }
+
+    #[tool(description = "Wait for ever")]
+    async fn wait(&self) -> Result<CallToolResult, ErrorData> {
+        let _ = self.waits.send(());
+        std::future::pending().await
+    }
+
+    #[tool(description = "Wait for a count, then for ever")]
+    async fn wait_after_count(&self) -> Result<CallToolResult, ErrorData> {
+        self.counted.notified().await;
+        self.wait().await
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for Chairs {
+    fn get_info(&self) -> ServerInfo {
+        ServerInfo {
+            capabilities: ServerCapabilities::builder().enable_tools().build(),
+            ..Default::default()
+        }
+    }
 }
 
 struct Chat {
@@ -228,18 +307,22 @@ struct Chat {
 }
 
 /// An agent of a process of its own, over the store in `folder`.
-async fn agent(folder: &Path) -> Agent {
+async fn agent(folder: &Path, mode: BioRouterMode) -> Agent {
     Agent::with_config(AgentConfig::new(
         Arc::new(SessionManager::new(folder.to_path_buf())),
         PermissionManager::instance(),
         None,
-        BioRouterMode::Auto,
+        mode,
     ))
 }
 
 async fn chat(steps: impl IntoIterator<Item = Step>) -> Chat {
+    chat_in(BioRouterMode::Auto, steps).await
+}
+
+async fn chat_in(mode: BioRouterMode, steps: impl IntoIterator<Item = Step>) -> Chat {
     let folder = Arc::new(TempDir::new().unwrap());
-    let agent = agent(folder.path()).await;
+    let agent = agent(folder.path(), mode).await;
     let session = agent
         .config
         .session_manager
@@ -287,13 +370,16 @@ impl Chat {
         self.agent
             .override_system_prompt("You are a test agent.".to_string())
             .await;
+        let chairs = Chairs::new(self.script.stalled.clone());
+        let tools = &self.agent.extension_manager;
+        tools.add_inprocess_server("chairs", chairs).await.unwrap();
     }
 
     /// The same chat opened by another process.
     async fn reopened(&self, steps: impl IntoIterator<Item = Step>) -> Chat {
         let (script, stalled) = Script::new(steps);
         let chat = Chat {
-            agent: agent(self.folder.path()).await,
+            agent: agent(self.folder.path(), BioRouterMode::Auto).await,
             id: self.id.clone(),
             script,
             stalled,
@@ -303,7 +389,7 @@ impl Chat {
         chat
     }
 
-    /// Run a turn until its request stalls, then drop it where it stands.
+    /// Run a turn until its request or one of its calls stalls, then drop it where it stands.
     async fn cut_off(&mut self, prompt: Message, cancel: Option<CancellationToken>) {
         let stream = self
             .agent
@@ -324,7 +410,7 @@ impl Chat {
             }
         })
         .await
-        .expect("the request stalls");
+        .expect("the turn stalls");
         if let Some(cancel) = cancel {
             cancel.cancel();
         }
@@ -368,13 +454,30 @@ impl Chat {
         session.conversation.unwrap_or_default().messages().to_vec()
     }
 
-    /// How many stored rows are a note for a turn that did not finish.
-    async fn notes(&self) -> usize {
+    /// How many stored rows close a turn that did not finish: for the model, and for the
+    /// person.
+    async fn notes(&self) -> (usize, usize) {
         let rows = self.rows().await;
-        let texts = rows.iter().map(|row| row.as_concat_text());
-        texts
-            .filter(|text| [TURN_CUT_OFF_NOTICE, TURN_ENDED_EARLY_NOTICE].contains(&text.trim()))
-            .count()
+        let hidden = |row: &&Message| row.is_agent_visible() && !row.is_user_visible();
+        let shown = |row: &&Message| row.is_user_visible() && !row.is_agent_visible();
+        let says = |row: &Message, words: &str| row.as_concat_text().trim().starts_with(words);
+        (
+            rows.iter()
+                .filter(hidden)
+                .filter(|row| says(row, "Note from Biorouter, not from the assistant: "))
+                .count(),
+            rows.iter()
+                .filter(shown)
+                .filter(|row| says(row, TURN_CUT_OFF_NOTICE))
+                .count(),
+        )
+    }
+
+    /// The file that says whether the chat's last turn finished.
+    fn mark(&self) -> std::path::PathBuf {
+        let marks = self.folder.path().join(SESSIONS_FOLDER).join("open-turns");
+        let mark = std::fs::read_dir(marks).unwrap().next();
+        mark.expect("the chat has a mark").unwrap().path()
     }
 }
 
@@ -386,6 +489,13 @@ fn model(text: &str) -> String {
     format!("agent: {text}")
 }
 
+/// The model's note, with the words about its calls.
+fn note(ended: &str, calls: &str) -> String {
+    model(&format!(
+        "Note from Biorouter, not from the assistant: {ended} {calls}"
+    ))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cut_off_turn_and_the_next_message_are_two_requests() {
     let mut chat = chat([Step::Stall("One, two")]).await;
@@ -394,25 +504,228 @@ async fn a_cut_off_turn_and_the_next_message_are_two_requests() {
     let events = chat.run(says(NEW)).await;
     assert_eq!(
         chat.script.last_request(),
-        [person(OLD), model(TURN_CUT_OFF_NOTICE), person(NEW)]
+        [person(OLD), note(STOPPED, NONE_RAN), person(NEW)]
     );
-    let note = chat.rows().await.into_iter().nth(1).unwrap();
-    assert!(note.is_user_visible() && note.is_agent_visible());
+    // The person reads their own words, in the same place.
+    let rows = chat.rows().await;
+    let read: Vec<_> = rows.iter().filter(|row| row.is_user_visible()).collect();
+    assert_eq!(read[1].as_concat_text(), TURN_CUT_OFF_NOTICE);
+    assert_eq!(read[2].as_concat_text(), NEW);
     // Named to the client, so that its count of the rows agrees with the store's.
-    assert!(events.iter().any(|event| matches!(
-        event,
-        AgentEvent::MessagesPersisted(rows)
-            if rows.iter().any(|row| Some(&row.id) == note.id.as_ref())
-    )));
+    for note in &rows[1..3] {
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::MessagesPersisted(rows)
+                if rows.iter().any(|row| Some(&row.id) == note.id.as_ref())
+        )));
+    }
 
     chat.run(says("And another.")).await;
-    assert_eq!(chat.notes().await, 1, "said once");
+    assert_eq!(chat.notes().await, (1, 1), "said once");
     assert_eq!(chat.script.last_request().len(), 5);
+}
+
+/// The call is not in the chat, and the model must not take that as proof that it never ran.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_was_running_is_named_to_the_model() {
+    let mut chat = chat([Step::Call(&["chairs__wait"])]).await;
+    chat.cut_off(says(OLD), None).await;
+
+    let reopened = chat.reopened([]).await;
+    reopened.run(says(NEW)).await;
+    assert_eq!(
+        reopened.script.last_request(),
+        [
+            person(OLD),
+            note("Biorouter stopped", WAIT_RAN),
+            person(NEW)
+        ]
+    );
+    assert_eq!(chat.notes().await, (1, 1));
+}
+
+/// A process that is told to end says so itself, before it leaves.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_process_that_is_told_to_end_names_the_call_too() {
+    let mut chat = chat([Step::Call(&["chairs__wait"])]).await;
+    chat.cut_off(says(OLD), None).await;
+    let told = chat.agent.record_turn_end(&chat.id, TurnEnd::CutOff).await;
+    assert_eq!(told.unwrap().as_concat_text(), TURN_CUT_OFF_NOTICE);
+    let again = chat.agent.record_turn_end(&chat.id, TurnEnd::CutOff).await;
+    assert_eq!(again, None);
+
+    let reopened = chat.reopened([]).await;
+    reopened.run(says(NEW)).await;
+    assert_eq!(
+        reopened.script.last_request(),
+        [
+            person(OLD),
+            note("Biorouter stopped", WAIT_RAN),
+            person(NEW)
+        ]
+    );
+    assert_eq!(chat.notes().await, (1, 1), "said once");
+}
+
+/// The results of one step are stored together, so a call that has finished is missing with the
+/// one that has not.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_calls_at_once_are_both_named_when_one_has_finished() {
+    let mut chat = chat([Step::Call(&["chairs__count", "chairs__wait_after_count"])]).await;
+    chat.cut_off(says(OLD), None).await;
+    chat.run(says(NEW)).await;
+    let request = chat.script.last_request();
+    assert_eq!(request.len(), 3, "{request:#?}");
+    for words in [
+        "Biorouter stopped while 2 tool calls were running: `chairs__",
+        "`chairs__count`",
+        "`chairs__wait_after_count`",
+        "they had started, some may have finished, and each may have had effects.",
+        "The assistant must not say that they did not run",
+    ] {
+        assert!(request[1].contains(words), "{words}: {request:#?}");
+    }
+}
+
+/// The process ends when the result of a call is in the chat and the next request is not made.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_is_stored_was_not_running() {
+    let chat = chat([Step::Call(&["chairs__count"])]).await;
+    let stream = chat.agent.reply(says(OLD), config(&chat.id), None);
+    let mut stream = stream.await.unwrap();
+    let stored = |rows: Vec<Message>| rows.iter().any(Message::is_tool_response);
+    tokio::time::timeout(BOUND, async {
+        while !stored(chat.rows().await) {
+            stream.next().await.expect("the turn runs").unwrap();
+        }
+    })
+    .await
+    .expect("the result is stored");
+    drop(stream);
+    chat.run(says(NEW)).await;
+    let request = chat.script.last_request();
+    assert_eq!(request.len(), 5, "{request:#?}");
+    assert!(request[2].starts_with("person (result)"), "{request:#?}");
+    assert_eq!(request[3..], [note(STOPPED, NONE_RAN), person(NEW)]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_waits_for_approval_did_not_run() {
+    let mut chat = chat_in(
+        BioRouterMode::Approve,
+        [
+            Step::Call(&["chairs__wait"]),
+            Step::Call(&["chairs__wait"]),
+            Step::Stall("One"),
+        ],
+    )
+    .await;
+    for (prompt, allowed) in [(OLD, false), ("Count them now.", true)] {
+        let stream = chat.agent.reply(says(prompt), config(&chat.id), None);
+        let mut stream = stream.await.unwrap();
+        let stalled = &mut chat.stalled;
+        tokio::time::timeout(BOUND, async {
+            loop {
+                let event = tokio::select! {
+                    biased;
+                    Some(()) = stalled.recv() => return,
+                    event = stream.next() => event.expect("the turn runs").unwrap(),
+                };
+                let AgentEvent::Message(message) = event else {
+                    continue;
+                };
+                let Some(id) = asks_to_run(&message) else {
+                    continue;
+                };
+                if !allowed {
+                    return;
+                }
+                let confirmation = PermissionConfirmation {
+                    principal_type: PrincipalType::Tool,
+                    permission: Permission::AllowOnce,
+                };
+                chat.agent.handle_confirmation(id, confirmation).await;
+            }
+        })
+        .await
+        .expect("the call waits");
+    }
+    chat.cut_off(says(NEW), None).await;
+    assert_eq!(
+        chat.script.last_request(),
+        [
+            person(OLD),
+            note(STOPPED, NONE_RAN),
+            person("Count them now."),
+            note("Biorouter stopped", WAIT_RAN),
+            person(NEW)
+        ]
+    );
+}
+
+fn asks_to_run(message: &Message) -> Option<String> {
+    message.content.iter().find_map(|part| match part {
+        MessageContent::ActionRequired(action) => match &action.data {
+            ActionRequiredData::ToolConfirmation { id, .. } => Some(id.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// A coding agent runs calls of its own, which nobody writes down, so none can be ruled out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_coding_agent_may_have_run_something() {
+    let mut chat = chat([Step::Stall("One")]).await;
+    chat.script.coding_agent.store(true, Ordering::SeqCst);
+    chat.cut_off(says(OLD), None).await;
+    chat.run(says(NEW)).await;
+    assert_eq!(
+        chat.script.last_request(),
+        [person(OLD), note(STOPPED, NOT_KNOWN), person(NEW)]
+    );
+}
+
+/// An earlier version marked an open turn without its calls, and closed one with a sentence
+/// that the person and the model shared.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_from_an_earlier_version_is_read_as_it_is() {
+    let mut chat = chat([
+        Step::Call(&["chairs__wait"]),
+        Step::Call(&["chairs__wait"]),
+        Step::Stall("One"),
+    ])
+    .await;
+    chat.cut_off(says(OLD), None).await;
+    let mark = std::fs::read_to_string(chat.mark()).unwrap();
+    std::fs::write(chat.mark(), mark.lines().next().unwrap()).unwrap();
+    chat.cut_off(says("Count them now."), None).await;
+    assert_eq!(chat.notes().await, (1, 1));
+
+    chat.sessions()
+        .add_message(
+            &chat.id,
+            &Message::assistant().with_text(TURN_CUT_OFF_NOTICE),
+        )
+        .await
+        .unwrap();
+    chat.cut_off(says(NEW), None).await;
+    assert_eq!(chat.notes().await, (1, 1), "the turn is closed already");
+    assert_eq!(
+        chat.script.last_request(),
+        [
+            person(OLD),
+            note(STOPPED, NOT_KNOWN),
+            person("Count them now."),
+            model(TURN_CUT_OFF_NOTICE),
+            person(NEW)
+        ]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn another_process_says_it_after_a_tool_result() {
-    let mut chat = chat([Step::Call, Step::Stall("One")]).await;
+    let mut chat = chat([Step::Call(&["chairs__missing"]), Step::Stall("One")]).await;
     chat.cut_off(says(OLD), None).await;
 
     let reopened = chat.reopened([]).await;
@@ -422,7 +735,7 @@ async fn another_process_says_it_after_a_tool_result() {
     assert_eq!(request[0], person(OLD));
     assert!(request[1].starts_with("agent (call)"), "{request:#?}");
     assert!(request[2].starts_with("person (result)"), "{request:#?}");
-    assert_eq!(request[3..], [model(TURN_CUT_OFF_NOTICE), person(NEW)]);
+    assert_eq!(request[3..], [note(STOPPED, NONE_RAN), person(NEW)]);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -438,20 +751,11 @@ async fn a_failed_turn_is_closed_for_the_model_alone() {
     chat.run(says("Try again.")).await;
     assert_eq!(
         chat.script.last_request(),
-        [
-            person(OLD),
-            model(TURN_ENDED_EARLY_NOTICE),
-            person("Try again.")
-        ]
+        [person(OLD), note(ENDED, NONE_RAN), person("Try again.")]
     );
-    let rows = chat.rows().await;
-    let note = rows
-        .iter()
-        .find(|row| row.as_concat_text() == TURN_ENDED_EARLY_NOTICE)
-        .unwrap();
-    assert!(!note.is_user_visible(), "the person was shown the error");
+    assert_eq!(chat.notes().await, (1, 0), "the person was shown the error");
     chat.run(says(NEW)).await;
-    assert_eq!(chat.notes().await, 1);
+    assert_eq!(chat.notes().await, (1, 0));
 }
 
 /// The chat had to be made shorter first and could not be. The person reads that in an ordinary
@@ -478,15 +782,9 @@ async fn a_turn_whose_compaction_failed_is_closed_for_the_model_alone() {
     let request = chat.script.last_request();
     assert_eq!(
         request[2..],
-        [person(OLD), model(TURN_ENDED_EARLY_NOTICE), person(NEW)]
+        [person(OLD), note(ENDED, NONE_RAN), person(NEW)]
     );
-    let rows = chat.rows().await;
-    let note = rows
-        .iter()
-        .find(|row| row.as_concat_text() == TURN_ENDED_EARLY_NOTICE)
-        .unwrap();
-    assert!(!note.is_user_visible(), "the person was shown the error");
-    assert_eq!(chat.notes().await, 1);
+    assert_eq!(chat.notes().await, (1, 0), "the person was shown the error");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -502,21 +800,123 @@ async fn a_canceled_turn_has_one_note() {
         .await
         .unwrap();
     chat.run(says(NEW)).await;
-    assert_eq!(chat.notes().await, 0);
+    assert_eq!(chat.notes().await, (0, 0));
     assert_eq!(chat.script.last_request()[1], model(TURN_STOPPED_NOTICE));
+}
+
+/// The cancel note says who ended the turn and nothing about a call that was running, so the
+/// model reads that in a row of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_canceled_call_is_named_to_the_model() {
+    // A terminal still holds the turn's stream when it stores the note.
+    for held in [false, true] {
+        let mut chat = chat([Step::Call(&["chairs__wait"])]).await;
+        let cancel = CancellationToken::new();
+        let turn = config(&chat.id);
+        let stream = chat.agent.reply(says(OLD), turn, Some(cancel.clone()));
+        let mut stream = stream.await.unwrap();
+        tokio::time::timeout(BOUND, async {
+            tokio::select! {
+                _ = chat.stalled.recv() => {}
+                () = async { while stream.next().await.is_some() {} } => panic!("the call waits"),
+            }
+        })
+        .await
+        .expect("the call runs");
+        cancel.cancel();
+        let stream = held.then_some(stream);
+        let shown = chat.agent.record_turn_stopped(&chat.id).await.unwrap();
+        drop(stream);
+        assert_eq!(shown.as_concat_text().trim(), TURN_STOPPED_NOTICE);
+
+        chat.run(says(NEW)).await;
+        let ran = note("this turn ended", WAIT_RAN);
+        assert_eq!(
+            chat.script.last_request(),
+            [
+                person(OLD),
+                format!("{ran}\n\n{TURN_STOPPED_NOTICE}"),
+                person(NEW)
+            ],
+            "held: {held}"
+        );
+        assert_eq!(chat.notes().await, (1, 0), "said once");
+        let rows = chat.rows().await;
+        let read = rows.iter().filter(|row| row.is_user_visible());
+        let read: Vec<String> = read
+            .map(|row| row.as_concat_text().trim().to_string())
+            .collect();
+        assert_eq!(read, [OLD, TURN_STOPPED_NOTICE, NEW, "Answered."]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_canceled_coding_agent_may_have_run_something() {
+    let mut chat = chat([Step::Stall("One")]).await;
+    chat.script.coding_agent.store(true, Ordering::SeqCst);
+    chat.cut_off(says(OLD), Some(CancellationToken::new()))
+        .await;
+    chat.agent.record_turn_stopped(&chat.id).await.unwrap();
+    chat.run(says(NEW)).await;
+    let ran = note(ENDED, NOT_KNOWN);
+    assert_eq!(
+        chat.script.last_request()[1],
+        format!("{ran}\n\n{TURN_STOPPED_NOTICE}")
+    );
+}
+
+/// What a stopped reply had said is kept, so the chat does not end on the person's side. The
+/// call that came with it is still missing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_is_named_after_the_words_that_came_with_it() {
+    const SAID: &str = "Let me count.";
+    for end in [
+        TurnEnd::CancelledByThePerson,
+        TurnEnd::CancelledOtherwise,
+        TurnEnd::CutOff,
+    ] {
+        let mut chat = chat([Step::Call(&["chairs__wait"])]).await;
+        let cancel = (end != TurnEnd::CutOff).then(CancellationToken::new);
+        chat.cut_off(says(OLD), cancel).await;
+        let said = [Message::assistant().with_id("said").with_text(SAID)];
+        let settled = chat.agent.settle_interrupted_turn_as(&chat.id, &said, end);
+        let settled = settled.await.unwrap();
+        assert_eq!(settled.prose.len(), 1, "premise: it is kept");
+        chat.run(says(NEW)).await;
+        let (ended, then, for_the_person) = match end {
+            TurnEnd::CancelledByThePerson => {
+                ("this turn ended", format!("\n\n{TURN_STOPPED_NOTICE}"), 0)
+            }
+            TurnEnd::CancelledOtherwise => ("this turn ended", String::new(), 0),
+            _ => ("Biorouter stopped", String::new(), 1),
+        };
+        let ran = note(ended, WAIT_RAN);
+        let ran = ran.strip_prefix("agent: ").unwrap();
+        assert_eq!(
+            chat.script.last_request(),
+            [
+                person(OLD),
+                model(&format!("{SAID}\n\n{ran}{then}")),
+                person(NEW)
+            ],
+            "{end:?}"
+        );
+        assert_eq!(chat.notes().await, (1, for_the_person), "{end:?}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_turn_something_else_stopped_is_closed_for_the_model_alone() {
-    let mut chat = chat([Step::Stall("One")]).await;
+    let mut chat = chat([Step::Call(&["chairs__wait"])]).await;
     chat.cut_off(says(OLD), Some(CancellationToken::new()))
         .await;
     chat.agent.record_turn_ended(&chat.id).await.unwrap();
     chat.run(says(NEW)).await;
     assert_eq!(
         chat.script.last_request(),
-        [person(OLD), model(TURN_ENDED_EARLY_NOTICE), person(NEW)]
+        [person(OLD), note("this turn ended", WAIT_RAN), person(NEW)]
     );
+    assert_eq!(chat.notes().await, (1, 0), "the person has a line already");
 }
 
 /// What a finished turn leaves can end on the person's side too.
@@ -529,7 +929,7 @@ async fn a_finished_turn_was_not_cut_off() {
         .await
         .unwrap();
     chat.run(says(NEW)).await;
-    assert_eq!(chat.notes().await, 0);
+    assert_eq!(chat.notes().await, (0, 0));
 
     // A compaction between turns repeats the last message for the model, at the end.
     compact(&chat).await;
@@ -537,7 +937,7 @@ async fn a_finished_turn_was_not_cut_off() {
     assert_eq!(last.as_concat_text(), NEW, "premise: the replay is last");
     assert!(last.is_agent_visible());
     chat.run(says("And another.")).await;
-    assert_eq!(chat.notes().await, 0);
+    assert_eq!(chat.notes().await, (0, 0));
 }
 
 /// The process can end after the reply is stored and before the turn says that it finished.
@@ -563,7 +963,7 @@ async fn a_turn_whose_reply_is_stored_was_not_cut_off() {
         opened.script.last_request(),
         [person(OLD), model("Answered."), person(NEW)]
     );
-    assert_eq!(chat.notes().await, 0);
+    assert_eq!(chat.notes().await, (0, 0));
 }
 
 async fn compact(chat: &Chat) {
@@ -586,9 +986,9 @@ async fn a_compacted_chat_that_was_cut_off_says_so_once() {
     chat.run(says(NEW)).await;
     let request = chat.script.last_request();
     assert_eq!(request[request.len() - 1], person(NEW), "{request:#?}");
-    assert!(request[request.len() - 2].ends_with(TURN_CUT_OFF_NOTICE));
+    assert!(request[request.len() - 2].ends_with(NONE_RAN));
     chat.run(says("And another.")).await;
-    assert_eq!(chat.notes().await, 1);
+    assert_eq!(chat.notes().await, (1, 1));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -614,7 +1014,7 @@ async fn a_chat_that_waits_at_its_usage_limit_was_not_cut_off() {
     .await
     .unwrap();
     chat.run(says(NEW)).await;
-    assert_eq!(chat.notes().await, 0);
+    assert_eq!(chat.notes().await, (0, 0));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -644,18 +1044,28 @@ async fn a_turn_that_still_runs_in_another_process_was_not_cut_off() {
     copy.bind().await;
     for chat in [other, copy] {
         chat.run(says(NEW)).await;
-        assert_eq!(chat.notes().await, 0, "{:#?}", chat.rows().await);
+        assert_eq!(chat.notes().await, (0, 0), "{:#?}", chat.rows().await);
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_retry_goes_on_with_the_turn_that_was_cut_off() {
-    let mut chat = chat([Step::Stall("One")]).await;
+    let mut chat = chat([Step::Call(&["chairs__wait"]), Step::Stall("One")]).await;
     let prompt = says(OLD).with_id("sent-once");
     chat.cut_off(prompt.clone(), None).await;
-    chat.run(prompt).await;
+    chat.cut_off(prompt, None).await;
     assert_eq!(chat.script.last_request(), [person(OLD)]);
-    assert_eq!(chat.notes().await, 0);
+    assert_eq!(chat.notes().await, (0, 0));
+    // Its first try ran a call that is still missing.
+    chat.run(says(NEW)).await;
+    assert_eq!(
+        chat.script.last_request(),
+        [
+            person(OLD),
+            note("Biorouter stopped", WAIT_RAN),
+            person(NEW)
+        ]
+    );
 }
 
 /// A message that is refused leaves nothing behind, so the note waits for one that is not.
@@ -676,7 +1086,8 @@ async fn a_refused_message_stores_no_note() {
     assert_eq!(before.updated_at, after.updated_at);
 }
 
-/// The store fails for a moment, just when the note is due. Sent all the same, the new message
+/// The store fails for a moment, just when the notes are due, and takes neither of them: the
+/// first of the two is written before the one it refuses. Sent all the same, the new message
 /// would reach the model joined with the old one, and with the old one's mark gone no later
 /// message could be kept apart from it either.
 #[tokio::test(flavor = "multi_thread")]
@@ -705,11 +1116,11 @@ async fn a_message_waits_until_the_note_before_it_can_be_stored() {
         chat.run(says(NEW)).await;
         assert_eq!(
             chat.script.last_request(),
-            [person(OLD), model(TURN_CUT_OFF_NOTICE), person(NEW)],
+            [person(OLD), note(STOPPED, NONE_RAN), person(NEW)],
             "{fault}"
         );
         assert_eq!(chat.script.seen.lock().unwrap().len(), 2, "{fault}");
-        assert_eq!(chat.notes().await, 1, "{fault}");
+        assert_eq!(chat.notes().await, (1, 1), "{fault}");
     }
 }
 
@@ -721,7 +1132,7 @@ async fn the_note_belongs_to_the_turn_it_closes() {
         message.created = created;
         message
     };
-    for (edited_at, notes) in [(2_000, 1), (1_000, 0)] {
+    for (edited_at, notes) in [(2_000, (1, 1)), (1_000, (0, 0))] {
         let mut chat = chat([Step::Stall("One")]).await;
         chat.cut_off(sent_at(OLD, 1_000), None).await;
         chat.run(sent_at(NEW, 2_000)).await;
@@ -736,7 +1147,7 @@ async fn the_note_belongs_to_the_turn_it_closes() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_deleted_chat_leaves_no_mark() {
     let mut chat = chat([Step::Stall("One")]).await;
-    let folder = chat.folder.path().join("sessions").join("open-turns");
+    let folder = chat.folder.path().join(SESSIONS_FOLDER).join("open-turns");
     let marks = || std::fs::read_dir(&folder).unwrap().count();
     chat.cut_off(says(OLD), None).await;
     assert_eq!(marks(), 1);

@@ -1,7 +1,8 @@
 //! `biorouterd` that ends while a turn runs, and the chat's next message to the daemon after it.
 //!
 //! The desktop app, `biorouter serve` and every other client of the daemon send their messages
-//! to `/reply`. The next request has to show the model two requests with the note between them.
+//! to `/reply`. The next request has to show the model two requests with the note for it between
+//! them, and the chat has to show the person theirs.
 
 #![cfg(unix)]
 
@@ -126,6 +127,16 @@ impl Daemon {
         answer
     }
 
+    async fn get(&self, path: &str) -> Value {
+        let request = self
+            .http
+            .get(format!("{}{path}", self.url))
+            .header("X-Secret-Key", SECRET);
+        let answer = request.send().await.unwrap();
+        assert!(answer.status().is_success(), "{path}: {}", answer.status());
+        answer.json().await.unwrap()
+    }
+
     async fn reply(&self, chat: &str, words: &str) -> reqwest::Response {
         let message = Message::user().with_text(words);
         self.post(
@@ -170,7 +181,7 @@ async fn ended_by(signal: i32) {
     let answer = daemon.reply(&chat, NEW).await;
     let events = tokio::time::timeout(STEP, answer.text()).await.unwrap();
     assert!(events.unwrap().contains("Blue."));
-    let requests = requests.lock().unwrap();
+    let requests = requests.lock().unwrap().clone();
     let messages = requests.last().unwrap();
     // Behind the instructions.
     let [old, note, new] = &messages[1..] else {
@@ -178,8 +189,21 @@ async fn ended_by(signal: i32) {
     };
     assert!(old.to_string().contains(OLD) && !old.to_string().contains(NEW));
     assert_eq!(note["role"], "assistant");
-    assert_eq!(note["content"], TURN_CUT_OFF_NOTICE);
+    assert_eq!(
+        note["content"],
+        "Note from Biorouter, not from the assistant: Biorouter stopped before it finished this \
+         turn. No tool call was running then, and every call that ran is listed above."
+    );
     assert!(new.to_string().contains(NEW));
+
+    let opened = daemon.get(&format!("/sessions/{chat}")).await;
+    let rows: Vec<Message> = serde_json::from_value(opened["conversation"].clone()).unwrap();
+    let shown: Vec<String> = rows
+        .iter()
+        .filter(|row| row.is_user_visible())
+        .map(Message::as_concat_text)
+        .collect();
+    assert_eq!(shown, [OLD, TURN_CUT_OFF_NOTICE, NEW, "Blue."]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

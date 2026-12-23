@@ -2653,7 +2653,6 @@ mod tests {
     /// The chat's next message must not be told that Biorouter stopped.
     #[test]
     fn a_turn_that_cannot_be_passed_on_was_not_cut_off() {
-        use biorouter::agents::stopped_turn::TURN_ENDED_EARLY_NOTICE;
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let test = async {
             let model = MockServer::start().await;
@@ -2685,7 +2684,14 @@ mod tests {
             let stored = stored.conversation.unwrap_or_default();
             let rows = stored.messages().iter().map(Message::as_concat_text);
             let rows: Vec<String> = rows.collect();
-            assert_eq!(rows, ["first", TURN_ENDED_EARLY_NOTICE, "second"]);
+            let [first, note, second] = rows.as_slice() else {
+                panic!("{rows:#?}");
+            };
+            assert_eq!([first.as_str(), second.as_str()], ["first", "second"]);
+            assert!(
+                note.contains("this turn ended before it finished."),
+                "{note}"
+            );
         };
         biorouter::execution::runtime::run_on_agent_stack(|| {
             let runtime = biorouter::execution::runtime::build_agent_runtime().unwrap();
