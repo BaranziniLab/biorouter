@@ -129,21 +129,33 @@ fn a_connection_without_an_entry_is_not_wanted() {
     assert!(open(&profile).read().wants(LATER));
 }
 
+/// Not JSON, and a file of a later version, which may say what this build cannot read.
+const UNREADABLE: [&[u8]; 2] = [
+    b"{\"version\": 1, \"connections\": {",
+    br#"{"version": 2, "connections": {"41414141-4141-4141-8141-414141414141": {"wanted": true}}}"#,
+];
+
+/// The copies kept of a choice file that could not be read.
+fn set_aside(profile: &Path) -> Vec<Vec<u8>> {
+    fs::read_dir(profile)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.to_string_lossy().contains("json.unreadable-"))
+        .map(|path| fs::read(path).unwrap())
+        .collect()
+}
+
 #[test]
 fn an_unreadable_choice_file_dials_nobody() {
-    // Not JSON, and a file of a later version, which may say what this build cannot read.
-    for bytes in [
-        &b"{\"version\": 1, \"connections\": {"[..],
-        br#"{"version": 2, "connections": {"41414141-4141-4141-8141-414141414141": {"wanted": true}}}"#,
-    ] {
+    for bytes in UNREADABLE {
         let profile = older_profile();
         fs::write(profile.path().join(FILE), bytes).unwrap();
         let store = open(&profile);
         assert!(store.upgrade().is_err());
         assert!(store.change(|_| ()).is_err(), "no dial can be recorded");
         assert!(store.read().connections.is_empty());
-        // A Disconnect cannot be saved, and says so. The file is left as it is.
-        assert!(store.choose(MEMBER, Change::Unwant).is_err());
+        // Only the person's own word on a connection replaces it.
+        assert!(store.choose(MEMBER, Change::Member).is_err());
         assert_eq!(fs::read(profile.path().join(FILE)).unwrap(), bytes);
 
         // The person's Connect starts a new file: that one is wanted and no other is.
@@ -159,13 +171,26 @@ fn an_unreadable_choice_file_dials_nobody() {
             false
         );
         // What could not be read is still there for whoever can.
-        let aside: Vec<_> = fs::read_dir(profile.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.to_string_lossy().contains("json.unreadable-"))
-            .collect();
-        assert_eq!(aside.len(), 1);
-        assert_eq!(fs::read(&aside[0]).unwrap(), bytes);
+        assert_eq!(set_aside(profile.path()), [bytes]);
+    }
+}
+
+/// The file wants nobody as it is, so nothing connects again by itself, and "it may connect
+/// again when Biorouter restarts" would be wrong.
+#[test]
+fn a_disconnect_beside_an_unreadable_choice_file_is_saved() {
+    for bytes in UNREADABLE {
+        let profile = older_profile();
+        fs::write(profile.path().join(FILE), bytes).unwrap();
+        let store = open(&profile);
+        store.choose(MEMBER, Change::Unwant).unwrap();
+        assert!(!store.has_unsaved());
+        let connections = on_disk(profile.path())["connections"].clone();
+        for id in [MEMBER, VERIFIED, NEVER_VERIFIED] {
+            assert!(!open(&profile).read().wants(id));
+            assert_eq!(connections[id]["wanted"], false);
+        }
+        assert_eq!(set_aside(profile.path()), [bytes]);
     }
 }
 

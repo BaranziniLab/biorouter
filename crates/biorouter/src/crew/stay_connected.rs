@@ -370,10 +370,10 @@ impl StayConnected {
             Found::Read(saved) => (Some(saved.clone()), saved),
             Found::Nothing => (None, first_choices(&registry()?)),
             Found::Unreadable(bytes) => {
-                // Only the person's own Connect says enough to start over without what the file
-                // may hold: that one is wanted, and no other is until they connect it too.
+                // Only what the person says themselves is enough to start over without what the
+                // file may hold. No connection is wanted then but the one they connect.
                 ensure!(
-                    unsaved.iter().any(|choice| choice.change == Change::Want),
+                    unsaved.iter().any(|choice| choice.change != Change::Member),
                     "Crew's saved choices can't be read"
                 );
                 self.set_aside(&bytes)?;
