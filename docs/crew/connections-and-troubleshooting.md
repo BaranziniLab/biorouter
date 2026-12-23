@@ -39,7 +39,7 @@ The status row shows "Connected", and your channels appear. A failed attempt add
 
 On a Mac or a Linux computer, quitting Biorouter leaves the background service running and the workspace connected. When you reopen Biorouter, it connects to the service without asking you anything ([The background service](getting-started.md#the-background-service)). A pending join shows the same code, or finishes by itself.
 
-When your computer restarts, and on Windows when you quit Biorouter, the service stops. It starts again when you open Biorouter, and after a few seconds it connects every workspace you had connected, without a click. If a server wants a password or a code, [sign in](#sign-in-to-the-server). A workspace you disconnected stays off. On a Mac, and on some Linux computers, unread counts and notifications start only [once you open the workspace in Crew](messages-and-files.md#unread-messages).
+When your computer restarts, and on Windows when you quit Biorouter, the service stops. It starts again when you open Biorouter, and after a few seconds it connects every workspace you had connected, without a click. The same happens the first time you open Biorouter after an update. If a server wants a password or a code, [sign in](#sign-in-to-the-server). A workspace you disconnected stays off. On a Mac, and on some Linux computers, unread counts and notifications start only [once you open the workspace in Crew](messages-and-files.md#unread-messages).
 
 ### Disconnect from a workspace
 
@@ -85,10 +85,10 @@ Staying connected also means that others see you online for longer, also when yo
 Some things only you can do. Crew then stops trying. It opens no window and sends no notification. Choose **Connect to {workspace}**, or follow the screen in the main area.
 
 - **You chose Disconnect.** The workspace stays off until you connect it again.
-- **The server wants a password or a code.** Sign in. If yours asks every time, you sign in after every drop.
+- **The server wants a password or a code.** Sign in. If yours asks every time, you sign in after every drop. Until you do, Crew may try again when you come back to Biorouter or change network, at most twice a day for each login, so that the server does not lock your account.
 - **The server asks you to approve each login**, for example on your phone. Crew cannot see that question, only that the server does not finish. After two tries in a row like that, at least 10 minutes apart, it waits for you. The main area then says "{server} did not finish the last sign-in. It may be waiting for your approval, so Crew waits for you to connect." Each time you connect, it may try once more after the next drop.
 - **Your SSH agent asks you before each use.** Crew does not ask 1Password, Secretive, Bitwarden or gpg-agent in the background, and does not use a security key that wants a touch. On Windows, it asks only the SSH agent that comes with Windows. It connects by itself only with a key file that needs no question, or over a sign-in that is still open.
-- **The server refused this computer's SSH key.** Crew may try again when you come back to Biorouter or change network, at most twice a day for each login, so that the server does not lock your account.
+- **The server refused this computer's SSH key.** Here too, Crew may try again when you come back to Biorouter or change network, at most twice a day for each login.
 - **Crew cannot verify the server.** The main area says "Can’t verify the connection to {server}" and "An identity check failed, so Crew waits for you. Connect to see what it found." After you connect, follow [Server identity checks](#server-identity-checks). Crew tries once more on each new network, because a hotel's sign-in page is a common cause.
 - **The workspace has never connected on this computer.** Its address may be wrong, so Crew tries for an hour after you connect it, then waits for you.
 - **You were removed from the workspace, or its host deleted it.** Crew does not try again.
