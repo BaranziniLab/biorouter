@@ -329,13 +329,22 @@ def _soak(record):
     checks = Checks()
     share = record["share_up"]
     checks.add("connected while reachable", share is not None and share > 0.97, share, "over 0.97")
+    # A new service starts at its own size, so growth is looked for inside the life of each one.
+    begins = [0.0] + [until for _, until, fault in record["faults"] if fault == "service"] + [float("inf")]
     for name, most in (("memory_mb", 1.25), ("files", 1.25), ("ssh", 1.0)):
-        series = [value for _, value in record["resources"][name]]
-        third = max(1, len(series) // 3)
-        # The first third is the service settling in; growth is the last third against the middle one.
-        before, after = median(series[third:2 * third] or series), median(series[-third:])
-        checks.add(f"no growth in {name}", after <= before * most + 1, f"{before} then {after}",
-                   f"at most {most} times")
+        lives, longest = [], 0
+        for since, until in zip(begins, begins[1:]):
+            series = [value for at, value in record["resources"][name] if since <= at < until]
+            third = len(series) // 3
+            if third < 3:
+                continue
+            # The first third is the service settling in; growth is the last third against the middle one.
+            before, after = median(series[third:2 * third]), median(series[-third:])
+            longest = max(longest, len(series))
+            lives.append((after - before * most, before, after))
+        over, before, after = max(lives, default=(None, None, None))
+        checks.add(f"no growth in {name}", lives and over <= 1,
+                   f"{before} then {after}; {longest} samples in the longest life", f"at most {most} times")
     checks.add("no unexplained log line", not record["odd_log_lines"], record["odd_log_lines"][:3], "none")
     never_asked(checks, record)
     return checks

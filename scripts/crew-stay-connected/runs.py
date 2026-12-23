@@ -533,8 +533,11 @@ def soak(ctx):
             _measure(ctx)
         if time.time() >= end:
             break
+        # One new service, in the first round: after it a single service lives long enough to show a leak.
         order = order or chance.sample(faults, len(faults))
         fault = order.pop()
+        if fault is _soak_service:
+            faults = tuple(one for one in faults if one is not fault)
         began = time.time()
         fault(ctx, chance, quick)
         away.append([round(began, 3), round(time.time(), 3)])
@@ -611,8 +614,9 @@ def _soak_service(ctx, chance, quick):
     ctx.restart_service()
 
 
-#: Warnings and errors a soak explains: the faults it makes, and what a profile with no model says.
-EXPLAINED = ("crew link:", "crew keeper:", "Crew bridge", "Crew connection", "dialling again")
+#: Warnings and errors a soak explains: the faults it makes, and what a profile with no settings says.
+EXPLAINED = ("crew link:", "crew keeper:", "Crew bridge", "Crew connection", "dialling again",
+             "Configuration value not found: extensions")
 
 
 def odd_lines(folder, since):

@@ -125,8 +125,10 @@ def good_flapping():
 
 def good_soak():
     record = base("soak")
-    record.update(share_up=0.985, odd_log_lines=[], resources={
-        name: [[T + n, value] for n in range(30)] for name, value in (("memory_mb", 90), ("files", 60), ("ssh", 3))})
+    # The service is a new one from T + 20 on, and starts at half the size.
+    record.update(share_up=0.985, odd_log_lines=[], faults=[[T + 5, T + 6, "cut"], [T + 19, T + 20, "service"]],
+                  resources={name: [[T + n, value if n >= 20 else value / 2] for n in range(80)]
+                             for name, value in (("memory_mb", 90), ("files", 60), ("ssh", 3))})
     return record
 
 
@@ -274,6 +276,7 @@ SPOILED = {
         (lambda r: [point.__setitem__(1, 90 + 6 * n) for n, point in enumerate(r["resources"]["memory_mb"])], "memory"),
         (lambda r: [point.__setitem__(1, 60 + 3 * n) for n, point in enumerate(r["resources"]["files"])], "files"),
         (lambda r: [point.__setitem__(1, 3 + n) for n, point in enumerate(r["resources"]["ssh"])], "ssh"),
+        (lambda r: r["resources"].update(ssh=[]), "ssh"),
         (more(["odd_log_lines"], "ERROR something"), "log line")],
 }
 
