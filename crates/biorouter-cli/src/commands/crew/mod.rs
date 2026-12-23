@@ -3096,37 +3096,36 @@ fn update_crew_first(error: anyhow::Error, connection: &Value) -> anyhow::Error 
 /// the connect's `crew_workspace_deleted`, instead of being warned about host controls the
 /// workspace no longer has. A connect that fails otherwise leaves the snapshot unknown.
 ///
-/// A connect is also remembered, and this one is only for a look. So a connection the person had
-/// disconnected is disconnected again before they are asked anything: whether they go on, stop
-/// or press Ctrl-C, nothing connects it later.
+/// That connect is only a look: whether the person wants the connection stays as it was, and the
+/// daemon ends one they do not want by itself, so nothing is left to undo, also after a Ctrl-C.
+/// What is over is not looked at: nobody there answers this account any more.
 async fn removal_view(api: &Api) -> Result<(Value, bool, Option<Value>)> {
-    let deleted = |connection: &Value| connection["workspace_deleted"].as_bool() == Some(true);
-    let connection = api.connection().await?;
-    if deleted(&connection) {
-        return Ok((connection, true, None));
+    let mut connection = api.connection().await?;
+    if is_over(&connection) {
+        let deleted = is_deleted(&connection);
+        return Ok((connection, deleted, None));
     }
-    match api.snapshot().await {
-        Ok(snapshot) => Ok((connection, false, Some(snapshot))),
-        Err(error) if disconnected(&error) => {
-            let link = &connection["link"];
-            let was_off = link["state"] == "off" && link["reason"] == "person";
-            let connected = api.connect().await.is_ok();
-            let connection = api.connection().await;
-            let snapshot = match &connection {
-                Ok(connection) if connected && !deleted(connection) => api.snapshot().await.ok(),
-                _ => None,
-            };
-            if was_off {
-                if let Err(error) = api.connection_action("disconnect", json!({})).await {
-                    eprintln!("Couldn't disconnect it again: {error}");
-                }
-            }
-            let connection = connection?;
-            let deleted = deleted(&connection);
-            Ok((connection, deleted, snapshot))
+    let mut snapshot = api.snapshot().await;
+    if snapshot.as_ref().is_err_and(disconnected) {
+        let looked = api.connection_action("connect?look=true", json!({})).await;
+        connection = api.connection().await?;
+        if looked.is_ok() && !is_over(&connection) {
+            snapshot = api.snapshot().await;
         }
-        Err(_) => Ok((connection, false, None)),
     }
+    let deleted = is_deleted(&connection);
+    Ok((connection, deleted, snapshot.ok()))
+}
+
+/// Whether the host deleted the workspace of `connection`.
+fn is_deleted(connection: &Value) -> bool {
+    connection["workspace_deleted"].as_bool() == Some(true)
+        || connection["link"]["reason"] == "deleted"
+}
+
+/// Whether the workspace of `connection` is gone, or no longer has this account.
+fn is_over(connection: &Value) -> bool {
+    is_deleted(connection) || connection["link"]["state"] == "ended"
 }
 
 /// `connections remove` (CLI-1): delete the saved connection and this computer's device key.
@@ -3143,7 +3142,7 @@ async fn remove_connection(
     let shown = name_text(&name);
     let own_device = own_device_id(&connection);
     let standing = match &snapshot {
-        _ if deleted => HostStanding::NotHost,
+        _ if is_over(&connection) => HostStanding::NotHost,
         Some(snapshot) => host_standing(snapshot, own_device),
         None => HostStanding::Unknown,
     };
@@ -16632,7 +16631,7 @@ mod tests {
                 (_, path) if path.ends_with("/request") => {
                     Err(refuse(409, Some(NOT_CONNECTED), LEGACY_DISCONNECTED))
                 }
-                ("POST", path) if path.ends_with("/connect") => {
+                ("POST", path) if path.ends_with("/connect?look=true") => {
                     seen.store(true, Ordering::SeqCst);
                     Err(refuse(
                         409,
@@ -16666,36 +16665,34 @@ mod tests {
         assert_eq!(lines, ["Removed crew-lab from this computer."]);
     }
 
-    /// A removal connects once, to see who hosts the workspace, and connecting asks for the
-    /// connection to be kept. One the person had disconnected is disconnected again before the
-    /// question, so whatever they answer it stays that way. Any other is left as it is.
+    /// A removal connects once, to see who hosts the workspace. That look is not a Connect of
+    /// the person, so whatever they answer, and also when they end the command in the middle of
+    /// it, nothing is left to undo. What is over is not looked at: there is nobody to ask.
     #[tokio::test]
     async fn a_removal_that_does_not_go_on_leaves_a_disconnected_connection_so() {
-        for (state, reason, connects, stays_wanted) in [
-            ("off", Some("person"), true, false),
-            ("off", Some("person"), false, false),
-            ("retrying", Some("network"), false, true),
-        ] {
-            let wanted = Arc::new(AtomicBool::new(reason != Some("person")));
-            let up = Arc::new(AtomicBool::new(false));
-            let (keep, seen) = (Arc::clone(&wanted), Arc::clone(&up));
+        const LOOK: &str = "/connect?look=true";
+        let cases = [
+            ("off", "person", true, vec![LOOK]),
+            ("off", "person", false, vec![LOOK]),
+            ("retrying", "network", false, vec![LOOK]),
+            ("ended", "membership_ended", true, vec![]),
+            ("ended", "deleted", true, vec![]),
+        ];
+        let mut asked = Vec::new();
+        for (state, reason, connects, _) in &cases {
+            let (state, reason, connects) = (*state, *reason, *connects);
+            let up = AtomicBool::new(false);
             let handler = move |method: &str, path: &str, body: Option<&Value>| -> Result<Value> {
-                let connected = seen.load(Ordering::SeqCst);
+                let connected = up.load(Ordering::SeqCst);
                 match (method, path) {
                     ("GET", "/crew/connections") => Ok(json!({"connections": [{
                         "id": CONNECTION, "name": "crew-lab", "ssh_target": "bob@leo",
                         "workspace_id": "w", "link": {"state": state, "reason": reason},
                         "status": if connected { "connected" } else { "disconnected" }
                     }]})),
-                    ("POST", path) if path.ends_with("/connect") => {
-                        keep.store(true, Ordering::SeqCst);
-                        seen.store(connects, Ordering::SeqCst);
+                    ("POST", path) if path.ends_with("/connect") || path.ends_with(LOOK) => {
+                        up.store(connects, Ordering::SeqCst);
                         ensure!(connects, "unreachable");
-                        Ok(json!({}))
-                    }
-                    ("POST", path) if path.ends_with("/disconnect") => {
-                        keep.store(false, Ordering::SeqCst);
-                        seen.store(false, Ordering::SeqCst);
                         Ok(json!({}))
                     }
                     (_, path) if path.ends_with("/request") && !connected => {
@@ -16713,11 +16710,19 @@ mod tests {
             run(&api, CrewCommand::Connections(remove))
                 .await
                 .expect_err("the name is wrong");
-            let asked = |action: &str| fake.sent().iter().any(|sent| sent.path.ends_with(action));
-            assert!(asked("/connect"), "{state}: connected once to look");
-            assert_eq!(asked("/disconnect"), !stays_wanted, "{state}");
-            assert_eq!(wanted.load(Ordering::SeqCst), stays_wanted, "{state}");
+            let sent = fake.sent();
+            let of_it = sent
+                .iter()
+                .filter_map(|sent| sent.path.split_once(CONNECTION))
+                .map(|(_, action)| action.to_owned())
+                .filter(|action| action.contains("connect"));
+            asked.push((state, reason, of_it.collect::<Vec<_>>()));
         }
+        let wanted = cases.map(|(state, reason, _, sent)| {
+            let sent = sent.into_iter().map(str::to_owned);
+            (state, reason, sent.collect::<Vec<_>>())
+        });
+        assert_eq!(asked, wanted);
     }
 
     /// L8: `files list` reads a channel's history newest first, page by page, and lists each
