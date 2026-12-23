@@ -3675,6 +3675,23 @@ fn inline_notice_user_only<S: Into<String>>(text: S) -> Message {
     inline_notice(text).user_only()
 }
 
+/// How a turn that may run only as a public one (`privacy::next_turn::public_only`)
+/// ends when the chat moved to a private model after Gate B let the turn start.
+/// `None` for every other turn, and while the model is public.
+///
+/// `model` is what the turn read from the chat and is about to use, so a switch that
+/// lands between the read and this question changes neither. It is the provider the
+/// chat holds, as every gate asks of (DR-33), never one rebuilt for a reasoning
+/// effort.
+fn public_only_turn_ended(public_only: bool, model: &Arc<dyn Provider>) -> Option<AgentEvent> {
+    let ends = public_only && crate::privacy::privacy_tiers_enabled() && model.tier().is_private();
+    ends.then(|| {
+        AgentEvent::Message(
+            Message::assistant().with_text(crate::privacy::refusal::public_only_turn_refusal()),
+        )
+    })
+}
+
 /// Said when a turn ends with a `/goal` active and a usage limit holding the
 /// chat's next request: the goal's judge is a model request, so it did not
 /// run, and an unjudged goal is not cleared.
@@ -11745,7 +11762,7 @@ impl Agent {
     }
 
     /// The effort-stamped provider to run this turn's completions through, or
-    /// `None` when the turn should just use the session's provider as it always
+    /// `None` when the turn should just use `provider`, the session's, as it always
     /// has (the default effort, or a provider the effort can't be applied to).
     ///
     /// `quick`/`deep` re-stamp the model config with the effort and rebuild the
@@ -11759,12 +11776,12 @@ impl Agent {
     /// is the "degrade gracefully" the proposal asks for.
     async fn provider_with_effort(
         &self,
+        provider: &Arc<dyn Provider>,
         effort: ReasoningEffort,
     ) -> Result<Option<Arc<dyn Provider>>> {
         if effort.is_default() {
             return Ok(None);
         }
-        let provider = self.provider().await?;
         if provider.as_lead_worker().is_some() {
             return Ok(None);
         }
@@ -15382,7 +15399,7 @@ impl Agent {
         // itself: no LLM loop, no tools, no compaction. Gate B above has run
         // (the bind is Gate A's); Gate H runs inside the decision service.
         if let Some(provider) = self.bound_decision_chat_provider().await {
-            let ended = boxed_off_frame(|| self.public_only_turn_ended(public_only)).await;
+            let ended = public_only_turn_ended(public_only, &provider);
             let text = prompt_index
                 .and_then(|index| prestream_persisted.get(index))
                 .map(Message::as_concat_text)
@@ -15572,7 +15589,7 @@ impl Agent {
                 // Read once, so the model that was asked about is the one that is sent
                 // the history.
                 let summarizer = self.provider().await?;
-                if let Some(ended) = boxed_off_frame(|| self.public_only_turn_ended(public_only)).await {
+                if let Some(ended) = public_only_turn_ended(public_only, &summarizer) {
                     yield ended;
                     return;
                 }
@@ -15698,25 +15715,6 @@ impl Agent {
                 yield event?;
             }
         }))
-    }
-
-    /// How a turn that may run only as a public one (`privacy::next_turn::public_only`)
-    /// ends when the chat moved to a private model after Gate B let the turn start.
-    /// `None` for every other turn, and while the model is public.
-    ///
-    /// Asked after each read of the chat's model that comes before the turn's first
-    /// request, and of the slot, as every gate is (DR-33): `reply_provider` may be
-    /// the model alone.
-    async fn public_only_turn_ended(&self, public_only: bool) -> Option<AgentEvent> {
-        if !public_only {
-            return None;
-        }
-        let now = crate::privacy::CallCapability::sample(&self.provider).await;
-        (now.enforced() && now.tier().is_private()).then(|| {
-            AgentEvent::Message(
-                Message::assistant().with_text(crate::privacy::refusal::public_only_turn_refusal()),
-            )
-        })
     }
 
     /// Land one auto-compaction: swap the summarized history in under the store's
@@ -17596,22 +17594,22 @@ impl Agent {
         // a tier, an affiliation or a decision model's cause off it, or off
         // `reply_provider` / `iteration_provider`, which may be it; every gate
         // reads the agent's slot (`the_turn_provider_never_decides_a_tier`).
-        let turn_provider = self.provider_with_effort(effort).await?;
-        let rebuilt_for_effort = turn_provider.is_some();
-        let reply_provider = match turn_provider {
-            Some(provider) => provider,
-            None => self.provider().await?,
-        };
-        // After the pin and before anything is sent.
-        if let Some(ended) = boxed_off_frame(|| self.public_only_turn_ended(public_only)).await {
+        //
+        // The slot is read once, so the model that is asked about below is the one
+        // this turn runs on, at any effort.
+        let bound = self.provider().await?;
+        if let Some(ended) = public_only_turn_ended(public_only, &bound) {
             return Ok(Box::pin(futures::stream::iter([Ok(ended)])));
         }
+        let turn_provider = self.provider_with_effort(&bound, effort).await?;
+        let rebuilt_for_effort = turn_provider.is_some();
+        let reply_provider = turn_provider.unwrap_or(bound);
         // DD-57: the chat extractor stamps this turn's messages and steers with the
         // chat's reach as this turn starts, pinned once here so a later change of the
         // slot never restamps them. The slot is what the privacy gates read (DR-33
         // folds a chat's decision models into it); an effort rebuild of the model
         // (`provider_with_effort`) is the same model without that fold, and is never read
-        // here: the slot is bound whenever a turn reaches this line (both reads above go
+        // here: the slot is bound whenever a turn reaches this line (the read above goes
         // through `self.provider()`, which errors on an empty slot).
         let origin_provider = self
             .bound_provider_unchecked()
@@ -33518,8 +33516,9 @@ mod gate_a_bind_tests {
                     let expected_route = route(&provider.restore_binding());
                     let expected_model = provider.get_model_config().model_name;
                     let (_dir, agent, _session) = agent_on(provider).await;
+                    let bound = agent.provider().await.unwrap();
                     let rebuilt = agent
-                        .provider_with_effort(crate::agents::effort::ReasoningEffort::Deep)
+                        .provider_with_effort(&bound, crate::agents::effort::ReasoningEffort::Deep)
                         .await
                         .unwrap()
                         .expect("specialized provider must accept the effort override");
@@ -34701,25 +34700,41 @@ mod gate_b_turn_tests {
         );
     }
 
+    /// Make the chat's next turn on `model` start by compacting it: the model last
+    /// reported a full window, and the chat's own text is most of it.
+    async fn fill_the_window_of(model: &dyn Provider, sm: &SessionManager, id: &str) {
+        let window = model.get_model_config().context_limit();
+        sm.update(id)
+            .total_tokens(Some(i32::try_from(window).unwrap()))
+            .apply()
+            .await
+            .unwrap();
+    }
+
+    /// Whether the turn said that it was compacting the chat before it answered.
+    fn compacted_first(events: &[Result<AgentEvent>]) -> bool {
+        events.iter().any(|event| match event {
+            Ok(AgentEvent::Message(message)) => message.content.iter().any(|content| {
+                matches!(content, MessageContent::SystemNotification(notice)
+                    if notice.msg.contains("Performing auto-compaction"))
+            }),
+            _ => false,
+        })
+    }
+
     /// The chat was moved to a private model after Gate B let a public-only turn
     /// start and before its first request. The turn ends there. Once the turn has its
     /// model, a switch waits for the next turn (`agent_mid_turn_switch_tests`).
     #[tokio::test]
     async fn a_public_only_turn_ends_when_the_model_becomes_private_before_its_first_request() {
         for compaction_due in [false, true] {
-            let (_dir, agent, s) = agent_on(public_provider()).await;
+            let before = public_provider();
+            let (_dir, agent, s) = agent_on(Arc::clone(&before)).await;
             let sm = manager(&agent);
             if compaction_due {
-                for text in ["one", "two"] {
-                    sm.add_message(&s.id, &Message::user().with_text(text))
-                        .await
-                        .unwrap();
-                }
-                sm.update(&s.id)
-                    .total_tokens(Some(i32::MAX))
-                    .apply()
-                    .await
-                    .unwrap();
+                let long = Message::user().with_text("1,2,3,4\n".repeat(32_000));
+                sm.add_message(&s.id, &long).await.unwrap();
+                fill_the_window_of(before.as_ref(), &sm, &s.id).await;
             }
             let stream = crate::privacy::next_turn::public_only(agent.reply(
                 Message::user().with_text("from another chat"),
@@ -34729,7 +34744,10 @@ mod gate_b_turn_tests {
             .await
             .unwrap();
             let (private, completions) = counted("versa_azure", "gpt-5.5", ProviderTier::Private);
-            agent.update_provider(private, &s.id).await.unwrap();
+            agent
+                .update_provider(Arc::clone(&private), &s.id)
+                .await
+                .unwrap();
             let events = drain(stream).await;
 
             assert_eq!(
@@ -34745,8 +34763,12 @@ mod gate_b_turn_tests {
             );
             assert_no_reply_and_no_mark(&sm, &s.id).await;
 
-            // The person's own turn on the new model is not held to that limit.
-            drain(
+            // The person's own turn on the new model is not held to that limit. It
+            // compacts the same chat first exactly when that was due.
+            if compaction_due {
+                fill_the_window_of(private.as_ref(), &sm, &s.id).await;
+            }
+            let events = drain(
                 agent
                     .reply(Message::user().with_text("mine"), cfg(&s), None)
                     .await
@@ -34754,6 +34776,104 @@ mod gate_b_turn_tests {
             )
             .await;
             assert!(completions.load(Ordering::SeqCst) > 0);
+            assert_eq!(
+                compacted_first(&events),
+                compaction_due,
+                "{}",
+                rendered(&events)
+            );
+        }
+    }
+
+    /// A private model that is replaced by `next` in the chat's slot the moment
+    /// anything but the slot's own reader asks for its tier, which is as late as a
+    /// switch can come: the model has been read and has not been judged.
+    struct ReplacedOnceRead {
+        model: CountingProvider,
+        slot: SharedProvider,
+        next: Arc<dyn Provider>,
+    }
+
+    #[async_trait]
+    impl Provider for ReplacedOnceRead {
+        fn metadata() -> ProviderMetadata {
+            CountingProvider::metadata()
+        }
+
+        fn get_name(&self) -> &str {
+            self.model.get_name()
+        }
+
+        fn tier(&self) -> ProviderTier {
+            if let Ok(mut slot) = self.slot.try_lock() {
+                *slot = Some(Arc::clone(&self.next));
+            }
+            self.model.tier()
+        }
+
+        async fn complete_with_model(
+            &self,
+            model_config: &ModelConfig,
+            system: &str,
+            messages: &[Message],
+            tools: &[Tool],
+        ) -> Result<(Message, ProviderUsage), ProviderError> {
+            self.model
+                .complete_with_model(model_config, system, messages, tools)
+                .await
+        }
+
+        fn get_model_config(&self) -> ModelConfig {
+            self.model.get_model_config()
+        }
+    }
+
+    /// The model that is asked about is the one the turn would run on, whatever the
+    /// chat has been moved to since it was read.
+    #[tokio::test]
+    async fn a_public_only_turn_is_judged_by_the_model_it_would_run_on() {
+        for compaction_due in [false, true] {
+            let before = public_provider();
+            let (_dir, agent, s) = agent_on(Arc::clone(&before)).await;
+            let sm = manager(&agent);
+            if compaction_due {
+                let long = Message::user().with_text("1,2,3,4\n".repeat(32_000));
+                sm.add_message(&s.id, &long).await.unwrap();
+                fill_the_window_of(before.as_ref(), &sm, &s.id).await;
+            }
+            let stream = crate::privacy::next_turn::public_only(agent.reply(
+                Message::user().with_text("from another chat"),
+                cfg(&s),
+                None,
+            ))
+            .await
+            .unwrap();
+            let completions = Arc::new(AtomicUsize::new(0));
+            let read_then_replaced: Arc<dyn Provider> = Arc::new(ReplacedOnceRead {
+                model: CountingProvider {
+                    name: "versa_azure",
+                    model: "gpt-5.5",
+                    tier: ProviderTier::Private,
+                    completions: Arc::clone(&completions),
+                },
+                slot: Arc::clone(&agent.provider),
+                next: before,
+            });
+            *agent.provider.lock().await = Some(read_then_replaced);
+            let events = drain(stream).await;
+
+            assert_eq!(
+                completions.load(Ordering::SeqCst),
+                0,
+                "compaction due {compaction_due}: the turn reached the private model:\n{}",
+                rendered(&events)
+            );
+            assert!(
+                ended_as_public_only(&events),
+                "compaction due {compaction_due}:\n{}",
+                rendered(&events)
+            );
+            assert_no_reply_and_no_mark(&sm, &s.id).await;
         }
     }
 

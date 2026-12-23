@@ -161,19 +161,45 @@ pub async fn reply(
     id: &str,
     header: Option<(&str, &str)>,
 ) -> (StatusCode, String) {
+    let response = open_reply(state, id, header, json!({})).await;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+/// The response of a `POST /reply` whose body has the fields of `more` as well.
+pub async fn open_reply(
+    state: &Arc<AppState>,
+    id: &str,
+    header: Option<(&str, &str)>,
+    more: serde_json::Value,
+) -> axum::response::Response {
     let mut request = Request::post("/reply").header("content-type", "application/json");
     if let Some((name, value)) = header {
         request = request.header(name, value);
     }
     let message = Message::user().with_text("hello");
-    let body = json!({ "session_id": id, "user_message": message }).to_string();
-    let response = biorouter_server::routes::reply::routes(state.clone())
-        .oneshot(request.body(Body::from(body)).unwrap())
+    let mut body = json!({ "session_id": id, "user_message": message });
+    body.as_object_mut()
+        .unwrap()
+        .extend(more.as_object().unwrap().clone());
+    biorouter_server::routes::reply::routes(state.clone())
+        .oneshot(request.body(Body::from(body.to_string())).unwrap())
         .await
-        .unwrap();
-    let status = response.status();
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    (status, String::from_utf8(body.to_vec()).unwrap())
+        .unwrap()
+}
+
+/// Hold the chat's next turn where it waits for the chat's extensions, which is
+/// after the turn has started and before Gate B asks about its model. The turn goes
+/// on when the sender is used or dropped.
+pub async fn hold_the_turn(state: &Arc<AppState>, id: &str) -> tokio::sync::oneshot::Sender<()> {
+    let (release, held) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        let _ = held.await;
+        Vec::new()
+    });
+    state.set_extension_loading_task(id.to_string(), task).await;
+    release
 }
 
 /// Record a model in the chat's row and bind nothing.

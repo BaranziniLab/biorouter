@@ -157,7 +157,7 @@ To let it run on your default model from then on, open the **Scheduler** page in
 - `/schedule resume`, and resuming from an approval card in a chat, start the timer again but the runs are still refused.
 - A page opened with `biorouter serve` cannot do it, because the server cannot check that the request is yours.
 
-On a computer without the desktop app, remove the schedule and add it again with [`biorouter schedule`](#from-the-cli). A schedule added that way belongs to no chat, so it runs on your default model.
+On a computer without the desktop app, first copy the workflow file the schedule uses, because removing a schedule deletes the copy Biorouter keeps. Then remove the schedule and add it again from your copy with [`biorouter schedule`](#from-the-cli). A schedule added that way belongs to no chat, so it runs on your default model.
 
 If you resumed or saved a public schedule on the Scheduler page and later delete the chat that made it, its runs are refused in the same way until you resume it or save it again, because Biorouter can no longer tell what that chat was.
 

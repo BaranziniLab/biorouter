@@ -378,6 +378,9 @@ pub struct ScheduledJob {
     /// * A person's proof-backed approval of `platform__manage_schedule`'s
     ///   `unpause` — `Some(true)`, exactly as the desktop's Resume button.
     ///
+    /// A resume or a re-time leaves it alone where `Some(true)` would do nothing but
+    /// stop the next run ([`Scheduler::reach_to_record`]).
+    ///
     /// What each value lets a run do:
     /// * `Some(true)` — the person at the keyboard, or a caller or chat on a
     ///   private model. Its runs may bind whatever model they resolve.
@@ -2261,13 +2264,17 @@ impl Scheduler {
 
     /// [`Self::unpause_schedule`], recording whether the request that resumed
     /// the schedule could reach private work — see
-    /// [`ScheduledJob::armed_with_private_reach`]. `None` records nothing.
+    /// [`ScheduledJob::armed_with_private_reach`] and [`Self::reach_to_record`].
+    /// `None` records nothing.
     pub async fn unpause_schedule_armed(
         &self,
         sched_id: &str,
         armed_with_private_reach: Option<bool>,
     ) -> Result<(), SchedulerError> {
         self.sync_if_unknown(sched_id).await;
+        let armed_with_private_reach = self
+            .reach_to_record(sched_id, armed_with_private_reach)
+            .await;
         let _sync = self.file_sync.lock().await;
         {
             let mut jobs_guard = self.jobs.lock().await;
@@ -2284,6 +2291,28 @@ impl Scheduler {
 
         self.publish_paused(sched_id, false, armed_with_private_reach)
             .await
+    }
+
+    /// What a resume or a re-time asked for with this reach records.
+    ///
+    /// Once the chat that made a schedule gives no model, `Some(true)` is what says
+    /// that the schedule belongs to private work ([`belongs_to_private_work`]). A
+    /// schedule that does not, and whose runs take a public model, needs no such
+    /// record to run, and writing it would stop its next run. So nothing is written.
+    async fn reach_to_record(&self, sched_id: &str, reach: Option<bool>) -> Option<bool> {
+        if reach != Some(true) {
+            return reach;
+        }
+        let job = self.jobs.lock().await.get(sched_id)?.1.clone();
+        let (Some(name), model, source @ RunModelSource::DefaultInPlaceOfCreator) =
+            scheduled_run_model(&job, &self.session_manager).await
+        else {
+            return reach;
+        };
+        let tier = run_tier_before_building(&name, &model, source).await;
+        let stays_public = tier == Some(crate::privacy::ProviderTier::Public)
+            && !belongs_to_private_work(&job, &self.session_manager).await;
+        (!stays_public).then_some(true)
     }
 
     /// Publish the one field pause/unpause owns.
@@ -2332,7 +2361,8 @@ impl Scheduler {
 
     /// [`Self::update_schedule`], recording whether the request that re-timed
     /// the schedule could reach private work — see
-    /// [`ScheduledJob::armed_with_private_reach`]. `None` records nothing.
+    /// [`ScheduledJob::armed_with_private_reach`] and [`Self::reach_to_record`].
+    /// `None` records nothing.
     ///
     /// ⚠ **Recorded even when the cron does not change.** "Re-save it" is the
     /// remedy [`SCHEDULED_RUN_NEEDS_PRIVATE_REACH`] offers, and the Schedules
@@ -2345,6 +2375,9 @@ impl Scheduler {
         armed_with_private_reach: Option<bool>,
     ) -> Result<(), SchedulerError> {
         self.sync_if_unknown(sched_id).await;
+        let armed_with_private_reach = self
+            .reach_to_record(sched_id, armed_with_private_reach)
+            .await;
         // Held across the swap of the cron entry and the publish: a sync in
         // between would read the old cron from the file and build a second entry.
         let _sync = self.file_sync.lock().await;

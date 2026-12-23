@@ -198,14 +198,12 @@ async fn every_effort_keeps_a_lowered_chat_away_from_a_private_extension() {
         ] {
             let label = effort.as_str();
             // The request provider, built the way `reply_internal` builds it.
+            let bound = agent.provider().await.unwrap();
             let turn_provider = agent
-                .provider_with_effort(effort)
+                .provider_with_effort(&bound, effort)
                 .await
                 .unwrap_or_else(|error| panic!("{label}: {error}"));
-            let reply_provider = match &turn_provider {
-                Some(provider) => Arc::clone(provider),
-                None => agent.provider().await.unwrap(),
-            };
+            let reply_provider = turn_provider.clone().unwrap_or(bound);
             if effort.is_default() {
                 assert!(turn_provider.is_none(), "Normal changes nothing");
             } else {
@@ -282,12 +280,10 @@ async fn every_effort_still_reaches_the_private_extension_without_a_decision_mod
             ReasoningEffort::Deep,
         ] {
             let label = effort.as_str();
-            let turn_provider = agent.provider_with_effort(effort).await.unwrap();
+            let bound = agent.provider().await.unwrap();
+            let turn_provider = agent.provider_with_effort(&bound, effort).await.unwrap();
             assert_eq!(turn_provider.is_some(), !effort.is_default(), "{label}");
-            let reply_provider = match &turn_provider {
-                Some(provider) => Arc::clone(provider),
-                None => agent.provider().await.unwrap(),
-            };
+            let reply_provider = turn_provider.unwrap_or(bound);
             let (tools, ..) = agent
                 .prepare_tools_and_prompt_for_provider(
                     &session.id,

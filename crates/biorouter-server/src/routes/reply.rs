@@ -24,7 +24,7 @@ use biorouter::session::SessionManager;
 // exist, and the digest must be the lib's one static.
 use biorouter_server::auth::{user_action_proof, UserActionProof};
 use bytes::Bytes;
-use futures::Stream;
+use futures::{Stream, StreamExt};
 use rmcp::model::ServerNotification;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -541,20 +541,18 @@ async fn commit_reply_history(
 }
 
 pub struct SseResponse {
-    rx: ReceiverStream<String>,
+    rx: Pin<Box<dyn Stream<Item = String> + Send>>,
 }
 
 impl SseResponse {
-    fn new(rx: ReceiverStream<String>) -> Self {
-        Self { rx }
+    fn new(rx: impl Stream<Item = String> + Send + 'static) -> Self {
+        Self { rx: Box::pin(rx) }
     }
 
     /// Construct an `SseResponse` from a raw `mpsc::Receiver<String>`.
     /// Each string pushed to the sender is forwarded verbatim as SSE bytes.
     pub fn from_rx(rx: mpsc::Receiver<String>) -> Self {
-        Self {
-            rx: ReceiverStream::new(rx),
-        }
+        Self::new(ReceiverStream::new(rx))
     }
 }
 
@@ -562,7 +560,8 @@ impl Stream for SseResponse {
     type Item = Result<Bytes, Infallible>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Pin::new(&mut self.rx)
+        self.rx
+            .as_mut()
             .poll_next(cx)
             .map(|opt| opt.map(|s| Ok(Bytes::from(s))))
     }
@@ -1749,26 +1748,57 @@ async fn send_unnumbered(
 /// `terminal_only` distinguishes the third case: a re-POST naming a turn that
 /// has already finished. See [`drain_stream_to_client`] for why that one must
 /// NOT be replayed.
+///
+/// `headers` are the request's. The gate let it in for the chat as it was then, and
+/// a turn can raise the chat's mark as it begins, so the gate is asked again before
+/// anything is handed over, as `GET /sessions/{id}/events` asks it, and a refusal
+/// ends this response. The question comes after the frames it covers were written, so
+/// a frame from after the mark never passes on an answer from before it. A request
+/// with the person's proof reaches every chat and is not asked again.
 fn attach_response(
     state: Arc<AppState>,
     session_id: String,
     stream: Arc<TurnStream>,
     from_seq: u64,
     terminal_only: bool,
-    card_endings: bool,
+    headers: HeaderMap,
 ) -> axum::response::Response {
-    let (tx, rx) = mpsc::channel(100);
+    let (tx, rx) = mpsc::channel(FRAMES_WAITING);
     tokio::spawn(drain_stream_to_client(
-        state,
-        session_id,
+        state.clone(),
+        session_id.clone(),
         stream,
         from_seq,
         terminal_only,
-        card_endings,
+        wants_card_endings(&headers),
         tx,
     ));
-    SseResponse::new(ReceiverStream::new(rx)).into_response()
+    let frames = ReceiverStream::new(rx);
+    if user_action_proof(&headers) == UserActionProof::Proven {
+        return SseResponse::new(frames).into_response();
+    }
+    let request = Arc::new((state, session_id, headers));
+    let reached = frames
+        .ready_chunks(FRAMES_WAITING)
+        .take_while(move |_| {
+            let request = Arc::clone(&request);
+            async move {
+                let (state, session_id, headers) = request.as_ref();
+                crate::routes::session_reach::session_reach(
+                    state.session_manager(),
+                    session_id,
+                    headers,
+                )
+                .await
+                .is_ok()
+            }
+        })
+        .map(|frames| frames.concat());
+    SseResponse::new(reached).into_response()
 }
+
+/// How many frames wait for a slow client before the drain waits with them.
+const FRAMES_WAITING: usize = 100;
 
 /// Is this request an ATTACH naming a turn this daemon does not hold?
 ///
@@ -2222,7 +2252,7 @@ pub async fn reply(
                 conflict.stream,
                 request.from_seq.unwrap_or(0),
                 conflict.finished,
-                wants_card_endings(&headers),
+                headers,
             );
         }
         Err(TurnBeginFailure::Conflict(conflict)) => {
@@ -2370,14 +2400,7 @@ pub async fn reply(
 
     // This request is simply the turn's FIRST observer. It has no privileged
     // relationship with the turn and its departure means nothing to it.
-    attach_response(
-        state,
-        session_id,
-        turn_stream,
-        0,
-        false,
-        wants_card_endings(&headers),
-    )
+    attach_response(state, session_id, turn_stream, 0, false, headers)
 }
 
 /// Request body for the soft-interrupt route.

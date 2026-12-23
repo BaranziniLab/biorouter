@@ -303,7 +303,7 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Guard,
                 what: "`platform__manage_schedule`'s `session_content` action, which returns \
                        a named session's entire transcript; and, from 2026-12-22, \
-                       `Agent::clear_unreadable_run`, asked of each chat the record of a \
+                       `Agent::may_tell_last_run`, asked of each chat the record of a \
                        schedule's last run names before `list` shows that record to a chat that \
                        is not on a private model",
             },
@@ -622,7 +622,7 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/reply.rs",
-                counts: c(3, 6, 0),
+                counts: c(4, 7, 0),
                 kind: SiteKind::Guard,
                 what: "Three additional module qualifiers name the incarnation checks and \
                        `new_turn_reach`, its own row. \
@@ -636,7 +636,10 @@ const REGISTRY: &[Guard] = &[
                        Stop on `/agent/cancel` would also stop, on its OWN chat: the gate admitted \
                        the parent, and a child a mid-run raise made more private than its parent \
                        was stopped and named in `stopped_subagents` for a caller that could not \
-                       open it",
+                       open it. The fourth is `attach_response`, asked before the frames of a \
+                       turn are handed to the request that follows it, as `ObserverSender` asks \
+                       for `/sessions/{id}/events`: the turn can make the chat private after \
+                       the request was let in",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/schedule.rs",
@@ -3598,14 +3601,11 @@ const TURN_PROVIDER_HOLDERS: &[TurnProviderHolder] = &[
     TurnProviderHolder {
         file: "crates/biorouter/src/agents/agent.rs",
         signature: "async fn reply_internal(",
+        // `reply_provider` is the effort-rebuilt provider when there is one, else the
+        // slot's own, read once as `bound`. `bound` is not one of these names: it is
+        // what the chat is bound to, so a turn held to public models is judged by it.
         names: &["turn_provider", "reply_provider", "iteration_provider"],
         hand_offs: &[
-            (
-                "match",
-                HandOff::Carry,
-                "binds `reply_provider`: the effort-rebuilt provider when there is one, else the \
-                 slot's own (`self.provider()`)",
-            ),
             (
                 "let iteration_provider",
                 HandOff::Carry,

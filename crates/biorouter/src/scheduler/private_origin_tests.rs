@@ -830,3 +830,57 @@ async fn an_older_schedule_file_loads_and_is_held_to_the_same_rule() {
         assert_eq!(refusal(&run(job, &model.settings).await), want);
     }
 }
+
+/// Resuming or saving a public schedule whose chat is gone leaves it a public
+/// schedule. The record of who armed it is what says such a schedule came from a
+/// private chat, so on a public model it is not written, and the next run goes. On a
+/// private model a run needs the record, and it is written as before.
+#[tokio::test(flavor = "current_thread")]
+async fn resuming_a_public_schedule_whose_chat_is_gone_does_not_stop_its_runs() {
+    let public = DefaultModel::public().await;
+    let private = DefaultModel::private().await;
+    for maker in [Maker::Deleted, Maker::NoModel { private: false }] {
+        for (model, recorded) in [(&public, None), (&private, Some(true))] {
+            for resume in [true, false] {
+                let mut fixture = Fixture::new(maker, None, None).await;
+                fixture.job.paused = resume;
+                let file = fixture.dir.path().join("schedule.json");
+                let scheduler = Scheduler::new(file.clone(), Arc::new(SessionManager::instance()))
+                    .await
+                    .unwrap();
+                scheduler
+                    .add_scheduled_job(fixture.job.clone(), false)
+                    .await
+                    .unwrap();
+                let id = fixture.job.id.clone();
+                crate::config::with_config_overrides(model.settings.clone(), async {
+                    if resume {
+                        scheduler.unpause_schedule_armed(&id, Some(true)).await
+                    } else {
+                        let cron = fixture.job.cron.clone();
+                        scheduler.update_schedule_armed(&id, cron, Some(true)).await
+                    }
+                })
+                .await
+                .unwrap();
+                let held = scheduler.list_scheduled_jobs().await.remove(0);
+                let stored =
+                    serde_json::from_str::<Vec<ScheduledJob>>(&fs::read_to_string(&file).unwrap())
+                        .unwrap()
+                        .remove(0);
+                for job in [held, stored] {
+                    let label = format!("{maker:?}, resume {resume}: {job:?}");
+                    assert!(!job.paused, "{label}");
+                    assert_eq!(job.armed_with_private_reach, recorded, "{label}");
+                    // The private fixture answers no prompt, so what is asked there is
+                    // only that the run was not refused.
+                    let result = run(job, &model.settings).await;
+                    assert_eq!(refusal(&result), None, "{label}");
+                    if recorded.is_none() {
+                        assert!(result.is_ok(), "{label}: {result:?}");
+                    }
+                }
+            }
+        }
+    }
+}

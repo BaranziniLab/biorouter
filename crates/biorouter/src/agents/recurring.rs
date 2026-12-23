@@ -1057,6 +1057,48 @@ mod standing_tests {
         }
     }
 
+    /// The same resume of a public schedule whose chat is gone records it only where
+    /// a run needs it, on a private model. The record would make the schedule private
+    /// work, and its runs on a public model would then be refused.
+    #[tokio::test]
+    async fn a_resume_of_an_orphaned_public_schedule_leaves_it_public() {
+        for (provider, model, want) in [
+            ("openai", "gpt-4o-mini", None),
+            ("versa_azure", "gpt-5.5", Some(true)),
+        ] {
+            let chat = chat(Some(ProviderTier::Private)).await;
+            chat.agent
+                .handle_schedule_command("@daily probe the queue", &chat.session_id)
+                .await
+                .unwrap();
+            let mut orphan = only_job(&chat.scheduler).await;
+            chat.scheduler
+                .remove_scheduled_job(&orphan.id, false)
+                .await
+                .unwrap();
+            orphan.creator_session_id = Some("29990101_1".to_string());
+            orphan.armed_with_private_reach = None;
+            orphan.paused = true;
+            let id = orphan.id.clone();
+            chat.scheduler
+                .add_scheduled_job(orphan, false)
+                .await
+                .unwrap();
+            let settings = [("BIOROUTER_PROVIDER", provider), ("BIOROUTER_MODEL", model)]
+                .map(|(key, value)| (key.to_string(), value.to_string()));
+            crate::config::with_config_overrides(
+                settings.into(),
+                chat.agent
+                    .handle_schedule_command(&format!("resume {id}"), &chat.session_id),
+            )
+            .await
+            .unwrap();
+            let job = only_job(&chat.scheduler).await;
+            assert!(!job.paused, "{provider}");
+            assert_eq!(job.armed_with_private_reach, want, "{provider}");
+        }
+    }
+
     // ── Issue #56: a slash command's standing is the chat it runs in ──────────
 
     /// A chat row in `chat`'s session store: `provider` recorded on it, and

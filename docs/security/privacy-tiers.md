@@ -143,8 +143,10 @@ this section is the ledger.
     refused without it. Run now, `/schedule resume`, an approval card and a stated private
     capability record nothing. A row without the field, from an older file or an older program,
     decides nothing, so its runs are refused. A public schedule whose chat is gone keeps running,
-    unless a person or a private chat last set it going: the record is then `Some(true)`, nothing
-    left says that the chat was public, and its runs wait for the same decision.
+    unless a person or a private chat last set it going while that chat was there: the record is
+    then `Some(true)`, nothing left says that the chat was public, and its runs wait for the same
+    decision. Set going after the chat is gone, a schedule that runs on a public model gets no such
+    record, so the resume does not stop it (`Scheduler::reach_to_record`).
     ⚠ The daemon follows `schedule.json`, which a chat's shell can write, so the file remains a way
     around these routes, the recorded standing and that decision included.
   - **The `/schedule` and `/loop` commands** answer to the same definition, with the chat they are
@@ -672,8 +674,10 @@ this section is the ledger.
   `routes::session_reach::new_turn_reach` of every new turn, before it writes, queues or locks anything:
   a caller with neither the user-action proof nor a private capability gets a private chat's answer
   when the turn would run on a private model, and a turn it may start carries the same limit to
-  Gate B. A chat's own finished job or job watch wakes it on the tier of the call that started that
-  work (`DetachedTurnReach::OwnChat(tier)`, `WatchHost::may_wake`), recorded with the job and in the
+  Gate B. A turn's stream asks `session_reach` again before it hands anything over, to the request
+  that started the turn and to one that follows it, as `GET /sessions/{id}/events` does. A chat's
+  own finished job or job watch wakes it on the tier of the call that started that work
+  (`DetachedTurnReach::OwnChat(tier)`, `WatchHost::may_wake`), recorded with the job and in the
   saved watch. A record with no tier reads as public. Work that may not wake the chat starts no
   turn, steers none and adds nothing the model reads, and the person gets one notice
   ([waiting on jobs](../agent-loop/waiting-on-jobs.md#get-a-finish-note)).

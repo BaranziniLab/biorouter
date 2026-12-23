@@ -20,6 +20,7 @@ mod test_sandbox;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::{HeaderMap, StatusCode};
 use biorouter::config::with_config_overrides;
@@ -33,6 +34,7 @@ use biorouter_server::routes::session_reach::{new_turn_reach, SESSION_REACH_NO_K
 use biorouter_server::state::AppState;
 use biorouter_server::workspace::services::ServerWorkspaceServices;
 use biorouter_server::workspace::turn::{run_turn, TurnRequest};
+use serde_json::json;
 use serial_test::serial;
 use support::*;
 use tokio_util::sync::CancellationToken;
@@ -151,6 +153,35 @@ async fn a_model_switched_after_the_check_ends_the_turn_before_it_is_sent() {
     let mut request = TurnRequest::new(id.clone(), hello());
     request.extras.public_only = true;
     run_turn(state.clone(), request, guard, cancel).await;
+
+    assert_untouched(&state, &id, &stub, Some("ollama")).await;
+
+    discard(&state, &id).await;
+}
+
+/// The same through the door another chat uses. The model was public when the turn
+/// was asked for and accepted, and private when the turn sampled it.
+///
+/// ⚠ One thread, on purpose: the turn runs on a task of its own, which does not get
+/// the thread before this test has held it at its extensions.
+#[tokio::test(flavor = "current_thread")]
+#[serial]
+async fn a_started_turn_carries_the_limit_of_the_chat_that_started_it() {
+    assert_the_daemon_is_keyless();
+    let stub = stub_model_server().await;
+    let state = AppState::new().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let id = chat(&state, dir.path(), "reach: carried to the turn").await;
+    bind(&state, &id, &stub, PUBLIC).await;
+
+    start(&state, &id, &stub, a_public_caller())
+        .await
+        .expect("a public chat takes a public caller's turn");
+    let go = hold_the_turn(&state, &id).await;
+    bind(&state, &id, &stub, PRIVATE).await;
+    assert!(state.is_turn_active(&id), "the turn was not held");
+    drop(go);
+    turn_ends(&state, &id).await;
 
     assert_untouched(&state, &id, &stub, Some("ollama")).await;
 
@@ -374,6 +405,78 @@ async fn a_reply_carries_its_limit_to_the_turn_it_starts() {
     assert!(body.contains(&public_only_turn_refusal()), "{body}");
     turn_ends(&state, &id).await;
     assert_untouched(&state, &id, &stub, Some("ollama")).await;
+
+    discard(&state, &id).await;
+}
+
+/// A chat becomes private as its turn begins, and a caller that reached it before
+/// that can be following the turn. It gets nothing after the mark, as `GET
+/// /sessions/{id}/events` gives it nothing. The caller whose turn it is, which
+/// states a private model, gets all of it.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn a_caller_following_a_turn_is_told_nothing_once_the_chat_is_private() {
+    use axum::body::{to_bytes, Body};
+    use futures::StreamExt;
+
+    async fn rest(body: Body) -> String {
+        let read = tokio::time::timeout(Duration::from_secs(60), to_bytes(body, usize::MAX));
+        let bytes = read.await.expect("the response did not end").unwrap();
+        String::from_utf8(bytes.to_vec()).unwrap()
+    }
+
+    assert_the_daemon_is_keyless();
+    let stub = stub_model_server().await;
+    let state = AppState::new().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let id = chat(&state, dir.path(), "reply: following a turn").await;
+    bind(&state, &id, &stub, PRIVATE).await;
+    let go = hold_the_turn(&state, &id).await;
+
+    let own = with_config_overrides(
+        configured(&stub, PRIVATE),
+        open_reply(
+            &state,
+            &id,
+            Some(("X-Caller-Provider", "ollama")),
+            json!({ "turn_id": "followed" }),
+        ),
+    )
+    .await;
+    assert_eq!(own.status(), StatusCode::OK);
+    let mark = || async {
+        let row = state.session_manager().get_session(&id, false).await;
+        row.unwrap().privacy_tier
+    };
+    assert_eq!(mark().await, SessionClassification::Public);
+    let other = open_reply(
+        &state,
+        &id,
+        None,
+        json!({ "turn_id": "followed", "from_seq": 0 }),
+    )
+    .await;
+    assert_eq!(other.status(), StatusCode::OK);
+    // It is following: the chat is public so far, and the stream says it is alive.
+    let mut other = other.into_body().into_data_stream();
+    let first = tokio::time::timeout(Duration::from_secs(10), other.next()).await;
+    assert!(matches!(first, Ok(Some(Ok(_)))), "{first:?}");
+
+    go.send(()).unwrap();
+    let (own, other) = tokio::join!(rest(own.into_body()), rest(Body::from_stream(other)));
+    turn_ends(&state, &id).await;
+    assert_eq!(mark().await, SessionClassification::Private);
+    assert!(own.contains("ready"), "{own}");
+    for (frame, what) in [("ready", "the model's words"), ("\"Finish\"", "the ending")] {
+        assert!(
+            own.contains(frame),
+            "the caller's own turn lost {what}: {own}"
+        );
+        assert!(
+            !other.contains(frame),
+            "{what} reached the other caller: {other}"
+        );
+    }
 
     discard(&state, &id).await;
 }
