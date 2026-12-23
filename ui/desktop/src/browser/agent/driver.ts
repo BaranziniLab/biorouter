@@ -33,6 +33,7 @@ import {
   DESCRIBE_TARGET_FUNCTION,
   ELEMENT_FACTS_FUNCTION,
   LOCATE_FUNCTION,
+  PAGE_SHOWS_FUNCTION,
   SET_VALUE_INPUT_TYPES,
   STABLE_BOX_FUNCTION,
   UNFILLABLE_INPUT_TYPES,
@@ -55,6 +56,7 @@ import {
   MARK_PROTECTED_FUNCTION,
   PROTECTED_FIELD_WORLD,
   PROTECTED_WORDS,
+  WATCH_INSERT_FUNCTION,
   WATCH_PROTECTED_FIELDS,
   protectedWordRule,
   type ProtectedField,
@@ -677,9 +679,10 @@ async function hideHeldInTree(
   ctx: Context,
   frameKey: string,
   nodes: AXNode[],
-  fields: Map<number, FieldAnswer> | null,
+  found: FrameFields | null,
   dom: Map<number, DomFacts>
 ): Promise<void> {
+  const fields = found && found.fields;
   const holds = (node: AXNode) => {
     if (node.backendDOMNodeId === undefined) return false;
     if (fields === null) return dom.get(node.backendDOMNodeId)?.tag === 'input';
@@ -742,7 +745,10 @@ async function hideHeldInTree(
     return false;
   };
   for (const node of nodes) {
-    const close = isNear(node) || lineAsks(node);
+    const drawn = found?.drawn.get(node.backendDOMNodeId ?? -1);
+    const part = node.role?.value === 'StaticText' ? node.name : node.value;
+    if (typeof drawn === 'string' && part) part.value = drawn;
+    const close = drawn !== undefined || isNear(node) || lineAsks(node);
     for (const part of [node.name, node.value])
       if (part) add(part.value, close, (text) => (part.value = text));
     const facts = node.backendDOMNodeId === undefined ? undefined : dom.get(node.backendDOMNodeId);
@@ -880,6 +886,9 @@ async function resolveLocator(
   ctx: Context,
   locator: Exclude<Locator, { ref: string }>
 ): Promise<Resolved> {
+  await refuseValueSelector(ctx, 'selector' in locator ? locator.selector : locator.scope);
+  if ('text' in locator && (await pageShows(ctx, locator.text, true)) === 'held')
+    throw new OpFailure(locatorProblem(locator, describeLocator(locator), { problem: 'none' }));
   const world = await worldFor(ctx, 'main');
   const args =
     'selector' in locator
@@ -993,18 +1002,23 @@ function locatorProblemText(
   }
 }
 
-/** What the rule says about one element. No answer counts as protected (BB-13 step 2). */
+/**
+ * What the rule says about one element, `name` being the accessibility tree's name for it. No
+ * answer counts as protected (BB-13 step 2).
+ */
 async function protectedAt(
   ctx: Context,
   objectId: string,
-  sessionId: string | undefined
+  sessionId: string | undefined,
+  name = ''
 ): Promise<FieldAnswer> {
   try {
     const answer = await callOn<ProtectedField | null | undefined>(
       ctx,
       objectId,
       sessionId,
-      CHECK_PROTECTED_FUNCTION
+      CHECK_PROTECTED_FUNCTION,
+      [name]
     );
     return answer === undefined ? 'unknown' : answer;
   } catch (error) {
@@ -1026,8 +1040,44 @@ function protectedFailure(
 
 /** Refuse an act on a field only the person fills in. */
 async function refuseProtected(ctx: Context, node: Resolved, act: ProtectedAct): Promise<void> {
-  const field = await protectedAt(ctx, node.objectId, node.sessionId);
+  const field = await protectedAt(ctx, node.objectId, node.sessionId, node.target.name);
   if (field) throw protectedFailure(act, node.target.name, field);
+}
+
+/** What `PAGE_SHOWS_FUNCTION` says about a text of the page itself; no answer is a "no". */
+async function pageShows(
+  ctx: Context,
+  text: string,
+  loose: boolean
+): Promise<'yes' | 'no' | 'held'> {
+  const answer = await ctx.state.cdp
+    .send<{ result: { value?: 'yes' | 'no' | 'held' } }>('Runtime.callFunctionOn', {
+      functionDeclaration: PAGE_SHOWS_FUNCTION,
+      executionContextId: await worldFor(ctx, 'main'),
+      arguments: [{ value: text }, { value: loose }],
+      returnByValue: true,
+    })
+    .catch(() => null);
+  return answer?.result.value ?? 'no';
+}
+
+/**
+ * `[value^="4"]` asks what a field holds one character at a time, so it finds nothing while a
+ * protected field is filled in. The refusal says nothing about the value.
+ */
+async function refuseValueSelector(ctx: Context, selector: string | null): Promise<void> {
+  if (!selector || !/\[[^\]]*(?:value|\\)/i.test(selector)) return;
+  const filled = await ctx.state.cdp
+    .send<{ result: { value?: boolean } }>('Runtime.evaluate', {
+      expression: `${PROTECTED_FIELD_WORLD}.scan().fields.some((field) => !field.empty)`,
+      contextId: await worldFor(ctx, 'main'),
+      returnByValue: true,
+    })
+    .catch(() => ({ result: { value: true } }));
+  if (filled.result.value !== false)
+    throw new OpFailure(
+      'A selector cannot ask for the value of a field while this page holds a password, a code or a card number. Use an @e reference from browser_snapshot, or a selector without the value.'
+    );
 }
 
 type FocusedElement = {
@@ -1129,6 +1179,43 @@ async function insertText(ctx: Context, text: string): Promise<void> {
   stopIfAborted(ctx);
   await untilDialog(ctx, ctx.state.cdp.send('Input.insertText', { text }));
 }
+
+/**
+ * Inserts the text into the field that has the focus, and nowhere else. A page can move the focus
+ * the moment the text comes in: the watch in the page takes the focus out of a protected field
+ * before anything lands there, and the focus is read again after, across frames.
+ */
+async function insertInto(ctx: Context, at: FocusedElement, text: string): Promise<void> {
+  const watched = await callOn<boolean>(ctx, at.objectId, at.sessionId, WATCH_INSERT_FUNCTION, [
+    true,
+  ]);
+  if (watched !== true) throw protectedFailure('type', await nameOf(ctx, at), 'unknown');
+  await insertText(ctx, text);
+  if (ctx.state.dialog) return;
+  const after = await ctx.state.cdp
+    .send<{ result: { type?: string; subtype?: string; value?: unknown; objectId?: string } }>(
+      'Runtime.callFunctionOn',
+      {
+        objectId: at.objectId,
+        functionDeclaration: WATCH_INSERT_FUNCTION,
+        arguments: [{ value: false }],
+        returnByValue: false,
+      },
+      at.sessionId
+    )
+    .catch(() => null);
+  // The text went where it was meant to go, or the page is another one now.
+  if (!after || after.result.value === 'arrived') return;
+  const { objectId } = after.result;
+  const to = objectId
+    ? { ...at, objectId, field: await protectedAt(ctx, objectId, at.sessionId) }
+    : await focusedElement(ctx);
+  if (to === null || to === 'unknown' || !to.field) return;
+  if (!objectId && to.backendNodeId === at.backendNodeId) return;
+  throw protectedFailure('type', await nameOf(ctx, to), to.field, MOVED_FOCUS);
+}
+
+const MOVED_FOCUS = 'The page moved the text to another field while it was typed. ';
 
 /** The value of an ordinary field now, or null for a protected one and for anything else. */
 const READ_VALUE_FUNCTION = `function () {
@@ -1796,19 +1883,20 @@ async function collectFrames(ctx: Context): Promise<Map<string, SnapshotFrame>> 
       .catch(() => null);
     if (!isMain) ctx.state.frameUrls.set(key, node.frame.url);
     if (ax) {
-      const fields = await protectedFields(
+      const found = await protectedFields(
         ctx,
         key,
-        closed.filter((field) => (field.frameId ?? mainId) === node.frame.id)
+        closed.filter((field) => (field.frameId ?? mainId) === node.frame.id),
+        ax.nodes
       );
-      await hideHeldInTree(ctx, key, ax.nodes, fields, mainDom);
+      await hideHeldInTree(ctx, key, ax.nodes, found, mainDom);
       frames.set(key, {
         frameKey: key,
         url: node.frame.url,
         title: isMain ? ctx.contents.getTitle() : (node.frame.name ?? ''),
         nodes: ax.nodes,
         dom: mainDom,
-        fields,
+        fields: found && found.fields,
       });
     }
     for (const child of node.childFrames ?? []) await visit(child);
@@ -1826,39 +1914,62 @@ async function collectFrames(ctx: Context): Promise<Map<string, SnapshotFrame>> 
       .catch(() => null);
     if (!ax) continue;
     const dom = await domFacts(ctx, sessionId);
-    const fields = await protectedFields(ctx, frameId, dom.closed);
-    await hideHeldInTree(ctx, frameId, ax.nodes, fields, dom.facts);
+    const found = await protectedFields(ctx, frameId, dom.closed, ax.nodes);
+    await hideHeldInTree(ctx, frameId, ax.nodes, found, dom.facts);
     frames.set(frameId, {
       frameKey: frameId,
       url: childTree?.frameTree.frame.url ?? '',
       title: '',
       nodes: ax.nodes,
       dom: dom.facts,
-      fields,
+      fields: found && found.fields,
     });
   }
   return frames;
 }
 
+/** By backend node id: the protected fields of a frame, and where it draws what they hold. */
+type FrameFields = {
+  fields: Map<number, FieldAnswer>;
+  /** What to read there instead; null for a text that only has the value in it. */
+  drawn: Map<number, string | null>;
+};
+
+const TYPED_ROLES = new Set(['textbox', 'searchbox', 'spinbutton', 'combobox']);
+
 /**
- * The protected fields of one frame by backend node id, for a snapshot: the whole document's by
- * one scan, and each field inside a closed shadow root on its own, which also makes the rule
- * watch that root from now on. Null when the frame did not answer.
+ * The protected fields of one frame, for a snapshot: the whole document's by one scan, and each
+ * field inside a closed shadow root on its own, which also makes the rule watch that root from now
+ * on. A field whose name in the accessibility tree asks for a secret is asked about once more with
+ * that name, which the page's own rule may not have found. Null when the frame did not answer.
  */
 async function protectedFields(
   ctx: Context,
   frameKey: string,
-  closed: ClosedField[]
-): Promise<Map<number, FieldAnswer> | null> {
+  closed: ClosedField[],
+  nodes: AXNode[]
+): Promise<FrameFields | null> {
   const { cdp } = ctx.state;
   const sessionId = sessionForFrame(ctx, frameKey);
-  const out = new Map<number, FieldAnswer>();
+  const fields = new Map<number, FieldAnswer>();
   try {
+    for (const { backendNodeId } of closed) {
+      const element = await resolveNodeObject(ctx, frameKey, backendNodeId);
+      const field = element ? await protectedAt(ctx, element, sessionId) : 'unknown';
+      if (field) fields.set(backendNodeId, field);
+    }
+    for (const node of nodes) {
+      const name = String(node.name?.value ?? '');
+      const asks = node.backendDOMNodeId !== undefined && WORD_RULE.label(name);
+      if (!asks || !TYPED_ROLES.has(String(node.role?.value ?? ''))) continue;
+      const element = await resolveNodeObject(ctx, frameKey, node.backendDOMNodeId!);
+      if (element) await protectedAt(ctx, element, sessionId, name);
+    }
     const contextId = await worldFor(ctx, frameKey);
     const scan = await cdp.send<{ result: { objectId?: string } }>(
       'Runtime.evaluate',
       {
-        expression: `(() => { const found = ${PROTECTED_FIELD_WORLD}.scan(); return { elements: found.elements, fields: found.fields }; })()`,
+        expression: `(() => { const rule = ${PROTECTED_FIELD_WORLD}; return { ...rule.scan(), ...rule.drawn() }; })()`,
         contextId,
         returnByValue: false,
       },
@@ -1866,40 +1977,44 @@ async function protectedFields(
     );
     const objectId = scan.result.objectId;
     if (!objectId) return null;
-    const fields = await callOn<ProtectedField[]>(
+    const { answers, says } = await callOn<{
+      answers: ProtectedField[];
+      says: Array<string | null>;
+    }>(
       ctx,
       objectId,
       sessionId,
-      'function () { return this.fields; }'
+      'function () { return { answers: this.fields, says: this.says }; }'
     );
-    if (!Array.isArray(fields)) return null;
-    if (fields.length > 0) {
-      const list = await cdp.send<{ result: { objectId?: string } }>(
+    if (!Array.isArray(answers) || !Array.isArray(says)) return null;
+    /** One list of nodes by backend id, with what was answered about each. */
+    const byNode = async <T>(list: 'elements' | 'nodes', about: T[], into: Map<number, T>) => {
+      if (about.length === 0) return true;
+      const held = await cdp.send<{ result: { objectId?: string } }>(
         'Runtime.callFunctionOn',
         {
           objectId,
-          functionDeclaration: 'function () { return this.elements; }',
+          functionDeclaration: `function () { return this.${list}; }`,
           returnByValue: false,
         },
         sessionId
       );
-      const elements = await itemsOf(cdp, list.result.objectId!, sessionId);
-      if (elements.length !== fields.length) return null;
-      for (const [index, element] of elements.entries()) {
+      const items = await itemsOf(cdp, held.result.objectId!, sessionId);
+      if (items.length !== about.length) return false;
+      for (const [index, item] of items.entries()) {
         const described = await cdp.send<{ node: { backendNodeId: number } }>(
           'DOM.describeNode',
-          { objectId: element },
+          { objectId: item },
           sessionId
         );
-        out.set(described.node.backendNodeId, fields[index]);
+        into.set(described.node.backendNodeId, about[index]);
       }
-    }
-    for (const { backendNodeId } of closed) {
-      const element = await resolveNodeObject(ctx, frameKey, backendNodeId);
-      const field = element ? await protectedAt(ctx, element, sessionId) : 'unknown';
-      if (field) out.set(backendNodeId, field);
-    }
-    return out;
+      return true;
+    };
+    const drawn = new Map<number, string | null>();
+    if (!(await byNode<FieldAnswer>('elements', answers, fields))) return null;
+    if (!(await byNode('nodes', says, drawn))) return null;
+    return { fields, drawn };
   } catch (error) {
     if (ctx.signal.aborted) throw error;
     return null;
@@ -2077,6 +2192,7 @@ async function opSnapshot(ctx: Context): Promise<BrowserAgentResult> {
     const node = await resolveRef(ctx, args.scope.ref);
     scope = { frameKey: node.target.frameKey, backendNodeId: node.target.backendNodeId };
   } else if (args.scope?.selector) {
+    await refuseValueSelector(ctx, args.scope.selector);
     const doc = await ctx.state.cdp.send<{ root: { nodeId: number } }>('DOM.getDocument', {
       depth: 0,
     });
@@ -2109,7 +2225,7 @@ async function opSnapshot(ctx: Context): Promise<BrowserAgentResult> {
   );
   if (result.scopeMissing)
     throw new OpFailure('That element is not in the accessibility tree (it may be hidden).');
-  const title = ctx.contents.getTitle();
+  const title = await hideHeldIn(ctx, 'main', ctx.contents.getTitle());
   const owner = ctx.info.openedBy === 'agent' ? 'opened by Biorouter' : 'opened by the person';
   const header = [
     `Page: ${title.replace(/\s+/g, ' ').slice(0, 300)}  ${agentBrowserTab(ctx.window, ctx.info.viewId)?.url ?? ''}`,
@@ -2341,17 +2457,7 @@ async function opWait(ctx: Context): Promise<BrowserAgentResult> {
         if (ready === 'loading') return false;
       }
     }
-    if (args.text) {
-      const world = await worldFor(ctx, 'main');
-      const found = await ctx.state.cdp
-        .send<{ result: { value?: boolean } }>('Runtime.evaluate', {
-          expression: `(() => { const b = document.body; return !!b && b.innerText.includes(${JSON.stringify(args.text)}); })()`,
-          contextId: world,
-          returnByValue: true,
-        })
-        .catch(() => ({ result: { value: false } }));
-      if (found.result.value !== true) return false;
-    }
+    if (args.text && (await pageShows(ctx, args.text, false)) !== 'yes') return false;
     if (args.ref) {
       let node: Resolved | null = null;
       try {
@@ -2517,9 +2623,9 @@ async function opFill(ctx: Context): Promise<BrowserAgentResult> {
           const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range);
         }`
       );
-      await focusedFor(ctx, node);
+      const at = await focusedFor(ctx, node);
       if (value) {
-        await insertText(ctx, value);
+        await insertInto(ctx, at, value);
       } else {
         await untilDialog(
           ctx,

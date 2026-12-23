@@ -111,13 +111,13 @@ const SECRETS = `<!doctype html><title>Sign the record</title><style>body{font:1
 <label>API token <input id="token" value="invented-token-3"></label>
 <label>Card number <input id="card" value="4000000000000000"></label>
 <label>Expiry month <select id="month" autocomplete="cc-exp-month"><option></option><option>01</option><option>02</option></select></label>
-<label id="hop-label">First part <input id="hop" oninput="if (this.value.length >= 3) otp.focus()"></label>
+<form><label id="hop-label">First part <input id="hop" oninput="if (this.value.length >= 3) otp.focus()"></label></form>
 <div id="edit" role="textbox" aria-label="Password" contenteditable>invented-4</div>
 <p id="words" draggable="true">Words to drag</p>
 <div id="host"></div>
 <script>
   const root = document.getElementById('host').attachShadow({ mode: 'closed' });
-  root.innerHTML = '<label>Grade <input id="grade"></label><label>Password <input id="shut" type="password" value="invented-5"></label>';
+  root.innerHTML = '<form><label>Grade <input id="grade"></label></form><label>Password <input id="shut" type="password" value="invented-5"></label>';
   window.shut = (id) => root.getElementById(id);
 </script>`;
 
@@ -206,6 +206,59 @@ const HIDDEN_AWAY = (frame: string) => `<!doctype html><title>Portal</title>
   host.shadowRoot.getElementById('see').onclick = () => { host.shadowRoot.getElementById('w').type = 'text'; };</script>`;
 const PEEK = `<!doctype html><label>Study word <input id="w" type="password" value="zebra-42"></label><button id="see" onclick="w.type='text'">Peek</button>`;
 
+/**
+ * Values the page draws outside their field: a one time code widget (one transparent input over one
+ * box a character, the way the input-otp readme builds it), a Show button that writes the password
+ * into a line of text, a card number set in groups in a drawing and in the text of the page, and
+ * the boxes of a code and the letters of a password outside their form. `set` writes what was typed.
+ */
+const DRAWN = `<!doctype html><title>Drawn</title><style>
+  * { font: 20px monospace } .otp { position: relative; width: 240px; height: 40px; display: flex }
+  .otp div { width: 36px; border: 1px solid } .otp input { position: absolute; inset: 0; opacity: 0; border: 0 }</style>
+<h1>Verify it is you</h1><form><div class="otp"><div></div><div></div><div></div><div></div><div></div><div></div>
+<input id="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="6" aria-label="Characters"></div></form>
+<form><label>Password <input id="pw" type="password"></label><button id="see" type="button" onclick="out.textContent = pw.value">Show</button><output id="out"></output></form>
+<form><label>Card number <input id="card"></label><svg width="400" height="40"><text id="art" x="4" y="24"></text></svg></form>
+<form><label>Record note <input id="note" value="left eye"></label></form><p>Seat 7</p>
+<p id="plate"></p><p id="line"></p><div id="slots" style="display:flex"></div><p id="spelled"></p>
+<script>window.set = (code, password, number) => {
+  otp.value = code; [...document.querySelectorAll('.otp div')].forEach((slot, i) => { slot.textContent = code[i]; });
+  pw.value = password; see.click();
+  card.value = number; art.textContent = number.replace(/(.{4})(?=.)/g, '$1 ');
+  const put = (el, parts, by = '') => { el.innerHTML = parts.map((part) => '<span>' + part + '</span>').join(by); };
+  put(plate, art.textContent.split(' ')); put(line, art.textContent.split(' '), ' ');
+  put(slots, [...code]); put(spelled, [...password]);
+};</script>`;
+
+/** The picture of a card that repeats what is typed in the form beside it, and lines beside it. */
+const PREVIEW = `<!doctype html><title>Preview</title><h1>Start your plan</h1><p>$9 per month</p>
+<div id="card"><p>Your card</p><p>CVC <b id="shown"></b></p><p>PIN</p><p id="pin"></p></div>
+<form><label>Card information <input id="number" autocomplete="new-password"></label><label>MM / YY <input id="until"></label>
+<label>CVC <input id="cvc" autocomplete="new-password"></label><label>PIN <input id="p" type="password"></label><button>Subscribe</button></form>
+<p>Room 737</p><p>Order<br>saved</p><p style="text-transform:uppercase">done now</p>
+<script>window.set = (cvc, pin) => {
+  number.value = '4000123412341234'; until.value = '11/29'; cvc_.value = cvc; shown.textContent = cvc; p.value = pin; document.getElementById('pin').textContent = pin;
+}; const cvc_ = document.getElementById('cvc');</script>`;
+
+/** Names only the browser puts together, none of them the text of a label. */
+const COMPUTED = `<!doctype html><title>Computed</title><style>#css::before { content: 'Password' }</style>
+<x-field id="slotted"><span slot="label">Card number</span></x-field>
+<span id="says" aria-label="Verification code"></span><input id="by" type="text" aria-labelledby="says" value="482913">
+<label for="generated" id="css"></label><input id="generated" type="text" value="invented-8">
+<label><img alt="Password" width="1" height="1"><input id="pictured" type="text" value="invented-9"></label>
+<form><label>Quality <input id="quality" type="text" value="28"></label></form>
+<script>
+  const root = document.getElementById('slotted').attachShadow({ mode: 'open' });
+  root.innerHTML = '<label for="t"><slot name="label"></slot></label><input id="t" type="text" value="4000000000000000">';
+</script>`;
+
+/** Boxes that send what is typed in them somewhere else the moment it comes. */
+const MOVERS = `<!doctype html><title>Movers</title>
+<form><label>Site <input id="site" onbeforeinput="pw.focus()"></label></form>
+<form><label>Ward <input id="ward" onbeforeinput="pw.focus(); event.preventDefault(); document.execCommand('insertText', false, event.data)"></label></form>
+<form><label>Unit <input id="unit" onbeforeinput="next.focus()"></label><label>Bed <input id="next"></label></form>
+<label>Portal credential <input id="pw" type="password"></label>`;
+
 let browser: Browser | null = null;
 let server: Server;
 let origin = '';
@@ -244,6 +297,10 @@ beforeAll(async () => {
       '/repeated': REPEATED,
       '/pickers': PICKERS,
       '/peek': PEEK,
+      '/drawn': DRAWN,
+      '/preview': PREVIEW,
+      '/computed': COMPUTED,
+      '/movers': MOVERS,
       '/portal': HIDDEN_AWAY('src="/peek"'),
       '/portal-elsewhere': HIDDEN_AWAY(`src="http://localhost:${port}/peek"`),
     };
@@ -837,6 +894,105 @@ describe('what a protected field holds, in the names of other things', () => {
     await tab.close();
   });
 
+  test('is in no snapshot, page text or picture where the page draws it elsewhere', async () => {
+    // Pages that differ only in what was typed: nothing Biorouter reads may tell the first two apart.
+    const secret = "set('482913', 'plum-tree-77', '4000123412341234')";
+    const seen: Array<{ texts: string[]; picture: string }> = [];
+    for (const typed of [
+      secret,
+      "set('705164', 'fern-moss-88', '5111987698769876')",
+      `${secret}; note.value = 'both eyes'`,
+    ]) {
+      const tab = await openTab('/drawn', async (page) => {
+        await page.evaluate(typed);
+      });
+      const texts = [await tab.snapshot()];
+      const full = await tab.op('snapshot', { max_chars: 40_000, interactive_only: false });
+      texts.push(String(full.data?.snapshot));
+      texts.push(String((await tab.op('read', { max_chars: 40_000 })).data?.content));
+      const shot = await tab.op('screenshot');
+      expect(shot, shot.detail).toMatchObject({ ok: true });
+      const picture = tab.shots[0].toString('base64');
+      seen.push({ texts: texts.map((text) => text.replace(/\?0\.\d+/g, '')), picture });
+      await tab.close();
+    }
+    const [one, other, note] = seen;
+    expect(one.texts).toEqual(other.texts);
+    expect(one.picture === other.picture).toBe(true);
+    expect(one.picture === note.picture).toBe(false);
+    expect(one.texts[1]).toContain('Seat 7');
+    expect(one.texts[0]).toContain('"Record note" value="left eye"');
+    for (const text of one.texts) expect(text).not.toMatch(/plum|4000|1234|482913|"[482913]"/);
+  });
+
+  test('is in no picture, text or wait where a card outside the form repeats it', async () => {
+    const seen: Array<{ texts: string; picture: string }> = [];
+    for (const typed of ["set('737', '4821')", "set('912', '6053')"]) {
+      const tab = await openTab('/preview', async (page) => {
+        await page.evaluate(typed);
+      });
+      const full = await tab.op('snapshot', { max_chars: 40_000, interactive_only: false });
+      const read = await tab.op('read', { max_chars: 40_000 });
+      const texts = `${full.data?.snapshot}\n${read.data?.content}`.replace(/\?0\.\d+/g, '');
+      const shot = await tab.op('screenshot');
+      expect(shot, shot.detail).toMatchObject({ ok: true });
+      seen.push({ texts, picture: tab.shots[0].toString('base64') });
+      for (const words of ['"Card information"', '"CVC"']) {
+        const refused = await tab.op('fill', { ref: await tab.ref(words), value: '1' });
+        expect(refused.data?.error_kind, `${words}: ${refused.detail}`).toBe('protected_field');
+      }
+      // The page draws a value, and its ordinary lines are still found: a break, capitals, a room.
+      const wait = (text: string) => tab.op('wait', { text, timeout_ms: 600 });
+      for (const text of ['Order saved', 'DONE NOW', 'Room 737'])
+        expect(await wait(text), text).toMatchObject({ ok: true });
+      for (const text of ['CVC 737', 'CVC 912', '4821', '6053'])
+        expect((await wait(text)).ok, text).toBe(false);
+      await tab.close();
+    }
+    expect(seen[0].texts).toContain('Room 737');
+    expect(seen[0].texts).toBe(seen[1].texts);
+    expect(seen[0].picture === seen[1].picture).toBe(true);
+  });
+
+  test('is hidden under a name only the browser puts together', async () => {
+    const tab = await openTab('/computed');
+    const text = await tab.snapshot();
+    for (const secret of ['4000', '482913', 'invented']) expect(text).not.toContain(secret);
+    expect(text).toContain('"Quality" value="28"');
+    for (const words of [
+      '"Card number"',
+      '"Verification code"',
+      'id:"generated"',
+      'id:"pictured"',
+    ]) {
+      const refused = await tab.op('fill', { ref: await tab.ref(words), value: 'agent' });
+      expect(refused.data?.error_kind, `${words}: ${refused.detail}`).toBe('protected_field');
+    }
+    expect(await tab.page.evaluate('[by, generated, pictured].map((el) => el.value).join()')).toBe(
+      '482913,invented-8,invented-9'
+    );
+    await tab.close();
+  });
+
+  test('is confirmed by no wait and no selector', async () => {
+    const tab = await openTab('/secrets');
+    await tab.page.evaluate("card.setAttribute('value', '4000000000000000')");
+    const [right, wrong, there] = await Promise.all(
+      ['invented-token-3', 'invented-token-4', 'Words to drag'].map((text) =>
+        tab.op('wait', { text, timeout_ms: 600 })
+      )
+    );
+    expect(there).toMatchObject({ ok: true });
+    expect(right.ok).toBe(false);
+    expect(right.detail?.replace('token-3', '')).toBe(wrong.detail?.replace('token-4', ''));
+    const scopes = ['4', '5'].map((digit) => ({ selector: `input[value^="${digit}"]` }));
+    const answers = [];
+    for (const scope of scopes) answers.push(await tab.op('snapshot', { scope }));
+    expect(answers[0].ok).toBe(false);
+    expect(answers[0].detail).toBe(answers[1].detail);
+    await tab.close();
+  });
+
   test('keeps the reference of a thing whose name repeats it', async () => {
     const tab = await openTab('/names');
     const ref = await tab.ref('"Copy (hidden)"');
@@ -910,6 +1066,24 @@ describe('going on from a field the agent wrote in', () => {
     expect(next.ok).toBe(false);
     expect(next.detail).toContain('outside the suggested range');
     expect(await value(tab, '#site')).toBe('');
+    await tab.close();
+  });
+});
+
+describe('a page that moves the text it is given', () => {
+  test('puts none of it in a password field, and the refusal names that field', async () => {
+    const tab = await openTab('/movers');
+    for (const words of ['"Site"', '"Ward"']) {
+      const moved = await tab.op('fill', { ref: await tab.ref(words), value: 'abcdef' });
+      expect(moved.ok, moved.detail).toBe(false);
+      expect(moved.data?.error_kind, moved.detail).toBe('protected_field');
+      expect(moved.detail).toContain('"Portal credential"');
+      expect(await value(tab, '#pw'), words).toBe('');
+    }
+    // One ordinary box may pass its text to another.
+    const passed = await tab.op('fill', { ref: await tab.ref('"Unit"'), value: 'abc' });
+    expect(passed.data?.error_kind).not.toBe('protected_field');
+    expect(await value(tab, '#pw')).toBe('');
     await tab.close();
   });
 });

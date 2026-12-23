@@ -5,8 +5,8 @@ import { AGENT_WORLD, PROTECTED_FIELD_WORLD } from './protectedField';
 /**
  * A picture of a page that never shows a password, a code or a card number (context.md 4.4).
  *
- * Before the picture, every protected field (`protectedField.ts`) in every frame this page's
- * debugger reaches (the main frame, its same-process frames and the flattened sessions of its
+ * Before the picture, every protected field (`protectedField.ts`), and every text and box where
+ * the page draws the value of one again, in every frame this page's debugger reaches (the main frame, its same-process frames and the flattened sessions of its
  * cross-site frames), closed shadow roots included, is made to draw nothing, from an isolated
  * world: `color`, `caret-color` and `-webkit-text-fill-color` transparent,
  * `-webkit-text-security: disc` and `text-shadow: none`, all important inline styles. A frame
@@ -51,13 +51,18 @@ const HIDE_ELEMENT = `const KEY = Symbol.for('biorouter.pictureGuard');
     el.style.setProperty('-webkit-text-fill-color', 'transparent', 'important');
     el.style.setProperty('-webkit-text-security', 'disc', 'important');
     el.style.setProperty('text-shadow', 'none', 'important');
+    if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') el.style.setProperty('fill', 'transparent', 'important');
   };`;
 
-/** Hides every protected field of the document and its open shadow roots; answers how many. */
+/**
+ * Hides every protected field of the document and its open shadow roots, and every other place
+ * where the page itself draws what one of them holds; answers how many.
+ */
 export const HIDE_PROTECTED_FIELDS = `(() => {
-  const fields = ${PROTECTED_FIELD_WORLD}.scan().elements;
+  const rule = ${PROTECTED_FIELD_WORLD};
+  const drawn = rule.drawn().nodes.map((node) => (node.nodeType === 1 ? node : node.parentElement));
   ${HIDE_ELEMENT}
-  for (const el of fields) hide(el);
+  for (const el of [...rule.scan().elements, ...drawn]) if (el) hide(el);
   return saved.length;
 })()`;
 

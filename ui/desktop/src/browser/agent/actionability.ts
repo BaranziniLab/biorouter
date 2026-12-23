@@ -1,3 +1,5 @@
+import { PROTECTED_FIELD_WORLD } from './protectedField';
+
 /**
  * The checks every agent action runs before it touches a page (BB-13), as pure decisions, and
  * the in-page functions that gather their inputs.
@@ -344,6 +346,52 @@ export const LOCATE_FUNCTION = `function (kind, value, scope) {
     if (loose.length > 1) return report('several', [...partial], loose);
   }
   return report(shown.length ? 'several' : 'none', all, shown);
+}`;
+
+/**
+ * Whether the page shows a text: 'yes', 'no', or 'held' when it is found only where the page draws
+ * what a protected field holds. A model that could tell that from 'no' could ask for a password
+ * one character at a time. `loose` compares as a text locator does, without case.
+ *
+ * The page is read once as it is and once without what the fields hold, line breaks and capitals of
+ * a style sheet included. A text that only the first reading has is held. One that neither has is
+ * shown by something else, a list marker or a style, and is looked up in the browser's own text.
+ */
+export const PAGE_SHOWS_FUNCTION = `function (wanted, loose) {
+  const norm = (s) => { const line = String(s || '').replace(/\\s+/g, ' ').trim(); return loose ? line.toLowerCase() : line; };
+  const body = document.body;
+  const needle = norm(wanted);
+  const shown = (text) => norm(text).includes(needle);
+  if (!body || !(shown(body.innerText) || (loose && shown(body.textContent)))) return 'no';
+  const rule = ${PROTECTED_FIELD_WORLD};
+  const drawn = new Set(rule.drawn().nodes);
+  if (drawn.size === 0) return 'yes';
+  const hide = rule.hider();
+  const CASE = {
+    uppercase: (s) => s.toUpperCase(),
+    lowercase: (s) => s.toLowerCase(),
+    capitalize: (s) => s.replace(/(^|[^\\p{L}\\p{N}'\u2019])(\\p{L})/gu, (all, before, first) => before + first.toUpperCase()),
+  };
+  let asItIs = '';
+  let without = '';
+  const both = (text) => { asItIs += text; without += text; };
+  let last = null;
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === 1) { if (node.localName === 'br') both(' '); continue; }
+    const parent = node.parentElement;
+    if (!parent || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(parent.tagName)) continue;
+    if (!loose && parent.checkVisibility && !parent.checkVisibility({ visibilityProperty: true })) continue;
+    let block = parent;
+    while (block !== body && getComputedStyle(block).display === 'inline') block = block.parentElement;
+    if (last && block !== last) both(' ');
+    last = block;
+    const cased = CASE[getComputedStyle(parent).textTransform] || ((s) => s);
+    asItIs += cased(node.data);
+    without += cased(drawn.has(node) ? hide(node.data, node) : node.data);
+  }
+  if (shown(without)) return 'yes';
+  return !shown(asItIs) && shown(rule.hide([body.innerText])[0]) ? 'yes' : 'held';
 }`;
 
 /** A short label for an element a locator found: `[listitem] "Item 1"`. */
