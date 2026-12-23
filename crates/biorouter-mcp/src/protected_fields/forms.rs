@@ -976,6 +976,9 @@ mod tests {
             "E-mail code",
             "Recovery code for this month",
             "Date and recovery code",
+            // Something else, which reads like the code that was sent. The docs say so.
+            "Code for the project",
+            "Code of conduct",
             "Enter the number",
             "Number from the app",
             "Type here",

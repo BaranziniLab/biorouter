@@ -1564,6 +1564,18 @@ mod tests {
             let (_, found) = protections(boxes(field(secret, 8)));
             assert!(found[&8].is_some(), "{secret}");
         }
+        // The docs name the first as one that stays protected although it is something else.
+        let (_, found) = protections(window(
+            "Connect",
+            vec![
+                field("Code for the project", 1),
+                field("Code of conduct", 2),
+                field("Project code", 3),
+                masked("Password", 4),
+                button("Connect"),
+            ],
+        ));
+        assert_eq!((found[&1], found[&2], found[&3]), (account, account, None));
         let (_, found) = protections(window(
             "Sign in",
             vec![
