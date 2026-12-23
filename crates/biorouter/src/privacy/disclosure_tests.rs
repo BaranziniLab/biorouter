@@ -58,6 +58,20 @@ fn the_disclosure_states_the_limit_of_the_protection_not_only_the_protection() {
     assert!(c.contains("shell") || c.contains("read files"), "{c}");
 }
 
+/// What is kept from such a model is a PRIVATE chat. A chat on it reads other public chats, through
+/// Chat Recall and Workspace Control, so no form may say that every other chat is out of its reach.
+#[test]
+fn every_form_says_that_private_chats_are_what_is_kept_from_it() {
+    for c in [
+        disclosure::COPY_LONG,
+        disclosure::COPY_SHORT,
+        disclosure::COPY_SETTINGS,
+    ] {
+        assert!(c.contains("a private chat's transcript"), "{c}");
+        assert!(!c.contains("another chat"), "{c}");
+    }
+}
+
 #[tokio::test]
 async fn only_a_model_that_is_none_of_the_three_triggers_it() {
     assert!(disclosure::required_for(&meta("openai").await)); // public

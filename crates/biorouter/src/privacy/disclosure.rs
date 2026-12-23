@@ -81,7 +81,7 @@ It is not HIPAA-compliant, is not hosted on-premise, and does not run on this ma
 It can read **files on this computer**. Anything a chat on this model can reach, it can send \
 there: the contents of your working directory, and whatever a command you approve prints.
 
-Biorouter does stop three things: this model cannot read another chat's transcript, cannot \
+Biorouter does stop three things: this model cannot read a private chat's transcript, cannot \
 read a knowledge base marked private, and cannot use an extension marked private or switch \
 this chat to a private model to reach one.
 
@@ -101,7 +101,7 @@ patient data, use a local model or an institutional one.";
 /// ship). Naming Biorouter as the actor is the difference between what is
 /// enforced and what is merely true today.
 pub const COPY_SHORT: &str = "Not HIPAA-compliant, not on-premise, not local. This model can \
-read files on this computer. Biorouter will not hand it another chat's transcript or a \
+read files on this computer. Biorouter will not hand it a private chat's transcript or a \
 knowledge base marked private.";
 
 /// The settings panel's heading for [`COPY_SETTINGS`]: a lead about the class,
@@ -124,7 +124,7 @@ this machine. It can read **files on this computer**. Anything a chat on such a 
 reach, it can send there: the contents of your working directory, and whatever a command you \
 approve prints.
 
-Biorouter does stop three things: such a model cannot read another chat's transcript, cannot \
+Biorouter does stop three things: such a model cannot read a private chat's transcript, cannot \
 read a knowledge base marked private, and cannot use an extension marked private or switch \
 its chat to a private model to reach one.
 

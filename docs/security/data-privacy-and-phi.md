@@ -63,7 +63,7 @@ smaller.
 > read **files on this computer**. Anything a chat on this model can reach, it can send there:
 > the contents of your working directory, and whatever a command you approve prints.
 >
-> Biorouter does stop three things: this model cannot read another chat's transcript, cannot read
+> Biorouter does stop three things: this model cannot read a private chat's transcript, cannot read
 > a knowledge base marked private, and cannot use an extension marked private or switch this chat
 > to a private model to reach one.
 >
@@ -74,7 +74,7 @@ smaller.
 The one-line form, which appears on the model chip and in `biorouter configure`:
 
 > Not HIPAA-compliant, not on-premise, not local. This model can read files on this computer.
-> Biorouter will not hand it another chat's transcript or a knowledge base marked private.
+> Biorouter will not hand it a private chat's transcript or a knowledge base marked private.
 
 > **Maintenance.** These are the exact words of `COPY_LONG` and `COPY_SHORT` in
 > [`crates/biorouter/src/privacy/disclosure.rs`](../../crates/biorouter/src/privacy/disclosure.rs),
