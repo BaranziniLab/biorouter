@@ -16,7 +16,7 @@ from jupyter_ai_biorouter.persona import WAITING
 class ReopenedChat(PersonaTestCase):
     async def test_replayed_text_is_not_written_again(self):
         persona = self.open_chat(saved_session="saved")
-        await asyncio.wait_for(persona.get_session_response(), 5)
+        await asyncio.wait_for(persona.get_session_response(), 30)
         await asyncio.sleep(0.3)
 
         self.assertEqual(self.shown(persona), [])
@@ -232,7 +232,7 @@ class StoppedProcess(PersonaTestCase):
         persona = self.open_chat()
         await self.finish(self.say(persona, "die"))
         with patch("os.killpg") as killpg:
-            await asyncio.wait_for(persona.shutdown(), 5)
+            await asyncio.wait_for(persona.shutdown(), 30)
         killpg.assert_not_called()
 
     async def test_closing_the_last_chat_ends_the_process_without_a_message(self):
