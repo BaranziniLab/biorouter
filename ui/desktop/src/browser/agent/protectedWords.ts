@@ -125,18 +125,6 @@ export type WordRule = {
   form(text: string): boolean;
   /** The same for a question Biorouter draws, where one about habits counts too. */
   drawn(text: string): boolean;
-  /**
-   * It is the plain name of a thing, "Password policy": at most eight words, no question, with its
-   * mark or without it, and no word that speaks to the person or tells them to do something.
-   */
-  isPlainName(text: string): boolean;
-  /**
-   * Each of `things` the name holds is something else by the words right beside it: "Password
-   * policy", "Study card number". A word further off does not make it so. The longest come first.
-   */
-  isAnotherThing(text: string, things: string[]): boolean;
-  /** All the words of a name a program gives: `pinSite2` is "pin site 2". None of a very long one. */
-  nameWords(text: string): string;
 };
 
 /** Self-contained: embedded in the page with `toString()`. */
@@ -805,16 +793,13 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     all.some((word) => credentialLogin.has(word)) ||
     !all.some((word) => credentialDegree.has(word));
 
-  const LONGEST_NAME = 200;
-  const camelWords = (text: string) =>
+  const nameTokens = (text: string) =>
     asWritten(
       String(text || '')
-        .slice(0, LONGEST_NAME)
+        .slice(0, 200)
         .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
         .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, '$1 $2')
-    );
-  const nameTokens = (text: string) =>
-    camelWords(text)
+    )
       .map((word) => word.replace(/^(\p{L}+)\p{N}+$/u, '$1'))
       .filter((word) => !isNumber(word));
 
@@ -1004,131 +989,6 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
         return false;
       });
     });
-  };
-
-  /** What tells the person to do something. */
-  const act = set([
-    ...words.form.act,
-    ...words.ask,
-    ...words.askBelow,
-    ...words.tellsTo,
-    ...words.codeAsk,
-    ...words.handVerb,
-    ...words.saves,
-  ]);
-  const asksWithout = set(words.form.asks);
-  const questions = phrases(words.form.questionAbroad);
-  const isPlainName = (given: string) => {
-    const text = written(given);
-    const all = split(lower(text));
-    // Past what is read, there may be anything.
-    if (String(given || '').length > LONGEST || /[?¿؟‽⸮]/u.test(text)) return false;
-    if (all.length === 0 || all.length > 8) return false;
-    // "What is the password policy", "When password was reset": a question without its mark.
-    if (all.some((word) => asksWithout.has(word))) return false;
-    if (sentences(text).some((said) => questions.some((phrase) => at(said, phrase, 0))))
-      return false;
-    // The name itself ends where a note in brackets or after a dash begins.
-    const name: string[][] = [];
-    for (const [i, part] of parts(text).entries()) {
-      const its = i % 2 > 0 ? [] : split(lower(part));
-      if (its.some((word) => !isNumber(word))) name.push(its);
-      if (/[([{\p{Pd}]/u.test(i % 2 > 0 ? part : '') && name.flat().some((it) => !empty(it))) break;
-    }
-    const last = name[name.length - 1] || [];
-    // "PIN type": a kind of thing, at the end of the name and nowhere else.
-    const isType = (word: string) => word === 'type' || word === 'types';
-    const kinds = last.filter((word, i) => isType(word) && endsName(last, i)).length;
-    return (
-      all.filter(isType).length === kinds &&
-      !all.some((word) => person.has(word) || (act.has(word) && !isType(word)))
-    );
-  };
-  const { own } = words.form;
-  const [ownCard, ownAccount, ownCredential, degree, note, pays, secretWord] = [
-    own.card,
-    own.account,
-    own.credential,
-    own.degree,
-    own.note,
-    [...own.pays, ...words.cardPay],
-    own.secret,
-  ].map(set);
-  const [credentialNote, pinPlace, measured, measures] = [
-    [...words.form.credentialDegree, ...own.note],
-    words.form.pinClinic.filter((word) => word !== 'entry'),
-    words.form.measured,
-    words.form.measures,
-  ].map(set);
-  const allowed = phrases(words.form.allow);
-  /** One thing of a name, by the words right beside it. */
-  const isOneOther = (all: string[], start: number, end: number): boolean => {
-    const thing = all.slice(start, end).join(' ');
-    const name = thing.replace(/s$/, '');
-    const last = all[start - 1] || '';
-    const next = all[end] || '';
-    const [before, after] = [all.slice(0, start), all.slice(end)];
-    const rest = [...before, ...after];
-    const holds = (list: Set<string>) => rest.some((word) => list.has(word));
-    const notes = (list: Set<string>) => (word: string) => isNumber(word) || list.has(word);
-    // "Study card number", never "Patient credit card number" or "Card number for the study".
-    const isOwn = (list: Set<string>) => list.has(last) && after.every(notes(note)) && !holds(pays);
-    if (name === 'card number') return isOwn(ownCard);
-    if (name === 'account number') return isOwn(ownAccount);
-    if (name === 'cvv' && holds(pays)) return false;
-    // Nothing but filler, as "a" and "digits in", from one of these words to the thing.
-    let from = start;
-    while (from > 0 && empty(all[from - 1])) from -= 1;
-    const follows = (phrase: string[]) =>
-      all.some((_, i) => i < start && i + phrase.length >= from && at(all, phrase, i));
-    // "Number of API keys" and "Number of digits in PIN", never "Number of the PIN".
-    const many =
-      thing !== name || before.slice(from).some((word) => /^(?:digit|character)s$/.test(word));
-    if (many && follows(['number', 'of'])) return true;
-    if (name === 'bank account') return /^types?$/.test(next);
-    const isDated = (word: string) => empty(word) || recordWords.has(word) || word === 'and';
-    // "Nurse credentials", "Credentials (MD, RN)", never "Staff credentials for REDCap".
-    if (name === 'credential' && rest.every(notes(credentialNote)))
-      return ownCredential.has(last) || /^types?$/.test(next) || after.some((it) => degree.has(it));
-    return (
-      // "Password ID" may be the password. "API key ID" is not the key.
-      (isOther(all, start, end) && (next !== 'id' || name.endsWith('key'))) ||
-      isRecorded(all.slice(start), 0, end - start) ||
-      // "Date of last PIN", "Date code sent", and not "Date PIN" or "Date of birth PIN".
-      (rest.length > 1 && isRecorded(all, start, end) && before.every(isDated)) ||
-      (name === 'pin' && pinPlace.has(next)) ||
-      (measured.has(name) && holds(measures)) ||
-      (asked.has(name) && (has(all, askedOther) || follows(['enrolled']))) ||
-      follows(['receive']) ||
-      allowed.some((it) =>
-        it.some((_, i) => i + end - start <= it.length && at(all, it, start - i))
-      )
-    );
-  };
-  const isAnotherThing = (given: string, things: string[]) => {
-    // A mark parts two things as "and" does: "Date, PIN". "Y/N" and "cm/s" stay as they are.
-    const all = split(
-      lower(
-        written(given)
-          .replace(/[)\]}]/g, ' ')
-          .replace(/[^\p{L}\p{N}\s'’/_-]|\n|\s-+|-+\s/gu, ' and ')
-          .replace(/\/(\s*\p{L}{3})/gu, ' and $1')
-      )
-    );
-    while (all[0] === 'and') all.shift();
-    while (all[all.length - 1] === 'and') all.pop();
-    const list = phrases(things).sort((a, b) => b.length - a.length);
-    const isThing = (it: string[], start: number) =>
-      it.every((word, i) => {
-        const said = all[start + i];
-        return said === word || (i === it.length - 1 && said === `${word}s`);
-      });
-    for (let i = 0; i < all.length; i += 1) {
-      const thing = list.find((it) => isThing(it, i));
-      if (thing ? !isOneOther(all, i, i + thing.length) : secretWord.has(all[i])) return false;
-      if (thing) i += thing.length - 1;
-    }
-    return true;
   };
 
   /**
@@ -1567,13 +1427,5 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     nameless,
     form: (text) => form(text),
     drawn: (text) => form(text, true),
-    isPlainName,
-    isAnotherThing,
-    nameWords: (text) =>
-      text.length > LONGEST_NAME
-        ? ''
-        : camelWords(text)
-            .map((word) => word.replace(/^(\p{L}+)(\p{N}+)$/u, '$1 $2'))
-            .join(' '),
   };
 }

@@ -118,108 +118,6 @@ pub fn drawn_asks_for_secret(text: &str) -> bool {
     protected_name(text).is_some() || RULE.form(text, true)
 }
 
-/// Whether this is the plain name of a thing, "Password policy": at most eight words, no question,
-/// with its mark or without it, and no word that speaks to the person or tells them to do something.
-pub fn is_plain_name(text: &str) -> bool {
-    // Past what is read, there may be anything.
-    if text.encode_utf16().count() > MAX_CHARS {
-        return false;
-    }
-    let text = written(text);
-    let all = split(&lower(&text));
-    if text.contains(['?', '¿', '؟', '‽', '⸮']) || all.is_empty() || all.len() > 8 {
-        return false;
-    }
-    // "What is the password policy", "When password was reset": a question without its mark.
-    let form = &RULE.form;
-    let asks = |said: &Phrase| form.question_abroad.starts(said);
-    if form.asks.any(&all) || sentences(&text).iter().any(asks) {
-        return false;
-    }
-    // The name itself ends where a note in brackets or after a dash begins.
-    let (mut named, mut last) = (false, Phrase::new());
-    for (mark, part) in parts(&text) {
-        if named && NOTE.is_match(mark) {
-            break;
-        }
-        let its = split(&lower(part));
-        named |= its.iter().any(|word| !RULE.empty_word(word));
-        if its.iter().any(|word| !is_number(word)) {
-            last = its;
-        }
-    }
-    // "PIN type": a kind of thing, at the end of the name and nowhere else.
-    let is_type = |word: &String| word == "type" || word == "types";
-    let ends = |&i: &usize| is_type(&last[i]) && RULE.ends_name(&last, i);
-    let kinds = (0..last.len()).filter(ends).count();
-    all.iter().filter(|word| is_type(word)).count() == kinds
-        && !all
-            .iter()
-            .any(|word| form.person.has(word) || RULE.tells(word) && !is_type(word))
-}
-
-/// Whether each of `things` the name holds is something else by the words right beside it: "Password
-/// policy", "Study card number". A word further off does not make it so.
-pub fn is_another_thing(text: &str, things: &[&str]) -> bool {
-    // A mark parts two things as "and" does: "Date, PIN". "Y/N" and "cm/s" stay as they are.
-    static MARKS: LazyLock<[(Regex, &str); 3]> = LazyLock::new(|| {
-        [
-            (r"[)\]}]", " "),
-            (r"[^\p{L}\p{N}\s'’/_-]|\n|\s-+|-+\s", " and "),
-            (r"/(\s*\p{L}{3})", " and $1"),
-        ]
-        .map(|(mark, said)| (Regex::new(mark).expect("a pattern"), said))
-    });
-    let mut text = written(text);
-    for (mark, said) in &*MARKS {
-        text = mark.replace_all(&text, *said).into_owned();
-    }
-    let words = split(&lower(&text));
-    let named = |word: &String| word != "and";
-    let first = words.iter().position(named).unwrap_or(0);
-    let last = words.iter().rposition(named).map_or(0, |i| i + 1);
-    let all = &words[first..last];
-    let mut things: Vec<Phrase> = things.iter().map(|thing| as_written(thing)).collect();
-    things.sort_by_key(|thing| std::cmp::Reverse(thing.len()));
-    let is_thing = |thing: &Phrase, start: usize| {
-        all[start..].starts_with(thing)
-            || all.get(start..start + thing.len()).is_some_and(|said| {
-                said.split_last().zip(thing.split_last()).is_some_and(
-                    |((many, said), (one, thing))| {
-                        said == thing && many.strip_suffix('s') == Some(one)
-                    },
-                )
-            })
-    };
-    let mut i = 0;
-    while i < all.len() {
-        match things.iter().find(|thing| is_thing(thing, i)) {
-            Some(thing) if RULE.is_one_other(all, i, i + thing.len()) => i += thing.len(),
-            None if !RULE.form.own.secret.has(&all[i]) => i += 1,
-            _ => return false,
-        }
-    }
-    true
-}
-
-/// All the words of a name a program gives: `pinSite2` is "pin site 2". None of a very long one.
-pub fn name_words(text: &str) -> String {
-    if text.encode_utf16().count() > MAX_NAME {
-        return String::new();
-    }
-    let apart = |word: String| {
-        let letters = word.trim_end_matches(char::is_numeric);
-        match word.strip_prefix(letters) {
-            Some(number) if !letters.is_empty() && letters.chars().all(char::is_alphabetic) => {
-                format!("{letters} {number}").trim_end().to_string()
-            }
-            _ => word,
-        }
-    };
-    let words: Vec<String> = camel_words(text).into_iter().map(apart).collect();
-    words.join(" ")
-}
-
 /// Whether this stands beside a box and is no name of it: "*", "(required)", "At least 8
 /// characters", "Find it under Settings."
 pub fn is_nameless(text: &str) -> bool {
@@ -393,10 +291,7 @@ struct Rule {
     delivered: Phrases,
     contact: Phrases,
     tells_note: Set,
-    tells_to: Set,
     type_after: Set,
-    code_ask: Set,
-    saves: Set,
     reveal: Phrases,
     name_tail: Set,
     name_filler: Set,
@@ -433,22 +328,6 @@ struct Drawn {
     pin_clinic: Set,
     token_after: Set,
     person: Set,
-    act: Set,
-    asks: Set,
-    own: Own,
-}
-
-/// What a card, an account and credentials are of when they are no payment and no login: "Study
-/// card number", "Patient account number", "Nurse credentials".
-#[derive(Deserialize)]
-struct Own {
-    card: Set,
-    account: Set,
-    credential: Set,
-    degree: Set,
-    note: Set,
-    pays: Set,
-    secret: Set,
 }
 
 static RULE: LazyLock<Rule> = LazyLock::new(|| {
@@ -483,9 +362,6 @@ fn lower(text: &str) -> String {
         .map(|c| if c == '\u{03c2}' { '\u{03c3}' } else { c })
         .collect()
 }
-
-/// A mark that begins a note after a name: a bracket or a dash.
-static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[(\[{\p{Pd}]").expect("a pattern"));
 
 /// The parts of a text, each with the mark before it: a bracket, a comma, a dash beside a space.
 fn parts(text: &str) -> Vec<(&str, &str)> {
@@ -625,20 +501,6 @@ impl Rule {
             && all.iter().enumerate().skip(i + 1).all(ends)
     }
 
-    /// It tells the person to do something: "enter", "share", "save".
-    fn tells(&self, word: &str) -> bool {
-        let below = |phrase: &Phrase| phrase.len() == 1 && phrase[0] == word;
-        let lists = [
-            &self.form.act,
-            &self.ask,
-            &self.tells_to,
-            &self.code_ask,
-            &self.hand_verb,
-            &self.saves,
-        ];
-        lists.iter().any(|list| list.has(word)) || self.ask_below.0.iter().any(below)
-    }
-
     /// The words that carry meaning: not "Enter your", not a number. A "type" that is left is a
     /// kind of thing ([`folded`]).
     fn meaning(&self, all: &[String]) -> Phrase {
@@ -725,72 +587,6 @@ impl Rule {
             && !all[start..]
                 .iter()
                 .any(|word| word == "and" || word == "or")
-    }
-
-    /// One thing of a name ([`is_another_thing`]), by the words right beside it.
-    fn is_one_other(&self, all: &[String], start: usize, end: usize) -> bool {
-        let Own { note, pays, .. } = &self.form.own;
-        let thing = all[start..end].join(" ");
-        let name = thing.strip_suffix('s').unwrap_or(&thing);
-        let (before, after) = (&all[..start], &all[end..]);
-        let next = after.first().map_or("", String::as_str);
-        let is_last = |list: &Set| before.last().is_some_and(|word| list.has(word));
-        let holds = |list: &Set| list.any(before) || list.any(after);
-        let is_note = |word: &String| is_number(word) || note.has(word);
-        let is_type = next == "type" || next == "types";
-        // "Study card number", never "Patient credit card number" or "Card number for the study".
-        let is_own = |list: &Set| {
-            is_last(list) && after.iter().all(is_note) && !holds(pays) && !holds(&self.card_pay)
-        };
-        match name {
-            "card number" => return is_own(&self.form.own.card),
-            "account number" => return is_own(&self.form.own.account),
-            "cvv" if holds(pays) || holds(&self.card_pay) => return false,
-            _ => {}
-        }
-        // Nothing but filler, as "a" and "digits in", from one of these words to the thing.
-        let named = before.iter().rposition(|word| !self.empty_word(word));
-        let from = named.map_or(0, |i| i + 1);
-        let follows = |phrase: &[&str]| {
-            (0..start).any(|i| {
-                i + phrase.len() >= from
-                    && all[i..].len() >= phrase.len()
-                    && all[i..].iter().zip(phrase).all(|(said, word)| said == word)
-            })
-        };
-        // "Number of API keys" and "Number of digits in PIN", never "Number of the PIN".
-        let counted = |word: &String| word == "digits" || word == "characters";
-        if (thing != name || before[from..].iter().any(counted)) && follows(&["number", "of"]) {
-            return true;
-        }
-        // "Nurse credentials", "Credentials (MD, RN)", never "Staff credentials for REDCap".
-        let own = &self.form.own;
-        let of_degree = |word: &String| is_note(word) || self.form.credential_degree.has(word);
-        match name {
-            "bank account" => return is_type,
-            "credential" if before.iter().chain(after).all(of_degree) => {
-                return is_last(&own.credential) || is_type || own.degree.any(after);
-            }
-            _ => {}
-        }
-        let is_dated = |word: &String| {
-            let recorded = [&self.record_sure, &self.record_after];
-            self.empty_word(word) || word == "and" || recorded.iter().any(|list| list.has(word))
-        };
-        // "Password ID" may be the password. "API key ID" is not the key.
-        self.is_other(all, start, end) && (next != "id" || name.ends_with("key"))
-            || self.is_recorded(&all[start..], 0, end - start)
-            // "Date of last PIN", "Date code sent", and not "Date PIN" or "Date of birth PIN".
-            || before.len() + after.len() > 1
-                && self.is_recorded(all, start, end)
-                && before.iter().all(is_dated)
-            || name == "pin" && next != "entry" && self.form.pin_clinic.has(next)
-            || holds(&self.form.measures) && self.form.measured.0.iter().any(|it| it.concat() == name)
-            || self.asked.has(name) && (self.asked_other.within(all) || follows(&["enrolled"]))
-            || follows(&["receive"])
-            || self.form.allow.0.iter().any(|phrase| {
-                places(all, phrase).any(|i| i <= start && end <= i + phrase.len())
-            })
     }
 
     /// "Password policy", and "Kit code sent to the site", which has a code of its own.
@@ -1415,13 +1211,10 @@ fn description(text: &str) -> Option<Kind> {
         .find_map(|all| RULE.strong_in(all, true).hit)
 }
 
-/// The longest name of a program that is read.
-const MAX_NAME: usize = 200;
-
-/// The words of an identifier as they stand: `userPassword2` is "user" and "password2".
-fn camel_words(text: &str) -> Phrase {
+/// The words of an identifier: `userPassword2` is "user password".
+fn identifier_words(text: &str) -> Phrase {
     let mut spaced = String::new();
-    let all: Vec<char> = text.chars().take(MAX_NAME).collect();
+    let all: Vec<char> = text.chars().take(200).collect();
     for (i, &c) in all.iter().enumerate() {
         let before = i.checked_sub(1).map(|i| all[i]);
         let after = all.get(i + 1);
@@ -1437,11 +1230,6 @@ fn camel_words(text: &str) -> Phrase {
         spaced.push(c);
     }
     as_written(&spaced)
-}
-
-/// The words of an identifier: `userPassword2` is "user password".
-fn identifier_words(text: &str) -> Phrase {
-    camel_words(text)
         .into_iter()
         .map(|word| {
             let letters = word.trim_end_matches(char::is_numeric);

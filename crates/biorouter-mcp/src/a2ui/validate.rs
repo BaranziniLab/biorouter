@@ -593,7 +593,8 @@ mod tests {
             serde_json::from_str(include_str!("../protected_fields/cases.json")).unwrap();
         let rows = |key: &str| cases["words"][key].as_array().unwrap().clone();
         let form = |key: &str| cases["words"]["form"][key].as_array().unwrap().clone();
-        // "Study PIN" and a question about habits are questions of a page, and refused here.
+        // "Study PIN", "Pin site infection" and a question about habits are questions of a page, and
+        // refused here.
         let refused = [form("protected"), form("drawnOnly")].concat();
         for label in rows("ordinary") {
             assert!(
@@ -614,7 +615,7 @@ mod tests {
             assert!(input_name(&row["text"]).is_err(), "{}", row["text"]);
         }
         for name in rows("ordinaryNames") {
-            let refused = name == "otp_enrolled";
+            let refused = form("drawnOnlyNames").contains(&name);
             assert_eq!(input_name(&name).is_err(), refused, "{name}");
         }
         for label in [
@@ -644,7 +645,13 @@ mod tests {
             }}])
             .to_string()
         };
-        for label in ["Portal password", "Employee PIN", "P-card number"] {
+        for label in [
+            "Portal password",
+            "Employee PIN",
+            "P-card number",
+            "Pin site infection",
+            "What is the password policy",
+        ] {
             let error = super::super::parse_messages(&ask(label)).unwrap_err();
             let named = format!("cannot request credentials: \"{label}\" asks for");
             assert!(error.contains(&named), "{error}");
@@ -657,7 +664,9 @@ mod tests {
             let shown = super::super::project_text(&format!("<a2ui>\n{express}\n</a2ui>"));
             assert!(shown.contains(&named), "{shown}");
         }
-        super::super::parse_messages(&ask("Anesthesia recovery code")).unwrap();
+        for label in ["Token economy score", "Anesthesia recovery room code"] {
+            super::super::parse_messages(&ask(label)).unwrap();
+        }
         // Long words are cut, and a key in a label is never repeated.
         let long = format!("{} password", "very ".repeat(40));
         let error = input_label(&json!(long)).unwrap_err();

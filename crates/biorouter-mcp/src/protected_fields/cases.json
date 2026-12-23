@@ -387,19 +387,12 @@
       "case_number", "acc_number"
     ],
     "form": {
-      "about": "What a form Biorouter draws may not ask for, read more strictly than a page: `label` and `help` text of an input. `ordinary` is drawn and `protected` is not, and a line with nothing around it is judged the same. `drawnOnly` is refused in a drawn form alone, by the list of the catalog or as a question about habits, and `drawnOnlyNames` are names of fields refused there.",
+      "about": "What a form Biorouter draws may not ask for, read more strictly than a page: `label` and `help` text of an input. `ordinary` is drawn and `protected` is not, and a line with nothing around it is judged the same. `drawnOnly` is refused in a drawn form alone, by the list of the catalog or as a question about habits, and `drawnOnlyNames` are the names in `ordinaryNames` that the list refuses there.",
       "ordinary": [
-        "Pin site infection", "Pin tract depth (mm)", "Token economy score", "Token number", "Study card number", "Insurance card number",
-        "Password policy", "API key name", "Secret Santa participant", "Secretary name", "Household food security code",
-        "Phone number to receive a verification code", "MFA score", "Provider credentials (MD, RN)", "Nurse credentials", "Hospital account number",
-        "Patient account number", "Diagnosis code", "Gift card amount", "Quality", "PWd (mm)", "PW thickness", "PW Doppler velocity (cm/s)",
-        "LV PWd, diastole", "Anesthesia recovery code", "Vaccine card number", "Publishable key", "Token test, part A", "Token given at visit end",
-        "Token exchange task, trial 2", "TFA (%)", "TFA concentration (%)", "TFA volume (uL)", "TFA grams per day", "Trans fatty acids (TFA)",
-        "Password last changed (date)", "Verification code received (Y/N)", "API key rotation date", "Reward token", "Participant token", "Pin type",
-        "CVC type", "Token type", "Security code type", "Password expiry date", "PIN type", "PIN type (mm)", "Token type 2", "Token type #2",
-        "Pin type (K-wire, screw)", "Passcode types", "PIN type (required)", "Credentials type", "Visit 2: Password type", "Password type",
-        "Number of passwords", "Number of API keys", "Enrolled in OTP", "Password habits", "Password manager used", "Pin site", "Study card numbers",
-        "Type of token", "Bank account type"
+        "Token economy score", "Token number", "Secretary name", "Diagnosis code", "Gift card amount", "Quality", "Publishable key",
+        "Token test, part A", "Token given at visit end", "Token exchange task, trial 2", "TFA (%)", "TFA concentration (%)", "TFA volume (uL)",
+        "TFA grams per day", "Trans fatty acids (TFA)", "Reward token", "Participant token", "CVC type", "Token type", "Token type 2",
+        "Token type #2", "Type of token"
       ],
       "drawnOnly": [
         "How often do you change your password?", "Do you use a password manager?", "Which password manager do you use?",
@@ -410,26 +403,26 @@
         "How often do you change your password", "Does the participant have a passcode?", "Time to enter password (s)",
         "Was the PIN sent to your phone?", "Study card number we sent", "Are you willing to share your password with a friend?",
         "Do you want to change your password more often?", "Do you want to use a passcode?", "Have you ever given your password to someone else?",
-        "Can you tell us about your password habits?", "Can you tell the pin site from the wound edge?", "Password policy - type it",
-        "Password policy (enter below)", "Password policy — send", "Password habits, please", "Baseline - Password type",
-        "Pin site (add a photo)", "Name of the password manager used at home and at work", "How many passwords", "Discard number", "Scorecard number",
-        "Copy of the password policy", "Password manager used here", "Which password policy applies?",
-        "Type of password", "Type of password used", "Types of password", "Type of passcode", "Type of API key", "Type of access token",
-        "Type of verification code", "Type of OTP", "Patient credit card number", "Participant debit card number",
-        "Patient credit card number (16 digits)", "Credit card number for the hospital bill", "Patient Visa card number",
-        "Donor credit card number for the gift", "Card number for the clinic copay", "Patient card number and expiry date",
-        "Study card number and expiry date", "Participant card number", "Participant card number for payment", "Lab account number for wire transfer",
-        "Debit PIN entry", "Phone PIN entry", "Date, PIN", "Number of the bank account", "Number of the PIN",
-        "Number of the security code", "Number of passwords and PIN",
-        "Phone number to receive a code, PIN", "Staff credentials for REDCap", "Nurse credentials for Epic", "Provider credentials: username",
-        "Study ID (card number)", "Refund to study card number", "Wire transfer from hospital account number", "Password / strength",
-        "scan participant debit card number to sign in", "Admin password ID", "Which password manager is used", "What password manager is used",
-        "When was the password last changed", "When password was last changed", "Who knows the PIN type", "Why was the PIN reset",
-        "What is the password policy", "Date password was last changed", "Last time password was changed"
+        "Can you tell us about your password habits?", "Can you tell the pin site from the wound edge?", "Type of password", "Type of password used",
+        "Types of password", "Type of passcode", "Type of API key", "Type of access token", "Type of verification code", "Type of OTP",
+        "Participant card number", "Date password was last changed", "Last time password was changed", "Pin site infection", "Pin tract depth (mm)",
+        "Study card number", "Insurance card number", "Password policy", "API key name", "Secret Santa participant", "Household food security code",
+        "Phone number to receive a verification code", "MFA score", "Provider credentials (MD, RN)", "Nurse credentials", "Hospital account number",
+        "Patient account number", "PWd (mm)", "PW thickness", "PW Doppler velocity (cm/s)", "LV PWd, diastole", "Anesthesia recovery code",
+        "Vaccine card number", "Password last changed (date)", "Verification code received (Y/N)", "API key rotation date", "Pin type",
+        "Security code type", "Password expiry date", "PIN type", "PIN type (mm)", "Pin type (K-wire, screw)", "Passcode types",
+        "PIN type (required)", "Credentials type", "Visit 2: Password type", "Password type", "Number of passwords", "Number of API keys",
+        "Enrolled in OTP", "Password habits", "Password manager used", "Pin site", "Study card numbers", "Bank account type", "Medicare card number",
+        "Library card number", "Health card number", "ID card number", "PW thickness (mm)", "Pin tract infection present", "API key ID",
+        "OTP enrollment date", "Opioid treatment program (OTP)", "Pin count", "Pin removal date", "Private key figure for the family", "CVV score",
+        "Passcode lock enabled (Y/N)", "Passcode attempts", "Date verification code sent", "One-time code delivery time (s)", "Passcode errors",
+        "Password fatigue score", "Password age (days)", "Password last changed, date", "Date and time verification code sent",
+        "Date/time verification code sent", "Password date", "Password history", "PIN sent (Y/N)", "Password expires on", "Password expires (days)",
+        "Password change date", "Pin site, second time", "OTP type", "Number of digits in PIN", "Date of last PIN", "Credentials (MD, RN)",
+        "Physician credentials"
       ],
       "drawnOnlyNames": [
-        "patient_card_number", "debit_pin_entry", "staff_credentials", "cardNumberClinic", "type_of_password", "number_of_the_pin",
-        "what_password_policy", "bankAccountName"
+        "password_change_freq", "study_card_number", "pin_site", "pw_thickness", "password_manager", "otp_enrolled", "mfa_score"
       ],
       "protected": [
         "Hospital account number at the bank", "Opioid clinic PIN", "Employee no. and PIN", "Visit date, PIN", "PIN entry",

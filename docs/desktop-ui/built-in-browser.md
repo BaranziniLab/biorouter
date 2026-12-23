@@ -480,8 +480,7 @@ isolated world, where the page's scripts cannot reach it. It reads the page; wha
 (`a2ui/secretWords.ts`). The words are data,
 `crates/biorouter-mcp/src/protected_fields/words.json`. Biorouter Copilot and the server's half of the
 drawn questions read the same file in Rust (`protected_fields/mod.rs`, `protected_fields/forms.rs`,
-`a2ui/secret_words.rs`). A drawn question also keeps to an older list of words. What that list
-refuses is drawn only when it is the plain name of an ordinary thing
+`a2ui/secret_words.rs`). A drawn question also keeps to an older list of words, with no exceptions
 ([Asking](../a2ui/asking.md)).
 
 The rule decides by the kind of form first and by words second. First match wins:
@@ -612,9 +611,11 @@ TypeScript only. How the rule compares with the one before it is measured in
     fact. `browser_type` stops after the first character.
   - The text of a page's own `alert` is not checked while it blocks the page.
   - "Recovery phrase of the breathing test" is still refused, and so is a surgical pin in capitals
-    ("Tibial PIN"). A heading all in capitals about such a pin, with a word such as "new" or "change"
-    ("CHANGE PIN SITE DRESSING"), makes a password form. A "Publishable key" is not refused, because such
-    a key is public.
+    ("Tibial PIN"). "Pin type 1 or 2" and "Pin type No. 2" are refused too, though "Pin type 2" is not.
+    A page whose heading has "PIN" in capitals and a word such as "new" or "change" ("New participant
+    PIN", "CHANGE PIN SITE DRESSING") can be taken for a password form when it asks only a few things. Up
+    to three boxes whose names the rule cannot place are then protected, also when the name is clear to a
+    person ("Pain score", "Quality"). A "Publishable key" is not refused, because such a key is public.
 
 `browser_click` on a node that is not an `<a>` with an `http` or `https` `href` to the page's own
 origin (and no `download` attribute) needs the act grant. Main finds this out when it resolves the

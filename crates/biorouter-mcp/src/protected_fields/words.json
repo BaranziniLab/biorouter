@@ -389,35 +389,7 @@
     "person": [
       "you", "your", "yours", "yourself", "yourselves", "my", "mine", "me", "myself", "us", "we", "our", "ours", "ourselves", "here", "below", "it", "its",
       "itself", "again", "please", "su", "tu", "votre", "ihr", "ihre", "ihren", "seu", "sua", "uw"
-    ],
-    "act": [
-      "type", "types", "typing", "enter", "add", "fill", "input", "copy", "drop", "write", "paste", "share", "send", "give", "tell", "provide", "put",
-      "submit", "confirm", "repeat", "set", "choose", "create", "save", "pick", "make", "leave", "avoid", "must", "select", "upload", "attach", "reply",
-      "specify", "supply", "reveal", "disclose"
-    ],
-    "asks": [
-      "what", "whats", "which", "when", "who", "whos", "whose", "whom", "why", "where", "how", "is", "isn", "are", "aren", "am", "was", "wasn",
-      "were", "weren", "be", "been", "being", "has", "hasn", "have", "haven", "had", "hadn", "do", "don", "does", "doesn", "did", "didn",
-      "can", "could", "couldn", "may", "might", "will", "won", "would", "wouldn", "shall", "should", "shouldn"
-    ],
-    "own": {
-      "card": [
-        "study", "library", "insurance", "medicare", "medicaid", "vaccine", "vaccination", "immunization", "health", "id", "identity",
-        "identification", "spot"
-      ],
-      "account": ["hospital", "patient", "medical", "visit", "encounter"],
-      "credential": ["nurse", "nursing", "physician", "doctor", "therapist", "professional", "academic", "teaching"],
-      "degree": ["degree", "degrees", "license", "licence", "certification", "certifications", "md", "rn", "phd", "np", "pa"],
-      "note": ["and", "required", "optional", "if", "available", "known", "visit", "on", "file"],
-      "pays": [
-        "bill", "bills", "copay", "copays", "deposit", "deposits", "wire", "transfer", "checking", "savings", "routing", "payee", "financial",
-        "iban", "atm", "refund", "purchase", "checkout", "donation", "reimbursement", "expiry", "expiration", "expires", "expire", "cvc", "csc"
-      ],
-      "secret": [
-        "code", "codes", "key", "keys", "token", "tokens", "phrase", "phrases", "word", "words", "value", "values", "string", "strings",
-        "answer", "answers", "hint", "hints", "username", "usernames", "login", "logins"
-      ]
-    }
+    ]
   },
   "headed": {
     "code": {

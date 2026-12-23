@@ -93,8 +93,9 @@ describe("another server's question", () => {
   it('asks for measurements, and draws no box for a password, a code, a card or a key', () => {
     const ask = build({
       quality: { type: 'number', title: 'Quality' },
-      site: { type: 'string', title: 'Pin site infection' },
-      card: { type: 'string', title: 'Study card number' },
+      site: { type: 'string', title: 'Site of the lesion' },
+      token: { type: 'string', title: 'Token economy score' },
+      pin: { type: 'string', title: 'Pin site infection' },
       login: { type: 'string', title: 'Password' },
       extra: { type: 'string', title: 'Second word', format: 'password' },
       apiToken: { type: 'string', title: 'Paste it here' },
@@ -102,14 +103,14 @@ describe("another server's question", () => {
     });
     expect(ask.fields.map(({ label }) => label)).toEqual([
       'Quality',
-      'Pin site infection',
-      'Study card number',
+      'Site of the lesion',
+      'Token economy score',
     ]);
     expect(ask.skipOnly).toBeUndefined();
     expect(ask.note).toBe(
-      'Not asked here: Password, Second word, Paste it here, Verification code. An answer is kept in ' +
-        'this chat, so Biorouter takes no passwords, codes or keys in one. Enter it in the ' +
-        "extension's own settings."
+      'Not asked here: Pin site infection, Password, Second word, Paste it here, Verification code. ' +
+        'An answer is kept in this chat, so Biorouter takes no passwords, codes or keys in one. ' +
+        "Enter it in the extension's own settings."
     );
   });
 
