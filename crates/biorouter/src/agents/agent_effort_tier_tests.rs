@@ -68,7 +68,7 @@ impl Provider for Model {
         _tools: &[Tool],
     ) -> Result<(Message, ProviderUsage), ProviderError> {
         Err(ProviderError::Authentication(
-            "nothing in this file runs a turn".to_string(),
+            "no turn in this file runs on this model".to_string(),
         ))
     }
 }
@@ -307,6 +307,170 @@ async fn every_effort_still_reaches_the_private_extension_without_a_decision_mod
         }
     })
     .await;
+}
+
+/// A local Ollama that answers every prompt, as a chat reaches it at one address or
+/// another. `127.0.0.1` is this computer, so a model there is private. `0.0.0.0` does
+/// not count as this computer, so the same model there is public.
+struct LocalOllama(wiremock::MockServer);
+
+impl LocalOllama {
+    const MODEL: &'static str = "effort-tier-fixture:8b";
+
+    async fn start() -> Self {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
+        let server = wiremock::MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "capabilities": ["completion", "tools"],
+                "model_info": {"general.architecture": "llama", "llama.context_length": 131072}
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .insert_header("content-type", "application/x-ndjson")
+                    .set_body_string(concat!(
+                        r#"{"model":"m","message":{"role":"assistant","content":"Done."},"#,
+                        r#""done":true,"done_reason":"stop","#,
+                        r#""prompt_eval_count":30000,"eval_count":2}"#,
+                        "\n"
+                    )),
+            )
+            .mount(&server)
+            .await;
+        Self(server)
+    }
+
+    fn at(&self, host: &str) -> HashMap<String, String> {
+        let port = self.0.address().port();
+        HashMap::from([("OLLAMA_HOST".to_string(), format!("http://{host}:{port}"))])
+    }
+
+    async fn bound_at(&self, host: &str) -> Arc<dyn Provider> {
+        crate::config::with_config_overrides(
+            self.at(host),
+            crate::providers::create("ollama", ModelConfig::new_or_fail(Self::MODEL)),
+        )
+        .await
+        .unwrap()
+    }
+
+    /// How many prompts reached the model.
+    async fn asked(&self) -> usize {
+        let requests = self.0.received_requests().await.unwrap();
+        let prompts = requests.iter().filter(|r| r.url.path() == "/api/chat");
+        prompts.count()
+    }
+}
+
+/// One turn of `session` at `effort`, with Ollama configured at `configured`. Whether it
+/// ended in the sentence of a turn that may run only as a public one.
+async fn turn_ends(
+    agent: &Agent,
+    session: &Session,
+    effort: ReasoningEffort,
+    public_only: bool,
+    configured: HashMap<String, String>,
+) -> bool {
+    let turn = SessionConfig {
+        id: session.id.clone(),
+        schedule_id: None,
+        max_turns: Some(2),
+        max_tool_calls: None,
+        budget: None,
+        retry_config: None,
+        reasoning_effort: Some(effort),
+    };
+    crate::config::with_config_overrides(configured, async {
+        let reply = agent.reply(Message::user().with_text("a question"), turn, None);
+        let mut events = if public_only {
+            crate::privacy::next_turn::public_only(reply).await
+        } else {
+            reply.await
+        }
+        .unwrap();
+        let mut last = String::new();
+        while let Some(event) = events.next().await {
+            if let Ok(AgentEvent::Message(message)) = event {
+                last = message.as_concat_text();
+            }
+        }
+        last == crate::privacy::refusal::public_only_turn_refusal()
+    })
+    .await
+}
+
+/// At Quick and Deep a turn's requests go to a model built again from the settings as
+/// they are now, and an Ollama chat saves no address. When the configured one has moved
+/// to or off this computer since the chat was bound, the model built again is judged
+/// differently from the chat's own, which every gate asked about. The turn then stays on
+/// the chat's own, and the other one is sent nothing.
+async fn the_turn_stays_on_the_chats_own_model(
+    bound_at: &str,
+    configured_at: &str,
+    public_only: bool,
+) {
+    for effort in [ReasoningEffort::Quick, ReasoningEffort::Deep] {
+        let label = effort.as_str();
+        let (own, other) = (LocalOllama::start().await, LocalOllama::start().await);
+        let (_dir, agent, session) = chat_on(own.bound_at(bound_at).await, false).await;
+        assert_eq!(
+            agent.provider().await.unwrap().tier().is_private(),
+            bound_at == "127.0.0.1",
+            "{label}: precondition"
+        );
+
+        let configured = other.at(configured_at);
+        let ended = turn_ends(&agent, &session, effort, public_only, configured).await;
+        assert_eq!(other.asked().await, 0, "{label}: the other model was asked");
+        assert!(
+            own.asked().await > 0,
+            "{label}: the chat's model was not asked"
+        );
+        assert!(!ended, "{label}");
+    }
+}
+
+#[cfg(unix)] // Windows does not connect to 0.0.0.0.
+#[tokio::test]
+async fn a_public_only_turn_stays_on_the_public_model_it_was_let_in_on() {
+    the_turn_stays_on_the_chats_own_model("0.0.0.0", "127.0.0.1", true).await;
+}
+
+#[tokio::test]
+async fn a_private_chats_turn_stays_on_its_private_model_at_every_effort() {
+    the_turn_stays_on_the_chats_own_model("127.0.0.1", "0.0.0.0", false).await;
+}
+
+/// A chat a public decision model made public runs a turn that may run only as a public
+/// one, at every effort (DR-33). The model built again for the effort is private, and so
+/// is the chat's own.
+#[tokio::test]
+async fn a_lowered_chat_runs_a_public_only_turn_at_every_effort() {
+    for effort in [
+        ReasoningEffort::Quick,
+        ReasoningEffort::Normal,
+        ReasoningEffort::Deep,
+    ] {
+        let label = effort.as_str();
+        let ollama = LocalOllama::start().await;
+        let (_dir, agent, session) = chat_on(ollama.bound_at("127.0.0.1").await, true).await;
+        assert_eq!(
+            agent.provider().await.unwrap().tier(),
+            ProviderTier::Public,
+            "{label}: precondition"
+        );
+        assert!(agent.bound_model_tier().await.is_private(), "{label}");
+
+        let ended = turn_ends(&agent, &session, effort, true, ollama.at("127.0.0.1")).await;
+        assert!(!ended, "{label}");
+        assert!(ollama.asked().await > 0, "{label}: no model was asked");
+    }
 }
 
 /// The bridge plan's capability is the lesser of the slot's and the request

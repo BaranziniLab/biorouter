@@ -3686,8 +3686,9 @@ fn inline_notice_user_only<S: Into<String>>(text: S) -> Message {
 ///
 /// `model` is what the turn read from the chat and is about to use, so a switch that
 /// lands between the read and this question changes neither. It is the provider the
-/// chat holds, as every gate asks of (DR-33), never one rebuilt for a reasoning
-/// effort.
+/// chat holds, as every gate asks of (DR-33). A reasoning effort may run the turn on that
+/// model built again, and only while it is judged as this one is
+/// ([`Agent::provider_with_effort`]).
 ///
 /// `unanswered` is the turn's [`OpenTurn::failure`]. The turn has stored its message by
 /// now, and its stream ends as that of a finished turn does.
@@ -11913,6 +11914,10 @@ impl Agent {
     /// `None` when the turn should just use `provider`, the session's, as it always
     /// has (the default effort, or a provider the effort can't be applied to).
     ///
+    /// The model built again has the tier of the session's own model, which every gate
+    /// asked about. One that does not is never used. The institution goes with the tier:
+    /// a provider takes both from the same address.
+    ///
     /// `quick`/`deep` re-stamp the model config with the effort and rebuild the
     /// provider around it, once per reply — the streaming path reads its model
     /// config off the provider, so there is nowhere else to inject a per-turn
@@ -11948,6 +11953,22 @@ impl Agent {
         };
         match rebuilt {
             Ok(rebuilt) => {
+                // Issue #56: a provider that saves no address is built from the configured
+                // one, which can have moved since the chat was bound (Ollama on this
+                // computer or on another). That is not the model the gates asked about.
+                let judged = provider
+                    .decision_bound_inner()
+                    .unwrap_or_else(|| Arc::clone(provider));
+                if rebuilt.tier() != judged.tier() {
+                    warn!(
+                        "Reasoning effort '{}' not applied: provider '{}' is now configured at \
+                         an address with another privacy tier than this session's model; the \
+                         turn stays on that model",
+                        effort.as_str(),
+                        provider.get_name(),
+                    );
+                    return Ok(None);
+                }
                 // The effort changes the turn's sampling, not its model boundary, so a Crew
                 // grant made to the session's provider binds the rebuilt one too (PROVIDERS-2).
                 crate::crew::manager()?
