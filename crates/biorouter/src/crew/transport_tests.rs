@@ -1492,6 +1492,17 @@ async fn the_last_ssh_line_survives_a_long_banner() {
     );
 }
 
+fn connection_to_hpc() -> crate::crew::Connection {
+    serde_json::from_value(json!({
+        "id": "c", "name": "Lab", "ssh_target": "hpc", "port": null, "identity_file": null,
+        "proxy_jump": null, "socket_path": "/tmp/crew-1-a/broker.sock", "owner_uid": 1,
+        "workspace_id": uuid::Uuid::new_v4().to_string(), "workspace_public_key": "",
+        "cluster_connection_id": "", "mode": "private", "policy_epoch": 1,
+        "status": "disconnected", "last_error": null, "device_id": "", "public_key": "",
+    }))
+    .unwrap()
+}
+
 /// A person whose settings let `ssh` ask, and say little, for a server behind no jump host.
 #[tokio::test]
 async fn unattended_args_forbid_every_prompt() {
@@ -1502,14 +1513,7 @@ async fn unattended_args_forbid_every_prompt() {
         "Host hpc\n  HostName 192.0.2.7\n  User alice\n  BatchMode no\n  LogLevel QUIET\n  ConnectTimeout 600\n",
     )
     .unwrap();
-    let connection: crate::crew::Connection = serde_json::from_value(json!({
-        "id": "c", "name": "Lab", "ssh_target": "hpc", "port": null, "identity_file": null,
-        "proxy_jump": null, "socket_path": "/tmp/crew-1-a/broker.sock", "owner_uid": 1,
-        "workspace_id": uuid::Uuid::new_v4().to_string(), "workspace_public_key": "",
-        "cluster_connection_id": "", "mode": "private", "policy_epoch": 1,
-        "status": "disconnected", "last_error": null, "device_id": "", "public_key": "",
-    }))
-    .unwrap();
+    let connection = connection_to_hpc();
     let mut args = vec!["-F".to_owned(), config.to_string_lossy().into_owned()];
     args.extend(bridge_args(&connection, &root.path().join("none.sock")).unwrap());
     let route = crate::crew::ssh_policy::unattended(&args, "hpc", root.path())
@@ -1551,4 +1555,34 @@ async fn unattended_args_forbid_every_prompt() {
             "{name}"
         );
     }
+}
+
+/// A settings file given by its name alone is found only from its folder.
+#[tokio::test]
+async fn an_unattended_dial_runs_where_its_settings_file_is() {
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("config");
+    fs::write(
+        &config,
+        "Host hpc\n  HostName 192.0.2.7\n  ProxyJump gate\nHost gate\n  HostName 192.0.2.8\nHost *\n  User alice\n  IdentitiesOnly yes\n  IdentityAgent none\n  StrictHostKeyChecking yes\n  UserKnownHostsFile /dev/null\n  ForwardAgent no\n  ForwardX11 no\n  PermitLocalCommand no\n  ClearAllForwardings yes\n  NoHostAuthenticationForLocalhost no\n  Tunnel no\n  ForkAfterAuthentication no\n  GSSAPIDelegateCredentials no\n  ControlMaster no\n  ControlPersist no\n  ControlPath none\n",
+    )
+    .unwrap();
+    let spaced = root.path().join("First Last");
+    fs::create_dir(&spaced).unwrap();
+    let connection = connection_to_hpc();
+    let mut args = vec!["-F".to_owned(), config.to_string_lossy().into_owned()];
+    args.extend(bridge_args(&connection, &root.path().join("none.sock")).unwrap());
+    let route = crate::crew::ssh_policy::unattended(&args, "hpc", &spaced)
+        .await
+        .unwrap();
+    let command = unattended_command(&connection, &route);
+    let command = command.as_std();
+    let file = command
+        .get_args()
+        .skip_while(|arg| *arg != "-F")
+        .nth(1)
+        .unwrap();
+    let folder = command.get_current_dir().unwrap_or(root.path());
+    assert!(folder.join(file).is_file(), "{file:?} in {folder:?}");
+    assert_eq!(folder, spaced);
 }
