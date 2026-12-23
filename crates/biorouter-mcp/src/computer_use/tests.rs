@@ -1118,7 +1118,7 @@ async fn looking_again_at_the_same_password_box_does_not_use_up_the_limit() {
     let newest = format!("@s{looks}:e4");
     let (_, asked, went) = press(&mut fx, nobody).await;
     assert!(went);
-    assert_eq!(asked, [newest.clone()]);
+    assert_eq!(asked, [newest.as_str()]);
     let (refusal, ..) = press(&mut fx, &newest).await;
     assert_eq!(refusal.as_deref(), HELD);
 
