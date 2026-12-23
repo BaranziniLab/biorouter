@@ -849,11 +849,13 @@ An argument holds text when every word of its name says so (`key_names_text` in
 - a protected file reached through a hidden folder or file directly inside a home folder
   (`~/.aws/credentials`, `$HOME/.ssh/id_rsa`, `/home/x/.config/biorouter/secrets.yaml`,
   `C:\Users\x\.aws\credentials`), which is found inside code and punctuation too, as in
-  `open("/home/x/.aws/credentials")`. One deeper down is not, as in `open("~/work/.env")`;
+  `open("/home/x/.aws/credentials")`. One deeper down is not, as in `open("~/work/.env")`, nor is
+  one in a home folder whose name has a space in it or that is written `~name`;
 - one line that is such a path when all of it is taken as one path, whose name may then hold a
   space (`~/Library/Application Support/Google/Chrome/Default/Login Data`). The guard cannot tell
-  that from a sentence, so a one-line text that has a slash in it and ends in a protected name
-  (`Rename TLS/SSL settings file to server.pem`) is refused too, as it was before;
+  that from a sentence, so a one-line text that has a slash in it and ends as a pattern such as
+  `*.pem` asks (`Rename TLS/SSL settings file to server.pem`) is refused too, as it was before. The
+  same sentence with a name that has to match whole, such as `.env` or `id_rsa`, passes;
 - a `file:` address that names one, judged as in every other argument: decoded, and with its links
   followed. A private reviewer link is refused too.
 
