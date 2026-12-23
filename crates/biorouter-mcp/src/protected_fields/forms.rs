@@ -180,23 +180,84 @@ pub fn is_settled(text: &str) -> bool {
     asks && !needs_sign(text) || !asks && is_elsewhere(text)
 }
 
-/// Whether the name says by itself that a box asks for none of these things: "Service name",
-/// "Password policy". A name that says nothing ("*", "Again") does not, and neither does one that
-/// only the form around the box can settle ("PW", "Code", "Enter the code for your account").
+/// Whether a box has a name, and the name asks for none of these things: "Service name", "Password
+/// policy", "Project code", "Type". A text that names nothing ("*", "Type here", "Again") does not,
+/// and neither does one that only the form around the box can settle: "PW", "Code", "Enter the code
+/// for your account".
 pub fn is_ordinary(text: &str) -> bool {
-    let all = tokens(text);
-    // "Account number" says nothing about a password or a code, but it is a name.
-    let account = all.iter().any(|word| LISTS.account_thing.has(word));
-    let nothing =
-        is_quiet(text) && !account || super::is_nameless(text) || RULE.whole(text, &LISTS.repeats);
-    let some_code =
-        |(i, word): (usize, &String)| RULE.bare_code.has(word) && !RULE.other_code(&all, i);
     // Some apps hand a box the name it has in the program: `txtPassword`.
     let in_program = !text.trim().contains(char::is_whitespace);
     let asks = !matches!(label(text), None | Some(Verdict::Topic))
-        || all.iter().enumerate().any(some_code)
         || in_program && super::protected_identifier(text).is_some();
-    !(nothing || asks || needs_sign(text))
+    let nothing = is_quiet(text) && !names_thing(text) || super::is_nameless(text);
+    !(asks || nothing || is_repeat(text) || is_the_code(text) || needs_sign(text))
+}
+
+/// Whether a text that says little is still a name: "Account", "Type", "App", "Number 2". "Enter
+/// the number" and "Type here" only tell a person what to do, and "Number from the app" where to
+/// look.
+fn names_thing(text: &str) -> bool {
+    let all = tokens(text);
+    // "Type" is read as a kind of thing only at the end of a name ([`super::folded`]).
+    let after_name = tokens(&format!("value {text}"));
+    let mut said = all.iter().skip_while(|word| RULE.tells_note.has(word));
+    let told = said.next().is_some_and(|word| RULE.ask.has(word)) && said.next().is_some();
+    let elsewhere = all.iter().any(|word| word == "from") && LISTS.code_from.any(&all);
+    let thing = |word: &String| !RULE.empty_word(word) && word.chars().any(|c| c != 'x');
+    LISTS.account_thing.any(&all)
+        || after_name.iter().any(|word| word == "type")
+        || matches!(all.as_slice(), [one] if one == "input" || one == "to")
+        || !told && !elsewhere && all.iter().any(thing)
+}
+
+/// It only says that it is the same thing again: "Confirm", "Please re-type", "Verify".
+fn is_repeat(text: &str) -> bool {
+    let mut all = tokens(text);
+    all.retain(|word| !RULE.tells_note.has(word));
+    let verify = is_neutral(text) && !LISTS.account_thing.any(&all);
+    RULE.whole(&all.join(" "), &LISTS.repeats) || verify && all.iter().any(|word| word == "verify")
+}
+
+/// It may be the code that was sent: "Code", "E-mail code", "Code via email (6 digits)", "Date and
+/// recovery code". In "Project code" and "Code page" the word beside "code" says that it is not.
+fn is_the_code(text: &str) -> bool {
+    let is_code = |word: &String| RULE.bare_code.has(word);
+    let all = tokens(text);
+    let mut known = RULE.weak.of(Kind::Code).0.iter();
+    if known.any(|phrase| phrase.iter().any(is_code) && find(&all, phrase, 0).is_some()) {
+        return true;
+    }
+    // What stands behind a mark is a note, as in "Code - check your email".
+    let text = folded(text);
+    let mut parts = super::parts(&text)
+        .into_iter()
+        .map(|(_, part)| tokens(part));
+    let all = parts.find(|part| !part.is_empty()).unwrap_or_default();
+    // The "type" of "Code type" and "Type of code" is a kind of thing.
+    let small =
+        |word: &String| word != "type" && (RULE.empty_word(word) || LISTS.code_ask.has(word));
+    // "Code group 1 of 4", but not "Code block".
+    let numbered = all.iter().any(|word| super::is_number(word));
+    let note = |word: &String| {
+        small(word)
+            || RULE.not.has(word)
+            || numbered && LISTS.place.has(word)
+            || LISTS.name_links.has(word)
+            || LISTS.code_from_with.has(word)
+            || LISTS.purpose.has(word)
+            || RULE.asked_after.has(word)
+            || RULE.note_rest.has(word)
+    };
+    let Some(i) = all.iter().position(is_code) else {
+        return false;
+    };
+    // "Code reçu" is how "Code reçu par SMS" begins.
+    let mut known = RULE.strong.of(Kind::Code).0.iter();
+    let begun = known.any(|phrase| phrase.starts_with(&all[i..]));
+    let before = all[..i].iter().rev().find(|word| !small(word));
+    before.is_none_or(|word| LISTS.code_from.has(word))
+        // Other languages put what kind of code it is after the word: "Código recebido".
+        && (all[i] != "code" || begun || all.get(i + 1).is_none_or(note))
 }
 
 /// The first line of a label without what it says in brackets.
@@ -839,9 +900,33 @@ mod tests {
             "Account:",
             "Account number",
             "User account",
+            "Verify your account",
+            "txtServer",
+            // Short names, which only an order around them makes less than a name.
+            "Type",
+            "Type:",
+            "Type (required)",
+            "Field type",
+            "Input",
+            "App",
+            "Number",
+            "Number 2",
+            "Number of digits",
+            "Group 1",
+            "From",
+            "To",
+            // Another code than the one that was sent.
             "ICD code",
             "Country code",
-            "txtServer",
+            "Project code",
+            "Enter the project code",
+            "Code page",
+            "Code name",
+            "Code type",
+            "Type of code",
+            "Code block",
+            // It is that one, under a name the rule does not know. The docs say so.
+            "Duo code",
         ] {
             assert!(is_ordinary(ordinary), "{ordinary}");
         }
@@ -860,6 +945,9 @@ mod tests {
             "Code",
             "Account code",
             "Login code",
+            "Code 1",
+            "Code group 1 of 4",
+            "6-digit code",
             "PW",
             "CVC",
             "MFA",
@@ -873,12 +961,60 @@ mod tests {
             "Enter the code",
             "Enter the code for your account",
             "Code from the app",
+            "Code for your account",
+            "Enter the code to continue",
+            "Use the code",
+            "Code via email",
+            "Code (see email)",
+            "Code see email",
+            "Code if asked",
+            "Code generated by the app",
+            "Code at login",
+            "Code reçu",
+            "Code without spaces",
+            "Code - check your email",
+            "E-mail code",
+            "Recovery code for this month",
+            "Date and recovery code",
+            "Enter the number",
+            "Number from the app",
+            "Type here",
+            "Please type",
             "123456",
+            "XXXX-XXXX",
+            // It is the same thing again, or the one before.
             "Again",
             "Confirmation",
+            "Please re-type",
+            "Re-type new",
+            "Verify",
+            "New one (required)",
+            "Old",
         ] {
             assert!(!is_ordinary(not), "{not}");
         }
+    }
+
+    /// A label with a word for a code that one of the shared tables protects.
+    #[test]
+    fn no_name_of_a_protected_code_is_ordinary() {
+        let corpus: Value = serde_json::from_str(include_str!("corpus.json")).unwrap();
+        let cases: Value = serde_json::from_str(include_str!("cases.json")).unwrap();
+        let pages = corpus["secrets"].as_array().unwrap().iter();
+        let forms = cases["forms"].as_array().unwrap().iter();
+        let forms = forms.filter(|row| !row["kind"].is_null()).map(|row| {
+            let target = row["target"].as_u64().unwrap() as usize;
+            texts(&row["boxes"][target]["labels"])
+        });
+        let mut labels: Vec<String> = pages
+            .map(|page| texts(&page["labels"]))
+            .chain(forms)
+            .flatten()
+            .collect();
+        labels.retain(|said| RULE.bare_code.any(&tokens(said)));
+        assert!(labels.len() > 50, "{}", labels.len());
+        labels.retain(|said| is_ordinary(said));
+        assert_eq!(labels, Vec::<String>::new());
     }
 
     /// The study questions of `corpus.json`, alone and in forms of up to 40.

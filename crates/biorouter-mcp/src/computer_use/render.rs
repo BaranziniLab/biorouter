@@ -662,6 +662,19 @@ fn form_facts(elements: &[Element<'_>], window: Option<&str>, was_hidden: &[bool
     facts
 }
 
+/// What these elements say about the kind of form they are.
+fn window_form(elements: &[Element<'_>], window: Option<&str>, was_hidden: &[bool]) -> WindowForm {
+    // What a search found stands in no order, so only its own words speak for it.
+    let found = window.is_none() && elements.iter().filter(|it| it.parent.is_none()).count() > 1;
+    if found {
+        return WindowForm::default();
+    }
+    WindowForm {
+        form: forms::form_of(&form_facts(elements, window, was_hidden)),
+        masked: elements.iter().any(|element| element.hidden),
+    }
+}
+
 /// The control right after the box at `index` shows or hides the password in it.
 fn has_reveal(elements: &[Element<'_>], index: usize) -> bool {
     let mut after = elements[index + 1..].iter();
@@ -737,18 +750,7 @@ fn judge(
             revealed && !element.hidden && takes_text(&element.role)
         })
         .collect();
-    let form = told.unwrap_or_else(|| {
-        // What a search found stands in no order, so only its own words speak for it.
-        let found =
-            window.is_none() && elements.iter().filter(|it| it.parent.is_none()).count() > 1;
-        if found {
-            return WindowForm::default();
-        }
-        WindowForm {
-            form: forms::form_of(&form_facts(elements, window, &was_hidden)),
-            masked: elements.iter().any(|element| element.hidden),
-        }
-    });
+    let form = told.unwrap_or_else(|| window_form(elements, window, &was_hidden));
     let sure = told.is_some() || window.is_some() && whole;
     let reveals: Vec<bool> = (0..elements.len())
         .map(|index| takes_text(&elements[index].role) && has_reveal(elements, index))
@@ -1511,6 +1513,64 @@ mod tests {
         );
         assert!(!look.shows_secret);
         assert_eq!(look.text.matches("value=\"zebra-41\"").count(), 5);
+
+        // A name may be short, or have "code" in it, and still say that it is something else.
+        let short = [
+            "Type",
+            "App",
+            "Number",
+            "Project code",
+            "Code page",
+            "Code name",
+        ];
+        for secret in ["Password", "Verification code", "API key"] {
+            let boxes = |last: Value| {
+                let named = short.iter().zip(1..).map(|(name, id)| field(name, id));
+                let named = named.chain([field("User name", 7), last, button("Connect")]);
+                window("Connect", named.collect())
+            };
+            let (look, found) = protections(boxes(masked(secret, 8)));
+            for (id, protection) in found {
+                assert_eq!(
+                    protection,
+                    hidden.filter(|_| id == 8),
+                    "{id}: {}",
+                    look.text
+                );
+            }
+            // The app reports none, so the boxes are judged by the kind of window, as before.
+            let (_, found) = protections(boxes(field(secret, 8)));
+            assert!(found[&8].is_some(), "{secret}");
+        }
+        let (_, found) = protections(window(
+            "Sign in",
+            vec![
+                field("User name", 1),
+                field("Type", 2),
+                field("Project code", 3),
+                field("Password", 4),
+                button("Sign in"),
+            ],
+        ));
+        assert_eq!((found[&2], found[&3]), (account, account));
+
+        // The rest of a card goes with its number, whatever the app hides.
+        let (_, found) = protections(window(
+            "Payment",
+            vec![
+                masked("Card number", 1),
+                field("Expiry", 2),
+                field("Name on card", 3),
+                field("Number", 4),
+                field("Service name", 5),
+                button("Pay"),
+            ],
+        ));
+        let card = Some(Protection::BesideCard);
+        assert_eq!(
+            found.into_values().collect::<Vec<_>>(),
+            [hidden, card, card, card, None]
+        );
 
         // A box without a name of its own could be the password shown as text, whatever stands
         // before it, and a name that only says what the box holds is none.

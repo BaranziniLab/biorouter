@@ -56,18 +56,18 @@ These are checked before anything runs, whatever the person allowed:
 
 ### Protected fields
 
-The rule is the one the [Biorouter Browser](browser.md#protected-fields) uses, with one difference: a desktop app tells the system which of its fields is the password field, so the fields beside it go by their own names. It looks at the kind of window first:
+The rule is the one the [Biorouter Browser](browser.md#protected-fields) uses, with one difference: a desktop app tells the system which of its fields is the password field, so the kind of window counts for less beside such a field. It looks at the kind of window first:
 
 - **Any window.** A field is protected when the system marks it as a password field, or when it was one earlier in the request and now shows its text (under another name or in another place too).
 - **A window that signs you in, checks a code or takes a payment.** Every one-line box is protected unless it is plainly something else, such as a user name, an email address or an amount. One password field in a window whose only button is **Save** does not make it one, because that button may keep a document.
-- **Beside a password field that the system marks as one.** Even in such a window, a field with a name of its own is protected only when that name asks for a secret. "Service name" and "Network name" beside "Password" are ordinary fields, and "New password" shown as text is protected. A field without a name of its own, or with one that does not say what it is for ("Code", "Again"), is still judged by the kind of window.
+- **Beside a password field that the system marks as one.** There the kind of window alone does not protect a field whose name says that it is for something else. "Service name", "Type" and "Project code" beside "Password" are ordinary fields. These stay protected: a field whose name asks for a secret, such as "New password" shown as text; card details beside a card number, such as "Expiry" and "Name on card"; a field with its own show or hide button; a password that is shown as text now; and, in one of the windows above, a field without a name or with one that does not say what it is for ("Code", "Again", "Enter the number").
 - **Every other window.** A field is protected only when its name as a whole asks for a password, a one time code, a card value or a key. "Quality", "Pin site infection" and "Token number" are ordinary fields. For a field without a name, the text right before it counts as its name, past a star, "(required)" or a rule such as "At least 8 characters".
 
 A list to choose from is judged by the plain words only.
 
 An observation shows a protected field without its value, and shows `(hidden)` where the text of something else repeats it. Copilot looks again before it takes a picture of a window, and takes none while a protected field shows its contents as text. A refusal names the field and blocks only that one.
 
-**What this cannot stop.** An app whose elements cannot be read, and that never showed a protected field during the request, is still pictured. A picture of a whole display checks at most 12 windows. A second password shown as text beside a hidden one is not recognized when its name is a word Biorouter does not know as a secret. A password shown as text is not recognized when nothing names it and Copilot never saw it hidden in this request, or when the app changed most of what is written around it at the same moment. A window with more than 1,200 characters of loose text is not read as one that checks a code.
+**What this cannot stop.** An app whose elements cannot be read, and that never showed a protected field during the request, is still pictured. A picture of a whole display checks at most 12 windows. A second password or a one time code shown as text beside a hidden password is not recognized when its name does not say so in words Biorouter knows ("Duo code"). A password shown as text is not recognized when nothing names it and Copilot never saw it hidden in this request, or when the app changed most of what is written around it at the same moment. A window with more than 1,200 characters of loose text is not read as one that checks a code.
 
 ## Approval and privacy
 
