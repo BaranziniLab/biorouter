@@ -23,7 +23,7 @@ const ACTS: [(&str, &str, &str); 3] = [
     (
         "tools",
         "Tools changed by another agent",
-        ": +skill:single-cell",
+        ": +skill:river-notes",
     ),
     ("turn", "Turn cancelled by another agent", "."),
     ("agent", "Agent stopped by another agent", "."),
@@ -115,7 +115,7 @@ async fn notices_of(
     let (tool, args) = match act {
         "tools" => (
             "workspace_set_tools",
-            json!({ "session_id": target, "add_skills": ["single-cell"] }),
+            json!({ "session_id": target, "add_skills": ["river-notes"] }),
         ),
         scope => (
             "workspace_close",
