@@ -1548,6 +1548,38 @@ mod standing_tests {
         assert!(recorded.contains("zebraword"), "{recorded}");
     }
 
+    /// A stored list that does not parse cannot keep the reason of a refused run. The log says where
+    /// the list is wrong, without what stands there, and the person is told the reason as before.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_reason_that_could_not_be_kept_is_logged_without_the_stored_list() {
+        use crate::scheduler::SCHEDULED_RUN_PRIVATE_WORK;
+        let chat = chat(Some(ProviderTier::Private)).await;
+        let creator = row(&chat, Some("openai"), true).await;
+        seed(&chat, "task-work", &creator, false).await;
+        let list = chat._dir.path().join("schedule.json");
+        std::fs::write(&list, r#"["zebraword"]"#).unwrap();
+
+        let captured = crate::test_tracing::Captured::default();
+        let reply = {
+            let _capturing = tracing::subscriber::set_default(captured.subscriber());
+            say(&chat, "/schedule run task-work").await
+        };
+        assert_eq!(
+            reply,
+            format!("`task-work` was not started. {SCHEDULED_RUN_PRIVATE_WORK}")
+        );
+        let log = captured.text();
+        let line = log
+            .lines()
+            .find(|line| line.contains("could not record why 'task-work' was not started"))
+            .unwrap_or_else(|| panic!("no line about the reason in:\n{log}"));
+        assert!(
+            line.contains("a value of the wrong kind at line 1 column 12"),
+            "{line}"
+        );
+        assert!(!log.contains("zebraword"), "{log}");
+    }
+
     /// `/schedule sessions <id>` filters rather than refuses, as `GET
     /// /schedule/{id}/sessions` does: a public chat is shown a schedule's public
     /// runs and never its private ones.

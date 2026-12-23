@@ -2889,8 +2889,8 @@ async fn belongs_to_private_work(job: &ScheduledJob, session_manager: &SessionMa
         Err(error) => {
             tracing::warn!(
                 job = %job.id,
-                "could not read where this schedule came from, so it counts as private work: \
-                 {error:#}"
+                "could not read where this schedule came from, so it counts as private work: {}",
+                crate::logging::error_kind(&error)
             );
             true
         }

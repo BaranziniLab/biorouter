@@ -1330,6 +1330,42 @@ mod tests {
         }
     }
 
+    /// The person's decision about a public model can fail to be stored when the stored list does not
+    /// parse. The log says where the list is wrong, without what stands there.
+    #[test]
+    fn a_decision_that_was_not_stored_keeps_the_stored_list_out_of_the_log() {
+        use biorouter::scheduler::{Scheduler, SCHEDULED_RUN_PRIVATE_WORK};
+        use biorouter::session::SessionManager;
+
+        let dir = tempfile::tempdir().unwrap();
+        let list = dir.path().join("schedule.json");
+        let pressed = async {
+            let sessions = Arc::new(SessionManager::new(dir.path().to_path_buf()));
+            let scheduler = Scheduler::new(list.clone(), sessions).await.unwrap();
+            let job = serde_json::json!({
+                "id": "nightly",
+                "source": dir.path().join("nightly.yaml"),
+                "cron": "0 0 0 1 1 *",
+                "last_run": null,
+                "last_error": SCHEDULED_RUN_PRIVATE_WORK,
+            });
+            let job = serde_json::from_value(job).unwrap();
+            scheduler.add_scheduled_job(job, false).await.unwrap();
+            std::fs::write(&list, r#"["zebraword"]"#).unwrap();
+            accept_public_model(true, scheduler.as_ref(), "nightly").await
+        };
+        let line = format!(
+            "Could not record the decision on schedule 'nightly': Storage error: {} is not a valid \
+             schedule list (a value of the wrong kind at line 1 column 12)",
+            list.display()
+        );
+        let answer = biorouter_mcp::test_tracing::unmarked_after(&[line.as_str()], pressed);
+        assert_eq!(
+            answer.unwrap_err().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+    }
+
     /// A create that fails for a reason other than the name keeps its own
     /// status, and now carries its own sentence rather than an anonymous number.
     #[test]
