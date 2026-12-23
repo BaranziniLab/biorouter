@@ -1,3 +1,5 @@
+import { PRIVATE_ACCESS_OFF, PRIVATE_ACCESS_UNCONFIRMED } from './settings/extensions/copy';
+
 /**
  * Every visible string the .brxt install modal renders, in one place.
  *
@@ -18,6 +20,8 @@ export const BRXT_INSTALL_COPY = {
   // Section 13.5
   tierPrivate:
     'The Biorouter marketplace publishes this name as private, so this extension will be Private: only private models will be able to call it.',
+  tierUnconfirmed: PRIVATE_ACCESS_UNCONFIRMED,
+  tierPrivateOff: PRIVATE_ACCESS_OFF,
   tierPublicMarketplace:
     'The Biorouter marketplace publishes this name as public. Any model, including commercial models hosted outside your institution, will be able to call this extension.',
   tierPublicFile:

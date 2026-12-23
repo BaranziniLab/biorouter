@@ -1560,6 +1560,24 @@ mod tests {
         line
     }
 
+    // Both write patterns contain the literal key. Removing comments and skipping
+    // table rows cannot create a key, since each key fits on a single line.
+    fn watched_lines(source: &str) -> Option<impl Iterator<Item = (usize, &str)>> {
+        fn names_key(text: &str) -> bool {
+            WATCHED.iter().any(|row| text.contains(row.key))
+        }
+
+        if !names_key(source) {
+            return None;
+        }
+        Some(
+            source
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| names_key(line)),
+        )
+    }
+
     /// **No test parks a shared setting in the process environment.**
     ///
     /// One table, one walk. Each row names a key, says whether a write is judged
@@ -1691,6 +1709,9 @@ mod tests {
             let Ok(source) = std::fs::read_to_string(path) else {
                 continue;
             };
+            let Some(candidates) = watched_lines(&source) else {
+                continue;
+            };
 
             // Mentions are counted on CODE, with this table's own rows left
             // out. Both exclusions are load-bearing — see `floor_mentions`.
@@ -1706,7 +1727,7 @@ mod tests {
                 }
             }
 
-            for (number, line) in source.lines().enumerate() {
+            for (number, line) in candidates {
                 // Strip the comment rather than skipping the line: a trailing
                 // `// ("KEY", Some("bad"))` is a comment too. Load-bearing, not
                 // tidiness — this guard's own table names every key it watches
@@ -1788,6 +1809,35 @@ mod tests {
              for it, and these readers never do.\n  {}",
             offenders.join("\n  ")
         );
+    }
+
+    #[test]
+    fn the_environment_audit_skips_only_lines_without_a_watched_key() {
+        assert!(!WATCHED.is_empty());
+        let unrelated = r#"set_var("UNRELATED", "1");"#;
+        assert!(watched_lines(unrelated).is_none());
+        for row in WATCHED {
+            let key = row.key;
+            assert!(!key.is_empty() && !key.contains(['\r', '\n']));
+            let source = [
+                unrelated.to_owned(),
+                format!(r#"("{key}", Some(""))"#),
+                format!("set_var(\u{2003}\"{key}\", \"https://example.invalid\"); // note"),
+                String::new(),
+                format!("// {key}"),
+                format!(r#"    key: "{key}","#),
+                format!(r#"("{key}", None::<&str>)"#),
+                format!(r#"let name = "{key}_SUFFIX";"#),
+            ]
+            .join("\r\n");
+            let seen: Vec<_> = watched_lines(&source).unwrap().collect();
+            let expected: Vec<_> = source
+                .lines()
+                .enumerate()
+                .filter(|(n, _)| !matches!(*n, 0 | 3))
+                .collect();
+            assert_eq!(seen, expected, "{key}");
+        }
     }
 
     #[test]

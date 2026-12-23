@@ -163,11 +163,19 @@ fn first_worker_done() {
     });
 }
 
+/// Held by a test while its worker loads a model, so one worker of this binary computes at a
+/// time. A load warms the voice detector up, and whisper.cpp's detector always uses 4 threads
+/// that spin at every barrier. On 4 cores a 2 s decode and three loads took 1.4 s one after
+/// another and 9.6 s at once; on 3 cores, where 4 threads never fit, 24 s either way
+/// (2026-12-21). No test here is about two workers computing at once.
+static ONE_ENGINE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_killed_worker_gives_a_typed_error_and_the_next_job_a_new_worker() {
     if !ENGINE_COMPILED {
         return;
     }
+    let _one = ONE_ENGINE.lock().await;
     first_worker_done();
     let supervisor = Supervisor::start(spawner(), SupervisorConfig::default());
     let spec = Arc::new(fixture_spec(2));
@@ -382,6 +390,7 @@ fn a_refused_header_leaves_no_large_allocation_behind() {
     if !ENGINE_COMPILED {
         return;
     }
+    let _one = ONE_ENGINE.blocking_lock();
     let dir = tempfile::tempdir().expect("a temporary folder");
     let (model, size) = corrupt_model(dir.path());
 
@@ -446,6 +455,7 @@ fn end_of_file_ends_a_loaded_worker_cleanly() {
     if !ENGINE_COMPILED {
         return;
     }
+    let _one = ONE_ENGINE.blocking_lock();
     let mut worker = Worker::start(None);
     worker.load_fixture();
     assert!(
@@ -491,9 +501,13 @@ fn a_worker_run_leaves_configuration_and_the_legacy_marker_alone() {
     std::fs::create_dir_all(root.path().join("home")).expect("home");
     let before = snapshot(root.path());
 
+    let _one = ONE_ENGINE.blocking_lock();
     let mut worker = Worker::start(Some(root.path()));
     worker.load_fixture();
+    // Speech, so the worker's whole decode path runs; 2 s of it, because what is asserted is
+    // what the worker leaves on disk, not what it heard.
     let jfk = jfk();
+    let speech = &jfk[..2 * 16_000];
     worker.send(
         &ToWorker::Transcribe(Transcribe {
             id: 1,
@@ -504,7 +518,7 @@ fn a_worker_run_leaves_configuration_and_the_legacy_marker_alone() {
             decode: DecodeOptions::dd47(2),
             vad: VadOptions::dd48(),
         }),
-        &audio::s16le_bytes(&jfk),
+        &audio::s16le_bytes(speech),
     );
     assert!(matches!(worker.recv(), FromWorker::Result(r) if r.id == 1));
     worker.send(&ToWorker::Shutdown, &[]);

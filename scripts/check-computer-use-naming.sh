@@ -69,13 +69,11 @@ status=0
 # src/web/ is a built bundle, and *.test.* files carry adversarial input.
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
-sources=$(git ls-files 'crates/*.rs' 'ui/desktop/src/*.ts' 'ui/desktop/src/*.tsx' \
+git ls-files -z 'crates/*.rs' 'ui/desktop/src/*.ts' 'ui/desktop/src/*.tsx' \
   crates/biorouter/src/prompts crates/biorouter/src/agents/builtin_skills biorouter-self-test.yaml \
-  | grep -v '^third_party/' \
-  | grep -v '^ui/desktop/src/web/' \
-  | grep -vE '^crates/[^/]+/tests/' \
-  | grep -vE '\.test\.tsx?$')
-if [ -z "$sources" ]; then
+  ':(exclude)third_party/' ':(exclude)ui/desktop/src/web/' \
+  ':(exclude,glob)crates/*/tests/**' ':(exclude)*.test.ts' ':(exclude)*.test.tsx' > "$scratch/tracked"
+if [ ! -s "$scratch/tracked" ]; then
   echo "Biorouter Copilot naming: no sources matched -- the gate would pass vacuously." >&2
   exit 2
 fi
@@ -86,12 +84,29 @@ fi
 # numbers are preserved so the report still points at the real line.
 shipped=$scratch/shipped
 mkdir -p "$shipped"
-for file in $sources; do
-  # A tracked file deleted but not yet committed is the normal mid-refactor
-  # state; without this awk aborts the whole gate with an unattributed error.
-  [ -f "$file" ] || continue
-  mkdir -p "$shipped/$(dirname "$file")"
-  awk '
+# Keep paths NUL-delimited between Git, the directory batch, awk and grep.
+while IFS= read -r -d '' file; do
+  # Tracked files deleted mid-refactor and empty files have no lines to check.
+  [[ -f $file && -s $file ]] || continue
+  printf '%s\0' "$file" >&3
+  printf '%s\0' "$shipped/$file" >&4
+  if [[ $file == */* ]]; then printf '%s\0' "$shipped/${file%/*}"; fi
+done < "$scratch/tracked" 3>"$scratch/files" 4>"$scratch/sources" | xargs -0 mkdir -p "$shipped"
+
+# Batch within the platform argument limit. A pending attribute or an unclosed
+# test module belongs only to its own file. Close each output before opening the next.
+xargs -0 awk -v root="$shipped" '
+    function finish() {
+      if (out == "") return
+      if (held != "") print held > out
+      close(out)
+    }
+    FNR == 1 {
+      finish()
+      out = root "/" FILENAME
+      held = ""
+      inmod = depth = opened = 0
+    }
     # A cfg(test) family attribute: cfg(test), cfg(all(test, ...)), indented.
     # Held, not printed, so the decision costs no line: exactly one output line
     # per input line, or every reported line number would be shifted.
@@ -113,8 +128,8 @@ for file in $sources; do
         # TWO blanks: one standing in for the held attribute line, which was
         # consumed without printing, and one for this `mod` line. One output
         # line per input line, or every reported line number shifts.
-        print ""
-        print ""
+        print "" > out
+        print "" > out
         body = $0
         # The brace may open on this line or a later one.
         n = gsub(/{/, "{", body); depth += n; if (n > 0) opened = 1
@@ -123,28 +138,26 @@ for file in $sources; do
         held = ""
         next
       }
-      print held
+      print held > out
       held = ""
     }
     inmod == 1 {
       body = $0
       n = gsub(/{/, "{", body); depth += n; if (n > 0) opened = 1
       n = gsub(/}/, "}", body); depth -= n
-      print ""
+      print "" > out
       if (opened && depth <= 0) { inmod = 0 }
       next
     }
-    { print }
-    END { if (held != "") print held }
-  ' "$file" > "$shipped/$file"
-done
-sources=$(printf '%s\n' $sources | sed "s|^|$shipped/|")
+    { print $0 > out }
+    END { finish() }
+  ' < "$scratch/files"
 strip_prefix() { sed "s|$shipped/||"; }
 
 # 1. The removed capability's name, in any case, unless the SAME PHRASE is
 #    marked legacy. Matching a bare "legacy" anywhere on the line is too loose:
 #    `const LEGACY_LABEL: &str = "Computer Controller"` would silence itself.
-offenders=$(printf '%s\n' "$sources" | xargs grep -ni 'computer controller' 2>/dev/null \
+offenders=$(xargs -0 < "$scratch/sources" grep -Hni 'computer controller' 2>/dev/null \
   | grep -viE 'legacy[[:space:]]+computer controller' || true)
 if [ -n "$offenders" ]; then
   echo "Biorouter Copilot naming: 'Computer Controller' is the REMOVED capability's name." >&2
@@ -155,7 +168,7 @@ fi
 
 # 2. Vendor-qualified spellings. The capability is Biorouter's, whoever supplies
 #    the helper underneath it.
-offenders=$(printf '%s\n' "$sources" | xargs grep -ni 'Codex Computer Use\|OCU Computer Use\|Codex Copilot' 2>/dev/null || true)
+offenders=$(xargs -0 < "$scratch/sources" grep -Hni 'Codex Computer Use\|OCU Computer Use\|Codex Copilot' 2>/dev/null || true)
 if [ -n "$offenders" ]; then
   echo "Biorouter Copilot naming: the capability is 'Biorouter Copilot', never vendor-qualified:" >&2
   printf '%s\n' "$offenders" | strip_prefix >&2
@@ -165,7 +178,7 @@ fi
 # 3. The retired engine (AD-18). Open Computer Use left Biorouter in 1.94.6, so a
 #    source may name it only as retired, former or replaced: migration code that
 #    ends a copy still running after an update, or a refusal of its old arguments.
-offenders=$(printf '%s\n' "$sources" | xargs grep -n 'Open Computer Use' 2>/dev/null \
+offenders=$(xargs -0 < "$scratch/sources" grep -Hn 'Open Computer Use' 2>/dev/null \
   | grep -viE 'retired|former|replaced|previous|legacy' || true)
 if [ -n "$offenders" ]; then
   echo "Biorouter Copilot naming: Open Computer Use was retired in 1.94.6; name it only as retired:" >&2
@@ -202,7 +215,7 @@ fi
 #        avoid (see its comment): one incidental "legacy" or "renamed" in a long
 #        sentence then excuses a live "Computer Use" elsewhere on that line, and
 #        the longer the line the likelier it is to happen by accident.
-offenders=$(printf '%s\n' "$sources" | xargs grep -n 'Computer Use' 2>/dev/null \
+offenders=$(xargs -0 < "$scratch/sources" grep -Hn 'Computer Use' 2>/dev/null \
   | grep -v 'Open Computer Use' \
   | grep -v 'Codex Computer Use' \
   | grep -v 'BioRouter Computer Use' \
@@ -219,7 +232,7 @@ fi
 #    capitalisation is policed here: "Copilot" alone is a real word in this
 #    repository (.github/copilot-instructions.md is GitHub's), and a rule
 #    against it would fire on correct lines.
-offenders=$(printf '%s\n' "$sources" | xargs grep -n 'BioRouter Copilot' 2>/dev/null || true)
+offenders=$(xargs -0 < "$scratch/sources" grep -Hn 'BioRouter Copilot' 2>/dev/null || true)
 if [ -n "$offenders" ]; then
   echo "Biorouter Copilot naming: the product name is 'Biorouter Copilot', lower-case r:" >&2
   printf '%s\n' "$offenders" | strip_prefix >&2
@@ -229,8 +242,8 @@ fi
 # Agent-facing prose must not teach the former name or expose the compatibility
 # identifier. The self-test YAML keeps that identifier in config, so its prose
 # is covered by the phrase checks above rather than this stricter rule.
-prompt_sources=$(git ls-files crates/biorouter/src/prompts crates/biorouter/src/agents/builtin_skills)
-offenders=$(printf '%s\n' "$prompt_sources" | xargs grep -niE 'computer[[:space:]-]*controller|open[[:space:]]+computer[[:space:]]+use' 2>/dev/null || true)
+git ls-files -z crates/biorouter/src/prompts crates/biorouter/src/agents/builtin_skills > "$scratch/prompts"
+offenders=$(xargs -0 < "$scratch/prompts" grep -HniE 'computer[[:space:]-]*controller|open[[:space:]]+computer[[:space:]]+use' 2>/dev/null || true)
 if [ -n "$offenders" ]; then
   echo "Biorouter Copilot naming: agent-facing prompts must name the capability only as Biorouter Copilot:" >&2
   printf '%s\n' "$offenders" >&2
@@ -243,11 +256,11 @@ fi
 #    document, whose file name carries the engine's name. Tool descriptions and
 #    the server instructions are held to the same rule by a unit test in
 #    computer_use/contract.rs (every_tool_description_and_the_instructions_never_name_the_engine).
-copy_sources=$(git ls-files 'ui/desktop/src/*.ts' 'ui/desktop/src/*.tsx' \
+git ls-files -z 'ui/desktop/src/*.ts' 'ui/desktop/src/*.tsx' \
   crates/biorouter/src/prompts crates/biorouter/src/agents/builtin_skills \
-  | grep -v '^ui/desktop/src/web/' | grep -v '^ui/desktop/src/api/' \
-  | grep -vE '\.test\.tsx?$')
-offenders=$(printf '%s\n' "$copy_sources" | xargs grep -niE 'agent[ -]desktop' 2>/dev/null \
+  ':(exclude)ui/desktop/src/web/' ':(exclude)ui/desktop/src/api/' \
+  ':(exclude)*.test.ts' ':(exclude)*.test.tsx' > "$scratch/copy"
+offenders=$(xargs -0 < "$scratch/copy" grep -HniE 'agent[ -]desktop' 2>/dev/null \
   | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(//|\*|/\*|\{/\*|#)' \
   | grep -v 'copilot-agent-desktop\.md' || true)
 if [ -n "$offenders" ]; then

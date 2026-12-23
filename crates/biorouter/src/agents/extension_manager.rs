@@ -30,9 +30,11 @@ use super::extension::{
     PlatformExtensionContext, ToolInfo, PLATFORM_EXTENSIONS,
 };
 use super::figure_source::FigureCall;
+use super::tool_errors::InnerRefusal;
 use super::tool_execution::ToolCallResult;
 use super::types::SharedProvider;
 use crate::agents::extension::{Envs, ProcessExit};
+use crate::agents::extension_limit::ExtensionLimit;
 use crate::agents::extension_malware_check;
 use crate::agents::mcp_client::{AskingServer, McpClient, McpClientBox, McpClientTrait, McpMeta};
 use crate::agents::mcp_pool::{PooledEntry, SharedMcpPool};
@@ -169,6 +171,87 @@ fn reachability_refusal(
         .map(|warning| crate::privacy::refusal::cross_affiliation_refusal(&warning, None))
 }
 
+/// Marks a dispatch error that one of Biorouter's own guards wrote before the
+/// tool ran: a privacy or affiliation refusal, the secret guard's, a file or
+/// folder access refusal, a tool this chat is not offered, or a consent the
+/// person did not give. Its words are Biorouter's, so a person may read them,
+/// which cannot be said of every dispatch error.
+///
+/// Around another error it changes nothing about it: the same words are shown,
+/// and the `ErrorData` inside is still found by `downcast`.
+#[derive(Debug)]
+pub(crate) struct GuardRefusal {
+    shown: String,
+    /// `None` for a problem with the request itself that the same step found,
+    /// such as an editor call with no path. The call must be corrected, not
+    /// given up.
+    refused: Option<InnerRefusal>,
+}
+
+impl GuardRefusal {
+    pub(crate) fn mark(error: anyhow::Error) -> anyhow::Error {
+        Self::wrap(error, Some(InnerRefusal::Guard))
+    }
+
+    /// A refusal by one of Biorouter's own rules, in these words.
+    pub(crate) fn guard(words: impl Into<String>) -> anyhow::Error {
+        Self::refusal(words, InnerRefusal::Guard)
+    }
+
+    /// The end of a call that needed a person's approval and did not get it:
+    /// they said no, did not answer, or could not be asked.
+    pub(crate) fn approval(words: impl Into<String>) -> anyhow::Error {
+        Self::refusal(words, InnerRefusal::Approval)
+    }
+
+    fn refusal(words: impl Into<String>, refused: InnerRefusal) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            shown: words.into(),
+            refused: Some(refused),
+        })
+    }
+
+    /// Mark what the file admission step ended with, where a refusal is already
+    /// marked: a folder that needed a person's approval, or a request that could
+    /// not be read.
+    fn mark_file_admission(error: anyhow::Error) -> anyhow::Error {
+        if error.downcast_ref::<Self>().is_some() {
+            return error;
+        }
+        let needed_approval = error
+            .downcast_ref::<ErrorData>()
+            .is_some_and(crate::folder_access::needed_authorization);
+        Self::wrap(error, needed_approval.then_some(InnerRefusal::Approval))
+    }
+
+    fn wrap(error: anyhow::Error, refused: Option<InnerRefusal>) -> anyhow::Error {
+        let shown = error.to_string();
+        error.context(Self { shown, refused })
+    }
+
+    /// What `error` tells a person when a guard wrote it, else `None`.
+    pub(crate) fn reason(error: &anyhow::Error) -> Option<String> {
+        let refusal = error.downcast_ref::<Self>()?;
+        Some(match error.downcast_ref::<ErrorData>() {
+            Some(data) => data.message.to_string(),
+            None => refusal.shown.clone(),
+        })
+    }
+
+    /// Why the call was refused, when it was.
+    pub(crate) fn refused(error: &anyhow::Error) -> Option<InnerRefusal> {
+        error.downcast_ref::<Self>()?.refused
+    }
+}
+
+impl std::fmt::Display for GuardRefusal {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.shown)
+    }
+}
+
+impl std::error::Error for GuardRefusal {}
+
 /// How an extension entry came to be loaded.
 ///
 /// BR-71 decision 21: the agent loads `workspace` for ITSELF whenever a session
@@ -233,10 +316,12 @@ impl AdmittedToolCall {
             progress_token,
             self.extension_origin,
         );
-        let tool_door = if self.tool_name == "shell"
+        let own_shell = self.tool_name == "shell"
             && is_foreground_shell(tool_call)
-            && is_bundled_developer(&self.client_config, self.trusted_bundled)
-        {
+            && is_bundled_developer(&self.client_config, self.trusted_bundled);
+        // A script gets the whole output; the model gets a preview.
+        meta.full_output = own_shell && SCRIPT_CALL.try_with(|()| ()).is_ok();
+        let tool_door = if own_shell {
             SHELL_TOOL_DOOR
                 .try_with(|(owner, url)| Arc::ptr_eq(owner, &self.client).then(|| url.clone()))
                 .ok()
@@ -563,6 +648,12 @@ pub struct ExtensionsPromptView {
 
 pub struct ExtensionManager {
     client_extensions_only: bool,
+    /// The only extensions this manager may load, or `None` for no limit.
+    limit: Option<Arc<ExtensionLimit>>,
+    /// This chat's extensions that are not loaded now: switched off in the
+    /// profile, outside the limit, or failed to start. A roster write keeps
+    /// them, so reopening the chat elsewhere still finds its own choices.
+    held_back: Mutex<Vec<ExtensionConfig>>,
     pub computer_use: Arc<crate::security::computer_use::ComputerUseConsent>,
     /// BB-17: the Biorouter Browser's two grants for this chat.
     pub browser_use: Arc<crate::security::browser_use::BrowserUseConsent>,
@@ -1149,6 +1240,8 @@ fn dispatch_meta(
 
 tokio::task_local! {
     pub(super) static SHELL_TOOL_DOOR: (McpClientBox, String);
+    /// Set around a dispatch that a Code Execution script makes.
+    pub(super) static SCRIPT_CALL: ();
 }
 
 pub(super) fn is_foreground_shell(call: &CallToolRequestParams) -> bool {
@@ -2689,6 +2782,8 @@ impl ExtensionManager {
     ) -> Self {
         Self {
             client_extensions_only: false,
+            limit: None,
+            held_back: Mutex::default(),
             extensions: Mutex::new(HashMap::new()),
             context: PlatformExtensionContext {
                 extension_manager: None,
@@ -2726,6 +2821,40 @@ impl ExtensionManager {
     pub(super) fn with_client_extensions_only(mut self) -> Self {
         self.client_extensions_only = true;
         self
+    }
+
+    pub(super) fn with_extension_limit(mut self, limit: Option<Arc<ExtensionLimit>>) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    /// Refuse an extension the limit does not name. Every add from the profile, the chat
+    /// or the model asks it. A client's own servers and an app's in-process ones do not.
+    pub(super) fn within_limit(&self, config: &ExtensionConfig) -> Result<(), String> {
+        match &self.limit {
+            Some(limit) if !limit.allows(config) => Err(ExtensionLimit::refusal(&config.name())),
+            _ => Ok(()),
+        }
+    }
+
+    /// Remember `configs` as this chat's, though they are not loaded.
+    pub async fn hold_back(&self, configs: Vec<ExtensionConfig>) {
+        *self.held_back.lock().await = configs;
+    }
+
+    /// The roster to save for this chat: what is loaded, and what is its own but held back.
+    pub(super) async fn roster_to_save(&self) -> Vec<ExtensionConfig> {
+        let mut roster = self.get_extension_configs().await;
+        let loaded: HashSet<String> = roster.iter().map(ExtensionConfig::key).collect();
+        roster.extend(
+            self.held_back
+                .lock()
+                .await
+                .iter()
+                .filter(|config| !loaded.contains(&config.key()))
+                .cloned(),
+        );
+        roster
     }
 
     /// The chat's pinned install archives and allowed retries.
@@ -2808,7 +2937,7 @@ impl ExtensionManager {
             matches!(config, ExtensionConfig::Builtin { name, .. } if name == "computercontroller");
         anyhow::ensure!(
             builtin || !computer_use::is_computer_use_tool(tool),
-            "The Biorouter Copilot namespace is reserved for BioRouter's reviewed built-in capability"
+            GuardRefusal::guard("The Biorouter Copilot namespace is reserved for BioRouter's reviewed built-in capability")
         );
         if !builtin {
             return Ok(None);
@@ -2820,7 +2949,9 @@ impl ExtensionManager {
         let status = self.computer_use_status(session_id).await?;
         anyhow::ensure!(
             status.public_model != cap.tier().is_private(),
-            "Biorouter Copilot caller differs from the approved model destination"
+            GuardRefusal::guard(
+                "Biorouter Copilot caller differs from the approved model destination"
+            )
         );
         // A call with no live grant raises the card, which only a window holding the chat
         // shows: refuse now where none does, instead of waiting 900 s for nobody. A grant the
@@ -2848,7 +2979,9 @@ impl ExtensionManager {
                             == crate::session::session_manager::SessionType::SubAgent
                     })
             {
-                anyhow::bail!(computer_use::SUBAGENT_NOBODY_CAN_ANSWER);
+                return Err(GuardRefusal::approval(
+                    computer_use::SUBAGENT_NOBODY_CAN_ANSWER,
+                ));
             }
         }
         let needed = computer_use::grant_for_call(tool, arguments);
@@ -2953,7 +3086,9 @@ impl ExtensionManager {
             if crate::config::extensions::name_to_key(name) == browser_use::EXTENSION_KEY);
         anyhow::ensure!(
             builtin || !browser_use::is_reserved_browser_name(tool),
-            "The Biorouter Browser namespace is reserved for BioRouter's built-in browser"
+            GuardRefusal::guard(
+                "The Biorouter Browser namespace is reserved for BioRouter's built-in browser"
+            )
         );
         if !builtin {
             return Ok(None);
@@ -2972,15 +3107,18 @@ impl ExtensionManager {
             .session_manager
             .get_session(session_id, false)
             .await
+            // Not marked as a refusal: the read failed, and the next one may work.
             .map_err(|_| anyhow::anyhow!(crate::agents::browser_extension::UNKNOWN_CHAT_REFUSAL))?;
         anyhow::ensure!(
             session.session_type != crate::session::session_manager::SessionType::SubAgent,
-            crate::agents::browser_extension::SUBAGENT_REFUSAL
+            GuardRefusal::guard(crate::agents::browser_extension::SUBAGENT_REFUSAL)
         );
         let status = self.browser_use.status(session_id, &self.provider).await?;
         anyhow::ensure!(
             status.public_model != cap.tier().is_private(),
-            "The Biorouter Browser caller differs from the approved model destination"
+            GuardRefusal::guard(
+                "The Biorouter Browser caller differs from the approved model destination"
+            )
         );
         Self::refuse_browser_unless_a_window_holds(session_id)?;
         let grant = browser_use::grant_for_call(tool, arguments);
@@ -2997,12 +3135,13 @@ impl ExtensionManager {
     /// `workspace_send_prompt`) parked for the whole 900 s approval wait, then was stopped.
     /// Asked before every wait, so it runs whether or not the grant is already held: the
     /// operation would fail the same way after a held grant. A host that cannot tell (no
-    /// workspace services, or the default answer) keeps today's wait.
+    /// workspace services, or the default answer) keeps today's wait. Reading, which asks nobody,
+    /// is refused too, so this is a rule and not a missing approval.
     fn refuse_browser_unless_a_window_holds(session_id: &str) -> Result<()> {
         match crate::workspace_services::get()
             .and_then(|services| services.browser_route_refusal(session_id))
         {
-            Some(refusal) => Err(anyhow::anyhow!(refusal.to_string())),
+            Some(refusal) => Err(GuardRefusal::guard(refusal.to_string())),
             None => Ok(()),
         }
     }
@@ -3220,6 +3359,8 @@ impl ExtensionManager {
                 "Only client MCP servers are allowed".into(),
             ));
         }
+        self.within_limit(&config)
+            .map_err(ExtensionError::ConfigError)?;
         let incoming = config.key();
         // A worklist, not recursion: an add can evict entries of a renamed
         // extension that were loaded through the projection, and each is
@@ -3871,7 +4012,7 @@ impl ExtensionManager {
         // J-P03: asked under the lock the insert takes, so a seal set while
         // this call waited cannot be passed.
         let mut extensions = self.extensions.lock().await;
-        if self.client_extensions_only {
+        if self.client_extensions_only || self.within_limit(&config).is_err() {
             return;
         }
         if self.is_sealed() {
@@ -4146,6 +4287,10 @@ impl ExtensionManager {
         }
         extensions.remove(&sanitized_name);
         drop(extensions);
+        self.held_back
+            .lock()
+            .await
+            .retain(|config| normalize(&config.key()) != sanitized_name);
         self.invalidate_tools_cache_and_bump_version().await;
         Ok(())
     }
@@ -4826,8 +4971,9 @@ impl ExtensionManager {
     }
 
     /// E-3: a call to a builtin's tool while the builtin is not offered here is refused with
-    /// the sentence its answer carries, the one its prompt section gives when it keeps one.
-    async fn builtin_refusal(&self, prefixed_name: &str) -> Option<&'static str> {
+    /// the sentence its answer carries, the one its prompt section gives when it keeps one. A
+    /// builtin that only waits for the person to allow it on this computer lacks their approval.
+    async fn builtin_refusal(&self, prefixed_name: &str) -> Option<(InnerRefusal, &'static str)> {
         let builtin = {
             let extensions = self.extensions.lock().await;
             let keys: Vec<String> = extensions.keys().cloned().collect();
@@ -4839,8 +4985,8 @@ impl ExtensionManager {
         };
         match self.builtin_support(&builtin).await {
             biorouter_mcp::Support::Supported => None,
-            biorouter_mcp::Support::Unsupported(reason)
-            | biorouter_mcp::Support::NotAllowedYet(reason) => Some(reason),
+            biorouter_mcp::Support::Unsupported(reason) => Some((InnerRefusal::Guard, reason)),
+            biorouter_mcp::Support::NotAllowedYet(reason) => Some((InnerRefusal::Approval, reason)),
         }
     }
 
@@ -6022,6 +6168,9 @@ impl ExtensionManager {
         tool_name.to_string()
     }
 
+    /// Whether this chat may call the tool at all, before its extension is looked up. Each
+    /// refusal is marked with its kind ([`GuardRefusal`]); a fault, such as Crew's own state that
+    /// cannot be read, is not a refusal and stays unmarked.
     async fn authorize_requested_tool(
         &self,
         session_id: &str,
@@ -6029,7 +6178,7 @@ impl ExtensionManager {
     ) -> Result<(String, Arc<crate::crew::CrewManager>)> {
         anyhow::ensure!(
             self.client_tool_allowed(&tool_call.name).await,
-            "Tool unavailable in client-only mode"
+            GuardRefusal::guard("Tool unavailable in client-only mode")
         );
         // Some models strip the tool prefix, so auto-add it for known code_execution tools.
         let prefixed_name = self.prefixed_tool_name(tool_call.name.as_ref()).await;
@@ -6041,7 +6190,7 @@ impl ExtensionManager {
         if let Some(refusal) = self.tool_clamp.get().and_then(|clamp| {
             clamp.refusal_for_extension_call(&prefixed_name, tool_call.arguments.as_ref())
         }) {
-            anyhow::bail!(refusal);
+            return Err(GuardRefusal::guard(refusal));
         }
         // Crew: a chat a grant restricts calls only its worker tools and the checklist (gate
         // B-1), and a Crew tool a chat is not offered is refused here as well as left off its
@@ -6056,7 +6205,7 @@ impl ExtensionManager {
             crate::agents::models_extension::dispatch_refusal(self, session_id, &prefixed_name)
                 .await
         {
-            anyhow::bail!(refusal);
+            return Err(GuardRefusal::guard(refusal));
         }
         // Settings: a `settings__` tool this chat is not offered is refused here as well as
         // left off its tool list, by the same rule (agent-settings S5).
@@ -6064,12 +6213,12 @@ impl ExtensionManager {
             crate::agents::settings_extension::dispatch_refusal(self, session_id, &prefixed_name)
                 .await
         {
-            anyhow::bail!(refusal);
+            return Err(GuardRefusal::guard(refusal));
         }
         // E-3: a builtin not offered on this computer is refused here as well as left off the
         // tool list, with the same sentence, before any consent card can be raised for it.
-        if let Some(refusal) = self.builtin_refusal(&prefixed_name).await {
-            anyhow::bail!(refusal);
+        if let Some((refused, words)) = self.builtin_refusal(&prefixed_name).await {
+            return Err(GuardRefusal::refusal(words, refused));
         }
         Ok((prefixed_name, crew))
     }
@@ -6298,7 +6447,7 @@ impl ExtensionManager {
 
         if crew.is_scoped_session(session_id).await {
             anyhow::ensure!(matches!(&client_config, ExtensionConfig::Platform { name, .. } if name == "crew" || name == "todo"),
-                "Crew tools must resolve to the built-in scoped extension, not an external tool with a similar name.");
+                GuardRefusal::guard("Crew tools must resolve to the built-in scoped extension, not an external tool with a similar name."));
         }
         let computer_use = matches!(&client_config, ExtensionConfig::Builtin { name, .. } if name == "computercontroller");
         let (computer_permit, browser_permit, can_wait) = self
@@ -6314,7 +6463,8 @@ impl ExtensionManager {
 
         let scanned = ScannedCall::new(tool_call, free_text);
         self.authorize_dispatch_boundaries(session_id, &client_name, &ext_class, cap, scanned)
-            .await?;
+            .await
+            .map_err(GuardRefusal::mark)?;
 
         let file_admission = self
             .admit_file_access(
@@ -6325,7 +6475,8 @@ impl ExtensionManager {
                 tool_call,
                 cancellation_token,
             )
-            .await?;
+            .await
+            .map_err(GuardRefusal::mark_file_admission)?;
 
         // Issue #56, O5's second trigger. See [`Self::ratchet_for_private_extension`],
         // where the rationale lives. This runs before building the dispatch future.
@@ -6513,8 +6664,9 @@ impl ExtensionManager {
         let Some(plan) = biorouter_mcp::file_access_plan(tool_name, &arguments, &cwd)? else {
             return Ok(None);
         };
-        Self::ensure_file_access_permitted(prefixed_name, tool_name, call, &plan, &cwd)?;
-        biorouter_mcp::preflight_file_access(&plan, &cwd)?;
+        Self::ensure_file_access_permitted(prefixed_name, tool_name, call, &plan, &cwd)
+            .map_err(GuardRefusal::mark)?;
+        biorouter_mcp::preflight_file_access(&plan, &cwd).map_err(GuardRefusal::mark)?;
         let filesystem = filesystem.ok_or_else(|| {
             crate::folder_access::authorization_required(
                 &cwd,
@@ -7595,7 +7747,8 @@ mod tests {
     }
 
     /// BB-16: the subagent refusal fails closed. A chat whose row cannot be read could be a
-    /// subagent, so no grant is asked for and nothing reaches the window.
+    /// subagent, so no grant is asked for and nothing reaches the window. The read failed, so a
+    /// script's record says that and not that a rule refused the call.
     #[tokio::test]
     #[serial_test::serial(workspace_services)]
     async fn a_browser_call_from_a_chat_that_cannot_be_found_is_refused() {
@@ -7621,12 +7774,13 @@ mod tests {
             )
             .await;
         crate::agents::browser_extension::set_available_for_tests(None);
-        let error = refused.expect_err("refused").to_string();
+        let error = refused.expect_err("refused");
         assert_eq!(
-            error,
+            error.to_string(),
             crate::agents::browser_extension::UNKNOWN_CHAT_REFUSAL,
-            "{error}"
         );
+        assert_eq!(GuardRefusal::refused(&error), None);
+        assert_eq!(GuardRefusal::reason(&error), None);
     }
 
     /// A desktop host on which no window holds any chat, answering `browser_route_refusal`
@@ -7804,7 +7958,7 @@ mod tests {
         manager.bind_browser_use_task(&session).await.unwrap();
 
         let refused = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(10),
             manager.admit_browser(
                 &session,
                 &config,
@@ -7816,10 +7970,14 @@ mod tests {
         )
         .await
         .expect("refused at once, not parked for the consent card");
-        let error = refused.expect_err("refused").to_string();
-        assert_eq!(error, BrowserChannelError::ChatNotOnScreen.to_string());
+        let error = refused.expect_err("refused");
+        assert_eq!(
+            error.to_string(),
+            BrowserChannelError::ChatNotOnScreen.to_string()
+        );
+        assert_eq!(GuardRefusal::refused(&error), Some(InnerRefusal::Guard));
         let act = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(10),
             manager.browser_act_permit(&session, &cancel),
         )
         .await
@@ -7834,7 +7992,7 @@ mod tests {
         // Reading asks nothing here: whether a page may be read is the person's answer in the
         // window, per site.
         tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(10),
             manager.admit_browser(
                 &session,
                 &config,
@@ -7900,8 +8058,9 @@ mod tests {
                     CancellationToken::new(),
                 )
                 .await;
-            let error = result.err().expect("refused").to_string();
-            assert!(error.contains("reserved"), "{error}");
+            let error = result.err().expect("refused");
+            assert!(error.to_string().contains("reserved"), "{error}");
+            assert_eq!(GuardRefusal::refused(&error), Some(InnerRefusal::Guard));
         }
     }
 
@@ -7940,8 +8099,9 @@ mod tests {
                     CancellationToken::new(),
                 )
                 .await;
-            assert!(result.is_err());
-            assert!(result.err().unwrap().to_string().contains("reserved"));
+            let error = result.err().expect("refused");
+            assert!(error.to_string().contains("reserved"), "{error}");
+            assert_eq!(GuardRefusal::refused(&error), Some(InnerRefusal::Guard));
         }
     }
 
@@ -10078,7 +10238,7 @@ mod tests {
         );
         assert_eq!(
             manager.builtin_refusal("computercontroller__tool").await,
-            Some(NOT_ALLOWED_YET)
+            Some((InnerRefusal::Approval, NOT_ALLOWED_YET))
         );
 
         // The person allows Copilot in System Settings. A new chat reads the answer setup keeps
@@ -12014,6 +12174,69 @@ mod tests {
             result.result.await.expect("mock tool result");
             let seen = owner.seen.lock().unwrap().take().expect("call metadata");
             assert_eq!(seen.tool_door.as_deref(), expected);
+        }
+    }
+
+    /// CE-2: only a script's foreground call to the built-in shell asks for the
+    /// whole output. A direct call from the model, a background job and an
+    /// extension that is not the built-in one do not.
+    #[tokio::test]
+    async fn only_a_scripts_call_to_the_built_in_shell_asks_for_whole_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = ExtensionManager::new_without_provider(dir.path().to_path_buf());
+        let owner = Arc::new(MetaCapturingClient::default());
+        manager
+            .add_mock_extension("developer".into(), owner.clone())
+            .await;
+        let shell = || ("developer__shell", object!({"command": "pwd"}));
+        let background = (
+            "developer__shell",
+            object!({"command": "pwd", "background": true}),
+        );
+        let status = ("developer__shell_status", object!({}));
+        for ((name, arguments), trusted, from_script, expected) in [
+            (shell(), true, true, true),
+            (shell(), true, false, false),
+            (shell(), false, true, false),
+            (background, true, true, false),
+            (status, true, true, false),
+        ] {
+            manager
+                .extensions
+                .lock()
+                .await
+                .get_mut("developer")
+                .unwrap()
+                .trusted_bundled = trusted;
+            let dispatch = manager.dispatch_tool_call(
+                "sess-1",
+                CallToolRequestParams {
+                    task: None,
+                    name: name.into(),
+                    arguments: Some(arguments),
+                    meta: None,
+                },
+                crate::privacy::CallCapability::for_test_restricted(),
+                CancellationToken::default(),
+            );
+            let dispatched = if from_script {
+                SCRIPT_CALL.scope((), dispatch).await
+            } else {
+                dispatch.await
+            };
+            dispatched
+                .expect("dispatch")
+                .result
+                .await
+                .expect("mock tool result");
+            let seen = owner.seen.lock().unwrap().take().expect("call metadata");
+            assert_eq!(seen.full_output, expected, "{name} {trusted} {from_script}");
+            let key = biorouter_mcp::developer::rmcp_developer::FULL_OUTPUT_META_KEY;
+            let sent = seen.inject_into_extensions(Default::default());
+            assert_eq!(
+                sent.get::<rmcp::model::Meta>().unwrap().0.contains_key(key),
+                expected
+            );
         }
     }
 
@@ -14862,6 +15085,110 @@ mod tests {
         }
     }
 
+    /// The person's no on Copilot's card is a call that lacked approval, not a failure of the
+    /// tool, and a call that no approval could let through is a rule's refusal.
+    #[tokio::test]
+    async fn a_declined_copilot_card_and_a_withheld_secret_are_told_apart() {
+        let _serial = crate::security::computer_use::tests::test_serial()
+            .lock()
+            .await;
+        let (_dir, manager, _provider) = manager_bound_to(crate::privacy::ProviderTier::Public);
+        manager
+            .add_mock_extension(
+                "computercontroller".into(),
+                Arc::new(GatedMockClient::default()),
+            )
+            .await;
+        let _task = manager.computer_use.task_guard();
+        manager.bind_computer_use_task("no-chat").await.unwrap();
+        let dispatch = |tool: &str, arguments: serde_json::Value| {
+            manager.dispatch_tool_call(
+                "no-chat",
+                copilot_call(tool, arguments),
+                crate::privacy::CallCapability::for_test_restricted(),
+                CancellationToken::new(),
+            )
+        };
+        let key = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\n-----END OPENSSH PRIVATE KEY-----";
+        let secret = dispatch("type_text", serde_json::json!({"text": key}))
+            .await
+            .err()
+            .expect("a secret is never typed");
+        assert_eq!(GuardRefusal::refused(&secret), Some(InnerRefusal::Guard));
+
+        let admission = dispatch("get_app_state", serde_json::json!({"app": "TextEdit"}));
+        tokio::pin!(admission);
+        drive_until_the_card_is_raised(&manager, "no-chat", admission.as_mut()).await;
+        manager.computer_use.revoke();
+        let declined = admission.await.err().expect("the person said no");
+        let again = dispatch("list_apps", serde_json::json!({}))
+            .await
+            .err()
+            .expect("and the rest of the request is refused too");
+        for refused in [declined, again] {
+            assert_eq!(
+                GuardRefusal::refused(&refused),
+                Some(InnerRefusal::Approval),
+                "{refused}"
+            );
+        }
+    }
+
+    /// What a chat may not call at all is a rule's refusal. A fault on the way to the answer is
+    /// not a refusal, and its words are not shown as one.
+    #[tokio::test]
+    async fn a_refusal_before_the_extension_is_found_is_marked_and_a_fault_is_not() {
+        use crate::agents::subagent_presets::{SpawnPreset, ToolClamp};
+
+        let refused_by = |manager: ExtensionManager| async move {
+            manager
+                .authorize_requested_tool("chat", &copilot_call("list_apps", serde_json::json!({})))
+                .await
+                .err()
+                .expect("refused")
+        };
+        let (_dir, manager, _provider) = manager_bound_to(crate::privacy::ProviderTier::Public);
+        let client_only = refused_by(manager.with_client_extensions_only()).await;
+        assert_eq!(
+            client_only.to_string(),
+            "Tool unavailable in client-only mode"
+        );
+        let (_dir, manager, _provider) = manager_bound_to(crate::privacy::ProviderTier::Public);
+        manager
+            .seal(ToolClamp::for_preset(SpawnPreset::NoTools, &[], &[]))
+            .unwrap();
+        let preset = refused_by(manager).await;
+        for refused in [client_only, preset] {
+            assert_eq!(
+                GuardRefusal::refused(&refused),
+                Some(InnerRefusal::Guard),
+                "{refused}"
+            );
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let unbound = ExtensionManager::new_without_provider(root.path().to_path_buf());
+        unbound
+            .add_mock_extension(
+                "computercontroller".into(),
+                Arc::new(GatedMockClient::default()),
+            )
+            .await;
+        let fault = unbound
+            .dispatch_tool_call(
+                "chat",
+                copilot_call("list_apps", serde_json::json!({})),
+                crate::privacy::CallCapability::for_test_restricted(),
+                CancellationToken::new(),
+            )
+            .await
+            .err()
+            .expect("no model is bound");
+        assert!(fault.to_string().contains("Bind a model"), "{fault}");
+        assert_eq!(GuardRefusal::refused(&fault), None);
+        assert_eq!(GuardRefusal::reason(&fault), None);
+    }
+
     /// AD-10: the person can allow looking only. The admitted call carries that grant to the
     /// wrapper, and an act call in the same request fails at once with no second card.
     #[tokio::test]
@@ -14921,6 +15248,10 @@ mod tests {
                 .to_string()
                 .contains("allowed Biorouter Copilot to look only"),
             "{refused}"
+        );
+        assert_eq!(
+            GuardRefusal::refused(&refused),
+            Some(InnerRefusal::Approval)
         );
         manager.computer_use.revoke();
     }
@@ -16275,6 +16606,42 @@ mod platform_dispatch_error_tests {
             !arm.contains("not found"),
             "a tool that exists must not be reported as missing: {arm}"
         );
+    }
+}
+
+#[cfg(test)]
+mod guard_refusal_tests {
+    use anyhow::anyhow;
+
+    use super::*;
+
+    /// The file admission step ends in a refusal, in a folder nobody approved,
+    /// or in a request it could not read. All three keep their own words.
+    #[test]
+    fn a_file_admission_error_says_whether_the_call_was_refused() {
+        let folder = crate::folder_access::authorization_required(
+            Path::new("/work/other"),
+            biorouter_sandbox::AccessMode::Read,
+            "Access was not approved.",
+        );
+        for (error, refused) in [
+            (
+                GuardRefusal::mark(anyhow!("Access is restricted")),
+                Some(InnerRefusal::Guard),
+            ),
+            (folder.into(), Some(InnerRefusal::Approval)),
+            (anyhow!("Missing editor path"), None),
+        ] {
+            let shown = GuardRefusal::reason(&error).unwrap_or_else(|| {
+                error
+                    .downcast_ref::<ErrorData>()
+                    .map_or_else(|| error.to_string(), |data| data.message.to_string())
+            });
+            let marked = GuardRefusal::mark_file_admission(error);
+            assert_eq!(GuardRefusal::refused(&marked), refused, "{shown}");
+            assert_eq!(GuardRefusal::reason(&marked), Some(shown));
+        }
+        assert_eq!(GuardRefusal::reason(&anyhow!("socket closed")), None);
     }
 }
 

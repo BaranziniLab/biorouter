@@ -1,38 +1,43 @@
 use anyhow::Result;
 use biorouter::agents::extension::{Envs, PLATFORM_EXTENSIONS};
-use biorouter::agents::{normalize, Agent, AgentConfig, ExtensionConfig, SessionConfig};
+use biorouter::agents::extension_limit::name_is;
+use biorouter::agents::stopped_turn::TurnEnd;
+use biorouter::agents::{
+    normalize, Agent, AgentConfig, AgentEvent, ExtensionConfig, SessionConfig,
+};
 use biorouter::config::paths::Paths;
 use biorouter::config::permission::PermissionManager;
-use biorouter::config::Config;
-use biorouter::conversation::message::{ActionRequiredData, Message, MessageContent};
+use biorouter::config::{BioRouterMode, Config};
+use biorouter::conversation::message::{
+    ActionRequiredData, Message, MessageContent, SystemNotificationType,
+};
+use biorouter::guardrails::secret_output::redact_text;
 use biorouter::mcp_utils::ToolResult;
-use biorouter::permission::permission_confirmation::PrincipalType;
-use biorouter::permission::{Permission, PermissionConfirmation};
 use biorouter::providers::create;
+use biorouter::session::extension_data::{EnabledExtensionsState, ExtensionState};
 use biorouter::session::session_manager::FixedProviderHost;
 use biorouter::session::{Session, SessionManager, WorkingDirUpdate};
-use fs_err as fs;
 use rmcp::model::{CallToolResult, RawContent, ResourceContents, Role};
 use sacp::schema::{
     AgentCapabilities, AvailableCommand, AvailableCommandsUpdate, BlobResourceContents,
     CancelNotification, Content, ContentBlock, ContentChunk, EmbeddedResource,
     EmbeddedResourceResource, ImageContent, Implementation, InitializeRequest, InitializeResponse,
     LoadSessionRequest, LoadSessionResponse, McpCapabilities, McpServer, NewSessionRequest,
-    NewSessionResponse, PermissionOption, PermissionOptionKind, PromptCapabilities, PromptRequest,
-    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, ResourceLink, SessionId,
+    NewSessionResponse, PromptCapabilities, PromptRequest, PromptResponse, SessionId,
     SessionNotification, SessionUpdate, StopReason, TextContent, TextResourceContents,
     ToolCallContent, ToolCallId, ToolCallLocation, ToolCallStatus, ToolCallUpdate,
-    ToolCallUpdateFields, ToolKind,
+    ToolCallUpdateFields,
 };
 use sacp::{AgentToClient, Handled, JrConnectionCx, JrMessageHandler, MessageCx};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, error, info, warn};
-use url::Url;
+use tracing::{debug, info, warn};
+
+use crate::roster::{Failure, Profile, Roster};
 
 #[path = "protocol.rs"]
 mod protocol;
@@ -40,7 +45,7 @@ mod protocol;
 mod transport;
 
 const ACP_CLIENT_ENV: &str = "BIOROUTER_ACP_CLIENT";
-const JUPYTER_AI_CLIENT: &str = "jupyter-ai";
+pub(crate) const JUPYTER_AI_CLIENT: &str = "jupyter-ai";
 const ACP_DICTATE_DESCRIPTION: &str = "How to dictate into this editor";
 const MSG_ACP_DICTATE: &str = "To dictate, use Dictate to clipboard in the Biorouter app or run `biorouter dictate --copy`, then paste. Your system's own dictation also works, without your Biorouter dictionary.";
 const MSG_ACP_NOTE: &str = "(An audio clip was attached here. Biorouter does not take audio from this editor, so the clip was left out. To dictate, use Dictate to clipboard in the Biorouter app or run `biorouter dictate --copy`, then paste. Your system's own dictation also works, without your Biorouter dictionary.)";
@@ -80,43 +85,213 @@ fn new_session_dir(requested: &std::path::Path) -> std::path::PathBuf {
     fallback
 }
 
-struct BioRouterAcpSession {
+/// Messages one chat holds while another runs. A client that sends more is refused.
+const MAX_WAITING_PROMPTS: usize = 8;
+
+/// A chat's agent. A chat left alone keeps no agent, only what the next one must start with.
+enum ChatAgent {
+    Open(Arc<Agent>),
+    Closed(BioRouterMode),
+}
+
+/// What a request to open a chat brought, kept to open it again.
+struct Opened {
     agent: Arc<Agent>,
+    servers: Vec<McpServer>,
+    failures: Vec<Failure>,
+    options: serde_json::Value,
+}
+
+struct BioRouterAcpSession {
+    id: String,
+    agent: std::sync::Mutex<ChatAgent>,
+    servers: Vec<McpServer>,
+    used: std::sync::Mutex<crate::idle::Used>,
+    /// Extensions that did not start, until the next turn can say so.
+    failures: std::sync::Mutex<Vec<Failure>>,
     turn: Arc<Mutex<()>>,
-    cancel: std::sync::Mutex<Option<CancellationToken>>,
+    /// The running prompt and those waiting for it, in the order they came.
+    prompts: std::sync::Mutex<Vec<(u64, Stop)>>,
     options: Mutex<serde_json::Value>,
     suggest_title: AtomicBool,
 }
 
 impl BioRouterAcpSession {
-    fn new(
-        agent: Arc<Agent>,
-        options: serde_json::Value,
-        suggest_title: bool,
-        turn: Arc<Mutex<()>>,
-    ) -> Arc<Self> {
+    fn new(id: String, opened: Opened, suggest_title: bool, turn: Arc<Mutex<()>>) -> Arc<Self> {
         Arc::new(Self {
-            agent,
+            id,
+            agent: std::sync::Mutex::new(ChatAgent::Open(opened.agent)),
+            servers: opened.servers,
+            used: std::sync::Mutex::default(),
+            failures: std::sync::Mutex::new(opened.failures),
             turn,
-            cancel: std::sync::Mutex::new(None),
-            options: Mutex::new(options),
+            prompts: std::sync::Mutex::default(),
+            options: Mutex::new(opened.options),
             suggest_title: AtomicBool::new(suggest_title),
+        })
+    }
+
+    /// The agent, or the approval mode the next one starts in.
+    fn agent(&self) -> Result<Arc<Agent>, BioRouterMode> {
+        match &*self.agent.lock().unwrap() {
+            ChatAgent::Open(agent) => Ok(agent.clone()),
+            ChatAgent::Closed(mode) => Err(*mode),
+        }
+    }
+
+    /// Take the agent out of a chat that has been left alone for `after`. The caller holds the
+    /// chat's turn, so nothing here is running or waiting to.
+    fn take_idle(&self, after: std::time::Duration) -> Option<Arc<Agent>> {
+        let agent = self.agent().ok()?;
+        let idle = self.used.lock().unwrap().may_close(&self.id, &agent, after);
+        idle.then(|| {
+            *self.agent.lock().unwrap() = ChatAgent::Closed(agent.mode());
+            agent
+        })
+    }
+
+    /// A Stop ends the turn that runs and drops the messages that wait for it.
+    fn stop(&self) {
+        for (_, stop) in self.prompts.lock().unwrap().iter() {
+            stop.by_the_client();
+        }
+    }
+}
+
+/// What ends a prompt early: a cancel from the client, or the end of the whole server.
+#[derive(Clone)]
+struct Stop {
+    cancel: CancellationToken,
+    client: Arc<AtomicBool>,
+}
+
+impl Stop {
+    fn by_the_client(&self) {
+        // A cancel that comes after the server was told to end stopped nothing.
+        if !self.cancel.is_cancelled() {
+            self.client.store(true, Ordering::Release);
+        }
+        self.cancel.cancel();
+    }
+
+    /// How the turn ends, when something stopped it.
+    fn end(&self) -> Option<TurnEnd> {
+        self.cancel.is_cancelled().then(|| {
+            if self.client.load(Ordering::Acquire) {
+                TurnEnd::CancelledByThePerson
+            } else {
+                TurnEnd::CutOff
+            }
         })
     }
 }
 
-// Reserve before spawning the prompt so even an immediately following cancel
-// reaches the correct turn. Releasing the guard also releases the model switch.
-struct PromptTurn {
+/// A prompt a Stop can reach, from the moment it arrives until it ends.
+struct Prompt {
     session: Arc<BioRouterAcpSession>,
+    id: u64,
+    stop: Stop,
+}
+
+impl Prompt {
+    /// `stopping` stops the prompt too, when the whole server is told to end.
+    fn register(
+        session: Arc<BioRouterAcpSession>,
+        stopping: &CancellationToken,
+    ) -> Result<Self, sacp::Error> {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let stop = Stop {
+            cancel: stopping.child_token(),
+            client: Arc::default(),
+        };
+        {
+            let mut prompts = session.prompts.lock().unwrap();
+            if prompts.len() > MAX_WAITING_PROMPTS {
+                return Err(sacp::Error::invalid_params().data("Session busy"));
+            }
+            prompts.push((id, stop.clone()));
+        }
+        Ok(Self { session, id, stop })
+    }
+
+    /// How a Stop ended this prompt, when one did. One that comes later finds nothing to stop.
+    fn finish(&self) -> Option<TurnEnd> {
+        self.session
+            .prompts
+            .lock()
+            .unwrap()
+            .retain(|(id, _)| *id != self.id);
+        self.stop.end()
+    }
+}
+
+impl Drop for Prompt {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
+// Take a place before spawning the prompt, so even an immediately following cancel
+// reaches the correct turn and messages run in the order they came. Releasing the
+// guard also releases the model switch.
+struct PromptTurn {
+    prompt: Prompt,
     _guard: OwnedMutexGuard<()>,
-    cancel: CancellationToken,
 }
 
 impl Drop for PromptTurn {
     fn drop(&mut self) {
-        self.session.cancel.lock().unwrap().take();
+        let chat = &self.prompt.session;
+        chat.used.lock().unwrap().turn_ended(&chat.id);
     }
+}
+
+/// A prompt with its place in line for the chat.
+struct WaitingPrompt {
+    prompt: Prompt,
+    place: futures::future::BoxFuture<'static, OwnedMutexGuard<()>>,
+    ready: Option<OwnedMutexGuard<()>>,
+}
+
+impl WaitingPrompt {
+    async fn new(prompt: Prompt) -> Self {
+        let mut place: futures::future::BoxFuture<'static, _> =
+            Box::pin(prompt.session.turn.clone().lock_owned());
+        // The first poll takes the place. The lock is handed over in that order.
+        let ready = match futures::poll!(&mut place) {
+            std::task::Poll::Ready(guard) => Some(guard),
+            std::task::Poll::Pending => None,
+        };
+        Self {
+            prompt,
+            place,
+            ready,
+        }
+    }
+
+    /// The turn, once the ones before it have ended. `None` after a Stop.
+    async fn turn(self) -> Option<PromptTurn> {
+        let guard = match self.ready {
+            Some(guard) => guard,
+            None => tokio::select! {
+                biased;
+                () = self.prompt.stop.cancel.cancelled() => return None,
+                guard = self.place => guard,
+            },
+        };
+        Some(PromptTurn {
+            prompt: self.prompt,
+            _guard: guard,
+        })
+    }
+}
+
+/// What a running turn's messages can act on. A replayed chat has none of it.
+struct Live<'a> {
+    agent: &'a Arc<Agent>,
+    rows: crate::progress::Rows,
+    cancel: &'a CancellationToken,
 }
 
 // A saved chat can be opened on more than one WebSocket connection. Serialize
@@ -141,17 +316,42 @@ impl TurnLocks {
             .try_lock_owned()
             .map_err(|_| sacp::Error::invalid_params().data("Session busy"))
     }
+
+    /// Wait for the turn that runs in each chat now.
+    async fn ended(&self) {
+        let turns: Vec<_> = {
+            let locks = self.0.lock().unwrap();
+            locks
+                .values()
+                .filter_map(std::sync::Weak::upgrade)
+                .collect()
+        };
+        for turn in turns {
+            drop(turn.lock_owned().await);
+        }
+    }
 }
 
 #[derive(Clone)]
 struct AgentFactory {
     turns: Arc<TurnLocks>,
+    /// Cancelled when the process is told to end. Every prompt on every connection stops with it.
+    stopping: CancellationToken,
     ws_provider: FixedProviderHost,
     config: AgentConfig,
     builtins: Vec<String>,
-    extensions: Vec<ExtensionConfig>,
+    profile: Profile,
     work_dir: std::path::PathBuf,
     client_only: bool,
+    /// The program on the other end, when it named itself in `BIOROUTER_ACP_CLIENT`.
+    client: Option<String>,
+}
+
+impl AgentFactory {
+    /// The extensions a chat may have now.
+    fn allowed(&self) -> Vec<ExtensionConfig> {
+        self.profile.allowed(self.config.extension_limit.as_deref())
+    }
 }
 
 pub struct BioRouterAcpAgent {
@@ -164,6 +364,8 @@ pub struct BioRouterAcpAgent {
     /// clients are artifact documents and must never gain process execution.
     allow_stdio_mcp: bool,
     dictate_available: bool,
+    told: crate::roster::Told,
+    close_after: std::time::Duration,
 }
 
 pub struct BioRouterAcpConfig {
@@ -229,19 +431,8 @@ fn extract_tool_locations(
 
     // Get the tool call details
     if let Ok(tool_call) = &tool_request.tool_call {
-        // Only process text_editor tool
-        if tool_call.name != "developer__text_editor" {
-            return locations;
-        }
-
-        // Extract the path from arguments
-        let path_str = tool_call
-            .arguments
-            .as_ref()
-            .and_then(|args| args.get("path"))
-            .and_then(|p| p.as_str());
-
-        if let Some(path_str) = path_str {
+        // Only a text_editor call whose path can be shown has one
+        if let Some(path_str) = crate::tool_view::editor_path(tool_request) {
             // Get the command type
             let command = tool_call
                 .arguments
@@ -319,22 +510,6 @@ fn extract_first_line_number(text: &str) -> Option<usize> {
     None
 }
 
-fn read_resource_link(link: ResourceLink) -> Option<String> {
-    let url = Url::parse(&link.uri).ok()?;
-    if url.scheme() == "file" {
-        let path = url.to_file_path().ok()?;
-        let contents = fs::read_to_string(&path).ok()?;
-
-        Some(format!(
-            "\n\n# {}\n```\n{}\n```",
-            path.to_string_lossy(),
-            contents
-        ))
-    } else {
-        None
-    }
-}
-
 pub(crate) fn format_tool_name(tool_name: &str) -> String {
     if let Some((extension, tool)) = tool_name.split_once("__") {
         let formatted_extension = extension.replace('_', " ");
@@ -398,17 +573,6 @@ fn builtin_config(builtin: &str) -> ExtensionConfig {
     }
 }
 
-async fn add_builtins(agent: &Agent, builtins: Vec<String>) {
-    for builtin in builtins {
-        let config = builtin_config(&builtin);
-
-        match agent.add_extension(config).await {
-            Ok(_) => info!(extension = %builtin, "extension loaded"),
-            Err(e) => warn!(extension = %builtin, error = %e, "extension load failed"),
-        }
-    }
-}
-
 impl BioRouterAcpAgent {
     /// Build an ACP agent from the user's global config.
     ///
@@ -445,22 +609,47 @@ impl BioRouterAcpAgent {
             .get_biorouter_mode()
             .unwrap_or(biorouter::config::BioRouterMode::Auto);
 
-        let extensions = if load_config_extensions {
-            biorouter::config::get_enabled_extensions()
-        } else {
-            Vec::new()
-        };
-
-        Self::with_config(BioRouterAcpConfig {
+        let mut agent = Self::with_config(BioRouterAcpConfig {
             provider,
             builtins,
             work_dir: std::env::current_dir().unwrap_or_default(),
             data_dir: Paths::data_dir(),
             config_dir: Paths::config_dir(),
             biorouter_mode,
-            extensions,
+            extensions: Vec::new(),
         })
-        .await
+        .await?;
+        if load_config_extensions {
+            agent.factory.profile = Profile::Configured;
+        }
+        Ok(agent)
+    }
+
+    /// Allow only the extensions `names` lists, whatever the profile, a saved chat or the agent
+    /// asks for. It takes away and never adds.
+    pub fn only_extensions(mut self, names: Vec<String>) -> Result<Self> {
+        let known = match &self.factory.profile {
+            Profile::Configured => biorouter::config::get_all_extensions()
+                .into_iter()
+                .map(|entry| entry.config)
+                .collect(),
+            Profile::Fixed(extensions) => extensions.clone(),
+        };
+        let limit = crate::roster::limit_of(names, &known)?;
+        let on = self.factory.profile.allowed(Some(&limit));
+        for name in limit.names() {
+            if !on.iter().any(|config| name_is(name, config)) {
+                warn!(extension = %name, "--only-extensions: switched off in Biorouter, so no chat has it");
+            }
+        }
+        self.factory.config = self.factory.config.with_extension_limit(limit);
+        Ok(self)
+    }
+
+    /// How long a chat is left alone before its extensions are closed.
+    pub fn close_idle_after(mut self, after: std::time::Duration) -> Self {
+        self.close_after = after;
+        self
     }
 
     pub async fn with_config(config: BioRouterAcpConfig) -> Result<Self> {
@@ -474,6 +663,9 @@ impl BioRouterAcpAgent {
         // to true, so it is set here, before any extension or roster is built.
         // Only an ACP process builds this agent (`biorouter acp`, and the tests).
         biorouter::pending_user_action::set_user_proof_available(false);
+        // A request for another folder can only be allowed in the app or a terminal, and nothing
+        // resumes this chat when a watched job ends, so neither is offered here.
+        biorouter::user_surface::this_host_is_acp();
         // `cancel_unsupported_question` ends an extension's question and says so in the chat.
         biorouter::user_surface::this_host_ends_questions();
         let session_manager = Arc::new(SessionManager::new(config.data_dir));
@@ -489,6 +681,7 @@ impl BioRouterAcpAgent {
             sessions: Mutex::new(HashMap::new()),
             factory: AgentFactory {
                 turns: Arc::default(),
+                stopping: CancellationToken::new(),
                 ws_provider: FixedProviderHost::new(config.provider),
                 config: AgentConfig::new(
                     session_manager,
@@ -496,17 +689,25 @@ impl BioRouterAcpAgent {
                     None,
                     config.biorouter_mode,
                 ),
-                extensions: config.extensions,
+                profile: Profile::Fixed(config.extensions),
                 builtins: config.builtins,
                 work_dir: config.work_dir,
                 client_only: false,
+                client: None,
             },
             allow_stdio_mcp: true,
             dictate_available: true,
+            told: Default::default(),
+            close_after: crate::idle::AFTER,
         })
     }
 
-    async fn profile_agent(&self, cwd: &std::path::Path) -> Arc<Agent> {
+    /// An agent with the extensions of `roster`, and those that did not start.
+    async fn profile_agent(
+        &self,
+        cwd: &std::path::Path,
+        roster: Roster,
+    ) -> (Arc<Agent>, Vec<Failure>) {
         let config = self.factory.config.clone();
         let agent = Arc::new(if self.factory.client_only {
             Agent::with_client_extensions_only(config)
@@ -520,22 +721,75 @@ impl BioRouterAcpAgent {
             .extension_manager
             .set_working_dir(cwd.to_owned())
             .await;
+        let mut failures = Vec::new();
         if !self.factory.client_only {
-            add_builtins(&agent, self.factory.builtins.clone()).await;
-            for extension in &self.factory.extensions {
-                if let Err(e) = agent.add_extension(extension.clone()).await {
-                    warn!(extension = %extension.name(), error = %e, "config extension load failed");
+            let builtins = self.factory.builtins.iter();
+            let mut held_back = roster.held_back;
+            for (extension, own) in builtins
+                .map(|name| (builtin_config(name), false))
+                .chain(roster.load.into_iter().map(|config| (config, true)))
+            {
+                let name = extension.name();
+                match agent.add_extension(extension.clone()).await {
+                    Ok(()) => {
+                        info!(extension = %name, "extension loaded");
+                        self.told.started(&name);
+                    }
+                    Err(error) => {
+                        warn!(extension = %name, %error, "extension load failed");
+                        failures.push(Failure::new(name, &error));
+                        if own {
+                            held_back.push(extension);
+                        }
+                    }
                 }
             }
+            agent.extension_manager.hold_back(held_back).await;
         }
-        agent
+        (agent, failures)
     }
 
-    async fn session_agent(
+    /// The agent of a chat being opened: `chat` when it is a saved one.
+    async fn open_agent(
         &self,
+        chat: Option<&Session>,
         cwd: &std::path::Path,
         servers: Vec<McpServer>,
-    ) -> Result<Arc<Agent>, sacp::Error> {
+    ) -> Result<(Arc<Agent>, Vec<Failure>), sacp::Error> {
+        let allowed = self.factory.allowed();
+        let configs = self.client_servers(&allowed, servers)?;
+        // Publish only after all connections succeed. A failed setup drops its
+        // entire registry, including any client processes already started.
+        let (agent, failures) = self
+            .profile_agent(cwd, crate::roster::of(chat, allowed))
+            .await;
+        for (index, config) in configs.into_iter().enumerate() {
+            agent.add_client_extension(config).await.map_err(|_| {
+                sacp::Error::invalid_params().data(format!(
+                    "mcpServers[{index}]: invalid, conflicting or unavailable server"
+                ))
+            })?;
+        }
+        if !self.allow_stdio_mcp {
+            // An artifact page is not told what the person has installed.
+            return Ok((agent, Vec::new()));
+        }
+        let not_started: Vec<String> = failures.iter().map(|f| f.name.clone()).collect();
+        let surface = crate::surface::text(
+            self.factory.client.as_deref(),
+            !self.factory.client_only,
+            &not_started,
+        );
+        agent.set_session_context_prompt(Some(surface)).await;
+        Ok((agent, failures))
+    }
+
+    /// The servers a client passes with a chat, once their names are known to be free.
+    fn client_servers(
+        &self,
+        allowed: &[ExtensionConfig],
+        servers: Vec<McpServer>,
+    ) -> Result<Vec<ExtensionConfig>, sacp::Error> {
         let configs = servers
             .into_iter()
             .map(|server| {
@@ -548,11 +802,10 @@ impl BioRouterAcpAgent {
             })
             .collect::<Result<Vec<_>, _>>()?;
 
-        // A broken profile connection still owns its name. Validate the whole
-        // roster before starting any processes for an ambiguous request.
-        let mut names: HashSet<_> = self
-            .factory
-            .extensions
+        // A broken profile connection still owns its name, and so does one this chat has
+        // switched off, because it can be switched on again. Validate the whole roster before
+        // starting any processes for an ambiguous request.
+        let mut names: HashSet<_> = allowed
             .iter()
             .map(|extension| normalize(&extension.key()))
             .chain(
@@ -569,17 +822,72 @@ impl BioRouterAcpAgent {
                 )));
             }
         }
-        // Publish only after all connections succeed. A failed setup drops its
-        // entire registry, including any client processes already started.
-        let agent = self.profile_agent(cwd).await;
-        for (index, config) in configs.into_iter().enumerate() {
-            agent.add_client_extension(config).await.map_err(|_| {
-                sacp::Error::invalid_params().data(format!(
-                    "mcpServers[{index}]: invalid, conflicting or unavailable server"
-                ))
-            })?;
-        }
+        Ok(configs)
+    }
+
+    /// The agent of an open chat, started again if the chat was idle. The caller holds the
+    /// chat's turn.
+    async fn agent_for_turn(
+        &self,
+        session: &BioRouterAcpSession,
+    ) -> Result<Arc<Agent>, sacp::Error> {
+        let mode = match session.agent() {
+            Ok(agent) => return Ok(agent),
+            Err(mode) => mode,
+        };
+        let (chat, incarnation) = self.session_for_load(&session.id).await?;
+        let (agent, failures) = self
+            .open_agent(Some(&chat), &chat.working_dir, session.servers.clone())
+            .await?;
+        agent.set_mode(mode);
+        let options = self.bind_provider(&agent, &chat, incarnation).await?;
+        *session.options.lock().await = options;
+        *session.failures.lock().unwrap() = failures;
+        *session.used.lock().unwrap() = Default::default();
+        *session.agent.lock().unwrap() = ChatAgent::Open(agent.clone());
+        info!(session_id = %session.id, "idle chat: extensions started again");
         Ok(agent)
+    }
+
+    /// Stop the extensions of every chat that has been left alone for `after`.
+    pub(crate) async fn close_idle_chats(&self, after: std::time::Duration) {
+        let sessions: Vec<_> = self.sessions.lock().await.values().cloned().collect();
+        for session in sessions {
+            // A chat whose turn is taken is in use. The turn is given back before anything stops,
+            // so a message that comes now starts a new agent and does not wait for the old one.
+            let idle = match session.turn.try_lock() {
+                Ok(_turn) => session.take_idle(after),
+                Err(_) => None,
+            };
+            let Some(agent) = idle else { continue };
+            for name in agent.list_extensions().await {
+                if let Err(error) = agent.remove_extension(&name).await {
+                    warn!(extension = %name, %error, "extension did not close");
+                }
+            }
+            info!(session_id = %session.id, "idle chat: extensions closed");
+        }
+    }
+
+    /// Save the extensions a new chat starts with as its own. Without them the chat still
+    /// opens, with the profile's.
+    async fn save_roster(&self, chat: &str, extensions: Vec<ExtensionConfig>) {
+        let saved = async {
+            let value = EnabledExtensionsState::new(extensions).to_value()?;
+            self.factory
+                .config
+                .session_manager
+                .update_extension_state(
+                    chat,
+                    EnabledExtensionsState::EXTENSION_NAME,
+                    EnabledExtensionsState::VERSION,
+                    move |_| Ok(value),
+                )
+                .await
+        };
+        if let Err(error) = saved.await {
+            warn!(session_id = %chat, %error, "could not save the chat's extensions");
+        }
     }
 
     /// Deny client-registered stdio MCP servers and the dictate command on this
@@ -614,17 +922,21 @@ impl BioRouterAcpAgent {
 
     /// Profile diagnostics are independent of client-owned connections.
     pub async fn list_extensions(&self) -> Vec<String> {
-        self.profile_agent(&self.factory.work_dir)
-            .await
-            .list_extensions()
-            .await
+        self.new_profile_agent().await.list_extensions().await
+    }
+
+    async fn new_profile_agent(&self) -> Arc<Agent> {
+        let roster = crate::roster::of(None, self.factory.allowed());
+        self.profile_agent(&self.factory.work_dir, roster).await.0
     }
 
     pub async fn list_tool_names(&self, session_id: &str) -> Vec<String> {
         let session = self.sessions.lock().await.get(session_id).cloned();
-        let agent = match session {
-            Some(session) => session.agent.clone(),
-            None => self.profile_agent(&self.factory.work_dir).await,
+        let agent = match session.map(|session| session.agent()) {
+            Some(Ok(agent)) => agent,
+            // An idle chat has nothing running.
+            Some(Err(_)) => return Vec::new(),
+            None => self.new_profile_agent().await,
         };
         agent
             .list_tools(session_id, None)
@@ -634,8 +946,14 @@ impl BioRouterAcpAgent {
             .collect()
     }
 
-    fn convert_acp_prompt_to_message(prompt: Vec<ContentBlock>) -> Message {
+    /// The turn's message, and a note for each attached file that is not in it. `folder` is the
+    /// chat's working folder.
+    fn convert_acp_prompt_to_message(
+        prompt: Vec<ContentBlock>,
+        folder: &std::path::Path,
+    ) -> (Message, Vec<String>) {
         let mut user_message = Message::user();
+        let mut left_out = Vec::new();
 
         // Process all content blocks from the prompt
         for block in prompt {
@@ -662,8 +980,14 @@ impl BioRouterAcpAgent {
                     }
                 }
                 ContentBlock::ResourceLink(link) => {
-                    if let Some(text) = read_resource_link(link) {
-                        user_message = user_message.with_text(text)
+                    use crate::attachments::Attached;
+                    match crate::attachments::read(&link, folder) {
+                        Some(Attached::Text(text)) => user_message = user_message.with_text(text),
+                        Some(Attached::LeftOut(note)) => {
+                            user_message = user_message.with_text(&note);
+                            left_out.push(note);
+                        }
+                        None => {}
                     }
                 }
                 ContentBlock::Audio(..) => {
@@ -675,12 +999,22 @@ impl BioRouterAcpAgent {
             }
         }
 
-        user_message
+        (user_message, left_out)
+    }
+
+    /// The folder whose rules protect files in this chat.
+    async fn chat_folder(&self, session_id: &str) -> std::path::PathBuf {
+        self.factory
+            .config
+            .session_manager
+            .get_session(session_id, false)
+            .await
+            .map_or_else(|_| self.factory.work_dir.clone(), |chat| chat.working_dir)
     }
 
     async fn handle_message_content(
         &self,
-        live_agent: Option<&Arc<Agent>>,
+        live: Option<&Live<'_>>,
         message: &Message,
         content_item: &MessageContent,
         session_id: &SessionId,
@@ -730,8 +1064,20 @@ impl BioRouterAcpAgent {
                     ContentBlock::Text(TextContent::new(thinking.thinking.clone())),
                 )))?;
             }
+            MessageContent::SystemNotification(note)
+                if message.is_user_visible()
+                    && note.notification_type == SystemNotificationType::InlineMessage =>
+            {
+                if let (Some(live), Some(card)) = (live, &note.expired_action_id) {
+                    live.rows
+                        .close_card(card, crate::progress::CardEnd::Expired);
+                }
+                if !note.msg.trim().is_empty() {
+                    send(crate::turn_end::line(&note.msg))?;
+                }
+            }
             MessageContent::ActionRequired(action_required) => {
-                let Some(agent) = live_agent else {
+                let Some(live) = live else {
                     return Ok(());
                 };
                 match &action_required.data {
@@ -741,13 +1087,17 @@ impl BioRouterAcpAgent {
                         arguments,
                         prompt,
                         ..
-                    } => Self::handle_tool_permission_request(
-                        agent.clone(),
-                        id.clone(),
-                        tool_name.clone(),
-                        arguments.clone(),
-                        prompt.clone(),
+                    } => crate::permission::ask(
+                        live.agent.clone(),
                         session_id,
+                        crate::permission::Card {
+                            id: id.clone(),
+                            tool: tool_name.clone(),
+                            arguments: arguments.clone(),
+                            prompt: prompt.clone(),
+                        },
+                        live.rows.clone(),
+                        live.cancel.clone(),
                         cx,
                     )?,
                     ActionRequiredData::Elicitation { id, .. }
@@ -786,20 +1136,32 @@ impl BioRouterAcpAgent {
             .as_ref()
             .and_then(|r| r.tool_call.as_ref().ok())
             .is_some_and(|call| crate::a2ui::is_surface_tool(&call.name));
-        let (content, meta) =
+        let (mut content, meta) =
             build_tool_call_content(&tool_response.tool_result, surface_tool, output.structured);
+        let steps =
+            crate::tool_view::Steps::of(request.as_ref(), tool_response.tool_result.as_ref().ok());
+        if let Some(text) = steps.text() {
+            content.insert(0, crate::tool_view::text_block(text));
+        }
 
         // Extract locations from the tool request and response
-        let locations = if let Some(tool_request) = request {
-            extract_tool_locations(&tool_request, tool_response)
-        } else {
-            Vec::new()
-        };
-
+        let mut locations = steps.locations();
+        let raw_output = crate::tool_view::raw_output(&content);
         // Send status update using provider's tool call ID directly
         let mut fields = ToolCallUpdateFields::new().status(status).content(content);
+        if let Some(request) = &request {
+            locations.extend(extract_tool_locations(request, tool_response));
+            // The title of a call that ran something else, or that asked for approval, goes back
+            // to its own name.
+            fields = fields
+                .title(crate::progress::title(request))
+                .kind(crate::tool_view::kind(request));
+        }
         if !locations.is_empty() {
             fields = fields.locations(locations);
+        }
+        if let Some(raw_output) = raw_output {
+            fields = fields.raw_output(raw_output);
         }
         cx.send_notification(SessionNotification::new(
             session_id.clone(),
@@ -807,99 +1169,6 @@ impl BioRouterAcpAgent {
                 ToolCallUpdate::new(ToolCallId::new(tool_response.id.clone()), fields).meta(meta),
             ),
         ))?;
-
-        Ok(())
-    }
-
-    fn handle_tool_permission_request(
-        agent: Arc<Agent>,
-        card_id: String,
-        tool_name: String,
-        arguments: serde_json::Map<String, serde_json::Value>,
-        prompt: Option<String>,
-        session_id: &SessionId,
-        cx: &JrConnectionCx<AgentToClient>,
-    ) -> Result<(), sacp::Error> {
-        let cx = cx.clone();
-        let session_id = session_id.clone();
-        let biorouter_session_id = session_id.to_string();
-
-        let formatted_name = format_tool_name(&tool_name);
-
-        // ACP progress uses the provider call ID. A decision always goes
-        // back to this one card, even if that call ID is reused. Bridged
-        // approvals have no separate provider call in this agent.
-        let tool_call_id = agent
-            .confirmation_tool_request_id(&card_id)
-            .unwrap_or_else(|| card_id.clone());
-        let mut fields = ToolCallUpdateFields::new()
-            .title(formatted_name)
-            .kind(ToolKind::default())
-            .status(ToolCallStatus::Pending)
-            .raw_input(serde_json::Value::Object(arguments));
-        if let Some(p) = prompt {
-            fields = fields.content(vec![ToolCallContent::Content(Content::new(
-                ContentBlock::Text(TextContent::new(p)),
-            ))]);
-        }
-        let tool_call_update = ToolCallUpdate::new(ToolCallId::new(tool_call_id), fields);
-
-        fn option(kind: PermissionOptionKind) -> PermissionOption {
-            let id = serde_json::to_value(kind)
-                .unwrap()
-                .as_str()
-                .unwrap()
-                .to_string();
-            PermissionOption::new(id.clone(), id, kind)
-        }
-        let options = vec![
-            option(PermissionOptionKind::AllowAlways),
-            option(PermissionOptionKind::AllowOnce),
-            option(PermissionOptionKind::RejectOnce),
-            option(PermissionOptionKind::RejectAlways),
-        ];
-
-        let permission_request =
-            RequestPermissionRequest::new(session_id, tool_call_update, options);
-
-        cx.send_request(permission_request)
-            .on_receiving_result(move |result| async move {
-                match result {
-                    Ok(response) => {
-                        agent
-                            .handle_confirmation_for_session(
-                                &biorouter_session_id,
-                                card_id,
-                                outcome_to_confirmation(&response.outcome),
-                                // The protocol cannot distinguish an editor's
-                                // click from an auto-allow policy, so it cannot
-                                // claim a person acted.
-                                biorouter::pending_user_action::DecisionAuthority::unproven(),
-                            )
-                            .await;
-                        Ok(())
-                    }
-                    Err(e) => {
-                        // Its data is what the client sent back.
-                        error!(code = ?e.code, "permission request failed");
-                        agent
-                            .handle_confirmation_for_session(
-                                &biorouter_session_id,
-                                card_id,
-                                PermissionConfirmation {
-                                    principal_type: PrincipalType::Tool,
-                                    permission: Permission::Cancel,
-                                },
-                                // A cancellation, so the gate is inert — but
-                                // naming the truth is what keeps the audit of
-                                // privileged call sites able to see this file.
-                                biorouter::pending_user_action::DecisionAuthority::unproven(),
-                            )
-                            .await;
-                        Ok(())
-                    }
-                }
-            })?;
 
         Ok(())
     }
@@ -920,29 +1189,6 @@ fn cancel_unsupported_question(session_id: &SessionId, id: &str) -> Option<Sessi
     })
 }
 
-fn outcome_to_confirmation(outcome: &RequestPermissionOutcome) -> PermissionConfirmation {
-    let permission = match outcome {
-        RequestPermissionOutcome::Cancelled => Permission::Cancel,
-        RequestPermissionOutcome::Selected(selected) => {
-            match serde_json::from_value::<PermissionOptionKind>(serde_json::Value::String(
-                selected.option_id.0.to_string(),
-            )) {
-                Ok(PermissionOptionKind::AllowAlways) => Permission::AlwaysAllow,
-                Ok(PermissionOptionKind::AllowOnce) => Permission::AllowOnce,
-                Ok(PermissionOptionKind::RejectOnce) => Permission::DenyOnce,
-                Ok(PermissionOptionKind::RejectAlways) => Permission::AlwaysDeny,
-                Ok(_) => Permission::Cancel, // Handle any future permission kinds
-                Err(_) => Permission::Cancel,
-            }
-        }
-        _ => Permission::Cancel, // Handle any future variants
-    };
-    PermissionConfirmation {
-        principal_type: PrincipalType::Tool,
-        permission,
-    }
-}
-
 /// Build the tool-call content an ACP client (Zed and friends) draws in its
 /// UI.
 ///
@@ -957,8 +1203,14 @@ fn build_tool_call_content(
     surface_tool: bool,
     structured: bool,
 ) -> (Vec<ToolCallContent>, Option<sacp::schema::Meta>) {
-    let Ok(result) = tool_result else {
-        return (Vec::new(), None);
+    let result = match tool_result {
+        Ok(result) => result,
+        Err(error) => {
+            let why =
+                biorouter::guardrails::tool_output_display::unframe_tool_output(&error.message);
+            let why = redact_text(&why).map_or_else(|| why.to_string(), |(shown, _)| shown);
+            return (vec![crate::tool_view::text_block(why)], None);
+        }
     };
     let mut surfaces = crate::a2ui::ToolSurfaces::default();
     let mut questions = if surface_tool {
@@ -1104,7 +1356,9 @@ impl BioRouterAcpAgent {
         let origin = crate::naming::origin(client, &args);
         let topic = crate::naming::new_topic(&args);
         let cwd = new_session_dir(&args.cwd);
-        let agent = self.session_agent(&cwd, args.mcp_servers).await?;
+        let (agent, failures) = self
+            .open_agent(None, &cwd, args.mcp_servers.clone())
+            .await?;
         let manager = &self.factory.config.session_manager;
         let chat = manager
             .create_acp_session(
@@ -1126,10 +1380,18 @@ impl BioRouterAcpAgent {
             biorouter::dictation::suggestion_scan::NotLearnableReason::Acp,
         )
         .await;
+        if self.allow_stdio_mcp && !self.factory.client_only {
+            self.save_roster(&chat.id, self.factory.allowed()).await;
+        }
         let options = self.bind_provider(&agent, &chat, None).await?;
         let session = BioRouterAcpSession::new(
-            agent,
-            options,
+            chat.id.clone(),
+            Opened {
+                agent,
+                servers: args.mcp_servers,
+                failures,
+                options,
+            },
             topic.is_none(),
             self.factory.turns.for_session(&chat.id),
         );
@@ -1164,7 +1426,8 @@ impl BioRouterAcpAgent {
         if !Arc::ptr_eq(&session, &self.session(id).await?) {
             return Err(sacp::Error::invalid_params().data("Session has been reloaded"));
         }
-        let options = crate::models::select(&session.agent, &id.0, key, value).await?;
+        let agent = self.agent_for_turn(&session).await?;
+        let options = crate::models::select(&agent, &id.0, key, value).await?;
         *session.options.lock().await = options.clone();
         Ok(options)
     }
@@ -1280,7 +1543,9 @@ impl BioRouterAcpAgent {
         } else {
             &chat.working_dir
         };
-        let agent = self.session_agent(cwd, args.mcp_servers).await?;
+        let (agent, failures) = self
+            .open_agent(Some(&chat), cwd, args.mcp_servers.clone())
+            .await?;
         let options = self.bind_provider(&agent, &chat, incarnation).await?;
         let suggest = chat.message_count == 0
             && !chat.user_set_name
@@ -1288,8 +1553,13 @@ impl BioRouterAcpAgent {
                 chat.name == crate::naming::fallback_title(&origin.client, &chat)
             });
         let session = BioRouterAcpSession::new(
-            agent,
-            options,
+            chat.id.clone(),
+            Opened {
+                agent,
+                servers: args.mcp_servers,
+                failures,
+                options,
+            },
             suggest,
             self.factory.turns.for_session(&chat.id),
         );
@@ -1369,18 +1639,64 @@ impl BioRouterAcpAgent {
         Ok(None)
     }
 
-    async fn reserve_prompt(&self, id: &SessionId) -> Result<PromptTurn, sacp::Error> {
-        let guard = self.factory.turns.reserve(&id.0)?;
-        let session = self.session(id).await?;
-        let cancel = CancellationToken::new();
-        *session.cancel.lock().unwrap() = Some(cancel.clone());
-        Ok(PromptTurn {
-            session,
-            _guard: guard,
-            cancel,
-        })
+    async fn queue_prompt(&self, id: &SessionId) -> Result<WaitingPrompt, sacp::Error> {
+        let prompt = Prompt::register(self.session(id).await?, &self.factory.stopping)?;
+        Ok(WaitingPrompt::new(prompt).await)
     }
 
+    async fn on_queued_prompt(
+        &self,
+        args: PromptRequest,
+        cx: &JrConnectionCx<AgentToClient>,
+        auto_title_updates: bool,
+        waiting: WaitingPrompt,
+        a2ui: bool,
+    ) -> Result<PromptResponse, sacp::Error> {
+        let stop = waiting.prompt.stop.clone();
+        let mut running =
+            Box::pin(self.run_queued_prompt(args, cx, auto_title_updates, waiting, a2ui));
+        // A WebSocket client that goes away takes this prompt with it, and the process goes on.
+        // The turn's token has to be cancelled before its stream is dropped then, or the chat
+        // says that Biorouter stopped. So this comes after `running`, and is dropped before it.
+        // Over stdio, closing stdin alone does not end a running turn. A signal does. Without one
+        // the process waits a while for the answer and then leaves, and Biorouter did stop then.
+        let gone = (!self.allow_stdio_mcp).then(|| stop.cancel.clone().drop_guard());
+        let answer = running.as_mut().await;
+        if let Some(gone) = gone {
+            gone.disarm();
+        }
+        // `cancelled` answers a cancel from the client, and this was none: the process is about
+        // to end, and that is what the client has to see and report.
+        if stop.end() == Some(TurnEnd::CutOff)
+            && matches!(&answer, Ok(answer) if answer.stop_reason == StopReason::Cancelled)
+        {
+            std::future::pending::<()>().await;
+        }
+        answer
+    }
+
+    /// Run a prompt when its turn comes. One that a Stop reached first is answered `cancelled`
+    /// and leaves nothing in the chat.
+    async fn run_queued_prompt(
+        &self,
+        args: PromptRequest,
+        cx: &JrConnectionCx<AgentToClient>,
+        auto_title_updates: bool,
+        waiting: WaitingPrompt,
+        a2ui: bool,
+    ) -> Result<PromptResponse, sacp::Error> {
+        let Some(turn) = waiting.turn().await else {
+            return Ok(PromptResponse::new(StopReason::Cancelled));
+        };
+        if !Arc::ptr_eq(&turn.prompt.session, &self.session(&args.session_id).await?) {
+            return Err(sacp::Error::invalid_params().data("Session has been reloaded"));
+        }
+        self.on_prompt(args, cx, auto_title_updates, turn, a2ui)
+            .await
+    }
+
+    // One turn from its first notice to its answer, with every agent event named in one match.
+    #[allow(clippy::too_many_lines)]
     async fn on_prompt(
         &self,
         args: PromptRequest,
@@ -1393,9 +1709,35 @@ impl BioRouterAcpAgent {
         if let Some(response) = self.answer_dictation_in_prompt(&args, cx)? {
             return Ok(response);
         }
-        let agent = &turn.session.agent;
-        let cancel_token = &turn.cancel;
+        // An idle chat starts its extensions again here, which can take a while.
+        let started = tokio::select! {
+            biased;
+            started = self.agent_for_turn(&turn.prompt.session) => started,
+            () = turn.prompt.stop.cancel.cancelled() => {
+                return Ok(PromptResponse::new(StopReason::Cancelled));
+            }
+        };
+        let agent = &match started {
+            Ok(agent) => agent,
+            Err(error) => {
+                warn!(session_id = %session_id, %error, "idle chat: could not start again");
+                let (words, meta) = crate::turn_end::not_started_again();
+                cx.send_notification(SessionNotification::new(args.session_id.clone(), words))?;
+                return Ok(PromptResponse::new(StopReason::EndTurn).meta(meta));
+            }
+        };
+        // With the first message rather than when the chat opened: a client may not know the
+        // chat yet then, or may hide what comes with its history.
+        let failures = std::mem::take(&mut *turn.prompt.session.failures.lock().unwrap());
+        if let Some(notice) = self.told.notice(failures) {
+            cx.send_notification(SessionNotification::new(
+                args.session_id.clone(),
+                crate::turn_end::line(&notice),
+            ))?;
+        }
+        let cancel_token = &turn.prompt.stop.cancel;
         let title = turn
+            .prompt
             .session
             .suggest_title
             .swap(false, Ordering::AcqRel)
@@ -1414,7 +1756,22 @@ impl BioRouterAcpAgent {
                 }
             }
         }
-        let user_message = Self::convert_acp_prompt_to_message(args.prompt);
+        let folder = if args
+            .prompt
+            .iter()
+            .any(|block| matches!(block, ContentBlock::ResourceLink(_)))
+        {
+            self.chat_folder(&session_id).await
+        } else {
+            self.factory.work_dir.clone()
+        };
+        let (user_message, left_out) = Self::convert_acp_prompt_to_message(args.prompt, &folder);
+        for note in left_out {
+            cx.send_notification(SessionNotification::new(
+                args.session_id.clone(),
+                crate::turn_end::line(&note),
+            ))?;
+        }
 
         let session_config = SessionConfig {
             id: session_id.clone(),
@@ -1433,35 +1790,75 @@ impl BioRouterAcpAgent {
                 sacp::Error::internal_error().data(format!("Error getting agent reply: {}", e))
             })?;
 
-        use futures::StreamExt;
-
         let progress = crate::progress::Progress::new(args.session_id.clone(), cx.clone());
+        let live = Live {
+            agent,
+            rows: progress.rows(),
+            cancel: cancel_token,
+        };
+        let send = |update: Option<SessionUpdate>| match update {
+            Some(update) => {
+                cx.send_notification(SessionNotification::new(args.session_id.clone(), update))
+            }
+            None => Ok(()),
+        };
         let mut output = crate::a2ui::Output::new(a2ui);
-        while let Some(event) = progress.scope(stream.next()).await {
+        let mut said = crate::turn_end::Said::default();
+        let mut failed = None;
+        while let Some(event) = progress.next(&mut stream, cancel_token).await {
             // Nothing that arrives after a cancel reaches the client.
             if cancel_token.is_cancelled() {
                 break;
             }
 
             match event {
-                Ok(biorouter::agents::AgentEvent::Message(message)) => {
+                Ok(AgentEvent::Message(message)) => {
+                    said.hear(&message);
                     for content_item in &message.content {
-                        progress.observe(content_item);
+                        progress.observe(&message, content_item);
                         self.handle_message_content(
-                            Some(agent),
+                            Some(&live),
                             &message,
                             content_item,
                             &args.session_id,
                             &mut output,
                             cx,
                         )
-                        .await?;
+                        .await
+                        // The client gets this error, so the turn was not cut off by the end
+                        // of the process. The stream reads that from the token.
+                        .inspect_err(|_| cancel_token.cancel())?;
                     }
                 }
-                Ok(_) => {}
+                Ok(AgentEvent::TurnAborted { code, message }) => {
+                    warn!(
+                        session_id = %session_id,
+                        code = code.wire_code(),
+                        "the turn stopped before it finished"
+                    );
+                    let aborted = crate::turn_end::Aborted { code, message };
+                    send(output.finish())?;
+                    send(aborted.words(&said))?;
+                    failed = Some(aborted);
+                }
+                Ok(AgentEvent::ToolCallsRetracted { ids }) => live.rows.retract(&ids),
+                // Named one by one, so an event added later is not left out without a decision.
+                // These change what the desktop app keeps beside the chat. ACP has no place for
+                // them, and none of them carries words for the person.
+                Ok(
+                    AgentEvent::McpNotification(_)
+                    | AgentEvent::ModelChange { .. }
+                    | AgentEvent::HistoryReplaced(_)
+                    | AgentEvent::ToolCallPending(_)
+                    | AgentEvent::SteerWaiting { .. }
+                    | AgentEvent::TokenUsage(_)
+                    | AgentEvent::MessagesPersisted(_)
+                    | AgentEvent::PrivacyProviderPinned { .. },
+                ) => {}
                 Err(e) => {
                     drop(stream);
                     drop(progress);
+                    send(output.finish())?;
                     agent.retire_unanswered_retry_note(&session_id).await;
                     return Err(sacp::Error::internal_error()
                         .data(format!("Error in agent response stream: {}", e)));
@@ -1475,36 +1872,32 @@ impl BioRouterAcpAgent {
         // prompt answered `end_turn` after a Stop).
         //
         // The token is taken out of the session before it is read, so a cancel
-        // that arrives after this prompt ended finds nothing to cancel.
+        // that arrives after this prompt ended finds nothing to cancel. It is
+        // read before the stream is dropped, which takes time: a stop during
+        // that time cut nothing off.
+        let stopped = turn.prompt.finish();
         drop(stream);
         drop(progress);
-        turn.session.cancel.lock().unwrap().take();
-        let cancelled = cancel_token.is_cancelled();
-        if cancelled {
+        if let Some(end) = stopped {
             // The one cancel note every surface leaves (owner ruling
             // 2026-11-17): stored once, read by the person when the editor
             // reloads the chat and by the model on its next turn. It also
             // retires a provider retry's note the cancel left the last row
             // the model reads, which the next prompt would otherwise be sent
-            // behind.
-            agent.record_turn_stopped(&session_id).await;
-        } else if let Some(update) = output.finish() {
-            cx.send_notification(SessionNotification::new(args.session_id.clone(), update))?;
+            // behind. A server that is told to end stops its turns the same
+            // way, and then nobody canceled anything.
+            agent.record_turn_end(&session_id, end).await;
+            // ACP: a prompt the client cancelled answers `cancelled`.
+            return Ok(PromptResponse::new(StopReason::Cancelled));
         }
-
-        // ACP: a prompt the client cancelled answers `cancelled`.
-        Ok(PromptResponse::new(if cancelled {
-            StopReason::Cancelled
-        } else {
-            StopReason::EndTurn
-        }))
+        send(output.finish())?;
+        Ok(PromptResponse::new(StopReason::EndTurn)
+            .meta(failed.as_ref().map(crate::turn_end::Aborted::meta)))
     }
 
     async fn on_cancel(&self, args: CancelNotification) -> Result<(), sacp::Error> {
         if let Ok(session) = self.session(&args.session_id).await {
-            if let Some(token) = session.cancel.lock().unwrap().as_ref() {
-                token.cancel();
-            }
+            session.stop();
         }
 
         Ok(())
@@ -1540,24 +1933,32 @@ where
     R: futures::AsyncRead + Unpin + Send + 'static,
     W: futures::AsyncWrite + Unpin + Send + 'static,
 {
+    let idle = tokio::spawn(crate::idle::watch(
+        Arc::downgrade(&agent),
+        agent.close_after,
+    ));
     let handler = BioRouterAcpHandler {
         agent,
         client_name: None,
         auto_title_updates: false,
         a2ui: false,
     };
-    transport::serve(handler, read, write).await
+    let served = transport::serve(handler, read, write).await;
+    idle.abort();
+    served
 }
 
-pub async fn run(builtins: Vec<String>) -> Result<()> {
-    run_stdio(builtins, false).await
+/// Which extensions the chats of a stdio server have.
+pub enum Extensions {
+    /// The person's profile, and these builtins.
+    Profile(Vec<String>),
+    /// The part of the profile with these names.
+    Only(Vec<String>),
+    /// None but the MCP servers the client passes.
+    ClientOnly,
 }
 
-pub async fn run_client_only() -> Result<()> {
-    run_stdio(Vec::new(), true).await
-}
-
-async fn run_stdio(builtins: Vec<String>, client_only: bool) -> Result<()> {
+pub async fn run(extensions: Extensions) -> Result<()> {
     biorouter::dictation::activation::set_process_surface(
         biorouter::dictation::activation::Surface::Acp,
     );
@@ -1575,13 +1976,32 @@ async fn run_stdio(builtins: Vec<String>, client_only: bool) -> Result<()> {
     // tightening apply; every change that needs the person answers where to make it. The
     // WebSocket transport serves no Settings at all (`run_ws`).
     biorouter::settings::host::install(Arc::new(biorouter::settings::terminal::acp_host()));
-    let mut agent = BioRouterAcpAgent::new(builtins, !client_only).await?;
-    agent.factory.client_only = client_only;
-    if client_hides_dictate(std::env::var(ACP_CLIENT_ENV).ok().as_deref()) {
+    let mut agent = match extensions {
+        Extensions::Profile(builtins) => BioRouterAcpAgent::new(builtins, true).await?,
+        Extensions::Only(names) => BioRouterAcpAgent::new(Vec::new(), true)
+            .await?
+            .only_extensions(names)?,
+        Extensions::ClientOnly => {
+            let mut agent = BioRouterAcpAgent::new(Vec::new(), false).await?;
+            agent.factory.client_only = true;
+            agent
+        }
+    };
+    agent.factory.client = std::env::var(ACP_CLIENT_ENV).ok();
+    if client_hides_dictate(agent.factory.client.as_deref()) {
         agent = agent.without_dictate_command();
     }
-    let agent = Arc::new(agent);
-    serve(agent, incoming, outgoing).await
+    let factory = agent.factory.clone();
+    until_told_to_end(factory, serve(Arc::new(agent), incoming, outgoing)).await
+}
+
+/// Serve, and end every turn and command of `factory`'s chats when the process is told to end.
+async fn until_told_to_end(
+    factory: AgentFactory,
+    serving: impl std::future::Future<Output = Result<()>>,
+) -> Result<()> {
+    let told = crate::ending::Told::listen()?;
+    crate::ending::serve_until_told(told, serving, &factory.stopping, factory.turns.ended()).await
 }
 
 /// Whether the stdio client named in `BIOROUTER_ACP_CLIENT` is one that must not
@@ -1607,6 +2027,8 @@ pub async fn serve_ws(
         sessions: Mutex::new(HashMap::new()),
         allow_stdio_mcp: false,
         dictate_available: false,
+        told: Default::default(),
+        close_after: agent.close_after,
     };
     let handler = BioRouterAcpHandler {
         agent: Arc::new(connection),
@@ -1697,11 +2119,6 @@ pub async fn run_ws(builtins: Vec<String>, addr: String) -> Result<()> {
     }) {
         anyhow::bail!(refusal);
     }
-    use tokio_tungstenite::tungstenite::handshake::server::{
-        ErrorResponse, Request, Response as HsResponse,
-    };
-    use tokio_tungstenite::tungstenite::http::StatusCode;
-
     let expected_token = Arc::new(resolve_ws_token());
 
     let listener = biorouter::net::bind_non_inheritable(&addr).await?;
@@ -1716,6 +2133,20 @@ pub async fn run_ws(builtins: Vec<String>, addr: String) -> Result<()> {
             .await?
             .deny_stdio_mcp(),
     );
+    let factory = agent.factory.clone();
+    until_told_to_end(factory, accept_ws(agent, listener, expected_token)).await
+}
+
+/// Accept connections for as long as the listener lasts.
+async fn accept_ws(
+    agent: Arc<BioRouterAcpAgent>,
+    listener: tokio::net::TcpListener,
+    expected_token: Arc<String>,
+) -> Result<()> {
+    use tokio_tungstenite::tungstenite::handshake::server::{
+        ErrorResponse, Request, Response as HsResponse,
+    };
+    use tokio_tungstenite::tungstenite::http::StatusCode;
 
     loop {
         let (stream, peer) = listener.accept().await?;
@@ -1778,11 +2209,24 @@ mod tests {
     use super::*;
     use sacp::schema::{
         EnvVariable, HttpHeader, McpServer, McpServerHttp, McpServerSse, McpServerStdio,
-        PermissionOptionId, ResourceLink, SelectedPermissionOutcome,
     };
-    use std::io::Write;
-    use tempfile::NamedTempFile;
     use test_case::test_case;
+
+    #[test]
+    fn the_first_stop_says_how_a_prompt_ended() {
+        let prompt = |server: &CancellationToken| Stop {
+            cancel: server.child_token(),
+            client: Arc::default(),
+        };
+        let server = CancellationToken::new();
+        let (canceled, running) = (prompt(&server), prompt(&server));
+        assert_eq!(running.end(), None);
+        canceled.by_the_client();
+        server.cancel();
+        running.by_the_client();
+        assert_eq!(canceled.end(), Some(TurnEnd::CancelledByThePerson));
+        assert_eq!(running.end(), Some(TurnEnd::CutOff));
+    }
 
     #[tokio::test]
     async fn unsupported_question_only_cancels_the_exact_live_waiter_once() {
@@ -1845,10 +2289,14 @@ mod tests {
     fn audio_content_becomes_the_catalog_note_in_the_turn() {
         use sacp::schema::AudioContent;
 
-        let message = BioRouterAcpAgent::convert_acp_prompt_to_message(vec![
-            ContentBlock::Text(TextContent::new("retained text")),
-            ContentBlock::Audio(AudioContent::new("discard-me", "audio/wav")),
-        ]);
+        let (message, left_out) = BioRouterAcpAgent::convert_acp_prompt_to_message(
+            vec![
+                ContentBlock::Text(TextContent::new("retained text")),
+                ContentBlock::Audio(AudioContent::new("discard-me", "audio/wav")),
+            ],
+            std::path::Path::new("/"),
+        );
+        assert!(left_out.is_empty());
         assert!(matches!(
             message.content.as_slice(),
             [MessageContent::Text(text), MessageContent::Text(note)]
@@ -2087,39 +2535,6 @@ mod tests {
         assert_eq!(mcp_server_to_extension_config(input), expected);
     }
 
-    fn new_resource_link(content: &str) -> anyhow::Result<(ResourceLink, NamedTempFile)> {
-        let mut file = NamedTempFile::new()?;
-        file.write_all(content.as_bytes())?;
-
-        let name = file
-            .path()
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
-        let uri = format!("file://{}", file.path().to_str().unwrap());
-        let link = ResourceLink::new(name, uri);
-        Ok((link, file))
-    }
-
-    #[test]
-    fn test_read_resource_link_non_file_scheme() {
-        let (link, file) = new_resource_link("print(\"hello, world\")").unwrap();
-
-        let result = read_resource_link(link).unwrap();
-        let expected = format!(
-            "
-
-# {}
-```
-print(\"hello, world\")
-```",
-            file.path().to_str().unwrap(),
-        );
-
-        assert_eq!(result, expected,)
-    }
-
     #[test]
     fn test_format_tool_name_with_extension() {
         assert_eq!(
@@ -2146,43 +2561,6 @@ print(\"hello, world\")
         assert_eq!(format_tool_name("__"), ": ");
         assert_eq!(format_tool_name("extension__"), "Extension: ");
         assert_eq!(format_tool_name("__tool"), ": Tool");
-    }
-
-    #[test_case(
-        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(PermissionOptionId::from("allow_once".to_string()))),
-        PermissionConfirmation { principal_type: PrincipalType::Tool, permission: Permission::AllowOnce };
-        "allow_once_maps_to_allow_once"
-    )]
-    #[test_case(
-        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(PermissionOptionId::from("allow_always".to_string()))),
-        PermissionConfirmation { principal_type: PrincipalType::Tool, permission: Permission::AlwaysAllow };
-        "allow_always_maps_to_always_allow"
-    )]
-    #[test_case(
-        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(PermissionOptionId::from("reject_once".to_string()))),
-        PermissionConfirmation { principal_type: PrincipalType::Tool, permission: Permission::DenyOnce };
-        "reject_once_maps_to_deny_once"
-    )]
-    #[test_case(
-        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(PermissionOptionId::from("reject_always".to_string()))),
-        PermissionConfirmation { principal_type: PrincipalType::Tool, permission: Permission::AlwaysDeny };
-        "reject_always_maps_to_always_deny"
-    )]
-    #[test_case(
-        RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(PermissionOptionId::from("unknown".to_string()))),
-        PermissionConfirmation { principal_type: PrincipalType::Tool, permission: Permission::Cancel };
-        "unknown_option_maps_to_cancel"
-    )]
-    #[test_case(
-        RequestPermissionOutcome::Cancelled,
-        PermissionConfirmation { principal_type: PrincipalType::Tool, permission: Permission::Cancel };
-        "cancelled_maps_to_cancel"
-    )]
-    fn test_outcome_to_confirmation(
-        input: RequestPermissionOutcome,
-        expected: PermissionConfirmation,
-    ) {
-        assert_eq!(outcome_to_confirmation(&input), expected);
     }
 
     /// Runs a transport entry point (`run` or `run_ws`) with a provider value
@@ -2228,9 +2606,17 @@ print(\"hello, world\")
     /// `--with-builtin` path `run` and `run_ws` use, on a provider that is
     /// never called.
     async fn acp_agent_with_the_dictionary_loaded(dir: &std::path::Path) -> BioRouterAcpAgent {
+        acp_agent(dir, "http://127.0.0.1:1", &["dictionary"]).await
+    }
+
+    async fn acp_agent(
+        dir: &std::path::Path,
+        endpoint: &str,
+        builtins: &[&str],
+    ) -> BioRouterAcpAgent {
         use biorouter::providers::api_client::{ApiClient, AuthMethod};
         let api_client = ApiClient::new(
-            "http://127.0.0.1:1".to_string(),
+            endpoint.to_string(),
             AuthMethod::BearerToken("test-key".to_string()),
         )
         .unwrap();
@@ -2242,7 +2628,7 @@ print(\"hello, world\")
         let _turn = super::AGENT_STORE_TURN.lock().await;
         BioRouterAcpAgent::with_config(BioRouterAcpConfig {
             provider,
-            builtins: vec!["dictionary".to_string()],
+            builtins: builtins.iter().map(ToString::to_string).collect(),
             work_dir: dir.to_path_buf(),
             data_dir: dir.to_path_buf(),
             config_dir: dir.to_path_buf(),
@@ -2261,6 +2647,99 @@ print(\"hello, world\")
             .session_id
             .0
             .to_string()
+    }
+
+    /// The reply cannot be passed on, so the prompt ends with an error, and the process goes on.
+    /// The chat's next message must not be told that Biorouter stopped.
+    #[test]
+    fn a_turn_that_cannot_be_passed_on_was_not_cut_off() {
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let test = async {
+            let model = MockServer::start().await;
+            let reply = include_str!("../tests/test_data/openai_basic_response.txt");
+            let reply = ResponseTemplate::new(200).set_body_raw(reply, "text/event-stream");
+            Mock::given(wiremock::matchers::any())
+                .respond_with(reply)
+                .mount(&model)
+                .await;
+            let dir = tempfile::tempdir().unwrap();
+            let server = acp_agent(dir.path(), &model.uri(), &[]).await;
+            let id = SessionId::new(open_acp_session(&server, dir.path()).await);
+            // A connection that takes nothing anymore.
+            let (channel, _client) = sacp::Channel::duplex();
+            let gone = AgentToClient::builder().connect_to(channel).unwrap();
+            let gone = gone.run_until(async |cx| Ok(cx)).await.unwrap();
+
+            for words in ["first", "second"] {
+                let words = vec![ContentBlock::Text(TextContent::new(words))];
+                let prompt = PromptRequest::new(id.clone(), words);
+                let waiting = server.queue_prompt(&id).await.unwrap();
+                server
+                    .on_queued_prompt(prompt, &gone, false, waiting, false)
+                    .await
+                    .expect_err("the reply reaches nobody");
+            }
+            let store = &server.factory.config.session_manager;
+            let stored = store.get_session(&id.0, true).await.unwrap();
+            let stored = stored.conversation.unwrap_or_default();
+            let rows = stored.messages().iter().map(Message::as_concat_text);
+            let rows: Vec<String> = rows.collect();
+            let [first, note, second] = rows.as_slice() else {
+                panic!("{rows:#?}");
+            };
+            assert_eq!([first.as_str(), second.as_str()], ["first", "second"]);
+            assert!(
+                note.contains("this turn ended before it finished."),
+                "{note}"
+            );
+        };
+        biorouter::execution::runtime::run_on_agent_stack(|| {
+            let runtime = biorouter::execution::runtime::build_agent_runtime().unwrap();
+            runtime.block_on(test);
+        })
+        .unwrap();
+    }
+
+    /// A job is held by the shell that started it, so closing that shell would end the job or
+    /// lose its result. The chat stays open until a turn ends with nothing left running.
+    #[tokio::test]
+    async fn an_idle_chat_keeps_its_work_and_its_approval_mode() {
+        use biorouter_mcp::active_work::{active_work, ActiveWorkKind};
+        let dir = tempfile::tempdir().unwrap();
+        let server = acp_agent_with_the_dictionary_loaded(dir.path()).await;
+        let id = open_acp_session(&server, dir.path()).await;
+        let session = server.sessions.lock().await[&id].clone();
+        let turn_ended = || session.used.lock().unwrap().turn_ended(&id);
+        let closes = || async {
+            server.close_idle_chats(std::time::Duration::ZERO).await;
+            session.agent().is_err()
+        };
+
+        let job = active_work().register(
+            ActiveWorkKind::BackgroundJob,
+            "sleep",
+            None,
+            Some(id.clone()),
+            None,
+        );
+        assert!(!closes().await, "a job is running");
+        turn_ended();
+        active_work().deregister(&job);
+        assert!(!closes().await, "nobody has read how the job ended");
+        turn_ended();
+
+        session.agent().unwrap().set_mode(BioRouterMode::Approve);
+        {
+            let _turn = session.turn.lock().await;
+            assert!(!closes().await, "a turn is running");
+        }
+        assert!(closes().await);
+        assert!(server.list_tool_names(&id).await.is_empty());
+
+        let agent = server.agent_for_turn(&session).await.unwrap();
+        assert_eq!(agent.mode(), BioRouterMode::Approve);
+        assert!(!dictionary_tool_names(agent.list_tools(&id, None).await).is_empty());
+        assert!(session.agent().is_ok());
     }
 
     /// PR-23: `run_ws` refuses `--with-builtin dictionary` by its normalised
@@ -2353,7 +2832,7 @@ print(\"hello, world\")
         let stdio_dir = tempfile::tempdir().unwrap();
         let stdio = acp_agent_with_the_dictionary_loaded(stdio_dir.path()).await;
         let stdio_session = open_acp_session(&stdio, stdio_dir.path()).await;
-        let stdio_agent = stdio.sessions.lock().await[&stdio_session].agent.clone();
+        let stdio_agent = stdio.sessions.lock().await[&stdio_session].agent().unwrap();
         assert!(stdio_agent.dictionary_learning_enabled());
         assert_eq!(
             dictionary_tool_names(stdio_agent.list_tools(&stdio_session, None).await),
@@ -2366,7 +2845,7 @@ print(\"hello, world\")
             .await
             .deny_stdio_mcp();
         let ws_session = open_acp_session(&ws, ws_dir.path()).await;
-        let ws_agent = ws.sessions.lock().await[&ws_session].agent.clone();
+        let ws_agent = ws.sessions.lock().await[&ws_session].agent().unwrap();
         assert!(!ws_agent.dictionary_learning_enabled());
         assert_eq!(
             dictionary_tool_names(
@@ -2398,9 +2877,10 @@ print(\"hello, world\")
             "premise: nothing in this test binary forced suggest only before `run`"
         );
 
-        let err = run_entry_point_without_a_provider(Box::pin(run(Vec::new())))
-            .await
-            .expect_err("the unreadable provider stops run before it serves stdio");
+        let err =
+            run_entry_point_without_a_provider(Box::pin(run(Extensions::Profile(Vec::new()))))
+                .await
+                .expect_err("the unreadable provider stops run before it serves stdio");
         assert!(
             err.to_string().starts_with("No provider configured"),
             "run stopped somewhere other than provider resolution: {err}"

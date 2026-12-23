@@ -4770,7 +4770,7 @@ impl Drop for ConsultRegistration {
 /// One terminal frame per turn, **always** — including when the turn's future is
 /// dropped instead of finishing.
 ///
-/// `run_consult` wraps the worker's turn in `tokio::time::timeout`, and expiry
+/// `run_consult` gives the worker's turn a deadline ([`run_until`]), and expiry
 /// DROPS that future rather than unwinding it: no code after the current await
 /// point runs, so `run_bounded_turn`'s closing publish was skipped while its
 /// `TurnStarted` had already gone out. An SSE observer on
@@ -4980,11 +4980,11 @@ async fn run_consult(context: ConsultContext<'_>) -> serde_json::Value {
     );
 
     let started = std::time::Instant::now();
-    match tokio::time::timeout(std::time::Duration::from_secs(deadline), turn).await {
-        Ok(Ok(text)) => json!({ "text": cap_text(&text) }),
-        Ok(Err(e)) => json!({ "error": e }),
-        Err(_) => {
-            worker_cancel.cancel();
+    let expiry = tokio::time::sleep(std::time::Duration::from_secs(deadline));
+    match run_until(expiry, turn, &worker_cancel).await {
+        Some(Ok(text)) => json!({ "text": cap_text(&text) }),
+        Some(Err(e)) => json!({ "error": e }),
+        None => {
             warn!(
                 app = %manifest.id,
                 profile = %req.agent,
@@ -4996,6 +4996,26 @@ async fn run_consult(context: ConsultContext<'_>) -> serde_json::Value {
                 "agent": req.agent,
                 "elapsed_s": started.elapsed().as_secs().max(deadline),
             })
+        }
+    }
+}
+
+/// Run `turn` until it ends or `expiry` does. `None` when `expiry` came first: the turn is
+/// cancelled and then dropped, in that order. A turn dropped with its token untouched reads as
+/// one that Biorouter's own end cut off, and the worker's next consult would be told so.
+async fn run_until<T>(
+    expiry: impl std::future::Future<Output = ()>,
+    turn: impl std::future::Future<Output = T>,
+    cancel: &CancellationToken,
+) -> Option<T> {
+    let mut turn = Box::pin(turn);
+    tokio::select! {
+        biased;
+        ended = &mut turn => Some(ended),
+        () = expiry => {
+            cancel.cancel();
+            drop(turn);
+            None
         }
     }
 }
@@ -7717,6 +7737,7 @@ async fn handle_agent_socket_inner(
                 let event = match woken {
                     TurnWake::Ui(cmd) => {
                         if !send_json(&mut socket_tx, cmd).await {
+                            cancel.cancel();
                             ui_bridge.detach(conn_token);
                             return;
                         }
@@ -7983,6 +8004,7 @@ async fn handle_agent_socket_inner(
                                 // Stamp worker-turn frames with the profile name (design
                                 // §3.8 wire contract); main frames pass through unchanged.
                                 if !send_json(&mut socket_tx, stamp_agent(f, stamp)).await {
+                                    cancel.cancel();
                                     ui_bridge.detach(conn_token);
                                     return;
                                 }
@@ -8885,16 +8907,16 @@ pub fn routes(state: Arc<AppState>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_pii_policy, decide_output, run_bounded_turn, ClientFrame, OutputDecision, PiiMode,
-        PiiOutcome,
+        apply_pii_policy, decide_output, run_bounded_turn, run_until, ClientFrame, OutputDecision,
+        PiiMode, PiiOutcome,
     };
     use serde_json::json;
 
-    // NOTE — the four `run_bounded_turn` tests below call `AppState::new()`,
+    // NOTE — the five `run_bounded_turn` tests below call `AppState::new()`,
     // which opens the ONE session DB this binary shares (via
     // `AgentManager::instance()` → `SessionManager::instance()`), exactly as the
     // `workspace::turn` tests warn. They create rows named "worker",
-    // "worker-text", "worker-abandoned" and "worker-cancelled". Keep the names
+    // "worker-text", "worker-abandoned", "worker-late" and "worker-cancelled". Keep the names
     // unique, never assert on row counts, and prefer running this filter under
     // `BIOROUTER_PATH_ROOT=<a temp dir>`. The `TempDir` is the session's WORKING
     // DIR, not a database.
@@ -9126,7 +9148,7 @@ mod tests {
     }
 
     /// The consult deadline **drops** the worker's future rather than unwinding
-    /// it (`run_consult` wraps it in `tokio::time::timeout`), and a dropped
+    /// it (`run_until`), and a dropped
     /// future runs no code after its current await point — so the terminal
     /// publish at the end of `run_bounded_turn` was skipped and an observer on
     /// `GET /sessions/{worker}/events` watched the turn start and never end.
@@ -9253,6 +9275,112 @@ mod tests {
             "an abandoned consult must still publish ONE terminal frame, or a \
              `workspace_open` observer on the worker session blocks forever otherwise"
         );
+    }
+
+    /// A worker whose turn passed its deadline was stopped on purpose, so its next consult is
+    /// not told that Biorouter stopped, and does not read as part of the old request either.
+    #[tokio::test]
+    async fn a_worker_that_ran_past_its_deadline_was_not_cut_off() {
+        use async_trait::async_trait;
+        use biorouter::conversation::message::Message;
+        use biorouter::model::ModelConfig;
+        use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage, Usage};
+        use biorouter::providers::errors::ProviderError;
+        use rmcp::model::Tool;
+        use std::sync::{Arc, Mutex};
+        use tokio_util::sync::CancellationToken;
+
+        /// Never answers its first request, and answers every other one.
+        #[derive(Default)]
+        struct SlowOnce {
+            asked: tokio::sync::Notify,
+            seen: Mutex<Vec<Vec<Message>>>,
+        }
+
+        #[async_trait]
+        impl Provider for SlowOnce {
+            fn metadata() -> ProviderMetadata {
+                ProviderMetadata::empty()
+            }
+            fn get_name(&self) -> &str {
+                "slow-once"
+            }
+            fn get_model_config(&self) -> ModelConfig {
+                ModelConfig::new("test-model").unwrap()
+            }
+            async fn complete_with_model(
+                &self,
+                _model_config: &ModelConfig,
+                _system: &str,
+                messages: &[Message],
+                _tools: &[Tool],
+            ) -> anyhow::Result<(Message, ProviderUsage), ProviderError> {
+                let requests = {
+                    let mut seen = self.seen.lock().unwrap();
+                    seen.push(messages.to_vec());
+                    seen.len()
+                };
+                if requests == 1 {
+                    self.asked.notify_one();
+                    std::future::pending::<()>().await;
+                }
+                Ok((
+                    Message::assistant().with_text("answered"),
+                    ProviderUsage::new("slow-once".to_string(), Usage::default()),
+                ))
+            }
+        }
+
+        let state = crate::state::AppState::new().await.unwrap();
+        let temp = tempfile::TempDir::new().unwrap();
+        let worker = state
+            .session_manager()
+            .create_session(
+                temp.path().to_path_buf(),
+                "worker-late".to_string(),
+                biorouter::session::session_manager::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let agent = state.get_agent(worker.id.clone()).await.unwrap();
+        let provider = Arc::new(SlowOnce::default());
+        agent
+            .update_provider(provider.clone(), &worker.id)
+            .await
+            .unwrap();
+
+        let consult = |prompt: &'static str, cancel: CancellationToken| {
+            let (state, agent, worker) = (state.clone(), agent.clone(), worker.id.clone());
+            async move { run_bounded_turn(state, &agent, &worker, prompt, 3, cancel).await }
+        };
+        let cancel = CancellationToken::new();
+        let late = run_until(
+            provider.asked.notified(),
+            consult("count the chairs", cancel.clone()),
+            &cancel,
+        )
+        .await;
+        assert_eq!(late, None, "premise: the deadline came first");
+
+        let answer = consult("name a colour", CancellationToken::new()).await;
+        assert_eq!(answer.as_deref(), Ok("answered"));
+        let request: Vec<String> = provider
+            .seen
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .iter()
+            .map(|message| message.as_concat_text())
+            .collect();
+        let at = |text: &str| request.iter().position(|said| said.contains(text));
+        assert_eq!(at("Biorouter stopped"), None, "{request:#?}");
+        let (old, note, new) = (
+            at("count the chairs").expect("the old request"),
+            at("this turn ended before it finished.").expect("a line between the two requests"),
+            at("name a colour").expect("the new request"),
+        );
+        assert!(old < note && note < new, "{request:#?}");
     }
 
     /// A cancelled worker turn is not an answer.
@@ -16242,6 +16370,7 @@ mod app_decision_tests {
 #[cfg(test)]
 mod opening_is_not_activity_app_tests {
     use super::{configure_agent, configure_worker_agent};
+    use crate::routes::backdate_activity;
     use biorouter::agents::{Agent, AgentConfig as BrAgentConfig};
     use biorouter::config::permission::PermissionManager;
     use biorouter::config::with_config_overrides;
@@ -16393,9 +16522,7 @@ mod opening_is_not_activity_app_tests {
         sm.add_message(&session, &Message::user().with_text("hello"))
             .await
             .unwrap();
-        // `datetime('now')` has one-second resolution: connect in a later
-        // second, so a stamp cannot hide in the second the row was written in.
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        backdate_activity(dir.path(), &session, 1).await;
         let before = sm.get_session(&session, false).await.unwrap().updated_at;
 
         for connect in ["first connect", "a reload after a restart"] {
@@ -16457,7 +16584,7 @@ mod opening_is_not_activity_app_tests {
         sm.add_message(&session, &Message::user().with_text("hello"))
             .await
             .unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        backdate_activity(dir.path(), &session, 1).await;
         let before = sm.get_session(&session, false).await.unwrap().updated_at;
 
         let mut manifest = manifest();
@@ -16730,9 +16857,8 @@ mod opening_is_not_activity_app_tests {
         // saved state, so the next loads seed it from the manifest.
         manifest.surface.state_initial = Some(serde_json::json!({ "count": 1 }));
         store.save_manifest(&manifest).unwrap();
-        // `datetime('now')` has one-second resolution: load again in a later
-        // second, so a stamp cannot hide in the second the row was written in.
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        let root = SessionManager::shared_store_root();
+        backdate_activity(root, &session, 1).await;
         let before = sm.get_session(&session, false).await.unwrap().updated_at;
 
         for load in ["a reload", "another reload", "a reload after a restart"] {
@@ -16774,7 +16900,9 @@ mod opening_is_not_activity_app_tests {
 
         // Later reloads find that saved document and close with it unchanged:
         // the warm bridge, then one seeded from disk after a restart.
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        backdate_activity(root, &session, 2).await;
+        let saved_at = sm.get_session(&session, false).await.unwrap().updated_at;
+        assert!(before < saved_at && saved_at < row.updated_at);
         for load in ["a reload", "a reload after a restart"] {
             if load == "a reload after a restart" {
                 forget_bridge(&session);
@@ -16782,7 +16910,7 @@ mod opening_is_not_activity_app_tests {
             assert_eq!(load_page(addr, &app, &client, None).await, session);
             assert_eq!(
                 sm.get_session(&session, false).await.unwrap().updated_at,
-                row.updated_at,
+                saved_at,
                 "{load}: closing a page whose saved state is unchanged is not activity (R-30)"
             );
         }

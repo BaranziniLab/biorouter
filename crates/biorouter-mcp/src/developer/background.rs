@@ -632,8 +632,12 @@ pub struct BackgroundJobs {
 impl BackgroundJobs {
     pub fn new() -> Self {
         // Reap background jobs orphaned by a previously-crashed Biorouter
-        // process before we start tracking new ones (see "orphan reaping").
-        reap_orphans();
+        // process (see "orphan reaping"). It asks the OS about each one with a
+        // program, so it has a thread of its own: a chat starts on an async
+        // thread that others share. It never looks at this process's jobs, so
+        // nothing waits for it.
+        let records = run_dir();
+        let _ = std::thread::Builder::new().spawn(move || reap_orphans_in(&records));
         Self {
             jobs: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
@@ -1505,6 +1509,27 @@ const KILL_CONFIRM_SECS: u64 = 12;
 #[cfg(windows)]
 const CONTROL_COMMAND_MS: u64 = 3000;
 
+/// The groups that were asked to stop and are not forced to yet.
+#[cfg(unix)]
+static STOPPING: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether a program of a background job that was told to stop still runs.
+///
+/// A job is over once its shell has ended, and a program the shell started can outlive it. The
+/// one that ignores the request is killed `GRACE_MS` later by this process, which therefore has
+/// to stay until this answers `false`.
+pub fn stopped_jobs_still_run() -> bool {
+    #[cfg(unix)]
+    {
+        let stopping = STOPPING.lock().unwrap_or_else(|e| e.into_inner());
+        stopping
+            .iter()
+            .any(|group| unsafe { libc::kill(-group, 0) } == 0)
+    }
+    #[cfg(not(unix))]
+    false
+}
+
 /// Kill the whole process group led by `pid`: ask it to stop, give it
 /// `GRACE_MS` to flush, then force. Mirrors the foreground shell's kill idiom.
 ///
@@ -1516,12 +1541,15 @@ fn kill_process_group(pid: Option<u32>, identity: Arc<JobIdentity>) {
     let Some(pid) = pid else { return };
     #[cfg(unix)]
     {
+        let stopping = || STOPPING.lock().unwrap_or_else(|e| e.into_inner());
+        stopping().push(pid as i32);
         unsafe { libc::kill(-(pid as i32), libc::SIGTERM) };
         tokio::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(GRACE_MS)).await;
             if still_ours(pid, &identity).await {
                 unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
             }
+            stopping().retain(|group| *group != pid as i32);
         });
     }
     #[cfg(windows)]
@@ -1743,13 +1771,10 @@ fn remove_pidfile_in(dir: &Path, parent: u32, child: u32) {
     let _ = std::fs::remove_file(dir.join(pidfile_name(parent, child)));
 }
 
-/// Kill background-job process groups recorded by Biorouter processes that are
-/// no longer alive, then delete their pid files. Best-effort and idempotent.
-fn reap_orphans() {
-    reap_orphans_in(&run_dir());
-}
-
-/// Returns the child pids whose process groups were killed (for tests).
+/// Kill background-job process groups recorded in `dir` by Biorouter processes
+/// that are no longer alive, then delete their pid files. Best-effort and
+/// idempotent. Returns the child pids whose process groups were killed (for
+/// tests).
 fn reap_orphans_in(dir: &Path) -> Vec<u32> {
     let mut reaped = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {

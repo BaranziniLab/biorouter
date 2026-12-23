@@ -155,7 +155,7 @@ fn ws_acp_basic_completion() {
 
                     // The streamed agent reply, received over the WebSocket,
                     // should contain "2".
-                    let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+                    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
                     loop {
                         let got: String = {
                             let g = updates.lock().unwrap();

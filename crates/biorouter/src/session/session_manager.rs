@@ -2998,6 +2998,21 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Store new messages, in this order, all of them or none. Each gets an id of its own.
+    pub(crate) async fn add_new_messages(&self, id: &str, messages: &mut [Message]) -> Result<()> {
+        for message in &mut *messages {
+            message.id = Some(new_message_id());
+        }
+        let Some(deferral) = self.deferral(id) else {
+            return self.storage.add_new_messages(id, messages).await;
+        };
+        // A run whose store is full keeps what it could not store, so none is left out.
+        for message in messages {
+            deferral.add_message(&self.storage, message).await?;
+        }
+        Ok(())
+    }
+
     /// Settlement may race a completed write whose caller was cancelled before
     /// it removed the queued steer. Keep that row and mark it unanswered.
     pub(crate) async fn persist_unanswered_steer(
@@ -5233,7 +5248,38 @@ impl SessionStorage {
         // default of 10.
         SqlitePoolOptions::new()
             .max_connections(4)
+            .after_release(|connection, _| Box::pin(Self::fit_for_reuse(connection)))
             .connect_lazy_with(options)
+    }
+
+    /// Whether the pool may use a connection it got back again; if not, it closes
+    /// it, and the next caller opens a new one.
+    ///
+    /// On a full disk or a failed write SQLite ends the transaction by itself. The
+    /// rollback sqlx sends next then fails, and sqlx goes on counting that
+    /// transaction as open. From there on this connection every "transaction" is a
+    /// savepoint: a later save can report success and never be committed, and the
+    /// write lock stays taken.
+    ///
+    /// So give that rollback a transaction to end. `BEGIN` needs no lock and no
+    /// space. Closing is only for when that fails: the last connection to close
+    /// takes the store's `-wal` and `-shm` files with it, and while the disk is
+    /// still full there may be no room for new ones, not even to read a chat.
+    async fn fit_for_reuse(
+        connection: &mut sqlx::SqliteConnection,
+    ) -> std::result::Result<bool, sqlx::Error> {
+        use sqlx::{Connection, TransactionManager};
+
+        // Also waits for a rollback that is still queued.
+        connection.ping().await?;
+        if !connection.is_in_transaction() {
+            return Ok(true);
+        }
+        let repaired = sqlx::query("BEGIN").execute(&mut *connection).await.is_ok()
+            && <Sqlite as sqlx::Database>::TransactionManager::rollback(connection)
+                .await
+                .is_ok();
+        Ok(repaired && !connection.is_in_transaction())
     }
 
     fn prepare_session_directory(path: &Path) -> Result<()> {
@@ -5796,30 +5842,41 @@ impl SessionStorage {
         Ok(())
     }
 
+    /// Begin a transaction that already holds the store's write lock.
+    ///
+    /// For the startup steps that read the store and then change it, so that no
+    /// other Biorouter process gets in between. `pool.begin()` takes no lock yet;
+    /// the statement after it matches no row and is there only to take the lock,
+    /// waiting for it as any write does.
+    ///
+    /// ⚠ **Never a hand-written `BEGIN IMMEDIATE`.** sqlx rolls back only what it
+    /// began itself. A hand-written transaction left open by an error, or by a
+    /// caller that is dropped while it waits, goes back to the pool still holding
+    /// the lock, and every Biorouter process answers "database is locked" until
+    /// this one quits. `begin_with("BEGIN IMMEDIATE")` has a smaller gap of the
+    /// same kind in sqlx 0.8: it waits once more after the transaction has begun.
+    async fn begin_write(pool: &Pool<Sqlite>) -> Result<sqlx::Transaction<'static, Sqlite>> {
+        let mut tx = pool.begin().await?;
+        sqlx::query("UPDATE schema_version SET version = version WHERE 0")
+            .execute(&mut *tx)
+            .await?;
+        Ok(tx)
+    }
+
     /// Retire the rows earlier builds left behind when they deleted a chat —
     /// the rows [`Self::delete_chat_side_rows`] now removes with it.
     ///
     /// ⚠ **A startup sweep, not a numbered migration arm**, for the reasons
     /// [`Self::prune_orphaned_token_events`] gives: it is idempotent, safe in
     /// either merge order, and keeps repairing what a build without the delete
-    /// fix leaves while it shares this file. `BEGIN IMMEDIATE`, so no message,
-    /// checkpoint or grant can be written between a test here and its delete.
+    /// fix leaves while it shares this file. It holds the write lock throughout,
+    /// so no message, checkpoint or grant can be written between a test here and
+    /// its delete.
     async fn retire_side_rows_of_deleted_chats(pool: &Pool<Sqlite>) -> Result<()> {
-        let mut connection = pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE")
-            .execute(&mut *connection)
-            .await?;
-        let result = Self::retire_side_rows_of_deleted_chats_locked(&mut connection).await;
-        match result {
-            Ok(()) => {
-                sqlx::query("COMMIT").execute(&mut *connection).await?;
-                Ok(())
-            }
-            Err(error) => {
-                let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
-                Err(error)
-            }
-        }
+        let mut tx = Self::begin_write(pool).await?;
+        Self::retire_side_rows_of_deleted_chats_locked(&mut tx).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn retire_side_rows_of_deleted_chats_locked(
@@ -5908,24 +5965,14 @@ impl SessionStorage {
     }
 
     async fn reconcile_usage_schema(pool: &Pool<Sqlite>) -> Result<()> {
-        // BEGIN IMMEDIATE serializes the check-then-ALTER sequence across
-        // concurrently running Biorouter processes. A deferred transaction lets
-        // two readers both observe a missing column before either ALTERs it.
-        let mut connection = pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE")
-            .execute(&mut *connection)
-            .await?;
-        let result = Self::reconcile_usage_schema_locked(&mut connection).await;
-        match result {
-            Ok(()) => {
-                sqlx::query("COMMIT").execute(&mut *connection).await?;
-                Ok(())
-            }
-            Err(error) => {
-                let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
-                Err(error)
-            }
-        }
+        // Holding the write lock serializes the check-then-ALTER sequence across
+        // concurrently running Biorouter processes. A transaction that starts
+        // with the check lets two readers both observe a missing column before
+        // either ALTERs it.
+        let mut tx = Self::begin_write(pool).await?;
+        Self::reconcile_usage_schema_locked(&mut tx).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn reconcile_usage_schema_locked(connection: &mut sqlx::SqliteConnection) -> Result<()> {
@@ -6026,7 +6073,7 @@ impl SessionStorage {
     /// nothing to fold or delete, so running this on every open is the same
     /// one-time repair on a database that has orphans, a standing one for the
     /// mixed-build case above, and safe in either merge order. It runs inside
-    /// `reconcile_usage_schema`'s `BEGIN IMMEDIATE`, so the fold and the delete
+    /// `reconcile_usage_schema`'s write transaction, so the fold and the delete
     /// land together and can never see a turn half-recorded.
     ///
     /// ⚠ **Existence is the whole test**, so a row whose `session_id` names a
@@ -6576,7 +6623,7 @@ impl SessionStorage {
     /// per-launch rewrite of every row and the user's declassifications is one
     /// mechanism too few.
     async fn ensure_privacy_schema(pool: &Pool<Sqlite>) -> Result<()> {
-        // BEGIN IMMEDIATE serializes the check-then-ALTER sequence across
+        // Holding the write lock serializes the check-then-ALTER sequence across
         // concurrently running Biorouter processes, exactly as
         // `reconcile_usage_schema` does above. Without it two processes can both
         // observe the same missing column before either adds it, and the loser
@@ -6584,21 +6631,10 @@ impl SessionStorage {
         // failure, not a retryable one. The desktop daemon, a terminal
         // `biorouter` and a scheduled job share this database, and the first
         // launch after an upgrade is when they are likeliest to start together.
-        let mut connection = pool.acquire().await?;
-        sqlx::query("BEGIN IMMEDIATE")
-            .execute(&mut *connection)
-            .await?;
-        let result = Self::ensure_privacy_schema_locked(&mut connection).await;
-        match result {
-            Ok(()) => {
-                sqlx::query("COMMIT").execute(&mut *connection).await?;
-                Ok(())
-            }
-            Err(error) => {
-                let _ = sqlx::query("ROLLBACK").execute(&mut *connection).await;
-                Err(error)
-            }
-        }
+        let mut tx = Self::begin_write(pool).await?;
+        Self::ensure_privacy_schema_locked(&mut tx).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn ensure_privacy_schema_locked(connection: &mut sqlx::SqliteConnection) -> Result<()> {
@@ -6647,7 +6683,7 @@ impl SessionStorage {
                 .await?;
         }
         // Task 49's grant store, in the same idempotent, version-independent,
-        // BEGIN IMMEDIATE-serialised place as the ledger above. A database that
+        // write-lock-serialised place as the ledger above. A database that
         // already stands at `CURRENT_SCHEMA_VERSION` reaches this and no numbered
         // arm, which is the whole reason the table lives here.
         sqlx::query(CROSS_AFFILIATION_GRANTS_DDL)
@@ -8636,9 +8672,32 @@ impl SessionStorage {
         msg_uid: &str,
         incarnation: Option<i64>,
     ) -> Result<bool> {
-        let pool = self.pool().await?;
-        let mut tx = pool.begin().await?;
+        let mut tx = self.pool().await?.begin().await?;
+        let inserted = Self::insert_row(&mut tx, session_id, message, msg_uid, incarnation).await?;
+        if inserted {
+            tx.commit().await?;
+        }
+        Ok(inserted)
+    }
 
+    async fn add_new_messages(&self, session_id: &str, messages: &[Message]) -> Result<()> {
+        let mut tx = self.pool().await?.begin().await?;
+        for message in messages {
+            let uid = message.id.as_deref().context("a new message has an id")?;
+            Self::insert_row(&mut tx, session_id, message, uid, None).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// What [`Self::insert_message`] does, inside the caller's transaction.
+    async fn insert_row(
+        tx: &mut sqlx::Transaction<'_, Sqlite>,
+        session_id: &str,
+        message: &Message,
+        msg_uid: &str,
+        incarnation: Option<i64>,
+    ) -> Result<bool> {
         let metadata_json = serde_json::to_string(&message.metadata)?;
 
         // BR-7: lift an oversized tool-result payload into the blob side table
@@ -8666,7 +8725,7 @@ impl SessionStorage {
         .bind(incarnation)
         .bind(session_id)
         .bind(incarnation)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         if insert.rows_affected() == 0 {
             return Ok(false);
@@ -8674,14 +8733,14 @@ impl SessionStorage {
 
         // Same transaction as the message row: a stub can never be persisted
         // without the payload it points at.
-        Self::insert_blobs(&mut tx, session_id, blobs).await?;
+        Self::insert_blobs(tx, session_id, blobs).await?;
 
         // Keep the FTS recall index in sync with the new row (BR-17). Indexed
         // from the *original* message: recall renders a tool response as a
         // placeholder, so externalization cannot change what is searchable.
-        let fts_available = Self::messages_fts_exists(&mut *tx).await;
+        let fts_available = Self::messages_fts_exists(&mut **tx).await;
         Self::index_message_fts(
-            &mut tx,
+            tx,
             session_id,
             insert.last_insert_rowid(),
             message,
@@ -8691,10 +8750,9 @@ impl SessionStorage {
 
         sqlx::query("UPDATE sessions SET updated_at = datetime('now') WHERE id = ?")
             .bind(session_id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
 
-        tx.commit().await?;
         Ok(true)
     }
 
@@ -9693,6 +9751,7 @@ impl SessionStorage {
         };
 
         tx.commit().await?;
+        crate::agents::open_turn::forget(self.session_dir(), session_id);
         self.remove_checkpoint_repository(session_id).await;
         self.retire_crew_grants(vec![(session_id.to_string(), incarnation)])
             .await;
@@ -9927,6 +9986,7 @@ impl SessionStorage {
         // `neither_a_history_reset_nor_a_reopen_restarts_the_ids` is what fails
         // if it is ever added here.
         tx.commit().await?;
+        crate::agents::open_turn::forget_all(self.session_dir());
         self.retire_crew_grants(deleted).await;
         Ok(count as u64)
     }
@@ -20564,7 +20624,7 @@ mod tests {
         // at a known point, and only then are the columns added under it. Where
         // it parks is the whole property. Outside a transaction it parks at its
         // ALTER, having already decided the column is missing, and resumes into
-        // a duplicate. Under BEGIN IMMEDIATE it parks before its shape check,
+        // a duplicate. In `begin_write` it parks before its shape check,
         // and re-reads a `sessions` table that now has the columns.
         let temp = tempfile::TempDir::new().unwrap();
         let db = build_pre_privacy_database(temp.path()).await;
@@ -21690,7 +21750,7 @@ mod tests {
         /// `(name, body)` pairs including `root` itself.
         ///
         /// ⚠ **Why a transitive walk and not one `fn_body`.** Review found the
-        /// hole: `ensure_privacy_schema` is a 25-line `BEGIN IMMEDIATE` wrapper
+        /// hole: `ensure_privacy_schema` is a short `begin_write` wrapper
         /// and every column it adds lives in `ensure_privacy_schema_locked`, so a
         /// scan of the wrapper alone reads none of the DDL. An `UPDATE sessions`
         /// inlined into the `_locked` half would have added no call site and
@@ -26392,3 +26452,6 @@ mod session_debug_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod busy_store_tests;

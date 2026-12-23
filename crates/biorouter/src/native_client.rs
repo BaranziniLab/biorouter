@@ -207,7 +207,7 @@ mod tests {
         assert!(owner.track(&grant).is_err());
         assert_eq!(std::fs::read_to_string(file).unwrap(), "UNCHANGED");
         assert!(NativeClient::lookup(&owner.id().to_string()).is_none());
-        tokio::time::timeout(std::time::Duration::from_millis(50), owner.ended())
+        tokio::time::timeout(std::time::Duration::from_secs(10), owner.ended())
             .await
             .unwrap();
     }

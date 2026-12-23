@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use aws_sdk_bedrockruntime::config::{ProvideCredentials, Region, Token};
 use aws_sdk_bedrockruntime::{types as bedrock, Client};
 use rmcp::model::Tool;
+use std::time::Duration;
 
 use aws_sdk_bedrockruntime::operation::converse_stream::ConverseStreamOutput as ConverseStreamResponse;
 
@@ -16,9 +17,10 @@ use super::base::MessageStream;
 // Import the migrated helper functions from providers/formats/bedrock.rs
 use super::formats::bedrock::{
     bedrock_blocking_inference_config, bedrock_cache_point_rejected, bedrock_inference_config,
-    bedrock_message_stream_watching_cache, bedrock_request_parts, classify_bedrock_converse_error,
-    classify_bedrock_converse_stream_error, from_bedrock_message, from_bedrock_usage,
-    map_bedrock_stop_reason, BedrockCacheWatch, BedrockPromptCaching, BedrockRequestParts,
+    bedrock_message_stream_watching_cache, bedrock_request_parts, bedrock_request_timeout,
+    classify_bedrock_converse_error, classify_bedrock_converse_stream_error, from_bedrock_message,
+    from_bedrock_usage, map_bedrock_stop_reason, BedrockCacheWatch, BedrockPromptCaching,
+    BedrockRequestParts, BedrockTimeLimit,
 };
 
 pub const BEDROCK_DOC_LINK: &str =
@@ -214,6 +216,9 @@ pub struct BedrockProvider {
     /// and which ones this endpoint refused them for.
     #[serde(skip)]
     prompt_caching: BedrockPromptCaching,
+    /// How long a model request may wait for its reply.
+    #[serde(skip)]
+    time_limit: BedrockTimeLimit,
 }
 
 impl BedrockProvider {
@@ -391,6 +396,7 @@ impl BedrockProvider {
             retry_config: Self::load_retry_config(config),
             name: Self::metadata().name,
             prompt_caching: BedrockPromptCaching::from_config(config),
+            time_limit: BedrockTimeLimit::from_config(config),
         }
     }
 
@@ -432,12 +438,14 @@ impl BedrockProvider {
         }
     }
 
-    async fn converse(
+    /// One `Converse` request that may take up to `time_limit`.
+    async fn converse_within(
         &self,
         model_config: &ModelConfig,
         system: &str,
         messages: &[Message],
         tools: &[Tool],
+        time_limit: Option<Duration>,
     ) -> Result<(bedrock::Message, Option<bedrock::TokenUsage>, String), ProviderError> {
         let model_name = &model_config.model_name;
         let request = |parts: BedrockRequestParts| {
@@ -448,6 +456,8 @@ impl BedrockProvider {
                 .inference_config(bedrock_blocking_inference_config(model_config))
                 .set_messages(Some(parts.messages))
                 .set_tool_config(parts.tool_config)
+                .customize()
+                .config_override(bedrock_request_timeout(time_limit))
                 .send()
         };
         let cache = self.prompt_caching.applies_to(model_name);
@@ -480,15 +490,16 @@ impl BedrockProvider {
         }
     }
 
-    /// Open a `ConverseStream` response. Mirrors [`Self::converse`] exactly —
+    /// Open a `ConverseStream` response. Mirrors [`Self::converse_within`] exactly —
     /// same system prompt, messages and tool config — so the streaming and
     /// blocking paths cannot drift in what they send.
-    async fn converse_stream(
+    async fn converse_stream_within(
         &self,
         model_config: &ModelConfig,
         system: &str,
         messages: &[Message],
         tools: &[Tool],
+        time_limit: Option<Duration>,
     ) -> Result<(ConverseStreamResponse, Option<BedrockCacheWatch>), ProviderError> {
         let model_name = &model_config.model_name;
         let request = |parts: BedrockRequestParts| {
@@ -499,6 +510,8 @@ impl BedrockProvider {
                 .inference_config(bedrock_inference_config(model_config))
                 .set_messages(Some(parts.messages))
                 .set_tool_config(parts.tool_config)
+                .customize()
+                .config_override(bedrock_request_timeout(time_limit))
                 .send()
         };
         let cache = self.prompt_caching.applies_to(model_name);
@@ -513,7 +526,7 @@ impl BedrockProvider {
 
         match request(parts).await {
             Ok(response) => Ok((response, watch())),
-            // #527: as in `converse`.
+            // #527: as in `converse_within`.
             Err(err) if cached && bedrock_cache_point_rejected(&err) => {
                 self.prompt_caching.refuse(model_name);
                 let parts = bedrock_request_parts(model_name, system, messages, tools, false)?;
@@ -524,6 +537,32 @@ impl BedrockProvider {
             }
             Err(err) => Err(classify_bedrock_converse_stream_error(err)),
         }
+    }
+}
+
+/// The two requests with no time limit, for tests of what they send.
+#[cfg(test)]
+impl BedrockProvider {
+    async fn converse(
+        &self,
+        model_config: &ModelConfig,
+        system: &str,
+        messages: &[Message],
+        tools: &[Tool],
+    ) -> Result<(bedrock::Message, Option<bedrock::TokenUsage>, String), ProviderError> {
+        self.converse_within(model_config, system, messages, tools, None)
+            .await
+    }
+
+    async fn converse_stream(
+        &self,
+        model_config: &ModelConfig,
+        system: &str,
+        messages: &[Message],
+        tools: &[Tool],
+    ) -> Result<(ConverseStreamResponse, Option<BedrockCacheWatch>), ProviderError> {
+        self.converse_stream_within(model_config, system, messages, tools, None)
+            .await
     }
 }
 
@@ -587,8 +626,13 @@ impl Provider for BedrockProvider {
         });
         let mut log = RequestLog::start(&self.model, &debug_payload)?;
 
+        let limits = self
+            .time_limit
+            .for_reply(bedrock_blocking_inference_config(model_config).max_tokens());
         let (bedrock_message, bedrock_usage, finish_reason) = self
-            .with_retry(|| self.converse(model_config, system, messages, tools))
+            .with_retry_within(limits, |limit| {
+                self.converse_within(model_config, system, messages, tools, limit)
+            })
             .await
             .inspect_err(|e| {
                 let _ = log.error(e);
@@ -613,7 +657,7 @@ impl Provider for BedrockProvider {
 
     /// Stream a turn via Bedrock `ConverseStream`.
     ///
-    /// Only opening the stream is retried (via `with_retry`, so the existing
+    /// Only opening the stream is retried (via `with_retry_within`, so the existing
     /// Bedrock retry budget and error classification are preserved). Once events
     /// start arriving, a failure is terminal: partial output has already reached
     /// the agent and replaying the request would duplicate it.
@@ -633,8 +677,13 @@ impl Provider for BedrockProvider {
         });
         let mut log = RequestLog::start(&self.model, &debug_payload)?;
 
+        let limits = self
+            .time_limit
+            .for_reply(bedrock_inference_config(&self.model).max_tokens());
         let (response, cache_watch) = self
-            .with_retry(|| self.converse_stream(&self.model, system, messages, tools))
+            .with_retry_within(limits, |limit| {
+                self.converse_stream_within(&self.model, system, messages, tools, limit)
+            })
             .await
             .inspect_err(|e| {
                 let _ = log.error(e);
@@ -704,9 +753,37 @@ mod tests {
                 retry_config: RetryConfig::new(0, 0, 1.0, 0),
                 name: "aws_bedrock".to_string(),
                 prompt_caching: BedrockPromptCaching::default(),
+                time_limit: BedrockTimeLimit::SizedToReply,
             },
             captured,
         )
+    }
+
+    /// TURN-2: a request waits as long for its reply here as it does on Versa,
+    /// whatever limit the client itself was built with.
+    #[tokio::test(start_paused = true)]
+    async fn a_reply_that_takes_over_five_minutes_arrives() {
+        use crate::providers::versa_bedrock::time_limit_tests::SlowEndpoint;
+        use std::time::Duration;
+
+        let endpoint = SlowEndpoint::new(Duration::from_secs(420), 200);
+        let (mut provider, _captured) = capturing_provider().await;
+        let client = provider.client.config().to_builder();
+        provider.client = Client::from_conf(
+            client
+                .http_client(endpoint.clone())
+                .timeout_config(
+                    aws_smithy_types::timeout::TimeoutConfig::builder()
+                        .operation_timeout(Duration::from_secs(300))
+                        .build(),
+                )
+                .build(),
+        );
+        let opened = provider
+            .stream("", &[Message::user().with_text("hello")], &[])
+            .await;
+        assert!(opened.is_ok(), "{:?}", opened.err());
+        assert_eq!(endpoint.calls(), 1);
     }
 
     fn captured_json(

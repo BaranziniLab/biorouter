@@ -16,16 +16,13 @@ use crate::config::extension_renames::{self, project_config_in, ExtensionRename}
 use crate::config::extensions::{name_to_key, ExtensionEntry};
 use crate::config::paths::Paths;
 use crate::config::Config;
+use crate::extension_install::transaction::InstallLock;
 use crate::privacy::provenance::ExtensionProvenance;
 
 /// `<config>/extension-renames/`, where a move in progress keeps its journal.
 pub const JOURNAL_DIR: &str = "extension-renames";
 const EXTENSIONS_CONFIG_KEY: &str = "extensions";
 const JOURNAL_VERSION: u32 = 1;
-/// How often a contended install lock is asked for before the move waits for
-/// the next start, and the pause between asks (`Run::lock`).
-const LOCK_ATTEMPTS: u32 = 20;
-const LOCK_RETRY_PAUSE: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The name an installer gives a bundle whose manifest declares
 /// `manifest_name`: the current id when the manifest names an old one
@@ -673,7 +670,7 @@ impl<'e, 'a> Move<'e, 'a> {
 
     /// Step 2: both install locks, in sorted order, so a move and an install
     /// of either id never interleave.
-    fn lock(&self) -> Result<Vec<std::fs::File>, RenameOutcome> {
+    fn lock(&self) -> Result<Vec<InstallLock>, RenameOutcome> {
         let failed = |error: String| RenameOutcome::Failed {
             reached: None,
             error,
@@ -682,37 +679,17 @@ impl<'e, 'a> Move<'e, 'a> {
         keys.sort_unstable();
         let mut locks = Vec::with_capacity(keys.len());
         for key in keys {
-            let lock = crate::extension_install::transaction::open_install_lock_file_in(
+            let file = crate::extension_install::transaction::open_install_lock_file_in(
                 &self.env.lock_dir,
                 key,
             )
             .map_err(|error| failed(format!("could not open the install lock: {error}")))?;
-            // A lock this process just released can still read as held for a
-            // moment: a child forked between another thread's open and its
-            // exec holds a copy of that open file, and with it the `flock`,
-            // until the exec closes it (measured: the migration tests read
-            // Contended whenever the hook tests spawned commands beside
-            // them). So a contended lock is asked again for a short while
-            // before the move is left for the next start; an install that
-            // really holds it holds it far longer.
-            let mut attempts = 0;
-            loop {
-                match fs2::FileExt::try_lock_exclusive(&lock) {
-                    Ok(()) => break,
-                    Err(error)
-                        if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
-                    {
-                        attempts += 1;
-                        if attempts >= LOCK_ATTEMPTS {
-                            return Err(RenameOutcome::Contended);
-                        }
-                        std::thread::sleep(LOCK_RETRY_PAUSE);
-                    }
-                    Err(error) => {
-                        return Err(failed(format!("could not take the install lock: {error}")));
-                    }
-                }
-            }
+            // Asked once: every holder unlocks as it lets go (`InstallLock`), so a
+            // contended lock is one another operation really holds, and the move is
+            // left for the next start.
+            let lock = InstallLock::try_take(file)
+                .map_err(|error| failed(format!("could not take the install lock: {error}")))?
+                .ok_or(RenameOutcome::Contended)?;
             locks.push(lock);
         }
         Ok(locks)

@@ -2789,11 +2789,19 @@ mod privacy_ratchet {
     /// — Task 5 makes a loopback Ollama Private and a non-loopback one Public —
     /// so an implementation keyed on `body.model.provider` gives the same answer
     /// twice and fails one row, and so does either hardcoded literal.
+    ///
+    /// Nothing answers at either host, so each request is refused and sent again
+    /// three times. `BIOROUTER_PROVIDER_SKIP_BACKOFF` keeps those retries and
+    /// drops only the 1, 2 and 4 s waits between them, which cost the matrix
+    /// below 40 s and prove nothing about a tier. The waits themselves are timed by
+    /// `transport_recovery_has_one_measured_budget_and_no_agent_resend` in
+    /// `providers/ollama.rs`.
     fn lock_env_for(host: &str) -> env_lock::EnvGuard<'static> {
         env_lock::lock_env([
             ("BIOROUTER_KNOWLEDGE_TEST_MODE", None),
             ("OLLAMA_HOST", Some(host.to_string())),
             ("OLLAMA_TIMEOUT", Some("1".to_string())),
+            ("BIOROUTER_PROVIDER_SKIP_BACKOFF", Some("true".to_string())),
         ])
     }
 

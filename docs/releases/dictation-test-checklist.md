@@ -69,13 +69,13 @@ Where each dictation check runs since #498, with `cf8aff075`'s change that a pus
 |---|---|---|
 | vendored whisper.cpp, fixture budget, build prerequisites | `guards` | every pull request and push |
 | engine build script, C and C++ in the cross images | `cross-check` | the Windows image on every pull request; both images on a push to `main` and on dispatch |
-| lib tests, the MSVC engine build (M-3) and the macOS self inspection | `lib tests (ubuntu)`; `test (macos-latest)` and `test (windows-latest)` on the full suite | every pull request on Ubuntu; the full macOS and Windows suites as above |
+| lib tests, the MSVC engine build (M-3) and the macOS self inspection | the two `lib tests` jobs on a pull request (`lib tests (ubuntu)` until 2026-12-22), `lib tests (ubuntu, all)` elsewhere; `test (macos-latest)` and `test (windows-latest)` on the full suite | every pull request on Ubuntu; the full macOS and Windows suites as above |
 | `dictation_engine_offline`, `dictation_worker_role`, `dictation_worker` | the offline step of the integration shards; on the full suites also `test (macos-latest)` (Metal) and `test (windows-latest)` (MSVC) | as above |
 | "Backends declare macOS 12.0" | `test (macos-latest)`, full suite | as above |
 | served dictation in Chromium and Firefox, the worklet build output | `integration (ubuntu, 3/3)` on a pull request; `integration (ubuntu, 1/1)`, which runs every shard's steps, on a push to `main`, nightly and dispatch | every pull request and push |
 | the self test on bullseye, old processors, Windows DLLs, capture absent from the daemon (P-10) | `cross-build-nightly` | nightly and dispatch |
 | the shipped mingw binaries on real Windows under a folder whose name is not ASCII (M-1) | `windows-native-dictation` | nightly and dispatch, after `cross-build-nightly` |
-| the worklet loaded from `app.asar` | `frontend.yml` `Dictation capture (Electron)` | every pull request and push |
+| the worklet loaded from `app.asar` | `frontend.yml` `Preview panel and dictation capture (Electron)` (its own job, `Dictation capture (Electron)`, until 2026-12-21) | every pull request and push |
 | Tier 1 accuracy | `dictation-accuracy.yml` | nightly, weekly for turbo, dispatch, and a pull request that touches the engine |
 
 The two steps that the batch's pull request run skipped by design (`cross-build-nightly`, `windows-native-dictation`) run on the next nightly or a dispatch of `rust.yml` on `main`; that run is the one to record here for them.
@@ -270,7 +270,7 @@ Known behaviour, kept by the owner on 2026-11-10 (O-43): a dictation into a chat
 | S12.4 | Ask the agent to add a dictionary term. | A suggestion, and the answer names `biorouter dictionary review`. | An active row. | capability tests |
 | S12.5 | Connect a `--ws` client. | No dictionary tools offered. | Tools offered. | ACP `--ws` test |
 | S12.6 | In Zed, open the agent's command list and run `/dictate`. | `/dictate` is listed and answers MSG-ACP-DICTATE without calling the provider. | No command; a model turn. | ACP `/dictate` test |
-| S12.7 | In JupyterLab, open Jupyter AI's chat with the Biorouter persona and its command list. | No `/dictate` and no dictation control (O-30). | `/dictate` listed. | none: the persona test in `integrations/jupyter-ai/tests/test_persona.py` (PR-30) runs in no workflow, so only this row checks it |
+| S12.7 | In JupyterLab, open Jupyter AI's chat with the Biorouter persona and its command list. | No `/dictate` and no dictation control (O-30). | `/dictate` listed. | the persona test in `integrations/jupyter-ai/tests/test_persona.py` (PR-30), in the `Jupyter AI package` job of `frontend.yml`, checks that the persona sets `BIOROUTER_ACP_CLIENT=jupyter-ai`; only this row checks the list in JupyterLab |
 
 **Status, 2026-11-10.** Not passed. PR-30 is committed (`999ea27f9`): MSG-ACP-NOTE as a text part in place of an audio block, an audio only prompt answered locally with the note and no model turn, `/dictate` in the available commands after a new and a loaded stdio session, and the Jupyter AI persona setting `BIOROUTER_ACP_CLIENT=jupyter-ai` in its child's environment so the server leaves `/dictate` out. Its own `rust.yml` run failed on a census test fixed in `8558ccf61`, and the ACP library and server tests passed in the all green runs 42944486393 and 42949720898 ([CI on the branch](#ci-on-the-branch)). The Python persona tests were not run on the build machine (their dependencies are not installed there) and no workflow runs them. S12.4 and S12.5 rest on PR-23 (`50e79b308`); S12.3 runs through `biorouter dictate --copy` (PR-25) and the tray form (PR-28, `9a96e0132`). Open: S12.1 and S12.6 in Zed and a JetBrains IDE, S12.7 in JupyterLab, all by hand.
 

@@ -8,8 +8,10 @@
 //! offered no Retry because the abort was classified non-retryable.
 //!
 //! Nothing ran and no arguments were ever complete, so the only correct
-//! resting place is the state the turn started from. The provider's own error
-//! says "Please retry"; this file is the contract that the agent loop agrees.
+//! resting place is the state the request started from. The provider's own error
+//! says "Please retry"; this file is the contract that the agent loop agrees:
+//! it sends the request again once by itself, and a second cut ends the turn with
+//! the chat ready for the person's own Retry.
 //!
 //! The scripted response is not invented — its shape is pinned by
 //! `providers::formats::bedrock::bedrock_stream_tests::signed_truncated_tool_block_reports_incomplete_stream_under_the_signed_id`,
@@ -27,14 +29,14 @@ use biorouter::agents::turn_abort::TurnAbortCode;
 use biorouter::agents::{Agent, AgentConfig, AgentEvent, SessionConfig};
 use biorouter::config::permission::PermissionManager;
 use biorouter::config::BioRouterMode;
-use biorouter::conversation::message::{Message, MessageContent};
+use biorouter::conversation::message::{Message, MessageContent, SystemNotificationType};
 use biorouter::model::ModelConfig;
 use biorouter::providers::base::{MessageStream, Provider, ProviderMetadata, ProviderUsage, Usage};
 use biorouter::providers::errors::ProviderError;
 use biorouter::session::session_manager::SessionType;
 use biorouter::session::{Session, SessionManager};
 use futures::StreamExt;
-use rmcp::model::{ErrorCode, ErrorData, Tool};
+use rmcp::model::{CallToolRequestParams, ErrorCode, ErrorData, Tool};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -65,17 +67,28 @@ enum Script {
     /// signed history genuinely cannot be replayed unchanged, so this one must
     /// stay terminal.
     InvalidArguments,
+    /// One finished call and one that was cut off, in the same reply.
+    FinishedAndCut,
+    /// A signed reply with one finished call.
+    FinishedCall,
+    /// A plain answer.
+    Answer,
 }
 
 struct SignedBedrockProvider {
-    script: Script,
+    /// What each call answers; the last one repeats.
+    scripts: Vec<Script>,
     calls: Mutex<Vec<Vec<Message>>>,
 }
 
 impl SignedBedrockProvider {
     fn new(script: Script) -> Self {
+        Self::in_turn(&[script])
+    }
+
+    fn in_turn(scripts: &[Script]) -> Self {
         Self {
-            script,
+            scripts: scripts.to_vec(),
             calls: Mutex::new(Vec::new()),
         }
     }
@@ -88,8 +101,30 @@ impl SignedBedrockProvider {
     /// signed reasoning first, the unfinished call second.
     fn scripted_response(&self, call: usize) -> Vec<Message> {
         let id = format!("bedrock-response-{call}");
-        let (code, message, kind) = match self.script {
-            Script::TruncatedStream => (
+        let script = *self
+            .scripts
+            .get(call)
+            .unwrap_or_else(|| self.scripts.last().unwrap());
+        let finished_call = || {
+            Message::assistant().with_id(id.clone()).with_tool_request(
+                format!("toolu_finished_{call}"),
+                Ok(CallToolRequestParams {
+                    name: "fixture__save".into(),
+                    arguments: serde_json::from_value(json!({"path": "a.txt"})).unwrap(),
+                    meta: None,
+                    task: None,
+                }),
+            )
+        };
+        let thinking = Message::assistant()
+            .with_id(id.clone())
+            .with_thinking("I will rewrite the file.", SIGNATURE);
+        let (code, message, kind) = match script {
+            Script::Answer => {
+                return vec![Message::assistant().with_id(id).with_text("All done.")];
+            }
+            Script::FinishedCall => return vec![thinking, finished_call()],
+            Script::TruncatedStream | Script::FinishedAndCut => (
                 ErrorCode::INTERNAL_ERROR,
                 format!(
                     "The Bedrock response stream ended before completion of the tool block \
@@ -103,19 +138,19 @@ impl SignedBedrockProvider {
                 "invalid_arguments",
             ),
         };
-        vec![
-            Message::assistant()
-                .with_id(id.clone())
-                .with_thinking("I will rewrite the file.", SIGNATURE),
-            Message::assistant().with_id(id).with_tool_request(
-                "toolu_trunc",
-                Err(ErrorData::new(
-                    code,
-                    message,
-                    Some(json!({ "biorouterToolCallFailure": kind })),
-                )),
-            ),
-        ]
+        let mut response = vec![thinking];
+        if script == Script::FinishedAndCut {
+            response.push(finished_call());
+        }
+        response.push(Message::assistant().with_id(id).with_tool_request(
+            "toolu_trunc",
+            Err(ErrorData::new(
+                code,
+                message,
+                Some(json!({ "biorouterToolCallFailure": kind })),
+            )),
+        ));
+        response
     }
 }
 
@@ -235,6 +270,8 @@ struct TurnOutcome {
     streamed_assistant_rows: Vec<Message>,
     /// The last `HistoryReplaced` resync the turn emitted, if any.
     resync: Option<Vec<Message>>,
+    /// The passing notices ("Trying again…") the turn showed.
+    waiting_notices: Vec<String>,
 }
 
 async fn run_turn(harness: &Harness, prompt: &str) -> TurnOutcome {
@@ -260,6 +297,7 @@ async fn run_turn(harness: &Harness, prompt: &str) -> TurnOutcome {
     let mut abort_message = String::new();
     let mut streamed_assistant_rows = Vec::new();
     let mut resync = None;
+    let mut waiting_notices = Vec::new();
     tokio::time::timeout(Duration::from_secs(20), async {
         while let Some(event) = stream.next().await {
             match event.unwrap() {
@@ -268,6 +306,17 @@ async fn run_turn(harness: &Harness, prompt: &str) -> TurnOutcome {
                     abort_message = message;
                 }
                 AgentEvent::Message(message) => {
+                    waiting_notices.extend(message.content.iter().filter_map(
+                        |content| match content {
+                            MessageContent::SystemNotification(notice)
+                                if notice.notification_type
+                                    == SystemNotificationType::ThinkingMessage =>
+                            {
+                                Some(notice.msg.clone())
+                            }
+                            _ => None,
+                        },
+                    ));
                     if message.role == rmcp::model::Role::Assistant {
                         streamed_assistant_rows.push(message);
                     }
@@ -296,6 +345,7 @@ async fn run_turn(harness: &Harness, prompt: &str) -> TurnOutcome {
         stored,
         streamed_assistant_rows,
         resync,
+        waiting_notices,
     }
 }
 
@@ -312,6 +362,97 @@ fn has_failed_tool_request(message: &Message) -> bool {
         .any(|content| matches!(content, MessageContent::ToolRequest(r) if r.tool_call.is_err()))
 }
 
+/// TURN-4: the connection dropped while a call was still arriving, so nothing
+/// ran, and the request is sent again once without asking the person. When that
+/// works the cut reply leaves nothing behind.
+#[tokio::test]
+async fn a_reply_cut_during_a_tool_call_is_sent_again_once() {
+    let provider = Arc::new(SignedBedrockProvider::in_turn(&[
+        Script::TruncatedStream,
+        Script::Answer,
+    ]));
+    let harness = harness(provider.clone()).await;
+    let outcome = run_turn(&harness, "Rewrite the file.").await;
+
+    assert_eq!(outcome.abort, None, "{}", outcome.abort_message);
+    assert_eq!(provider.call_count(), 2);
+    assert_eq!(
+        outcome
+            .stored
+            .iter()
+            .map(|message| (message.role.clone(), message.as_concat_text()))
+            .collect::<Vec<_>>(),
+        vec![
+            (rmcp::model::Role::User, "Rewrite the file.".to_string()),
+            (rmcp::model::Role::Assistant, "All done.".to_string()),
+        ]
+    );
+    // Live views drop the half reply they were shown, and say what is happening.
+    let resync = outcome.resync.expect("live views are put back in step");
+    assert_eq!(resync.len(), 1);
+    assert_eq!(resync[0].as_concat_text(), "Rewrite the file.");
+    assert!(
+        outcome
+            .waiting_notices
+            .iter()
+            .any(|notice| notice.contains("Trying again")),
+        "{:?}",
+        outcome.waiting_notices
+    );
+    let resent = provider.calls.lock().unwrap()[1].clone();
+    assert!(!resent.iter().any(has_signed_thinking));
+    assert!(!resent.iter().any(has_failed_tool_request));
+    // The same long argument would probably be cut again.
+    let told = resent.last().unwrap().as_concat_text();
+    assert!(told.contains("which did not run"), "{told}");
+    assert!(told.contains("several smaller calls"), "{told}");
+}
+
+/// A cut in the middle of a task: what the earlier calls did stays on the
+/// record, nothing runs twice, and the model is told its last call never ran
+/// and that a smaller one is more likely to arrive.
+#[tokio::test]
+async fn a_cut_after_a_finished_call_keeps_that_call_and_runs_nothing_again() {
+    let provider = Arc::new(SignedBedrockProvider::in_turn(&[
+        Script::FinishedCall,
+        Script::TruncatedStream,
+        Script::Answer,
+    ]));
+    let harness = harness(provider.clone()).await;
+    let outcome = run_turn(&harness, "Rewrite the file.").await;
+
+    assert_eq!(outcome.abort, None, "{}", outcome.abort_message);
+    assert_eq!(provider.call_count(), 3);
+    let results = |messages: &[Message]| {
+        messages
+            .iter()
+            .flat_map(|message| &message.content)
+            .filter(|content| matches!(content, MessageContent::ToolResponse(_)))
+            .count()
+    };
+    assert_eq!(results(&outcome.stored), 1);
+    assert!(!outcome.stored.iter().any(has_failed_tool_request));
+    assert_eq!(outcome.stored.last().unwrap().as_concat_text(), "All done.");
+
+    let resent = provider.calls.lock().unwrap()[2].clone();
+    assert_eq!(results(&resent), 1);
+    let note = resent.last().unwrap().as_concat_text();
+    assert!(note.contains("No tool ran in that call"), "{note}");
+    assert!(note.contains("smaller"), "{note}");
+}
+
+/// A reply that also held a finished call has already done something, so it is
+/// never sent again.
+#[tokio::test]
+async fn a_cut_beside_a_finished_call_is_not_sent_again() {
+    let provider = Arc::new(SignedBedrockProvider::new(Script::FinishedAndCut));
+    let harness = harness(provider.clone()).await;
+    let outcome = run_turn(&harness, "Rewrite the file.").await;
+
+    assert_eq!(provider.call_count(), 1);
+    assert_eq!(outcome.abort, Some(TurnAbortCode::SignedReplayInvalidated));
+}
+
 /// The whole point: a truncated signed turn leaves the conversation exactly
 /// where it started, so the desktop's Retry — which re-sends the row at the tail
 /// of the transcript and gives up unless that row is the user's — has something
@@ -324,8 +465,8 @@ async fn a_truncated_signed_tool_call_leaves_the_chat_retryable() {
 
     assert_eq!(
         provider.call_count(),
-        1,
-        "a signed turn must never be silently re-issued with a mutated prefix"
+        2,
+        "one automatic second attempt, and no third"
     );
     assert_eq!(outcome.abort, Some(TurnAbortCode::SignedStreamTruncated));
 
@@ -339,6 +480,11 @@ async fn a_truncated_signed_tool_call_leaves_the_chat_retryable() {
     assert!(
         outcome.abort_message.to_lowercase().contains("retry"),
         "the abort text must offer the retry it is now classified for: {}",
+        outcome.abort_message
+    );
+    assert!(
+        outcome.abort_message.contains("twice"),
+        "it says Biorouter already tried again: {}",
         outcome.abort_message
     );
 
@@ -394,7 +540,7 @@ async fn a_truncated_signed_tool_call_leaves_the_chat_retryable() {
 }
 
 /// The rollback holds ACROSS a retry, which is the property the user actually
-/// experiences: two truncated turns in a row leave a transcript of two prompts
+/// experiences: two truncated turns in a row show a transcript of two prompts
 /// and nothing else.
 ///
 /// This is deliberately asserted on the stored transcript rather than on what
@@ -411,22 +557,44 @@ async fn a_retry_after_a_truncated_signed_turn_leaves_no_residue() {
     run_turn(&harness, "Rewrite the file.").await;
     let outcome = run_turn(&harness, "Rewrite the file.").await;
 
-    assert_eq!(provider.call_count(), 2);
+    assert_eq!(provider.call_count(), 4, "each turn tries twice");
     assert_eq!(outcome.abort, Some(TurnAbortCode::SignedStreamTruncated));
 
-    let roles: Vec<_> = outcome.stored.iter().map(|m| m.role.clone()).collect();
-    assert_eq!(
-        roles,
-        vec![rmcp::model::Role::User, rmcp::model::Role::User],
-        "two abandoned turns must leave only the two prompts: {:?}",
+    // The second message here is a message of its own, not a Retry of the first
+    // row, so the turn that failed is closed before it by a note only the model
+    // reads. The person still sees the two prompts and nothing else.
+    let rows = || {
         outcome
             .stored
             .iter()
             .map(|m| (m.role.clone(), m.as_concat_text(), has_signed_thinking(m)))
             .collect::<Vec<_>>()
+    };
+    let seen: Vec<_> = outcome
+        .stored
+        .iter()
+        .filter(|m| m.is_user_visible())
+        .map(|m| m.role.clone())
+        .collect();
+    assert_eq!(
+        seen,
+        vec![rmcp::model::Role::User, rmcp::model::Role::User],
+        "two abandoned turns must show only the two prompts: {:?}",
+        rows()
+    );
+    let hidden: Vec<_> = outcome
+        .stored
+        .iter()
+        .filter(|m| !m.is_user_visible())
+        .map(|m| m.as_concat_text())
+        .collect();
+    assert!(
+        matches!(hidden.as_slice(), [note] if note.starts_with("Note from Biorouter")),
+        "nothing but the note that closes the first turn may be added: {:?}",
+        rows()
     );
 
-    let second = provider.calls.lock().unwrap()[1].clone();
+    let second = provider.calls.lock().unwrap()[2].clone();
     assert!(
         !second.iter().any(has_signed_thinking),
         "the retry must not carry the abandoned turn's signed reasoning"

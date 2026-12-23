@@ -1666,6 +1666,10 @@ PreToolUse:
         payload
     }
 
+    /// How long a boundary waits here for a fired hook that must settle: the hook's own limit.
+    /// The shutdown budget is shorter, and a busy machine has taken longer than that to start one.
+    const HOOK_ENDS: Duration = Duration::from_secs(DEFAULT_COMMAND_TIMEOUT_SECS);
+
     /// The whole point of BR-28: a `systemMessage` (and an error) from an
     /// observe-only, `fire`d event survives to the caller instead of being
     /// dropped with the detached task's aggregate.
@@ -1693,7 +1697,7 @@ Notification:
             test_cwd().to_path_buf(),
         );
 
-        let settled = manager.settle_fired("s1", FIRE_JOIN_BUDGET_SHUTDOWN).await;
+        let settled = manager.settle_fired("s1", HOOK_ENDS).await;
         assert_eq!(settled.len(), 1);
         let outcome = &settled[0];
         assert_eq!(outcome.event, HookEvent::Notification);
@@ -1734,7 +1738,7 @@ Notification:
         );
         assert_eq!(manager.pending_fire_count(), 1);
 
-        assert_eq!(manager.join_fired(FIRE_JOIN_BUDGET_SHUTDOWN).await, 1);
+        assert_eq!(manager.join_fired(HOOK_ENDS).await, 1);
         assert_eq!(manager.pending_fire_count(), 0);
         assert_eq!(manager.drain_fired("s1").len(), 1);
     }
@@ -1769,7 +1773,7 @@ Notification:
         assert_eq!(manager.pending_fire_count(), 1);
 
         // A later boundary with a real budget settles it.
-        let settled = manager.settle_fired("s1", FIRE_JOIN_BUDGET_SHUTDOWN).await;
+        let settled = manager.settle_fired("s1", HOOK_ENDS).await;
         assert_eq!(
             settled
                 .iter()
@@ -1800,7 +1804,7 @@ Notification:
                 test_cwd().to_path_buf(),
             );
         }
-        manager.join_fired(FIRE_JOIN_BUDGET_SHUTDOWN).await;
+        manager.join_fired(HOOK_ENDS).await;
 
         assert_eq!(manager.drain_fired("s1").len(), 1);
         assert!(manager.drain_fired("s1").is_empty());

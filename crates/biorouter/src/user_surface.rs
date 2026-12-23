@@ -63,6 +63,19 @@ pub(crate) fn host_ends_questions() -> bool {
     HOST_ENDS_QUESTIONS.load(Ordering::Relaxed)
 }
 
+static HOST_IS_ACP: AtomicBool = AtomicBool::new(false);
+
+/// For a process that serves ACP. Its client is another program, such as an editor, that shows
+/// ordinary approval cards. It cannot approve a folder outside a chat's own, and nothing resumes
+/// one of its chats after a turn has ended.
+pub fn this_host_is_acp() {
+    HOST_IS_ACP.store(true, Ordering::Relaxed);
+}
+
+pub(crate) fn host_is_acp() -> bool {
+    HOST_IS_ACP.load(Ordering::Relaxed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

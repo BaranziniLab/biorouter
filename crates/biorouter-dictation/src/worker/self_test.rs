@@ -448,6 +448,7 @@ fn private_stdout() -> Box<dyn Write> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio;
     use crate::cpu::{classify_for, CpuFeatures, Platform};
     use crate::engine::test_support::engine_lock;
 
@@ -461,6 +462,37 @@ mod tests {
             fixtures::path(fixtures::JFK).into(),
             "--cpu".into(),
         ]
+    }
+
+    /// [`fixture_args`] with the first 2 s of `jfk.wav`, written to `dir`, as the sample.
+    /// The sample is the one input the self test does not pin. The whole clip goes through
+    /// the real binary in `biorouter-server`'s `dictation_worker_role.rs`
+    /// (`the_daemon_passes_the_self_test_on_the_cpu`), which macOS, Windows and Linux run.
+    fn short_sample_args(model: &Path, dir: &Path) -> Vec<OsString> {
+        let whole = std::fs::read(fixtures::path(fixtures::JFK)).expect("jfk.wav");
+        let wav = audio::parse_wav_s16(&whole).expect("jfk.wav is 16 bit PCM");
+        assert_eq!((wav.sample_rate, wav.channels), (16_000, 1));
+        let data = audio::s16le_bytes(&wav.samples[..2 * 16_000]).into_owned();
+        let mut bytes = Vec::with_capacity(44 + data.len());
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&16_000u32.to_le_bytes());
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&2u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&data);
+        let sample = dir.join("jfk-2s.wav");
+        std::fs::write(&sample, bytes).expect("write the sample");
+        let mut args = fixture_args(model);
+        assert_eq!(args[4], "--wav");
+        args[5] = sample.into();
+        args
     }
 
     fn run_capturing(args: &[OsString], report: &CpuReport) -> (i32, String, String) {
@@ -477,8 +509,9 @@ mod tests {
     #[test]
     fn the_self_test_prints_one_line_and_passes() {
         let _lock = engine_lock();
+        let dir = tempfile::tempdir().expect("a temporary folder");
         let (code, out, err) = run_capturing(
-            &fixture_args(&fixtures::path(fixtures::BASE_EN)),
+            &short_sample_args(&fixtures::path(fixtures::BASE_EN), dir.path()),
             cpu::host_report(),
         );
         assert_eq!(code, exit::OK, "stdout {out:?} stderr {err:?}");
@@ -514,8 +547,9 @@ mod tests {
     #[test]
     fn the_tiny_fixture_passes_too() {
         let _lock = engine_lock();
+        let dir = tempfile::tempdir().expect("a temporary folder");
         let (code, out, err) = run_capturing(
-            &fixture_args(&fixtures::path(fixtures::TINY)),
+            &short_sample_args(&fixtures::path(fixtures::TINY), dir.path()),
             cpu::host_report(),
         );
         assert_eq!(code, exit::OK, "stdout {out:?} stderr {err:?}");

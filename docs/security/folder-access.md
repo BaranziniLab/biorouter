@@ -48,6 +48,14 @@ in force. Folder approval does not grant shell execution, desktop control, or a 
 ability to bypass another tool's permissions. An unattended route returns a structured
 `authorization_required` response instead of waiting for a decision it cannot display.
 
+### Over ACP
+
+An editor or notebook that hosts Biorouter over the
+[Agent Client Protocol](../integrations/acp.md) cannot show a folder request. A call that needs
+another folder is refused at once, and the refusal says what to do: open a chat in the folder
+that holds the files, or do that step in the desktop app or a terminal. Approving the folder in
+another chat does not reach this one.
+
 ## Seeing and revoking a chat's folders
 
 In the desktop app, and in a browser served by `biorouter serve`, the name of the chat's

@@ -1341,9 +1341,24 @@ mod one_core_guards {
             .to_path_buf()
     }
 
-    /// Every `.rs` file in the workspace, with its path.
-    fn rust_sources() -> Vec<(PathBuf, String)> {
-        fn walk(dir: &Path, out: &mut Vec<(PathBuf, String)>) {
+    struct WorkflowSource {
+        path: String,
+        sets_extensions: bool,
+        calls_writer: bool,
+        serializes_workflow: bool,
+        seeds: bool,
+        installs: bool,
+    }
+
+    // The guards share an immutable checkout. Retain only the call sites and
+    // paths so the unit-test process can release each source as it is read.
+    fn rust_sources() -> &'static [WorkflowSource] {
+        static SOURCES: std::sync::OnceLock<Vec<WorkflowSource>> = std::sync::OnceLock::new();
+        SOURCES.get_or_init(scan_sources)
+    }
+
+    fn scan_sources() -> Vec<WorkflowSource> {
+        fn walk(dir: &Path, out: &mut Vec<WorkflowSource>) {
             let Ok(entries) = std::fs::read_dir(dir) else {
                 return;
             };
@@ -1356,7 +1371,7 @@ mod one_core_guards {
                     walk(&path, out);
                 } else if path.extension().is_some_and(|e| e == "rs") {
                     if let Ok(text) = std::fs::read_to_string(&path) {
-                        out.push((path, text));
+                        out.push(workflow_source(&path, &text));
                     }
                 }
             }
@@ -1399,11 +1414,46 @@ mod one_core_guards {
             .join("\n")
     }
 
+    fn workflow_source(path: &Path, text: &str) -> WorkflowSource {
+        // Each needle fits on one line. Dropping comments and test tails
+        // cannot introduce a match, so most files need no stripped copy.
+        let body = std::cell::LazyCell::new(|| production(text));
+        let has = |needle: &str| text.contains(needle) && body.contains(needle);
+        WorkflowSource {
+            path: rel(path),
+            sets_extensions: has("workflow.extensions = Some("),
+            calls_writer: has("save_workflow_to_file("),
+            serializes_workflow: has("serde_yaml::to_writer")
+                && body.to_lowercase().contains("workflow"),
+            seeds: has("supervision::seed("),
+            installs: has("runtime::install_prepared"),
+        }
+    }
+
+    #[test]
+    fn workflow_source_checks_each_fixture_independently() {
+        let path = Path::new("fixture.rs");
+        let first = workflow_source(path, "supervision::seed() // runtime::install_prepared()");
+        let second = workflow_source(path, "runtime::install_prepared() // supervision::seed()");
+        assert!(first.seeds && !first.installs);
+        assert!(second.installs && !second.seeds);
+    }
+
     fn rel(path: &Path) -> String {
         path.strip_prefix(crates_dir())
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/")
+    }
+
+    #[test]
+    fn workflow_guards_share_one_checkout_scan() {
+        let first = rust_sources();
+        let second = rust_sources();
+        assert!(
+            std::ptr::eq(first.as_ptr(), second.as_ptr()),
+            "each guard rebuilt the whole workspace source list"
+        );
     }
 
     /// The catalog's freshness stamp is taken BEFORE the scan it describes.
@@ -1450,10 +1500,9 @@ mod one_core_guards {
     #[test]
     fn only_the_core_writes_a_generated_workflows_extensions() {
         let offenders: Vec<String> = rust_sources()
-            .into_iter()
-            .filter(|(path, _)| !rel(path).ends_with("workflow/service.rs"))
-            .filter(|(_, text)| production(text).contains("workflow.extensions = Some("))
-            .map(|(path, _)| rel(&path))
+            .iter()
+            .filter(|s| s.sets_extensions && !s.path.ends_with("workflow/service.rs"))
+            .map(|s| s.path.clone())
             .collect();
         assert!(
             offenders.is_empty(),
@@ -1474,21 +1523,20 @@ mod one_core_guards {
         let sources = rust_sources();
         let definition_seen = sources
             .iter()
-            .any(|(path, _)| rel(path).ends_with("workflow/local_workflows.rs"));
+            .any(|s| s.path.ends_with("workflow/local_workflows.rs"));
         assert!(
             definition_seen,
             "the guard must not pass vacuously: local_workflows.rs was not read"
         );
 
         let offenders: Vec<String> = sources
-            .into_iter()
-            .filter(|(path, _)| {
-                let rel = rel(path);
-                !rel.ends_with("workflow/service.rs")
-                    && !rel.ends_with("workflow/local_workflows.rs")
+            .iter()
+            .filter(|s| {
+                s.calls_writer
+                    && !s.path.ends_with("workflow/service.rs")
+                    && !s.path.ends_with("workflow/local_workflows.rs")
             })
-            .filter(|(_, text)| production(text).contains("save_workflow_to_file("))
-            .map(|(path, _)| rel(&path))
+            .map(|s| s.path.clone())
             .collect();
         assert!(
             offenders.is_empty(),
@@ -1504,13 +1552,9 @@ mod one_core_guards {
     #[test]
     fn no_surface_serializes_a_workflow_directly_to_a_file() {
         let offenders: Vec<String> = rust_sources()
-            .into_iter()
-            .filter(|(_, text)| {
-                let production = production(text);
-                production.contains("serde_yaml::to_writer")
-                    && production.to_lowercase().contains("workflow")
-            })
-            .map(|(path, _)| rel(&path))
+            .iter()
+            .filter(|s| s.serializes_workflow)
+            .map(|s| s.path.clone())
             .collect();
         assert!(
             offenders.is_empty(),
@@ -1628,8 +1672,8 @@ mod one_core_guards {
         // over the person's later edits.
         let mut seeders: Vec<String> = rust_sources()
             .iter()
-            .filter(|(_, text)| production(text).contains("supervision::seed("))
-            .map(|(path, _)| rel(path))
+            .filter(|s| s.seeds)
+            .map(|s| s.path.clone())
             .collect();
         seeders.sort();
         assert_eq!(
@@ -1648,8 +1692,8 @@ mod one_core_guards {
         let sources = rust_sources();
         let installers: Vec<String> = sources
             .iter()
-            .filter(|(_, text)| production(text).contains("runtime::install_prepared"))
-            .map(|(path, _)| rel(path))
+            .filter(|s| s.installs)
+            .map(|s| s.path.clone())
             .collect();
 
         for expected in [

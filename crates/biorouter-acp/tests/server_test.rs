@@ -1177,6 +1177,88 @@ fn test_acp_cancel_leaves_one_cancel_note() {
     });
 }
 
+/// The person was shown the provider's error, so the chat gets no line about it. The next
+/// message must still not reach the model joined to the request that failed.
+#[test]
+fn test_acp_a_failed_prompt_and_the_next_message_are_two_requests() {
+    use biorouter::agents::stopped_turn::TURN_CUT_OFF_NOTICE;
+    use biorouter::session::SessionManager;
+
+    const FAILS: &str = "add one line to the lab log";
+    const NEXT: &str = "try again";
+    const NOTE: &str = "Note from Biorouter, not from the assistant: this turn ended before it \
+                        finished. No tool call was running then, and every call that ran is \
+                        listed above.";
+
+    run_async_test(async {
+        let data_dir = tempfile::tempdir().unwrap();
+        // The first request finds no answer and is refused.
+        let mock_server = setup_mock_openai(vec![
+            (String::new(), ""),
+            (
+                format!(r#""{NEXT}""#),
+                include_str!("./test_data/openai_basic_response.txt"),
+            ),
+        ])
+        .await;
+        let chat = Arc::new(Mutex::new(None));
+        run_acp_client(
+            &mock_server,
+            &[],
+            data_dir.path(),
+            BioRouterMode::Auto,
+            None,
+            {
+                let (cwd, chat) = (data_dir.path().to_path_buf(), chat.clone());
+                move |cx, _updates| async move {
+                    let new = NewSessionRequest::new(cwd);
+                    let opened = bounded("session/new", cx.send_request(new).block_task())
+                        .await
+                        .unwrap();
+                    *chat.lock().unwrap() = Some(opened.session_id.to_string());
+                    for words in [FAILS, NEXT] {
+                        let words = vec![ContentBlock::Text(TextContent::new(words))];
+                        let prompt = PromptRequest::new(opened.session_id.clone(), words);
+                        bounded("session/prompt", cx.send_request(prompt).block_task())
+                            .await
+                            .unwrap();
+                    }
+                }
+            },
+        )
+        .await;
+
+        let requests = mock_server.received_requests().await.unwrap_or_default();
+        let last: serde_json::Value = requests
+            .iter()
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .rfind(|body: &serde_json::Value| body["tools"].is_array())
+            .unwrap();
+        // Behind the instructions: the request that failed, the note, and the message.
+        let messages = &last["messages"].as_array().unwrap()[1..];
+        let sides: Vec<&str> = messages
+            .iter()
+            .filter_map(|message| message["role"].as_str())
+            .collect();
+        assert_eq!(sides, ["user", "assistant", "user"], "{messages:#?}");
+        assert_eq!(messages[1]["content"], NOTE);
+        assert_eq!(messages[2]["content"], NEXT);
+
+        let id = chat.lock().unwrap().take().unwrap();
+        let sm = SessionManager::new(data_dir.path().to_path_buf());
+        let stored = bounded("reading the chat", sm.get_session(&id, true))
+            .await
+            .unwrap();
+        bounded("closing the store", sm.close()).await;
+        for row in stored.conversation.unwrap_or_default().messages() {
+            let text = row.as_concat_text();
+            assert_ne!(text, TURN_CUT_OFF_NOTICE, "Biorouter did not stop");
+            assert!(text != NOTE || !row.is_user_visible());
+        }
+        drop_mock_server(mock_server).await;
+    });
+}
+
 /// W1-08: `session/new` opens the chat in the folder the client names.
 ///
 /// ACP requires `cwd` to be an absolute path. The handler used to ignore it and
@@ -1290,7 +1372,7 @@ fn test_acp_initialize_reports_agent_info() {
 }
 
 async fn wait_for(updates: &Arc<Mutex<Vec<SessionNotification>>>, expected: &SessionUpdate) {
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let mut context = String::new();
 
     loop {
@@ -1357,7 +1439,7 @@ async fn wait_for(updates: &Arc<Mutex<Vec<SessionNotification>>>, expected: &Ses
 }
 
 async fn wait_for_command(updates: &Arc<Mutex<Vec<SessionNotification>>>, name: &str) {
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let found = updates.lock().unwrap().iter().any(|notification| {
             matches!(

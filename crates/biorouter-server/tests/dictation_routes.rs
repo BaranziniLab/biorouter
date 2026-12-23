@@ -993,19 +993,24 @@ async fn a_slow_tail_answers_202_then_a_held_read_and_a_lost_worker_answers_500(
     );
 }
 
-/// Streams take turns on the one worker: a 5 s dictation that stops while a 10 minute one
+/// Streams take turns on the one worker: a 5 s dictation that stops while a 5 minute one
 /// still has closed segments queued finishes within two segment times, never behind the
 /// long stream's whole queue. The long stream's segments are cut while its audio
 /// arrives, so at its own stop only its tail is left.
 ///
-/// The 600 s here arrive at once, so for a while the long stream's detector reads a
+/// Five minutes left 10 segments queued when the short stream started, against the 2 it may
+/// wait for. Ten minutes, the longest a stream may be, left 21 and proved no more, while the
+/// whole queue is decoded before the test ends: at 3 s a segment on GitHub's ubuntu runner,
+/// that was most of the test's 56 to 76 s (2026-12-21).
+///
+/// The audio here arrives at once, so for a while the long stream's detector reads a
 /// backlog: a pass of up to 60 s after each of its segments, and `vad_segments` jobs go
 /// before any transcription (DD-6). A tail that stopped then also waited for the pass in
 /// flight, the long segment queued before it and the next pass; a replay of this pattern
 /// on the service measured 1.1 to 2.3 segment times, with never more than one long
 /// segment ahead (2026-11-07, after a CI run waited 13.5 s against a 3.2 s segment). A
-/// live 10 minute stream's detector keeps up with its audio, so the short stream stops
-/// once this one's detector has read all of it, and only segments are ahead of its tail.
+/// live stream's detector keeps up with its audio, so the short stream stops once this one's
+/// detector has read all of it, and only segments are ahead of its tail.
 /// The segment time is the long stream's own, timed just before the short stream starts,
 /// because one decode measured alone before the long stream starts is not what a decode
 /// costs while it runs on a shared 4 core runner.
@@ -1020,10 +1025,11 @@ async fn a_short_stream_finishes_while_a_long_one_runs() {
 
     let long = open(&app, Caller::SecretOnly, request("external")).await;
     let chunk_s = 16.384;
-    let audio = speech(600.0);
+    let long_s = 300.0;
+    let audio = speech(long_s);
     let chunk = (chunk_s * 32_000.0) as usize;
     for (seq, piece) in audio.chunks(chunk).enumerate() {
-        if (seq as f64 + 1.0) * chunk_s > 600.0 {
+        if (seq as f64 + 1.0) * chunk_s > long_s {
             break;
         }
         let answer = put(&app, &long, seq as u64, piece.to_vec()).await;
@@ -1034,7 +1040,7 @@ async fn a_short_stream_finishes_while_a_long_one_runs() {
     while !progress().caught_up {
         assert!(
             started.elapsed() < Duration::from_secs(240),
-            "the long stream's detector did not read its 600 s: {:?}",
+            "the long stream's detector did not read its {long_s} s: {:?}",
             progress()
         );
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1079,7 +1085,7 @@ async fn a_short_stream_finishes_while_a_long_one_runs() {
     let during = progress().segments_decoded - before;
     let left = status(&app).await["queue"]["segments"].as_u64().unwrap();
     eprintln!(
-        "detector read 600 s after {caught_up_after:?}; long stream segments \
+        "detector read {long_s} s after {caught_up_after:?}; long stream segments \
          {segment_times:?}; queued {queued}; short stream {short_time:?} ({}); long \
          segments decoded meanwhile {during}, left after it: {left}",
         answer.body["timings"]
@@ -1116,7 +1122,9 @@ async fn a_short_stream_finishes_while_a_long_one_runs() {
         done = read(&app, &long, dictation::MAX_READ_WAIT_MS).await;
     }
     assert_eq!(done.status, StatusCode::OK, "{:?}", done.body);
-    assert!(done.body["timings"]["segments"].as_u64().unwrap() >= 20);
+    // 18 chunks of 16.384 s, cut into segments of 25 s or less.
+    let segments = done.body["timings"]["segments"].as_u64().unwrap();
+    assert!(segments >= 12, "{segments} segments");
     delete(&app, &long).await;
 }
 

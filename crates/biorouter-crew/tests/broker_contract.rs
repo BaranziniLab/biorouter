@@ -2,7 +2,7 @@
 
 mod support;
 
-use biorouter_crew::{signing_payload, Broker, Connection, DeviceAuth, Request};
+use biorouter_crew::{signing_payload, Broker, Connection, DeviceAuth, Quotas, Request};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -1884,10 +1884,56 @@ fn host_remote_scope_cannot_overlap_broker_authority_state() {
     });
 }
 
+/// Appends one hash chained record to the journal of the closed workspace at `root`, as the
+/// broker writes them: `messages` added to its history and its sequence moved on.
+fn append_history(root: &Path, messages: Vec<Value>) {
+    let path = root.join("journal.jsonl");
+    let journal = fs::read_to_string(&path).unwrap();
+    let previous: Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+    let sequence = previous["sequence"].as_u64().unwrap() + 1;
+    let previous_checksum = previous["checksum"].as_str().unwrap();
+    let patches = vec![
+        json!({"op":"set","path":["sequence"],"value":sequence}),
+        json!({"op":"append","path":["messages"],"values":messages}),
+    ];
+    let checksum = digest(
+        &serde_json::to_vec(&(
+            2u32,
+            sequence,
+            previous_checksum,
+            "test",
+            "test.history",
+            1u64,
+            &patches,
+        ))
+        .unwrap(),
+    );
+    let record = json!({
+        "version":2,
+        "sequence":sequence,
+        "previous":previous_checksum,
+        "checksum":checksum,
+        "actor":"test",
+        "operation":"test.history",
+        "timestamp":1,
+        "patches":patches,
+    });
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    writeln!(file, "{record}").unwrap();
+}
+
+/// The limit is the shipped one ([`Quotas::STANDARD`]: 16 MiB, the last 1 MiB of it kept for
+/// the host's administrative operations), never a smaller one set for the test. Most of the
+/// history under it is replayed from one journal record, because every post writes the whole
+/// state again: filling the workspace with 240 posts took 90 s on GitHub's ubuntu runner,
+/// nearly all of it before the one post this test is about.
 #[test]
 fn logical_state_quota_failure_does_not_commit_the_oversized_mutation() {
     let root = temp_root("state-quota");
     with_cleanup(&root, || {
+        let limit = Quotas::STANDARD.state_bytes - Quotas::STANDARD.state_admin_headroom;
+        let size = |value: &Value| serde_json::to_vec(value).unwrap().len();
+        let marked = |index: usize| format!("quota-marker-{index}-{}", "x".repeat(65_500));
         let (mut broker, mut connection, key) = bootstrap(&root);
         let team = signed(
             &mut broker,
@@ -1900,44 +1946,97 @@ fn logical_state_quota_failure_does_not_commit_the_oversized_mutation() {
         .result
         .unwrap();
         let channel = team["channel"]["id"].as_str().unwrap().to_owned();
-        let mut quota_error = None;
-        for index in 0..320 {
-            let body = format!("quota-marker-{index}-{}", "x".repeat(65_500));
-            let response = signed(
-                &mut broker,
-                &mut connection,
+        let post = |broker: &mut Broker, connection: &mut Connection, index: usize| {
+            signed(
+                broker,
+                connection,
                 &key,
                 &format!("quota-{index}"),
                 "message.post",
-                json!({"channel_id":channel,"body":body,"idempotency_key":format!("quota-{index}")}),
-            );
-            if let Some(error) = response.error {
-                quota_error = Some((index, error.code));
+                json!({"channel_id":channel,"body":marked(index),"idempotency_key":format!("quota-{index}")}),
+            )
+        };
+        assert!(post(&mut broker, &mut connection, 0).error.is_none());
+        let state = broker.state_json();
+        let stored = state["messages"][0].clone();
+        assert_eq!(stored["body"], marked(0));
+        drop(broker);
+
+        // Copies of that message, up to about three posts under the limit.
+        let one = size(&stored);
+        let seeded = (limit - size(&state)) / one - 3;
+        let history = (1..=seeded)
+            .map(|index| {
+                let mut message = stored.clone();
+                message["id"] = json!(format!("history-{index}"));
+                message["body"] = json!(marked(index));
+                message
+            })
+            .collect();
+        append_history(&root, history);
+        let mut broker = open_broker(&root, &key_hex(&key)).unwrap();
+        let mut connection = Connection::new();
+        assert_eq!(
+            broker.state_json()["messages"].as_array().unwrap().len(),
+            seeded + 1
+        );
+
+        let journal = root.join("journal.jsonl");
+        let mut refused = None;
+        for index in seeded + 1..seeded + 10 {
+            let before = fs::metadata(&journal).unwrap().len();
+            if let Some(error) = post(&mut broker, &mut connection, index).error {
+                assert_eq!(
+                    fs::metadata(&journal).unwrap().len(),
+                    before,
+                    "the refused post reached the journal"
+                );
+                refused = Some((index, error));
                 break;
             }
         }
-        let (index, code) = quota_error.expect("the bounded state quota should be reached");
+        let (index, error) = refused.expect("the bounded state quota should be reached");
         assert_eq!(
-            code, "quota_exceeded",
+            error.code, "quota_exceeded",
             "quota failed for an unexpected reason at {index}"
         );
-        let search = signed(
-            &mut broker,
-            &mut connection,
-            &key,
-            "quota-search",
-            "messages.search",
-            json!({"channel_id":channel,"query":"quota-marker-319-","limit":20}),
+        assert!(
+            error.message.contains("workspace logical state is full"),
+            "{}",
+            error.message
         );
         assert!(
-            search.error.is_none(),
-            "read after quota denial failed: {:?}",
-            search.error
+            index > seeded + 1,
+            "the replayed history alone was over the limit"
         );
-        assert!(search.result.unwrap()["messages"]
-            .as_array()
-            .unwrap()
-            .is_empty());
+        // The refused post would have passed the shipped limit: its message, and under 1 KiB
+        // for its idempotency result.
+        let kept = size(&broker.state_json());
+        assert!(
+            kept <= limit && kept + one + 1024 > limit,
+            "{kept} B held and {one} B refused, against a limit of {limit} B"
+        );
+        // Reading goes on: the last post under the limit is there, the refused one is not.
+        for (index, expected) in [(index - 1, 1), (index, 0)] {
+            let search = signed(
+                &mut broker,
+                &mut connection,
+                &key,
+                &format!("quota-search-{index}"),
+                "messages.search",
+                json!({"channel_id":channel,"query":format!("quota-marker-{index}-"),"limit":20}),
+            );
+            assert!(
+                search.error.is_none(),
+                "read after quota denial failed: {:?}",
+                search.error
+            );
+            assert_eq!(
+                search.result.unwrap()["messages"].as_array().unwrap().len(),
+                expected,
+                "quota-marker-{index}-"
+            );
+        }
     });
 }
 

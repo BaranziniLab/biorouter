@@ -78,9 +78,18 @@ FROM node:24-bookworm AS web-builder
 COPY --from=builder /build/rust.ready /tmp/rust.ready
 WORKDIR /build/ui/desktop
 COPY ui/desktop/ ./
+# Every file outside ui/desktop that the web build reads, each at its place in the
+# repository. scripts/check-docker-build.sh runs on every pull request, and its rule 3
+# fails when a source in ui/desktop reads a file that is not copied here.
 COPY crates/biorouter-mcp/src/a2ui/catalog.json /build/crates/biorouter-mcp/src/a2ui/catalog.json
 COPY crates/biorouter-mcp/src/autovisualiser/templates/ /build/crates/biorouter-mcp/src/autovisualiser/templates/
 COPY crates/biorouter-mcp/src/autovisualiser/legacy-leaflet.json /build/crates/biorouter-mcp/src/autovisualiser/legacy-leaflet.json
+COPY crates/biorouter-mcp/src/autovisualiser/figure/figure-core.mjs \
+     crates/biorouter-mcp/src/autovisualiser/figure/figure-style.json \
+     crates/biorouter-mcp/src/autovisualiser/figure/look.mjs \
+     crates/biorouter-mcp/src/autovisualiser/figure/look-adapters.json \
+     crates/biorouter-mcp/src/autovisualiser/figure/look-words.json \
+     /build/crates/biorouter-mcp/src/autovisualiser/figure/
 RUN npm ci && npm run build:web
 
 # Runtime stage - minimal Debian

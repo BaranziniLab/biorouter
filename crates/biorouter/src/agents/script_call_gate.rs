@@ -41,9 +41,12 @@
 //!
 //! # What is deliberately different from a direct call
 //!
-//! * **No loop guard.** The repetition inspector watches the MODEL's call stream
-//!   for a model repeating itself; a script's loop is the script doing its job,
-//!   and the `execute_code` call that contains it already passed the guard.
+//! * **No loop guard within a script.** The repetition inspector watches the
+//!   MODEL's call stream for a model repeating itself; a script's loop is the
+//!   script doing its job, and the `execute_code` call that contains it already
+//!   passed the guard. Across scripts there is one: a tool whose same failure
+//!   script after script handled is refused inside the next ones
+//!   ([`InnerToolStops`]), since the scripts themselves worked and stay allowed.
 //! * **No conversation history.** The one inspector that reads history is
 //!   sensitive-ops' criterion-5 provenance, and it reads it only to EXEMPT a
 //!   repository this session demonstrably created. Without history it exempts
@@ -128,9 +131,10 @@ use tokio_util::sync::CancellationToken;
 
 use crate::config::permission::PermissionLevel;
 use crate::config::{BioRouterMode, ModeHandle};
-use crate::conversation::message::ToolRequest;
+use crate::conversation::message::{Message, ToolRequest};
 use crate::conversation::tool_preview::ToolPreview;
 use crate::hooks::{HookDecision, HookEvent, HookPayload, HooksManager};
+use crate::observability::loop_safety::{self, LoopSafetyEvent, LoopSafetyKind};
 use crate::pending_user_action::{
     PendingUserAction, PendingUserActions, ToolApprovalRequest, UserActionOutcome,
     UserActionRequest,
@@ -140,7 +144,11 @@ use crate::permission::Permission;
 use crate::privacy::CallCapability;
 use crate::session::Session;
 use crate::tool_inspection::{InspectionResult, ToolInspectionManager};
+use crate::tool_monitor::{
+    stopped_inner_tools, FailureLoopConfig, StoppedInnerTool, FAILURE_LOOP_HARD_FINDING_ID,
+};
 
+use super::tool_errors::InnerRefusal;
 use super::tool_execution::{
     denied_response_text, CANCELLED_RESPONSE, DECLINED_RESPONSE, EXPIRED_RESPONSE,
     UNATTENDED_APPROVAL_RESPONSE,
@@ -316,6 +324,81 @@ impl ScriptCallRefusal {
             user_note,
         }
     }
+
+    /// Whether the call was refused by Biorouter itself or for want of a
+    /// person's approval. A new kind is Biorouter's own until it is named here.
+    pub(crate) fn refused(&self) -> InnerRefusal {
+        match self.kind {
+            "approval_declined"
+            | "approval_dismissed"
+            | "approval_expired"
+            | "approval_unavailable"
+            | "cancelled" => InnerRefusal::Approval,
+            REPEATED_FAILURE => InnerRefusal::Repeated,
+            _ => InnerRefusal::Guard,
+        }
+    }
+}
+
+/// [`ScriptCallRefusal::kind`] of a call to a tool the loop guard stopped.
+const REPEATED_FAILURE: &str = "repeated_failure";
+
+/// The tools that each chat's scripts may not call now
+/// ([`crate::tool_monitor::stopped_inner_tools`]).
+///
+/// The list comes from the conversation, which the judge does not have. The
+/// agent loop works it out before it dispatches a batch and
+/// [`ScriptCallGate::stopping`] takes it when the script is dispatched, which
+/// may be later, once a person has allowed the script.
+#[derive(Default)]
+pub(crate) struct InnerToolStops(Mutex<HashMap<String, Vec<StoppedInnerTool>>>);
+
+impl InnerToolStops {
+    /// Bring the list for `session_id` up to date with `messages`, when `batch`
+    /// is about to run a script.
+    pub(crate) fn refresh(
+        &self,
+        session_id: &str,
+        batch: &[ToolRequest],
+        messages: &[Message],
+        config: &FailureLoopConfig,
+    ) {
+        let runs_a_script = batch.iter().any(|request| {
+            request
+                .tool_call
+                .as_ref()
+                .is_ok_and(|call| super::code_execution_extension::is_execute_code_call(&call.name))
+        });
+        if !runs_a_script {
+            return;
+        }
+        let stopped = stopped_inner_tools(messages, config);
+        let mut chats = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = chats.remove(session_id).unwrap_or_default();
+        for stop in &stopped {
+            if !before.iter().any(|known| known.tool == stop.tool) {
+                loop_safety::emit(
+                    LoopSafetyEvent::new(LoopSafetyKind::RepetitionStop)
+                        .session(session_id)
+                        .tool(&stop.tool)
+                        .count(stop.streak)
+                        .finding_id(FAILURE_LOOP_HARD_FINDING_ID),
+                );
+            }
+        }
+        if !stopped.is_empty() {
+            chats.insert(session_id.to_string(), stopped);
+        }
+    }
+
+    pub(crate) fn for_session(&self, session_id: &str) -> Vec<StoppedInnerTool> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(session_id)
+            .cloned()
+            .unwrap_or_default()
+    }
 }
 
 /// Everything one `execute_code` call's judge needs, taken from the agent that
@@ -360,6 +443,9 @@ pub struct ScriptCallGate {
     /// body, below the point where the agent still has the pieces this gate is
     /// built from — see `Agent::dispatch_tool_call`.
     parking_permit: Mutex<Option<crate::agents::tool_dispatch_limits::DispatchPermitHandle>>,
+    /// The tools this script may not call: see [`InnerToolStops`]. Empty unless
+    /// the agent loop dispatched the script.
+    stopped: Vec<StoppedInnerTool>,
 }
 
 impl ScriptCallGate {
@@ -377,7 +463,14 @@ impl ScriptCallGate {
             hooks,
             sessions,
             parking_permit: Mutex::new(None),
+            stopped: Vec::new(),
         }
+    }
+
+    /// Refuse the script's calls to these tools.
+    pub(crate) fn stopping(mut self, stopped: Vec<StoppedInnerTool>) -> Self {
+        self.stopped = stopped;
+        self
     }
 
     /// Hand this judge the dispatch permit its `execute_code` call holds, so an
@@ -427,6 +520,15 @@ impl ScriptCallGate {
         risks: &ToolRiskRegistry,
         cancel: &CancellationToken,
     ) -> ScriptCallVerdict {
+        // First, so a stopped call neither runs the user's hooks nor asks a
+        // person about something that will not run.
+        if let Some(stop) = self.stopped.iter().find(|stop| stop.tool == call.name) {
+            return ScriptCallVerdict::Refuse(ScriptCallRefusal::new(
+                REPEATED_FAILURE,
+                stop.reason(),
+                stop.user_note(),
+            ));
+        }
         // Minted here so every exit below — refusals included — goes through the
         // drain, because every exit ran the user's hooks.
         let request_id = format!("script_call_{}", uuid::Uuid::new_v4());
@@ -1508,6 +1610,77 @@ mod tests {
             matches!(judge(&detached).await, ScriptCallVerdict::Run(_)),
             "a detached judge stopped following the agent's mode"
         );
+    }
+
+    /// A tool the loop guard stopped is refused before its hooks run or anyone
+    /// is asked, and only that tool is.
+    #[tokio::test]
+    async fn a_stopped_tool_is_refused_and_the_others_still_run() {
+        use super::test_support::{gate, shell_call};
+        use super::ScriptCallVerdict;
+        use crate::agents::tool_errors::InnerRefusal;
+        use crate::tool_monitor::{StopCause, StoppedInnerTool};
+
+        let dir = tempfile::TempDir::new().expect("a scratch directory");
+        let hooks = Arc::new(crate::hooks::HooksManager::new(Arc::new(
+            tokio::sync::Mutex::new(None),
+        )));
+        let (gate, _permissions) = gate(dir.path(), BioRouterMode::Auto, hooks, false).await;
+        let gate = gate.stopping(vec![StoppedInnerTool {
+            tool: SHELL.into(),
+            streak: 6,
+            cause: StopCause::NotApproved,
+        }]);
+        let risks = crate::permission::tool_risk::ToolRiskRegistry::new();
+        let cancel = CancellationToken::new();
+        let cap = crate::privacy::CallCapability::for_test_restricted();
+
+        let stopped = gate
+            .judge(shell_call("echo again"), cap, &risks, &cancel)
+            .await;
+        let ScriptCallVerdict::Refuse(refusal) = stopped else {
+            panic!("a stopped tool ran again");
+        };
+        assert_eq!(refusal.kind, "repeated_failure");
+        assert_eq!(refusal.refused(), InnerRefusal::Repeated);
+        assert!(refusal.message.contains("6 scripts in a row"));
+        assert!(refusal.message.contains("did not get it"));
+        assert!(refusal.user_note.contains("without approval"));
+
+        let mut other = shell_call("echo again");
+        other.name = "developer__analyze".into();
+        assert!(matches!(
+            gate.judge(other, cap, &risks, &cancel).await,
+            ScriptCallVerdict::Run(_)
+        ));
+        // A background check has no scripts behind it to count.
+        assert!(matches!(
+            gate.detached()
+                .judge(shell_call("echo again"), cap, &risks, &cancel)
+                .await,
+            ScriptCallVerdict::Run(_)
+        ));
+    }
+
+    /// Only a call a person was asked about, or could not be asked about, is
+    /// told apart as one that lacked approval.
+    #[test]
+    fn a_refusal_says_whether_a_person_was_needed() {
+        use crate::agents::tool_errors::InnerRefusal;
+
+        for (kind, refused) in [
+            ("approval_declined", InnerRefusal::Approval),
+            ("approval_dismissed", InnerRefusal::Approval),
+            ("approval_expired", InnerRefusal::Approval),
+            ("approval_unavailable", InnerRefusal::Approval),
+            ("cancelled", InnerRefusal::Approval),
+            ("permission_denied", InnerRefusal::Guard),
+            ("permission_unavailable", InnerRefusal::Guard),
+            ("hook_denied", InnerRefusal::Guard),
+        ] {
+            let refusal = super::ScriptCallRefusal::new(kind, "no", "no");
+            assert_eq!(refusal.refused(), refused, "{kind}");
+        }
     }
 
     /// The other answer on the same card: a denial comes back INTO the script

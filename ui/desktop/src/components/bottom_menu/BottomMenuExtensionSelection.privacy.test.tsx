@@ -1,8 +1,9 @@
 import * as React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ExtensionsPanel, useExtensionPicker } from './BottomMenuExtensionSelection';
 import { EXTENSIONS_COPY } from './copy';
+import { rememberPrivateExtensionKeys } from '../baam/privateSet';
 
 /**
  * The extensions list as the Tools chip holds it (spec 3.7). The session tier
@@ -155,6 +156,28 @@ describe('BottomMenuExtensionSelection — the pairing, not the extension', () =
     fireEvent.click(item);
     expect(mocks.addToAgent).not.toHaveBeenCalled();
     expect(mocks.removeFromAgent).not.toHaveBeenCalled();
+  });
+
+  // Only the catalog calls this one private, and the daemon keeps its own copy of the catalog. The
+  // row still cannot be switched here, but nothing shows the daemon refuses the extension.
+  it('does not call an extension only the catalog marks private unavailable', async () => {
+    rememberPrivateExtensionKeys(['example']);
+    onTestFinished(() => localStorage.clear());
+    render(<BottomMenuExtensionSelection sessionId="s1" privacyTier="public" />);
+    await openMenu();
+
+    const item = screen.getByText('example').closest('[role="option"]')!;
+    await waitFor(() => expect(item).toHaveAttribute('aria-disabled', 'true'));
+    expect(item).toHaveTextContent('Private · unverified (public model)');
+    expect(item).not.toHaveTextContent(/unavailable/i);
+    expect(item).toHaveAttribute(
+      'aria-description',
+      'Biorouter can’t confirm that access is limited to private models. Switch to a private model to change it here.'
+    );
+
+    const compiled = screen.getByText('UCSF OMOP').closest('[role="option"]')!;
+    expect(compiled).toHaveTextContent(EXTENSIONS_COPY.pairingRefused);
+    expect(compiled).toHaveAttribute('aria-description', EXTENSIONS_COPY.pairingRefusedReason);
   });
 
   it('leaves every other extension alone in the same chat', async () => {

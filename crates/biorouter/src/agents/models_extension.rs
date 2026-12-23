@@ -432,6 +432,8 @@ impl McpClientTrait for ModelsClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::extension_manager::GuardRefusal;
+    use crate::agents::tool_errors::InnerRefusal;
 
     fn standing(persons_chat: bool, host: bool, changes: bool) -> ModelsToolStanding {
         ModelsToolStanding {
@@ -560,10 +562,18 @@ mod tests {
                             Some(RAN),
                             "{what} {tool}"
                         ),
-                        Err(refusal) if !theirs => assert!(
-                            [NO_HOST, NOT_A_PERSONS_CHAT].contains(&refusal.to_string().as_str()),
-                            "{what} {tool}: {refusal}"
-                        ),
+                        Err(refusal) if !theirs => {
+                            assert!(
+                                [NO_HOST, NOT_A_PERSONS_CHAT]
+                                    .contains(&refusal.to_string().as_str()),
+                                "{what} {tool}: {refusal}"
+                            );
+                            assert_eq!(
+                                GuardRefusal::refused(&refusal),
+                                Some(InnerRefusal::Guard),
+                                "{what} {tool}"
+                            );
+                        }
                         other => panic!("{what} {tool}: {other:?}"),
                     }
                 }

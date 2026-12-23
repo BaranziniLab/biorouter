@@ -1,5 +1,7 @@
 //! Rendering, paging, search and the static tier rule.
 
+use std::sync::Arc;
+
 use serde_json::{json, Value};
 
 use super::effective::{Effective, Source};
@@ -730,6 +732,64 @@ fn a_keyed_family_leads_with_its_best_keys_address_and_level() {
     }
 }
 
+type SearchFixture = Arc<super::search::SearchResult<'static>>;
+
+fn corpus_search(query: &str, tools: &[String]) -> SearchFixture {
+    use std::collections::BTreeMap;
+    use std::sync::{Mutex, OnceLock};
+
+    type Slot = Arc<OnceLock<SearchFixture>>;
+    static RESULTS: Mutex<BTreeMap<String, Slot>> = Mutex::new(BTreeMap::new());
+
+    // These four corpora use the same immutable registry with no area or mode filter.
+    // A chat's tools affect both ranking and key order, so always search those afresh.
+    if !tools.is_empty() {
+        return Arc::new(search(registry(), query, tools));
+    }
+    let slot = {
+        let mut results = RESULTS.lock().unwrap();
+        Arc::clone(results.entry(query.to_owned()).or_default())
+    };
+    Arc::clone(slot.get_or_init(|| Arc::new(search(registry(), query, &[]))))
+}
+
+#[test]
+fn corpus_search_shares_only_identical_queries_without_tools() {
+    let registry = registry();
+    let tools = preview_7_tools();
+    for (query, offered) in [
+        ("shell permission", &[][..]),
+        ("shell permission", &tools[..]),
+        ("quiet mode tool output", &[][..]),
+        ("quiet mode streaming", &[][..]),
+        ("dark mode", &[][..]),
+        ("terminal", &[][..]),
+        ("zzzzzzzzzz", &[][..]),
+    ] {
+        let direct = search(registry, query, offered);
+        let result = corpus_search(query, offered);
+        let again = corpus_search(query, offered);
+        assert_eq!(Arc::ptr_eq(&result, &again), offered.is_empty(), "{query}");
+        assert_eq!(result.total, direct.total);
+        assert_eq!(result.closest_areas, direct.closest_areas);
+        assert_eq!(result.more_in, direct.more_in);
+        assert_eq!(result.hits.len(), direct.hits.len());
+        for (hit, expected) in result.hits.iter().zip(&direct.hits) {
+            assert!(std::ptr::eq(hit.entry, expected.entry));
+            assert_eq!(hit.keys, expected.keys);
+            assert_eq!(hit.value, expected.value);
+        }
+        assert_eq!(
+            search_answer(registry, query, &result, &defaults),
+            search_answer(registry, query, &direct, &defaults)
+        );
+    }
+    assert!(!Arc::ptr_eq(
+        &corpus_search("dark mode", &[]),
+        &corpus_search(" Dark mode ", &[])
+    ));
+}
+
 /// Preview 7, strong E04: no search answer names a keyed family without an `id[key]` address,
 /// whatever was asked, with the chat's tools or none. With no key matched, the address is
 /// `id[<tool>]`.
@@ -764,9 +824,11 @@ fn no_search_line_names_a_keyed_family_without_a_key() {
     let tools = preview_7_tools();
     let mut keyed_lines = 0;
     let mut bad = Vec::new();
-    for offered in [&[][..], &tools[..]] {
+    // Run the tool roster while the other tests fill the empty-roster results.
+    let mut with_tools = Vec::new();
+    for (offered, issues) in [(&tools[..], &mut with_tools), (&[][..], &mut bad)] {
         for query in &queries {
-            let result = search(registry, query, offered);
+            let result = corpus_search(query, offered);
             let text = search_answer(registry, query, &result, &defaults);
             for line in text.lines() {
                 let lead = line.split(" | ").next().unwrap_or_default();
@@ -779,11 +841,12 @@ fn no_search_line_names_a_keyed_family_without_a_key() {
                     .strip_prefix(&format!("{id}["))
                     .and_then(|rest| rest.strip_suffix(']'));
                 if key.is_none_or(str::is_empty) {
-                    bad.push(format!("`{query}`: {line}"));
+                    issues.push(format!("`{query}`: {line}"));
                 }
             }
         }
     }
+    bad.extend(with_tools);
     assert!(keyed_lines > 100, "{keyed_lines}");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
     // An area's listing addresses its families the same way.
@@ -952,7 +1015,7 @@ fn every_entry_is_found_by_its_label() {
     let registry = registry();
     let mut misses = Vec::new();
     for entry in &registry.settings {
-        let hits: Vec<String> = search(registry, &entry.label, &[])
+        let hits: Vec<String> = corpus_search(&entry.label, &[])
             .hits
             .iter()
             .take(3)
@@ -1170,7 +1233,7 @@ fn settings_search_gold() {
         }
     }
     let top_3 = |query: &str| -> Vec<String> {
-        search(registry, query, &[])
+        corpus_search(query, &[])
             .hits
             .iter()
             .take(3)
@@ -1263,7 +1326,7 @@ fn settings_search_paraphrases() {
     let mut misses = Vec::new();
     for Phrase { phrase, in_top_3 } in &phrases {
         assert!(registry.entry(in_top_3).is_some(), "{in_top_3}");
-        let hits: Vec<String> = search(registry, phrase, &[])
+        let hits: Vec<String> = corpus_search(phrase, &[])
             .hits
             .iter()
             .take(3)

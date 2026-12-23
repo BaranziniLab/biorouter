@@ -1978,11 +1978,13 @@ Launch Biorouter as an Agent Client Protocol (ACP) server. The client normally s
 ```bash
 biorouter acp                              # default profile extensions
 biorouter acp --with-builtin developer     # add a named builtin
+biorouter acp --only-extensions developer,todo  # only these of the enabled extensions
 biorouter acp --extensions client-only     # use the client's MCP servers only
 ```
 
 - `--extensions profile` (default over stdio) loads enabled profile extensions. Supply additional builtin names as a comma-separated list with `--with-builtin`.
-- `--extensions client-only` skips profile extensions. Supply the full MCP server list on each `session/new` and `session/load`. An empty list requests no tools. This mode conflicts with `--with-builtin` and `--ws`.
+- `--only-extensions NAMES` loads only the listed ones of your enabled extensions, comma-separated. Built-in capabilities such as `workspace` and `skills` count too. The agent cannot add one that is not listed. An empty value loads none, and an unknown name stops the launch. `/loop` and `/schedule` are not available, because a scheduled run loads all enabled extensions. It conflicts with `--with-builtin` and `--ws`.
+- `--extensions client-only` skips profile extensions. Supply the full MCP server list on each `session/new` and `session/load`. An empty list requests no tools. `/loop` and `/schedule` are not available. This mode conflicts with `--only-extensions`, `--with-builtin` and `--ws`.
 - `--ws [ADDR]` selects the separate WebSocket transport (default address `127.0.0.1:11577`). WebSocket restrictions still apply, including the ban on client-supplied stdio MCP servers.
 
 See the [ACP v1 stdio contract](../integrations/acp.md) for request examples, capability checks and migration guidance.

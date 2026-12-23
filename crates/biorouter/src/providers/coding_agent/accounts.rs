@@ -932,7 +932,7 @@ mod tests {
     #[cfg(unix)]
     mod fake_cli {
         use super::super::*;
-        use std::os::unix::fs::PermissionsExt;
+        use crate::test_sandbox::write_executable;
 
         /// A `claude` that answers `auth status` from a `signed-in` file in
         /// `CLAUDE_CONFIG_DIR` (naming `$REPORTED_DIR` as its folder when set),
@@ -958,8 +958,7 @@ exit 2
 "#,
                 log = dir.join("calls").display()
             );
-            std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_executable(&path, script, 0o755);
             path
         }
 
@@ -983,8 +982,7 @@ exit 2
 "#,
                 log = dir.join("calls").display()
             );
-            std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            write_executable(&path, script, 0o755);
             path
         }
 

@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 mod analysis;
 
+use crate::agents::extension_manager::GuardRefusal;
 use crate::pending_user_action::{
     FolderAccessRequest, PendingUserActions, UserActionOutcome, UserActionRequest,
 };
@@ -255,6 +256,29 @@ pub(crate) fn authorization_required(folder: &Path, access: AccessMode, reason: 
             "recovery": "Open this chat in an interactive desktop or terminal and approve the specific folder. Do not bypass this decision with shell or computer tools.",
         })),
     )
+}
+
+/// The refusal over ACP, whose client cannot approve a folder. Approving it elsewhere would not
+/// reach this chat, so the words name what does work.
+fn refused_over_acp(folder: &Path, access: AccessMode, cwd: &Path) -> ErrorData {
+    let recovery = format!(
+        "This client cannot approve a folder outside the chat's own, {}. Ask the user to open a chat in the folder they need, or to do this step in the Biorouter app or a terminal. Do not try another tool to get around this.",
+        cwd.display()
+    );
+    let mut error = authorization_required(folder, access, &recovery);
+    if let Some(data) = &mut error.data {
+        data["recovery"] = recovery.into();
+    }
+    error
+}
+
+/// Whether `error` is an [`authorization_required`] one.
+pub(crate) fn needed_authorization(error: &ErrorData) -> bool {
+    error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("code"))
+        .is_some_and(|code| code == "authorization_required")
 }
 
 fn existing_containing_folder(path: &Path) -> std::io::Result<PathBuf> {
@@ -787,6 +811,9 @@ impl FolderAccessManager {
         if self.folder_declined_this_turn(session_id, folder) {
             return Err(authorization_required(folder, access, "Access was not approved for this folder during the current turn. Do not ask again or broaden the request.").into());
         }
+        if crate::user_surface::host_is_acp() {
+            return Err(refused_over_acp(folder, access, cwd).into());
+        }
         if crate::user_surface::no_human_surface() {
             return Err(authorization_required(
                 folder,
@@ -956,8 +983,8 @@ impl FolderAccessManager {
             scoped_enabled,
             tree: None,
         };
-        validate_plan(plan, &unplaced)?;
-        validate_plan(&actual_plan, &unplaced)?;
+        validate_plan(plan, &unplaced).map_err(GuardRefusal::mark)?;
+        validate_plan(&actual_plan, &unplaced).map_err(GuardRefusal::mark)?;
         let mut roots = self.roots(session_id, cwd)?;
         if let Some(filesystem) = self.skill_read_root() {
             roots.push(RootGrant::new(filesystem, AccessMode::Read));
@@ -1130,7 +1157,8 @@ impl FolderAccessManager {
                     ],
                 },
                 context,
-            )?;
+            )
+            .map_err(GuardRefusal::mark)?;
             let folder = existing_containing_folder(&target.actual)?;
             external_folders.insert(folder.clone());
             anyhow::ensure!(

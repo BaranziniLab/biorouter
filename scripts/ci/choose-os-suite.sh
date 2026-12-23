@@ -32,6 +32,7 @@
 # it, and the full suite runs again on main after merge. Integration test files
 # (crates/*/tests/) never select the suite: the few that run on macOS or
 # Windows run in the subset as well, and the rest run on ubuntu only.
+# scripts/ci/test-choose-os-suite.sh, in the `guards` job, holds every rule here.
 set -euo pipefail
 
 os="${1:?usage: choose-os-suite.sh windows|macos}"
@@ -67,7 +68,9 @@ esac
 head="${CHOOSE_SUITE_HEAD:-HEAD}"
 base=$(git rev-parse -q --verify "${CHOOSE_SUITE_BASE:-HEAD^1}") \
   || decide true "the checkout holds no base commit to diff against"
-files=$(git diff --name-only "$base" "$head")
+# `--no-renames` lists both ends of a move.
+files=$(git -c core.quotePath=false diff --name-only --no-renames "$base" "$head") \
+  || decide true "the change cannot be read"
 [ -n "$files" ] || decide true "the change lists no files"
 
 hits=()
@@ -81,10 +84,9 @@ while IFS= read -r f; do
     hits+=("$f (path)")
   elif grep -qE "$deps_re" <<<"$f"; then
     hits+=("$f (dependencies or toolchain)")
-  # `grep -E >/dev/null`, not `grep -q`: under pipefail an early exit can
-  # SIGPIPE `git diff` on a large diff and turn a match into a miss.
-  elif [[ "$f" == *.rs ]] && git diff -U3 "$base" "$head" -- "$f" | grep -E "$code_re" >/dev/null; then
-    hits+=("$f (cfg in the change)")
+  elif [[ "$f" == *.rs ]]; then
+    hunks=$(git diff -U3 "$base" "$head" -- "$f") || decide true "the change to $f cannot be read"
+    if grep -qE "$code_re" <<<"$hunks"; then hits+=("$f (cfg in the change)"); fi
   fi
 done <<<"$files"
 

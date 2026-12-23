@@ -58,22 +58,22 @@ The default request includes brief figure routing. The model can ask for a speci
 
 | Roster | OS | Total | System | Tools | Tool count |
 | --- | --- | --- | --- | --- | --- |
-| `cli-default` | macOS | 28,206 | 9,857 | 18,349 | 21 |
-| `cli-default` | Linux | 28,205 | 9,856 | 18,349 | 21 |
-| `cli-default` | Windows | 28,160 | 9,811 | 18,349 | 21 |
-| `cli-small-local` | macOS | 28,661 | 10,469 | 18,192 | 20 |
-| `cli-small-local` | Linux | 28,660 | 10,468 | 18,192 | 20 |
-| `cli-small-local` | Windows | 28,615 | 10,423 | 18,192 | 20 |
+| `cli-default` | macOS | 28,230 | 9,857 | 18,373 | 21 |
+| `cli-default` | Linux | 28,229 | 9,856 | 18,373 | 21 |
+| `cli-default` | Windows | 28,184 | 9,811 | 18,373 | 21 |
+| `cli-small-local` | macOS | 28,685 | 10,469 | 18,216 | 20 |
+| `cli-small-local` | Linux | 28,684 | 10,468 | 18,216 | 20 |
+| `cli-small-local` | Windows | 28,639 | 10,423 | 18,216 | 20 |
 | `cli-code-execution-off` | macOS | 46,857 | 9,310 | 37,547 | 82 |
 | `cli-code-execution-off` | Linux | 46,856 | 9,309 | 37,547 | 82 |
 | `cli-code-execution-off` | Windows | 46,811 | 9,264 | 37,547 | 82 |
-| `desktop` | macOS | 39,127 | 13,095 | 26,032 | 60 |
-| `desktop` | Linux | 39,126 | 13,094 | 26,032 | 60 |
-| `desktop` | Windows | 39,080 | 13,048 | 26,032 | 60 |
-| `desktop-copilot-not-allowed` | macOS | 35,955 | 12,592 | 23,363 | 47 |
-| `desktop-copilot-not-allowed` | Linux | 35,954 | 12,591 | 23,363 | 47 |
-| `desktop-copilot-not-allowed` | Windows | 35,908 | 12,545 | 23,363 | 47 |
-| `subagent` | all three | 15,536 | 2,324 | 13,212 | 32 |
+| `desktop` | macOS | 39,151 | 13,095 | 26,056 | 60 |
+| `desktop` | Linux | 39,150 | 13,094 | 26,056 | 60 |
+| `desktop` | Windows | 39,104 | 13,048 | 26,056 | 60 |
+| `desktop-copilot-not-allowed` | macOS | 35,979 | 12,592 | 23,387 | 47 |
+| `desktop-copilot-not-allowed` | Linux | 35,978 | 12,591 | 23,387 | 47 |
+| `desktop-copilot-not-allowed` | Windows | 35,932 | 12,545 | 23,387 | 47 |
+| `subagent` | all three | 15,560 | 2,324 | 13,236 | 32 |
 
 The small-local variant intentionally omits the `context` tool. It keeps extra instructions for finding project guidance and handling large outputs. The CLI and the desktop without a Copilot grant carry the guidance for an unavailable Biorouter Copilot. On an authorized desktop, browser instructions depend on the effective tool list. Code Execution changes which tools are available directly. Tool families combine related operations after permission filtering.
 
@@ -105,7 +105,7 @@ Say in the commit message which blocks moved and by how much. Growth needs a rea
 ## Where CI runs it
 
 - **Linux, on every pull request:** the four binaries are ordinary integration binaries, so the `integration (ubuntu, N/3)` shards run them in the offline step. A Linux section that is out of date fails a pull request's required check.
-- **macOS and Windows, on the full suite:** the step "cargo test (first-request budget)" in the macOS and Windows test jobs (`.github/workflows/rust.yml:1271` and `:1417`) runs only when `steps.suite.outputs.full == 'true'`: on `main`, nightly, on dispatch and on a pull request labelled `ci:full`.
+- **macOS and Windows, on the full suite:** the step "cargo test (first-request budget)" in the macOS and Windows test jobs of `.github/workflows/rust.yml` runs only when `steps.suite.outputs.full == 'true'`: on `main`, nightly, on dispatch and on a pull request labelled `ci:full`.
 
 That split is why a pull request that changes the prompt, an instruction or a tool description should carry `ci:full`: without it the Linux section is checked before the merge and the macOS and Windows sections only after it, on `main`. `every_os_with_ceilings_runs_the_budget_binaries_in_ci` (`first_request_budget_checks.rs:534`) reads `rust.yml` and fails when an OS family with ceilings is not run there: on Linux, when the offline step's exclusion table names a budget binary; on macOS and Windows, when their test job has no step naming each binary with `--test`. A new `tests/first_request_budget*.rs` is held by the same check the day it lands.
 

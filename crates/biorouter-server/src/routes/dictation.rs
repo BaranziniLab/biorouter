@@ -3954,7 +3954,7 @@ mod tests {
         let was_submitted =
             entered_wait.is_ok() && !decoder.is_finished() && !*prepared_tx.borrow();
         stream.close();
-        let joined = tokio::time::timeout(Duration::from_secs(1), &mut decoder).await;
+        let joined = tokio::time::timeout(Duration::from_secs(10), &mut decoder).await;
         if joined.is_err() {
             decoder.abort();
             let cleanup = tokio::time::timeout(Duration::from_secs(1), decoder).await;

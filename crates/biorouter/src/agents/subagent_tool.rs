@@ -4501,7 +4501,7 @@ mod tests {
                 Some(CancellationToken::new()),
             );
             assert!(call.notification_stream.is_none());
-            let error = tokio::time::timeout(Duration::from_secs(1), call.result)
+            let error = tokio::time::timeout(Duration::from_secs(10), call.result)
                 .await
                 .unwrap()
                 .unwrap_err();

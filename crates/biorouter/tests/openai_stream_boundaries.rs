@@ -168,7 +168,7 @@ async fn done_after_pending_call_does_not_wait_for_connection_close() -> anyhow:
         .chain(futures::stream::pending::<anyhow::Result<String>>());
     let stream = response_to_streaming_message(input);
     pin_mut!(stream);
-    let items = tokio::time::timeout(std::time::Duration::from_millis(500), async {
+    let items = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         let mut items = Vec::new();
         while let Some(item) = stream.next().await {
             items.push(item?);

@@ -22,14 +22,23 @@ use biorouter::session::session_manager::{SessionManager, SessionType};
 use futures::{sink::SinkExt, stream::StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::{net::ToSocketAddrs, sync::Arc};
 use tokio::sync::{Mutex, RwLock};
+use tokio_util::sync::CancellationToken;
 use tower_http::cors::CorsLayer;
 use tracing::error;
 use webbrowser;
 
-type CancellationStore = Arc<RwLock<std::collections::HashMap<String, tokio::task::AbortHandle>>>;
+/// A chat's running turn, for the page's Cancel.
+#[derive(Default)]
+struct RunningTurn {
+    cancel: CancellationToken,
+    /// Tripped once the turn is over and has stored what it leaves in the chat.
+    ended: CancellationToken,
+}
+
+type CancellationStore = Arc<RwLock<HashMap<String, Arc<RunningTurn>>>>;
 
 #[derive(Clone)]
 struct AppState {
@@ -333,7 +342,7 @@ pub async fn handle_web(
 
     let state = AppState {
         agent: Arc::new(agent),
-        cancellations: Arc::new(RwLock::new(std::collections::HashMap::new())),
+        cancellations: Arc::default(),
         auth_token: auth_token.clone(),
         ws_token,
         started_here: Arc::default(),
@@ -782,45 +791,47 @@ async fn handle_user_message(
         return;
     }
 
+    let turn = Arc::new(RunningTurn::default());
+    {
+        let mut cancellations = state.cancellations.write().await;
+        cancellations.insert(session_id.clone(), turn.clone());
+    }
+
     let agent = state.agent.clone();
     let session_id_clone = session_id.clone();
+    let cancel = turn.cancel.clone();
 
     let task_handle = tokio::spawn(async move {
-        let result = process_message_streaming(&agent, session_id_clone, content, sender).await;
+        let result =
+            process_message_streaming(&agent, session_id_clone, content, sender, cancel).await;
 
         if let Err(e) = result {
             error!("Error processing message: {}", error_kind(&e));
         }
     });
 
-    {
-        let mut cancellations = state.cancellations.write().await;
-        cancellations.insert(session_id.clone(), task_handle.abort_handle());
-    }
-
-    let cancellations_for_cleanup = state.cancellations.clone();
-    let session_id_for_cleanup = session_id;
+    let cancellations = state.cancellations.clone();
 
     tokio::spawn(async move {
         if let Err(e) = task_handle.await {
-            if e.is_cancelled() {
-                tracing::debug!("Task was cancelled");
-            } else {
-                error!("Task error: {}", task_error(&e));
-            }
+            error!("Task error: {}", task_error(&e));
         }
 
-        let mut cancellations = cancellations_for_cleanup.write().await;
-        cancellations.remove(&session_id_for_cleanup);
+        let mut cancellations = cancellations.write().await;
+        // A later message in the same chat has an entry of its own.
+        if matches!(cancellations.get(&session_id), Some(current) if Arc::ptr_eq(current, &turn)) {
+            cancellations.remove(&session_id);
+        }
+        turn.ended.cancel();
     });
 }
 
 /// ⚠ **Gated, even though the map it reads can only hold chats the gate already
-/// admitted.** A handle lands in `cancellations` only after
+/// admitted.** A turn lands in `cancellations` only after
 /// [`handle_user_message`] passed [`turn_reach`], so a cancel naming an
-/// unreachable chat could never abort anything it was not already allowed to.
-/// What it *could* do is answer: the old code replied `Cancelled` when a handle
-/// existed and said nothing when it did not, which is one bit about a chat the
+/// unreachable chat could never stop anything it was not already allowed to.
+/// What it *could* do is answer: the old code replied `Cancelled` when a turn
+/// ran and said nothing when none did, which is one bit about a chat the
 /// sender may not reach. Judging it first also makes the property this file
 /// wants a flat one — **every socket message that names a chat is judged before
 /// the chat is touched** — rather than a claim that has to be re-derived from
@@ -842,13 +853,13 @@ async fn handle_cancel_message(
         return;
     }
 
-    let abort_handle = {
-        let mut cancellations = state.cancellations.write().await;
-        cancellations.remove(&session_id)
-    };
+    let turn = state.cancellations.read().await.get(&session_id).cloned();
 
-    if let Some(handle) = abort_handle {
-        handle.abort();
+    if let Some(turn) = turn {
+        turn.cancel.cancel();
+        // The page takes the next message once it is answered, and that message follows the
+        // cancel note.
+        turn.ended.cancelled().await;
 
         let mut sender = sender.lock().await;
         let _ = sender
@@ -868,6 +879,7 @@ async fn process_message_streaming(
     session_id: String,
     content: String,
     sender: Arc<Mutex<futures::stream::SplitSink<WebSocket, Message>>>,
+    cancel: CancellationToken,
 ) -> Result<()> {
     use biorouter::agents::SessionConfig;
 
@@ -907,75 +919,29 @@ async fn process_message_streaming(
         reasoning_effort: None,
     };
 
-    match agent.reply(user_message, session_config, None).await {
-        Ok(mut stream) => {
-            while let Some(result) = stream.next().await {
-                match result {
-                    Ok(AgentEvent::Message(message)) => {
-                        process_agent_message(&message, &sender, agent).await;
-                    }
-                    Ok(AgentEvent::HistoryReplaced(_)) => {
-                        tracing::info!("History replaced, compacting happened in reply");
-                    }
-                    Ok(AgentEvent::McpNotification(_)) => {
-                        tracing::info!("Received MCP notification in web interface");
-                    }
-                    Ok(AgentEvent::ModelChange { model, mode }) => {
-                        tracing::info!("Model changed to {} in {} mode", model, mode);
-                    }
-                    // Issue #56 Gate B: what this turn ran on, and how the chat
-                    // is classified. Logged rather than sent: the web bridge's
-                    // frame vocabulary is the transcript, and a browser session
-                    // cannot change its model anyway (SD-1), so there is no wrong
-                    // choice on screen for it to correct.
-                    //
-                    // ⚠ `debug!`, not `info!`. The frame arrives on every turn
-                    // now, so an `info!` line naming a binding nothing can change
-                    // would be one log line per turn, forever, saying what the
-                    // start-up banner already said.
-                    Ok(AgentEvent::PrivacyProviderPinned {
-                        provider,
-                        model,
-                        privacy_tier,
-                        ..
-                    }) => {
-                        tracing::debug!(
-                            "Turn ran on {provider} / {model} (chat classified {privacy_tier:?})"
-                        );
-                    }
-                    // BR-52: the web bridge reads token counts from the session
-                    // row when it needs them, so the carried snapshot is a no-op here.
-                    Ok(AgentEvent::TokenUsage(_)) => {}
-                    // Advisory pending tool-call UI hint; the web bridge renders
-                    // authoritative messages only.
-                    Ok(AgentEvent::ToolCallPending(_)) => {}
-                    Ok(AgentEvent::ToolCallsRetracted { .. } | AgentEvent::SteerWaiting { .. }) => {
-                    }
-                    // #59: persisted-id bookkeeping; not part of the web transcript.
-                    Ok(AgentEvent::MessagesPersisted(_)) => {}
-                    Ok(AgentEvent::TurnAborted { code, message }) => {
-                        // The turn ended without doing its work — report it as an
-                        // error rather than letting the stream finish normally.
-                        // The preceding Message has already preserved the
-                        // human-readable explanation for the user.
-                        error!(abort = code.wire_code(), "Turn aborted");
-                        send_error(&sender, &format!("{}: {message}", code.wire_code())).await;
-                        return Err(TurnFailed::new(code, message).into());
-                    }
-                    Err(e) => {
-                        error!("Error in message stream: {}", error_kind(&e));
-                        send_error(&sender, &format!("Error: {}", e)).await;
-                        return Err(e);
-                    }
-                }
-            }
-        }
+    let mut stream = match agent
+        .reply(user_message, session_config, Some(cancel.clone()))
+        .await
+    {
+        Ok(stream) => stream,
         Err(e) => {
             error!("Error calling agent: {}", error_kind(&e));
             send_error(&sender, &format!("Error: {}", e)).await;
             return Err(e);
         }
-    }
+    };
+    let ended = tokio::select! {
+        biased;
+        () = cancel.cancelled() => None,
+        ended = relay_reply(&mut stream, &sender, agent) => Some(ended),
+    };
+    drop(stream);
+    let Some(ended) = ended else {
+        // The person canceled the turn. The page is told by `handle_cancel_message`.
+        agent.record_turn_stopped(&session.id).await;
+        return Ok(());
+    };
+    ended?;
 
     let mut sender = sender.lock().await;
     let _ = sender
@@ -988,6 +954,74 @@ async fn process_message_streaming(
         ))
         .await;
 
+    Ok(())
+}
+
+/// Send the page what a turn yields, until it ends.
+async fn relay_reply(
+    stream: &mut futures::stream::BoxStream<'_, Result<AgentEvent>>,
+    sender: &Arc<Mutex<futures::stream::SplitSink<WebSocket, Message>>>,
+    agent: &Agent,
+) -> Result<()> {
+    while let Some(result) = stream.next().await {
+        match result {
+            Ok(AgentEvent::Message(message)) => {
+                process_agent_message(&message, sender, agent).await;
+            }
+            Ok(AgentEvent::HistoryReplaced(_)) => {
+                tracing::info!("History replaced, compacting happened in reply");
+            }
+            Ok(AgentEvent::McpNotification(_)) => {
+                tracing::info!("Received MCP notification in web interface");
+            }
+            Ok(AgentEvent::ModelChange { model, mode }) => {
+                tracing::info!("Model changed to {} in {} mode", model, mode);
+            }
+            // Issue #56 Gate B: what this turn ran on, and how the chat
+            // is classified. Logged rather than sent: the web bridge's
+            // frame vocabulary is the transcript, and a browser session
+            // cannot change its model anyway (SD-1), so there is no wrong
+            // choice on screen for it to correct.
+            //
+            // ⚠ `debug!`, not `info!`. The frame arrives on every turn
+            // now, so an `info!` line naming a binding nothing can change
+            // would be one log line per turn, forever, saying what the
+            // start-up banner already said.
+            Ok(AgentEvent::PrivacyProviderPinned {
+                provider,
+                model,
+                privacy_tier,
+                ..
+            }) => {
+                tracing::debug!(
+                    "Turn ran on {provider} / {model} (chat classified {privacy_tier:?})"
+                );
+            }
+            // BR-52: the web bridge reads token counts from the session
+            // row when it needs them, so the carried snapshot is a no-op here.
+            Ok(AgentEvent::TokenUsage(_)) => {}
+            // Advisory pending tool-call UI hint; the web bridge renders
+            // authoritative messages only.
+            Ok(AgentEvent::ToolCallPending(_)) => {}
+            Ok(AgentEvent::ToolCallsRetracted { .. } | AgentEvent::SteerWaiting { .. }) => {}
+            // #59: persisted-id bookkeeping; not part of the web transcript.
+            Ok(AgentEvent::MessagesPersisted(_)) => {}
+            Ok(AgentEvent::TurnAborted { code, message }) => {
+                // The turn ended without doing its work — report it as an
+                // error rather than letting the stream finish normally.
+                // The preceding Message has already preserved the
+                // human-readable explanation for the user.
+                error!(abort = code.wire_code(), "Turn aborted");
+                send_error(sender, &format!("{}: {message}", code.wire_code())).await;
+                return Err(TurnFailed::new(code, message).into());
+            }
+            Err(e) => {
+                error!("Error in message stream: {}", error_kind(&e));
+                send_error(sender, &format!("Error: {}", e)).await;
+                return Err(e);
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1095,9 +1129,13 @@ async fn send_error(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use biorouter::agents::stopped_turn::TURN_STOPPED_NOTICE;
     use biorouter::agents::AgentConfig;
     use biorouter::config::permission::PermissionManager;
     use biorouter::config::BioRouterMode;
+    use biorouter::model::ModelConfig;
+    use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage, Usage};
+    use biorouter::providers::errors::ProviderError;
     use serde_json::json;
     use std::net::SocketAddr;
     use std::time::Duration;
@@ -1559,6 +1597,7 @@ mod tests {
     /// these tests tell an admitted message from a refused one without a model.
     struct TestServer {
         addr: SocketAddr,
+        agent: Arc<Agent>,
         manager: Arc<SessionManager>,
         _store: tempfile::TempDir,
     }
@@ -1577,14 +1616,14 @@ mod tests {
             let store = tempfile::tempdir().unwrap();
             let manager = Arc::new(SessionManager::new(store.path().to_path_buf()));
             // As `create_agent` builds it: shared, so it never folds.
-            let agent = Agent::with_config_shared(AgentConfig::new(
+            let agent = Arc::new(Agent::with_config_shared(AgentConfig::new(
                 Arc::clone(&manager),
                 PermissionManager::instance(),
                 None,
                 BioRouterMode::Auto,
-            ));
+            )));
             let state = AppState {
-                agent: Arc::new(agent),
+                agent: Arc::clone(&agent),
                 cancellations: Arc::default(),
                 auth_token: None,
                 ws_token: ws_token.to_string(),
@@ -1597,6 +1636,7 @@ mod tests {
             tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
             Self {
                 addr,
+                agent,
                 manager,
                 _store: store,
             }
@@ -1747,16 +1787,37 @@ mod tests {
         }
 
         async fn send_frame(&self, message: serde_json::Value) -> serde_json::Value {
+            let mut page = self.open_page().await;
+            page.say(message).await;
+            page.hear().await
+        }
+
+        async fn open_page(&self) -> Page {
             let url = format!("ws://{}/ws?token={WS_TOKEN}", self.addr);
-            let (mut socket, _) = tokio_tungstenite::connect_async(url)
+            let (socket, _) = tokio_tungstenite::connect_async(url)
                 .await
                 .expect("the socket accepts the page's own token");
-            socket
-                .send(Frame::Text(message.to_string().into()))
-                .await
-                .unwrap();
+            Page(socket)
+        }
+    }
+
+    /// The page's end of its socket.
+    struct Page(
+        tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    );
+
+    impl Page {
+        async fn say(&mut self, message: serde_json::Value) {
+            let frame = Frame::Text(message.to_string().into());
+            self.0.send(frame).await.unwrap();
+        }
+
+        /// The next frame the server sends.
+        async fn hear(&mut self) -> serde_json::Value {
             loop {
-                let frame = tokio::time::timeout(Duration::from_secs(30), socket.next())
+                let frame = tokio::time::timeout(Duration::from_secs(30), self.0.next())
                     .await
                     .expect("the server answers a message")
                     .expect("the socket stays open")
@@ -1766,6 +1827,107 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Never answers its first request, and answers every other one.
+    #[derive(Default)]
+    struct SlowOnce {
+        asked: tokio::sync::Notify,
+        seen: std::sync::Mutex<Vec<Vec<BioRouterMessage>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for SlowOnce {
+        fn metadata() -> ProviderMetadata {
+            ProviderMetadata::empty()
+        }
+
+        fn get_name(&self) -> &str {
+            "slow-once"
+        }
+
+        fn get_model_config(&self) -> ModelConfig {
+            ModelConfig::new("test-model").unwrap()
+        }
+
+        async fn complete_with_model(
+            &self,
+            _model_config: &ModelConfig,
+            _system: &str,
+            messages: &[BioRouterMessage],
+            _tools: &[rmcp::model::Tool],
+        ) -> Result<(BioRouterMessage, ProviderUsage), ProviderError> {
+            let requests = {
+                let mut seen = self.seen.lock().unwrap();
+                seen.push(messages.to_vec());
+                seen.len()
+            };
+            if requests == 1 {
+                self.asked.notify_one();
+                std::future::pending::<()>().await;
+            }
+            Ok((
+                BioRouterMessage::assistant().with_text("Answered."),
+                ProviderUsage::new("slow-once".to_string(), Usage::default()),
+            ))
+        }
+    }
+
+    /// The page's Cancel is the person's: the chat says so, and does not say that Biorouter
+    /// stopped. The note is there before the page hears back, so the next message follows it.
+    #[tokio::test]
+    async fn a_turn_the_page_canceled_ends_on_the_cancel_note() {
+        const OLD: &str = "Count the chairs.";
+        const NEW: &str = "Name a colour.";
+        let server = TestServer::start(ProviderTier::Public).await;
+        let chat = server.start_chat().await;
+        let provider = Arc::new(SlowOnce::default());
+        server
+            .agent
+            .update_provider(provider.clone(), &chat)
+            .await
+            .unwrap();
+        let message = |content: &str| {
+            json!({
+                "type": "message",
+                "content": content,
+                "session_id": &chat,
+                "timestamp": 0,
+            })
+        };
+
+        let mut page = server.open_page().await;
+        page.say(message(OLD)).await;
+        tokio::time::timeout(Duration::from_secs(30), provider.asked.notified())
+            .await
+            .expect("the model is asked");
+        page.say(json!({ "type": "cancel", "session_id": &chat }))
+            .await;
+        page.say(message(NEW)).await;
+        assert_eq!(page.hear().await["type"], "cancelled");
+        while page.hear().await["type"] != "complete" {}
+
+        let request: Vec<String> = provider
+            .seen
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .iter()
+            .map(|message| message.as_concat_text())
+            .collect();
+        assert_eq!(request.len(), 3, "{request:#?}");
+        for (said, expected) in request.iter().zip([OLD, TURN_STOPPED_NOTICE, NEW]) {
+            assert!(said.contains(expected), "{expected}: {request:#?}");
+        }
+
+        let stored = server.manager.get_session(&chat, true).await.unwrap();
+        let stored = stored.conversation.unwrap_or_default();
+        let texts = stored.messages().iter().map(|row| row.as_concat_text());
+        assert_eq!(
+            texts.collect::<Vec<_>>(),
+            [OLD, TURN_STOPPED_NOTICE, NEW, "Answered."]
+        );
     }
 
     fn refused() -> serde_json::Value {

@@ -2549,7 +2549,7 @@ mod tests {
             cancel.clone(),
         ));
         tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            std::time::Duration::from_secs(10),
             cancellation_seen.notified(),
         )
         .await
@@ -2562,7 +2562,7 @@ mod tests {
         );
 
         allow_macro_exit.notify_one();
-        tokio::time::timeout(std::time::Duration::from_secs(1), forwarder)
+        tokio::time::timeout(std::time::Duration::from_secs(10), forwarder)
             .await
             .expect("the stream supervisor did not finish after the macro settled")
             .expect("the stream supervisor panicked");

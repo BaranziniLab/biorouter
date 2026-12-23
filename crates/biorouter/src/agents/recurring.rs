@@ -158,6 +158,12 @@ fn format_job_line(job: &ScheduledJob) -> String {
     format!("- `{}`: cron `{}`{state}{runs}{last}", job.id, job.cron)
 }
 
+/// What `/loop` and `/schedule` answer in a chat with a limit on its extensions.
+const NO_SCHEDULES_HERE: &str = "`/loop` and `/schedule` are not available here. This Biorouter \
+     was started with a fixed list of extensions, and a scheduled run would start with all the \
+     extensions that are switched on in Biorouter. Nothing was changed. To manage schedules, use \
+     the Scheduler in the desktop app or `biorouter schedule` in a terminal.";
+
 /// What a `/schedule` or `/loop` verb typed into a chat that is NOT running a
 /// private model is told when the schedule it names is one that chat may not
 /// touch — issue #56.
@@ -179,11 +185,25 @@ fn slash_verb_out_of_reach(command: &str, id: &str) -> String {
 }
 
 impl Agent {
+    /// Whether this agent started a scheduler of its own for `/loop` or `/schedule`. Its jobs
+    /// run only while the agent lives.
+    pub fn runs_a_scheduler(&self) -> bool {
+        self.fallback_scheduler.initialized()
+    }
+
     /// The scheduler service: the injected one when available (server/GUI),
     /// otherwise a lazily-created in-process [`crate::scheduler::Scheduler`]
     /// over the default storage, so `/loop` and `/schedule` also work in
     /// plain CLI/TUI sessions.
+    ///
+    /// Refused to an agent that may not hold every extension of the profile: a
+    /// scheduled run is an agent of its own with all of them, and a scheduler
+    /// started here would also make the runs of every other schedule.
     pub(crate) async fn scheduler(&self) -> Result<Arc<dyn SchedulerTrait>> {
+        if self.config.extension_limit.is_some() || self.extension_manager.client_extensions_only()
+        {
+            return Err(anyhow!(NO_SCHEDULES_HERE));
+        }
         if let Some(service) = self.config.scheduler_service.clone() {
             return Ok(service);
         }
@@ -1314,5 +1334,37 @@ mod standing_tests {
             !reply.contains(&runs[1]),
             "a public chat was shown a private run: {reply}"
         );
+    }
+
+    /// Whether the extensions are limited by name or left to the client, and also with a scheduler
+    /// at hand: a run would have extensions this chat may not.
+    #[tokio::test]
+    async fn a_chat_with_fewer_extensions_than_the_profile_has_no_schedules() {
+        let plain = chat(None).await;
+        let config = || plain.agent.config.clone();
+        let limit = crate::agents::ExtensionLimit::new(["developer"]);
+        let agents = [
+            Agent::with_config(config().with_extension_limit(limit)),
+            Agent::with_client_extensions_only(config()),
+            Agent::with_client_extensions_only(AgentConfig {
+                scheduler_service: None,
+                ..config()
+            }),
+        ];
+        for agent in agents {
+            for params in ["5m probe the queue", ""] {
+                let refused = agent.handle_loop_command(params, &plain.session_id).await;
+                assert_eq!(refused.unwrap_err().to_string(), NO_SCHEDULES_HERE);
+            }
+            for params in ["@daily probe the queue", "run task-1", "list"] {
+                let refused = agent
+                    .handle_schedule_command(params, &plain.session_id)
+                    .await;
+                assert_eq!(refused.unwrap_err().to_string(), NO_SCHEDULES_HERE);
+            }
+            assert!(agent.fallback_scheduler.get().is_none());
+        }
+        assert!(plain.scheduler.list_scheduled_jobs().await.is_empty());
+        assert!(say(&plain, "/loop list").await.contains("No active loops"));
     }
 }

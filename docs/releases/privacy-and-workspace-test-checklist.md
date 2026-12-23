@@ -163,13 +163,13 @@ diagnosing anything else.
 | # | Surface | Confirm visually |
 |---|---|---|
 | 8.1 | A child tab | The **`sub` badge** is legible and distinguishable from the privacy badge beside it |
-| 8.2 | Chat list, tab strip, composer, model picker, Settings → Providers, Settings → Extensions | The **privacy badge** appears in each, and reads the same in all of them |
+| 8.2 | Chat list, tab strip, composer, model picker, Settings → Providers, Settings → Extensions | The **privacy badge** appears in each, and reads the same in all of them (8.8 is the one exception) |
 | 8.3 | The pre-first-turn **disclosure** | Present, readable, and not dismissible in a way that hides it permanently |
 | 8.4 | A **cross-affiliation mismatch** | The warning names **both institutions**, and the **accept control is visible without scrolling** inside the failed tool call |
 | 8.5 | A **refused** tool call (public chat, private extension) | The refusal reads as an explanation with a remedy, not as a stack trace or a bare "error" |
 | 8.6 | History with subagent runs shown | The nesting is visually obvious — a reader can tell parent from child at a glance |
 | 8.7 | The **declassification** dialog at both grades | The typed-phrase field and the OS password prompt both appear, in the right order |
-| 8.8 | Settings → Extensions | A **daemon-enforced** private badge is visually distinct from a **catalogue-only** one |
+| 8.8 | Settings → Extensions | A **daemon-enforced** private badge (padlock, "Private") is visually distinct from a **catalogue-only** one (no padlock, "Private · unverified") |
 | 8.9 | Settings → Privacy | The master switch, the mixing mode, and their current state are all legible |
 
 ### Across themes
