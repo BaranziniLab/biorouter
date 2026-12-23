@@ -37,12 +37,17 @@ pub use setup::{
     SetupStatus, SetupStep, SetupTarget, SetupThisComputer, SetupWorkspace, SetupWorkspaceRole,
     SetupWorkspaceScan, SetupWorkspaceState, SetupWorkspacesUnlisted,
 };
+mod keep_connected;
+pub use dial::TryNow;
+pub use keep_connected::keep_connected;
 mod keepalive;
 mod keeper;
+mod link_state;
+pub use link_state::{CrewLink, CrewLinkReason, CrewLinkState};
 mod local_host;
 mod revocation;
 mod server_label;
-pub use server_label::server_label;
+pub use server_label::{known_label, server_label};
 #[cfg(test)]
 #[path = "keepalive_tests.rs"]
 mod keepalive_tests;
@@ -4099,8 +4104,8 @@ impl CrewManager {
         }
         // A bridge that broke is being dialled again by itself: nothing needs signing in, and
         // the request can be sent again in a moment (W2-DMN-6).
-        if self.comes_back(id).is_some() {
-            return Err(self.coming_back(id).await);
+        if let Some(refusal) = self.coming_back_refusal(id).await {
+            return Err(refusal.into());
         }
         // Nothing is dialling it: a person connects it. Typed, so each client can say so in its
         // own words; the sentence stays the one older clients match (T3-BE-3).
@@ -4109,15 +4114,24 @@ impl CrewManager {
     }
     /// What a request on `id` is told while its connection is coming back.
     async fn coming_back(&self, id: &str) -> anyhow::Error {
+        self.reconnecting(id, self.comes_back(id).flatten())
+            .await
+            .into()
+    }
+    /// What a request on `id` is told while Crew connects it again by itself; `None` when it
+    /// does not, so that only the person can.
+    pub async fn coming_back_refusal(&self, id: &str) -> Option<CrewRefusal> {
+        let next_try = self.comes_back(id)?;
+        Some(self.reconnecting(id, next_try).await)
+    }
+    async fn reconnecting(&self, id: &str, next_try: Option<std::time::Duration>) -> CrewRefusal {
         let workspace = self.workspace_label(id).await;
-        let next_try = self.comes_back(id).flatten();
         CrewRefusal::new(
             refusal::RECONNECTING,
             reconnecting_sentence(&workspace, next_try),
         )
         .status(503)
         .with("workspace", json!(workspace))
-        .into()
     }
     pub async fn human_request(
         &self,

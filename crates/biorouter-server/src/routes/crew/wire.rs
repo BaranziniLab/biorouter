@@ -16,7 +16,8 @@ use axum::Json;
 use biorouter::crew::authentication::InvitationMissing;
 use biorouter::crew::observation::RunView;
 use biorouter::crew::{
-    ClusterMode, Connection, GrantRow, NewDevice, ServerAccess, ServerStorage, SetupStatus,
+    ClusterMode, Connection, CrewLink, GrantRow, NewDevice, ServerAccess, ServerStorage,
+    SetupStatus, TryNow,
 };
 use biorouter_server::crew::transfers::Receipt;
 use serde::de::DeserializeOwned;
@@ -365,9 +366,13 @@ pub struct CrewConnectionView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<CrewErrorCode>)]
     pub last_error_code: Option<String>,
+    /// How the connection stands, and what Crew does about it by itself. `status` says no more
+    /// than whether a request can be sent now.
+    pub link: CrewLink,
     /// What to call the connection's server on screen (D-ALIAS): the person's own SSH alias
     /// for its address when one maps to it, else the host. Display only, and never saved, so
-    /// it never enters the connection's binding or an invitation.
+    /// it never enters the connection's binding or an invitation. A name that is not known yet
+    /// is looked up meanwhile, and `GET /crew/changes` then says `server_name`.
     pub server_label: String,
     /// The workspace server has stopped saving changes, as its last `hello` said: every change
     /// is refused until the host frees space and restarts Crew, and reading still works
@@ -402,6 +407,39 @@ pub struct CrewConnectionView {
     /// broker that does not say, when a client falls back to `account_identity`. Display only:
     /// the server's word, unsigned.
     pub server_version: Option<String>,
+}
+
+/// `POST /crew/try-now`.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct CrewTryNow {
+    pub why: CrewTryNowReason,
+}
+
+/// What happened on this computer.
+#[derive(Clone, Copy, Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CrewTryNowReason {
+    /// It woke up.
+    Woke,
+    /// The person unlocked it.
+    Unlocked,
+    /// The network is back.
+    Network,
+    /// The person came to the Biorouter app.
+    App,
+    /// The person opened Crew.
+    Crew,
+}
+
+impl From<CrewTryNowReason> for TryNow {
+    fn from(why: CrewTryNowReason) -> Self {
+        match why {
+            CrewTryNowReason::Woke | CrewTryNowReason::Unlocked => Self::Woke,
+            CrewTryNowReason::Network => Self::Network,
+            CrewTryNowReason::App => Self::App,
+            CrewTryNowReason::Crew => Self::Crew,
+        }
+    }
 }
 
 /// `GET /crew/connections`.

@@ -43,7 +43,9 @@ pub struct CrewChange {
     pub revision: u64,
     /// What changed: a `crew__change` action (`channels_create`, `grants_revoke`, `rejoin`), a
     /// setup job's new state (`setup_running`, `setup_needs_sign_in`, `setup_finished`,
-    /// `setup_failed`, `setup_cancelled`), or `route` for any other change a Crew route made.
+    /// `setup_failed`, `setup_cancelled`), `link` when a connection stands differently (its
+    /// `link` in `GET /crew/connections`), `server_name` when servers read by another name, or
+    /// `route` for any other change a Crew route made.
     pub kind: String,
     /// The saved connection it touched, when one is known.
     pub connection_id: Option<String>,

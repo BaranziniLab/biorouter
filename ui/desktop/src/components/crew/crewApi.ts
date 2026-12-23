@@ -21,9 +21,10 @@ export type CrewConnectionStatus =
  * refused this computer or its person as no longer a member (Q3-12, Q3-50), after which the daemon's
  * keepalive stops re-dialling it and the renderer never connects it by itself. `server_label` is
  * what to call the server on screen (D-ALIAS), display only and read through `serverLabel`; it is
- * optional because a daemon from before D-ALIAS does not send it.
+ * optional because a daemon from before D-ALIAS does not send it. `link` is how the connection
+ * stands, and is optional likewise.
  */
-export type CrewConnection = Loosen<Api.CrewConnectionView, 'server_label'> & {
+export type CrewConnection = Loosen<Api.CrewConnectionView, 'server_label' | 'link'> & {
   status: CrewConnectionStatus;
 } & CrewConnectionAccess;
 

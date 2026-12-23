@@ -189,7 +189,7 @@ pub(super) enum Heartbeat {
     Alive,
     /// The bridge could not carry the `hello` (it ended, timed out or broke): another dial may
     /// help.
-    Gone(anyhow::Error),
+    Gone,
     /// The bridge carried the `hello` and its answer was refused. Final: never re-dialled.
     Refused(anyhow::Error),
 }
@@ -301,8 +301,7 @@ impl CrewManager {
         };
         match self.hello_over(id, &c, &pinned, transport, held).await {
             (Ok(_), true) => Heartbeat::Alive,
-            (Ok(_), false) => Heartbeat::Gone(anyhow::anyhow!("Crew SSH transport is unusable")),
-            (Err(error), false) => Heartbeat::Gone(error),
+            (_, false) => Heartbeat::Gone,
             (Err(error), true) => Heartbeat::Refused(error),
         }
     }
@@ -320,7 +319,6 @@ impl CrewManager {
         if !self.is_current_transport(id, refused).await {
             return Ok(false);
         }
-        tracing::warn!(connection = id, error = %error, "Crew heartbeat answer refused; not dialling again");
         self.retire_locked(id, refused, &error.to_string()).await;
         if !self.workspace_deleted(id) {
             self.tell_keeper_refused(id, Kind::IdentityMismatch);
@@ -478,8 +476,7 @@ impl CrewManager {
             } else {
                 Checked::Alive
             }),
-            Heartbeat::Gone(error) => {
-                tracing::info!(connection = id, error = %error, "Crew bridge found gone while idle");
+            Heartbeat::Gone => {
                 self.retire_gone(id, bridge, IDLE_DROPPED).await?;
                 Ok(Checked::Gone)
             }
@@ -805,7 +802,6 @@ async fn keepalive(
         };
         if held.has_ended() {
             drop(held);
-            tracing::info!(connection = %id, "Crew bridge ended");
             let _ = manager.retire_gone(&id, &transport, IDLE_DROPPED).await;
             return;
         }

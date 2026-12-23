@@ -5,6 +5,7 @@
 #![cfg(unix)]
 
 use super::keepalive::KeepaliveTiming;
+use super::link_state::LinkState;
 use super::*;
 use std::fs;
 use std::path::Path;
@@ -633,7 +634,6 @@ async fn status(manager: &CrewManager) -> (String, Option<String>) {
 
 /// Whether the daemon is dialling the fixture's connection by itself, or will.
 fn owed(manager: &CrewManager) -> bool {
-    use super::keeper::LinkState;
     manager.keeper.get().is_some_and(|keeper| {
         matches!(
             keeper.view(CONNECTION_ID).state,
@@ -5628,11 +5628,11 @@ fn sleepy_clock(f: &Fixture) -> Arc<SleepyClock> {
     clock
 }
 
-fn link_state(manager: &CrewManager) -> keeper::LinkState {
+fn link_state(manager: &CrewManager) -> LinkState {
     state_of(manager, CONNECTION_ID)
 }
 
-fn state_of(manager: &CrewManager, id: &str) -> keeper::LinkState {
+fn state_of(manager: &CrewManager, id: &str) -> LinkState {
     manager.keeper().unwrap().view(id).state
 }
 
@@ -5659,10 +5659,8 @@ async fn a_clock_gap_replaces_a_silent_bridge() {
         a_while().await;
         assert_eq!(spawns(&f.root), 1, "{label}: no gap, no question");
         clock.sleep(Duration::from_secs(300));
-        until(async || {
-            spawns(&f.root) == 2 && link_state(&f.manager) == keeper::LinkState::Connected
-        })
-        .await;
+        until(async || spawns(&f.root) == 2 && link_state(&f.manager) == LinkState::Connected)
+            .await;
         until(async || !runs(pid_of(&f.root, 1))).await;
         f.manager
             .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
@@ -5691,8 +5689,8 @@ async fn a_slow_bridge_survives_a_wake() {
     f.manager.connect(CONNECTION_ID).await.unwrap();
     clock.sleep(Duration::from_secs(300));
     let beside = hung(&f.root, 2).await;
-    assert_eq!(link_state(&f.manager), keeper::LinkState::Reconnecting);
-    until(async || link_state(&f.manager) == keeper::LinkState::Connected).await;
+    assert_eq!(link_state(&f.manager), LinkState::Reconnecting);
+    until(async || link_state(&f.manager) == LinkState::Connected).await;
     until(async || !runs(beside)).await;
     assert!(runs(pid_of(&f.root, 1)));
     f.manager
@@ -5778,7 +5776,7 @@ async fn one_sign_in_brings_back_every_workspace_on_that_login() {
     needs_a_sign_in(&f.root);
     for id in [CONNECTION_ID, SECOND, THIRD, ELSEWHERE] {
         f.manager.connect(id).await.unwrap_err();
-        assert_eq!(state_of(&f.manager, id), keeper::LinkState::NeedsYou);
+        assert_eq!(state_of(&f.manager, id), LinkState::NeedsYou);
     }
     let asked = spawns(&f.root);
 
@@ -5793,7 +5791,7 @@ async fn one_sign_in_brings_back_every_workspace_on_that_login() {
     }
     assert_eq!(spawns(&f.root), asked + 3, "and nothing else was tried");
     let elsewhere = state_of(&f.manager, ELSEWHERE);
-    assert_eq!(elsewhere, keeper::LinkState::NeedsYou);
+    assert_eq!(elsewhere, LinkState::NeedsYou);
     for id in [CONNECTION_ID, SECOND, THIRD] {
         f.manager.disconnect(id).await.unwrap();
     }
@@ -5821,7 +5819,7 @@ async fn a_sibling_connecting_wakes_a_silent_login() {
         .unwrap();
     needs_a_sign_in(&f.root);
     end_bridge(&f.root, 1);
-    until(async || state_of(&f.manager, SECOND) == keeper::LinkState::NeedsYou).await;
+    until(async || state_of(&f.manager, SECOND) == LinkState::NeedsYou).await;
     a_while().await;
     assert_eq!(spawns(&f.root), 1, "a silent login is not dialled");
 
@@ -5851,7 +5849,7 @@ async fn a_dead_shared_sign_in_never_signs_in_afresh() {
 
     fs::write(f.root.join("ends-when-asked"), "").unwrap();
     end_bridge(&f.root, 2);
-    until(async || state_of(&f.manager, SECOND) == keeper::LinkState::NeedsYou).await;
+    until(async || state_of(&f.manager, SECOND) == LinkState::NeedsYou).await;
     a_while().await;
     assert_eq!(spawns(&f.root), 4);
     let args = |n: usize| fs::read_to_string(f.root.join(format!("args-{n}"))).unwrap();
@@ -5920,7 +5918,7 @@ async fn a_sign_in_can_follow_one_that_ended() {
     unsafe { libc::kill(first, libc::SIGKILL) };
     until(async || !runs(first)).await;
     end_bridge(&f.root, 1);
-    until(async || link_state(&f.manager) == keeper::LinkState::NeedsYou).await;
+    until(async || link_state(&f.manager) == LinkState::NeedsYou).await;
     sign_in_for_others(&f, CONNECTION_ID).await.unwrap();
     assert!(is_up(&f.manager, CONNECTION_ID).await);
     f.manager.disconnect(CONNECTION_ID).await.unwrap();

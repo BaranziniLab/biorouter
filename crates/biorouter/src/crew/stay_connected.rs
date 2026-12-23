@@ -26,6 +26,8 @@ use std::time::{Duration, Instant};
 
 pub(super) const FILE: &str = "stay-connected.json";
 const LOCK_FILE: &str = "stay-connected.lock";
+/// Held by the one service on this profile that connects by itself, for as long as it runs.
+const KEEPER_LOCK_FILE: &str = "keeper.lock";
 const REGISTRY_FILE: &str = "connections.json";
 /// Raised when an older build could no longer keep the file's meaning. A file of another version
 /// is one this build cannot read.
@@ -286,7 +288,6 @@ impl StayConnected {
 
     /// Write the file if this profile has none yet, wanting every connection this computer has
     /// verified. A profile with no connection gets no file.
-    #[allow(dead_code)] // for a service that keeps connections from its start
     pub(super) fn upgrade(&self) -> Result<()> {
         self.write(|_| ())
     }
@@ -381,8 +382,18 @@ impl StayConnected {
         replace_file(&self.dir.join(format!("{FILE}.unreadable-{digest}")), bytes)
     }
 
-    /// The lock that orders writes across every process on this profile, released on drop.
-    fn lock(&self) -> Result<std::fs::File> {
+    /// The right to connect by itself, for one process on this profile at a time and until the
+    /// file is dropped. `None` while another has it. Does not wait.
+    pub(super) fn lock_keeping(&self) -> Result<Option<std::fs::File>> {
+        let file = self.open_lock(KEEPER_LOCK_FILE)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+
+    fn open_lock(&self, name: &str) -> Result<std::fs::File> {
         private_directory(&self.dir)?;
         let mut options = std::fs::OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
@@ -393,7 +404,12 @@ impl StayConnected {
                 .mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
         }
-        let file = options.open(self.dir.join(LOCK_FILE))?;
+        Ok(options.open(self.dir.join(name))?)
+    }
+
+    /// The lock that orders writes across every process on this profile, released on drop.
+    fn lock(&self) -> Result<std::fs::File> {
+        let file = self.open_lock(LOCK_FILE)?;
         let deadline = Instant::now() + LOCK_WAIT;
         loop {
             match file.try_lock() {

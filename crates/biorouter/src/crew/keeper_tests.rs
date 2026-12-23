@@ -114,6 +114,8 @@ struct World {
     ways: Mutex<HashMap<String, u8>>,
     /// Bridges that were asked whether they still answer.
     checks: Mutex<Vec<String>>,
+    /// Links that were said to read differently.
+    shown: Mutex<Vec<String>>,
     verified: AtomicBool,
     sign_in_ended: AtomicBool,
 }
@@ -259,6 +261,10 @@ impl Dialler for World {
         tokio::time::sleep(Duration::from_millis(takes)).await;
         answers
     }
+
+    fn shown(&self, id: &str) {
+        self.shown.lock().unwrap().push(id.into());
+    }
 }
 
 impl Addresses for World {
@@ -313,6 +319,7 @@ impl Bench {
             local: Mutex::new(1),
             ways: Mutex::default(),
             checks: Mutex::default(),
+            shown: Mutex::default(),
             verified: AtomicBool::new(true),
             sign_in_ended: AtomicBool::new(false),
         });
@@ -580,7 +587,7 @@ async fn a_silent_login_is_tried_once_more_then_waits() {
     for id in ["a", "b"] {
         let view = bench.keeper.view(id);
         assert_eq!(view.state, LinkState::NeedsYou, "{id}");
-        assert_eq!(view.reason, Some(Kind::Silent), "{id}");
+        assert_eq!(view.reason, Some(LinkReason::Stalled), "{id}");
         assert_eq!(view.next_try, None, "{id}");
     }
 }
@@ -710,7 +717,7 @@ async fn a_refused_jump_host_holds_every_workspace_behind_it() {
     for id in ["a", "b", "c"] {
         let view = bench.keeper.view(id);
         assert_eq!(view.state, LinkState::NeedsYou, "{id}");
-        assert_eq!(view.reason, Some(Kind::KeyRefused), "{id}");
+        assert_eq!(view.reason, Some(LinkReason::KeyRefused), "{id}");
     }
     assert_eq!(bench.state_of("other"), LinkState::Connected);
 
@@ -892,7 +899,7 @@ async fn a_dial_that_cannot_be_marked_is_not_made() {
     let bench = Bench::on(memory.clone(), &[("a", &["me@lab"])], 1);
     minutes(30).await;
     assert_eq!(bench.world.count(), 0);
-    assert_eq!(bench.keeper.view("a").reason, Some(Kind::Local));
+    assert_eq!(bench.keeper.view("a").reason, Some(LinkReason::LocalFault));
     memory.broken.store(false, Ordering::SeqCst);
     minutes(6).await;
     assert_eq!(bench.state_of("a"), LinkState::Connected);
@@ -1077,7 +1084,7 @@ async fn a_late_refusal_of_a_silent_bridge_is_final() {
     assert_eq!(bench.world.count(), 2);
     assert_eq!(bench.world.dials()[1].ending, Ending::Cancelled);
     let view = bench.keeper.view("a");
-    let expected = (LinkState::NeedsYou, Some(Kind::IdentityMismatch));
+    let expected = (LinkState::NeedsYou, Some(LinkReason::IdentityMismatch));
     assert_eq!((view.state, view.reason), expected);
 }
 
@@ -1114,6 +1121,34 @@ async fn an_open_sign_in_keeps_its_logins_free() {
     minutes(8).await;
     let after = bench.world.dials();
     assert!(after[before.len()..].iter().any(|dial| dial.id != "c"));
+}
+
+/// Every window reads its list again when it is told, so a try that changes nothing says nothing.
+#[tokio::test(start_paused = true)]
+async fn a_change_is_told_once_however_often_it_is_tried() {
+    let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["me@home"])]);
+    let told = |id: &str| {
+        let shown = bench.world.shown.lock().unwrap();
+        shown.iter().filter(|shown| *shown == id).count()
+    };
+    bench.world.set("lab", Host::Dead);
+    minutes(24 * 60).await;
+    assert!(bench.world.count() > 200);
+    // It is tried, the server cannot be reached, and it stays so.
+    assert_eq!((bench.state_of("a"), told("a")), (LinkState::Retrying, 3));
+    // It is tried, and it is up.
+    assert_eq!((bench.state_of("b"), told("b")), (LinkState::Connected, 2));
+
+    bench.world.set("lab", Host::Works);
+    minutes(7).await;
+    assert_eq!((bench.state_of("a"), told("a")), (LinkState::Connected, 4));
+    bench.choose("a", false);
+    minutes(1).await;
+    assert_eq!((bench.state_of("a"), told("a")), (LinkState::Connected, 4));
+    bench.keeper.dropped("a");
+    minutes(1).await;
+    assert_eq!((bench.state_of("a"), told("a")), (LinkState::Off, 5));
+    assert_eq!(told("b"), 2);
 }
 
 /// With nothing wanted there is no timer at all.
@@ -1320,9 +1355,10 @@ async fn random_days(seed: u64) {
         let view = bench.keeper.view(id);
         let wanted = bench.store.read().wants(id);
         let expected = match view.state {
-            LinkState::NeedsYou => view
-                .reason
-                .is_some_and(|kind| kind.refused() || kind == Kind::Silent),
+            LinkState::NeedsYou => matches!(
+                view.reason,
+                Some(LinkReason::SignInNeeded | LinkReason::KeyRefused | LinkReason::Stalled)
+            ),
             LinkState::Connected => true,
             LinkState::Off => !wanted,
             _ => false,

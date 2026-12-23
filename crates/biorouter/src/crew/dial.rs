@@ -17,10 +17,10 @@
 //! Background dials sign nothing and read no key, so they never raise a credential prompt.
 
 use super::authentication::{AccountRole, AccountStatus};
+use super::changes::{self, ChangeIds};
 use super::keepalive::MembershipOver;
-use super::keeper::{
-    By, Dialler, Keeper, Kind, LinkState, Pace, Parts, Route, Stop, Tried, WallClock,
-};
+use super::keeper::{About, By, Dialler, Keeper, Kind, Pace, Parts, Route, Stop, Tried, WallClock};
+use super::link_state::LinkState;
 use super::ssh_policy::{Hop, Unattended};
 use super::stay_connected::{Change, Ended};
 use super::transport::{self, Transport};
@@ -128,8 +128,21 @@ async fn ask_master(c: &Connection, control: &Path, what: &str, limit: Duration)
     matches!(asked, Ok(Ok(status)) if status.success())
 }
 
-fn since_1970() -> Duration {
+pub(super) fn since_1970() -> Duration {
     std::time::UNIX_EPOCH.elapsed().unwrap_or_default()
+}
+
+/// Something happened on this computer that may let a waiting workspace connect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TryNow {
+    /// It woke up, or the person unlocked it.
+    Woke,
+    /// The network is back.
+    Network,
+    /// The person came to Biorouter.
+    App,
+    /// The person opened Crew.
+    Crew,
 }
 
 /// Whether `transport` can still carry something. One in use can, as far as anyone knows.
@@ -292,6 +305,28 @@ impl CrewManager {
         }
     }
 
+    /// Try what waits to connect again, as far as the limits allow. Changes no choice of the
+    /// person, and waits for nothing.
+    pub fn try_now(&self, why: TryNow) {
+        let by = match why {
+            TryNow::Woke => By::Wake,
+            TryNow::Network => By::Network,
+            TryNow::App => By::App,
+            TryNow::Crew => By::Crew,
+        };
+        if let Some(keeper) = self.keeper.get() {
+            keeper.event(by, About::Everything);
+        }
+    }
+
+    /// The person trusts the key of the server with one of these `names`: what waited for that
+    /// is dialled now.
+    pub(super) fn host_key_trusted(&self, names: &[&str]) {
+        if let Some(keeper) = self.keeper.get() {
+            keeper.host_key_trusted(names);
+        }
+    }
+
     /// While `id` is being connected by itself, or will be: how long until the next dial, when
     /// that is known. `None` when it waits for the person, or is off.
     pub(super) fn comes_back(&self, id: &str) -> Option<Option<Duration>> {
@@ -403,7 +438,6 @@ impl CrewManager {
             // the workspace: a member idle through the grace period, or offline then. The
             // refusal replaces the SSH failure, so every door answers the same 409.
             Err(error) if bridge_said_deleted(&error) => {
-                tracing::info!(connection = id, error = %error, "The Crew workspace's host deleted it; not dialling it again");
                 return Err(self.note_workspace_deleted(id).await.into());
             }
             Err(error) => return Err(error),
@@ -678,7 +712,6 @@ impl CrewManager {
         generation: Option<u64>,
         error: &anyhow::Error,
     ) {
-        tracing::info!(connection = id, %error, "Crew couldn't connect by itself");
         let message = error.to_string();
         let mut registry = self.registry.lock().await;
         let over = generation.is_some_and(|generation| {
@@ -824,6 +857,14 @@ impl Dialler for Dials {
         if let Err(error) = manager.close_unwanted(id).await {
             tracing::warn!(connection = id, %error, "Couldn't end a Crew connection that was disconnected in another Biorouter");
         }
+    }
+
+    fn shown(&self, id: &str) {
+        let ids = ChangeIds {
+            connection_id: Some(id.into()),
+            ..ChangeIds::default()
+        };
+        changes::publish("link", ids);
     }
 }
 
