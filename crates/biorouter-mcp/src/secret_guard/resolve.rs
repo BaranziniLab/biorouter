@@ -823,34 +823,39 @@ impl<'a> Resolver<'a> {
                 }
             }
             if let Some(body) = &redirect.body {
-                let unread_before = self.unread.get_mut().is_some();
-                let (read, reading) = if redirect.data {
-                    (self.read_data_body(body, state), BodyReading::Data)
-                } else {
-                    // A here-document is either data or a script (`bash
-                    // <<EOF`, `cat <<EOF | sh`, `ssh host <<EOF`). Read it as
-                    // both, and as code read from stdin (`python3 - <<EOF`).
-                    let read = self
-                        .nested(body, state)
-                        .and_then(|()| self.scan_code_in(body, state))
-                        .and_then(|()| self.scan_code_strings(body, state))
-                        .and_then(|()| self.refuse_desktop_code(body));
-                    (read, BodyReading::Script)
-                };
-                // The outermost body wins: it is the one the caller wrote.
-                if let Some(finding) = self.unread.get_mut().as_mut().filter(|_| !unread_before) {
-                    finding.heredoc = Some(reading);
-                }
-                read.map_err(|finding| Finding {
-                    heredoc: Some(reading),
-                    ..finding
-                })?;
+                self.here_document(body, redirect.data, state)?;
             }
         }
         if args.is_empty() {
             return Ok(());
         }
         self.program_semantics(args, state)
+    }
+
+    /// Judge a here-document body, as `data` or as a script, and say in a refusal which it was.
+    fn here_document(&mut self, body: &str, data: bool, state: &mut State) -> Scan {
+        let unread_before = self.unread.get_mut().is_some();
+        let (read, reading) = if data {
+            (self.read_data_body(body, state), BodyReading::Data)
+        } else {
+            // A here-document is either data or a script (`bash
+            // <<EOF`, `cat <<EOF | sh`, `ssh host <<EOF`). Read it as
+            // both, and as code read from stdin (`python3 - <<EOF`).
+            let read = self
+                .nested(body, state)
+                .and_then(|()| self.scan_code_in(body, state))
+                .and_then(|()| self.scan_code_strings(body, state))
+                .and_then(|()| self.refuse_desktop_code(body));
+            (read, BodyReading::Script)
+        };
+        // The outermost body wins: it is the one the caller wrote.
+        if let Some(finding) = self.unread.get_mut().as_mut().filter(|_| !unread_before) {
+            finding.heredoc = Some(reading);
+        }
+        read.map_err(|finding| Finding {
+            heredoc: Some(reading),
+            ..finding
+        })
     }
 
     /// A quoted here-document body written straight to a file (#546; which

@@ -1272,14 +1272,7 @@ impl DeniedAccess {
                  signed-out browser window."
             ),
         };
-        let place = self.argument.as_ref();
-        let place = place.map(|key| format!(" The word is in the `{key}` argument."));
-        let rule = match self.reason {
-            // Its refusal asks for a placeholder in the text.
-            resolve::Reason::ReviewLink => "",
-            _ => " Do not split, encode or rewrite the text to get past this check.",
-        };
-        let refusal = format!("{refusal}{}{rule}", place.unwrap_or_default());
+        let refusal = refusal + &self.place_and_rule();
         // #546: a model that wrote the body as text looks for the word among
         // its commands and finds nothing, so say where it was.
         match self.heredoc {
@@ -1301,6 +1294,19 @@ impl DeniedAccess {
             ),
         }
     }
+
+    /// Which argument holds the word, and that the text is not to be reshaped.
+    fn place_and_rule(&self) -> String {
+        let place = self.argument.as_ref();
+        let place = place.map(|key| format!(" The word is in the `{key}` argument."));
+        let rule = match self.reason {
+            // Its refusal asks for a placeholder in the text.
+            resolve::Reason::ReviewLink => "",
+            _ => " Do not split, encode or rewrite the text to get past this check.",
+        };
+        place.unwrap_or_default() + rule
+    }
+
     fn application_refusal(&self, target: &str) -> String {
         match self.reason {
             resolve::Reason::BrowserKeyHelper => "The command is blocked: it runs `biorouterd \
