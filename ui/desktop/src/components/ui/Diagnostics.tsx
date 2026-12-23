@@ -5,6 +5,7 @@ import { Button } from './button';
 import { InfoTip } from './info-tip';
 import { toastError, toastSuccess } from '../../toasts';
 import { diagnostics, getSession, systemInfo } from '../../api';
+import { isBrowserSurface } from '../../utils/surface';
 import { userActionHeaders } from '../../utils/userAction';
 
 interface DiagnosticsModalProps {
@@ -282,9 +283,24 @@ Add any other context about the problem here.
             className="rounded-container bg-wash-warning px-3 py-2.5 text-text-default"
             data-testid="diagnostics-private-warning"
           >
-            <strong className="font-semibold">This chat is private.</strong> The diagnostics file
-            includes its messages and its log files. Read the file before you send it to anyone, and
-            take out anything that should not leave this machine.
+            <strong className="font-semibold">This chat is private.</strong>{' '}
+            {isBrowserSurface() ? (
+              // A `biorouter serve` page holds no proof of a person, so the daemon answers it as
+              // the terminal answers someone who has not signed in, and the file itself says so.
+              <>
+                While privacy tiers are on, a file made from this page leaves its messages out. To
+                include them, run{' '}
+                <code className="font-mono [overflow-wrap:anywhere]">
+                  biorouter session diagnostics --session-id {sessionId}
+                </code>{' '}
+                on the computer that runs Biorouter.
+              </>
+            ) : (
+              <>
+                The diagnostics file includes its messages and its log files. Read the file before
+                you send it to anyone, and take out anything that should not leave this machine.
+              </>
+            )}
           </p>
         )}
       </div>

@@ -3632,8 +3632,8 @@ impl SessionManager {
     /// # Which doors call this, and which do not
     ///
     /// ⚠ **State this honestly rather than let a reader assume it is universal.**
-    /// Three things in this tree turn a stored session into a file, and only one
-    /// of them consults this today:
+    /// Three things in this tree turn a stored session into a file, and one of
+    /// them does not consult this:
     ///
     /// * `biorouter session export <id>` (`biorouter-cli`'s
     ///   `handle_session_export`) — **calls this**, before it reads the
@@ -3645,12 +3645,15 @@ impl SessionManager {
     ///   writes no ledger row and shows no copy. Wiring it is one call in that
     ///   handler; this function is deliberately a `SessionManager` method, and
     ///   not private to the CLI, so that call is available.
-    /// * `generate_diagnostics` (`session/diagnostics.rs`, driven by `biorouter
-    ///   session diagnostics` and by `GET /diagnostics/{id}`) — **does NOT call
-    ///   this**, and reaches [`Self::export_session`] directly. It asks
-    ///   [`crew_restricts`] itself first, because a bundle carries the chat's
-    ///   request logs as well as its transcript: for a Crew chat it ships
-    ///   neither, and says why in the bundle.
+    /// * `generate_diagnostics` (`session/diagnostics.rs`) — both of its doors
+    ///   **call this first** and hand it the answer as a `DiagnosticsScope`.
+    ///   `biorouter session diagnostics` asks exactly as `biorouter session
+    ///   export` does, sign-in included. `GET /diagnostics/{id}` asks for a
+    ///   caller without the person's proof, and never with an authorisation. A
+    ///   no costs the chat and not the report: the bundle is written without the
+    ///   transcript and the request logs, and says why. It asks
+    ///   [`crew_restricts`] itself as well, so a Crew chat stays out for every
+    ///   caller.
     ///
     /// [`Self::export_session`] itself is intentionally left ungated on the
     /// TIER: it is the storage read, and a tier refusal inside it would take

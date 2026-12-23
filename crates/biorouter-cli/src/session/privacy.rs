@@ -323,10 +323,80 @@ pub fn export_capability_refusal(session_id: &str, private_models: &[PrivateMode
     out
 }
 
+/// Why the report of `biorouter session diagnostics` is without the chat when
+/// this terminal runs a public model, and how to get one with it.
+///
+/// One sentence, because it is printed under the name of the file that was
+/// written and kept inside it. `private_model` is one this install offers; an
+/// install can have none.
+pub fn diagnostics_without_the_chat(
+    session_id: &str,
+    private_model: Option<&PrivateModel>,
+) -> String {
+    match private_model {
+        Some(model) => format!(
+            "The chat was left out because it is private; to include it, run \
+             `BIOROUTER_PROVIDER={} biorouter session diagnostics --session-id {session_id}` and \
+             approve this computer's sign-in.",
+            model.name
+        ),
+        None => format!(
+            "The chat was left out because it is private; to include it, set up a private model \
+             with `biorouter configure`, run `biorouter session diagnostics --session-id \
+             {session_id}` again and approve this computer's sign-in."
+        ),
+    }
+}
+
+/// The same, when this terminal runs a private model and the computer's sign-in
+/// was not approved. It does not say who or what stopped it: the person may have
+/// cancelled, or the computer may have had no way to ask.
+pub fn diagnostics_without_a_sign_in(session_id: &str) -> String {
+    format!(
+        "The chat was left out because it is private and this computer's sign-in was not \
+         approved; to include it, run `biorouter session diagnostics --session-id {session_id}` \
+         again where the sign-in can appear, and approve it."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use biorouter::privacy::SessionClassification;
+
+    /// One sentence each: why the chat is not in the report, and how to get a report with it.
+    #[test]
+    fn a_report_without_the_chat_says_why_and_how_to_include_it() {
+        let model = PrivateModel {
+            name: "versa_azure".to_string(),
+            display_name: "Versa".to_string(),
+            runs_locally: false,
+        };
+        let command = "biorouter session diagnostics --session-id 20260801_7`";
+        for (said, how) in [
+            (
+                diagnostics_without_the_chat("20260801_7", Some(&model)),
+                "`BIOROUTER_PROVIDER=versa_azure ",
+            ),
+            (
+                diagnostics_without_the_chat("20260801_7", None),
+                "`biorouter configure`",
+            ),
+            (
+                diagnostics_without_a_sign_in("20260801_7"),
+                "sign-in was not approved",
+            ),
+        ] {
+            assert!(
+                said.starts_with("The chat was left out because it is private"),
+                "{said}"
+            );
+            assert!(said.contains(command), "{said}");
+            assert!(said.contains(how), "{said}");
+            assert_eq!(said.matches(". ").count(), 0, "one sentence: {said}");
+            assert!(!said.contains('\n') && !said.contains("  "), "{said}");
+        }
+    }
 
     #[test]
     fn a_decision_reason_names_the_cause_and_where_its_model_runs() {

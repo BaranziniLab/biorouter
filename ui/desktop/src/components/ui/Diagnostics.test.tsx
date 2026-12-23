@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { diagnostics, getSession, systemInfo } from '../../api';
 import { toastError, toastSuccess } from '../../toasts';
+import { BROWSER_SURFACE_MARKER } from '../../utils/surface';
 import { userActionHeaders } from '../../utils/userAction';
 import { DiagnosticsModal } from './Diagnostics';
 
@@ -242,6 +243,31 @@ describe('DiagnosticsModal', () => {
     await waitFor(() => {
       expect(saveDiagnosticsBundle).toHaveBeenCalledWith('20260716_27', expect.any(ArrayBuffer));
     });
+  });
+
+  /**
+   * A page of `biorouter serve` has no proof of a person to send, so the daemon leaves a private
+   * chat out of the file it makes there. The dialog says that and names the command that includes
+   * it, and the file is still made.
+   */
+  it('says in a browser that the file leaves a private chat out, and how to include it', async () => {
+    document.documentElement.dataset.biorouterSurface = BROWSER_SURFACE_MARKER;
+    onTestFinished(() => {
+      delete document.documentElement.dataset.biorouterSurface;
+    });
+    saveDiagnosticsBundle.mockResolvedValue({ canceled: true });
+    render(
+      <DiagnosticsModal isOpen onClose={vi.fn()} sessionId="20260716_27" privacyTier="private" />
+    );
+
+    const warning = screen.getByTestId('diagnostics-private-warning');
+    expect(warning).toHaveTextContent('This chat is private.');
+    expect(warning).toHaveTextContent('a file made from this page leaves its messages out');
+    expect(warning).toHaveTextContent('biorouter session diagnostics --session-id 20260716_27');
+    expect(warning).not.toHaveTextContent('includes its messages');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generate diagnostics' }));
+    await waitFor(() => expect(saveDiagnosticsBundle).toHaveBeenCalled());
   });
 
   /**

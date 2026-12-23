@@ -53,6 +53,8 @@ biorouter session diagnostics
 biorouter session diagnostics --session-id <session_id> --output /path/to/diagnostics.zip
 ```
 
+If the chat is private, the command includes it only when the terminal runs a private model and you approve your computer's own sign-in, as [`session export`](../cli/command-reference.md#session-export-options) does. Otherwise it still writes the ZIP file, leaves the chat out, and says why and how to include it. The desktop app includes the chat, because you asked for the file there. In a browser opened with `biorouter serve` a private chat is left out.
+
 To find your session ID, first list available sessions:
 
 ```sh
@@ -78,19 +80,20 @@ diagnostics_abc123def.zip
 │   ├── cli/<name>.log               # WARN and ERROR lines only; ACP's are <name>-acp.log
 │   └── server/<name>.log            # WARN and ERROR lines only
 ├── logs-summary.txt      # What the log sweep found, and what it left out
-├── session.json          # Your session messages, in full
+├── session.json          # Your session messages, in full, unless the chat was left out
 ├── config.yaml           # Your configuration, with credentials redacted
 ├── system.txt            # App version, OS, architecture, provider, model, extensions
 ├── usage.txt             # Token and cost accounting
 ├── schedule.json         # Scheduler state, if you have scheduled jobs
 ├── scheduled_workflows/  # Their workflow definitions
-└── collection-notes.txt  # Present only if something could not be collected
+└── collection-notes.txt  # Present only if something was left out or could not be collected
 ```
 
 Broken out by kind:
 
 - **System information**: app version, operating system, architecture, provider, model, enabled extensions, timestamp.
-- **Session data**: your conversation, including every tool call and every tool response.
+- **Session data**: your conversation, including every tool call and every tool response. When the chat was left out, `session.json` and the chat's own request logs are missing, and `collection-notes.txt` says why.
+- **Schedules**: your scheduled jobs and their workflows. A file made in the terminal or in a browser leaves out the ones that another private chat made, because a schedule keeps the words it was made with. `collection-notes.txt` says how many.
 - **Configuration**: your [configuration file](../configuration/config-file-reference.md), with any value whose key looks like a credential — and every value inside an extension's `envs` map — replaced.
 - **Log files**: this session's own LLM request logs, plus the end of the newest command line, ACP and daemon logs that have a `WARN` or `ERROR` line, and only those lines. A log that a version before 1.96.1 wrote stays out, because it [can hold what a chat said](../security/log-files.md). To report a problem from before an update, make it happen again first. `logs-summary.txt` always says how many of each were included and why any were left out, so an empty `logs/` is never ambiguous.
 

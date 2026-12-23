@@ -646,7 +646,7 @@ biorouter doctor --fix uv</code></pre>
     <tr><td><code>rename</code></td><td><code>--new-name NAME</code>.</td></tr>
     <tr><td><code>diverge</code></td><td>Copy a chat into a new one and print the new ID. <code>--branch-name NAME</code>.</td></tr>
     <tr><td><code>remove</code></td><td>Delete chats for good. It asks first unless <code class="code-token">--yes</code>, which a script must pass. <code>-r REGEX</code> matches IDs; <code class="code-token">--subagents</code> and <code class="code-token">--include-empty</code> widen <code>-r</code> and the picker.</td></tr>
-    <tr><td><code>diagnostics</code></td><td>A zip of the chat, settings and recent logs for a bug report. Read it before you share it.</td></tr>
+    <tr><td><code>diagnostics</code></td><td>A zip of the chat, settings and recent logs for a bug report. Read it before you share it. A private chat is in it only when the terminal runs a private model and you approve your computer's own sign-in. Otherwise the zip is made without the chat and says so.</td></tr>
     <tr><td><code>declassify</code></td><td>Make a private chat public, after you confirm. See <a href="#privacy">Private and public</a>.</td></tr>
     <tr><td><code>watch</code></td><td>Print a live chat's events without changing it. <code class="code-token">--follow</code> keeps watching after the turn ends.</td></tr>
     <tr><td><code>send</code></td><td>Send a message and stream the turn. <code class="code-token">--no-wait</code> returns once the turn starts.</td></tr>
