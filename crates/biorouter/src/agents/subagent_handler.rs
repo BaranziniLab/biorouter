@@ -2555,6 +2555,7 @@ mod tests {
             &self,
             _session_id: &str,
             _message: Message,
+            _reach: crate::workspace_services::DetachedTurnReach,
         ) -> Result<String, String> {
             Err("LeaseSpy starts no turns".into())
         }

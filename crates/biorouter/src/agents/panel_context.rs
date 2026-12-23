@@ -2797,7 +2797,12 @@ pub(crate) mod tests {
         async fn stop_agent(&self, _: &str) -> Result<(), String> {
             Ok(())
         }
-        async fn start_detached_turn(&self, _: &str, _: Message) -> Result<String, String> {
+        async fn start_detached_turn(
+            &self,
+            _: &str,
+            _: Message,
+            _: crate::workspace_services::DetachedTurnReach,
+        ) -> Result<String, String> {
             Err("unused".into())
         }
         async fn start_session(

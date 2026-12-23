@@ -1506,6 +1506,7 @@ async fn call_paced_tool(
             incarnation,
             prefixed_name,
             arguments.as_ref(),
+            cap.tier(),
             &cancellation_token,
             &mut result,
         )
@@ -7811,9 +7812,10 @@ mod tests {
             &self,
             session_id: &str,
             message: crate::conversation::message::Message,
+            reach: crate::workspace_services::DetachedTurnReach,
         ) -> Result<String, String> {
             crate::workspace_services::NullServices
-                .start_detached_turn(session_id, message)
+                .start_detached_turn(session_id, message, reach)
                 .await
         }
         async fn start_session(

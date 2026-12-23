@@ -1943,6 +1943,7 @@ mod tests {
             &self,
             _: &str,
             _: crate::conversation::message::Message,
+            _: crate::workspace_services::DetachedTurnReach,
         ) -> Result<String, String> {
             Err("unused".into())
         }

@@ -326,7 +326,7 @@ const EXPECTED: &[Site] = &[
     Site {
         needle: "CallCapability::sample(",
         file: "crates/biorouter/src/agents/agent.rs",
-        count: 4,
+        count: 5,
         what: "(1) `reply`'s turn ceiling: the capability a turn starts with, sampled \
                right after Gate B's repair and ratchet. The reply loop pins the provider \
                a turn's requests run on for the whole turn, so a call on that turn is \
@@ -354,7 +354,14 @@ const EXPECTED: &[Site] = &[
                `issue_tool_bridge` carries that capability in the lease, which is what \
                fixes a bridged call's capability BEFORE it runs, the whole reason this \
                type exists; re-reading per callback would be the two-reads race with a \
-               process boundary through the middle",
+               process boundary through the middle. \
+               (5) Gate B's check on a turn that may run only as a public one \
+               (`privacy::next_turn::public_only`), before the ratchet of (1) can mark \
+               the chat: a private sample ends the turn, and a public one is kept as the \
+               most (1) may be, so the two samples cannot disagree in the turn's favour. \
+               The slot can still move before the turn's first request, so the same turns \
+               ask again of each provider they read there (`public_only_turn_ended`). That \
+               is no sample: it asks the provider the turn is about to use, not the slot",
     },
     Site {
         needle: "CallCapability::sample(",
@@ -437,15 +444,17 @@ const EXPECTED: &[Site] = &[
         file: "crates/biorouter/src/agents/recurring.rs",
         count: 2,
         what: "the `/loop` and `/schedule` slash commands, one sample each \
-               (`handle_loop_command`, `handle_schedule_command`), taken after the \
-               read-only `list` answer returns. Not a tool call: `Agent::reply` runs \
+               (`handle_loop_command`, `handle_schedule_command`), taken before \
+               anything is read, so the list is judged on it as the verbs are. Not a \
+               tool call: `Agent::reply` runs \
                `execute_command` for every user message BEFORE any model call, so no \
                loop sample exists yet to inherit, and a public chat accepts that \
                message from any holder of the daemon secret. The one pair decides \
                everything the command does — whether a verb may pause, run, resume or \
                remove a schedule (`slash_verb_reaches`: a chat on a private model may \
                manage any, any other chat only work `scheduler::schedule_work` calls \
-               public) and the durable standing a create or resume records \
+               public), which schedules a list names (the same question, in \
+               `listed_schedules`) and the durable standing a create or resume records \
                (`private_reach_of_this_chat`), plus the transient standing of run-now — so a \
                model swapped mid-command cannot be gated on one tier and recorded on another. Independent QA, \
                2026-09-14: before it, `/schedule pause <private>` typed into a public \

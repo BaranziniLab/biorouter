@@ -212,7 +212,7 @@
 //!
 //! | Route | Why it is on the list |
 //! |---|---|
-//! | `POST /reply` | Runs an agent turn, with tools, in the named session. It **strictly dominates** the rest: a caller who can run a turn in a session can already do anything that session can do. |
+//! | `POST /reply` | Runs an agent turn, with tools, in the named session. It **strictly dominates** the rest: a caller who can run a turn in a session can already do anything that session can do. A new turn also asks [`new_turn_reach`]: the stored mark is raised by a private model's first turn, so a chat can be marked public while that turn is still to come. |
 //! | `GET /sessions/{session_id}` | Returns the transcript. |
 //! | `GET /sessions/{session_id}/export` | The **same** transcript: `SessionManager::export_session` is `get_session(id, true)` then `to_string_pretty`. Added by the wiring sweep — an unguarded sibling of the row above, reachable from the generated TS client as `exportSession`. |
 //! | `GET /sessions/{session_id}/events` | The same transcript **plus a live tail**: the stream opens with an `UpdateConversation` snapshot of the whole stored conversation. Added by the wiring sweep; it is the route `biorouter session watch <id>` drives. |
@@ -666,9 +666,9 @@ pub fn refuse_unless_reachable(
 /// wiring census (`crates/biorouter/tests/privacy_guard_wiring.rs`): every
 /// public function in it must carry a census row classifying it as a reach
 /// decision. This is not one — it resolves an input to [`session_reach`],
-/// [`work_reach`], [`schedule_reach`] and [`http_caller`], which are the guards
-/// and which do carry rows — and those four, all in this file, are its only
-/// callers. Making it
+/// [`new_turn_reach`], [`work_reach`], [`schedule_reach`] and [`http_caller`], which
+/// are the guards and which do carry rows — and those five, all in this file, are
+/// its only callers. Making it
 /// public to save an import would either break the census or add a row that
 /// misdescribes what it is.
 async fn caller_capability(headers: &HeaderMap) -> ProviderTier {
@@ -778,6 +778,51 @@ pub async fn session_reach(
         )?;
     }
     confirm_session_incarnation(manager, session_id, expected_session_incarnation(headers)?).await
+}
+
+/// Whether a caller [`session_reach`] admitted to a chat may start a new turn in
+/// it, and whether that turn may run only as a public one.
+///
+/// A chat's mark says what it holds, and a private model raises it by running a
+/// turn there, not by being chosen. So a chat can be marked public while its next
+/// turn would run on a private model. Starting that turn needs what reaching a
+/// private chat needs, and a refusal answers in the same words, before anything
+/// is written or queued.
+///
+/// `Ok(true)` is a caller that reaches public work only. The turn carries that
+/// limit, because the model may change before the turn samples it
+/// (`TurnExtras::public_only`). A caller attaching to a turn the daemon already
+/// knows starts none, so it is not asked.
+pub async fn new_turn_reach(
+    state: &crate::state::AppState,
+    session_id: &str,
+    known_turn: bool,
+    headers: &HeaderMap,
+) -> Result<bool, SessionOutOfReach> {
+    let proof = user_action_proof(headers);
+    let enforced = biorouter::privacy::privacy_tiers_enabled();
+    if known_turn || !enforced || proof == UserActionProof::Proven {
+        return Ok(false);
+    }
+    let caller = caller_capability(headers).await;
+    if caller.is_private() {
+        return Ok(false);
+    }
+    use biorouter::privacy::next_turn::{has_no_model, next_turn_is_public};
+    let live = state.peek_agent(session_id).await;
+    let live = live.as_deref();
+    let row = state.session_manager().get_session(session_id, false).await;
+    let target = match row {
+        Ok(row) if row.privacy_tier.is_private() => TargetTier::Private,
+        // With no model anywhere the turn only says that no provider is set.
+        Ok(row) if next_turn_is_public(&row, live).await || has_no_model(&row, live).await => {
+            TargetTier::Public
+        }
+        Ok(_) => TargetTier::Private,
+        Err(_) => TargetTier::Unreadable,
+    };
+    refuse_unless_reachable(enforced, target, caller, proof)?;
+    Ok(true)
 }
 
 /// The gate for RUNNING WORK a caller named by its own handle — `POST
@@ -915,6 +960,7 @@ pub async fn schedule_reach(
     if !enforced {
         return Ok(ScheduleAdmission {
             private_reach: None,
+            by_the_person: false,
         });
     }
     let capability = caller_capability(headers).await;
@@ -940,6 +986,7 @@ pub async fn schedule_reach(
     refuse_unless_reachable(enforced, target, capability, proof)
         .map(|()| ScheduleAdmission {
             private_reach: Some(private_reach),
+            by_the_person: proof == UserActionProof::Proven,
         })
         .map_err(SessionOutOfReach::for_schedule)
 }
@@ -955,6 +1002,11 @@ pub struct ScheduleAdmission {
     ///
     /// Handed to the scheduler as `ScheduledJob::armed_with_private_reach`.
     pub private_reach: Option<bool>,
+    /// The request carried the user-action proof, so it is the person's own. Only
+    /// then does a resume or a save also decide that private work may run on a
+    /// public model (`Scheduler::accept_public_model`): a stated private capability
+    /// reaches the schedule, and is not the person.
+    pub by_the_person: bool,
 }
 
 impl From<biorouter::scheduler::ScheduleWork> for TargetTier {
@@ -2462,6 +2514,20 @@ mod tests {
                 "session_reach(",
                 "try_begin_turn_idempotent_with_continuation(",
                 "the turn lock, whose 409 says whether this chat is busy",
+            ),
+            (
+                reply_rs,
+                "pub async fn reply",
+                "new_turn_reach(",
+                "prepare_client_writeback(",
+                "the stored history, which a refused turn must not have read or changed",
+            ),
+            (
+                reply_rs,
+                "pub async fn reply",
+                "new_turn_reach(",
+                "queue_initializing_child_input(",
+                "a child's queued input",
             ),
             (
                 reply_rs,
@@ -5619,6 +5685,7 @@ mod bypass_tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         };
 
         for (headers, sees_private) in [(Vec::new(), false), (vec![PROOF], true)] {

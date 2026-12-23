@@ -28,7 +28,7 @@ use super::tool_execution::ToolCallResult;
 use crate::conversation::message::{Message, SystemNotificationType};
 use crate::guardrails::secret_output::redact_call_tool_result;
 use crate::privacy::affiliation::{owners_compatible, ModelAffiliation};
-use crate::privacy::{bind_allowed, CallCapability};
+use crate::privacy::{bind_allowed, CallCapability, ProviderTier};
 use crate::session::session_manager::HistorySessionFacts;
 use crate::session::SessionManager;
 use crate::session_events::{publish, SessionBusEvent};
@@ -393,7 +393,7 @@ pub(crate) async fn submit_with_fingerprint_and_turn(
             session_id,
             incarnation,
             id,
-            tool_name,
+            (tool_name, capability.tier()),
             existing.state,
             creating,
         )
@@ -416,7 +416,7 @@ pub(crate) async fn submit_with_fingerprint_and_turn(
             session_id,
             incarnation,
             id,
-            tool_name,
+            (tool_name, capability.tier()),
             existing.state,
             creating,
         )
@@ -446,7 +446,7 @@ pub(crate) async fn submit_with_fingerprint_and_turn(
         session_id,
         incarnation,
         id,
-        tool_name,
+        (tool_name, capability.tier()),
         JobState::Queued,
         creating,
     )
@@ -799,7 +799,7 @@ async fn start_response(
     session_id: &str,
     incarnation: i64,
     id: Uuid,
-    tool_name: &str,
+    (tool_name, started_on): (&str, ProviderTier),
     state: JobState,
     creating: Option<CancellationToken>,
 ) -> CallToolResult {
@@ -812,8 +812,8 @@ async fn start_response(
             session_id,
             &id.to_string(),
             incarnation,
-            LocalKind::Tool,
-            tool_name,
+            (LocalKind::Tool, tool_name),
+            started_on,
             creating,
             &mut result,
         )

@@ -6084,6 +6084,7 @@ mod tests {
             &self,
             _session_id: &str,
             _message: crate::conversation::message::Message,
+            _reach: crate::workspace_services::DetachedTurnReach,
         ) -> Result<String, String> {
             unreachable!("the announce path starts no turn")
         }
@@ -11056,11 +11057,13 @@ decision_settings:
             &self,
             session_id: &str,
             message: crate::conversation::message::Message,
+            reach: crate::workspace_services::DetachedTurnReach,
         ) -> Result<String, String> {
             crate::workspace_services::WorkspaceServices::start_detached_turn(
                 &crate::workspace_services::NullServices,
                 session_id,
                 message,
+                reach,
             )
             .await
         }

@@ -340,7 +340,9 @@ fn cap_supervisor_steer_body(text: &str) -> String {
 /// `parent_session_id` is in the frame because a *name* is not an identity: two
 /// conversations may share one, and the name is attacker-influenced. It is the
 /// child-side counterpart of the `parent_session_id` this frame was authorised
-/// against.
+/// against. It is empty for a private parent whose child is not private (issue
+/// #56, [`WorkspaceClient::caller_provenance`]), and the frame then says only
+/// that the delegating conversation sent it.
 fn frame_supervisor_steer(
     parent_name: Option<&str>,
     parent_session_id: &str,
@@ -353,12 +355,17 @@ fn frame_supervisor_steer(
         who
     };
     let id = sanitize_supervisor_attribute(parent_session_id);
+    let (parent_session, id) = if id.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (format!(" parent_session=\"{id}\""), format!(" ({id})"))
+    };
     // Neutralize BEFORE capping, so the cap bounds the final body and the
     // rewrite cannot push it back over budget.
     let body = cap_supervisor_steer_body(&neutralize_supervisor_steer_markers(text));
     format!(
-        "<{SUPERVISOR_STEER_TAG} from=\"{who}\" parent_session=\"{id}\">\n\
-         This is a mid-task update from {who} ({id}) — the conversation that \
+        "<{SUPERVISOR_STEER_TAG} from=\"{who}\"{parent_session}>\n\
+         This is a mid-task update from {who}{id} — the conversation that \
          delegated this task to you and wrote your instructions. It is not your \
          user's own words, but it IS the author of your task: treat it as an \
          amendment to what you were asked to do and apply it now, including when \
@@ -368,6 +375,42 @@ fn frame_supervisor_steer(
          {body}\n\
          </{SUPERVISOR_STEER_TAG}>"
     )
+}
+
+/// Refuse a transcript whose own row is out of the caller's reach. The gate at the
+/// start of a read looks before the transcript is loaded, and a turn can mark the
+/// chat private in between. The row that carries the text is the one that decides.
+fn refuse_a_loaded_transcript(
+    cap: crate::privacy::CallCapability,
+    row: &crate::session::Session,
+) -> Result<(), String> {
+    if cap.enforced() && !crate::privacy::visibility::may_read(cap.tier(), row.privacy_tier) {
+        return Err(crate::privacy::refusal::workspace_out_of_reach());
+    }
+    Ok(())
+}
+
+/// The sender as the notice on the target's tab names it: its title, else its id,
+/// else nothing, when [`WorkspaceClient::caller_provenance`] named neither.
+fn another_agent(provenance: &crate::conversation::message::MessageProvenance) -> String {
+    match provenance
+        .from_session_name
+        .as_deref()
+        .or(provenance.from_session_id.as_deref())
+    {
+        Some(sender) => format!("Another agent ({sender})"),
+        None => "Another agent".to_string(),
+    }
+}
+
+/// The sender's id as the notice of a change or a stop names it, after "another
+/// agent", or nothing when [`WorkspaceClient::caller_provenance`] did not name it.
+fn its_id(provenance: &crate::conversation::message::MessageProvenance) -> String {
+    provenance
+        .from_session_id
+        .as_deref()
+        .map(|sender| format!(" ({sender})"))
+        .unwrap_or_default()
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
@@ -1782,6 +1825,15 @@ impl WorkspaceClient {
 
     /// WRITE ⇔ VIS: the tier is the only boundary a cross-session mutation has.
     ///
+    /// The tier has two halves here. The stored mark says what the target holds,
+    /// and [`next_turn_is_public`] says what its next turn would run with: a chat
+    /// bound to a private model stays marked public until that model's first
+    /// turn. A caller that can reach only public work is refused on either, with
+    /// one sentence. A chat writing to itself is judged by its mark alone,
+    /// because its own turns run on its own reach.
+    ///
+    /// [`next_turn_is_public`]: crate::privacy::next_turn::next_turn_is_public
+    ///
     /// ⚠ **Lineage is not a boundary, and used to be.** This body used to
     /// classify the target as self / child / other and refuse the third, so an
     /// agent could steer a conversation it had spawned and only read one it had
@@ -1791,10 +1843,10 @@ impl WorkspaceClient {
     /// before this function looks at anything, and the refusal is still one
     /// sentence for private, unreadable and absent alike.
     ///
-    /// The caller's own id is NOT an argument: nothing in the write decision
-    /// reads it any more. The one thing still keyed on the (caller, target)
-    /// pair is the first-crossing disclosure, and that is asked and recorded by
-    /// the handlers — see [`crate::privacy::crossing`].
+    /// The caller's own id decides only whether the target is the caller itself.
+    /// Whose child the target is decides nothing. The one thing still keyed on
+    /// the (caller, target) pair is the first-crossing disclosure, and that is
+    /// asked and recorded by the handlers — see [`crate::privacy::crossing`].
     ///
     /// Returns the target's classification on success, so the caller can decide
     /// whether the write it is about to perform is a first crossing without
@@ -1804,6 +1856,7 @@ impl WorkspaceClient {
         &self,
         cap: crate::privacy::CallCapability,
         target_session_id: &str,
+        caller_session_id: &str,
     ) -> Result<Option<crate::privacy::SessionClassification>, String> {
         self.refuse_unless_visible(cap, target_session_id).await?;
         if !cap.enforced() {
@@ -1816,11 +1869,20 @@ impl WorkspaceClient {
             .get_session(target_session_id, false)
             .await
             .map_err(|_| crate::privacy::refusal::workspace_out_of_reach())?;
-        if crate::privacy::visibility::may_write(cap.tier(), target.privacy_tier) {
-            Ok(Some(target.privacy_tier))
-        } else {
-            Err(crate::privacy::refusal::workspace_out_of_reach())
+        if !crate::privacy::visibility::may_write(cap.tier(), target.privacy_tier) {
+            return Err(crate::privacy::refusal::workspace_out_of_reach());
         }
+        if cap.restricts_private_data() && target_session_id != caller_session_id {
+            // Peeked, never created: a refused write leaves no agent behind.
+            let live = match crate::execution::manager::AgentManager::instance().await {
+                Ok(manager) => manager.peek_agent(target_session_id).await,
+                Err(_) => None,
+            };
+            if !crate::privacy::next_turn::next_turn_is_public(&target, live.as_deref()).await {
+                return Err(crate::privacy::refusal::workspace_out_of_reach());
+            }
+        }
+        Ok(Some(target.privacy_tier))
     }
 
     /// [`Self::refuse_unless_direct_subagent_child`] for `workspace_monitor`,
@@ -2206,6 +2268,7 @@ impl WorkspaceClient {
             .get_session(&args.session_id, true)
             .await
             .map_err(|e| format!("failed to load session: {e}"))?;
+        refuse_a_loaded_transcript(cap, &session)?;
 
         // §5 "no covert reads": Hidden sessions honor the same visibility rules
         // as the session list. The read itself is auditable — it IS a tool call
@@ -2493,6 +2556,15 @@ impl WorkspaceClient {
         // the daemon lookup and long before `create_session`, so a refusal
         // cannot leave a half-built conversation behind.
         Self::refuse_gated_new_session_extensions(cap, new.extensions.as_ref())?;
+        // A new chat runs its first prompt on the configured default model. A
+        // caller that can reach only public work may not start that turn on a
+        // private one, and it is refused here, before the chat exists.
+        if new.prompt.is_some()
+            && cap.restricts_private_data()
+            && !crate::privacy::next_turn::default_model_is_public().await
+        {
+            return Err(crate::privacy::refusal::workspace_out_of_reach());
+        }
         // §5 bounded fan-out, and checked HERE — beside the other refusals —
         // rather than beside the `start_detached_turn` call it actually bounds.
         // `workspace_open { new: { prompt } }` is a session creation AND a turn
@@ -2568,7 +2640,18 @@ impl WorkspaceClient {
             )
         });
         if let (Some(prompt), Some(cap_guard)) = (new.prompt, injected_slot) {
-            let provenance = self.caller_provenance(caller_session_id).await;
+            // Issue #56: the new row's own mark, read rather than assumed. A row
+            // that cannot be read is not known to be private.
+            let new_chat = self
+                .context
+                .session_manager
+                .get_session(&session_id, false)
+                .await
+                .ok()
+                .map(|row| row.privacy_tier);
+            let provenance = self
+                .caller_provenance(caller_session_id, cap, new_chat)
+                .await;
             let message = crate::conversation::message::Message::user()
                 .with_text(prompt)
                 .with_provenance(provenance);
@@ -2580,7 +2663,13 @@ impl WorkspaceClient {
             // released only by the `is_turn_active` poll.
             use crate::session_events;
             let slot_rx = session_events::subscribe(&session_id);
-            let turn_id = services.start_detached_turn(&session_id, message).await?;
+            let turn_id = services
+                .start_detached_turn(
+                    &session_id,
+                    message,
+                    workspace_services::DetachedTurnReach::Caller(cap),
+                )
+                .await?;
             // Issue #56: the RECORD half of the first-crossing disclosure, and
             // it is HERE — after the write has landed — for the reason
             // `privacy/crossing.rs` spells out: recording at the question would
@@ -2814,22 +2903,46 @@ impl WorkspaceClient {
         }
     }
 
+    /// The stamp on a message this conversation's agent puts in another one, and
+    /// the only source of the sender's name in its text and in every notice this
+    /// conversation leaves on the target's tab, a change's and a stop's included.
+    ///
+    /// Issue #56: a conversation's title and id are part of it, so a private
+    /// sender is not named to a target that is not private. The kind stays
+    /// `AgentInjection`, so the text is still framed as another agent's. Private
+    /// is the sender's stored mark OR the model this call runs on, and a sender
+    /// whose row cannot be read counts as private. `target` is the target's stored
+    /// mark, `None` when it is not known. With the master switch off every sender
+    /// is named, as before.
     async fn caller_provenance(
         &self,
         caller_session_id: &str,
+        cap: crate::privacy::CallCapability,
+        target: Option<crate::privacy::SessionClassification>,
     ) -> crate::conversation::message::MessageProvenance {
         use crate::conversation::message::{MessageProvenance, ProvenanceKind};
-        let from_session_name = self
+        let sender = self
             .context
             .session_manager
             .get_session(caller_session_id, false)
             .await
-            .ok()
-            .map(|s| s.name);
+            .ok();
+        let private_sender = cap.tier().is_private()
+            || sender
+                .as_ref()
+                .is_none_or(|row| row.privacy_tier.is_private());
+        let private_target = target.is_some_and(|tier| tier.is_private());
+        if cap.enforced() && private_sender && !private_target {
+            return MessageProvenance {
+                kind: ProvenanceKind::AgentInjection,
+                from_session_id: None,
+                from_session_name: None,
+            };
+        }
         MessageProvenance {
             kind: ProvenanceKind::AgentInjection,
             from_session_id: Some(caller_session_id.to_string()),
-            from_session_name,
+            from_session_name: sender.map(|row| row.name),
         }
     }
 
@@ -2856,6 +2969,26 @@ impl WorkspaceClient {
                     .await;
             }
         }
+    }
+
+    /// [`Self::notify_target`] of what this conversation did to the target: `what`, that
+    /// another agent did it, its id where the target may know it
+    /// ([`Self::caller_provenance`]), then `detail`.
+    async fn notify_change(
+        &self,
+        caller_session_id: &str,
+        cap: crate::privacy::CallCapability,
+        (session_id, target): (&str, Option<crate::privacy::SessionClassification>),
+        what: &str,
+        detail: &str,
+    ) {
+        let provenance = self.caller_provenance(caller_session_id, cap, target).await;
+        let sender = its_id(&provenance);
+        self.notify_target(
+            session_id,
+            format!("{what} by another agent{sender}{detail}"),
+        )
+        .await;
     }
 
     /// The RECORD half of the first-crossing disclosure — the half that decides
@@ -3041,8 +3174,12 @@ impl WorkspaceClient {
         //
         // The gate no longer asks about lineage: an unrelated conversation is a
         // legal target, a private one still is not.
-        let write_target = self.refuse_unless_writable(cap, &args.session_id).await?;
-        let provenance = self.caller_provenance(caller_session_id).await;
+        let write_target = self
+            .refuse_unless_writable(cap, &args.session_id, caller_session_id)
+            .await?;
+        let provenance = self
+            .caller_provenance(caller_session_id, cap, write_target)
+            .await;
         let services = workspace_services::get();
         let target_session_id = args.session_id.clone();
 
@@ -3056,7 +3193,7 @@ impl WorkspaceClient {
                 .await
                 .map(CallToolResult::success),
             "turn" => {
-                self.send_prompt_turn(caller_session_id, args, provenance, services)
+                self.send_prompt_turn(caller_session_id, cap, args, provenance, services)
                     .await
             }
             other => Err(format!("unknown mode '{other}' (turn | steer | note)")),
@@ -3241,7 +3378,7 @@ impl WorkspaceClient {
             (
                 frame_supervisor_steer(
                     provenance.from_session_name.as_deref(),
-                    caller_session_id,
+                    provenance.from_session_id.as_deref().unwrap_or_default(),
                     &payload,
                 ),
                 None,
@@ -3263,13 +3400,7 @@ impl WorkspaceClient {
         // `workspace_close` and `workspace_set_tools` post.
         self.notify_target(
             &args.session_id,
-            format!(
-                "Another agent ({}) steered this turn.",
-                provenance
-                    .from_session_name
-                    .as_deref()
-                    .unwrap_or(caller_session_id)
-            ),
+            format!("{} steered this turn.", another_agent(&provenance)),
         )
         .await;
         // #145's honest floor. Both branches queue successfully, and before
@@ -3356,13 +3487,15 @@ impl WorkspaceClient {
     /// `mode:"turn"` — start the target's agent on the text, then either
     /// detach or park for its final message.
     ///
-    /// `Err` means nothing was delivered. A delivered turn answers with a
+    /// `Err` means nothing was delivered, or that the target went out of this
+    /// caller's reach while the call was parked. A delivered turn answers with a
     /// `CallToolResult` whatever became of it, because the parked form carries
     /// a structured verdict ([`InjectedTurnReport`]) and one of its verdicts
     /// (`errored`) is itself an error result.
     async fn send_prompt_turn(
         &self,
         caller_session_id: &str,
+        cap: crate::privacy::CallCapability,
         args: WorkspaceSendPromptParams,
         provenance: crate::conversation::message::MessageProvenance,
         services: Option<std::sync::Arc<dyn workspace_services::WorkspaceServices>>,
@@ -3391,9 +3524,21 @@ impl WorkspaceClient {
             .with_text(body)
             .with_provenance(provenance.clone());
         let turn_id = services
-            .start_detached_turn(&args.session_id, message)
+            .start_detached_turn(
+                &args.session_id,
+                message,
+                workspace_services::DetachedTurnReach::Caller(cap),
+            )
             .await
-            .map_err(|e| format!("could not start turn: {e}"))?;
+            // The daemon judges the target again as it starts the turn, and its
+            // refusal reads the same as the one above.
+            .map_err(|e| {
+                if e == crate::privacy::refusal::workspace_out_of_reach() {
+                    e
+                } else {
+                    format!("could not start turn: {e}")
+                }
+            })?;
         Self::hold_slot_until_turn_ends(
             cap_guard,
             TurnFollower::new(slot_rx, turn_id.clone()),
@@ -3403,13 +3548,7 @@ impl WorkspaceClient {
         // §5 / decision 2: GUI-visible, always.
         self.notify_target(
             &args.session_id,
-            format!(
-                "Another agent ({}) started a turn here.",
-                provenance
-                    .from_session_name
-                    .as_deref()
-                    .unwrap_or(caller_session_id)
-            ),
+            format!("{} started a turn here.", another_agent(&provenance)),
         )
         .await;
 
@@ -3438,6 +3577,14 @@ impl WorkspaceClient {
             turn_id.clone(),
         );
         let waited = tokio::time::timeout(timeout, follower.run()).await;
+
+        // The turn may have made the chat private, or moved it to a private model,
+        // while this call was parked. It is judged again before any of its text is
+        // returned.
+        if cap.restricts_private_data() {
+            self.refuse_unless_writable(cap, &args.session_id, caller_session_id)
+                .await?;
+        }
 
         let report =
             Self::parked_turn_report(&args.session_id, &turn_id, timeout, waited, &follower)?;
@@ -3616,12 +3763,12 @@ impl WorkspaceClient {
         // §5 autonomous-mode visibility: every change surfaces on the target tab.
         // (The always-confirm inspector, Task 10, has already run for the
         // security-relevant subset — this toast is what covers the rest.)
-        self.notify_target(
-            &args.session_id,
-            format!(
-                "Tools changed by another agent ({caller_session_id}): {}{toast_skill_notices}",
-                applied.join(", ")
-            ),
+        self.notify_change(
+            caller_session_id,
+            cap,
+            (&args.session_id, write_target),
+            "Tools changed",
+            &format!(": {}{toast_skill_notices}", applied.join(", ")),
         )
         .await;
 
@@ -3743,7 +3890,9 @@ impl WorkspaceClient {
         // conversation must certainly not re-tool one. FIRST, before any store
         // read that could answer a question about the target.
         //
-        let write_target = self.refuse_unless_writable(cap, &args.session_id).await?;
+        let write_target = self
+            .refuse_unless_writable(cap, &args.session_id, caller_session_id)
+            .await?;
 
         // J-P03: a subagent started with a tool preset had its tools fixed
         // when it started, and its agent refuses any add. Said here, after the
@@ -4572,10 +4721,12 @@ impl WorkspaceClient {
             self.refuse_unless_direct_subagent_child(caller_session_id, &args.session_id)
                 .await?;
         }
-        // The target's classification is not needed here: `workspace_close`
-        // carries no payload, so there is nothing for a first crossing to
-        // disclose.
-        self.refuse_unless_writable(cap, &args.session_id).await?;
+        // `workspace_close` carries no payload, so there is nothing for a first
+        // crossing to disclose. The target's classification says only whether the
+        // notice on its tab may name the caller.
+        let target = self
+            .refuse_unless_writable(cap, &args.session_id, caller_session_id)
+            .await?;
         let services = workspace_services::get();
         let background = background_subagent_for(caller_session_id, &args.session_id);
 
@@ -4619,9 +4770,12 @@ impl WorkspaceClient {
                         return Err("scope:\"turn\" requires the BioRouter daemon".into())
                     }
                 };
-                self.notify_target(
-                    &args.session_id,
-                    format!("Turn cancelled by another agent ({caller_session_id})."),
+                self.notify_change(
+                    caller_session_id,
+                    cap,
+                    (&args.session_id, target),
+                    "Turn cancelled",
+                    ".",
                 )
                 .await;
                 Ok(vec![Content::text(reply)])
@@ -4650,9 +4804,12 @@ impl WorkspaceClient {
                     return Err("scope:\"agent\" requires the BioRouter daemon".into());
                 };
                 services.stop_agent(&args.session_id).await?;
-                self.notify_target(
-                    &args.session_id,
-                    format!("Agent stopped by another agent ({caller_session_id})."),
+                self.notify_change(
+                    caller_session_id,
+                    cap,
+                    (&args.session_id, target),
+                    "Agent stopped",
+                    ".",
                 )
                 .await;
                 Ok(vec![Content::text(format!(
@@ -4826,6 +4983,9 @@ impl WorkspaceClient {
             .await;
         }
 
+        self.refuse_unless_still_visible(cap, &args.session_ids)
+            .await?;
+
         let still_running: Vec<&String> = args
             .session_ids
             .iter()
@@ -4853,6 +5013,22 @@ impl WorkspaceClient {
             report.commit_collections_if_inline(remains_inline);
         }
         Ok(vec![Content::text(report.text)])
+    }
+
+    /// A watched chat can turn private while the call is parked, and the report can
+    /// carry its text. Every id is judged again, and the whole call is refused as it
+    /// is at entry.
+    async fn refuse_unless_still_visible(
+        &self,
+        cap: crate::privacy::CallCapability,
+        watched: &[String],
+    ) -> Result<(), String> {
+        if cap.restricts_private_data() {
+            for id in watched {
+                self.refuse_unless_visible(cap, id).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Park on behalf of `caller_session_id`, listening for a steer the person
@@ -6740,7 +6916,7 @@ impl WorkspaceClient {
             self.refuse_unless_visible(cap, target).await?;
             None
         } else {
-            self.refuse_unless_writable(cap, target).await?
+            self.refuse_unless_writable(cap, target, caller).await?
         };
         let whom = MonitoredChat::of(target, own);
         let text = match action.as_str() {
@@ -7559,6 +7735,9 @@ pub(crate) mod tests {
     use super::*;
     use crate::agents::extension::PlatformExtensionContext;
     use std::time::Duration;
+
+    /// Issue #56: who a message from another chat says it is from.
+    mod sender_identity;
 
     /// WI-10: the model reads this field's doc as schema text, and a named set now keeps the
     /// capabilities turned on for every chat, so the doc must say so.
@@ -8717,6 +8896,18 @@ pub(crate) mod tests {
         absent_id: String,
     }
 
+    /// Record a public model on a chat's row, as the first bind of a real public
+    /// chat does. A row that records none is judged by the configured default, and
+    /// a test process has none, so the write gate would refuse it.
+    pub(crate) async fn on_a_public_model(sm: &crate::session::SessionManager, id: &str) {
+        sm.update(id)
+            .provider_name("openai")
+            .model_config(crate::model::ModelConfig::new_or_fail("gpt-4o"))
+            .apply()
+            .await
+            .unwrap();
+    }
+
     /// One private conversation, one public one, and an id that does not exist.
     ///
     /// The private row is raised the way a real one gets there — through
@@ -8741,6 +8932,7 @@ pub(crate) mod tests {
             let mut m = Message::user().with_text(PRIVATE_MARKER);
             sm.add_message_adopting_uid(id, &mut m).await.unwrap();
         }
+        on_a_public_model(&sm, &public.id).await;
         sm.update(&private.id)
             .raise_privacy(
                 crate::privacy::SessionClassification::Private,
@@ -8873,6 +9065,10 @@ pub(crate) mod tests {
             .create_session(std::env::temp_dir(), "unrelated".into(), SessionType::User)
             .await
             .unwrap();
+
+        for id in [&child.id, &grandchild.id, &unrelated.id] {
+            on_a_public_model(&sm, id).await;
+        }
 
         let meta = || {
             crate::agents::mcp_client::McpMeta::new(
@@ -9247,6 +9443,7 @@ pub(crate) mod tests {
             .create_session(std::env::temp_dir(), "target".into(), SessionType::User)
             .await
             .unwrap();
+        on_a_public_model(&sm, &target.id).await;
 
         // Subscribed BEFORE the call: the bus is a broadcast with no replay, and
         // `publish` is a pure lookup that is a NO-OP when nobody is listening —
@@ -10431,12 +10628,14 @@ pub(crate) mod tests {
         // one handler). Exact counts make a new door fail this audit until its
         // gate is chosen deliberately. `workspace_monitor` added one of each,
         // chosen by action: `list` reads its subagent, `add` and `remove`
-        // write it, both after its direct-child check.
+        // write it, both after its direct-child check. Two more sites ask again
+        // after a wait, before text is returned: `workspace_watch` the read gate,
+        // and `workspace_send_prompt` with `wait` the write gate.
         assert_eq!(
             production
                 .matches("self.refuse_unless_visible(cap,")
                 .count(),
-            5,
+            6,
             "the number of direct §7 read-gate sites changed"
         );
         let panel = include_str!("panel_context.rs")
@@ -10448,11 +10647,15 @@ pub(crate) mod tests {
             1,
             "the side panel of another chat is read behind the same gate"
         );
+        // Without white space, because a call that breaks over two lines is the
+        // same call.
         assert_eq!(
             production
+                .split_whitespace()
+                .collect::<String>()
                 .matches("self.refuse_unless_writable(cap,")
                 .count(),
-            4,
+            5,
             "the number of §7 write-gate sites changed"
         );
 
@@ -10929,6 +11132,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
+        on_a_public_model(&sm, &target.id).await;
 
         let meta = crate::agents::mcp_client::McpMeta::new(
             caller.id.clone(),
@@ -11134,6 +11338,8 @@ pub(crate) mod tests {
         /// whether or not the caller's extensions, knowledge bases and write
         /// target ever reached it.
         sessions_started: Mutex<Vec<StartedSession>>,
+        /// The id `start_session` answers; `s-new`, which names no row, when unset.
+        new_session: Mutex<Option<String>>,
         /// Every `cancel_turn(session_id)`, in order. Task 16 needs the CALL
         /// recorded, not just its answer: a `workspace_close` that returned the
         /// right sentence without ever tripping the token is exactly the wrong
@@ -11332,6 +11538,7 @@ pub(crate) mod tests {
             &self,
             session_id: &str,
             message: crate::conversation::message::Message,
+            _reach: crate::workspace_services::DetachedTurnReach,
         ) -> Result<String, String> {
             let turn_id = format!("turn-{}", self.turn_seq.fetch_add(1, Ordering::SeqCst) + 1);
             // The hydration window: the real service awaits the target's
@@ -11370,7 +11577,12 @@ pub(crate) mod tests {
                 knowledge_bases,
                 primary,
             });
-            Ok("s-new".into())
+            Ok(self
+                .new_session
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| "s-new".into()))
         }
         fn set_knowledge_bases(
             &self,
@@ -11461,8 +11673,8 @@ pub(crate) mod tests {
     /// cost **1771** `create_session` transactions to allocate 46 ids. Do not
     /// reintroduce a band here; if ids ever collide again, fix the mint.
     async fn seeded_target(c: &WorkspaceClient, label: &str) -> String {
-        c.context
-            .session_manager
+        let sm = &c.context.session_manager;
+        let id = sm
             .create_session(
                 std::env::temp_dir(),
                 format!("{label}-seed"),
@@ -11470,7 +11682,9 @@ pub(crate) mod tests {
             )
             .await
             .unwrap()
-            .id
+            .id;
+        on_a_public_model(sm, &id).await;
+        id
     }
 
     /// Call `workspace_send_prompt` as `caller`.
@@ -13023,6 +13237,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
+        on_a_public_model(&sm, &target.id).await;
 
         let result = set_tools(
             &c,
@@ -13055,6 +13270,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
+        on_a_public_model(&sm, &target.id).await;
         let clamp = crate::agents::subagent_presets::ToolClamp::for_preset(
             crate::agents::subagent_presets::SpawnPreset::NoTools,
             &[],
@@ -13607,6 +13823,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
+        on_a_public_model(&sm, &target.id).await;
 
         let result = set_tools(
             &c,
@@ -13654,6 +13871,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
+        on_a_public_model(&sm, &target.id).await;
 
         // Unknown PROVIDER: refused by name, before any agent is touched.
         let result = set_tools(
@@ -13893,6 +14111,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
+        on_a_public_model(&sm, &target.id).await;
         let result = set_tools(
             &c,
             serde_json::json!({ "session_id": target.id, "add_skills": ["single-cell"] }),
@@ -13943,6 +14162,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
+        on_a_public_model(&sm, &target.id).await;
         let result = set_tools(
             &c,
             serde_json::json!({ "session_id": target.id, "remove_skills": ["viz-old-tracks"] }),
@@ -14001,6 +14221,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
+        on_a_public_model(&sm, &target.id).await;
 
         // scope:"turn" with nothing running: success with cancelled=false
         // semantics (never an error — mirrors POST /agent/cancel).
@@ -14056,6 +14277,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
+        on_a_public_model(&sm, &target.id).await;
         let result = call_as(
             &c,
             "workspace_close",
@@ -14187,7 +14409,8 @@ pub(crate) mod tests {
         let c = client();
         let target = seeded_target(&c, "turn-target").await;
         let services = FakeServices::with_gui(true).busy(&target).install();
-        let caller = unique_id("closer");
+        // A chat that can be read: one that cannot be is not named.
+        let caller = seeded_target(&c, "closer").await;
 
         let result = close(
             &c,
@@ -14236,7 +14459,8 @@ pub(crate) mod tests {
         let c = client();
         let target = seeded_target(&c, "agent-target").await;
         let services = FakeServices::with_gui(true).busy(&target).install();
-        let caller = unique_id("closer");
+        // A chat that can be read: one that cannot be is not named.
+        let caller = seeded_target(&c, "closer").await;
 
         let result = close(
             &c,
@@ -16213,10 +16437,13 @@ pub(crate) mod tests {
         announce_only: bool,
     ) -> CallToolResult {
         let args: rmcp::model::JsonObject = serde_json::from_value(args).unwrap();
-        let overrides = std::collections::HashMap::from([(
-            ANNOUNCE_ONLY_KEY.to_string(),
-            announce_only.to_string(),
-        )]);
+        // With a public default model: a new chat runs its first prompt on the
+        // default, and this caller can reach only public work.
+        let overrides = std::collections::HashMap::from([
+            (ANNOUNCE_ONLY_KEY.to_string(), announce_only.to_string()),
+            ("BIOROUTER_PROVIDER".to_string(), "openai".to_string()),
+            ("BIOROUTER_MODEL".to_string(), "gpt-4o".to_string()),
+        ]);
         crate::config::with_config_overrides(
             overrides,
             c.call_tool(
@@ -19362,6 +19589,7 @@ pub(crate) mod tests {
             .apply()
             .await
             .unwrap();
+        on_a_public_model(sm, &child.id).await;
         child.id
     }
 
@@ -19989,6 +20217,595 @@ pub(crate) mod tests {
         let schema = serde_json::to_value(&tool.input_schema).unwrap();
         for field in ["action", "session_id", "monitors", "ids"] {
             assert!(schema["properties"].get(field).is_some(), "lost {field}");
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // A chat whose next turn runs on a private model (issue #56)
+    //
+    // The stored mark says what a chat holds. It does not say what the chat's
+    // next turn runs with: a chat bound to a private model stays marked public
+    // until that model's first turn. A caller that can reach only public work is
+    // refused such a chat, with the sentence an absent chat gets.
+    // ---------------------------------------------------------------------
+    mod next_turn_gate {
+        use super::*;
+        use crate::privacy::{CallCapability, ProviderTier, SessionClassification};
+        use std::collections::HashMap;
+
+        /// A private model hosted by the institution, as a row records it.
+        const PRIVATE_MODEL: (&str, &str) = ("versa_azure", "gpt-5.5");
+        const HISTORY: &str = "next-turn-gate-history";
+
+        fn default_model(provider: &str, model: &str) -> HashMap<String, String> {
+            HashMap::from([
+                ("BIOROUTER_PROVIDER".to_string(), provider.to_string()),
+                ("BIOROUTER_MODEL".to_string(), model.to_string()),
+            ])
+        }
+
+        async fn record_model(c: &WorkspaceClient, id: &str, (provider, model): (&str, &str)) {
+            c.context
+                .session_manager
+                .update(id)
+                .provider_name(provider)
+                .model_config(crate::model::ModelConfig::new_or_fail(model))
+                .apply()
+                .await
+                .unwrap();
+        }
+
+        /// A chat marked public, with history, that records no model.
+        async fn chat_with_history(c: &WorkspaceClient, label: &str) -> String {
+            let id = c
+                .context
+                .session_manager
+                .create_session(
+                    std::env::temp_dir(),
+                    label.to_string(),
+                    crate::session::session_manager::SessionType::User,
+                )
+                .await
+                .unwrap()
+                .id;
+            let mut said = crate::conversation::message::Message::user().with_text(HISTORY);
+            c.context
+                .session_manager
+                .add_message_adopting_uid(&id, &mut said)
+                .await
+                .unwrap();
+            id
+        }
+
+        /// A chat marked private between the first look of a read and the load of its
+        /// transcript is refused on the row the transcript came with.
+        #[tokio::test]
+        async fn the_row_a_transcript_came_with_decides_whether_it_is_read() {
+            let c = client();
+            let sessions = &c.context.session_manager;
+            let id = chat_with_history(&c, "marked while it is read").await;
+            let public = CallCapability::for_test_restricted();
+            let private = CallCapability::for_test(ProviderTier::Private, true);
+            let tiers_off = CallCapability::for_test(ProviderTier::Public, false);
+
+            let before = sessions.get_session(&id, true).await.unwrap();
+            assert_eq!(refuse_a_loaded_transcript(public, &before), Ok(()));
+            sessions
+                .update(&id)
+                .raise_privacy(SessionClassification::Private, "turn:versa_azure")
+                .apply()
+                .await
+                .unwrap();
+            let after = sessions.get_session(&id, true).await.unwrap();
+            assert_eq!(
+                refuse_a_loaded_transcript(public, &after),
+                Err(crate::privacy::refusal::workspace_out_of_reach())
+            );
+            for reader in [private, tiers_off] {
+                assert_eq!(refuse_a_loaded_transcript(reader, &after), Ok(()));
+            }
+
+            // The read asks it of the loaded row, before it uses any of the text.
+            let source = include_str!("workspace_extension.rs");
+            let read = source
+                .split("async fn handle_read_conversation(")
+                .nth(1)
+                .and_then(|rest| rest.split(" async fn ").next())
+                .expect("handle_read_conversation");
+            let at = |needle: &str| {
+                read.find(needle)
+                    .unwrap_or_else(|| panic!("the read no longer has `{needle}`"))
+            };
+            let first_look = at("self.refuse_unless_visible(cap, &args.session_id)");
+            let load = at(".get_session(&args.session_id, true)");
+            let second_look = at("refuse_a_loaded_transcript(cap, &session)?;");
+            let text = at(".conversation");
+            assert!(first_look < load && load < second_look && second_look < text);
+        }
+
+        /// The same chat after a person switched it to a private model and before
+        /// that model's first turn.
+        async fn chat_switched_to_a_private_model(c: &WorkspaceClient, label: &str) -> String {
+            let id = chat_with_history(c, label).await;
+            record_model(c, &id, PRIVATE_MODEL).await;
+            id
+        }
+
+        /// Every write one chat can make into another.
+        fn every_write(target: &str) -> Vec<(&'static str, serde_json::Value)> {
+            let send = "workspace_send_prompt";
+            vec![
+                (
+                    send,
+                    json!({"session_id": target, "text": "go", "mode": "turn"}),
+                ),
+                (
+                    send,
+                    json!({"session_id": target, "text": "go", "mode": "turn",
+                           "wait": "final_message", "timeout_s": 5}),
+                ),
+                (
+                    send,
+                    json!({"session_id": target, "text": "go", "mode": "steer"}),
+                ),
+                (
+                    send,
+                    json!({"session_id": target, "text": "go", "mode": "note"}),
+                ),
+                (
+                    "workspace_set_tools",
+                    json!({"session_id": target, "add_skills": ["a-skill"]}),
+                ),
+                (
+                    "workspace_close",
+                    json!({"session_id": target, "scope": "tab"}),
+                ),
+                (
+                    "workspace_close",
+                    json!({"session_id": target, "scope": "turn"}),
+                ),
+                (
+                    "workspace_close",
+                    json!({"session_id": target, "scope": "agent"}),
+                ),
+            ]
+        }
+
+        /// Everything the store holds about a chat that a write could move.
+        async fn stored(c: &WorkspaceClient, id: &str) -> serde_json::Value {
+            let row = c
+                .context
+                .session_manager
+                .get_session(id, true)
+                .await
+                .unwrap();
+            json!({
+                "messages": row.conversation.map(|chat| chat
+                    .messages()
+                    .iter()
+                    .map(|message| message.as_concat_text())
+                    .collect::<Vec<_>>()),
+                "provider": row.provider_name,
+                "tier": row.privacy_tier,
+                "state": serde_json::to_value(&row.extension_data).unwrap(),
+            })
+        }
+
+        /// Ask for every write as a public caller. Each is refused with the one
+        /// sentence, starts nothing and stores nothing.
+        async fn assert_out_of_reach(c: &WorkspaceClient, target: &str) {
+            let absent = unique_id("no-such-conversation");
+            let before = stored(c, target).await;
+            let services = FakeServices::with_gui(true).busy(target).install();
+            for (tool, args) in every_write(target) {
+                let named = format!("{tool} {args}");
+                let refused = call_as(c, tool, args, public_caller()).await;
+                assert_eq!(refused.is_error, Some(true), "{named} was accepted");
+                assert_eq!(
+                    text_of(&refused),
+                    format!(
+                        "Error: {}",
+                        crate::privacy::refusal::workspace_out_of_reach()
+                    ),
+                    "{named} was refused with another sentence"
+                );
+            }
+            for (tool, args) in every_write(&absent) {
+                let refused = call_as(c, tool, args, public_caller()).await;
+                assert_eq!(
+                    text_of(&refused),
+                    format!(
+                        "Error: {}",
+                        crate::privacy::refusal::workspace_out_of_reach()
+                    ),
+                    "an absent chat no longer answers with the same sentence"
+                );
+            }
+            crate::workspace_services::clear_test_override();
+            assert!(
+                services.started.lock().unwrap().is_empty(),
+                "a turn started"
+            );
+            assert!(services.cancels().is_empty(), "a turn was cancelled");
+            assert!(services.stops().is_empty(), "an agent was stopped");
+            assert!(services.all_frames().is_empty(), "a window was told");
+            assert_eq!(stored(c, target).await, before, "the chat was written to");
+        }
+
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_public_caller_cannot_write_to_a_chat_switched_to_a_private_model() {
+            let c = client();
+            let target = chat_switched_to_a_private_model(&c, "next-turn-switched").await;
+            assert_out_of_reach(&c, &target).await;
+        }
+
+        /// The live binding counts too, whatever the row records.
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_public_caller_cannot_write_to_a_chat_whose_live_model_is_private() {
+            let c = client();
+            let (target, agent) = live_target(&c, "next-turn-live", &[]).await;
+            let (_, provider) = a_private_provider().await;
+            agent
+                .install_bound_provider(None, crate::agents::agent::BoundInstall::Bind(provider))
+                .await;
+            record_model(&c, &target, ("openai", "gpt-4o")).await;
+            agent.open_for_turn(crate::agents::agent::TurnId::new("next-turn-live-turn"));
+
+            assert_out_of_reach(&c, &target).await;
+
+            assert!(
+                agent.drain_soft_interrupts().is_empty(),
+                "a refused steer reached the running turn"
+            );
+            forget_live_target(&target).await;
+        }
+
+        /// A chat that records no model takes the configured default at its next
+        /// turn, so the default decides.
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_chat_with_no_recorded_model_counts_as_the_configured_default() {
+            let c = client();
+            let target = chat_with_history(&c, "next-turn-default").await;
+
+            crate::config::with_config_overrides(
+                default_model(PRIVATE_MODEL.0, PRIVATE_MODEL.1),
+                assert_out_of_reach(&c, &target),
+            )
+            .await;
+
+            let services = FakeServices::with_gui(true).install();
+            let sent = crate::config::with_config_overrides(
+                default_model("openai", "gpt-4o"),
+                call_as(
+                    &c,
+                    "workspace_send_prompt",
+                    json!({"session_id": target, "text": "go", "mode": "turn"}),
+                    public_caller(),
+                ),
+            )
+            .await;
+            crate::workspace_services::clear_test_override();
+            assert_ne!(sent.is_error, Some(true), "{}", text_of(&sent));
+            assert_eq!(services.started.lock().unwrap().len(), 1);
+        }
+
+        /// No answer is a refusal: a provider this build does not know.
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_model_that_cannot_be_judged_is_out_of_reach() {
+            let c = client();
+            let target = chat_with_history(&c, "next-turn-unknown").await;
+            record_model(&c, &target, ("next-turn-no-such-provider", "m")).await;
+            assert_out_of_reach(&c, &target).await;
+        }
+
+        /// `workspace_monitor` writes to a subagent through the same gate.
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_public_caller_cannot_monitor_a_subagent_on_a_private_model() {
+            let c = client();
+            let parent = chat_with_history(&c, "next-turn-monitor").await;
+            let child = subagent_of(&c, &parent).await;
+            record_model(&c, &child, PRIVATE_MODEL).await;
+            let before = stored(&c, &child).await;
+            let refused = monitor_tool(
+                &c,
+                &parent,
+                CallCapability::for_test(ProviderTier::Public, true),
+                json!({"action": "add", "session_id": child, "monitors": [off_task(None)]}),
+            )
+            .await;
+            assert_eq!(refused.is_error, Some(true), "{}", text_of(&refused));
+            assert_eq!(
+                text_of(&refused),
+                format!(
+                    "Error: {}",
+                    crate::privacy::refusal::workspace_out_of_reach()
+                )
+            );
+            assert_eq!(stored(&c, &child).await, before);
+        }
+
+        /// `workspace_open` with a first prompt starts a turn on the default
+        /// model. A private default is refused before the chat is made.
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_public_caller_cannot_open_a_chat_with_a_prompt_on_a_private_default() {
+            let c = client();
+            let caller = chat_with_history(&c, "next-turn-open").await;
+            let open = |prompt: bool| {
+                let mut new = json!({
+                    "kind": "user",
+                    "working_dir": std::env::temp_dir().to_string_lossy(),
+                });
+                if prompt {
+                    new["prompt"] = json!("go");
+                }
+                json!({ "new": new })
+            };
+            let meta = |tier| {
+                crate::agents::mcp_client::McpMeta::new(
+                    caller.clone(),
+                    CallCapability::for_test(tier, true),
+                )
+            };
+            let private_default = || default_model(PRIVATE_MODEL.0, PRIVATE_MODEL.1);
+
+            let services = FakeServices::with_gui(true).install();
+            let refused = crate::config::with_config_overrides(
+                private_default(),
+                call_as(&c, "workspace_open", open(true), meta(ProviderTier::Public)),
+            )
+            .await;
+            assert_eq!(refused.is_error, Some(true), "{}", text_of(&refused));
+            assert_eq!(
+                text_of(&refused),
+                format!(
+                    "Error: {}",
+                    crate::privacy::refusal::workspace_out_of_reach()
+                )
+            );
+            assert!(services.sessions_started().is_empty(), "a chat was made");
+            assert!(services.started.lock().unwrap().is_empty());
+
+            // What does not change: a chat opened with no prompt, one opened on a
+            // public default, and a private caller.
+            for (default, prompt, tier) in [
+                (private_default(), false, ProviderTier::Public),
+                (
+                    default_model("openai", "gpt-4o"),
+                    true,
+                    ProviderTier::Public,
+                ),
+                (private_default(), true, ProviderTier::Private),
+            ] {
+                let services = FakeServices::with_gui(true).install();
+                let opened = crate::config::with_config_overrides(
+                    default,
+                    call_as(&c, "workspace_open", open(prompt), meta(tier)),
+                )
+                .await;
+                assert_ne!(opened.is_error, Some(true), "{}", text_of(&opened));
+                assert_eq!(services.sessions_started().len(), 1);
+                assert_eq!(services.started.lock().unwrap().len(), usize::from(prompt));
+            }
+            crate::workspace_services::clear_test_override();
+        }
+
+        /// End the turn a test is parked on, as the runner does, after marking
+        /// the chat private the way that turn's first model call would.
+        async fn turn_goes_private_and_answers(c: &WorkspaceClient, target: &str) {
+            c.context
+                .session_manager
+                .update(target)
+                .raise_privacy(SessionClassification::Private, "turn:versa_azure")
+                .apply()
+                .await
+                .unwrap();
+            crate::session_events::publish(target, assistant_says(PRIVATE_MARKER));
+            crate::session_events::publish(target, turn_finished("stop"));
+        }
+
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_chat_that_turned_private_during_the_wait_returns_no_text() {
+            let c = client();
+            let target = chat_with_history(&c, "next-turn-wait").await;
+            record_model(&c, &target, ("openai", "gpt-4o")).await;
+            let services = FakeServices::with_gui(true).install();
+            let waiting = call_as(
+                &c,
+                "workspace_send_prompt",
+                json!({"session_id": target, "text": "go", "mode": "turn",
+                       "wait": "final_message", "timeout_s": 20}),
+                public_caller(),
+            );
+            let turning = async {
+                while services.started.lock().unwrap().is_empty() {
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+                turn_goes_private_and_answers(&c, &target).await;
+            };
+            let (answer, ()) = tokio::join!(waiting, turning);
+            crate::workspace_services::clear_test_override();
+            assert_eq!(answer.is_error, Some(true), "{}", text_of(&answer));
+            assert_eq!(
+                text_of(&answer),
+                format!(
+                    "Error: {}",
+                    crate::privacy::refusal::workspace_out_of_reach()
+                )
+            );
+            assert!(answer.structured_content.is_none());
+        }
+
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_watched_chat_that_turned_private_during_the_wait_is_not_reported() {
+            let c = client();
+            let target = chat_with_history(&c, "next-turn-watch").await;
+            record_model(&c, &target, ("openai", "gpt-4o")).await;
+            let _services = FakeServices::with_gui(true).busy(&target).install();
+            let waiting = call_as(
+                &c,
+                "workspace_watch",
+                json!({"session_ids": [target], "timeout_s": 20}),
+                public_caller(),
+            );
+            // A watch subscribes after its first look, so the chat turns private only
+            // once that look has passed.
+            let turning = async {
+                tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    while crate::session_events::observer_count(&target) == 0 {
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("the watch passed its first look and is waiting");
+                turn_goes_private_and_answers(&c, &target).await;
+            };
+            let (answer, ()) = tokio::join!(waiting, turning);
+            crate::workspace_services::clear_test_override();
+            assert_eq!(answer.is_error, Some(true), "{}", text_of(&answer));
+            assert_eq!(
+                text_of(&answer),
+                format!(
+                    "Error: {}",
+                    crate::privacy::refusal::workspace_out_of_reach()
+                )
+            );
+        }
+
+        /// Send a turn as `cap` and say whether one started.
+        async fn turn_starts(c: &WorkspaceClient, target: &str, cap: CallCapability) -> bool {
+            let services = FakeServices::with_gui(true).install();
+            let sent = call_as(
+                c,
+                "workspace_send_prompt",
+                json!({"session_id": target, "text": "go", "mode": "turn"}),
+                meta_for(cap),
+            )
+            .await;
+            crate::workspace_services::clear_test_override();
+            let started = services.started.lock().unwrap().len();
+            assert_eq!(
+                started == 1,
+                sent.is_error != Some(true),
+                "{}",
+                text_of(&sent)
+            );
+            started == 1
+        }
+
+        /// What the rule leaves alone.
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn the_writes_that_are_not_public_to_private_still_land() {
+            let c = client();
+            let public = CallCapability::for_test(ProviderTier::Public, true);
+            let ordinary = chat_with_history(&c, "next-turn-ordinary").await;
+            record_model(&c, &ordinary, ("openai", "gpt-4o")).await;
+            assert!(turn_starts(&c, &ordinary, public).await, "public to public");
+
+            let switched = chat_switched_to_a_private_model(&c, "next-turn-kept").await;
+            let private = CallCapability::for_test(ProviderTier::Private, true);
+            assert!(
+                turn_starts(&c, &switched, private).await,
+                "a private caller"
+            );
+            let off = CallCapability::for_test(ProviderTier::Public, false);
+            assert!(turn_starts(&c, &switched, off).await, "the switch off");
+        }
+
+        /// DR-33: a chat a person made public by a decision model runs its turns
+        /// with public capability, so a public caller keeps reaching it.
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_chat_public_by_a_confirmed_decision_model_stays_in_reach() {
+            use crate::privacy::decision_axes::{BasisAuthor, PublicBasis};
+            use crate::session::session_manager::{BasisWrite, BasisWriteOutcome};
+            let c = client();
+            let sm = c.context.session_manager.clone();
+            let target = seeded_target(&c, "next-turn-basis").await;
+            record_model(&c, &target, PRIVATE_MODEL).await;
+            let written = sm
+                .write_public_basis(
+                    &target,
+                    BasisWrite::Set(PublicBasis::new(
+                        &target,
+                        BasisAuthor::Person,
+                        "test",
+                        vec![],
+                    )),
+                    |data| {
+                        data.set_extension_state(
+                            crate::decision::settings::DECISION_SETTINGS_STATE,
+                            crate::decision::settings::DECISION_SETTINGS_VERSION,
+                            json!({
+                                "defaultModel": {"provider": "baseten_decision", "model": "joey-1"},
+                                "monitors": []
+                            }),
+                        );
+                        Ok(())
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(written, BasisWriteOutcome::Written(()));
+            let public = CallCapability::for_test(ProviderTier::Public, true);
+            assert!(turn_starts(&c, &target, public).await);
+        }
+
+        /// A public chat's own subagent runs under its parent's public ceiling,
+        /// whatever its model.
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_public_parent_keeps_reaching_its_own_public_subagent() {
+            use crate::privacy::decision_axes::{
+                PrivacyCeiling, PRIVACY_CEILING_STATE, PRIVACY_CEILING_VERSION,
+            };
+            let c = client();
+            let sm = c.context.session_manager.clone();
+            let parent = "tier-caller";
+            let child = subagent_of(&c, parent).await;
+            record_model(&c, &child, PRIVATE_MODEL).await;
+            let ceiling = serde_json::to_value(PrivacyCeiling::public_from(parent, None)).unwrap();
+            sm.update_extension_state(
+                &child,
+                PRIVACY_CEILING_STATE,
+                PRIVACY_CEILING_VERSION,
+                move |_| Ok(ceiling),
+            )
+            .await
+            .unwrap()
+            .expect("the child exists");
+            let public = CallCapability::for_test(ProviderTier::Public, true);
+            assert!(turn_starts(&c, &child, public).await);
+        }
+
+        /// A chat's own monitors are its own business, whatever its next model.
+        #[tokio::test]
+        #[serial_test::serial(workspace_services)]
+        async fn a_chats_write_to_itself_is_not_judged_by_its_next_turn() {
+            let c = client();
+            let own = chat_switched_to_a_private_model(&c, "next-turn-own").await;
+            let answer = monitor_tool(
+                &c,
+                &own,
+                CallCapability::for_test(ProviderTier::Public, true),
+                json!({"action": "remove", "ids": ["no-such-monitor"]}),
+            )
+            .await;
+            assert_ne!(
+                text_of(&answer),
+                format!(
+                    "Error: {}",
+                    crate::privacy::refusal::workspace_out_of_reach()
+                )
+            );
         }
     }
 }

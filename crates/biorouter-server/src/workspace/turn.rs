@@ -136,6 +136,12 @@ pub struct TurnExtras {
     pub register_active_work: bool,
     /// What kind of turn this is; supplies the `session_type` telemetry label.
     pub kind: TurnKind,
+    /// The turn was started by a caller that can reach only public work, so it
+    /// may run only as a public one (issue #56). `start_detached_turn` has
+    /// checked that already; this carries the limit to `Agent::reply`, which
+    /// asks again as it samples the model, so a model switched in between ends
+    /// the turn before anything is sent. `false` for a turn a person starts.
+    pub public_only: bool,
 }
 
 pub struct TurnRequest {
@@ -1042,7 +1048,7 @@ async fn run_turn_body(
         &state,
         &session_id,
         &agent,
-        (user_message, &session_config),
+        (user_message, &session_config, extras.public_only),
         &cancel_token,
         (&all_messages, turn_message_start),
         &outcome,
@@ -1242,7 +1248,7 @@ async fn open_reply_stream<'a>(
     state: &AppState,
     session_id: &str,
     agent: &'a biorouter::agents::Agent,
-    (user_message, session_config): (Message, &SessionConfig),
+    (user_message, session_config, public_only): (Message, &SessionConfig, bool),
     cancel_token: &CancellationToken,
     turn_messages: (&Conversation, usize),
     outcome: &AtomicU8,
@@ -1256,7 +1262,14 @@ async fn open_reply_stream<'a>(
             Some(cancel_token.clone()),
         )
     });
-    match reply.await {
+    // The limit covers the reply's own prologue, where the model is sampled, and
+    // ends with it: a person's later message in the same turn is not under it.
+    let opened = if public_only {
+        biorouter::privacy::next_turn::public_only(reply).await
+    } else {
+        reply.await
+    };
+    match opened {
         Ok(stream) => Some(stream),
         Err(e) => {
             biorouter::agents::boxed_off_frame(|| abandon_prepared_turn(session_id, agent)).await;

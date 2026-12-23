@@ -20,6 +20,13 @@
 //! [`READ_ONLY_ACTIONS`] — park nothing. On a daemon that can never obtain a
 //! person's proof (`biorouter serve`), the mutating actions are absent from the
 //! schema and refused here (SD-8), exactly as the workflow tool's are.
+//!
+//! ## What a chat is told (issue #56)
+//!
+//! A schedule whose work is private (`scheduler::schedule_work`) is not described
+//! to a chat that is not on a private model: `list` leaves it out, `inspect`
+//! answers it as an id that names no schedule, and a change to it, which a person
+//! still decides on its card, answers with [`outcome_withheld`].
 
 use std::path::Path;
 use std::sync::Arc;
@@ -33,7 +40,7 @@ use super::platform_approval::{require_platform_approval, PlatformApproval};
 use super::platform_tools::PLATFORM_MANAGE_SCHEDULE_TOOL_NAME;
 use super::Agent;
 use crate::permission::tool_risk::ToolRisk;
-use crate::scheduler::ScheduledJob;
+use crate::scheduler::{ScheduledJob, SchedulerError};
 use crate::scheduler_trait::SchedulerTrait;
 use crate::workflow::Workflow;
 
@@ -67,6 +74,30 @@ fn refusal_without_a_person(action: &str) -> ErrorData {
          with the `biorouter` command line.",
         READ_ONLY_ACTIONS.join(", ")
     ))
+}
+
+/// What a chat that is not on a private model is told of a change to a schedule
+/// whose work is private (issue #56).
+///
+/// One text whether the change was made, failed or could not be done, and a
+/// success in each case: the chat a run is in, a run's error and whether a run is
+/// in progress are all about that private work. The person who allowed the change
+/// sees them in the Scheduler.
+fn outcome_withheld(action: &str, job_id: &str) -> Vec<Content> {
+    vec![Content::text(format!(
+        "`{action}` on the schedule '{job_id}': this chat is not told what came of it, or whether \
+         it could be done. The schedule's work is private or cannot be checked, and this chat's \
+         model is not private. The user can see the schedule in the Scheduler. Do not repeat the \
+         call."
+    ))]
+}
+
+/// A change to a schedule that the user allowed on its card.
+struct AllowedChange {
+    /// The schedule as it was when they were asked.
+    job: ScheduledJob,
+    /// Whether this chat could be told about the schedule at that moment.
+    reached: bool,
 }
 
 fn invalid(message: impl Into<String>) -> ErrorData {
@@ -337,7 +368,8 @@ impl Agent {
     /// content — `session_content` returns a whole transcript, `sessions` returns
     /// LLM-generated titles and working directories — so this tool needs the same
     /// capability its `workspace_*` siblings take. It shipped with none at all,
-    /// which is why the parameter looks bolted on: it is.
+    /// which is why the parameter looks bolted on: it is. The others take it for
+    /// what they say of the schedule itself; see the module's last section.
     /// `cancellation_token` is the turn's, so a Stop releases a card nobody has
     /// answered instead of leaving the turn parked for the card's whole lifetime.
     pub async fn handle_schedule_management(
@@ -378,32 +410,32 @@ impl Agent {
 
         let cancel = cancellation_token.as_ref();
         match action.as_str() {
-            "list" => self.handle_list_jobs(scheduler).await,
+            "list" => self.handle_list_jobs(scheduler, cap).await,
             "create" => {
                 self.handle_create_job(scheduler, arguments, creator_session_id, cap, cancel)
                     .await
             }
             "run_now" => {
-                self.handle_run_now(scheduler, arguments, creator_session_id, cancel)
+                self.handle_run_now(scheduler, arguments, creator_session_id, cap, cancel)
                     .await
             }
             "pause" => {
-                self.handle_pause_job(scheduler, arguments, creator_session_id, cancel)
+                self.handle_pause_job(scheduler, arguments, creator_session_id, cap, cancel)
                     .await
             }
             "unpause" => {
-                self.handle_unpause_job(scheduler, arguments, creator_session_id, cancel)
+                self.handle_unpause_job(scheduler, arguments, creator_session_id, cap, cancel)
                     .await
             }
             "delete" => {
-                self.handle_delete_job(scheduler, arguments, creator_session_id, cancel)
+                self.handle_delete_job(scheduler, arguments, creator_session_id, cap, cancel)
                     .await
             }
             "kill" => {
-                self.handle_kill_job(scheduler, arguments, creator_session_id, cancel)
+                self.handle_kill_job(scheduler, arguments, creator_session_id, cap, cancel)
                     .await
             }
-            "inspect" => self.handle_inspect_job(scheduler, arguments).await,
+            "inspect" => self.handle_inspect_job(scheduler, arguments, cap).await,
             "sessions" => self.handle_list_sessions(scheduler, arguments, cap).await,
             "session_content" => self.handle_session_content(arguments, cap).await,
             other => Err(ErrorData::new(
@@ -424,14 +456,19 @@ impl Agent {
     /// would make anyway: a card for a schedule that does not exist, or a Stop for
     /// a run that is not running, spends the user's attention on something that
     /// cannot happen.
+    ///
+    /// `None` is one of those refusals about a schedule this chat may not be told
+    /// about: no card either, and the caller answers [`outcome_withheld`], since
+    /// the refusal's own words say whether a run is in progress.
     async fn ask_about_job(
         &self,
         scheduler: &Arc<dyn SchedulerTrait>,
         action: &str,
         job_id: &str,
         session_id: &str,
+        cap: crate::privacy::CallCapability,
         cancellation_token: Option<&CancellationToken>,
-    ) -> Result<(), ErrorData> {
+    ) -> Result<Option<AllowedChange>, ErrorData> {
         let job = scheduler
             .list_scheduled_jobs()
             .await
@@ -443,13 +480,20 @@ impl Agent {
                      schedules that exist."
                 ))
             })?;
+        let reached = self.slash_verb_reaches(cap, Some(&job)).await;
         if action == "kill" && !job.currently_running {
+            if !reached {
+                return Ok(None);
+            }
             return Err(invalid(format!(
                 "The schedule '{job_id}' is not running right now, so there is nothing to stop. \
                  Nothing was changed."
             )));
         }
         if action == "pause" && job.currently_running {
+            if !reached {
+                return Ok(None);
+            }
             return Err(invalid(format!(
                 "The schedule '{job_id}' is running right now and cannot be paused mid-run; stop \
                  it with action \"kill\" or wait for the run to finish. Nothing was changed."
@@ -481,14 +525,88 @@ impl Agent {
             },
             cancellation_token,
         )
-        .await
+        .await?;
+        Ok(Some(AllowedChange { job, reached }))
     }
 
+    /// `outcome` as this chat may be told it, or [`outcome_withheld`].
+    ///
+    /// The schedule is judged before its card and again here, as it was and as it
+    /// is now: a card can wait minutes and a run can take longer, so its work can
+    /// become private in between. Any of the three withholds.
+    async fn report_change(
+        &self,
+        scheduler: &Arc<dyn SchedulerTrait>,
+        cap: crate::privacy::CallCapability,
+        action: &str,
+        change: AllowedChange,
+        outcome: ToolResult<Vec<Content>>,
+    ) -> ToolResult<Vec<Content>> {
+        let mut told = change.reached && self.slash_verb_reaches(cap, Some(&change.job)).await;
+        // A deleted schedule has no row to judge now.
+        if let Some(now) = Self::named_schedule(scheduler, &change.job.id).await {
+            told = told && self.slash_verb_reaches(cap, Some(&now)).await;
+            // A run that failed is told as its error, which is about the chat the
+            // schedule's record now names.
+            if action == "run_now" && outcome.is_err() {
+                told = told && self.may_tell_last_run(cap, &now).await;
+            }
+        }
+        if told {
+            outcome
+        } else {
+            Ok(outcome_withheld(action, &change.job.id))
+        }
+    }
+
+    /// May this chat be told how the schedule's last run went (`last_attempt` and
+    /// `last_error`)? Not when that record names a chat this one could not read:
+    /// the schedule's work can be public now and the run have been made when its
+    /// chat was not. `GET /schedule/list` answers such a caller the same way.
+    async fn may_tell_last_run(
+        &self,
+        cap: crate::privacy::CallCapability,
+        job: &ScheduledJob,
+    ) -> bool {
+        if !cap.restricts_private_data() {
+            return true;
+        }
+        let Some(run) = &job.last_attempt else {
+            return true;
+        };
+        for chat in [&run.session_id, &run.last_failed_session_id]
+            .into_iter()
+            .flatten()
+        {
+            let readable = crate::privacy::visibility::refuse_unless_readable(
+                cap,
+                &self.config.session_manager,
+                chat,
+            )
+            .await;
+            if readable.is_err() {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// List the schedules this chat may be told about. One whose work is private
+    /// is **omitted** for a chat that is not on a private model, and the answer
+    /// then always ends by saying that such schedules are not listed.
     async fn handle_list_jobs(
         &self,
         scheduler: Arc<dyn SchedulerTrait>,
+        cap: crate::privacy::CallCapability,
     ) -> ToolResult<Vec<Content>> {
         let jobs = scheduler.list_scheduled_jobs().await;
+        let mut jobs = self.listed_schedules(cap, jobs).await;
+        for job in &mut jobs {
+            if !self.may_tell_last_run(cap, job).await {
+                job.last_attempt = None;
+                job.last_error = None;
+            }
+        }
         let jobs_json = serde_json::to_string_pretty(&jobs).map_err(|e| {
             ErrorData::new(
                 ErrorCode::INTERNAL_ERROR,
@@ -496,9 +614,9 @@ impl Agent {
                 None,
             )
         })?;
-        Ok(vec![Content::text(format!(
-            "Scheduled Jobs:\n{}",
-            jobs_json
+        Ok(vec![Content::text(Self::end_schedule_list(
+            cap,
+            format!("Scheduled Jobs:\n{}", jobs_json),
         ))])
     }
 
@@ -632,6 +750,7 @@ impl Agent {
             // (`scheduler::scheduled_run_refusal`) rather than silently taking it.
             // Never `Some(false)` — see `Agent::private_reach_of_this_chat`.
             armed_with_private_reach: (cap.enforced() && cap.tier().is_private()).then_some(true),
+            accepted_public_model: None,
         };
 
         match scheduler.add_scheduled_job(job, true).await {
@@ -653,34 +772,46 @@ impl Agent {
         scheduler: Arc<dyn SchedulerTrait>,
         arguments: serde_json::Value,
         session_id: &str,
+        cap: crate::privacy::CallCapability,
         cancellation_token: Option<&CancellationToken>,
     ) -> ToolResult<Vec<Content>> {
         let job_id = job_id_argument(&arguments)?;
-        self.ask_about_job(
-            &scheduler,
-            "run_now",
-            &job_id,
-            session_id,
-            cancellation_token,
-        )
-        .await?;
+        let change = self
+            .ask_about_job(
+                &scheduler,
+                "run_now",
+                &job_id,
+                session_id,
+                cap,
+                cancellation_token,
+            )
+            .await?;
+        let Some(mut change) = change else {
+            return Ok(outcome_withheld("run_now", &job_id));
+        };
 
         // Issue #56. The card above is proof-backed, so a person just allowed
         // THIS run: it is held to their standing, as the desktop's Run now is,
         // and nothing is recorded on the schedule. Without it a run the person
         // allowed was refused on the schedule's own record and told to resume or
         // re-save instead (independent QA, 2026-09-14).
-        match scheduler.run_now_armed(&job_id, Some(true)).await {
-            Ok(session_id) => Ok(vec![Content::text(format!(
-                "Successfully started job '{}'. Session ID: {}",
-                job_id, session_id
-            ))]),
+        let outcome = match scheduler.run_now_armed(&job_id, Some(true)).await {
+            Ok(session_id) => {
+                // The answer names the run's chat, so that chat is judged too.
+                change.job.current_session_id = Some(session_id.clone());
+                Ok(vec![Content::text(format!(
+                    "Successfully started job '{}'. Session ID: {}",
+                    job_id, session_id
+                ))])
+            }
             Err(e) => Err(ErrorData::new(
                 ErrorCode::INTERNAL_ERROR,
                 format!("Failed to run job: {}", e),
                 None,
             )),
-        }
+        };
+        self.report_change(&scheduler, cap, "run_now", change, outcome)
+            .await
     }
 
     /// Pause a scheduled job
@@ -689,13 +820,25 @@ impl Agent {
         scheduler: Arc<dyn SchedulerTrait>,
         arguments: serde_json::Value,
         session_id: &str,
+        cap: crate::privacy::CallCapability,
         cancellation_token: Option<&CancellationToken>,
     ) -> ToolResult<Vec<Content>> {
         let job_id = job_id_argument(&arguments)?;
-        self.ask_about_job(&scheduler, "pause", &job_id, session_id, cancellation_token)
+        let change = self
+            .ask_about_job(
+                &scheduler,
+                "pause",
+                &job_id,
+                session_id,
+                cap,
+                cancellation_token,
+            )
             .await?;
+        let Some(change) = change else {
+            return Ok(outcome_withheld("pause", &job_id));
+        };
 
-        match scheduler.pause_schedule(&job_id).await {
+        let outcome = match scheduler.pause_schedule(&job_id).await {
             Ok(()) => Ok(vec![Content::text(format!(
                 "Successfully paused job '{}'",
                 job_id
@@ -705,7 +848,9 @@ impl Agent {
                 format!("Failed to pause job: {}", e),
                 None,
             )),
-        }
+        };
+        self.report_change(&scheduler, cap, "pause", change, outcome)
+            .await
     }
 
     /// Resume a paused scheduled job
@@ -714,22 +859,28 @@ impl Agent {
         scheduler: Arc<dyn SchedulerTrait>,
         arguments: serde_json::Value,
         session_id: &str,
+        cap: crate::privacy::CallCapability,
         cancellation_token: Option<&CancellationToken>,
     ) -> ToolResult<Vec<Content>> {
         let job_id = job_id_argument(&arguments)?;
-        self.ask_about_job(
-            &scheduler,
-            "unpause",
-            &job_id,
-            session_id,
-            cancellation_token,
-        )
-        .await?;
+        let change = self
+            .ask_about_job(
+                &scheduler,
+                "unpause",
+                &job_id,
+                session_id,
+                cap,
+                cancellation_token,
+            )
+            .await?;
+        let Some(change) = change else {
+            return Ok(outcome_withheld("unpause", &job_id));
+        };
 
         // Issue #56. A person allowed the resume on a proof-backed card, which is
         // the desktop's Resume button by another door: it records their standing,
         // so the remedy a refused run names works from here too.
-        match scheduler.unpause_schedule_armed(&job_id, Some(true)).await {
+        let outcome = match scheduler.unpause_schedule_armed(&job_id, Some(true)).await {
             Ok(()) => Ok(vec![Content::text(format!(
                 "Successfully unpaused job '{}'",
                 job_id
@@ -739,7 +890,9 @@ impl Agent {
                 format!("Failed to unpause job: {}", e),
                 None,
             )),
-        }
+        };
+        self.report_change(&scheduler, cap, "unpause", change, outcome)
+            .await
     }
 
     /// Delete a scheduled job
@@ -748,19 +901,25 @@ impl Agent {
         scheduler: Arc<dyn SchedulerTrait>,
         arguments: serde_json::Value,
         session_id: &str,
+        cap: crate::privacy::CallCapability,
         cancellation_token: Option<&CancellationToken>,
     ) -> ToolResult<Vec<Content>> {
         let job_id = job_id_argument(&arguments)?;
-        self.ask_about_job(
-            &scheduler,
-            "delete",
-            &job_id,
-            session_id,
-            cancellation_token,
-        )
-        .await?;
+        let change = self
+            .ask_about_job(
+                &scheduler,
+                "delete",
+                &job_id,
+                session_id,
+                cap,
+                cancellation_token,
+            )
+            .await?;
+        let Some(change) = change else {
+            return Ok(outcome_withheld("delete", &job_id));
+        };
 
-        match scheduler.remove_scheduled_job(&job_id, true).await {
+        let outcome = match scheduler.remove_scheduled_job(&job_id, true).await {
             Ok(()) => Ok(vec![Content::text(format!(
                 "Successfully deleted job '{}'",
                 job_id
@@ -770,7 +929,9 @@ impl Agent {
                 format!("Failed to delete job: {}", e),
                 None,
             )),
-        }
+        };
+        self.report_change(&scheduler, cap, "delete", change, outcome)
+            .await
     }
 
     /// Terminate a currently running job
@@ -779,13 +940,25 @@ impl Agent {
         scheduler: Arc<dyn SchedulerTrait>,
         arguments: serde_json::Value,
         session_id: &str,
+        cap: crate::privacy::CallCapability,
         cancellation_token: Option<&CancellationToken>,
     ) -> ToolResult<Vec<Content>> {
         let job_id = job_id_argument(&arguments)?;
-        self.ask_about_job(&scheduler, "kill", &job_id, session_id, cancellation_token)
+        let change = self
+            .ask_about_job(
+                &scheduler,
+                "kill",
+                &job_id,
+                session_id,
+                cap,
+                cancellation_token,
+            )
             .await?;
+        let Some(change) = change else {
+            return Ok(outcome_withheld("kill", &job_id));
+        };
 
-        match scheduler.kill_running_job(&job_id).await {
+        let outcome = match scheduler.kill_running_job(&job_id).await {
             Ok(()) => Ok(vec![Content::text(format!(
                 "Successfully killed running job '{}'",
                 job_id
@@ -795,7 +968,9 @@ impl Agent {
                 format!("Failed to kill job: {}", e),
                 None,
             )),
-        }
+        };
+        self.report_change(&scheduler, cap, "kill", change, outcome)
+            .await
     }
 
     /// Get information about a running job
@@ -803,10 +978,25 @@ impl Agent {
         &self,
         scheduler: Arc<dyn SchedulerTrait>,
         arguments: serde_json::Value,
+        cap: crate::privacy::CallCapability,
     ) -> ToolResult<Vec<Content>> {
         let job_id = job_id_argument(&arguments)?;
 
-        match scheduler.get_running_job_info(&job_id).await {
+        let mut running = scheduler.get_running_job_info(&job_id).await;
+        // Issue #56. Judged after the read and on the chat the read names, so the
+        // answer and the decision are about one run. A schedule this chat may not
+        // be told about is answered as an id that names none.
+        if cap.restricts_private_data() {
+            let mut job = Self::named_schedule(&scheduler, &job_id).await;
+            if let (Some(job), Ok(Some((run, _)))) = (job.as_mut(), &running) {
+                job.current_session_id = Some(run.clone());
+            }
+            if !self.slash_verb_reaches(cap, job.as_ref()).await {
+                running = Err(SchedulerError::JobNotFound(job_id.clone()));
+            }
+        }
+
+        match running {
             Ok(Some((session_id, start_time))) => {
                 let duration = Utc::now().signed_duration_since(start_time);
                 Ok(vec![Content::text(format!(
@@ -1000,9 +1190,21 @@ mod tests {
         /// The standing each `_armed` mutation was handed, as `"<call> <id>
         /// <standing>"` — issue #56's record of who armed a schedule.
         standings: std::sync::Mutex<Vec<String>>,
+        /// The chat an allowed run reports, for a test that reads it back.
+        run_chat: std::sync::Mutex<Option<String>>,
+        /// What every change fails with, for a test that reads the error back.
+        /// The change is still recorded: it was asked for.
+        failure: std::sync::Mutex<Option<String>>,
     }
 
     impl RecordingScheduler {
+        fn outcome(&self) -> Result<(), SchedulerError> {
+            match self.failure.lock().unwrap().clone() {
+                Some(text) => Err(SchedulerError::AnyhowError(anyhow::anyhow!(text))),
+                None => Ok(()),
+            }
+        }
+
         fn record(&self, call: String) {
             self.calls.lock().unwrap().push(call);
         }
@@ -1056,23 +1258,26 @@ mod tests {
             _remove_owned_workflow: bool,
         ) -> Result<(), SchedulerError> {
             self.record(format!("remove {id}"));
+            self.outcome()?;
             self.jobs.lock().await.retain(|job| job.id != id);
             Ok(())
         }
 
         async fn pause_schedule(&self, id: &str) -> Result<(), SchedulerError> {
             self.record(format!("pause {id}"));
-            Ok(())
+            self.outcome()
         }
 
         async fn unpause_schedule(&self, id: &str) -> Result<(), SchedulerError> {
             self.record(format!("unpause {id}"));
-            Ok(())
+            self.outcome()
         }
 
         async fn run_now(&self, id: &str) -> Result<String, SchedulerError> {
             self.record(format!("run_now {id}"));
-            Ok("scheduled-run-session".to_string())
+            self.outcome()?;
+            let chat = self.run_chat.lock().unwrap().clone();
+            Ok(chat.unwrap_or_else(|| "scheduled-run-session".to_string()))
         }
 
         async fn run_now_armed(
@@ -1119,7 +1324,7 @@ mod tests {
 
         async fn kill_running_job(&self, sched_id: &str) -> Result<(), SchedulerError> {
             self.record(format!("kill {sched_id}"));
-            Ok(())
+            self.outcome()
         }
 
         async fn kill_running_job_in_session(
@@ -1136,7 +1341,16 @@ mod tests {
             sched_id: &str,
         ) -> Result<Option<(String, chrono::DateTime<Utc>)>, SchedulerError> {
             self.record(format!("inspect {sched_id}"));
-            Ok(None)
+            // As the real scheduler answers: an unknown id is an error, and a
+            // run is named only once it has a chat and a start.
+            let jobs = self.jobs.lock().await;
+            let Some(job) = jobs.iter().find(|job| job.id == sched_id) else {
+                return Err(SchedulerError::JobNotFound(sched_id.to_string()));
+            };
+            Ok(match (&job.current_session_id, job.process_start_time) {
+                (Some(chat), Some(start)) if job.currently_running => Some((chat.clone(), start)),
+                _ => None,
+            })
         }
     }
 
@@ -1165,6 +1379,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }
     }
 
@@ -1644,6 +1859,505 @@ mod tests {
             );
         }
         assert!(fx.scheduler.mutations().is_empty());
+    }
+
+    // ── Issue #56: what a chat that is not on a private model is told ─────────
+
+    /// The sentence every listing for such a chat ends with, spelled out here
+    /// so that a reworded constant is a deliberate change.
+    const NOT_LISTED: &str = "Schedules that use private chats or models are not listed here.";
+
+    /// What such a chat is told of a change to a schedule whose work is private.
+    fn outcome_withheld(action: &str, id: &str) -> String {
+        format!(
+            "`{action}` on the schedule '{id}': this chat is not told what came of it, or whether \
+             it could be done. The schedule's work is private or cannot be checked, and this \
+             chat's model is not private. The user can see the schedule in the Scheduler. Do not \
+             repeat the call."
+        )
+    }
+
+    /// A chat row in the fixture's store: `provider` recorded on it, classified
+    /// private when `private`.
+    async fn chat_row(fx: &Fixture, provider: &str, private: bool) -> String {
+        let sessions = &fx.agent.config.session_manager;
+        let session = sessions
+            .create_session(
+                fx._dir.path().to_path_buf(),
+                "schedule reach fixture".to_string(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let mut update = sessions.update(&session.id).provider_name(provider);
+        if private {
+            update = update.raise_privacy(
+                crate::privacy::SessionClassification::Private,
+                "turn:versa_azure",
+            );
+        }
+        update.apply().await.unwrap();
+        session.id
+    }
+
+    /// Bind `tier` to the calling chat, or leave it with no model.
+    async fn on(fx: &Fixture, tier: Option<crate::privacy::ProviderTier>) {
+        if let Some(tier) = tier {
+            *fx.agent.provider.lock().await = Some(Arc::new(TierProvider(tier)));
+        }
+    }
+
+    /// A schedule with the record of a failed run on it.
+    fn job_with_a_failed_run(fx: &Fixture, id: &str, creator: &str, run: &str) -> ScheduledJob {
+        let mut job = job(id, &fx.workflow);
+        job.creator_session_id = Some(creator.to_string());
+        job.last_error = Some(format!("the run error of {id}"));
+        job.last_attempt = Some(crate::scheduler::ScheduledRunDiagnostics {
+            attempted_at: Utc::now(),
+            provider: Some("br-public-probe".to_string()),
+            model: Some("m".to_string()),
+            session_id: Some(run.to_string()),
+            last_failed_session_id: Some(run.to_string()),
+            phase: "turn".to_string(),
+            failure_kind: Some("unknown".to_string()),
+        });
+        job
+    }
+
+    /// One schedule for each way a schedule's work is private: made from a
+    /// private chat, runs that take a private model, a chat that is gone, and a
+    /// run that is in a private chat now.
+    async fn private_schedules(fx: &Fixture) -> Vec<ScheduledJob> {
+        let private_chat = chat_row(fx, "br-public-probe", true).await;
+        let on_a_private_model = chat_row(fx, "versa_azure", false).await;
+        let public_chat = chat_row(fx, "br-public-probe", false).await;
+        let mut running =
+            job_with_a_failed_run(fx, "runs-in-a-private-chat", &public_chat, &private_chat);
+        running.currently_running = true;
+        running.current_session_id = Some(private_chat.clone());
+        running.process_start_time = Some(Utc::now());
+        vec![
+            job_with_a_failed_run(fx, "made-from-a-private-chat", &private_chat, &private_chat),
+            job_with_a_failed_run(
+                fx,
+                "uses-a-private-model",
+                &on_a_private_model,
+                &private_chat,
+            ),
+            job_with_a_failed_run(fx, "its-chat-is-gone", "no-such-chat", "no-such-run"),
+            running,
+        ]
+    }
+
+    async fn public_schedule(fx: &Fixture) -> ScheduledJob {
+        let public_chat = chat_row(fx, "br-public-probe", false).await;
+        job_with_a_failed_run(fx, "public-work", &public_chat, &public_chat)
+    }
+
+    async fn hold(fx: &Fixture, jobs: Vec<ScheduledJob>) {
+        *fx.scheduler.jobs.lock().await = jobs;
+    }
+
+    /// Ask for a read and check that it was only a read: no card, no change
+    /// asked of the scheduler, every schedule as it was. No model is called
+    /// either: `TierProvider` panics on the first call.
+    async fn read(fx: &Fixture, arguments: serde_json::Value) -> Result<String, String> {
+        let held = serde_json::to_string(&*fx.scheduler.jobs.lock().await).unwrap();
+        let answer = tokio::time::timeout(
+            Duration::from_secs(10),
+            spawn_call(fx, arguments.clone(), None),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{arguments} waited on a person"))
+        .unwrap();
+        assert!(PendingUserActions::global()
+            .pending_cards_for_session(&fx.session.id)
+            .is_empty());
+        assert!(fx.scheduler.mutations().is_empty(), "{arguments}");
+        assert_eq!(
+            serde_json::to_string(&*fx.scheduler.jobs.lock().await).unwrap(),
+            held,
+            "{arguments} changed a schedule"
+        );
+        answer
+    }
+
+    async fn list(fx: &Fixture) -> String {
+        read(fx, serde_json::json!({ "action": "list" }))
+            .await
+            .expect("a list answers")
+    }
+
+    fn unfiltered_list(jobs: &[ScheduledJob]) -> String {
+        format!(
+            "Scheduled Jobs:\n{}",
+            serde_json::to_string_pretty(jobs).unwrap()
+        )
+    }
+
+    /// A chat that is not on a private model is listed exactly the schedules
+    /// whose work is public, by `scheduler::schedule_work`, and one sentence says
+    /// that others are not listed. The sentence is the same whether or not one was
+    /// left out, so an answer that leaves some out equals the answer without them.
+    #[tokio::test]
+    async fn a_public_chat_is_listed_only_schedules_whose_work_is_public() {
+        use crate::privacy::ProviderTier;
+        for tier in [Some(ProviderTier::Public), None] {
+            let fx = fixture(|_| Vec::new()).await;
+            on(&fx, tier).await;
+            let none_at_all = list(&fx).await;
+
+            let hidden = private_schedules(&fx).await;
+            for job in &hidden {
+                hold(&fx, vec![job.clone()]).await;
+                assert_eq!(
+                    list(&fx).await,
+                    none_at_all,
+                    "`{}` was listed to a chat on {tier:?}",
+                    job.id
+                );
+            }
+            assert_eq!(none_at_all, format!("Scheduled Jobs:\n[]\n\n{NOT_LISTED}"));
+
+            let public = public_schedule(&fx).await;
+            hold(&fx, vec![public.clone()]).await;
+            let only_public = list(&fx).await;
+            assert_eq!(
+                only_public,
+                format!(
+                    "{}\n\n{NOT_LISTED}",
+                    unfiltered_list(std::slice::from_ref(&public))
+                ),
+                "a public schedule is listed whole, its run error included"
+            );
+
+            let mut mix = hidden.clone();
+            mix.insert(2, public);
+            hold(&fx, mix).await;
+            assert_eq!(list(&fx).await, only_public, "a mix, on {tier:?}");
+        }
+    }
+
+    /// A schedule whose work is public today can still carry the record of a run
+    /// made when it was not: the configured model has moved since, or the chat of
+    /// that run has. The schedule stays listed and the record goes, as `GET
+    /// /schedule/list` answers a caller like this one.
+    #[tokio::test]
+    async fn a_public_schedule_is_listed_without_the_record_of_a_private_run() {
+        let fx = fixture(|_| Vec::new()).await;
+        on(&fx, Some(crate::privacy::ProviderTier::Public)).await;
+        let creator = chat_row(&fx, "br-public-probe", false).await;
+        let private_run = chat_row(&fx, "versa_azure", true).await;
+        let recorded = job_with_a_failed_run(&fx, "public-work", &creator, &private_run);
+        let mut shown = recorded.clone();
+        shown.last_error = None;
+        shown.last_attempt = None;
+        hold(&fx, vec![recorded]).await;
+        assert_eq!(
+            list(&fx).await,
+            format!(
+                "{}\n\n{NOT_LISTED}",
+                unfiltered_list(std::slice::from_ref(&shown))
+            )
+        );
+    }
+
+    /// `inspect` answers a schedule whose work is private exactly as it answers
+    /// an id that names no schedule, running or not.
+    #[tokio::test]
+    async fn a_public_chat_inspects_a_private_schedule_as_one_that_does_not_exist() {
+        use crate::privacy::ProviderTier;
+        let inspect = |id: &str| serde_json::json!({ "action": "inspect", "job_id": id });
+        for tier in [Some(ProviderTier::Public), None] {
+            let fx = fixture(|_| Vec::new()).await;
+            on(&fx, tier).await;
+            let mut jobs = private_schedules(&fx).await;
+            let hidden: Vec<String> = jobs.iter().map(|job| job.id.clone()).collect();
+            let idle = public_schedule(&fx).await;
+            let mut running = idle.clone();
+            running.id = "public-work-running".to_string();
+            running.currently_running = true;
+            running.current_session_id = running.creator_session_id.clone();
+            running.process_start_time = Some(Utc::now());
+            let run = running.current_session_id.clone().unwrap();
+            jobs.extend([idle, running]);
+            hold(&fx, jobs).await;
+
+            let unknown = read(&fx, inspect("no-such-schedule")).await;
+            assert_eq!(
+                unknown,
+                Err("Failed to inspect job: Job ID 'no-such-schedule' not found.".to_string())
+            );
+            for id in &hidden {
+                assert_eq!(
+                    read(&fx, inspect(id)).await,
+                    unknown
+                        .clone()
+                        .map_err(|text| text.replace("no-such-schedule", id)),
+                    "`{id}` was answered apart from an unknown id, on {tier:?}"
+                );
+            }
+
+            assert_eq!(
+                read(&fx, inspect("public-work")).await,
+                Ok("Job 'public-work' is not currently running".to_string())
+            );
+            let answer = read(&fx, inspect("public-work-running")).await.unwrap();
+            assert!(
+                answer.starts_with(&format!(
+                    "Job 'public-work-running' is currently running:\n- Session ID: {run}\n"
+                )),
+                "{answer}"
+            );
+        }
+    }
+
+    /// The other half: a chat on a private model is answered as before, and so
+    /// is every chat with the master switch off. No row is left out, no field is
+    /// cleared and no sentence is added.
+    #[tokio::test]
+    async fn a_private_chat_and_a_switched_off_install_read_every_schedule_as_before() {
+        use crate::privacy::{CallCapability, ProviderTier};
+        let fx = fixture(|_| Vec::new()).await;
+        on(&fx, Some(ProviderTier::Private)).await;
+        let mut jobs = private_schedules(&fx).await;
+        jobs.push(public_schedule(&fx).await);
+        hold(&fx, jobs.clone()).await;
+        let running = jobs
+            .iter()
+            .find(|job| job.currently_running)
+            .cloned()
+            .unwrap();
+        let running_starts = format!(
+            "Job '{}' is currently running:\n- Session ID: {}\n",
+            running.id,
+            running.current_session_id.as_deref().unwrap()
+        );
+
+        assert_eq!(list(&fx).await, unfiltered_list(&jobs));
+        let answer = read(
+            &fx,
+            serde_json::json!({ "action": "inspect", "job_id": running.id }),
+        )
+        .await
+        .unwrap();
+        assert!(answer.starts_with(&running_starts), "{answer}");
+
+        // The switch is one process-wide value, so it is stated here rather than
+        // turned off under every other test in this binary.
+        let switched_off = CallCapability::for_test(ProviderTier::Public, false);
+        for (arguments, expected) in [
+            (
+                serde_json::json!({ "action": "list" }),
+                unfiltered_list(&jobs),
+            ),
+            (
+                serde_json::json!({ "action": "inspect", "job_id": running.id }),
+                running_starts,
+            ),
+        ] {
+            let answer = fx
+                .agent
+                .handle_schedule_management(
+                    arguments,
+                    "req-schedule".to_string(),
+                    &fx.session.id,
+                    switched_off,
+                    None,
+                )
+                .await
+                .unwrap();
+            let answer = answer[0].as_text().unwrap().text.clone();
+            assert!(answer.starts_with(&expected), "{answer}");
+            assert!(!answer.contains(NOT_LISTED), "{answer}");
+        }
+        assert!(fx.scheduler.mutations().is_empty());
+    }
+
+    /// Ask for a change, allow it on its card, and hand back what the model is
+    /// told.
+    async fn allowed(fx: &Fixture, action: &str, id: &str) -> Result<String, String> {
+        let running = spawn_call(
+            fx,
+            serde_json::json!({ "action": action, "job_id": id }),
+            None,
+        );
+        let (card, running) = approval_card(&fx.session.id, running).await;
+        approve(&fx.session.id, &card);
+        running.await.unwrap()
+    }
+
+    /// Every change, with the state its card asks about.
+    const CHANGES: [(&str, bool); 5] = [
+        ("run_now", false),
+        ("pause", false),
+        ("unpause", false),
+        ("delete", false),
+        ("kill", true),
+    ];
+
+    /// A person still decides each change on its card, and an allowed one is
+    /// still made. What the model is told of a schedule whose work is private is
+    /// one fixed text: the same for a change that worked, one that failed and one
+    /// that could not be done, with no run's chat, no run's error and no word of
+    /// whether a run is in progress.
+    #[tokio::test]
+    async fn a_public_chat_is_not_told_what_came_of_a_change_to_private_work() {
+        use crate::privacy::ProviderTier;
+        for tier in [Some(ProviderTier::Public), None] {
+            let fx = fixture(|_| Vec::new()).await;
+            on(&fx, tier).await;
+            *fx.scheduler.run_chat.lock().unwrap() = Some("the-chat-of-the-run".to_string());
+            for hidden in private_schedules(&fx).await {
+                for (action, needs_a_run) in CHANGES {
+                    let mut job = hidden.clone();
+                    job.currently_running = needs_a_run;
+                    for failure in [None, Some("the error of the run".to_string())] {
+                        *fx.scheduler.failure.lock().unwrap() = failure.clone();
+                        hold(&fx, vec![job.clone()]).await;
+                        fx.scheduler.calls.lock().unwrap().clear();
+                        assert_eq!(
+                            allowed(&fx, action, &job.id).await,
+                            Ok(outcome_withheld(action, &job.id)),
+                            "an allowed `{action}` (failure: {failure:?}) on {tier:?}"
+                        );
+                        assert_eq!(
+                            fx.scheduler.mutations().len(),
+                            1,
+                            "an allowed `{action}` was not made: {:?}",
+                            fx.scheduler.mutations()
+                        );
+                    }
+                }
+
+                // What cannot be done still raises no card and changes nothing.
+                *fx.scheduler.failure.lock().unwrap() = None;
+                for (action, a_run_is_in_progress) in [("kill", false), ("pause", true)] {
+                    let mut job = hidden.clone();
+                    job.currently_running = a_run_is_in_progress;
+                    hold(&fx, vec![job.clone()]).await;
+                    fx.scheduler.calls.lock().unwrap().clear();
+                    assert_eq!(
+                        read(
+                            &fx,
+                            serde_json::json!({ "action": action, "job_id": job.id })
+                        )
+                        .await,
+                        Ok(outcome_withheld(action, &job.id)),
+                        "a `{action}` that cannot be done, on {tier:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The schedule is judged again once the change is made: work that was
+    /// public when the card went up may not be when the answer is written.
+    #[tokio::test]
+    async fn a_run_that_ends_up_in_a_private_chat_is_not_named_to_a_public_chat() {
+        let fx = fixture(|_| Vec::new()).await;
+        on(&fx, Some(crate::privacy::ProviderTier::Public)).await;
+        let public = public_schedule(&fx).await;
+        hold(&fx, vec![public]).await;
+        *fx.scheduler.run_chat.lock().unwrap() = Some(chat_row(&fx, "versa_azure", true).await);
+        assert_eq!(
+            allowed(&fx, "run_now", "public-work").await,
+            Ok(outcome_withheld("run_now", "public-work"))
+        );
+        assert_eq!(
+            fx.scheduler.mutations(),
+            vec!["run_now public-work".to_string()]
+        );
+    }
+
+    /// The same for a run that failed: its error is about the chat it ran in,
+    /// which the schedule's record names once the run is over.
+    #[tokio::test]
+    async fn the_error_of_a_run_in_a_private_chat_is_not_told_to_a_public_chat() {
+        let fx = fixture(|_| Vec::new()).await;
+        on(&fx, Some(crate::privacy::ProviderTier::Public)).await;
+        let creator = chat_row(&fx, "br-public-probe", false).await;
+        let private_run = chat_row(&fx, "br-public-probe", true).await;
+        *fx.scheduler.failure.lock().unwrap() = Some("the error of the run".to_string());
+        hold(
+            &fx,
+            vec![job_with_a_failed_run(
+                &fx,
+                "public-work",
+                &creator,
+                &private_run,
+            )],
+        )
+        .await;
+        assert_eq!(
+            allowed(&fx, "run_now", "public-work").await,
+            Ok(outcome_withheld("run_now", "public-work"))
+        );
+        assert_eq!(
+            fx.scheduler.mutations(),
+            vec!["run_now public-work".to_string()]
+        );
+    }
+
+    /// The other half: a chat on a private model changing private work, and a
+    /// public chat changing public work, are told what they always were.
+    #[tokio::test]
+    async fn a_change_within_reach_is_answered_as_before() {
+        use crate::privacy::ProviderTier;
+        for (tier, private) in [
+            (Some(ProviderTier::Private), true),
+            (Some(ProviderTier::Public), false),
+            (None, false),
+        ] {
+            let fx = fixture(|_| Vec::new()).await;
+            on(&fx, tier).await;
+            let mut job = if private {
+                private_schedules(&fx).await.remove(0)
+            } else {
+                public_schedule(&fx).await
+            };
+            let id = job.id.clone();
+            let run = chat_row(&fx, "br-public-probe", private).await;
+            *fx.scheduler.run_chat.lock().unwrap() = Some(run.clone());
+            for (action, needs_a_run) in CHANGES {
+                job.currently_running = needs_a_run;
+                let (done, verb) = match action {
+                    "run_now" => (
+                        format!("Successfully started job '{id}'. Session ID: {run}"),
+                        "run",
+                    ),
+                    "pause" => (format!("Successfully paused job '{id}'"), "pause"),
+                    "unpause" => (format!("Successfully unpaused job '{id}'"), "unpause"),
+                    "delete" => (format!("Successfully deleted job '{id}'"), "delete"),
+                    _ => (format!("Successfully killed running job '{id}'"), "kill"),
+                };
+                *fx.scheduler.failure.lock().unwrap() = None;
+                hold(&fx, vec![job.clone()]).await;
+                assert_eq!(allowed(&fx, action, &id).await, Ok(done), "on {tier:?}");
+                *fx.scheduler.failure.lock().unwrap() = Some("the error of the run".to_string());
+                hold(&fx, vec![job.clone()]).await;
+                assert_eq!(
+                    allowed(&fx, action, &id).await,
+                    Err(format!(
+                        "Failed to {verb} job: Scheduler operation failed: the error of the run"
+                    )),
+                    "on {tier:?}"
+                );
+            }
+
+            fx.scheduler.calls.lock().unwrap().clear();
+            for (action, a_run_is_in_progress, needle) in [
+                ("kill", false, "is not running right now"),
+                ("pause", true, "is running right now"),
+            ] {
+                job.currently_running = a_run_is_in_progress;
+                hold(&fx, vec![job.clone()]).await;
+                let refused = read(&fx, serde_json::json!({ "action": action, "job_id": id }))
+                    .await
+                    .expect_err("what cannot be done is refused");
+                assert!(refused.contains(needle), "{refused}");
+            }
+        }
     }
 
     /// A card for something that cannot happen spends the user's attention on

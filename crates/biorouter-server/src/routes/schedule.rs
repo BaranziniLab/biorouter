@@ -139,6 +139,7 @@ async fn create_schedule(
         last_attempt: None,
         owns_source: None,
         armed_with_private_reach: None,
+        accepted_public_model: None,
     };
     let admission =
         crate::routes::session_reach::schedule_reach(state.session_manager(), Some(&job), &headers)
@@ -228,7 +229,11 @@ fn create_schedule_error(
                                       and `creator_session_id` are omitted from any row naming a \
                                       chat this caller could not open, i.e. a private chat or one \
                                       that cannot be read, for a caller carrying neither the \
-                                      user-action proof nor a private capability. Fields are \
+                                      user-action proof nor a private capability. For that \
+                                      caller `accepted_public_model` is always omitted, and \
+                                      `last_attempt`, `last_error` and `armed_with_private_reach` \
+                                      are omitted when the schedule's work is private or \
+                                      `last_attempt` names a chat it could not open. Fields are \
                                       redacted, ROWS are never dropped: a schedule is not a chat, \
                                       and an idle one names none", body = ListSchedulesResponse),
         (status = 500, description = "Internal server error")
@@ -256,7 +261,7 @@ async fn list_schedules(
     // by row would therefore drop every non-running schedule for every caller
     // without a private capability — emptying the Schedules interface in order
     // to close an association. So every row stays and the two chat-naming
-    // fields go.
+    // fields go, with the record of the last run where that run was private work.
     //
     // The two fields are asked about separately because they can name different
     // chats: a schedule created from a public chat can be running in a private
@@ -267,7 +272,17 @@ async fn list_schedules(
 }
 
 /// Blank the chat-naming fields of every row whose chat this caller could not
-/// open. See [`list_schedules`] for why this redacts rather than omits.
+/// open, and the record of a last run that was private work. See
+/// [`list_schedules`] for why this redacts rather than omits.
+///
+/// The record is `last_attempt` and `last_error`: the model and chat a run used,
+/// and how it failed. A caller without private standing is not handed it when the
+/// schedule's work is private, by `scheduler::schedule_work`, or when the record
+/// itself names a chat that caller could not open, because work that is public
+/// today may have been private when it ran.
+///
+/// Who last set the schedule going goes with that record. The decision to run it on a
+/// public model is never handed to such a caller, because only private work has one.
 ///
 /// Split out of the handler so the decision can be tested against real seeded
 /// chats without going through the cron scheduler: `add_scheduled_job` registers
@@ -280,7 +295,37 @@ pub(crate) async fn redact_unreachable_chats(
     manager: &biorouter::session::session_manager::SessionManager,
     jobs: &mut [ScheduledJob],
 ) {
+    // Work that names no chat is listed to exactly the callers with private
+    // standing, so this asks for that standing and nothing about a chat.
+    let private_standing = caller.lists_work(manager, None).await;
     for job in jobs.iter_mut() {
+        if !private_standing {
+            job.accepted_public_model = None;
+        }
+        // ⚠ Before the two ids below are blanked: `schedule_work` reads them both.
+        if !private_standing
+            && (job.last_attempt.is_some()
+                || job.last_error.is_some()
+                || job.armed_with_private_reach.is_some())
+        {
+            let runs: Vec<String> = job
+                .last_attempt
+                .iter()
+                .flat_map(|run| [run.session_id.clone(), run.last_failed_session_id.clone()])
+                .flatten()
+                .collect();
+            let mut shown = biorouter::scheduler::schedule_work(job, manager)
+                .await
+                .is_public();
+            for run in runs {
+                shown = shown && caller.lists_work(manager, Some(&run)).await;
+            }
+            if !shown {
+                job.last_attempt = None;
+                job.last_error = None;
+                job.armed_with_private_reach = None;
+            }
+        }
         // Asked separately because the two can name DIFFERENT chats: a schedule
         // created from a public chat can be running in a private one, and the
         // reverse.
@@ -668,7 +713,27 @@ async fn unpause_schedule(
             }
             .into_response()
         })?;
+    accept_public_model(admission.by_the_person, scheduler.as_ref(), &id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Issue #56: a person who saves a schedule again, or resumes it, after a run was
+/// refused because its private work would have used a public model
+/// (`scheduler::SCHEDULED_RUN_PRIVATE_WORK`) has decided that it may.
+/// `Scheduler::accept_public_model` says when the press is that decision. Records
+/// nothing for any other caller, or when the last run was not refused.
+async fn accept_public_model(
+    by_the_person: bool,
+    scheduler: &dyn biorouter::scheduler_trait::SchedulerTrait,
+    id: &str,
+) -> Result<(), Response> {
+    if !by_the_person {
+        return Ok(());
+    }
+    scheduler.accept_public_model(id).await.map_err(|e| {
+        tracing::error!("Could not record the decision on schedule '{id}': {e}");
+        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    })
 }
 
 #[utoipa::path(
@@ -682,7 +747,9 @@ async fn unpause_schedule(
         (status = 200, description = "Scheduled job updated successfully. The job as `GET \
                                       /schedule/list` shows it to this caller: \
                                       `current_session_id` and `creator_session_id` are omitted \
-                                      when they name a chat the caller could not open", body = ScheduledJob),
+                                      when they name a chat the caller could not open, and \
+                                      `last_attempt`, `last_error`, `armed_with_private_reach` \
+                                      and `accepted_public_model` when that listing omits them", body = ScheduledJob),
         (status = 403, description = "The schedule's work is private — its runs use a private \
                                       model, or it was created from or is running in a chat this \
                                       caller could not open — or there is no such schedule, and \
@@ -733,6 +800,7 @@ async fn update_schedule(
             }
             .into_response()
         })?;
+    accept_public_model(admission.by_the_person, scheduler.as_ref(), &id).await?;
 
     let Some(updated_job) = named_schedule(&state, &id).await else {
         return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
@@ -1122,6 +1190,127 @@ mod tests {
             );
         }
         assert!(biorouter::scheduler::validate_schedule_id("daily-summary_job").is_ok());
+    }
+
+    /// Issue #56. The record of a run names the model and chat it used and says
+    /// how it failed. A caller without private standing keeps every ROW, as
+    /// before, and is not handed the record of a run that was private work: the
+    /// schedule's work is private, by `scheduler::schedule_work`, or the record
+    /// names a chat this caller could not open.
+    ///
+    /// The rows are built by hand and the chats are real, for the reason
+    /// [`redact_unreachable_chats`] gives.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_listing_keeps_every_row_and_clears_the_record_of_a_private_run() {
+        use biorouter::privacy::SessionClassification;
+        use biorouter::scheduler::ScheduledRunDiagnostics;
+        use biorouter::session::session_manager::{SessionManager, SessionType};
+
+        async fn chat(manager: &SessionManager, provider: &str, private: bool) -> String {
+            let session = manager
+                .create_session(
+                    std::path::PathBuf::from("/tmp/schedule_listing"),
+                    "schedule listing fixture".to_string(),
+                    SessionType::User,
+                )
+                .await
+                .unwrap();
+            let mut update = manager.update(&session.id).provider_name(provider);
+            if private {
+                update = update.raise_privacy(SessionClassification::Private, "turn:versa_azure");
+            }
+            update.apply().await.unwrap();
+            session.id
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let manager = SessionManager::new(dir.path().to_path_buf());
+        let public = chat(&manager, "br-public-probe", false).await;
+        let private = chat(&manager, "br-public-probe", true).await;
+        let private_model = chat(&manager, "versa_azure", false).await;
+
+        let row =
+            |id: &str, creator: &str, run: Option<&str>, last_failed: Option<&str>| ScheduledJob {
+                id: id.to_string(),
+                source: format!("/tmp/{id}.yaml"),
+                cron: "0 0 0 1 1 *".to_string(),
+                last_run: None,
+                currently_running: false,
+                paused: false,
+                current_session_id: None,
+                process_start_time: None,
+                run_count: 0,
+                max_runs: None,
+                creator_session_id: Some(creator.to_string()),
+                last_error: Some(format!("the run error of {id}")),
+                last_attempt: Some(ScheduledRunDiagnostics {
+                    attempted_at: chrono::Utc::now(),
+                    provider: Some("br-public-probe".to_string()),
+                    model: Some("m".to_string()),
+                    session_id: run.map(str::to_owned),
+                    last_failed_session_id: last_failed.map(str::to_owned),
+                    phase: "turn".to_string(),
+                    failure_kind: Some("unknown".to_string()),
+                }),
+                owns_source: None,
+                armed_with_private_reach: Some(true),
+                accepted_public_model: Some(true),
+            };
+        let (public_run, private_run) = (Some(public.as_str()), Some(private.as_str()));
+        let mut running = row("runs-in-a-private-chat", &public, public_run, None);
+        running.currently_running = true;
+        running.current_session_id = Some(private.clone());
+        let rows = [
+            // (the row, may a caller without private standing read its record?)
+            (row("made-from-private", &private, public_run, None), false),
+            (row("private-model", &private_model, None, None), false),
+            (row("chat-is-gone", "no-such-chat", None, None), false),
+            (running, false),
+            (row("run-was-private", &public, private_run, None), false),
+            (
+                row("earlier-run-was-private", &public, public_run, private_run),
+                false,
+            ),
+            (row("public-work", &public, public_run, public_run), true),
+            (row("public-work-with-no-run", &public, None, None), true),
+        ];
+        let given: Vec<ScheduledJob> = rows.iter().map(|(job, _)| job.clone()).collect();
+        let shown = |jobs: &[ScheduledJob]| serde_json::to_value(jobs).unwrap();
+
+        // A caller that states a private model is answered as before.
+        let mut stated = HeaderMap::new();
+        stated.insert("x-caller-provider", "versa_azure".parse().unwrap());
+        let caller = crate::routes::session_reach::http_caller(&stated).await;
+        let mut jobs = given.clone();
+        redact_unreachable_chats(&caller, &manager, &mut jobs).await;
+        assert_eq!(shown(&jobs), shown(&given));
+
+        // A caller that proves nothing keeps the rows and loses the private records.
+        let caller = crate::routes::session_reach::http_caller(&HeaderMap::new()).await;
+        let mut jobs = given.clone();
+        redact_unreachable_chats(&caller, &manager, &mut jobs).await;
+        assert_eq!(jobs.len(), rows.len(), "a row was dropped; rows never are");
+        for (answered, (asked, may_read_the_record)) in jobs.iter().zip(&rows) {
+            let mut expected = asked.clone();
+            if !may_read_the_record {
+                expected.last_attempt = None;
+                expected.last_error = None;
+                expected.armed_with_private_reach = None;
+            }
+            // Only private work has this decision to record.
+            expected.accepted_public_model = None;
+            // The two chat ids are blanked as before.
+            expected.current_session_id = None;
+            expected
+                .creator_session_id
+                .take_if(|creator| *creator != public && *creator != private_model);
+            assert_eq!(
+                shown(std::slice::from_ref(answered)),
+                shown(std::slice::from_ref(&expected)),
+                "`{}`",
+                asked.id
+            );
+        }
     }
 
     /// A create that fails for a reason other than the name keeps its own

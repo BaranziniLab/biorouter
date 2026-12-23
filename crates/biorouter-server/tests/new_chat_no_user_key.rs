@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::body::Body;
+use axum::body::{to_bytes, Body};
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::Router;
 use biorouter::config::{with_config_overrides, Config};
@@ -368,12 +368,38 @@ async fn the_first_turn_on_a_keyless_default_chat_ratchets_it_as_usual() {
     assert_eq!(before.privacy_tier, SessionClassification::Public);
 
     let message = Message::user().with_text("Reply with the single word ready.");
-    let (status, stream) = post_json(
-        biorouter_server::routes::reply::routes(Arc::clone(&state)),
-        "/reply",
-        json!({ "user_message": message, "session_id": id }),
-    )
-    .await;
+    let reply = |caller: Option<&str>| {
+        let mut request = Request::post("/reply").header("content-type", "application/json");
+        if let Some(provider) = caller {
+            request = request.header("X-Caller-Provider", provider);
+        }
+        let body = json!({ "user_message": message, "session_id": id }).to_string();
+        let app = biorouter_server::routes::reply::routes(Arc::clone(&state));
+        async move {
+            let response = app
+                .oneshot(request.body(Body::from(body)).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            (status, String::from_utf8(body.to_vec()).unwrap())
+        }
+    };
+    // The page states the host's provider on every request, this one included. A
+    // caller that states nothing starts no turn here: the chat's model is private
+    // from its first turn, and its mark says so only afterwards.
+    let (status, body) = reply(None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(stub.received_requests().await.unwrap().is_empty());
+    let refused = state
+        .session_manager()
+        .get_session(&id, true)
+        .await
+        .unwrap();
+    assert_eq!(refused.privacy_tier, SessionClassification::Public);
+    assert!(refused.conversation.unwrap().messages().is_empty());
+
+    let (status, stream) = reply(Some("ollama")).await;
     assert_eq!(status, StatusCode::OK, "{stream}");
     assert!(
         stream.contains("\"Finish\""),

@@ -1,5 +1,6 @@
 use crate::agents::operation_outcome::{OperationOutcome, OperationStatus};
 use crate::guardrails::secret_output::redact_text;
+use crate::privacy::ProviderTier;
 use crate::session::{SessionManager, SessionType};
 use biorouter_mcp::active_work::{ActiveWorkKind, JobEnded, JobOutcome, JOB_END_CAPACITY};
 use rmcp::model::{CallToolResult, Content, JsonObject};
@@ -70,11 +71,20 @@ pub(crate) struct Job {
     pub label: String,
     pub started: Instant,
     pub log_path: Option<String>,
+    /// The tier of the call that started the job, which is what its end may wake
+    /// the chat with (issue #56).
+    pub started_on: ProviderTier,
     state: Arc<JobState>,
 }
 
 impl Job {
-    fn new(check: JobCheck, incarnation: i64, label: &str, log_path: Option<String>) -> Self {
+    fn new(
+        check: JobCheck,
+        incarnation: i64,
+        label: &str,
+        log_path: Option<String>,
+        started_on: ProviderTier,
+    ) -> Self {
         let (fallback, label_limit) = match &check {
             JobCheck::Dispatched { .. } => ("shell job", 40),
             JobCheck::Local(LocalKind::Tool) => ("tool job", 256),
@@ -91,6 +101,7 @@ impl Job {
             label,
             started: Instant::now(),
             log_path,
+            started_on,
             state: Arc::new(JobState::default()),
         }
     }
@@ -321,8 +332,8 @@ pub(crate) async fn record_local(
     session_id: &str,
     job_id: &str,
     incarnation: i64,
-    kind: LocalKind,
-    label: &str,
+    (kind, label): (LocalKind, &str),
+    started_on: ProviderTier,
     creating: CancellationToken,
     result: &mut CallToolResult,
 ) {
@@ -331,7 +342,7 @@ pub(crate) async fn record_local(
     record(
         session_id,
         job_id,
-        Job::new(JobCheck::Local(kind), incarnation, label, None),
+        Job::new(JobCheck::Local(kind), incarnation, label, None, started_on),
         creating,
     );
     append_finish_line(session_id, job_id, incarnation, result).await;
@@ -380,6 +391,7 @@ pub(crate) async fn observe(
     incarnation: i64,
     tool: &str,
     arguments: Option<&JsonObject>,
+    started_on: ProviderTier,
     creating: &CancellationToken,
     result: &mut CallToolResult,
 ) {
@@ -417,7 +429,7 @@ pub(crate) async fn observe(
     record(
         session_id,
         &job_id,
-        Job::new(check, incarnation, label, log_path),
+        Job::new(check, incarnation, label, log_path, started_on),
         creating.clone(),
     );
     append_finish_line(session_id, &job_id, incarnation, result).await;
@@ -428,7 +440,7 @@ pub(crate) fn remember_for_test(session_id: &str, job_id: &str, incarnation: i64
     table().insert(
         session_id,
         job_id,
-        Job::new(check, incarnation, "test", None),
+        Job::new(check, incarnation, "test", None, ProviderTier::Public),
     );
 }
 
@@ -437,7 +449,13 @@ mod tests {
     use super::*;
 
     fn example(incarnation: i64) -> Job {
-        Job::new(JobCheck::Local(LocalKind::Tool), incarnation, "build", None)
+        Job::new(
+            JobCheck::Local(LocalKind::Tool),
+            incarnation,
+            "build",
+            None,
+            ProviderTier::Public,
+        )
     }
 
     fn synthetic_credential_after(prefix: &str) -> String {
@@ -469,6 +487,7 @@ mod tests {
                 1,
                 "developer__shell",
                 Some(&args),
+                ProviderTier::Public,
                 &CancellationToken::new(),
                 &mut result,
             )
@@ -481,7 +500,13 @@ mod tests {
     fn local_finish_label_checks_the_full_title_before_truncation() {
         let secret = synthetic_credential_after(&"x ".repeat(125));
         assert!(crate::guardrails::secret_output::redact_text(&secret).is_some());
-        let job = Job::new(JobCheck::Local(LocalKind::Tool), 1, &secret, None);
+        let job = Job::new(
+            JobCheck::Local(LocalKind::Tool),
+            1,
+            &secret,
+            None,
+            ProviderTier::Public,
+        );
         assert!(job.label == "tool job");
         assert_eq!(example(1).label, "build");
     }
@@ -569,6 +594,7 @@ mod tests {
             1,
             "developer__shell_status",
             args.as_object(),
+            ProviderTier::Public,
             &CancellationToken::new(),
             &mut result,
         )
