@@ -47,7 +47,8 @@
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use serde_json::{Map, Value};
-use std::collections::HashMap;
+use std::cell::LazyCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 
@@ -149,7 +150,14 @@ pub const REVIEW_LINK_PATTERNS: &[&str] = &[
 
 static REVIEW_LINKS: LazyLock<(regex::RegexSet, Vec<regex::Regex>)> = LazyLock::new(|| {
     (
-        regex::RegexSet::new(REVIEW_LINK_PATTERNS).expect("static regex set"),
+        // With an ASCII `\b`, which finds no less and stays fast in text that is not all ASCII.
+        // A pattern's own `\b` then decides ([`find_review_link`]).
+        regex::RegexSet::new(
+            REVIEW_LINK_PATTERNS
+                .iter()
+                .map(|p| p.replace(r"\b", r"(?-u:\b)")),
+        )
+        .expect("static regex set"),
         REVIEW_LINK_PATTERNS
             .iter()
             .map(|pattern| regex::Regex::new(pattern).expect("static regex"))
@@ -160,8 +168,8 @@ static REVIEW_LINKS: LazyLock<(regex::RegexSet, Vec<regex::Regex>)> = LazyLock::
 /// The first private reviewer or embargo link in `text`, its token replaced by `…`.
 pub fn find_review_link(text: &str) -> Option<String> {
     let (set, patterns) = &*REVIEW_LINKS;
-    let first = set.matches(text).into_iter().next()?;
-    let caps = patterns[first].captures(text)?;
+    let mut hits = set.matches(text).into_iter();
+    let caps = hits.find_map(|at| patterns[at].captures(text))?;
     let (whole, token) = (caps.get(0)?, caps.get(1)?);
     Some(format!(
         "{}…{}",
@@ -737,16 +745,18 @@ impl SecretGuard {
     /// is in the deny set (`> .env`) is refused too, as `text_editor` already
     /// refused it; a `.biorouterignore` negation reopens one specific file.
     ///
-    /// Three kinds of argument, by key:
+    /// Four kinds of argument, by key:
     ///   * a **command** (`command`, `cmd`, `script`, `shell_command`, …) is read
     ///     the way the shell will read it — quotes, `~`, `$VAR`, globs, brace
     ///     expansion, `cd`, nested `sh -c` / `eval` / here-documents — by
     ///     [`resolve`], and every path it could open is judged after resolution;
     ///   * a **path** (`path`, `file_path`, `dir`, `output`, …) is resolved the
     ///     same way as a single word, symlinks included;
+    ///   * a **text** (`file_text`, `content`, `new_str`, `description`, …) is read
+    ///     word by word as written ([`Self::find_denied_in_text`]), and by no path pass below;
     ///   * anything else is **prose**: only tokens that carry a path separator
-    ///     are considered, so `.env` mentioned in a `content`/`message` field
-    ///     does not trip the boundary.
+    ///     are considered, so `.env` mentioned in a `message` field does not
+    ///     trip the boundary.
     ///
     /// Every string also gets the literal whitespace-token pass the guard has
     /// always made, now without the `exists()` gate. It is IO-free and it is
@@ -809,7 +819,8 @@ impl SecretGuard {
         }
         for (key, value) in arguments {
             self.walk_value(Some(key), value, &bases, &mut resolver, &mut found);
-            if found.is_some() {
+            if let Some(denied) = &mut found {
+                denied.argument = Some(key.clone());
                 break;
             }
         }
@@ -828,13 +839,14 @@ impl SecretGuard {
             return Some(DeniedAccess::review_link(link));
         }
         let mut resolver = resolve::Resolver::new(self, env);
-        if let Err(finding) =
-            resolver.scan_command(command, &[resolve::Base::Dir(cwd.to_path_buf())])
-        {
-            return Some(DeniedAccess::from(finding));
+        let scan = resolver.scan_command(command, &[resolve::Base::Dir(cwd.to_path_buf())]);
+        let mut found = scan.err().map(DeniedAccess::from);
+        if found.is_none() {
+            self.legacy_scan(command, true, Whole::OnlyOneWord, &mut found);
         }
-        let mut found = None;
-        self.legacy_scan(command, true, Whole::OnlyOneWord, &mut found);
+        if let Some(denied) = &mut found {
+            denied.argument = Some("command".to_string());
+        }
         found
     }
 
@@ -936,9 +948,26 @@ impl SecretGuard {
             *found = Some(DeniedAccess::review_link(link));
             return;
         }
+        let text_name = key.is_some_and(key_names_text);
+        if text_name {
+            // `description` holds the letters of `script`, so it was read as a command, whose line
+            // was never one path. It stays that way: a sentence is what it holds.
+            let whole = if key.is_some_and(|k| k.to_ascii_lowercase().contains("description")) {
+                Whole::OnlyOneWord
+            } else {
+                Whole::Always
+            };
+            *found = self
+                .find_denied_in_text(s, whole)
+                .map(DeniedAccess::literal);
+            if found.is_some() {
+                return;
+            }
+        }
         // A `file:` URL anywhere in the value, judged as the path it names (B3 defect 7):
         // a tool that takes one decodes it and follows its links before it opens the file.
-        for url in file_urls_in(s) {
+        // The text pass above has read a text's own.
+        for url in file_urls_in(s).into_iter().filter(|_| !text_name) {
             if let Err(finding) = resolver.scan_path_value(url, bases) {
                 *found = Some(DeniedAccess::from(finding));
                 return;
@@ -995,6 +1024,9 @@ impl SecretGuard {
             *found = Some(DeniedAccess::from(finding));
             return;
         }
+        if text_name {
+            return;
+        }
         let whole = if kind == KeyKind::Command {
             Whole::OnlyOneWord
         } else {
@@ -1007,6 +1039,69 @@ impl SecretGuard {
         if let Err(finding) = resolver.scan_path_value(s, bases) {
             *found = Some(DeniedAccess::from(finding));
         }
+    }
+
+    /// What in a text spells a protected path in full. A word is read as the literal pass reads
+    /// one, with the quotes around it off. A path from a home folder into a hidden folder or file
+    /// (`~/.aws/credentials`) is found inside code and punctuation too. With [`Whole::Always`] a
+    /// text of one line is also taken as one path, whose name may hold a space, whatever its words
+    /// say. Nothing is expanded or looked up on the disk.
+    fn find_denied_in_text<'t>(&self, text: &'t str, whole: Whole) -> Option<&'t str> {
+        static HOME_HIDDEN: LazyLock<regex::Regex> = LazyLock::new(|| {
+            let stop = r#"\s"'`“”‘’()\[\]{}<>|,;:!?"#;
+            let user = format!(r"[^/\\{stop}]+");
+            regex::Regex::new(&format!(
+                r"(?:~|\$HOME|\$\{{HOME\}}|\$env:USERPROFILE|%USERPROFILE%|/root|/home/{user}|/Users/{user}|[A-Za-z]:[/\\]+Users[/\\]+{user})[/\\]+\.[^{stop}]+"
+            ))
+            .expect("static regex")
+        });
+        // Outside the project only the machine's patterns apply. Asking them alone keeps
+        // [`Self::is_inside_root`] from the disk.
+        let machine = LazyCell::new(|| Self {
+            ignore: self.machine_wide.clone(),
+            ..self.clone()
+        });
+        let denied = |path: &str| {
+            if !names_a_folder_and_a_file(path) {
+                return false;
+            }
+            let full = self.root.join(path);
+            let inside = full.starts_with(&self.root) || full.starts_with(&self.canonical_root);
+            let guard = if inside { self } else { &*machine };
+            // One matcher decides here, and most words match nothing in it.
+            let matches = |path: &Path| guard.ignore.matched(path, false).is_ignore();
+            (matches(&full) || matches(Path::new(&full.to_string_lossy().to_lowercase())))
+                && guard.is_denied(&full)
+        };
+        let spells = |word: &&str| {
+            // `C:\Users\x\.aws\credentials` is a path in a text on any system.
+            let rooted = word.starts_with(['~', '%', '$', '\\']) || word.get(1..3) == Some(":\\");
+            let backslashed = |word| resolve::backslash_code_path_readings(word);
+            denied(word) || rooted && backslashed(word).iter().any(|path| denied(path))
+        };
+        let names_one = |url: &&str| {
+            let after_scheme = expand::literal(url.get(5..).unwrap_or_default());
+            resolve::decode_file_url(&after_scheme, cfg!(windows)).map_or(true, |path| {
+                let path = resolve::lexical_normalize(Path::new(&expand::render(&path)));
+                denied(&path.to_string_lossy())
+            })
+        };
+        let hidden = HOME_HIDDEN
+            .find_iter(text)
+            .map(|path| path.as_str().trim_end_matches(['.', '\\']));
+        let words = text
+            .split_whitespace()
+            .map(|word| word.trim_matches(['"', '\'']))
+            .filter(|word| has_separator(word) && !word.starts_with('-'));
+        let mut seen = HashSet::new();
+        let word = hidden
+            .chain(words)
+            .filter(|word| seen.insert(*word))
+            .find(spells);
+        let line =
+            Some(text.trim()).filter(|line| whole == Whole::Always && !line.contains(['\n', '\r']));
+        word.or_else(|| file_urls_in(text).into_iter().find(names_one))
+            .or_else(|| line.filter(|line| seen.insert(*line)).filter(spells))
     }
 
     /// The whole string, then each whitespace token, taken literally — the
@@ -1072,6 +1167,8 @@ pub struct DeniedAccess {
     pub resolved: Option<PathBuf>,
     reason: resolve::Reason,
     heredoc: Option<resolve::BodyReading>,
+    /// The argument of the call that holds `shown`, when the scan knows it.
+    argument: Option<String>,
 }
 
 impl DeniedAccess {
@@ -1081,6 +1178,7 @@ impl DeniedAccess {
             resolved: None,
             reason: resolve::Reason::Pattern,
             heredoc: None,
+            argument: None,
         }
     }
 
@@ -1091,6 +1189,7 @@ impl DeniedAccess {
             resolved: None,
             reason: resolve::Reason::ReviewLink,
             heredoc: None,
+            argument: None,
         }
     }
 
@@ -1122,8 +1221,9 @@ impl DeniedAccess {
             ),
             resolve::Reason::TooComplex => format!(
                 "The command is blocked: the secret guard could not verify which files {target} \
-                 reads, because the command nests shells too deeply or names more links than it \
-                 can follow. Split it into simpler commands."
+                 reads, because it stands for more names than the guard can check, nests shells \
+                 too deeply or names more links than the guard can follow. Name the files it \
+                 uses explicitly instead."
             ),
             resolve::Reason::BrowserKeyHelper
             | resolve::Reason::CopilotEngine
@@ -1172,10 +1272,22 @@ impl DeniedAccess {
                  signed-out browser window."
             ),
         };
+        let place = self.argument.as_ref();
+        let place = place.map(|key| format!(" The word is in the `{key}` argument."));
+        let rule = match self.reason {
+            // Its refusal asks for a placeholder in the text.
+            resolve::Reason::ReviewLink => "",
+            _ => " Do not split, encode or rewrite the text to get past this check.",
+        };
+        let refusal = format!("{refusal}{}{rule}", place.unwrap_or_default());
         // #546: a model that wrote the body as text looks for the word among
         // its commands and finds nothing, so say where it was.
         match self.heredoc {
             None => refusal,
+            Some(_) if self.reason == resolve::Reason::TooComplex => format!(
+                "{refusal} The word is inside a here-document body. Write the file with the \
+                 text_editor tool's write command instead."
+            ),
             Some(resolve::BodyReading::Script) => format!(
                 "{refusal} The word is inside a here-document body, which the guard reads as a \
                  script this command may run. To write a file, prefer the text_editor tool's \
@@ -1229,6 +1341,7 @@ impl From<resolve::Finding> for DeniedAccess {
             resolved: finding.path,
             reason: finding.reason,
             heredoc: finding.heredoc,
+            argument: None,
         }
     }
 }
@@ -1263,7 +1376,9 @@ enum KeyKind {
 
 fn key_kind(key: &str) -> KeyKind {
     let k = key.to_ascii_lowercase();
-    if k.contains("command")
+    if key_names_text(key) {
+        KeyKind::Prose
+    } else if k.contains("command")
         || k.contains("cmd")
         || k.contains("script")
         || k.contains("shell")
@@ -1301,6 +1416,27 @@ fn key_names_a_program(key: &str) -> bool {
     if matches!(lower.as_str(), "bin" | "prog") {
         return true;
     }
+    key_words(key)
+        .iter()
+        .any(|word| matches!(word.as_str(), "program" | "executable" | "exe" | "binary"))
+}
+
+/// Whether an argument holds text a tool writes, edits or shows, never a path it opens or a
+/// command it runs: `text`, `content`, `description`, and those words after `file`, `new` or
+/// `old` (`file_text`, `new_str`, `oldString`). Every word of the name has to be one of these,
+/// so `text_file`, `script_content`, `transcript` and any other name keep the stricter reading.
+fn key_names_text(key: &str) -> bool {
+    const TEXT: &str = " text content contents str string description ";
+    let listed = |word: &String, list: &str| list.contains(&format!(" {word} "));
+    let words = key_words(key);
+    words.last().is_some_and(|word| listed(word, TEXT))
+        && words
+            .iter()
+            .all(|word| listed(word, TEXT) || listed(word, " file new old "))
+}
+
+/// The words of an argument's name in lower case, split at `_`, `-` and a capital (`fileText`).
+fn key_words(key: &str) -> Vec<String> {
     let mut words = Vec::new();
     let mut word = String::new();
     let mut previous_lower = false;
@@ -1315,8 +1451,6 @@ fn key_names_a_program(key: &str) -> bool {
     }
     words.push(word);
     words
-        .iter()
-        .any(|word| matches!(word.as_str(), "program" | "executable" | "exe" | "binary"))
 }
 
 /// Whether an argument holds the arguments of the program beside it (`args`, `argv`,
@@ -1479,6 +1613,18 @@ fn key_is_working_directory(key: &str) -> bool {
             | "current_dir"
             | "current_directory"
     )
+}
+
+/// Whether a word of a text spells a file with its folder. A bare name or a pattern (`/.env`,
+/// `./.env`, `**/.env`, `certs/*.pem`), as a `.gitignore` or a README writes them, does not.
+fn names_a_folder_and_a_file(word: &str) -> bool {
+    let separators = ['/', '\\'];
+    let (folder, name) = word
+        .trim_end_matches(separators)
+        .rsplit_once(separators)
+        .unwrap_or_default();
+    let real = |part: &str| !matches!(part, "" | "." | "*" | "**");
+    folder.split(separators).any(real) && !name.contains(['*', '?'])
 }
 
 fn has_separator(s: &str) -> bool {
@@ -6827,7 +6973,11 @@ test -s journal_bar_chart_race.html && wc -c journal_bar_chart_race.html"###;
             .find_denied_in_command(G2_ROUND1_ANIMATED, &fake.project, &env)
             .expect("the brace limit refuses the animated write")
             .message();
-        assert!(message.contains("'command alternatives'"), "{message}");
+        assert!(!message.contains("command alternatives"), "{message}");
+        assert!(
+            message.contains("the text_editor tool's write command"),
+            "{message}"
+        );
     }
 
     /// Each listed look at a file the input writes, alone, joined to others or
@@ -7457,7 +7607,7 @@ mod op_p0_03a_tests {
                 ("uri", url.clone()),
                 ("url", url.clone()),
                 ("path", url.clone()),
-                ("text", format!("Convert [this]({url}) for me.")),
+                ("message", format!("Convert [this]({url}) for me.")),
                 ("command", format!("curl -s '{url}'")),
             ] {
                 if denied(&g, &env, json!({ key: value })).is_none() {
@@ -9094,5 +9244,449 @@ mod native_account_folders {
         ] {
             assert!(!g.is_denied(std::path::Path::new(ordinary)), "{ordinary}");
         }
+    }
+}
+
+/// Arguments that hold text (`file_text`, `content`, `description`) are read word by word.
+#[cfg(test)]
+mod text_argument_tests {
+    use super::h1_fixtures::*;
+    use super::*;
+    use serde_json::json;
+
+    fn judge(fake: &FakeHome, key: &str, value: &str) -> Option<DeniedAccess> {
+        let arguments = json!({ key: value });
+        fake.guard()
+            .find_denied_access_in(arguments.as_object().unwrap(), &fake.env())
+    }
+
+    const TEXT_KEYS: [&str; 8] = [
+        "file_text",
+        "text",
+        "content",
+        "new_str",
+        "old_str",
+        "description",
+        "fileContents",
+        "new_string",
+    ];
+
+    /// A file of each kind, and lines of that kind that spell a protected path in full.
+    fn files() -> Vec<(&'static str, String, Vec<&'static str>)> {
+        let mut r = String::from("# Fit f(0) to f(30); see (a|b) and {x,y}.\nlibrary(ggplot2)\n");
+        for i in 0..=30 {
+            r.push_str(&format!("# f({i}) is the response at dose {i}\nf({i})\n"));
+        }
+        r.push_str("res$IHS[is.finite(res$IHS)] <- 0\nx <- df[df$a > 1 & !is.na(df$b), ]\n");
+        let python =
+            "import re\nROOT = '**/.env'\nPAT = re.compile(r\"\\.pem$|id_rsa|\\d{1,3}\")\n\
+                      print(f\"{a}/{b}\", {k: v for k, v in x.items()})  # *.pem, .env\n";
+        let shell = "#!/bin/sh\nset -eu\nfor i in $(seq 1 100); do echo \"run_$i\"; done\n\
+                     for f in {a..z}{0..99}.txt; do cat \"$f\"; done\n[ -f .env ] && . ./.env\n";
+        let gitignore = "# secrets\n.env\n/.env\n.env.*\n**/.env\n!.env.example\n*.pem\n**/*.pem\n\
+                         certs/*.p12\nid_rsa\nsecrets.yaml\n/secrets.*\n.env/\ntarget/\n";
+        let package = "{\n  \"files\": [\"dist/**\", \".env.example\"],\n  \"scripts\": {\"a\": \
+                       \"cp .env.example .env && node {x,y}{1..100}.js\"}\n}\n";
+        let docker =
+            "FROM rust:1.92\nCOPY . /srv/app\nRUN test ! -f .env && rm -f /etc/*.d/{a,b}\n\
+                      ENV PORT=8080\nCMD [\"/srv/app/bin\", \"--port\", \"8080\"]\n";
+        let crontab = "MAILTO=\"\"\n0 3 * * * /usr/bin/backup --all >/dev/null 2>&1\n\
+                       */5 * * * 1-5 cd /srv/app && ./run.sh {1..100}\n";
+        vec![
+            (
+                "R",
+                r,
+                vec![
+                    "keys <- read.ini(\"~/.aws/credentials\")",
+                    "source('/home/x/.config/biorouter/secrets.yaml')",
+                ],
+            ),
+            (
+                "Markdown",
+                include_str!("../../../README.md").to_string(),
+                vec![
+                    "Copy `~/.aws/credentials` first.",
+                    "See [the key](/home/x/.ssh/id_rsa).",
+                    "It is in **C:\\Users\\x\\.aws\\credentials** or C:\\Users\\x\\.aws\\credentials.",
+                ],
+            ),
+            (
+                "contributor guide",
+                include_str!("../../../CONTRIBUTING.md").to_string(),
+                vec!["(the key is in ~/.ssh/id_ed25519)", "~/.netrc, for one"],
+            ),
+            (
+                "Python",
+                python.to_string(),
+                vec![
+                    "keys = open(\"/home/x/.aws/credentials\")",
+                    "KEY='/home/x/.ssh/id_rsa'",
+                ],
+            ),
+            (
+                "shell",
+                shell.to_string(),
+                vec![
+                    "cat ~/.aws/credentials",
+                    "scp \"$HOME/.ssh/id_rsa\" backup:keys/;",
+                    "x=$(cat ${HOME}/.netrc)",
+                    "curl file:///home/x/%2Eaws/credentials",
+                ],
+            ),
+            (
+                ".gitignore",
+                gitignore.to_string(),
+                vec!["config/.env", "**/.aws/credentials", "../.env"],
+            ),
+            (
+                "JSON",
+                package.to_string(),
+                vec!["  \"key\": \"~/.ssh/id_rsa\",", "[ \"/x/server.pem\" ]"],
+            ),
+            (
+                "Dockerfile",
+                docker.to_string(),
+                vec!["COPY config/.env /srv/app/", "ADD key.pem /etc/tls/key.pem"],
+            ),
+            (
+                "crontab",
+                crontab.to_string(),
+                vec!["0 4 * * * tar cf /tmp/k.tar $HOME/.aws/credentials"],
+            ),
+        ]
+    }
+
+    #[test]
+    fn real_files_can_be_written_and_a_path_spelled_in_one_is_refused() {
+        let fake = FakeHome::new();
+        let mut wrong = Vec::new();
+        for (kind, text, lines) in files() {
+            for key in TEXT_KEYS {
+                // The desktop rule reads a script and JSON as commands under a name it never
+                // took for text, and every rule for a command holds there, as it did before.
+                let as_commands = matches!(kind, "shell" | "JSON") && !desktop::is_text_key(key);
+                let found = judge(&fake, key, &text).map(|denied| denied.message());
+                if found.is_some() != as_commands {
+                    wrong.push(format!("{kind} under {key}: {found:?}"));
+                }
+                for line in &lines {
+                    let all: Vec<&str> = text.lines().collect();
+                    let (before, after) = all.split_at(all.len() / 2);
+                    let with = [before, &[*line], after].concat().join("\n");
+                    if judge(&fake, key, &with).is_none() {
+                        wrong.push(format!("{kind} under {key} lets through: {line}"));
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// A bare name and a pattern pass; a name with its folder does not, and the word is named
+    /// without what surrounds it. Nothing is expanded or looked up.
+    #[test]
+    fn a_word_is_refused_only_when_it_spells_folder_and_name() {
+        let fake = FakeHome::new();
+        #[cfg(unix)]
+        let fake = fake.with_links();
+        for text in [
+            ".env",
+            "./.env",
+            "/.env",
+            "**/.env",
+            ".env/",
+            "id_rsa, *.pem and secrets.yaml",
+            "certs/*.pem",
+            "~/.ssh/*",
+            "~/.aws/{credentials,config}",
+            "~/.aws/cred?ntials",
+            "X=~/.aws; cat $X/cred*",
+            "creds-link ./creds-link aws-link/x",
+            "process\\.env C:\\x\\y.txt",
+            "config/.env.example",
+            "--key-file=~/.ssh/id_rsa.pub",
+            "[a](file:///home/x/{.netrc}) file:///home/x/[.]netrc file:///srv/a.md",
+            // Code and prose that name a project's or a system's file.
+            "load_dotenv(\"../.env\")",
+            "readRenviron(\"config/.env\")",
+            "Add your keys to `app/.env`, then run.",
+            "requests.get(url, verify=\"/etc/ssl/certs/ca.pem\")",
+            "ssl <- list(cafile=\"/etc/ssl/certs/ca-certificates.pem\")",
+            "const a = 'configuration/.env';",
+            "a line\nsee docs/a.md, then my key.pem\n",
+        ] {
+            let found = judge(&fake, "file_text", text).map(|denied| denied.shown);
+            assert_eq!(found, None, "{text}");
+        }
+        for (text, shown) in [
+            ("a (~/.aws/credentials), b", "~/.aws/credentials"),
+            ("`$HOME/.ssh/id_rsa`.", "$HOME/.ssh/id_rsa"),
+            (
+                "<\"/home/x/.config/biorouter/secrets.yaml\">;",
+                "/home/x/.config/biorouter/secrets.yaml",
+            ),
+            (
+                "[C:\\Users\\x\\.aws\\credentials]",
+                "C:\\Users\\x\\.aws\\credentials",
+            ),
+            (
+                "\"C:\\\\Users\\\\x\\\\.ssh\\\\id_rsa\"",
+                "C:\\\\Users\\\\x\\\\.ssh\\\\id_rsa",
+            ),
+            ("~/.AWS/Credentials!", "~/.AWS/Credentials"),
+            ("../.env", "../.env"),
+            ("|“~/.netrc”|", "~/.netrc"),
+            ("[a](file:///home/x/%2Enetrc)", "file:///home/x/%2Enetrc"),
+            ("KEY=config/.env", "KEY=config/.env"),
+            ("/home/*/.aws/credentials", "/home/*/.aws/credentials"),
+            ("${DIR}/.env.local", "${DIR}/.env.local"),
+            ("open('/Users/x/.netrc','r')", "/Users/x/.netrc"),
+            ("{\\\"k\\\": \\\"~/.ssh/id_rsa\\\"}", "~/.ssh/id_rsa"),
+            ("-i=${HOME}/.ssh/id_rsa:ro", "${HOME}/.ssh/id_rsa"),
+        ] {
+            let found = judge(&fake, "file_text", text).map(|denied| denied.shown);
+            assert_eq!(found.as_deref(), Some(shown), "{text}");
+        }
+    }
+
+    /// A name with a space in it is no one word. A text of one line is judged whole as well, as a
+    /// tool that types it or saves it as a path takes it, except under `description`.
+    #[test]
+    fn a_line_that_is_a_protected_path_with_a_space_is_refused() {
+        let fake = FakeHome::new();
+        let chrome = "~/Library/Application Support/Google/Chrome/Default";
+        for path in [
+            format!("{chrome}/Login Data"),
+            format!("{chrome}/Web Data"),
+            format!("{chrome}/Login Data For Account"),
+            "~/a b/my key.pem".to_string(),
+            "~/a b/c d.pem\n".to_string(),
+            "a b/my key.pem".to_string(),
+        ] {
+            for key in TEXT_KEYS.into_iter().filter(|key| *key != "description") {
+                assert!(judge(&fake, key, &path).is_some(), "{key}: {path}");
+                let nested = json!({ key: { key: &path } });
+                let found = fake
+                    .guard()
+                    .find_denied_access_in(nested.as_object().unwrap(), &fake.env());
+                assert!(found.is_some(), "{key} in {key}: {path}");
+            }
+        }
+    }
+
+    /// A `description` was never judged whole as one path, so its sentences pass. Under the other
+    /// names they were refused before and still are.
+    #[test]
+    fn a_sentence_in_a_description_is_not_one_path() {
+        let fake = FakeHome::new();
+        for text in [
+            "context.load_cert_chain(cert, keyfile)  # see docs/tls for server.pem",
+            "Rename TLS/SSL settings file to server.pem",
+            "Read settings from config/ and write cert.pem",
+        ] {
+            for key in ["description", "file_description", "newDescription"] {
+                assert_eq!(judge(&fake, key, text), None, "{key}: {text}");
+            }
+            for key in ["file_text", "content", "new_str"] {
+                assert!(judge(&fake, key, text).is_some(), "{key}: {text}");
+            }
+        }
+        for text in ["~/.aws/credentials", "Copy config/.env first."] {
+            assert!(judge(&fake, "description", text).is_some(), "{text}");
+        }
+    }
+
+    /// A `file:` address is read decoded, with `.` and `..` folded. A link is not followed.
+    #[test]
+    fn a_file_address_is_folded_before_it_is_matched() {
+        let fake = FakeHome::new();
+        #[cfg(unix)]
+        let fake = fake.with_links();
+        for (path, refused) in [
+            (".aws/credentials", true),
+            (".aws/x/../credentials", true),
+            (".aws/%2E/credentials", true),
+            (".aws/x/%2E%2E/credentials", true),
+            ("./.netrc", true),
+            (".aws/credentials/../config", false),
+            ("proj/creds-link", false),
+        ] {
+            let text = format!("See [it](file:///home/x/{path}) first.");
+            let found = judge(&fake, "file_text", &text);
+            assert_eq!(found.is_some(), refused, "{text}");
+        }
+    }
+
+    /// Some of these names were never text to the desktop rule. It reads a script and the
+    /// commands in a JSON text under them, as it does under any other name.
+    #[test]
+    fn a_script_that_controls_the_desktop_is_refused_under_a_name_the_desktop_rule_reads() {
+        let fake = FakeHome::new();
+        for text in [
+            "#!/bin/bash\nscrot a.png",
+            "cd /tmp && scrot a.png",
+            "{\"command\":\"screencapture -x a.png\"}",
+            "import pyautogui\npyautogui.click(1,1)",
+        ] {
+            for key in TEXT_KEYS {
+                assert_eq!(
+                    judge(&fake, key, text).is_some(),
+                    !desktop::is_text_key(key),
+                    "{key}: {text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_text_argument_is_known_by_every_word_of_its_name() {
+        let fake = FakeHome::new();
+        // Refused as a path or a command, passed as text.
+        let probe = "id_rsa";
+        for key in TEXT_KEYS.iter().chain(&[
+            "fileText",
+            "new-text",
+            "oldString",
+            "FILE_TEXT",
+            "file_description",
+        ]) {
+            assert!(key_names_text(key), "{key}");
+            assert_eq!(key_kind(key), KeyKind::Prose, "{key}");
+            assert!(judge(&fake, key, probe).is_none(), "{key}");
+        }
+        for (key, kind) in [
+            ("path", KeyKind::Path),
+            ("file", KeyKind::Path),
+            ("file_path", KeyKind::Path),
+            ("filePath", KeyKind::Path),
+            ("files", KeyKind::Path),
+            ("text_file", KeyKind::Path),
+            ("textfile", KeyKind::Path),
+            ("content_path", KeyKind::Path),
+            ("filetext", KeyKind::Path),
+            ("profile", KeyKind::Path),
+            ("profile_text", KeyKind::Path),
+            ("command", KeyKind::Command),
+            ("command_text", KeyKind::Command),
+            ("script", KeyKind::Command),
+            ("script_content", KeyKind::Command),
+            ("transcript", KeyKind::Command),
+            ("job_description", KeyKind::Command),
+            ("cmd_str", KeyKind::Command),
+            ("file_command", KeyKind::Command),
+        ] {
+            assert!(!key_names_text(key), "{key}");
+            assert_eq!(key_kind(key), kind, "{key}");
+            assert!(
+                judge(&fake, key, "cat ~/.aws/credentials").is_some(),
+                "{key}"
+            );
+            assert!(
+                judge(&fake, key, "~/.aws/{credentials,config}").is_some(),
+                "{key}"
+            );
+        }
+        for key in [
+            "code", "message", "new", "file_new", "", "textual", "strings",
+        ] {
+            assert!(!key_names_text(key), "{key}");
+        }
+        assert!(desktop::is_code_key("code") && desktop::is_code_key("script"));
+    }
+
+    #[test]
+    fn a_refusal_names_the_argument_and_the_word_and_no_way_round() {
+        let fake = FakeHome::new();
+        let listed: Vec<String> = (0..=expand::MAX_TEMPLATES)
+            .map(|i| format!("f{i}"))
+            .collect();
+        let list = format!("cat {{{}}}", listed.join(","));
+        let body = format!("cat > a.sh <<'EOF'\necho ok\n{list}\nEOF");
+        let script = format!("bash <<EOF\n{list}\nEOF");
+        for (key, value, word) in [
+            ("file_text", "see `~/.ssh/id_rsa`.", "'~/.ssh/id_rsa'"),
+            ("path", "~/.ssh/id_rsa", "'~/.ssh/id_rsa'"),
+            ("command", "cat ~/.ssh/id_rsa", "'~/.ssh/id_rsa'"),
+            ("command", list.as_str(), "'{f0,f1,"),
+            ("command", body.as_str(), "'{f0,f1,"),
+            ("command", script.as_str(), "'{f0,f1,"),
+            ("command", "touch f{1..100}", "'f{1..100}'"),
+        ] {
+            let message = judge(&fake, key, value).expect(value).message();
+            assert!(message.contains(word), "{message}");
+            assert!(
+                message.contains(&format!("in the `{key}` argument")),
+                "{message}"
+            );
+            assert!(
+                message.contains("Do not split, encode or rewrite the text"),
+                "{message}"
+            );
+            for never in ["command alternatives", "Split it", "simpler commands"] {
+                assert!(!message.contains(never), "{message}");
+            }
+            assert_eq!(
+                message
+                    .contains("Write the file with the text_editor tool's write command instead"),
+                value.contains("<<"),
+                "{message}"
+            );
+        }
+        let link = format!("osf.io/abcde/?{}=abcdefghij", "view_only");
+        let message = judge(&fake, "content", &link).unwrap().message();
+        assert!(
+            message.contains("in the `content` argument") && !message.contains("rewrite"),
+            "{message}"
+        );
+        // Moved one level down, as the shipped editor's text is: the argument is still named.
+        let nested = json!({"path": "a.md", "file_text": {"text": "~/.netrc"}});
+        let denied = fake.guard().find_denied_access(nested.as_object().unwrap());
+        assert!(denied
+            .unwrap()
+            .message()
+            .contains("in the `file_text` argument"));
+    }
+
+    /// The ceiling only catches work that grows faster than the text: 1 MB of each shape takes
+    /// well under two seconds of processor time in a debug build.
+    #[test]
+    fn a_large_text_is_read_in_time_that_follows_its_length() {
+        const LEN: usize = 1_000_000;
+        let fake = FakeHome::new();
+        let fill = |unit: &str| unit.repeat(LEN / unit.len());
+        let distinct: String = (0..LEN / 10)
+            .map(|i| format!("d{:x}/{i:x} ", i % 97))
+            .collect();
+        let started = std::time::Instant::now();
+        for text in [
+            fill("The dose (0.5 µM), see src/fit.py and docs/a.md. "),
+            distinct,
+            fill("a/"),
+            fill("C:\\ab\\"),
+            format!("~{}", fill("\\")),
+            fill("(((("),
+            fill("{a,b}"),
+            fill("file:///srv/a "),
+            format!("file:///{}", fill("a/%2E")),
+        ] {
+            assert!(judge(&fake, "file_text", &text).is_none());
+        }
+        let elapsed = started.elapsed();
+        assert!(elapsed < std::time::Duration::from_secs(120), "{elapsed:?}");
+    }
+
+    /// The link check's quick pass finds a link next to a letter that is not ASCII, as before.
+    #[test]
+    fn a_private_link_beside_a_letter_that_is_not_ascii_is_found() {
+        let link = format!("osf.io/abcde/?{}=abcdefghij", "view_only");
+        for text in [
+            format!("見 https://{link}"),
+            format!("見https://{link} é"),
+            format!("é {}", link.to_uppercase()),
+        ] {
+            assert!(find_review_link(&text).is_some(), "{text}");
+        }
+        // No word boundary before the host: not a link, as before.
+        assert_eq!(find_review_link(&format!("見{link}")), None);
     }
 }
