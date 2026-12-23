@@ -563,7 +563,7 @@ impl Job {
             notification_stream,
         } = admitted;
         if self.stop.is_cancelled() {
-            return (JobState::Cancelled, None);
+            return (stopped_state(), None);
         }
         let result = AssertUnwindSafe(result).catch_unwind();
         tokio::pin!(result);
@@ -589,12 +589,12 @@ impl Job {
             outcome = &mut result => {
                 return match outcome {
                     Ok(Ok(call)) if call.is_error != Some(true) => completed(call),
-                    _ if self.stop.is_cancelled() => (JobState::Cancelled, None),
+                    _ if self.stop.is_cancelled() => (stopped_state(), None),
                     Ok(Ok(_)) => (JobState::Failed, None),
                     _ => (JobState::Interrupted, None),
                 };
             }
-            () = self.stop.cancelled() => JobState::Cancelled,
+            () = self.stop.cancelled() => stopped_state(),
             () = tokio::time::sleep(JOB_TIMEOUT) => JobState::TimedOut,
             // Stream closure must never end the admitted call.
             () = async {
@@ -607,6 +607,16 @@ impl Job {
             Ok(Ok(Ok(call))) if call.is_error != Some(true) => completed(call),
             _ => (state, None),
         }
+    }
+}
+
+/// How a job that was told to stop ends. Nobody cancelled one that the end of this process
+/// stopped: it ends as it would have, had the process died.
+fn stopped_state() -> JobState {
+    if super::stopped_turn::process_is_ending() {
+        JobState::Interrupted
+    } else {
+        JobState::Cancelled
     }
 }
 

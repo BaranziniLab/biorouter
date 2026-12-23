@@ -3224,16 +3224,18 @@ const ATTACH_SITES: &[(&str, &str, usize, &str)] = &[
     (
         ".add_extension(",
         "crates/biorouter-acp/src/server.rs",
-        2,
-        "add_builtins loads --with-builtin names, which run_ws checks by capability identity \
-         before building the agent (DICTIONARY_DOORS). profile_agent loads the person's enabled \
-         extensions unchanged. The WebSocket server never loads the profile",
+        1,
+        "profile_agent loads --with-builtin names, which run_ws checks by capability identity \
+         before building the agent (DICTIONARY_DOORS), and then the person's enabled extensions \
+         as the configuration has them now. A saved chat's own list only leaves some of those or \
+         their tools out, and nothing is loaded from it. The WebSocket server never loads the \
+         profile",
     ),
     (
         ".add_client_extension(",
         "crates/biorouter-acp/src/server.rs",
         1,
-        "session_agent handles both new and load. It converts only external MCP transports \
+        "open_agent handles new, load and an idle chat's next turn. It converts only external MCP transports \
          and rejects name conflicts with the profile. WebSocket clients cannot launch stdio \
          servers. The manager refuses platform clients independently of their supplied name",
     ),

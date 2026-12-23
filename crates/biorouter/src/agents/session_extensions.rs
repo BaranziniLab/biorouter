@@ -55,7 +55,9 @@ pub fn tool_catalog_mutation(tool_name: &str) -> Option<ToolCatalogMutation> {
 ///
 /// The snapshot goes through [`ExtensionManager::get_extension_configs`]
 /// because the `!inprocess && origin != AutoInjected` filter lives inside it —
-/// an auto-injected extension must never reach the session row.
+/// an auto-injected extension must never reach the session row. The chat's own
+/// extensions that are held back now are written beside it
+/// ([`ExtensionManager::hold_back`]).
 pub async fn record(
     session_manager: &SessionManager,
     extension_manager: &ExtensionManager,
@@ -67,8 +69,7 @@ pub async fn record(
             "subagent extension grants are immutable runtime-profile authority"
         ));
     }
-    let extensions_state =
-        EnabledExtensionsState::new(extension_manager.get_extension_configs().await);
+    let extensions_state = EnabledExtensionsState::new(extension_manager.roster_to_save().await);
     let value = extensions_state
         .to_value()
         .map_err(|e| anyhow!("Extension state serialization failed: {}", e))?;
@@ -252,5 +253,55 @@ mod tests {
             .to_string();
         assert!(err.contains("cannot read"), "{err}");
         assert!(err.contains("refusing to replace it"), "{err}");
+    }
+
+    /// A chat's extension that is not loaded now (it failed, or this process may not load it)
+    /// stays in the chat's roster when another one changes, until it is removed by name.
+    #[tokio::test]
+    async fn a_held_back_extension_stays_in_the_saved_roster() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = std::sync::Arc::new(ExtensionManager::new_without_provider(
+            dir.path().to_path_buf(),
+        ));
+        let store = manager.get_context().session_manager.clone();
+        let chat = store
+            .create_session(
+                dir.path().to_path_buf(),
+                "roster".to_owned(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let platform = |name: &str| crate::agents::ExtensionConfig::Platform {
+            name: name.to_owned(),
+            description: String::new(),
+            bundled: Some(true),
+            available_tools: Vec::new(),
+        };
+        let saved = || async {
+            let mut names: Vec<String> = saved_roster(&store, &chat.id)
+                .await
+                .unwrap()
+                .iter()
+                .map(|config| config.name())
+                .collect();
+            names.sort();
+            names
+        };
+
+        manager
+            .hold_back(vec![stdio("offline"), platform("todo")])
+            .await;
+        manager.add_extension(platform("todo")).await.unwrap();
+        record(&store, &manager, &chat.id).await.unwrap();
+        assert_eq!(saved().await, ["offline", "todo"], "each once");
+
+        manager.remove_extension("todo").await.unwrap();
+        record(&store, &manager, &chat.id).await.unwrap();
+        assert_eq!(saved().await, ["offline"]);
+
+        manager.remove_extension("offline").await.unwrap();
+        record(&store, &manager, &chat.id).await.unwrap();
+        assert!(saved().await.is_empty());
     }
 }

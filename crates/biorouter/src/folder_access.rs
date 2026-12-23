@@ -258,6 +258,20 @@ pub(crate) fn authorization_required(folder: &Path, access: AccessMode, reason: 
     )
 }
 
+/// The refusal over ACP, whose client cannot approve a folder. Approving it elsewhere would not
+/// reach this chat, so the words name what does work.
+fn refused_over_acp(folder: &Path, access: AccessMode, cwd: &Path) -> ErrorData {
+    let recovery = format!(
+        "This client cannot approve a folder outside the chat's own, {}. Ask the user to open a chat in the folder they need, or to do this step in the Biorouter app or a terminal. Do not try another tool to get around this.",
+        cwd.display()
+    );
+    let mut error = authorization_required(folder, access, &recovery);
+    if let Some(data) = &mut error.data {
+        data["recovery"] = recovery.into();
+    }
+    error
+}
+
 /// Whether `error` is an [`authorization_required`] one.
 pub(crate) fn needed_authorization(error: &ErrorData) -> bool {
     error
@@ -796,6 +810,9 @@ impl FolderAccessManager {
         }
         if self.folder_declined_this_turn(session_id, folder) {
             return Err(authorization_required(folder, access, "Access was not approved for this folder during the current turn. Do not ask again or broaden the request.").into());
+        }
+        if crate::user_surface::host_is_acp() {
+            return Err(refused_over_acp(folder, access, cwd).into());
         }
         if crate::user_surface::no_human_surface() {
             return Err(authorization_required(

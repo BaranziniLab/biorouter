@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 biorouter = { path = "../biorouter" }
+biorouter-mcp = { path = "../biorouter-mcp" }
 rmcp = { workspace = true }
 sacp = "10.1.0"
 anyhow = { workspace = true }
@@ -26,8 +27,12 @@ futures = { workspace = true }
 regex = { workspace = true }
 fs-err = "3"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 assert-json-diff = "2.0.2"
+async-trait = "0.1.89"
 # `biorouter::sandbox_this_test_binary!` expands to two `#[ctor]`s, so every test binary
 # here replaces the OS credential store and points `BIOROUTER_PATH_ROOT` at a temporary folder
 # before `main`.
@@ -38,3 +43,5 @@ test-case = "3.3"
 axum = "0.8"
 tower-http = { version = "0.6", features = ["cors", "fs", "auth"] }
 rmcp = { workspace = true, features = ["transport-streamable-http-server"] }
+# A paused clock, for the lines that say how long a turn waits.
+tokio = { workspace = true, features = ["test-util"] }
