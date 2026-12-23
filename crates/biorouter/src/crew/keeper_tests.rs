@@ -79,6 +79,7 @@ enum Host {
 enum Ending {
     Running,
     Cancelled,
+    /// Cut when the service ended, and counted as a silence.
     Crashed,
     Got(Result<(), Kind>),
 }
@@ -349,13 +350,24 @@ impl Bench {
         // The dials end with it.
         tokio::time::sleep(Duration::from_millis(1)).await;
         let run = *self.world.service.lock().unwrap();
-        for dial in self.world.dials.lock().unwrap().iter_mut() {
+        let mut dials = self.world.dials.lock().unwrap();
+        let unreached: HashSet<String> = dials
+            .iter()
+            .filter(|dial| dial.service == run && dial.ending == Ending::Got(Err(Kind::NoPath)))
+            .map(|dial| host_of(&dial.at).to_owned())
+            .collect();
+        for dial in dials.iter_mut() {
             let just_now = dial.ended.saturating_add(Duration::from_millis(2));
             let cut = dial.ending == Ending::Cancelled && just_now > self.clock.passed();
-            if crash && dial.service == run && cut {
+            let mut hosts = dial.route.iter().map(|login| host_of(login));
+            // It may have asked the person, on a way that was not known to be cut.
+            let asked = dial.ended - dial.began > 11 * SECOND
+                && !hosts.any(|host| unreached.contains(host));
+            if (crash || asked) && dial.service == run && cut {
                 dial.ending = Ending::Crashed;
             }
         }
+        drop(dials);
         *self.world.service.lock().unwrap() += 1;
         self.seed += 1;
         self.keeper = service(&self.store, &self.world, self.seed);
@@ -656,10 +668,10 @@ async fn a_dial_cut_by_a_crash_counts_as_a_silence() {
     let dir = tempfile::tempdir().unwrap();
     let mut bench = Bench::on(on_disk(&dir, &["a"]), &[("a", &["me@lab"])], 1);
     bench.world.set("lab", Host::Silent);
-    // A service that stops in the usual way takes its mark back.
-    tokio::time::sleep(20 * SECOND).await;
+    // A service that stops this soon takes its mark back.
+    tokio::time::sleep(5 * SECOND).await;
     bench.restart(false).await;
-    tokio::time::sleep(20 * SECOND).await;
+    tokio::time::sleep(5 * SECOND).await;
     assert_eq!(bench.world.count(), 2);
 
     // One that is killed cannot.
@@ -673,6 +685,41 @@ async fn a_dial_cut_by_a_crash_counts_as_a_silence() {
     tokio::time::sleep(DAY).await;
     assert_eq!(bench.world.count(), 3);
     assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+}
+
+/// A login may ask the person each time, on their phone for one, and each start of the service
+/// dials. So a dial that was cut when the last one stopped counts too, once it may have asked.
+#[tokio::test(start_paused = true)]
+async fn a_silent_dial_cut_by_a_stop_counts_as_a_silence() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bench = Bench::on(on_disk(&dir, &["a"]), &[("a", &["me@lab"])], 1);
+    bench.world.set("lab", Host::Silent);
+    for _ in 0..10 {
+        tokio::time::sleep(30 * SECOND).await;
+        bench.restart(false).await;
+    }
+    tokio::time::sleep(DAY).await;
+    let dials = bench.world.dials();
+    assert_eq!(dials.len(), 2, "{dials:?}");
+    assert!(dials[1].began - dials[0].began >= 10 * MINUTE);
+    assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+}
+
+/// A server that could not be reached the last time has asked nobody: the next start does not
+/// wait because of it.
+#[tokio::test(start_paused = true)]
+async fn a_dial_to_an_unreachable_server_cut_by_a_stop_counts_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bench = Bench::on(on_disk(&dir, &["a"]), &[("a", &["me@lab"])], 1);
+    bench.world.set("lab", Host::Dead);
+    bench.world.next_failure().await;
+    bench.world.until(|dials| dials.len() == 2).await;
+    tokio::time::sleep(20 * SECOND).await;
+    bench.restart(false).await;
+    assert_eq!(bench.world.dials()[1].ending, Ending::Cancelled);
+    bench.world.set("lab", Host::Works);
+    tokio::time::sleep(5 * SECOND).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1455,7 +1502,7 @@ fn check(seed: u64, dials: &[Dialled], person: &[(String, Duration)]) {
                 assert!(dial.began - last.ended >= 20 * MINUTE, "{}", at(dial));
             }
         }
-        // Silences in a row, a crash in the middle of a dial included.
+        // Silences in a row, the end of the service in the middle of a dial included.
         let mut row: Vec<&Dialled> = Vec::new();
         for dial in dials.iter().filter(|dial| dial.route.contains(login)) {
             let silent = dial.at == *login && dial.ending == Ending::Got(Err(Kind::Silent));

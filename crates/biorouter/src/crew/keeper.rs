@@ -1018,7 +1018,7 @@ impl Keeper {
                 state.settle(id, None, &Tried::failed(kind), By::Timer, now, None, &saved);
             }
             Stage::Rest | Stage::Trying(_) if over => {
-                state.cancel(id);
+                state.cut(id, now);
                 state.settle(id, None, &Tried::failed(kind), By::Timer, now, None, &saved);
             }
             Stage::Rest | Stage::Trying(_) => {}
@@ -1145,13 +1145,14 @@ impl Keeper {
     }
 
     /// End every dial and take back its marks, so the next start does not read them as silences.
+    /// All but those of a dial that may have asked the person for something ([`State::cut`]).
     pub(super) async fn stop(self: &Arc<Self>) {
         {
-            let (mut state, _) = self.state();
+            let (mut state, now) = self.state();
             state.stopped = true;
             let ids: Vec<String> = state.links.keys().cloned().collect();
             for id in ids {
-                state.cancel(&id);
+                state.cut(&id, now);
             }
         }
         self.wake.notify_one();
@@ -1534,6 +1535,39 @@ impl State {
         generation
     }
 
+    /// [`Self::cancel`] where it is not the person who acts on `id`. A dial that may have asked
+    /// them for something, on their phone for one, leaves its marks: they count as a silence
+    /// once they are too old to be a running try's. Else each start of the service could ask
+    /// once more, without end.
+    fn cut(&mut self, id: &str, now: Duration) {
+        let may_have_asked = self.may_have_asked(id, now);
+        if let Stage::Trying(this) = &mut self.link(id).stage {
+            this.mark = this.mark.filter(|_| !may_have_asked);
+        }
+        self.cancel(id);
+    }
+
+    /// Whether the dial of `id` has run long enough to be waiting for the person's answer. Not
+    /// one over a live sign-in, one that this computer slept through, or one to a server that
+    /// could not be reached the last time.
+    fn may_have_asked(&self, id: &str, now: Duration) -> bool {
+        let Some(link) = self.links.get(id) else {
+            return false;
+        };
+        let Stage::Trying(this) = &link.stage else {
+            return false;
+        };
+        let pace = &self.pace;
+        let ran = now.saturating_sub(this.since);
+        let unreachable = link.taken().any(|server| {
+            let hold = self.holds.get(&Scope::Server(server.into()));
+            hold.is_some_and(|hold| hold.kind == Kind::NoPath)
+        });
+        (pace.place_for..=pace.dial_limit + pace.slept).contains(&ran)
+            && !this.over_sign_in
+            && !unreachable
+    }
+
     /// Follow the person's choices, and notice a try that ended without a word.
     fn follow(&mut self, saved: &Saved, now: Duration) {
         // An end that could not be saved yet holds here all the same.
@@ -1788,8 +1822,8 @@ impl State {
             *up = Some(since);
             return;
         }
-        // It was only slow: the dial beside it ends, and nothing it met counts.
-        self.cancel(id);
+        // It was only slow: the dial beside it ends, and nothing the server said counts.
+        self.cut(id, now);
         self.link(id).stage = Stage::Up(since);
         self.holds.remove(&Scope::Link(id.into()));
     }
