@@ -272,6 +272,20 @@ impl Fixture {
     /// own proof: Resume for a paused schedule, and a save without a change for any
     /// other. The schedule as this process holds it afterwards, and as its file does.
     async fn pressed_by_the_person(&self, settings: &HashMap<String, String>) -> [ScheduledJob; 2] {
+        self.pressed(settings, true).await
+    }
+
+    /// The same resume or save from a caller with private reach that is not the person's
+    /// own proof: a private chat, or an approval card.
+    async fn resumed(&self, settings: &HashMap<String, String>) -> [ScheduledJob; 2] {
+        self.pressed(settings, false).await
+    }
+
+    async fn pressed(
+        &self,
+        settings: &HashMap<String, String>,
+        by_the_person: bool,
+    ) -> [ScheduledJob; 2] {
         let file = self.dir.path().join("schedule.json");
         let scheduler = Scheduler::new(file.clone(), Arc::new(SessionManager::instance()))
             .await
@@ -289,7 +303,10 @@ impl Fixture {
                     .update_schedule_armed(id, cron, Some(true))
                     .await?;
             }
-            scheduler.accept_public_model(id).await
+            if by_the_person {
+                scheduler.accept_public_model(id).await?;
+            }
+            Ok::<_, SchedulerError>(())
         })
         .await
         .unwrap();
@@ -939,6 +956,51 @@ async fn resuming_a_public_schedule_whose_chat_is_gone_does_not_stop_its_runs() 
             }
         }
     }
+}
+
+/// A resume or a save that is not the person's own decision still records its standing
+/// for private work, although the default model is public. The chat or the run that says
+/// where the schedule came from can be deleted later, and then only the record says it.
+#[tokio::test(flavor = "current_thread")]
+async fn resuming_private_work_on_a_public_default_keeps_the_record_of_its_origin() {
+    let model = DefaultModel::public().await;
+    let sessions = SessionManager::instance();
+    for (maker, earlier) in [
+        (Maker::Deleted, Some(true)),
+        (Maker::NoModel { private: true }, None),
+    ] {
+        for resume in [true, false] {
+            let label = format!("{maker:?}, earlier run {earlier:?}, resume {resume}");
+            let mut fixture = Fixture::new(maker, None, earlier).await;
+            fixture.job.paused = resume;
+            let [held, stored] = fixture.resumed(&model.settings).await;
+
+            // What says the schedule belongs to private work is deleted afterwards.
+            if let Maker::NoModel { .. } = maker {
+                let creator = fixture.job.creator_session_id.as_deref().unwrap();
+                sessions.delete_session(creator).await.unwrap();
+            }
+            for run in sessions
+                .list_sessions_by_types_including_empty(&[SessionType::Scheduled])
+                .await
+                .unwrap()
+            {
+                if run.schedule_id.as_ref() == Some(&fixture.job.id) {
+                    sessions.delete_session(&run.id).await.unwrap();
+                }
+            }
+
+            for job in [held, stored] {
+                assert!(!job.paused, "{label}");
+                assert_eq!(job.armed_with_private_reach, Some(true), "{label}");
+                assert_eq!(job.accepted_public_model, None, "{label}");
+                let result = run(job, &model.settings).await;
+                assert_eq!(refusal(&result), Some(REFUSED), "{label}: {result:?}");
+            }
+            assert!(fixture.chats_started().await.is_empty(), "{label}");
+        }
+    }
+    assert_eq!(model.requests().await, 0, "something was sent");
 }
 
 /// The person's resume or save lets a refused public schedule run when its default
