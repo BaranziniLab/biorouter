@@ -49,6 +49,7 @@ class OnlyExtensions(PersonaTestCase):
         self.assertEqual(
             self.log("start")[0]["args"], ["acp", "--only-extensions", "developer"]
         )
+        self.assertEqual(self.log("start")[0]["client"], "jupyter-ai")
 
     async def test_the_list_is_kept_when_biorouter_starts_again(self):
         self.config = Config(BioRouterSettings={"only_extensions": ["developer"]})
@@ -63,6 +64,62 @@ class OnlyExtensions(PersonaTestCase):
         with self.assertRaises(TraitError):
             self.open_chat()
         self.assertEqual(self.log("start"), [])
+
+
+class RefusedAtTheStart(PersonaTestCase):
+    """Biorouter refuses its arguments before it can answer over the protocol."""
+
+    async def refused(self, words: str) -> str:
+        """What the chat says when Biorouter writes `words` and ends."""
+        (self.folder / "exit-at-start").write_text(words, encoding="utf-8")
+        self.config = Config(BioRouterSettings={"only_extensions": ["nosuchext"]})
+        self.terminal = self.folder / "terminal"
+        with open(self.terminal, "w") as terminal, patch("sys.stderr", terminal):
+            persona = self.open_chat()
+            await self.finish(self.say(persona, "hello"))
+        self.assertFalse(self.typing(persona))
+        return self.shown(persona)[-1]
+
+    async def test_a_name_biorouter_does_not_have_is_explained(self):
+        words = (
+            "Warning: something else\n"
+            "Error: --only-extensions: Biorouter has no extension named 'nosuchext'. "
+            "It has: a2ui, developer, todo\n"
+        )
+        said = await self.refused(words)
+        self.assertIn("Biorouter has no extension named 'nosuchext'", said)
+        self.assertIn("It has: a2ui, developer, todo", said)
+        self.assertNotIn("something else", said)
+        self.assertIn("Correct `only_extensions` in `jupyter_server_config.py`", said)
+        self.assertIn("restart JupyterLab", said)
+        # JupyterLab reads the setting when it starts, so a message would not help.
+        self.assertNotIn("Send a message", said)
+        # The terminal still gets every word.
+        self.assertEqual(self.terminal.read_text(encoding="utf-8"), words)
+
+    async def test_a_biorouter_without_the_option_has_to_be_updated(self):
+        said = await self.refused(
+            "error: unexpected argument '--only-extensions' found\n\n"
+            "Usage: biorouter acp [OPTIONS]\n\n"
+            "For more information, try '--help'.\n"
+        )
+        self.assertIn("unexpected argument '--only-extensions' found", said)
+        self.assertIn("Update it. Send a message to start it again.", said)
+        self.assertNotIn("Correct", said)
+
+    async def test_any_other_error_is_shown_as_short_plain_text(self):
+        said = await self.refused(f"Error: no `provider` {'x' * 1000}\n\nCaused by:\n    y\n")
+        self.assertIn("could not start: `no provider xxx", said)
+        self.assertLess(len(said), 500)
+        self.assertIn("Send a message to start it again.", said)
+
+    async def test_the_error_output_of_a_running_process_reaches_the_terminal(self):
+        self.terminal = self.folder / "terminal"
+        with open(self.terminal, "w") as terminal, patch("sys.stderr", terminal):
+            persona = self.open_chat()
+            await self.finish(self.say(persona, "complain"))
+            await self.until(self.terminal.read_text, "a line in the terminal")
+        self.assertEqual(self.terminal.read_text(), "a tool complained\n")
 
 
 class AnotherClientVersion(PersonaTestCase):

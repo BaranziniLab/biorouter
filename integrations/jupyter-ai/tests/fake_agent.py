@@ -5,7 +5,8 @@ text only. The tests copy it into their own folder under the name the persona
 starts, and talk to it through files in that folder:
 
 - `log.jsonl` (written here): one line per start and per message received
-- `exit-at-start` (written by a test): leave before answering anything
+- `exit-at-start` (written by a test): write this file's text to the error output
+  and leave before answering anything
 - `refuse-load` (written by a test): answer `session/load` with an error
 - `say-after-load` (written by a test): send a line of its own after a load
 - `go-on` (written by a test): finish the replies to `hold`
@@ -110,6 +111,8 @@ def run_prompt(request_id: int, params: dict, stop: threading.Event) -> None:
         send(text(session, "asking. "))
         send(text(session, f"answer: {ask(session)}. "))
     else:
+        if word == "complain":
+            print("a tool complained", file=sys.stderr, flush=True)
         send(text(session, f"reply to {word}. "))
     running.pop(session, None)
     reason = "cancelled" if stop.is_set() else "end_turn"
@@ -119,6 +122,7 @@ def run_prompt(request_id: int, params: dict, stop: threading.Event) -> None:
 def main() -> None:
     log(event="start", args=sys.argv[1:], client=os.environ.get("BIOROUTER_ACP_CLIENT"))
     if (HERE / "exit-at-start").exists():
+        sys.stderr.write((HERE / "exit-at-start").read_text(encoding="utf-8"))
         sys.exit(2)
     created = 0
     for line in sys.stdin:

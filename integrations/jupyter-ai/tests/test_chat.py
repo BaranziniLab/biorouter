@@ -138,6 +138,8 @@ class StoppedProcess(PersonaTestCase):
         await self.finish(self.say(persona, "die"))
 
         self.assertIn("stopped before this reply was finished", self.shown(persona)[-1])
+        # A process that is killed cannot end the commands it started.
+        self.assertIn("a command may still be running", self.shown(persona)[-1])
         self.assertFalse(self.typing(persona))
 
         await self.finish(self.say(persona, "again"))
@@ -211,6 +213,8 @@ class StoppedProcess(PersonaTestCase):
         persona = self.open_chat()
         await self.finish(self.say(persona, "hello"))
         self.assertIn("could not start", self.shown(persona)[-1])
+        self.assertIn("terminal that runs JupyterLab", self.shown(persona)[-1])
+        self.assertIn("Send a message to start it again", self.shown(persona)[-1])
 
         flag.unlink()
         await self.finish(self.say(persona, "again"))

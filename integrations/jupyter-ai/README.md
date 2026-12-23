@@ -60,8 +60,12 @@ Open a chat, type `@`, choose **Biorouter** and ask.
   is waiting for approval, answer it or press Stop.
 - **One process.** All chats in one JupyterLab share one `biorouter acp`
   process. If it stops, every chat with a running reply says so, and your next
-  message starts it again. The unfinished request is not repeated. Check which
-  steps had already run before you ask again.
+  message starts it again. The chat's record then says that the earlier request
+  was cut off, so your new message is read as a request of its own. Steps of the
+  earlier request may have run, and after a crash a command may still be
+  running. Check before you ask again. When you shut down JupyterLab (File, Shut
+  Down, or Ctrl-C in its terminal), Biorouter ends its commands first. Closing
+  the browser tab does not stop anything.
 - **Attachments.** Biorouter gets the file you attach, not the cells or lines you
   selected in it. Name those in your message.
 - **Reopened chats.** Biorouter opens the chat's earlier session. If it cannot,
@@ -172,8 +176,13 @@ python -m unittest discover -s integrations/jupyter-ai/tests
   `only_extensions`, correct that line in `jupyter_server_config.py`.
 - **"This persona requires the `biorouter` CLI on PATH".** Install Biorouter or
   set `BIOROUTER_EXECUTABLE`, then restart JupyterLab.
-- **"Biorouter could not start".** The reason is in the terminal that runs
-  JupyterLab. If it names `--only-extensions`, update Biorouter.
+- **"Biorouter could not start".** The chat shows Biorouter's error when it gave
+  one. The terminal that runs JupyterLab shows all of its output.
+- **"Biorouter has no extension named ...".** A name in `only_extensions` is
+  wrong. The error lists the names that Biorouter has. Correct the line in
+  `jupyter_server_config.py` and restart JupyterLab.
+- **"unexpected argument '--only-extensions'".** This Biorouter is older than
+  1.96.1 and does not know the setting. Update Biorouter.
 - **No reply, or a provider error.** Run `biorouter` in a terminal and check that
   it answers there.
 - **A notebook tool does not answer.** Press Stop and reload the JupyterLab page.

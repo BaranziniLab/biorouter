@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 import sys
 import unittest
@@ -50,43 +51,54 @@ class BioRouterPersonaTest(unittest.TestCase):
         )
 
     def test_child_identifies_jupyter_without_changing_parent_environment(self):
-        persona = object.__new__(BioRouterAcpPersona)
         with patch.dict(os.environ, {"BIOROUTER_TEST_PARENT": "kept"}, clear=False):
             parent_identity = os.environ.get("BIOROUTER_ACP_CLIENT")
-            with patch.object(
-                BaseAcpPersona, "_init_agent_subprocess", new_callable=AsyncMock
-            ) as launch:
-                asyncio.run(persona._init_agent_subprocess())
-            child_env = launch.await_args.kwargs["env"]
+            child_env = self.launch()
             self.assertEqual(child_env["BIOROUTER_TEST_PARENT"], "kept")
             self.assertEqual(child_env["BIOROUTER_ACP_CLIENT"], "jupyter-ai")
             self.assertEqual(os.environ.get("BIOROUTER_ACP_CLIENT"), parent_identity)
 
     def test_child_preserves_explicit_environment(self):
-        persona = object.__new__(BioRouterAcpPersona)
-        with patch.object(
-            BaseAcpPersona, "_init_agent_subprocess", new_callable=AsyncMock
-        ) as launch:
-            asyncio.run(persona._init_agent_subprocess(env={"MARKER": "kept"}))
-        child_env = launch.await_args.kwargs["env"]
-        self.assertEqual(child_env["MARKER"], "kept")
-        self.assertEqual(child_env["BIOROUTER_ACP_CLIENT"], "jupyter-ai")
-
-    def test_the_real_base_launch_takes_the_child_environment(self):
-        # The two tests above mock the base method, so they cannot show that it
-        # takes `env`. jupyter-ai-acp-client 0.1.5 declares
-        # `_init_agent_subprocess(self, env=None)` and hands `env` to
-        # `asyncio.create_subprocess_exec`; a version without it would start the
-        # child without the persona's name, and Jupyter AI would list /dictate.
-        import inspect
-
-        parameters = inspect.signature(BaseAcpPersona._init_agent_subprocess).parameters
-        self.assertIn("env", parameters)
-        self.assertIn(
-            parameters["env"].kind,
-            (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY),
+        child_env = self.launch(env={"MARKER": "kept"})
+        self.assertEqual(
+            child_env, {"MARKER": "kept", "BIOROUTER_ACP_CLIENT": "jupyter-ai"}
         )
-        self.assertIn("env", inspect.getsource(BaseAcpPersona._init_agent_subprocess))
+
+    @staticmethod
+    def launch(**kwargs) -> dict[str, str]:
+        """The environment that the persona gives to the process it starts."""
+
+        async def launch():
+            persona = object.__new__(BioRouterAcpPersona)
+            persona._executable = ["biorouter", "acp"]
+            persona._before_subprocess_future = asyncio.sleep(0)
+            await persona._init_agent_subprocess(**kwargs)
+
+        started = AsyncMock(return_value=(None, None))
+        with patch("jupyter_ai_biorouter.persona.start", started):
+            asyncio.run(launch())
+        return started.await_args.args[1]
+
+    def test_the_process_starts_as_the_base_class_starts_it(self):
+        # The persona starts Biorouter itself, to keep what a failed start says. A
+        # new jupyter-ai-acp-client that starts an agent in another way fails here.
+        class Persona:
+            _executable = ["biorouter", "acp"]
+            log = logging.getLogger("test")
+
+        async def started_by(launch):
+            persona = Persona()
+            persona._before_subprocess_future = asyncio.sleep(0)
+            with patch("asyncio.create_subprocess_exec", AsyncMock()) as spawn:
+                await launch(persona, env={"BIOROUTER_ACP_CLIENT": "jupyter-ai"})
+            options = dict(spawn.await_args.kwargs)
+            del options["stderr"]
+            return spawn.await_args.args, options
+
+        with open(os.devnull, "w") as terminal, patch("sys.stderr", terminal):
+            base = asyncio.run(started_by(BaseAcpPersona._init_agent_subprocess))
+            own = asyncio.run(started_by(BioRouterAcpPersona._init_agent_subprocess))
+        self.assertEqual(own, base)
 
     def test_manifest_registers_persona(self):
         manifest = Path(__file__).parents[1] / "pyproject.toml"

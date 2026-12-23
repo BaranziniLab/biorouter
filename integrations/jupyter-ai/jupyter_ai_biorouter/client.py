@@ -23,6 +23,8 @@ from typing import Any, TypeVar
 from acp.schema import AvailableCommandsUpdate, TextContentBlock
 from jupyter_ai_acp_client.default_acp_client import JaiAcpClient
 
+from .process import ErrorOutput
+
 TOPIC = "org.biorouter/topic"
 """The request field that names a new chat in Biorouter's history."""
 
@@ -39,6 +41,11 @@ class AgentStopped(RuntimeError):
 
 class AgentNotStarted(AgentStopped):
     """The Biorouter process ended before it answered at all."""
+
+    def __init__(self, message: str, reason: str | None = None):
+        super().__init__(message)
+        self.reason = reason
+        """The error Biorouter gave, in its own words."""
 
 
 @dataclass
@@ -97,12 +104,14 @@ class BioRouterAcpClient(JaiAcpClient):
         *args,
         agent_subprocess: Process,
         event_loop: asyncio.AbstractEventLoop,
+        errors: ErrorOutput | None = None,
         **kwargs,
     ):
         super().__init__(
             *args, agent_subprocess=agent_subprocess, event_loop=event_loop, **kwargs
         )
         self._process = agent_subprocess
+        self._errors = errors
         self._exit = event_loop.create_task(_exit_of(agent_subprocess))
         self._answered = False
         self._received: Counter[str] = Counter()
@@ -124,8 +133,11 @@ class BioRouterAcpClient(JaiAcpClient):
                 # The last answer may still be on its way through the pipe.
                 await asyncio.wait({task}, timeout=EXIT_GRACE_SECONDS)
             if self._exit.done() and (not task.done() or self._lost_connection(task)):
-                error = AgentStopped if self._answered else AgentNotStarted
-                raise error(f"the biorouter process ended ({self._exit.result()})")
+                ended = f"the biorouter process ended ({self._exit.result()})"
+                if self._answered:
+                    raise AgentStopped(ended)
+                reason = await self._errors.reason() if self._errors else None
+                raise AgentNotStarted(ended, reason)
             return task.result()
         finally:
             if not task.done():

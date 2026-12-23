@@ -9,6 +9,7 @@ from jupyterlab_chat.models import Message, NewMessage
 
 from .client import AgentNotStarted, AgentStopped, BioRouterAcpClient, PromptExtras
 from .context import jupyter_context, topic, without_mention
+from .process import ErrorOutput, start
 from .settings import BioRouterSettings
 
 try:
@@ -25,12 +26,18 @@ WAITING = (
 )
 STOPPED = (
     "Biorouter stopped before this reply was finished. Steps it had started may "
-    "have run, so check before you repeat them. {next_step}"
+    "have run, and a command may still be running. Check before you repeat them. "
+    "{next_step}"
 )
 NOT_STARTED = (
     "Biorouter could not start. The terminal that runs JupyterLab shows the reason. "
     "{next_step}"
 )
+NOT_STARTED_BECAUSE = "Biorouter could not start: `{reason}`\n\n{next_step}"
+CORRECT_THE_NAME = (
+    "Correct `only_extensions` in `jupyter_server_config.py`, then restart JupyterLab."
+)
+UPDATE_FIRST = "This version of Biorouter is too old for that setting. Update it. "
 SEND_AGAIN = "Send a message to start it again."
 RESTART_JUPYTERLAB = "Restart JupyterLab to start it again."
 STARTED_AGAIN = "Biorouter had stopped, so it was started again."
@@ -89,15 +96,37 @@ def can_restart() -> bool:
     )
 
 
-def _one_line(error: Exception) -> str:
-    """An error as short plain text that fits inside a Markdown code span."""
+def _one_line(text: str, limit: int = 200) -> str:
+    """Short plain text that fits inside a Markdown code span."""
+    text = " ".join(text.split()).replace("`", "")
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _error_line(error: Exception) -> str:
     data = getattr(error, "data", None)
-    text = " ".join((data if isinstance(data, str) else str(error)).split())
-    text = text.replace("`", "") or type(error).__name__
-    return text if len(text) <= 200 else text[:199] + "…"
+    text = _one_line(data if isinstance(data, str) else str(error))
+    return text or type(error).__name__
+
+
+def _not_started(reason: str | None, start_again: str) -> str:
+    """What the chat says when Biorouter ended before it answered at all."""
+    if not reason:
+        return NOT_STARTED.format(next_step=start_again)
+    next_step = start_again
+    if reason.startswith("--only-extensions:"):
+        # The setting is read when JupyterLab starts, so another message changes nothing.
+        next_step = CORRECT_THE_NAME
+    elif reason.startswith("unexpected argument"):
+        next_step = UPDATE_FIRST + start_again
+    # Long enough for the names that Biorouter lists after a wrong one.
+    shown = _one_line(reason, limit=400)
+    return NOT_STARTED_BECAUSE.format(reason=shown, next_step=next_step)
 
 
 class BioRouterAcpPersona(BaseAcpPersona):
+    _errors: ErrorOutput | None = None
+    """The error output of the one process that all chats share."""
+
     def __init__(self, *args, **kwargs):
         settings = BioRouterSettings(parent=kwargs.get("parent"))
         # One message at a time. The client cancels a running turn's cards and
@@ -118,14 +147,19 @@ class BioRouterAcpPersona(BaseAcpPersona):
         self._opened_with = self._shared("_client_future")
 
     async def _init_agent_subprocess(self, env=None):
+        """Start Biorouter. The base class would not keep what a failed start says."""
         child_env = os.environ.copy() if env is None else dict(env)
         child_env["BIOROUTER_ACP_CLIENT"] = "jupyter-ai"
-        return await super()._init_agent_subprocess(env=child_env)
+        await self._before_subprocess_future
+        process, type(self)._errors = await start(self._executable, child_env)
+        return process
 
     @auto_emit_event("acp_server_init")
     async def _init_client(self):
         process = await self.get_agent_subprocess()
-        return BioRouterAcpClient(agent_subprocess=process, event_loop=self.event_loop)
+        return BioRouterAcpClient(
+            agent_subprocess=process, event_loop=self.event_loop, errors=self._errors
+        )
 
     @property
     def defaults(self) -> PersonaDefaults:
@@ -165,9 +199,11 @@ class BioRouterAcpPersona(BaseAcpPersona):
         if self._is_closing():
             return
         self._stop_reported = True
-        text = NOT_STARTED if isinstance(exc, AgentNotStarted) else STOPPED
-        next_step = SEND_AGAIN if can_restart() else RESTART_JUPYTERLAB
-        self._say(text.format(next_step=next_step))
+        start_again = SEND_AGAIN if can_restart() else RESTART_JUPYTERLAB
+        if isinstance(exc, AgentNotStarted):
+            self._say(_not_started(exc.reason, start_again))
+        else:
+            self._say(STOPPED.format(next_step=start_again))
 
     async def _prepare_prompt(self, message: Message) -> None:
         """Say what the person should know first, and add what changed in JupyterLab."""
@@ -253,7 +289,7 @@ class BioRouterAcpPersona(BaseAcpPersona):
         except AgentStopped:
             raise
         except Exception as error:
-            self._session_lost = _one_line(error)
+            self._session_lost = _error_line(error)
             raise
 
     def _is_closing(self) -> bool:

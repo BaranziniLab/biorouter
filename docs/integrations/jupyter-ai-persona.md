@@ -43,6 +43,7 @@ that the base class lacks:
 |---|---|
 | `persona.py` | finds the executable (`BIOROUTER_EXECUTABLE`, else `biorouter` on `PATH`, else `PersonaRequirementsUnmet`), the persona's name and avatar, the queue, the restart and what the chat says about them |
 | `client.py` | the ACP client: notices that the process ended, keeps a replay out of the chat, adds the JupyterLab block to a prompt |
+| `process.py` | starts the process, passes its error output on to JupyterLab's terminal and keeps the last error |
 | `context.py` | the text of that block |
 | `settings.py` | `c.BioRouterSettings`, read from `jupyter_server_config.py` |
 | `pyproject.toml` | the entry point `biorouter-acp = jupyter_ai_biorouter.persona:BioRouterAcpPersona` and the pinned versions |
@@ -61,10 +62,21 @@ session, and its working folder is the folder of its `.chat` file.
   message until the first turn ends, and says once per running turn that a message is waiting. Stop
   works as before: it ends the running turn, then the waiting message runs.
 - **A stopped process.** The client waits for every answer and for the end of the process at the
-  same time. When the process ends first, each chat with a running turn says that Biorouter stopped
-  and that steps may already have run, and its open cards close. The next message starts the process
-  again and opens that chat's session on it. The unfinished prompt is never sent again. The other
+  same time. When the process ends first, each chat with a running turn says that Biorouter stopped,
+  that steps may already have run and that a command may still be running, and its open cards close.
+  The next message starts the process again and opens that chat's session on it. The client never
+  sends the unfinished prompt again. Biorouter still has it in the session, so it stores a note that
+  the turn was cut off before it takes the new message
+  ([cancellation](../agent-loop/turn-cancellation-and-process-reaping.md#a-turn-that-ended-with-its-process)).
+  Without the note the model reads both messages as one request and can run the old one again. The other
   chats open their own sessions on the new process with their next message.
+- **Shutting down JupyterLab.** Jupyter AI sends the process `SIGINT` and `SIGTERM` and kills it after five
+  seconds. Biorouter uses that time to end its running turns, their commands and its background jobs.
+  A process that crashes or is killed at once cannot do that, so a command can outlive it. Closing
+  the browser tab ends nothing: the process and its turns go on.
+- **A process that cannot start.** When the process ends before it answers `initialize`, the chat
+  shows the last error it wrote, if any, shortened, and what to do next. The whole output is in the
+  terminal that runs JupyterLab.
 - **A reopened chat.** Jupyter AI keeps the chat's text in the `.chat` file, and Biorouter replays the
   session when it is loaded. The client leaves the replay out of the chat and keeps only the list of
   commands. It covers everything Biorouter sends up to and shortly after the answer to
@@ -86,9 +98,11 @@ session, and its working folder is the folder of its `.chat` file.
 `c.BioRouterSettings.only_extensions` starts the process as `biorouter acp --only-extensions a,b`,
 and an empty list as `biorouter acp --extensions client-only`. A list can only narrow what Biorouter
 has turned on. It needs Biorouter 1.96.1 or later: an older one refuses the option, and the chat says
-that Biorouter could not start. A name that is empty, holds a comma or starts with a hyphen is
-refused, and the persona does not load, because a list that is silently ignored would leave every
-extension available.
+to update it. Biorouter also refuses to start with a name that it has no extension for. The chat then
+shows the name and the ones Biorouter has, and says to correct the setting and restart JupyterLab,
+which reads its configuration only as it starts. A name that is empty, holds a comma or starts with a
+hyphen is refused, and the persona does not load, because a list that is silently ignored would leave
+every extension available.
 
 ## Known limits of the packages underneath
 
