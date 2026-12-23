@@ -133,15 +133,20 @@ this section is the ledger.
     private model. Independent QA measured the gap each closes: with only the secret, re-time a
     schedule made from a public chat, delete that chat, and the next tick started a private chat
     on the default model; and, against the first repair, the same with the re-time left out.
-    The other direction is held too (2026-12-22). A run of a schedule that belongs to private work
-    never starts on a public model by itself: the chat it was made from is private, or that chat is
-    gone and the last standing recorded is `Some(true)`, or one of its earlier runs is a private
-    chat, or the store cannot say (`scheduler::private_work_refusal`). The run is refused before a
-    provider is built, and again of the built one before a chat exists. The person decides otherwise
-    by resuming or saving the schedule on the Scheduler page: those two routes, on the user-action
-    proof alone, record `ScheduledJob::accepted_public_model`, and only when the runs would be
-    refused without it. Run now, `/schedule resume`, an approval card and a stated private
-    capability record nothing. A row without the field, from an older file or an older program,
+    The other direction is held too (2026-12-22), for a schedule made in a chat. A run of one that
+    belongs to private work never starts on a public model by itself: the chat it was made from is
+    private, or that chat is gone and the last standing recorded is `Some(true)`, or one of its
+    earlier runs is a private chat, or the store cannot say (`scheduler::private_work_refusal`). A
+    schedule no chat made is not held to this, whatever its earlier runs were
+    (`scheduler::belongs_to_private_work`): it runs on the default model, as before. The run is
+    refused before a provider is built, and again of the built one before a chat exists. The person
+    decides otherwise by resuming or saving the schedule on the Scheduler page: those two routes, on
+    the user-action proof alone, record `ScheduledJob::accepted_public_model`, and only when the last
+    run was refused and the next one would be refused too. Before a refusal nothing has told the
+    person where the runs would go, so a resume or a new time then records nothing. Run now,
+    `/schedule resume`, an approval card and a stated private capability record nothing. A
+    `/schedule run` that is refused leaves the reason on the schedule as a refused run does, so the
+    press answers that one too. A row without the field, from an older file or an older program,
     decides nothing, so its runs are refused. A public schedule whose chat is gone keeps running,
     unless a person or a private chat last set it going while that chat was there: the record is
     then `Some(true)`, nothing left says that the chat was public, and its runs wait for the same

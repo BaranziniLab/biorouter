@@ -141,9 +141,9 @@ settings:
 
 ## Which model a run uses
 
-A schedule made in a chat runs on that chat's model. When the chat is deleted, or records no model, its runs use your default model instead. A schedule that no chat made always uses your default model.
+A schedule made in a chat runs on that chat's model. When the chat is deleted, or records no model, its runs use your default model instead. A schedule that no chat made (one added on the Scheduler or Workflows page, or with `biorouter schedule`) always uses your default model, also when that model is public and its earlier runs were private. The rest of this section is about schedules made in a chat.
 
-**A schedule that belongs to private work does not move to a public model on its own.** It belongs to private work when any of these is true:
+**A schedule that belongs to private work does not move to a public model on its own.** A schedule made in a chat belongs to private work when any of these is true:
 
 - The chat that made it is private.
 - That chat is gone, and while it was there you resumed or saved the schedule on the Scheduler page, approved a resume on a card, or a private chat made or resumed it. After the chat is gone, resuming or saving a public schedule does not make it private while your default model is public.
@@ -151,7 +151,7 @@ A schedule made in a chat runs on that chat's model. When the chat is deleted, o
 
 If the model a run would use is public, the run does not start and nothing is sent. The Scheduler page shows the reason on the job, and a schedule with a limited number of runs does not lose one.
 
-To let it run on your default model from then on, open the **Scheduler** page in the desktop app and resume the schedule, or choose **Edit** and save it, even without a change. The reason then goes from the job. Only you can decide this, so three things do not:
+To let it run on your default model from then on, open the **Scheduler** page in the desktop app and resume the schedule, or choose **Edit** and save it, even without a change. The reason then goes from the job. This works while the job shows that reason. If you resume or save the schedule before a run was refused, nothing is decided, and the next run is refused first. Only you can decide this, so three things do not:
 
 - **Run now** is refused for the same reason.
 - `/schedule resume`, and resuming from an approval card in a chat, start the timer again but the runs are still refused.
