@@ -46,8 +46,8 @@ use tokio_util::sync::CancellationToken;
 const GREETING_LIMIT: Duration = Duration::from_secs(48);
 /// How long the keeper's dial waits for its turn to publish.
 const PUBLISH_LIMIT: Duration = Duration::from_secs(4);
-const SIGN_IN_CHECK_LIMIT: Duration = Duration::from_secs(2);
-const SIGN_IN_END_LIMIT: Duration = Duration::from_secs(5);
+/// How long a sign-in has to answer. It runs on this computer, which may be busy.
+const SIGN_IN_ANSWER_LIMIT: Duration = Duration::from_secs(5);
 
 /// The descriptor a direct request authorized, and the token that ends the request.
 pub(super) type Bound<'a> = Option<(&'a Connection, &'a CancellationToken)>;
@@ -111,9 +111,9 @@ fn lock<T>(shared: &StdMutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Ask the sign-in behind `control` for `what`, and whether it did it. `c` only gives `ssh` the
-/// arguments it wants.
-async fn ask_master(c: &Connection, control: &Path, what: &str, limit: Duration) -> bool {
+/// Ask the sign-in behind `control` for `what`, and whether it did it: `None` when it did not say
+/// in time. `c` only gives `ssh` the arguments it wants.
+async fn ask_master(c: &Connection, control: &Path, what: &str) -> Option<bool> {
     let mut args = transport::ssh_args(c, control);
     args.extend(["-O".into(), what.into(), c.ssh_target.clone()]);
     let mut command = tokio::process::Command::new("ssh");
@@ -124,8 +124,9 @@ async fn ask_master(c: &Connection, control: &Path, what: &str, limit: Duration)
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
     crate::subprocess::prepare_agent_child_command(&mut command);
-    let asked = tokio::time::timeout(limit, command.status()).await;
-    matches!(asked, Ok(Ok(status)) if status.success())
+    let asked = tokio::time::timeout(SIGN_IN_ANSWER_LIMIT, command.status()).await;
+    let did = asked.ok()?;
+    Some(did.is_ok_and(|status| status.success()))
 }
 
 pub(super) fn since_1970() -> Duration {
@@ -362,17 +363,22 @@ impl CrewManager {
     async fn sign_in_for(&self, c: &Connection, hops: &[Hop]) -> Result<Option<PathBuf>> {
         let logins: Vec<String> = hops.iter().map(Hop::login).collect();
         let own = self.control_path(&c.id)?;
-        if self.is_signed_in(c, &own).await {
-            self.sign_ins().entry(c.id.clone()).or_insert(logins);
-            return Ok(Some(own));
+        match self.is_signed_in(c, &own).await {
+            Some(true) => {
+                self.sign_ins().entry(c.id.clone()).or_insert(logins);
+                return Ok(Some(own));
+            }
+            Some(false) => drop(self.sign_ins().remove(&c.id)),
+            // It may be there for the next dial, and has to be ended with the last workspace.
+            None => {}
         }
-        self.sign_ins().remove(&c.id);
         for other in self.sign_ins_through(&logins) {
             let control = self.control_path(&other)?;
-            if self.is_signed_in(c, &control).await {
-                return Ok(Some(control));
+            match self.is_signed_in(c, &control).await {
+                Some(true) => return Ok(Some(control)),
+                Some(false) => drop(self.sign_ins().remove(&other)),
+                None => {}
             }
-            self.sign_ins().remove(&other);
         }
         Ok(None)
     }
@@ -408,15 +414,18 @@ impl CrewManager {
             };
             let control = self.control_path(&end)?;
             if control.exists() {
-                ask_master(&c, &control, "exit", SIGN_IN_END_LIMIT).await;
+                ask_master(&c, &control, "exit").await;
             }
         }
         Ok(())
     }
 
-    /// Whether a sign-in is live behind `control`.
-    async fn is_signed_in(&self, c: &Connection, control: &Path) -> bool {
-        control.exists() && ask_master(c, control, "check", SIGN_IN_CHECK_LIMIT).await
+    /// Whether a sign-in is live behind `control`, or `None` when it did not say.
+    async fn is_signed_in(&self, c: &Connection, control: &Path) -> Option<bool> {
+        if !control.exists() {
+            return Some(false);
+        }
+        ask_master(c, control, "check").await
     }
 
     /// The first half of a dial, over an `ssh` just started: the workspace proves that it is

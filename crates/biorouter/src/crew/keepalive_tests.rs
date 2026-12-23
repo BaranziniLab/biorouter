@@ -155,7 +155,8 @@ fn signed_hello(node: &str, v2: bool, capabilities: &[&str]) -> Value {
 ///
 /// With `-M` the script is a sign-in's master, known by the name of its control socket, which
 /// `-O check` finds and `-O exit` ends; masters are not counted as spawns. With
-/// `ends-when-asked` under the root, one ends right after it answered a check. While
+/// `ends-when-asked` under the root, one ends right after it answered a check, and with
+/// `silent-once` the next check gets no answer. While
 /// `needs-sign-in` is there, a bridge that goes over no master is refused. Every bridge leaves
 /// its arguments in `args-<spawn>`, and the name of the socket it went over in `over-<spawn>`.
 fn write_fake_ssh(root: &Path, plan: &[&str]) {
@@ -240,6 +241,7 @@ over=$(cat "$signed_in" 2>/dev/null) && kill -0 "$over" 2>/dev/null || over=''
 case "$asked" in
   check)
     [ -n "$over" ] || exit 255
+    [ -e "$root/silent-once" ] && rm -f "$root/silent-once" && exec sleep 600
     printf 'Master running (pid=%s)\r\n' "$over" >&2
     [ -e "$root/ends-when-asked" ] && rm -f "$signed_in" && kill "$over"
     exit 0 ;;
@@ -5865,6 +5867,29 @@ async fn a_dead_shared_sign_in_never_signs_in_afresh() {
         .servers
         .values()
         .all(|server| server.closed_at.is_empty()));
+}
+
+/// On a busy computer the sign-in may not answer in time. It is still there for the next dial.
+#[tokio::test]
+async fn a_sign_in_that_answers_too_late_is_not_forgotten() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("late-sign-in", &[], timing).await;
+    also_saved(&f, SECOND, |_| ()).await;
+    needs_a_sign_in(&f.root);
+    sign_in_for_others(&f, CONNECTION_ID).await.unwrap();
+    fs::write(f.root.join("silent-once"), "").unwrap();
+    f.manager.connect(SECOND).await.unwrap_err();
+    assert!(!f.root.join("silent-once").exists());
+
+    f.manager.connect(SECOND).await.unwrap();
+    let last = spawns(&f.root);
+    assert_eq!(went_over(&f.root, last), Some(socket_of(&f, CONNECTION_ID)));
+    for id in [CONNECTION_ID, SECOND] {
+        f.manager.disconnect(id).await.unwrap();
+    }
 }
 
 /// The sign-in belongs to the login, whichever workspace it was made for: it stays until the
