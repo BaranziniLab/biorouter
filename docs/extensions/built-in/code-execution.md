@@ -129,7 +129,7 @@ Tools without an output schema can return a string or an object. A parsed result
 
 A script is judged twice, and neither judgement covers the other.
 
-1. **The script itself** — `code_execution__execute_code` — is judged like any other tool call. In Manual Approval you are asked before a script runs, unless you have set `execute_code` to **Always allow**. Smart Approval asks too, because `execute_code` is annotated destructive. Completely Autonomous runs it.
+1. **The script itself** — `code_execution__execute_code` — is judged like any other tool call. In Manual Approval you are asked before a script runs, unless you have set `execute_code` to **Always allow**. Smart Approval asks too, because `execute_code` is annotated destructive. Completely Autonomous runs it, unless its text shows one of the operations that ask there, such as a write to a system folder. Then you are asked before any of the script runs, and **Deny** means none of it does. That includes text the script only writes to a file.
 2. **Every tool call the script makes** — `developer__shell`, `developer__analyze`, `todo__todo_write`, and so on — is then decided exactly as the same call made directly would be, **under that tool's own name**: your [permission mode](../../security/permission-modes.md), your **Always allow** and **Never allow** entries for that tool, an administrator's [managed policy](../../security/managed-policy.md), the approvals that apply in every mode (sensitive system writes, global memory), and your PreToolUse and PermissionRequest [hooks](../../agent-loop/hooks/hooks-reference.md).
 
 What that means in practice:
@@ -139,10 +139,10 @@ What that means in practice:
 | Manual Approval, `execute_code` always allowed, and the script calls `developer__shell` | A card asks about `developer__shell` and shows the command — the same card, with the same **Allow once** / **Always allow** / **Deny** buttons, that calling the tool directly would raise. The script's step in the conversation shows it is waiting on that card. |
 | The same, with `developer__shell` also always allowed | The shell call runs with no card. |
 | `developer__shell` is set to **Never allow** | The call is refused with no card. The script receives a tool error, which it can catch and carry on from. |
-| You click **Deny** on the card | The same as Never allow, for this one call: the command does not run, and the script receives *"The user has declined to run this tool."* |
+| You click **Deny** on the card | The command does not run. The script receives *"The user has declined to run this tool."*, with the operation you declined, and the model is told not to do the same thing another way. A script that catches the error can go on to its other calls, and each of those is decided on its own. It may also not pass the answer on, and then the model does not know that you declined. |
 | You click **Always allow** on the card | It is recorded for `developer__shell` — the tool the card named — not for `execute_code`. |
 | Smart Approval | Each call is graded by that tool's own risk annotations. Read-only tools such as `chatrecall` run; everything else asks. A tool that carries no annotations asks, as it would directly — `developer`'s tools carry none. |
-| Completely Autonomous | Calls run with no card, apart from the operations that ask in every mode. |
+| Completely Autonomous | Calls run with no card, apart from the operations that ask in every mode. You are asked before the script runs when its text shows such an operation, and again when the script reaches the call. A command that is put together while the script runs is asked about only at the call. |
 | A run with nobody to ask, such as a scheduled workflow | A call that would ask is refused at once, and the script is told why. |
 
 Three consequences worth knowing:

@@ -47,6 +47,73 @@ pub const DECLINED_RESPONSE: &str = "The user has declined to run this tool. \
     DO NOT attempt to call this tool again. \
     If there are no alternative methods to proceed, clearly explain the situation and STOP.";
 
+/// Said only when a person answered a card with no. A refusal by a hook, by a
+/// standing permission or by an inspector never carries it, which is how the
+/// checklist check (`planning_gate`) knows that a person stopped the work.
+pub(crate) const PERSON_DECLINED_MARK: &str = "Their answer is about this one operation:";
+
+/// The most of an operation a decline repeats.
+const MAX_DECLINED_OPERATION: usize = 300;
+
+/// What the model is told when a person declined a call.
+///
+/// It names the operation, because a script may have made several calls and
+/// "this tool" does not say which. It rules out the same operation by another
+/// route, and nothing else: work that does not need it may go on. The first
+/// sentence is [`DECLINED_RESPONSE`]'s, which clients and the mistake tracker
+/// recognise. One function for a direct call and a script's call, so the two
+/// read alike.
+pub(crate) fn person_declined_response(
+    tool_name: &str,
+    arguments: Option<&rmcp::model::JsonObject>,
+    request_id: &str,
+    inspection_results: &[crate::tool_inspection::InspectionResult],
+) -> String {
+    // Only the two inspectors that describe the command itself are quoted. What
+    // another one told the person may hold text the model must not see.
+    let flagged = inspection_results.iter().find(|result| {
+        result.tool_request_id == request_id
+            && matches!(
+                result.action,
+                crate::tool_inspection::InspectionAction::RequireApproval(_)
+            )
+            && matches!(
+                result.inspector_name.as_str(),
+                crate::security::sensitive_ops::SENSITIVE_OPS_INSPECTOR_NAME
+                    | crate::security::security_inspector::SECURITY_INSPECTOR_NAME
+            )
+            && !result.reason.trim().is_empty()
+    });
+    let argument = || {
+        ["command", "path"]
+            .into_iter()
+            .find_map(|key| arguments?.get(key)?.as_str())
+    };
+    let operation = if let Some(result) = flagged {
+        format!("{tool_name}, flagged as \"{}\"", shortened(&result.reason))
+    } else if let Some(argument) = argument() {
+        format!("{tool_name} with \"{}\"", shortened(argument))
+    } else {
+        tool_name.to_string()
+    };
+    format!(
+        "The user has declined to run this tool. {PERSON_DECLINED_MARK} {operation}. Do not do \
+         the same thing any other way, with a different command, in a script or with another \
+         tool. Work that does not need it may go on. If the rest of the task depends on it, say \
+         what is left undone and ask the user how to go on."
+    )
+}
+
+/// `text` on one line, cut to what a decline repeats.
+fn shortened(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX_DECLINED_OPERATION {
+        return line;
+    }
+    let cut: String = line.chars().take(MAX_DECLINED_OPERATION).collect();
+    format!("{cut}...")
+}
+
 /// #543: what the model is told when a call needs a person's approval and the
 /// run has nobody to give it (a headless `biorouter run`, a scheduled run).
 ///
@@ -827,7 +894,13 @@ impl Agent {
                     }
                 } else {
                     // User declined - update the specific response message for this request
-                    write_tool_response(request, request_to_response_map, DECLINED_RESPONSE).await;
+                    let declined = person_declined_response(
+                        &tool_call.name,
+                        tool_call.arguments.as_ref(),
+                        &request.id,
+                        inspection_results,
+                    );
+                    write_tool_response(request, request_to_response_map, &declined).await;
 
                     if confirmation.permission == Permission::AlwaysDeny {
                         self.tool_inspection_manager
@@ -1618,7 +1691,119 @@ mod issue543_approval_tests {
             .filter_map(MessageContent::as_tool_response_text)
             .collect::<Vec<_>>()
             .join("\n");
-        assert_eq!(text, DECLINED_RESPONSE);
+        assert!(
+            text.starts_with("The user has declined to run this tool."),
+            "{text}"
+        );
+    }
+
+    /// The text a person's no is answered with, for a call the inspectors flagged
+    /// with `flagged` and one they said nothing about.
+    async fn declined_text(results: impl Fn(&ToolRequest) -> Vec<InspectionResult>) -> String {
+        let f = fixture(false, HooksConfig::default()).await;
+        let request = request();
+        let response = Arc::new(Mutex::new(Message::user()));
+        let futures = Arc::new(Mutex::new(Vec::new()));
+        let observed = drain(
+            &f,
+            &request,
+            &results(&request),
+            Arc::clone(&response),
+            Arc::clone(&futures),
+            true,
+        )
+        .await;
+        assert_eq!(card_count(&observed), 1);
+        assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+        let response = response.lock().await;
+        let reply = response
+            .content
+            .iter()
+            .find_map(MessageContent::as_tool_response)
+            .expect("the declined call is answered");
+        assert_eq!(reply.tool_result.as_ref().unwrap().is_error, Some(true));
+        response
+            .content
+            .iter()
+            .filter_map(MessageContent::as_tool_response_text)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn flagged_by(inspector: &str, request: &ToolRequest, reason: &str) -> InspectionResult {
+        InspectionResult {
+            tool_request_id: request.id.clone(),
+            action: crate::tool_inspection::InspectionAction::RequireApproval(Some(format!(
+                "card text: {reason}"
+            ))),
+            reason: reason.into(),
+            confidence: 1.0,
+            inspector_name: inspector.into(),
+            finding_id: None,
+        }
+    }
+
+    /// PERM-5. The model is told which operation was declined, that no other way
+    /// to it is allowed, and that work which does not need it may go on.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_declined_call_names_what_was_flagged_and_lets_other_work_go_on() {
+        let flagged = declined_text(|request| {
+            vec![flagged_by(
+                crate::security::sensitive_ops::SENSITIVE_OPS_INSPECTOR_NAME,
+                request,
+                "Sensitive file operation (recursively deletes /p/scratch/before)",
+            )]
+        })
+        .await;
+        let plain = declined_text(|_| Vec::new()).await;
+        for text in [&flagged, &plain] {
+            assert!(
+                text.starts_with("The user has declined to run this tool."),
+                "{text}"
+            );
+            assert!(text.contains(TOOL), "{text}");
+            assert!(text.contains("another tool"), "{text}");
+            assert!(text.contains("does not need it"), "{text}");
+            assert!(text.contains("ask"), "{text}");
+            assert!(!text.contains("STOP"), "{text}");
+        }
+        assert!(
+            flagged.contains("recursively deletes /p/scratch/before"),
+            "{flagged}"
+        );
+        // A decline is a decline, whatever words the operation held.
+        let timeout = declined_text(|request| {
+            vec![flagged_by(
+                crate::security::sensitive_ops::SENSITIVE_OPS_INSPECTOR_NAME,
+                request,
+                "Sensitive file operation (writes to /etc/timeout.conf)",
+            )]
+        })
+        .await;
+        for text in [&flagged, &plain, &timeout] {
+            assert_eq!(
+                crate::agents::tool_errors::kind_from_text(text),
+                crate::agents::tool_errors::ToolErrorKind::PermissionDenied,
+                "{text}"
+            );
+        }
+    }
+
+    /// Only the two inspectors that describe the command itself are quoted. A
+    /// card may show the person text that was never meant for the model.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_declined_call_does_not_pass_on_what_another_card_told_the_person() {
+        let text = declined_text(|request| {
+            vec![flagged_by(
+                crate::security::global_memory::GLOBAL_MEMORY_INSPECTOR_NAME,
+                request,
+                "FOR-THE-PERSON-ONLY",
+            )]
+        })
+        .await;
+        assert!(!text.contains("FOR-THE-PERSON-ONLY"), "{text}");
     }
 
     #[cfg(unix)]

@@ -149,8 +149,8 @@ use crate::tool_monitor::{
 
 use super::tool_errors::InnerRefusal;
 use super::tool_execution::{
-    denied_response_text, CANCELLED_RESPONSE, DECLINED_RESPONSE, EXPIRED_RESPONSE,
-    UNATTENDED_APPROVAL_RESPONSE,
+    denied_response_text, person_declined_response, CANCELLED_RESPONSE, DECLINED_RESPONSE,
+    EXPIRED_RESPONSE, UNATTENDED_APPROVAL_RESPONSE,
 };
 
 tokio::task_local! {
@@ -758,7 +758,8 @@ impl ScriptCallGate {
             Some(permit) => permit.while_parked(wait).await,
             None => wait.await,
         };
-        self.verdict_for_answer(call, outcome, cancel).await
+        self.verdict_for_answer(call, &pending.id, inspections, outcome, cancel)
+            .await
     }
 
     /// **D10.** Show a delegated child's card in the conversation a person is
@@ -870,6 +871,8 @@ impl ScriptCallGate {
     async fn verdict_for_answer(
         &self,
         call: CallToolRequestParams,
+        request_id: &str,
+        inspections: &[InspectionResult],
         outcome: UserActionOutcome,
         cancel: &CancellationToken,
     ) -> ScriptCallVerdict {
@@ -898,7 +901,12 @@ impl ScriptCallGate {
                 }
                 ScriptCallVerdict::Refuse(ScriptCallRefusal::new(
                     "approval_declined",
-                    DECLINED_RESPONSE,
+                    person_declined_response(
+                        &name,
+                        call.arguments.as_ref(),
+                        request_id,
+                        inspections,
+                    ),
                     "Not run: you declined it",
                 ))
             }
@@ -1856,6 +1864,39 @@ mod tests {
         );
     }
 
+    /// A person's no is about the call they were asked about. The script is told
+    /// what was flagged, so the model can tell which of its calls it was, and that
+    /// the rest of the work may go on.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_declined_script_call_is_told_what_was_declined() {
+        let f = fixture(BioRouterMode::Auto).await;
+        let code = r#"import { shell } from "developer";
+            shell({ command: "echo first > a.txt" });
+            shell({ command: "echo probe > /etc/biorouter-f7-sensitive-probe" });
+            shell({ command: "echo last > b.txt" });"#;
+        let mut script = run_script(&f, code, CancellationToken::new()).await;
+        let card = card_or_completion(&f.session.id, &mut script)
+            .await
+            .unwrap_or_else(|(_, output)| panic!("must ask: {output}"));
+        answer(&f, &card, Permission::DenyOnce).await;
+        let (is_error, output) = finish(script).await;
+        assert!(is_error, "{output}");
+        assert!(
+            output.contains("The user has declined to run this tool."),
+            "{output}"
+        );
+        assert!(
+            output.contains("/etc/biorouter-f7-sensitive-probe"),
+            "the declined operation must be named: {output}"
+        );
+        assert!(
+            !output.contains("STOP") && output.contains("does not need it"),
+            "other work may go on: {output}"
+        );
+    }
+
     /// `always_allow` is keyed by the inner tool's name in the other direction
     /// too: a call the user allowed by name runs with no card, script or not.
     #[tokio::test]
@@ -2555,8 +2596,10 @@ mod tests {
 
         answer_from(&f, &child.id, &card, Permission::DenyOnce).await;
         let (_, output) = finish(script).await;
+        // The decline names the command; the command's own output would name it again.
         assert!(
-            !output.contains("SCRIPT-GATE-BYSTANDER"),
+            output.contains("declined to run this tool")
+                && output.matches("SCRIPT-GATE-BYSTANDER").count() == 1,
             "the bystander's Allow must not have run the command: {output}"
         );
     }

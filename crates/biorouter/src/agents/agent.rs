@@ -17390,10 +17390,11 @@ impl Agent {
         working_dir: &std::path::Path,
         conversation: &Conversation,
         active_goal: Option<crate::agents::goal::GoalState>,
+        stopped: bool,
     ) -> TurnStop {
         let mut notices: Vec<Message> = Vec::new();
         if active_goal.is_none() {
-            match self.checklist_stop(session_id, conversation).await {
+            match self.checklist_stop(session_id, conversation, stopped).await {
                 crate::agents::planning_gate::ChecklistStop::Block { feedback, notice } => {
                     return TurnStop::KeepWorking {
                         feedback,
@@ -20940,6 +20941,7 @@ impl Agent {
                         &session.working_dir,
                         &conversation,
                         active_goal,
+                        is_token_cancelled(&cancel_token),
                     ).await {
                         TurnStop::Finish { notices } => {
                             for notice in notices {

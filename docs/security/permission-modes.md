@@ -93,6 +93,30 @@ It checks wildcard deletions there too.
 This check covers explicit paths that Biorouter can identify. It cannot predict
 every file a script might delete.
 
+A recursive delete also asks when it would remove a folder with work in it from before
+the chat. A wildcard, such as `rm -rf scratch/t_*.R`, is judged by the folder it reads and
+not by the files it matches, so it asks there too, even when every match is a file the chat
+made itself.
+
+The lines of a file that a command writes (`cat > notes.md <<'EOF'`) are read as commands too,
+because a shell may run that file later. So a line that looks like a write to a system file,
+such as `> /usr was not touched` in a Markdown file written this way, asks. The same line
+written with the file tool does not.
+
+## After you decline
+
+Your answer is about the one operation on the card. The model is told which operation you
+declined and may not do the same thing with another command, script or tool. Work that does
+not need it can go on. If the rest of the task depends on it, the model says what is left
+undone and asks you how to go on. The turn can then end with items still open on its
+checklist, and they stay there for your next message. Biorouter does not ask the model to
+finish them.
+
+When you decline a script, none of it runs. When you decline one call of a script that is
+already running, that call does not run, and the script receives your answer as an error. A
+script that catches errors can go on to its other calls, each of which is checked on its own,
+and it may not pass your answer on to the model. Press **Stop** to end the script as well.
+
 ## What still asks, whatever your mode
 
 A small, fixed set of actions is put to you for approval even in Completely Autonomous. These

@@ -646,7 +646,6 @@ const TEXT_KIND_PATTERNS: &[(ToolErrorKind, &[&str])] = &[
             "403",
             "401",
             "read-only file system",
-            "declined to run this tool",
             "did not run this tool",
         ],
     ),
@@ -726,6 +725,11 @@ const TEXT_KIND_PATTERNS: &[(ToolErrorKind, &[&str])] = &[
 /// [`ToolErrorKind::ToolFailure`] rather than being forced into a class.
 pub fn kind_from_text(text: &str) -> ToolErrorKind {
     let haystack = text.to_ascii_lowercase();
+    // A decline repeats the operation it is about, whose words say nothing about
+    // how the call ended: `writes to /etc/timeout.conf` did not time out.
+    if haystack.contains("declined to run this tool") {
+        return ToolErrorKind::PermissionDenied;
+    }
 
     for (kind, patterns) in TEXT_KIND_PATTERNS {
         if patterns.iter().any(|needle| haystack.contains(needle)) {

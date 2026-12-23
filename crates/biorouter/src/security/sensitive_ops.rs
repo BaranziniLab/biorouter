@@ -154,6 +154,11 @@
 //!      "write") beside an unrelated `page.path.split("/")` read the utility
 //!      literal `"/"` as the filesystem root and stalled Auto mode on a prompt.
 //!
+//! A command line is read whole. The lines of a here-document in it are read as
+//! commands too, even when they are only the text of a file, because telling the
+//! two apart takes most of a shell: a line such as `> /etc/hosts` in a Markdown file
+//! written that way still asks.
+//!
 //! Reads are never escalated: only redirect targets, mutating-binary targets,
 //! mutating editor writes, recursive deletes and personal file deletes count. A `cat /etc/hosts`, an
 //! `ls` or a `view` of a sensitive path yields nothing — the read-only binaries
@@ -461,6 +466,13 @@ const SHELL_MUTATING_BINARIES: &[&str] = &[
     "copy", "move", "del", "erase", "md", "rd", "ren", "rename", "xcopy", "robocopy",
 ];
 
+/// The ones among them that are programs on Windows and nowhere else. On macOS and
+/// Linux they are ordinary words: `md <- dcast(d, a ~ b)` is a line of R.
+#[rustfmt::skip]
+const WINDOWS_ONLY_VERBS: &[&str] = &[
+    "copy", "move", "del", "erase", "md", "rd", "ren", "xcopy", "robocopy",
+];
+
 /// True for the code-execution `execute_code` tool, whose opaque JS body carries
 /// the real (inner) tool calls and must be scanned for embedded sensitive writes.
 fn is_execute_code(tool_name: &str) -> bool {
@@ -488,7 +500,12 @@ fn command_writes_sensitively(
     // Mutating binaries: their (already classified) path/redirect targets.
     let parsed = ParsedCommand::parse_for(command, env.platform, env);
     for seg in &parsed.segments {
-        if !SHELL_MUTATING_BINARIES.contains(&seg.binary.to_ascii_lowercase().as_str()) {
+        let binary = seg.binary.to_ascii_lowercase();
+        if !SHELL_MUTATING_BINARIES.contains(&binary.as_str())
+            || (seg.dialect == Dialect::Posix
+                && !env.platform.is_windows()
+                && WINDOWS_ONLY_VERBS.contains(&binary.as_str()))
+        {
             continue;
         }
         for hit in &seg.targets {
@@ -2770,6 +2787,9 @@ mod tests {
     use super::*;
     use crate::security::policy::target::Platform;
     use serde_json::json;
+
+    #[cfg(not(target_os = "windows"))]
+    mod false_alarms;
 
     fn args(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
