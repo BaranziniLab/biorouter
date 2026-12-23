@@ -2807,9 +2807,9 @@ async fn run_tier_before_building(
         .find(|(metadata, _)| metadata.name == provider_name)?;
     let tier = crate::model_setup::preview::preview_axes(&metadata, provider_type, model).tier;
     // A chat's own model is restored at the address the chat saved, not the
-    // configured one.
+    // configured one, so the configured one says nothing either way.
     let saved_address = source == RunModelSource::CreatorChat && metadata.tier.is_private();
-    (tier.is_private() || !saved_address).then_some(tier)
+    (!saved_address).then_some(tier)
 }
 
 /// Would a run of `job` started now be refused for [`SCHEDULED_RUN_PRIVATE_WORK`],
@@ -2927,6 +2927,11 @@ impl ScheduleWork {
 /// * the model its runs bind is private — [`scheduled_run_provider_name`], the
 ///   run's own resolution, and its DECLARED tier. No provider anywhere is
 ///   Public: such a run fails before it binds anything.
+///
+/// It is about what the schedule touches now, because it decides who may change it.
+/// [`belongs_to_private_work`] asks where the work came from, to decide which model
+/// may do it, so it also counts an earlier run that became private. That schedule can
+/// still be managed as public work: its next run is held to the other rule.
 ///
 /// Metadata only: a chat's tier is read without its messages.
 pub async fn schedule_work(job: &ScheduledJob, session_manager: &SessionManager) -> ScheduleWork {

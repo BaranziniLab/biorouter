@@ -646,6 +646,159 @@ async fn the_persons_decision_lets_private_work_run_and_survives_a_restart() {
     }
 }
 
+/// An address on this machine that counts what connects to it and never answers.
+/// Not the institution's gateway, so a model saved there is public.
+struct SavedAddress(std::net::TcpListener);
+
+impl SavedAddress {
+    fn new() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        Self(listener)
+    }
+
+    fn url(&self) -> String {
+        format!("https://{}", self.0.local_addr().unwrap())
+    }
+
+    fn connections(&self) -> usize {
+        std::iter::from_fn(|| self.0.accept().ok()).count()
+    }
+}
+
+/// A schedule made in a private chat whose own Versa model was saved at `endpoint`,
+/// which is where its runs send, whatever address is configured now.
+async fn made_in_a_chat_saved_at(endpoint: &str) -> Fixture {
+    use crate::providers::provider_binding::{
+        ProviderRestoreBinding, SecretFreeEndpoint, VersaAzureCredentialSource,
+    };
+    let (name, route) = crate::providers::versa_azure::VERSA_AZURE_DEPLOYMENTS[0];
+    let model = crate::providers::persisted_model_config_from_binding(
+        "versa_azure",
+        ProviderRestoreBinding::VersaAzure {
+            model: crate::model::ModelConfig::new(name).unwrap(),
+            endpoint: SecretFreeEndpoint::new(endpoint.to_string()).unwrap(),
+            deployment: route.to_string(),
+            api_version: "2025-01-01-preview".to_string(),
+            // No key to read, so a run on a task of its own can build it.
+            credential_source: VersaAzureCredentialSource::AzureCli,
+        },
+    )
+    .unwrap();
+    let id = chat("a private chat with a saved address", None, true).await;
+    SessionManager::instance()
+        .update(&id)
+        .provider_name("versa_azure")
+        .model_config(model)
+        .apply()
+        .await
+        .unwrap();
+    let mut fixture = Fixture::new(Maker::Nobody, Some(true), None).await;
+    fixture.job.creator_session_id = Some(id);
+    fixture
+}
+
+/// The configured addresses a saved one has to win over: the provider's own, which is
+/// private, and another, which is public.
+fn configured_addresses() -> [HashMap<String, String>; 2] {
+    [
+        HashMap::new(),
+        settings(&[("VERSA_AZURE_ENDPOINT", "https://configured.invalid/general")]),
+    ]
+}
+
+/// Only the built model knows the address a chat saved, so a run whose saved address
+/// is public is refused after its model is built and before anything is sent. The
+/// person's decision is recorded from that refusal, and the next run goes ahead.
+#[tokio::test(flavor = "current_thread")]
+async fn private_work_saved_at_a_public_address_waits_for_the_persons_decision() {
+    for configured in configured_addresses() {
+        let saved = SavedAddress::new();
+        let fixture = made_in_a_chat_saved_at(&saved.url()).await;
+        let id = fixture.job.id.clone();
+        assert_eq!(fixture.preflight(&configured, true).await, None);
+        let result = fixture.run(&configured).await;
+        assert_eq!(
+            refusal(&result),
+            Some(REFUSED),
+            "{configured:?}: {result:?}"
+        );
+
+        let file = fixture.dir.path().join("schedule.json");
+        let scheduler = Scheduler::new(file.clone(), Arc::new(SessionManager::instance()))
+            .await
+            .unwrap();
+        let stored = || -> ScheduledJob {
+            serde_json::from_str::<Vec<ScheduledJob>>(&fs::read_to_string(&file).unwrap())
+                .unwrap()
+                .remove(0)
+        };
+        let accept = || {
+            crate::config::with_config_overrides(
+                configured.clone(),
+                scheduler.accept_public_model(&id),
+            )
+        };
+        scheduler
+            .add_scheduled_job(fixture.job.clone(), false)
+            .await
+            .unwrap();
+        accept().await.unwrap();
+        assert_eq!(
+            stored().accepted_public_model,
+            None,
+            "{configured:?}: nothing had been refused, so there was nothing to decide"
+        );
+
+        let pressed = scheduler.run_now(&id).await;
+        assert!(
+            pressed
+                .as_ref()
+                .is_err_and(|error| error.to_string().contains(REFUSED)),
+            "{configured:?}: {pressed:?}"
+        );
+        assert_eq!(stored().last_error.as_deref(), Some(REFUSED));
+        assert_eq!(saved.connections(), 0, "{configured:?}: something was sent");
+        assert!(fixture.chats_started().await.is_empty(), "{configured:?}");
+
+        accept().await.unwrap();
+        assert_eq!(
+            stored().accepted_public_model,
+            Some(true),
+            "{configured:?}: the person's decision was not recorded"
+        );
+        let fixture = fixture.stopping_at_setup();
+        let error = format!(
+            "{:#}",
+            run(stored(), &configured)
+                .await
+                .expect_err("the skill is missing")
+        );
+        assert!(error.contains(MISSING_SKILL), "{configured:?}: {error}");
+        drop(fixture.dir);
+    }
+}
+
+/// The other way round: a saved address that is private runs, although the address
+/// configured now is public.
+#[tokio::test(flavor = "current_thread")]
+async fn private_work_saved_at_a_private_address_is_not_refused_for_the_configured_one() {
+    for configured in configured_addresses() {
+        let fixture = made_in_a_chat_saved_at(crate::providers::versa_azure::VERSA_AZURE_ENDPOINT)
+            .await
+            .stopping_at_setup();
+        assert_eq!(fixture.preflight(&configured, true).await, None);
+        let error = format!(
+            "{:#}",
+            fixture
+                .run(&configured)
+                .await
+                .expect_err("the skill is missing")
+        );
+        assert!(error.contains(MISSING_SKILL), "{configured:?}: {error}");
+    }
+}
+
 /// A schedule file saved before any of these records existed still loads, and what
 /// it holds says where the schedule came from.
 #[tokio::test(flavor = "current_thread")]

@@ -142,7 +142,9 @@ this section is the ledger.
     proof alone, record `ScheduledJob::accepted_public_model`, and only when the runs would be
     refused without it. Run now, `/schedule resume`, an approval card and a stated private
     capability record nothing. A row without the field, from an older file or an older program,
-    decides nothing, so its runs are refused. A public schedule whose chat is gone keeps running.
+    decides nothing, so its runs are refused. A public schedule whose chat is gone keeps running,
+    unless a person or a private chat last set it going: the record is then `Some(true)`, nothing
+    left says that the chat was public, and its runs wait for the same decision.
     ⚠ The daemon follows `schedule.json`, which a chat's shell can write, so the file remains a way
     around these routes, the recorded standing and that decision included.
   - **The `/schedule` and `/loop` commands** answer to the same definition, with the chat they are
