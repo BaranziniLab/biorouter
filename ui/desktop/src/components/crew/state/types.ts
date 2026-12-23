@@ -422,6 +422,11 @@ export interface CrewController {
    * the first request answered `crew_reconnecting` (W2-DMN-6).
    */
   redialSince?: number | null;
+  /**
+   * What is on screen came about by itself (a drop, a change the daemon made) and not from
+   * something the person just did: a screen that comes up leaves the keyboard alone. Absent: false.
+   */
+  cameByItself?: boolean;
   lastConnectFailure: LastConnectFailure | null;
   /** Classify and record a failure a layout observed (for example sign-in ending with a code). */
   reportConnectFailure(failure: unknown): void;

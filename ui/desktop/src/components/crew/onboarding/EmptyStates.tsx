@@ -139,6 +139,19 @@ export const CONNECTED_FOCUS_TARGETS: readonly string[] = [
   '.crew-app textarea[aria-label^="Message"]',
 ];
 
+/**
+ * A screen the person's own act led to (a Connect that failed, a Disconnect, a dialog that closed)
+ * replaced what had focus: put it on the one thing to do here rather than leave it on the page
+ * (Q2-20). A screen that came up by itself takes nothing: it replaced the composer, and the next
+ * Enter of someone typing would press this button.
+ */
+function useFocusOnArrival(target: RefObject<HTMLElement | null>) {
+  const byItself = useRef(useCrew().cameByItself === true);
+  useEffect(() => {
+    if (!byItself.current && focusIsLost()) target.current?.focus();
+  }, [target]);
+}
+
 export function OfflineState() {
   const {
     connect,
@@ -178,11 +191,7 @@ export function OfflineState() {
         )
       : null;
 
-  // The screen replaced what had focus (Retry's note, a closed dialog's opener): put it on the one
-  // thing to do here rather than leave it on the page (Q2-20).
-  useEffect(() => {
-    if (focusIsLost()) connectRef.current?.focus();
-  }, []);
+  useFocusOnArrival(connectRef);
 
   // A stopped workspace server (R-7): its host gets the line that starts it; a member, whom to ask;
   // and where this computer cannot tell which it is, both. A refused key (F5): the login to check.
@@ -353,11 +362,7 @@ export function WorkspaceDeletedState() {
   const { connectionId, openDialog } = useCrew();
   const workspace = useConnectionLabel();
   const removeRef = useRef<HTMLButtonElement>(null);
-  // The screen replaced what had focus (a Connect, a closed dialog's opener): put it on the one
-  // thing to do here.
-  useEffect(() => {
-    if (focusIsLost()) removeRef.current?.focus();
-  }, []);
+  useFocusOnArrival(removeRef);
   return (
     <SetupScreen>
       <EmptyState

@@ -48,6 +48,7 @@ import {
   useCrewConnections,
   type CrewSelectIntent,
 } from './useCrewConnections';
+import { useCameByItself } from './useCameByItself';
 import {
   CHANNEL_LOST_ERROR_CODE,
   useCrewObservation,
@@ -663,6 +664,7 @@ export function useCrewController(options: CrewControllerOptions = {}): CrewCont
       settleLoss();
       setReconnecting(null);
       setRedial(null);
+      arrived.noteAct();
     }
     await lifecycle.connect(opts);
   };
@@ -672,6 +674,7 @@ export function useCrewController(options: CrewControllerOptions = {}): CrewCont
     settleLoss();
     setReconnecting(null);
     forgetRememberedView(connectionId);
+    arrived.noteAct();
     await lifecycle.disconnect();
   };
 
@@ -1013,6 +1016,14 @@ export function useCrewController(options: CrewControllerOptions = {}): CrewCont
     : lastVerified?.connectionId === connectionId
       ? lastVerified.snapshot
       : null;
+  const arrived = useCameByItself({
+    connectionId,
+    view: view !== null,
+    stands: savedConnection
+      ? [savedConnection.status, link?.state ?? '', link?.reason ?? ''].join(' ')
+      : '',
+    acting: inFlight || isPending('disconnect') || awaitingSave || surfaces.ui.dialog !== null,
+  });
   // While settling (Q4-04) the fresh view is not shown yet: every area draws the remembered one.
   const shownSnapshot = settling ? null : snapshot;
 
@@ -1033,6 +1044,7 @@ export function useCrewController(options: CrewControllerOptions = {}): CrewCont
     disconnect,
     reconnecting: isReconnecting,
     redialSince,
+    cameByItself: arrived.byItself,
     lastConnectFailure: connectFailure,
     reportConnectFailure: (failure: unknown) => {
       connectFailures.record(connectionId, failure);

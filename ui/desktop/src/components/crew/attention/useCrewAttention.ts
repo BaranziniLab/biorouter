@@ -109,6 +109,7 @@ export function useCrewAttention({ onCrewRoute, onOpenChannel }: CrewAttentionOp
       },
       attended: () =>
         onCrew.current && document.visibilityState !== 'hidden' && document.hasFocus(),
+      focused: () => document.hasFocus(),
       sleep,
       now: () => Date.now(),
     });
