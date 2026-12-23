@@ -230,9 +230,10 @@ fn create_schedule_error(
                                       chat this caller could not open, i.e. a private chat or one \
                                       that cannot be read, for a caller carrying neither the \
                                       user-action proof nor a private capability. For that \
-                                      caller `last_attempt` and `last_error` are omitted too, when \
-                                      the schedule's work is private or `last_attempt` names a \
-                                      chat it could not open. Fields are \
+                                      caller `accepted_public_model` is always omitted, and \
+                                      `last_attempt`, `last_error` and `armed_with_private_reach` \
+                                      are omitted when the schedule's work is private or \
+                                      `last_attempt` names a chat it could not open. Fields are \
                                       redacted, ROWS are never dropped: a schedule is not a chat, \
                                       and an idle one names none", body = ListSchedulesResponse),
         (status = 500, description = "Internal server error")
@@ -280,6 +281,9 @@ async fn list_schedules(
 /// itself names a chat that caller could not open, because work that is public
 /// today may have been private when it ran.
 ///
+/// Who last set the schedule going goes with that record. The decision to run it on a
+/// public model is never handed to such a caller, because only private work has one.
+///
 /// Split out of the handler so the decision can be tested against real seeded
 /// chats without going through the cron scheduler: `add_scheduled_job` registers
 /// a task on the tokio-cron-scheduler, which is process-global while each
@@ -295,8 +299,15 @@ pub(crate) async fn redact_unreachable_chats(
     // standing, so this asks for that standing and nothing about a chat.
     let private_standing = caller.lists_work(manager, None).await;
     for job in jobs.iter_mut() {
+        if !private_standing {
+            job.accepted_public_model = None;
+        }
         // ⚠ Before the two ids below are blanked: `schedule_work` reads them both.
-        if !private_standing && (job.last_attempt.is_some() || job.last_error.is_some()) {
+        if !private_standing
+            && (job.last_attempt.is_some()
+                || job.last_error.is_some()
+                || job.armed_with_private_reach.is_some())
+        {
             let runs: Vec<String> = job
                 .last_attempt
                 .iter()
@@ -312,6 +323,7 @@ pub(crate) async fn redact_unreachable_chats(
             if !shown {
                 job.last_attempt = None;
                 job.last_error = None;
+                job.armed_with_private_reach = None;
             }
         }
         // Asked separately because the two can name DIFFERENT chats: a schedule
@@ -735,8 +747,8 @@ async fn accept_public_model(
                                       /schedule/list` shows it to this caller: \
                                       `current_session_id` and `creator_session_id` are omitted \
                                       when they name a chat the caller could not open, and \
-                                      `last_attempt` and `last_error` when that listing omits \
-                                      them", body = ScheduledJob),
+                                      `last_attempt`, `last_error`, `armed_with_private_reach` \
+                                      and `accepted_public_model` when that listing omits them", body = ScheduledJob),
         (status = 403, description = "The schedule's work is private — its runs use a private \
                                       model, or it was created from or is running in a chat this \
                                       caller could not open — or there is no such schedule, and \
@@ -1240,8 +1252,8 @@ mod tests {
                     failure_kind: Some("unknown".to_string()),
                 }),
                 owns_source: None,
-                armed_with_private_reach: None,
-                accepted_public_model: None,
+                armed_with_private_reach: Some(true),
+                accepted_public_model: Some(true),
             };
         let (public_run, private_run) = (Some(public.as_str()), Some(private.as_str()));
         let mut running = row("runs-in-a-private-chat", &public, public_run, None);
@@ -1282,7 +1294,10 @@ mod tests {
             if !may_read_the_record {
                 expected.last_attempt = None;
                 expected.last_error = None;
+                expected.armed_with_private_reach = None;
             }
+            // Only private work has this decision to record.
+            expected.accepted_public_model = None;
             // The two chat ids are blanked as before.
             expected.current_session_id = None;
             expected

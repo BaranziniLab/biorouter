@@ -19200,7 +19200,7 @@ export type ListSchedulesErrors = {
 
 export type ListSchedulesResponses = {
     /**
-     * A list of scheduled jobs. Every schedule is listed, including idle and paused ones — but `current_session_id` and `creator_session_id` are omitted from any row naming a chat this caller could not open, i.e. a private chat or one that cannot be read, for a caller carrying neither the user-action proof nor a private capability. For that caller `last_attempt` and `last_error` are omitted too, when the schedule's work is private or `last_attempt` names a chat it could not open. Fields are redacted, ROWS are never dropped: a schedule is not a chat, and an idle one names none
+     * A list of scheduled jobs. Every schedule is listed, including idle and paused ones — but `current_session_id` and `creator_session_id` are omitted from any row naming a chat this caller could not open, i.e. a private chat or one that cannot be read, for a caller carrying neither the user-action proof nor a private capability. For that caller `accepted_public_model` is always omitted, and `last_attempt`, `last_error` and `armed_with_private_reach` are omitted when the schedule's work is private or `last_attempt` names a chat it could not open. Fields are redacted, ROWS are never dropped: a schedule is not a chat, and an idle one names none
      */
     200: ListSchedulesResponse;
 };
@@ -19240,7 +19240,7 @@ export type UpdateScheduleErrors = {
 
 export type UpdateScheduleResponses = {
     /**
-     * Scheduled job updated successfully. The job as `GET /schedule/list` shows it to this caller: `current_session_id` and `creator_session_id` are omitted when they name a chat the caller could not open, and `last_attempt` and `last_error` when that listing omits them
+     * Scheduled job updated successfully. The job as `GET /schedule/list` shows it to this caller: `current_session_id` and `creator_session_id` are omitted when they name a chat the caller could not open, and `last_attempt`, `last_error`, `armed_with_private_reach` and `accepted_public_model` when that listing omits them
      */
     200: ScheduledJob;
 };
