@@ -147,8 +147,9 @@ fn signed_hello(node: &str, v2: bool, capabilities: &[&str]) -> Value {
 /// `hang-before-auth` never says a word, and `hang-after-auth` only that the sign-in was taken;
 /// both leave their pid in `hung-<spawn>` ([`hung`]). `closed-early` ends as a server that closes
 /// the connection before the sign-in does, and `quota` as a bridge the workspace has no place left
-/// for. `freeze-after-N` answers N requests and then none, though it still runs. `slow-hello` takes
-/// a second to answer each `hello`. `account-<role>` knows which account asks: it offers
+/// for. `freeze-after-N` answers N requests and then none, though it still runs. `slow-hello-N`
+/// takes N seconds to answer each `hello`. Every bridge leaves its pid in `pid-<spawn>`
+/// ([`pid_of`]). `account-<role>` knows which account asks: it offers
 /// `account_identity_v1` and answers `account.status` with that role. With `-M` the script is a sign-in's master, which `-O check`
 /// finds and `-O exit` ends; masters are not counted as spawns.
 fn write_fake_ssh(root: &Path, plan: &[&str]) {
@@ -227,6 +228,7 @@ done
 n=$(cat "$root/spawns" 2>/dev/null || echo 0)
 n=$((n+1))
 printf '%s\n' "$n" > "$root/spawns"
+printf '%s\n' "$$" > "$root/pid-$n"
 plan=$(sed -n "${{n}}p" "$root/plan")
 [ -z "$plan" ] && plan=serve
 case "$plan" in
@@ -281,7 +283,7 @@ while IFS= read -r line; do
   answered=$((answered+1))
   id=$(printf '%s\n' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   if printf '%s\n' "$line" | grep -q '"method":"hello"'; then
-    [ "$plan" = slow-hello ] && sleep 1
+    case "$plan" in slow-hello-*) sleep "${{plan##*slow-hello-}}" ;; esac
     body='{hello}'
     case "$plan" in
       v2-then-v1) [ "$answered" -eq 1 ] && body='{hello_v2}' ;;
@@ -5018,6 +5020,12 @@ async fn hung(root: &Path, n: usize) -> i32 {
     pid.unwrap()
 }
 
+/// The pid of bridge `n`, which was started.
+fn pid_of(root: &Path, n: usize) -> i32 {
+    let pid = fs::read_to_string(root.join(format!("pid-{n}"))).unwrap();
+    pid.trim().parse().unwrap()
+}
+
 fn runs(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
@@ -5559,4 +5567,105 @@ async fn closing_the_sign_in_window_keeps_the_choice() {
     assert!(!is_wanted(&f));
     a_while().await;
     assert_eq!(spawns(&f.root), before);
+}
+
+/// This computer's clock, which a test sends ahead as a sleep does.
+#[derive(Default)]
+struct SleepyClock(std::sync::atomic::AtomicU64);
+
+impl SleepyClock {
+    fn sleep(&self, for_long: Duration) {
+        let ahead = for_long.as_secs();
+        self.0.fetch_add(ahead, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl keeper::Clock for SleepyClock {
+    fn now(&self) -> Duration {
+        let ahead = self.0.load(std::sync::atomic::Ordering::SeqCst);
+        keeper::WallClock.now() + Duration::from_secs(ahead)
+    }
+}
+
+/// Give `f`'s keeper such a clock. Comes before anything that starts the keeper.
+fn sleepy_clock(f: &Fixture) -> Arc<SleepyClock> {
+    let clock = Arc::new(SleepyClock::default());
+    let mut parts = f.manager.keepers_parts().unwrap();
+    parts.clock = clock.clone();
+    let keeper = keeper::Keeper::start(parts);
+    assert!(f.manager.keeper.set(keeper).is_ok(), "started already");
+    clock
+}
+
+fn link_state(manager: &CrewManager) -> keeper::LinkState {
+    manager.keeper().unwrap().view(CONNECTION_ID).state
+}
+
+/// The network or the server let go of the bridge during a sleep, and this end was never told:
+/// `ssh` still runs. The bridge is asked, and another is dialled beside it long before the
+/// question's own limit, also when the heartbeat was asking already.
+#[tokio::test]
+async fn a_clock_gap_replaces_a_silent_bridge() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    for (label, idle) in [
+        ("clock-gap", Duration::from_secs(600)),
+        ("clock-gap-heartbeat", Duration::from_millis(80)),
+    ] {
+        let timing = KeepaliveTiming {
+            tick: Duration::from_millis(200),
+            idle,
+            ..request_finds(Duration::from_millis(300))
+        };
+        let f = fixture(label, &["freeze-after-1", "serve"], timing).await;
+        let clock = sleepy_clock(&f);
+        f.manager.connect(CONNECTION_ID).await.unwrap();
+        a_while().await;
+        assert_eq!(spawns(&f.root), 1, "{label}: no gap, no question");
+        clock.sleep(Duration::from_secs(300));
+        until(async || {
+            spawns(&f.root) == 2 && link_state(&f.manager) == keeper::LinkState::Connected
+        })
+        .await;
+        until(async || !runs(pid_of(&f.root, 1))).await;
+        f.manager
+            .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
+            .await
+            .unwrap();
+        assert!(methods_on(&f.root, 2).contains(&"workspace.snapshot".to_owned()));
+        assert_eq!(status(&f.manager).await, ("connected".into(), None));
+        assert_eq!(spawns(&f.root), 2, "{label}");
+    }
+}
+
+/// A slow network after a sleep: what is dialled beside the bridge has no better luck, and the
+/// bridge answers in the end. It is kept, and the other `ssh` ends.
+#[tokio::test]
+async fn a_slow_bridge_survives_a_wake() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = KeepaliveTiming {
+        tick: Duration::from_millis(200),
+        ..request_finds(Duration::from_millis(300))
+    };
+    let plan = ["slow-hello-4", "hang-before-auth"];
+    let f = fixture("slow-bridge", &plan, timing).await;
+    let clock = sleepy_clock(&f);
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    clock.sleep(Duration::from_secs(300));
+    let beside = hung(&f.root, 2).await;
+    assert_eq!(link_state(&f.manager), keeper::LinkState::Reconnecting);
+    until(async || link_state(&f.manager) == keeper::LinkState::Connected).await;
+    until(async || !runs(beside)).await;
+    assert!(runs(pid_of(&f.root, 1)));
+    f.manager
+        .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
+        .await
+        .unwrap();
+    assert!(methods_on(&f.root, 1).contains(&"workspace.snapshot".to_owned()));
+    a_while().await;
+    assert_eq!(spawns(&f.root), 2);
+    assert_eq!(status(&f.manager).await, ("connected".into(), None));
 }

@@ -72,6 +72,7 @@ mod stay_connected;
 #[path = "stay_connected_tests.rs"]
 mod stay_connected_tests;
 mod transport;
+mod wakeups;
 #[cfg(test)]
 use crate::privacy::ProviderTier;
 use crate::{privacy::CallCapability, providers::base::Provider};
@@ -1304,8 +1305,9 @@ pub struct CrewManager {
     keeper: std::sync::OnceLock<Arc<keeper::Keeper>>,
     #[cfg(test)]
     keepers_runtime: std::sync::OnceLock<tokio::runtime::Handle>,
-    /// Connections whose bridge is being checked now, which may take as long as a request.
-    checking: StdMutex<HashSet<String>>,
+    /// The bridges being checked now, by address, each with what ends its check. A check may
+    /// take as long as a request.
+    checking: StdMutex<HashMap<usize, CancellationToken>>,
     /// Connections whose device the workspace accepted a person-signed request from in this
     /// process (Q3-12), or `false` once that membership ended here; `choices` knows about earlier
     /// ones. Only these can have a membership that *ended*: a device the workspace never knew is
@@ -4020,6 +4022,7 @@ impl CrewManager {
         }
         let removed = { self.transports.lock().await.remove(id) };
         if let Some(t) = removed {
+            self.end_check(&t);
             t.lock().await.close().await;
         }
         self.tell_keeper_dropped(id);

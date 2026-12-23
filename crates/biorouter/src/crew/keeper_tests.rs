@@ -72,6 +72,7 @@ enum Host {
     Refuses,
     Silent,
     NoBroker,
+    Says(Kind),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +109,11 @@ struct World {
     hosts: Mutex<HashMap<String, Host>>,
     dials: Mutex<Vec<Dialled>>,
     service: Mutex<u32>,
+    /// Which network this computer is on, and the ones it reaches a single host over.
     local: Mutex<u8>,
+    ways: Mutex<HashMap<String, u8>>,
+    /// Bridges that were asked whether they still answer.
+    checks: Mutex<Vec<String>>,
     verified: AtomicBool,
     sign_in_ended: AtomicBool,
 }
@@ -142,6 +147,14 @@ impl World {
     fn does(&self, login: &str) -> Host {
         let hosts = self.hosts.lock().unwrap();
         hosts.get(host_of(login)).copied().unwrap_or(Host::Works)
+    }
+    /// The address of `host`: its place among those that were ever set.
+    fn address_of(&self, host: &str) -> Option<IpAddr> {
+        let hosts = self.hosts.lock().unwrap();
+        let mut names: Vec<&String> = hosts.keys().collect();
+        names.sort();
+        let at = names.iter().position(|name| *name == host)?;
+        Some(IpAddr::from([198, 51, 100, at as u8]))
     }
     fn dials(&self) -> Vec<Dialled> {
         self.dials.lock().unwrap().clone()
@@ -206,6 +219,7 @@ impl Dialler for World {
         };
         let _noted = Noted(self, at, self.surroundings());
         let mut tried = Tried::worked();
+        tried.address = self.address_of(host_of(&logins[0]));
         tried.sign_in_ended = self.sign_in_ended.load(Ordering::SeqCst);
         for login in &logins {
             let (takes, result) = match self.does(login) {
@@ -215,6 +229,7 @@ impl Dialler for World {
                 Host::Refuses => (500, Err(Kind::KeyRefused)),
                 Host::Silent => (45_000, Err(Kind::Silent)),
                 Host::NoBroker => (500, Err(Kind::BrokerDown)),
+                Host::Says(kind) => (500, Err(kind)),
             };
             self.dials.lock().unwrap()[at].at = login.clone();
             tokio::time::sleep(Duration::from_millis(takes)).await;
@@ -227,11 +242,33 @@ impl Dialler for World {
         self.dials.lock().unwrap()[at].ending = Ending::Got(tried.result);
         tried
     }
+
+    /// What a server says to new sign-ins changes nothing for a bridge that is there. A silent
+    /// one is slow to answer it, and a dead one never does.
+    async fn check(&self, id: &str) -> bool {
+        self.checks.lock().unwrap().push(id.into());
+        let route = self.routes.lock().unwrap()[id].clone();
+        let does: Vec<Host> = route.iter().map(|login| self.does(login)).collect();
+        let (takes, answers) = if does.contains(&Host::Dead) {
+            (45_000, false)
+        } else if does.contains(&Host::Silent) {
+            (12_000, true)
+        } else {
+            (100, true)
+        };
+        tokio::time::sleep(Duration::from_millis(takes)).await;
+        answers
+    }
 }
 
 impl Addresses for World {
-    fn local_for(&self, _: Option<IpAddr>) -> Option<IpAddr> {
-        Some(IpAddr::from([192, 0, 2, *self.local.lock().unwrap()]))
+    fn local_for(&self, server: Option<IpAddr>) -> Option<IpAddr> {
+        let ways = self.ways.lock().unwrap();
+        let way = ways
+            .iter()
+            .find(|(host, _)| server.is_some() && self.address_of(host) == server);
+        let network = way.map_or(*self.local.lock().unwrap(), |(_, way)| *way);
+        Some(IpAddr::from([192, 0, 2, network]))
     }
 }
 
@@ -274,6 +311,8 @@ impl Bench {
             dials: Mutex::default(),
             service: Mutex::new(0),
             local: Mutex::new(1),
+            ways: Mutex::default(),
+            checks: Mutex::default(),
             verified: AtomicBool::new(true),
             sign_in_ended: AtomicBool::new(false),
         });
@@ -909,6 +948,137 @@ async fn a_new_network_and_a_wake_try_at_once() {
     bench.clock.step((5 * MINUTE).as_millis() as i64);
     tokio::time::sleep(20 * SECOND).await;
     assert_eq!(bench.state_of("a"), LinkState::Connected);
+}
+
+/// A VPN that comes up changes the way to one server and leaves the others alone.
+#[tokio::test(start_paused = true)]
+async fn a_route_change_to_one_server_tries_that_server() {
+    let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["me@other"])]);
+    let settled = [("lab", Host::Works), ("other", Host::Works)];
+    for (host, does) in settled {
+        bench.world.set(host, does);
+    }
+    minutes(5).await;
+    // What was learnt about a server is no change of network.
+    assert!(bench.world.checks.lock().unwrap().is_empty());
+    let over = |network: u8| {
+        bench
+            .world
+            .ways
+            .lock()
+            .unwrap()
+            .insert("lab".into(), network)
+    };
+    over(7);
+    tokio::time::sleep(20 * SECOND).await;
+    assert_eq!(*bench.world.checks.lock().unwrap(), ["a"]);
+    assert_eq!(bench.world.count(), 2);
+
+    for host in ["lab", "other"] {
+        bench.world.set(host, Host::Dead);
+    }
+    for id in ["a", "b"] {
+        bench.keeper.dropped(id);
+    }
+    minutes(60).await;
+    // Right after a try of both, so that no timer is near.
+    let before = bench.world.count();
+    bench.world.until(|dials| dials.len() >= before + 2).await;
+    minutes(1).await;
+    let before = bench.world.count();
+    over(8);
+    tokio::time::sleep(25 * SECOND).await;
+    let dials = bench.world.dials();
+    let tried: Vec<(&str, By)> = dials[before..]
+        .iter()
+        .map(|dial| (dial.id.as_str(), dial.by))
+        .collect();
+    assert_eq!(tried, [("a", By::Network)]);
+}
+
+/// A hotel's sign-in page answers in place of the server. The next network may be the right
+/// one, so each new one is worth one try and no more.
+#[tokio::test(start_paused = true)]
+async fn a_new_network_retries_a_held_workspace_once() {
+    for kind in [
+        Kind::HostKeyUnknown,
+        Kind::HostKeyChanged,
+        Kind::IdentityMismatch,
+        Kind::PolicyRefused,
+    ] {
+        let bench = Bench::new(&[("a", &["me@lab"])]);
+        bench.world.set("lab", Host::Says(kind));
+        minutes(60).await;
+        for by in [By::Wake, By::App, By::Crew, By::Request] {
+            bench.keeper.event(by, About::Everything);
+            minutes(60).await;
+        }
+        assert_eq!(bench.world.count(), 1, "{kind:?}");
+        assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+        for tries in 2..4 {
+            *bench.world.local.lock().unwrap() += 1;
+            tokio::time::sleep(DAY).await;
+            assert_eq!(bench.world.count(), tries, "{kind:?}");
+        }
+        bench.world.set("lab", Host::Works);
+        *bench.world.local.lock().unwrap() += 1;
+        minutes(1).await;
+        assert_eq!(bench.state_of("a"), LinkState::Connected);
+        assert_eq!(bench.world.dials().last().unwrap().by, By::Network);
+    }
+}
+
+/// After a sleep each bridge is asked. One that answers late is kept, and what was dialled
+/// beside it meanwhile ends and counts for nothing.
+#[tokio::test(start_paused = true)]
+async fn a_bridge_that_is_silent_after_a_sleep_is_dialled_beside() {
+    let sleep = (5 * MINUTE).as_millis() as i64;
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    minutes(5).await;
+    bench.clock.step(sleep);
+    minutes(1).await;
+    assert_eq!(*bench.world.checks.lock().unwrap(), ["a"]);
+    assert_eq!(bench.world.count(), 1, "it answered at once");
+
+    bench.world.set("lab", Host::Silent);
+    bench.clock.step(sleep);
+    bench.world.until(|dials| dials.len() == 2).await;
+    assert_eq!(bench.state_of("a"), LinkState::Reconnecting);
+    tokio::time::sleep(3 * SECOND).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    assert_eq!(bench.world.dials()[1].ending, Ending::Cancelled);
+    minutes(1).await;
+    assert_eq!(bench.store.read().logins.get("me@lab"), None);
+
+    // Dead for good: the dial beside it waits for no limit of the old one.
+    bench.world.set("lab", Host::Dead);
+    bench.clock.step(sleep);
+    bench.world.until(|dials| dials.len() == 3).await;
+    bench.world.set("lab", Host::Works);
+    minutes(2).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    let dials = bench.world.dials();
+    assert_eq!(dials[2].by, By::Wake);
+    let beside = dials[2].began - dials[1].ended;
+    assert!(beside < 2 * MINUTE + 5 * MINUTE, "{beside:?}");
+}
+
+/// The workspace's answer is refused, however late it comes: another dial must not take a second
+/// one from the same place.
+#[tokio::test(start_paused = true)]
+async fn a_late_refusal_of_a_silent_bridge_is_final() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    minutes(5).await;
+    bench.world.set("lab", Host::Dead);
+    bench.clock.step((5 * MINUTE).as_millis() as i64);
+    bench.world.until(|dials| dials.len() == 2).await;
+    bench.keeper.refused("a", Kind::IdentityMismatch);
+    minutes(60).await;
+    assert_eq!(bench.world.count(), 2);
+    assert_eq!(bench.world.dials()[1].ending, Ending::Cancelled);
+    let view = bench.keeper.view("a");
+    let expected = (LinkState::NeedsYou, Some(Kind::IdentityMismatch));
+    assert_eq!((view.state, view.reason), expected);
 }
 
 #[tokio::test(start_paused = true)]

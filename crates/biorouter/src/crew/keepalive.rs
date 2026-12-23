@@ -56,7 +56,9 @@
 
 use super::keeper::Kind;
 use super::stay_connected::Ended;
-use super::{keeper, transport, CrewManager, SshFailure, WorkspaceIdentityError};
+use super::{
+    keeper, transport, CancellationToken, CrewManager, SshFailure, WorkspaceIdentityError,
+};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::sync::{Arc, PoisonError, Weak};
@@ -130,7 +132,7 @@ impl KeepaliveTiming {
 }
 
 /// How often a request that waits for its bridge looks again.
-const LOOK_AGAIN: Duration = Duration::from_millis(50);
+pub(super) const LOOK_AGAIN: Duration = Duration::from_millis(50);
 
 /// `id`'s published bridge, held for one request.
 pub(super) struct LiveBridge {
@@ -153,7 +155,7 @@ impl Patience {
 }
 
 /// What a check of a bridge came to.
-enum Checked {
+pub(super) enum Checked {
     /// It is fine, or somebody replaced it meanwhile.
     Alive,
     /// Gone, and retired.
@@ -162,8 +164,8 @@ enum Checked {
     Refused(anyhow::Error),
 }
 
-/// Marks a connection's bridge as being checked while it is kept.
-struct Checking<'a>(&'a CrewManager, &'a str);
+/// Marks a bridge as being checked while it is kept.
+struct Checking<'a>(&'a CrewManager, usize);
 
 impl Drop for Checking<'_> {
     fn drop(&mut self) {
@@ -171,8 +173,13 @@ impl Drop for Checking<'_> {
         let checking = checking
             .as_mut()
             .unwrap_or_else(|poisoned| poisoned.get_mut());
-        checking.remove(self.1);
+        checking.remove(&self.1);
     }
+}
+
+/// What stands for `bridge` while something holds on to it.
+fn address_of(bridge: &Arc<Mutex<transport::Transport>>) -> usize {
+    Arc::as_ptr(bridge) as usize
 }
 
 /// What one heartbeat found.
@@ -345,7 +352,7 @@ impl CrewManager {
                     .await?;
                 continue;
             };
-            let Some(mut held) = self.wait_for_a_turn(id, &bridge, &mut patience).await else {
+            let Some(mut held) = self.wait_for_a_turn(&bridge, &mut patience).await else {
                 return Err(self.coming_back(id).await);
             };
             if !self.is_current_transport(id, &bridge).await {
@@ -416,7 +423,6 @@ impl CrewManager {
     /// while it is being checked. `None` then.
     async fn wait_for_a_turn(
         &self,
-        id: &str,
         bridge: &Arc<Mutex<transport::Transport>>,
         patience: &mut Patience,
     ) -> Option<OwnedMutexGuard<transport::Transport>> {
@@ -425,27 +431,44 @@ impl CrewManager {
             if let Ok(held) = tokio::time::timeout(LOOK_AGAIN, &mut turn).await {
                 return Some(held);
             }
-            let checking = self.checking.lock().unwrap_or_else(PoisonError::into_inner);
-            if checking.contains(id) && patience.left().is_zero() {
+            if self.is_being_checked(bridge) && patience.left().is_zero() {
                 return None;
             }
         }
     }
 
+    /// Whether `bridge` is held to find out if it still answers, and by no request.
+    pub(super) fn is_being_checked(&self, bridge: &Arc<Mutex<transport::Transport>>) -> bool {
+        let checking = self.checking.lock().unwrap_or_else(PoisonError::into_inner);
+        checking.contains_key(&address_of(bridge))
+    }
+
+    /// End a check of `bridge`, whose answer nobody needs any more: it lets go of it now.
+    pub(super) fn end_check(&self, bridge: &Arc<Mutex<transport::Transport>>) {
+        let checking = self.checking.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(check) = checking.get(&address_of(bridge)) {
+            check.cancel();
+        }
+    }
+
     /// Whether `bridge`, idle for a while and `held` for this, still reaches the workspace. One
     /// that does not is retired. The caller does not hold the connection's lifecycle guard.
-    async fn check(
+    pub(super) async fn check(
         &self,
         id: &str,
         bridge: &Arc<Mutex<transport::Transport>>,
         held: OwnedMutexGuard<transport::Transport>,
     ) -> Result<Checked> {
-        let checking = Checking(self, id);
+        let ended = CancellationToken::new();
+        let checking = Checking(self, address_of(bridge));
         self.checking
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(id.to_owned());
-        let heard = self.heartbeat(id, bridge, held).await;
+            .insert(address_of(bridge), ended.clone());
+        let heard = tokio::select! {
+            heard = self.heartbeat(id, bridge, held) => heard,
+            () = ended.cancelled() => return Ok(Checked::Alive),
+        };
         drop(checking);
         match heard {
             Heartbeat::Alive => Ok(Checked::Alive),

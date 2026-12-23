@@ -94,6 +94,9 @@ pub(super) struct Pace {
     pub(super) unverified_for: Duration,
     /// How long a person's own action holds a link that nothing settled since.
     pub(super) person_for: Duration,
+    /// How long a bridge that is asked after a sleep may say nothing before another is dialled
+    /// beside it.
+    pub(super) silent_for: Duration,
     /// How often the clock and the network are looked at while something is wanted.
     pub(super) tick: Duration,
     /// A wall clock this far ahead of a tick means that the computer slept.
@@ -134,6 +137,7 @@ impl Default for Pace {
             silent_rest: 10 * MINUTE,
             unverified_for: HOUR,
             person_for: 2 * MINUTE,
+            silent_for: Duration::from_secs(10),
             tick: Duration::from_secs(15),
             slept: MINUTE,
         }
@@ -153,6 +157,7 @@ impl From<KeepaliveTiming> for Pace {
             after_own_dial: first,
             dials_apart: pace.dials_apart.min(first),
             join_events: pace.join_events.min(first),
+            silent_for: pace.silent_for.min(first),
             tick: timing.tick / 2,
             ..pace
         }
@@ -180,15 +185,6 @@ pub(super) trait Addresses: Send + Sync {
     /// The local address this computer would use now for `server`, or for a server whose address
     /// is not known yet. Sends nothing and does not wait.
     fn local_for(&self, server: Option<IpAddr>) -> Option<IpAddr>;
-}
-
-/// Until the network is watched, every address looks the same.
-pub(super) struct SameNetwork;
-
-impl Addresses for SameNetwork {
-    fn local_for(&self, _server: Option<IpAddr>) -> Option<IpAddr> {
-        None
-    }
 }
 
 /// `stay-connected.json`, or what stands in for it in a test.
@@ -302,6 +298,9 @@ pub(super) trait Dialler: Send + Sync + 'static {
     /// `id` is up, and nothing here says that the person wants it. End its bridge if they
     /// disconnected or removed it in another Biorouter, and tell [`Keeper::dropped`].
     async fn close(&self, _id: &str) {}
+    /// This computer slept, or went to another network, while `id` was up. Whether its bridge
+    /// still answers, however long that takes; one that does not is ended.
+    async fn check(&self, id: &str) -> bool;
 }
 
 /// Why a link is not up.
@@ -546,6 +545,21 @@ struct Link {
     missed: Option<By>,
     /// When the person last connected it here.
     person_at: Option<Duration>,
+    /// Its bridge is asked whether it still answers.
+    check: Option<Check>,
+}
+
+/// A bridge that is asked whether it lived through a sleep or a change of network.
+struct Check {
+    /// Only this one's answer counts.
+    number: u64,
+    started: bool,
+    by: By,
+    since: Duration,
+    /// It said nothing for too long, so the link reads as down and is dialled beside it. Holds
+    /// since when the link had been up, for an answer that still comes: the first of the two
+    /// is kept.
+    silent: Option<Duration>,
 }
 
 enum Stage {
@@ -780,8 +794,8 @@ struct State {
     /// Links whose sign-in window is open, until the time.
     signing_in: HashMap<String, Duration>,
     unwritten: Vec<Record>,
-    /// The local address last seen for each first server.
-    local: HashMap<String, Option<IpAddr>>,
+    /// The local address last seen for each first server, by what was known of its own.
+    local: HashMap<(String, Option<IpAddr>), Option<IpAddr>>,
     /// When the last try began.
     last_start: Option<Duration>,
     /// The latest time seen, to notice a clock that was set back.
@@ -941,23 +955,39 @@ impl Keeper {
         self.wake.notify_one();
     }
 
+    /// What check `number` of `id`'s bridge found.
+    fn checked(&self, id: &str, number: u64, answered: bool) {
+        let (mut state, now) = self.state();
+        state.checked(id, number, answered, now);
+        drop(state);
+        self.wake.notify_one();
+    }
+
     /// The bridge of `id` was ended here because of what the workspace answered, which another
     /// dial would not change.
     pub(super) fn refused(&self, id: &str, kind: Kind) {
         let saved = self.parts.store.read();
         let (mut state, now) = self.state();
-        let over = matches!(kind, Kind::Ended(_));
-        match state.links.get_mut(id).map(|link| &mut link.stage) {
+        let Some(link) = state.links.get_mut(id) else {
+            return;
+        };
+        // An answer that came late counts as much as one that came in time.
+        let late = link
+            .check
+            .take()
+            .is_some_and(|check| check.silent.is_some());
+        let over = late || matches!(kind, Kind::Ended(_));
+        match &mut link.stage {
             // The person's action brings its own answer.
-            Some(Stage::Person { up, .. }) => *up = None,
-            Some(Stage::Up(_)) => {
+            Stage::Person { up, .. } => *up = None,
+            Stage::Up(_) => {
                 state.settle(id, None, &Tried::failed(kind), By::Timer, now, None, &saved);
             }
-            Some(_) if over => {
+            Stage::Rest | Stage::Trying(_) if over => {
                 state.cancel(id);
                 state.settle(id, None, &Tried::failed(kind), By::Timer, now, None, &saved);
             }
-            _ => {}
+            Stage::Rest | Stage::Trying(_) => {}
         }
         drop(state);
         self.wake.notify_one();
@@ -1125,8 +1155,16 @@ impl Keeper {
         if state.events_at.is_some_and(|at| at <= now) {
             state.events_at = None;
             for (by, about) in std::mem::take(&mut state.events) {
-                state.wake(by, &about);
+                state.wake(by, &about, now);
             }
+        }
+        state.leave_silent(now);
+        for (id, number) in state.checks_to_start() {
+            let keeper = self.clone();
+            tokio::spawn(async move {
+                let answered = keeper.parts.dialler.check(&id).await;
+                keeper.checked(&id, number, answered);
+            });
         }
         if let Some(id) = state.next_to_start(now) {
             state.last_start = Some(now);
@@ -1343,6 +1381,7 @@ impl Link {
             by: By::Start,
             missed: None,
             person_at: None,
+            check: None,
         }
     }
 
@@ -1465,11 +1504,12 @@ impl State {
         let mut local = HashMap::new();
         for first in firsts {
             let known = saved.servers.get(first).and_then(|server| server.address);
-            local.insert(first.clone(), addresses.local_for(known));
+            local.insert((first.clone(), known), addresses.local_for(known));
         }
-        for (server, address) in &local {
+        for (way, address) in &local {
             // No address is no network: worth nothing until there is one again.
-            if address.is_some() && self.local.get(server).is_some_and(|last| last != address) {
+            if address.is_some() && self.local.get(way).is_some_and(|last| last != address) {
+                let (server, _) = way;
                 self.events
                     .push((By::Network, About::Server(server.clone())));
                 self.events_at.get_or_insert(now + self.pace.join_events);
@@ -1526,8 +1566,9 @@ impl State {
         }
     }
 
-    /// An event reached `about`: whatever holds it may be brought forward.
-    fn wake(&mut self, by: By, about: &About) {
+    /// An event reached `about`: whatever holds it may be brought forward, and what is up may
+    /// have to show that it still is.
+    fn wake(&mut self, by: By, about: &About, now: Duration) {
         let ids: Vec<String> = self
             .links
             .iter()
@@ -1547,6 +1588,7 @@ impl State {
             .collect();
         for id in ids {
             let scopes = self.scopes(&id);
+            let number = self.next_generation();
             let link = self.link(&id);
             match link.stage {
                 Stage::Trying(_) => link.missed = Some(by),
@@ -1564,9 +1606,71 @@ impl State {
                     // The person may have changed the settings that failed.
                     self.link(&id).look_again |= waits_for_person;
                 }
+                Stage::Up(_) if matches!(by, By::Wake | By::Network) => {
+                    link.check.get_or_insert(Check {
+                        number,
+                        started: false,
+                        by,
+                        since: now,
+                        silent: None,
+                    });
+                }
                 Stage::Person { .. } | Stage::Up(_) => {}
             }
         }
+    }
+
+    fn checks_to_start(&mut self) -> Vec<(String, u64)> {
+        let mut start = Vec::new();
+        for (id, link) in &mut self.links {
+            if let Some(check) = link.check.as_mut().filter(|check| !check.started) {
+                check.started = true;
+                start.push((id.clone(), check.number));
+            }
+        }
+        start
+    }
+
+    /// Dial beside every bridge that was asked too long ago. An event brought that about, so it
+    /// is counted as one.
+    fn leave_silent(&mut self, now: Duration) {
+        let pace = self.pace;
+        for link in self.links.values_mut() {
+            let (Stage::Up(since), Some(check)) = (&link.stage, &mut link.check) else {
+                continue;
+            };
+            if !link.wanted || check.silent.is_some() || check.since + pace.silent_for > now {
+                continue;
+            }
+            check.silent = Some(*since);
+            link.by = check.by;
+            let rested = link.last_dial.map(|at| at + pace.after_own_dial);
+            link.not_before = rested.unwrap_or_default();
+            link.stage = Stage::Rest;
+        }
+    }
+
+    fn checked(&mut self, id: &str, number: u64, answered: bool, now: Duration) {
+        let Some(link) = self.links.get_mut(id) else {
+            return;
+        };
+        let Some(check) = link.check.take_if(|check| check.number == number) else {
+            return;
+        };
+        if !answered {
+            link.check = Some(check);
+            self.dropped(id, now);
+            return;
+        }
+        let Some(since) = check.silent else { return };
+        if let Stage::Person { up, .. } = &mut link.stage {
+            *up = Some(since);
+            return;
+        }
+        // It was only slow: the dial beside it ends, and nothing it met counts.
+        self.cancel(id);
+        self.link(id).stage = Stage::Up(since);
+        self.holds.remove(&Scope::Link(id.into()));
     }
 
     /// When an event may bring a dial over `route` forward, by how many did lately.
@@ -1595,7 +1699,12 @@ impl State {
                 return None;
             }
         }
-        let mut found = (link.not_before, link.by, false);
+        let silent = |check: &Check| check.silent.is_some() && check.by == link.by;
+        let beside = link.check.as_ref().is_some_and(silent);
+        let mut found = (link.not_before, link.by, beside);
+        if beside {
+            found.0 = found.0.max(self.events_allow(route));
+        }
         for scope in self.scopes(id) {
             let Some(hold) = self.holds.get(&scope) else {
                 continue;
@@ -1697,7 +1806,10 @@ impl State {
                 Stage::Trying(this) => Some(this.since + self.pace.place_for),
                 Stage::Rest => self.due(id, now).map(|(at, ..)| at),
                 Stage::Person { until, .. } => Some(*until),
-                Stage::Up(_) => None,
+                Stage::Up(_) => link
+                    .check
+                    .as_ref()
+                    .map(|check| check.since + self.pace.silent_for),
             })
             .chain(self.signing_in.values().copied())
             .chain(self.events_at)
@@ -1785,6 +1897,7 @@ impl State {
         match tried.result {
             Ok(()) => {
                 link.stage = Stage::Up(now);
+                link.check = None;
                 link.not_before = Duration::ZERO;
                 if by_person {
                     link.failures = 0;
@@ -1803,6 +1916,7 @@ impl State {
                 self.release(&stops, By::Sibling);
             }
             Err(Kind::Ended(why)) => {
+                link.check = None;
                 link.wanted = false;
                 link.ended = Some(why);
                 record.fact = Fact::Ended(id.into(), why);
@@ -1889,16 +2003,21 @@ impl State {
         let Some(link) = self.links.get_mut(id) else {
             return;
         };
-        let since = match &mut link.stage {
-            Stage::Up(since) => *since,
-            Stage::Person { up, .. } => {
+        let silent = link.check.take().and_then(|check| check.silent);
+        let held = self.holds.contains_key(&Scope::Link(id.into()));
+        let since = match (&mut link.stage, silent) {
+            (Stage::Up(since), _) => *since,
+            (Stage::Person { up, .. }, _) => {
                 *up = None;
                 return;
             }
-            Stage::Rest | Stage::Trying(_) => return,
+            // It had only been silent, and nothing was dialled beside it yet.
+            (Stage::Rest, Some(since)) if !held => since,
+            (Stage::Rest | Stage::Trying(_), _) => return,
         };
         link.stage = Stage::Rest;
         link.by = By::Timer;
+        link.not_before = Duration::ZERO;
         let rested = link.last_dial.map_or(now, |at| at + pace.after_own_dial);
         let short = now.saturating_sub(since) < pace.steady_after;
         let before = if short { link.failures } else { 0 };
@@ -1967,6 +2086,10 @@ impl State {
             back(&mut link.not_before);
             link.last_dial.iter_mut().for_each(back);
             link.person_at.iter_mut().for_each(back);
+            if let Some(check) = &mut link.check {
+                back(&mut check.since);
+                check.silent.iter_mut().for_each(back);
+            }
             match &mut link.stage {
                 Stage::Rest => {}
                 Stage::Person { until, up } => {

@@ -19,11 +19,12 @@
 use super::authentication::{AccountRole, AccountStatus};
 use super::keepalive::MembershipOver;
 use super::keeper::{
-    By, Dialler, Keeper, Kind, LinkState, Pace, Parts, Route, SameNetwork, Stop, Tried, WallClock,
+    By, Dialler, Keeper, Kind, LinkState, Pace, Parts, Route, Stop, Tried, WallClock,
 };
 use super::ssh_policy::{Hop, Unattended};
 use super::stay_connected::{Change, Ended};
 use super::transport::{self, Transport};
+use super::wakeups::ThisComputer;
 use super::{
     authentication, bridge_said_deleted, hello_nonce, hello_says_deleted, refusal, BridgeState,
     Connection, CrewManager, CrewRefusal, Registry, Unsaved, VerifiedHello,
@@ -168,22 +169,25 @@ impl CrewManager {
         if let Some(keeper) = self.keeper.get() {
             return Some(keeper);
         }
-        let manager = self.this.get()?.clone();
+        let parts = self.keepers_parts()?;
         let runtime = self.keepers_runtime()?;
         let _entered = runtime.enter();
-        Some(self.keeper.get_or_init(|| {
-            Keeper::start(Parts {
-                store: self.choices.clone(),
-                dialler: Arc::new(Dials {
-                    manager,
-                    ways: StdMutex::default(),
-                }),
-                clock: Arc::new(WallClock),
-                addresses: Arc::new(SameNetwork),
-                pace: Pace::from(self.keepalive_timing()),
-                seed: rand::random(),
-            })
-        }))
+        Some(self.keeper.get_or_init(|| Keeper::start(parts)))
+    }
+
+    /// What this manager's keeper works with.
+    pub(super) fn keepers_parts(&self) -> Option<Parts> {
+        Some(Parts {
+            store: self.choices.clone(),
+            dialler: Arc::new(Dials {
+                manager: self.this.get()?.clone(),
+                ways: StdMutex::default(),
+            }),
+            clock: Arc::new(WallClock),
+            addresses: Arc::new(ThisComputer),
+            pace: Pace::from(self.keepalive_timing()),
+            seed: rand::random(),
+        })
     }
 
     fn keepers_runtime(&self) -> Option<Handle> {
@@ -391,6 +395,7 @@ impl CrewManager {
         if let Some(replaced) = replaced {
             // Its keepalive sees it is no longer current and stops; its `ssh` ends here, or
             // when a request still holding it lets go.
+            self.end_check(&replaced);
             if let Ok(mut old) = replaced.try_lock() {
                 old.close().await;
             }
@@ -541,7 +546,7 @@ impl CrewManager {
         if !current || !self.choices.read().wants(id) || self.is_unreadable() {
             return Ok(Published::NotNow);
         }
-        if transports.get(id).is_some_and(is_live) {
+        if self.is_in_the_way(transports.get(id)) {
             return Ok(Published::Theirs);
         }
         let Greeting { verified, bridge } = greeting;
@@ -550,10 +555,18 @@ impl CrewManager {
         self.remember_broker(id, broker);
         self.remember_bridge(id, bridge);
         let transport = Arc::new(Mutex::new(transport));
-        transports.insert(id.into(), Arc::clone(&transport));
+        if let Some(silent) = transports.insert(id.into(), Arc::clone(&transport)) {
+            self.end_check(&silent);
+        }
         self.clear_error_code(id);
         self.start_keepalive(id, &transport);
         Ok(Published::Ours)
+    }
+
+    /// Whether a bridge that is there already is to be kept. One that is still being asked
+    /// whether it answers is not: another that did answer takes its place.
+    fn is_in_the_way(&self, bridge: Option<&Arc<Mutex<Transport>>>) -> bool {
+        bridge.is_some_and(|bridge| is_live(bridge) && !self.is_being_checked(bridge))
     }
 
     /// [`CrewManager::adopt_verified_hello`]'s edit for a dial nobody waits for. What describes
@@ -705,12 +718,19 @@ impl Dialler for Dials {
         let (Some(manager), Some(way)) = (self.manager.upgrade(), way) else {
             return Tried::failed(Kind::Local);
         };
-        if manager.transports.lock().await.get(id).is_some_and(is_live) {
+        if manager.is_in_the_way(manager.transports.lock().await.get(id)) {
             return Tried::worked();
         }
         manager
             .dial_unattended(id, &way, route.over_sign_in, generation)
             .await
+    }
+
+    async fn check(&self, id: &str) -> bool {
+        match self.manager.upgrade() {
+            Some(manager) => manager.answers(id).await,
+            None => false,
+        }
     }
 
     async fn close(&self, id: &str) {
