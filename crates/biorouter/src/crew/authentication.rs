@@ -208,6 +208,8 @@ struct AuthSession {
     binding: Mutex<Vec<u8>>,
     adopted: Arc<AtomicBool>,
     plan: AuthenticationPlan,
+    /// The logins on the way there, which nothing else is dialled over meanwhile.
+    logins: Vec<String>,
     created: Instant,
     /// When it was opened, or last typed in.
     used: Mutex<SystemTime>,
@@ -301,7 +303,8 @@ pub async fn prepare(
     let manager = manager()?;
     let _turn = manager.take_over(connection);
     let _lifecycle = manager.connection_guard(connection).await?;
-    let plan = foreground_plan(manager.authentication_plan(connection).await?);
+    let (plan, logins) = manager.sign_in_plan(connection).await?;
+    let plan = foreground_plan(plan);
     let binding = binding(connection).await?;
     // A finished sign-in that ended, or that does not carry this connection any more, is of no
     // use to the person who asks for another.
@@ -325,7 +328,7 @@ pub async fn prepare(
                     && *session.binding.lock().unwrap() == binding,
                 "Authentication request changed; use a fresh request ID"
             );
-            manager.sign_in_open(connection, ATTACH_WITHIN);
+            manager.sign_in_open(connection, &session.logins, ATTACH_WITHIN);
             return Ok(session.info.clone());
         }
         ensure!(session.info.connection_id != connection, "This connection already has an authentication controller; close it before opening another");
@@ -348,6 +351,7 @@ pub async fn prepare(
             binding: Mutex::new(binding),
             adopted: Arc::new(AtomicBool::new(false)),
             plan,
+            logins: logins.clone(),
             created: Instant::now(),
             used: Mutex::new(SystemTime::now()),
             size,
@@ -356,7 +360,7 @@ pub async fn prepare(
             purpose: Purpose::Connection,
         }),
     );
-    manager.sign_in_open(connection, ATTACH_WITHIN);
+    manager.sign_in_open(connection, &logins, ATTACH_WITHIN);
     Ok(info)
 }
 /// Prepare the terminal sign-in a setup job waits for (design OW-9), under the same rules as a
@@ -376,6 +380,7 @@ pub(super) async fn prepare_setup(
     route: Vec<u8>,
     target: &str,
     plan: AuthenticationPlan,
+    logins: Vec<String>,
     request: &str,
     controller: &str,
     cols: u16,
@@ -421,7 +426,7 @@ pub(super) async fn prepare_setup(
                     && matches!(&session.purpose, Purpose::Setup { job_id: job, route: bound, .. } if job == job_id && *bound == route),
                 "Authentication request changed; use a fresh request ID"
             );
-            manager.sign_in_open(key, ATTACH_WITHIN);
+            manager.sign_in_open(key, &session.logins, ATTACH_WITHIN);
             return Ok(session.info.clone());
         }
         ensure!(
@@ -447,6 +452,7 @@ pub(super) async fn prepare_setup(
             binding: Mutex::new(route.clone()),
             adopted: Arc::new(AtomicBool::new(false)),
             plan,
+            logins: logins.clone(),
             created: Instant::now(),
             used: Mutex::new(SystemTime::now()),
             size,
@@ -459,7 +465,7 @@ pub(super) async fn prepare_setup(
             },
         }),
     );
-    manager.sign_in_open(key, ATTACH_WITHIN);
+    manager.sign_in_open(key, &logins, ATTACH_WITHIN);
     Ok(info)
 }
 /// End the setup masters adopted at `key` whose job signed in to another route than
@@ -629,7 +635,7 @@ pub async fn attach(id: &str, controller: &str) -> Result<mpsc::Receiver<Termina
     *session.runtime.lock().unwrap() = Some(runtime);
     *started = true;
     *session.used.lock().unwrap() = SystemTime::now();
-    manager.sign_in_open(&connection, LEFT_OPEN_AFTER);
+    manager.sign_in_open(&connection, &session.logins, LEFT_OPEN_AFTER);
     Ok(output)
 }
 fn command(plan: &AuthenticationPlan) -> CommandBuilder {
@@ -913,7 +919,8 @@ pub fn input(id: &str, controller: &str, data: &str) -> Result<()> {
     drop(runtime);
     *session.used.lock().unwrap() = SystemTime::now();
     if !session.adopted.load(Ordering::Acquire) {
-        session_manager(&session)?.sign_in_open(&session.info.connection_id, LEFT_OPEN_AFTER);
+        let (id, logins) = (&session.info.connection_id, &session.logins);
+        session_manager(&session)?.sign_in_open(id, logins, LEFT_OPEN_AFTER);
     }
     Ok(())
 }
@@ -4722,6 +4729,7 @@ mod admission_tests {
                 connection_id: connection_id.clone(),
                 authentication_id: auth_id.clone(),
             },
+            logins: Vec::new(),
             created: Instant::now(),
             used: Mutex::new(SystemTime::now()),
             size: dimensions(80, 24).unwrap(),

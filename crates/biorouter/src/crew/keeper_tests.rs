@@ -1156,7 +1156,8 @@ async fn an_open_sign_in_keeps_its_logins_free() {
     }
     minutes(30).await;
     let now = bench.keeper.state().1;
-    bench.keeper.signing_in("a", now + 15 * MINUTE);
+    let lab = || vec!["me@lab".to_owned()];
+    bench.keeper.signing_in("a", lab(), now + 15 * MINUTE);
     let before = bench.world.dials();
     minutes(14).await;
     let ids: HashSet<String> = bench.world.dials()[before.len()..]
@@ -1168,6 +1169,31 @@ async fn an_open_sign_in_keeps_its_logins_free() {
     minutes(8).await;
     let after = bench.world.dials();
     assert!(after[before.len()..].iter().any(|dial| dial.id != "c"));
+}
+
+/// A workspace that is only being set up, or was never dialled here, has no route yet. Its
+/// sign-in keeps the login free all the same.
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_for_an_unknown_workspace_keeps_its_logins_free() {
+    let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["me@two"])]);
+    for host in ["lab", "two"] {
+        bench.world.set(host, Host::Dead);
+    }
+    minutes(30).await;
+    let now = bench.keeper.state().1;
+    let lab = vec!["me@lab".to_owned()];
+    bench.keeper.signing_in("new", lab, now + 15 * MINUTE);
+    let before = bench.world.count();
+    minutes(14).await;
+    let since: HashSet<String> = bench.world.dials()[before..]
+        .iter()
+        .map(|dial| dial.id.clone())
+        .collect();
+    assert_eq!(since, HashSet::from(["b".to_owned()]));
+    bench.keeper.signed_in("new", false);
+    minutes(8).await;
+    let after = bench.world.dials();
+    assert!(after[before..].iter().any(|dial| dial.id == "a"));
 }
 
 /// Every window reads its list again when it is told, so a try that changes nothing says nothing.

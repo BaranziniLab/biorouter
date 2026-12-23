@@ -798,6 +798,13 @@ enum Keeps {
     All,
 }
 
+/// A sign-in window the person has open.
+struct SigningIn {
+    /// What it signs in to. Its link may have no route yet, or one of older settings.
+    logins: Vec<String>,
+    until: Duration,
+}
+
 struct State {
     pace: Pace,
     links: BTreeMap<String, Link>,
@@ -812,8 +819,8 @@ struct State {
     /// Events that wait for more of their kind, until the time.
     events: Vec<(By, About)>,
     events_at: Option<Duration>,
-    /// Links whose sign-in window is open, until the time.
-    signing_in: HashMap<String, Duration>,
+    /// The open sign-in windows, by the link each is for.
+    signing_in: HashMap<String, SigningIn>,
     unwritten: Vec<Record>,
     /// The local address last seen for each first server, by what was known of its own.
     local: HashMap<(String, Option<IpAddr>), Option<IpAddr>>,
@@ -1085,9 +1092,11 @@ impl Keeper {
         self.wake.notify_one();
     }
 
-    /// The person is signing in for `id`: nothing is dialled over the same logins until `until`.
-    pub(super) fn signing_in(&self, id: &str, until: Duration) {
-        self.state().0.signing_in.insert(id.into(), until);
+    /// The person is signing in to `logins` for `id`: nothing else is dialled over them until
+    /// `until`.
+    pub(super) fn signing_in(&self, id: &str, logins: Vec<String>, until: Duration) {
+        let sign_in = SigningIn { logins, until };
+        self.state().0.signing_in.insert(id.into(), sign_in);
     }
 
     /// The sign-in for `id` is over. When it `worked`, everything that goes through its logins
@@ -1622,7 +1631,7 @@ impl State {
                 _ => {}
             }
         }
-        self.signing_in.retain(|_, until| *until > now);
+        self.signing_in.retain(|_, sign_in| sign_in.until > now);
         let window = self.pace.event_window;
         for dials in self.event_dials.values_mut() {
             dials.retain(|at| *at + window > now);
@@ -1908,18 +1917,9 @@ impl State {
             return false;
         };
         let route = link.route.as_ref();
-        let signing_in = self.signing_in.keys().any(|other| {
-            other == id
-                || self
-                    .links
-                    .get(other)
-                    .and_then(|other| other.route.as_ref())
-                    .zip(route)
-                    .is_some_and(|(other, route)| {
-                        other
-                            .logins()
-                            .any(|login| route.logins().any(|l| l == login))
-                    })
+        let signing_in = self.signing_in.iter().any(|(other, sign_in)| {
+            let is_signed_in_to = |login| sign_in.logins.iter().any(|l| l == login);
+            other == id || route.is_some_and(|route| route.logins().any(is_signed_in_to))
         });
         let taken = self
             .links
@@ -1966,7 +1966,7 @@ impl State {
                     .as_ref()
                     .map(|check| check.since + self.pace.silent_for),
             })
-            .chain(self.signing_in.values().copied())
+            .chain(self.signing_in.values().map(|sign_in| sign_in.until))
             .chain(self.events_at)
             .chain(self.next_start())
             .collect();
@@ -2323,7 +2323,8 @@ impl State {
         }
         back(&mut self.began);
         self.event_dials.values_mut().flatten().for_each(back);
-        self.signing_in.values_mut().for_each(back);
+        let sign_ins = self.signing_in.values_mut();
+        sign_ins.for_each(|sign_in| back(&mut sign_in.until));
         self.events_at.iter_mut().for_each(back);
         self.last_start.iter_mut().for_each(back);
     }

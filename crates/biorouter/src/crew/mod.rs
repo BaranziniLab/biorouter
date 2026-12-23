@@ -3564,15 +3564,20 @@ impl CrewManager {
         }
     }
     pub async fn authentication_plan(&self, id: &str) -> Result<AuthenticationPlan> {
+        Ok(self.sign_in_plan(id).await?.0)
+    }
+    /// [`Self::authentication_plan`], and the logins it signs in to.
+    async fn sign_in_plan(&self, id: &str) -> Result<(AuthenticationPlan, Vec<String>)> {
         let c = self.connection(id).await?;
         let args = sign_in_args(&c, &self.control_path(id)?);
-        ssh_policy::preflight(&args, &c.ssh_target).await?;
-        Ok(AuthenticationPlan {
+        let hops = ssh_policy::checked_route(&args, &c.ssh_target).await?;
+        let plan = AuthenticationPlan {
             program: "ssh".into(),
             args,
             connection_id: id.into(),
             authentication_id: uuid::Uuid::new_v4().to_string(),
-        })
+        };
+        Ok((plan, hops.iter().map(ssh_policy::Hop::login).collect()))
     }
     /// Check `hello` against what this connection pinned, and verify every workspace signature
     /// it carries: v1 (`signature`) over the identity, and v2 (`signature_v2`) over the identity

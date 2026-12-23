@@ -2271,6 +2271,7 @@ async fn a_sign_in_left_open_by_an_ended_job_is_let_go() {
         vec![1, 2, 3],
         LOGIN,
         plan,
+        Vec::new(),
         &uuid::Uuid::new_v4().to_string(),
         &orphan_controller,
         80,

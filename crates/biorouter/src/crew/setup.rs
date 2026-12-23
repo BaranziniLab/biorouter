@@ -2095,7 +2095,7 @@ pub async fn prepare_setup_sign_in(
             "This setup isn't waiting for you to sign in.",
         ));
     }
-    let plan = job.sign_in_plan().await?;
+    let (plan, logins) = job.sign_in_plan().await?;
     authentication::prepare_setup(
         &job.manager,
         &job.key,
@@ -2103,6 +2103,7 @@ pub async fn prepare_setup_sign_in(
         job.route.digest(),
         &job.route.ssh_target,
         plan,
+        logins,
         request_id,
         controller_id,
         cols,
@@ -2138,7 +2139,7 @@ pub(super) fn sign_in_manager(job_id: &str) -> Option<Arc<CrewManager>> {
 
 /// The sign-in a setup job's server is signed in to with, as it would be prepared now.
 pub(super) async fn sign_in_plan(job_id: &str) -> Result<AuthenticationPlan> {
-    job(job_id).ok_or_else(not_found)?.sign_in_plan().await
+    Ok(job(job_id).ok_or_else(not_found)?.sign_in_plan().await?.0)
 }
 
 /// The person signed in for `job_id`: its master is up, adopted, at the job's control path.
@@ -2455,8 +2456,8 @@ impl Job {
         args
     }
     /// The sign-in for this job's server: a master at its control path, as a connection's own
-    /// sign-in is (`sign_in_args`), checked by the same preflight.
-    async fn sign_in_plan(&self) -> Result<AuthenticationPlan> {
+    /// sign-in is (`sign_in_args`), checked by the same preflight. With the logins it signs in to.
+    async fn sign_in_plan(&self) -> Result<(AuthenticationPlan, Vec<String>)> {
         let mut args = transport::login_args(
             self.route.port,
             self.route.identity_file.as_deref(),
@@ -2472,13 +2473,14 @@ impl Job {
             "BatchMode=no".into(),
             self.route.ssh_target.clone(),
         ]);
-        ssh_policy::preflight(&args, &self.route.ssh_target).await?;
-        Ok(AuthenticationPlan {
+        let hops = ssh_policy::checked_route(&args, &self.route.ssh_target).await?;
+        let plan = AuthenticationPlan {
             program: "ssh".into(),
             args,
             connection_id: self.key.clone(),
             authentication_id: uuid::Uuid::new_v4().to_string(),
-        })
+        };
+        Ok((plan, hops.iter().map(ssh_policy::Hop::login).collect()))
     }
     async fn run(
         &self,

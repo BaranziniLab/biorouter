@@ -284,11 +284,11 @@ impl CrewManager {
         }
     }
 
-    /// The person opened a sign-in for `id`, or typed in it: nothing is dialled over its logins
-    /// for this long, unless [`Self::sign_in_over`] says so sooner.
-    pub(super) fn sign_in_open(&self, id: &str, for_long: Duration) {
+    /// The person opened a sign-in to `logins` for `id`, or typed in it: nothing is dialled over
+    /// them for this long, unless [`Self::sign_in_over`] says so sooner.
+    pub(super) fn sign_in_open(&self, id: &str, logins: &[String], for_long: Duration) {
         if let Some(keeper) = self.keeper.get() {
-            keeper.signing_in(id, since_1970() + for_long);
+            keeper.signing_in(id, logins.to_vec(), since_1970() + for_long);
         }
     }
 
