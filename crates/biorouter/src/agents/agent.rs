@@ -6006,6 +6006,19 @@ pub(super) struct TurnCeilings {
     next_token: AtomicU64,
 }
 
+/// The ceiling a turn opens with: the chat's model as the turn starts. For a turn that
+/// may run only as a public one it is also no more than the public sample that let the
+/// turn start, whatever the model has become since.
+fn opening_ceiling(
+    started_with: crate::privacy::CallCapability,
+    public_only: Option<crate::privacy::CallCapability>,
+) -> crate::privacy::CallCapability {
+    match public_only {
+        Some(public) => started_with.no_wider_than(public),
+        None => started_with,
+    }
+}
+
 /// One chat's running turn, in [`TurnCeilings`].
 struct RunningTurn {
     /// Which turn opened the entry.
@@ -14797,6 +14810,8 @@ impl Agent {
         // pre-fix diverge and every legacy row all land here.
         let privacy_row = self.binding_row(&session_config.id).await;
         let mut privacy_refusal: Option<String> = None;
+        // Read here, because the scope covers this opening and not the stream below.
+        let public_only = crate::privacy::next_turn::is_public_only();
         let mut public_only_ceiling: Option<crate::privacy::CallCapability> = None;
         // The turn's own account of what it ran on: the effective binding plus
         // the POST-ratchet classification, built once below and yielded near the
@@ -14955,11 +14970,13 @@ impl Agent {
             // since that caller was checked. Asked after the repair above, which can
             // change the model, and before the ratchet, so nothing is marked. The
             // sample that let the turn run also caps it, where its ceiling is opened
-            // below, so a switch that lands after this waits for the next turn.
-            if privacy_enforced
-                && privacy_refusal.is_none()
-                && crate::privacy::next_turn::is_public_only()
-            {
+            // below.
+            //
+            // The model the turn runs on is read again after this, so the question is
+            // asked again there (`public_only_turn_ended`): a switch that lands
+            // before the turn's first request ends the turn. One that lands after
+            // the loop pinned its model waits for the next turn.
+            if privacy_enforced && privacy_refusal.is_none() && public_only {
                 let sampled = crate::privacy::CallCapability::sample(&self.provider).await;
                 if sampled.tier().is_private() {
                     privacy_refusal = Some(crate::privacy::refusal::public_only_turn_refusal());
@@ -15099,10 +15116,7 @@ impl Agent {
         let started_with = crate::privacy::CallCapability::sample(&self.provider).await;
         let turn_ceiling_held = self.turn_ceilings.open(
             &session_config.id,
-            match public_only_ceiling {
-                Some(public) => started_with.no_wider_than(public),
-                None => started_with,
-            },
+            opening_ceiling(started_with, public_only_ceiling),
         );
 
         // A daemon restart drops the in-memory goal registry and its Stop-hook
@@ -15368,6 +15382,7 @@ impl Agent {
         // itself: no LLM loop, no tools, no compaction. Gate B above has run
         // (the bind is Gate A's); Gate H runs inside the decision service.
         if let Some(provider) = self.bound_decision_chat_provider().await {
+            let ended = boxed_off_frame(|| self.public_only_turn_ended(public_only)).await;
             let text = prompt_index
                 .and_then(|index| prestream_persisted.get(index))
                 .map(Message::as_concat_text)
@@ -15375,6 +15390,10 @@ impl Agent {
             return Ok(Box::pin(async_stream::try_stream! {
                 if let Some(published) = prestream_published {
                     yield published;
+                }
+                if let Some(ended) = ended {
+                    yield ended;
+                    return;
                 }
                 if let Some(pinned) = privacy_pinned {
                     yield pinned;
@@ -15550,9 +15569,16 @@ impl Agent {
             let final_conversation = if !needs_auto_compact {
                 stored_conversation
             } else {
+                // Read once, so the model that was asked about is the one that is sent
+                // the history.
+                let summarizer = self.provider().await?;
+                if let Some(ended) = boxed_off_frame(|| self.public_only_turn_ended(public_only)).await {
+                    yield ended;
+                    return;
+                }
                 // Names whichever bound fired: the share of the window, or the
                 // token ceiling a large window compacts at first.
-                let inline_msg = auto_compaction_notice(self.provider().await?.as_ref(), auto_compact_threshold);
+                let inline_msg = auto_compaction_notice(summarizer.as_ref(), auto_compact_threshold);
 
                 yield AgentEvent::Message(
                     inline_notice(inline_msg,)
@@ -15571,7 +15597,7 @@ impl Agent {
                 );
                 let usage_event_key = crate::session::session_manager::compaction_event_key();
                 self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::AutoCompaction);
-                match compact_messages(self.provider().await?.as_ref(), &conversation_to_compact, false).await {
+                match compact_messages(summarizer.as_ref(), &conversation_to_compact, false).await {
                     Ok((compacted_conversation, summarization_usage)) => {
                         let compacted_conversation = boxed_off_frame(|| self.with_saved_tool_outputs(
                             &session_config.id,
@@ -15667,11 +15693,30 @@ impl Agent {
             };
 
             // Boxed: this generator's frame sits under the whole agent loop (`reply`'s note).
-            let mut reply_stream = Box::pin(self.reply_internal(final_conversation, rewrite_basis, session_config, session, cancel_token, planning_signal, dictionary_pending.take())).await?;
+            let mut reply_stream = Box::pin(self.reply_internal(final_conversation, rewrite_basis, session_config, session, cancel_token, planning_signal, dictionary_pending.take(), public_only)).await?;
             while let Some(event) = reply_stream.next().await {
                 yield event?;
             }
         }))
+    }
+
+    /// How a turn that may run only as a public one (`privacy::next_turn::public_only`)
+    /// ends when the chat moved to a private model after Gate B let the turn start.
+    /// `None` for every other turn, and while the model is public.
+    ///
+    /// Asked after each read of the chat's model that comes before the turn's first
+    /// request, and of the slot, as every gate is (DR-33): `reply_provider` may be
+    /// the model alone.
+    async fn public_only_turn_ended(&self, public_only: bool) -> Option<AgentEvent> {
+        if !public_only {
+            return None;
+        }
+        let now = crate::privacy::CallCapability::sample(&self.provider).await;
+        (now.enforced() && now.tier().is_private()).then(|| {
+            AgentEvent::Message(
+                Message::assistant().with_text(crate::privacy::refusal::public_only_turn_refusal()),
+            )
+        })
     }
 
     /// Land one auto-compaction: swap the summarized history in under the store's
@@ -17537,6 +17582,7 @@ impl Agent {
         cancel_token: Option<CancellationToken>,
         planning_signal: Option<crate::agents::planning_gate::MultiStep>,
         dictionary_pending: Option<(String, u64)>,
+        public_only: bool,
     ) -> Result<BoxStream<'_, Result<AgentEvent>>> {
         let session_manager = self.config.session_manager.clone();
         let mut memory_scan_on_first_request = session.workflow.is_none()
@@ -17556,6 +17602,10 @@ impl Agent {
             Some(provider) => provider,
             None => self.provider().await?,
         };
+        // After the pin and before anything is sent.
+        if let Some(ended) = boxed_off_frame(|| self.public_only_turn_ended(public_only)).await {
+            return Ok(Box::pin(futures::stream::iter([Ok(ended)])));
+        }
         // DD-57: the chat extractor stamps this turn's messages and steers with the
         // chat's reach as this turn starts, pinned once here so a later change of the
         // slot never restamps them. The slot is what the privacy gates read (DR-33
@@ -34586,6 +34636,27 @@ mod gate_b_turn_tests {
         );
     }
 
+    /// Whatever the model has become since, a public-only turn opens with no more than
+    /// the public sample that let it start. Every other turn opens with its model's.
+    #[test]
+    fn a_public_only_turn_opens_with_no_more_than_the_sample_that_let_it_start() {
+        use crate::privacy::CallCapability;
+        let public = CallCapability::for_test_restricted();
+        let private = CallCapability::for_test(ProviderTier::Private, true);
+        for now in [public, private] {
+            assert_eq!(
+                opening_ceiling(now, Some(public)).tier(),
+                ProviderTier::Public
+            );
+            assert_eq!(opening_ceiling(now, None).tier(), now.tier());
+        }
+        let production = include_str!("agent.rs")
+            .split("mod gate_b_turn_tests")
+            .next()
+            .unwrap();
+        assert!(production.contains("opening_ceiling(started_with, public_only_ceiling)"));
+    }
+
     /// The same limit on a chat that is still on a public model changes nothing.
     #[tokio::test]
     async fn a_public_only_turn_runs_on_a_public_model() {
@@ -34604,6 +34675,156 @@ mod gate_b_turn_tests {
             reread(&manager(&agent), &s.id).await.privacy_tier,
             SessionClassification::Public
         );
+    }
+
+    /// The words a public-only turn ends on, when its chat moved to a private model.
+    fn ended_as_public_only(events: &[Result<AgentEvent>]) -> bool {
+        matches!(
+            events.last(),
+            Some(Ok(AgentEvent::Message(message)))
+                if message.as_concat_text() == crate::privacy::refusal::public_only_turn_refusal()
+        )
+    }
+
+    /// Nothing of a turn that ended before its first request is left behind but the
+    /// message that started it: no reply, and no mark on the chat.
+    async fn assert_no_reply_and_no_mark(sm: &SessionManager, id: &str) {
+        let row = sm.get_session(id, true).await.unwrap();
+        assert_eq!(row.privacy_tier, SessionClassification::Public);
+        let stored = row.conversation.unwrap();
+        assert!(
+            stored
+                .messages()
+                .iter()
+                .all(|message| message.role == rmcp::model::Role::User),
+            "{stored:?}"
+        );
+    }
+
+    /// The chat was moved to a private model after Gate B let a public-only turn
+    /// start and before its first request. The turn ends there. Once the turn has its
+    /// model, a switch waits for the next turn (`agent_mid_turn_switch_tests`).
+    #[tokio::test]
+    async fn a_public_only_turn_ends_when_the_model_becomes_private_before_its_first_request() {
+        for compaction_due in [false, true] {
+            let (_dir, agent, s) = agent_on(public_provider()).await;
+            let sm = manager(&agent);
+            if compaction_due {
+                for text in ["one", "two"] {
+                    sm.add_message(&s.id, &Message::user().with_text(text))
+                        .await
+                        .unwrap();
+                }
+                sm.update(&s.id)
+                    .total_tokens(Some(i32::MAX))
+                    .apply()
+                    .await
+                    .unwrap();
+            }
+            let stream = crate::privacy::next_turn::public_only(agent.reply(
+                Message::user().with_text("from another chat"),
+                cfg(&s),
+                None,
+            ))
+            .await
+            .unwrap();
+            let (private, completions) = counted("versa_azure", "gpt-5.5", ProviderTier::Private);
+            agent.update_provider(private, &s.id).await.unwrap();
+            let events = drain(stream).await;
+
+            assert_eq!(
+                completions.load(Ordering::SeqCst),
+                0,
+                "compaction due {compaction_due}: the turn reached the private model:\n{}",
+                rendered(&events)
+            );
+            assert!(
+                ended_as_public_only(&events),
+                "compaction due {compaction_due}:\n{}",
+                rendered(&events)
+            );
+            assert_no_reply_and_no_mark(&sm, &s.id).await;
+
+            // The person's own turn on the new model is not held to that limit.
+            drain(
+                agent
+                    .reply(Message::user().with_text("mine"), cfg(&s), None)
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert!(completions.load(Ordering::SeqCst) > 0);
+        }
+    }
+
+    /// The same when the model the chat moved to is a decision model, which answers
+    /// a prompt itself and never reaches the reply loop.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_public_only_turn_ends_when_the_chat_moves_to_a_private_decision_model() {
+        // A hook that holds the turn's opening after Gate B until the model has moved.
+        let work = TempDir::new().unwrap();
+        let (asked, go) = (work.path().join("asked"), work.path().join("go"));
+        std::fs::create_dir_all(work.path().join(".biorouter")).unwrap();
+        std::fs::write(
+            work.path().join(crate::hooks::config::PROJECT_HOOKS_FILE),
+            format!(
+                "hooks:\n  UserPromptSubmit:\n    - hooks:\n        - type: command\n          \
+                 command: \"touch '{}'; until [ -e '{}' ]; do sleep 0.05; done\"\n",
+                asked.display(),
+                go.display()
+            ),
+        )
+        .unwrap();
+        let mut config = AgentConfig::new(
+            Arc::new(SessionManager::new(work.path().join("store"))),
+            Arc::new(PermissionManager::new(work.path().join("store"))),
+            None,
+            BioRouterMode::Auto,
+        );
+        config.allow_project_hooks = Some(true);
+        let agent = Arc::new(Agent::with_config(config));
+        let sm = manager(&agent);
+        let s = sm
+            .create_session(
+                work.path().to_path_buf(),
+                "gate-b".to_string(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        agent
+            .update_provider(public_provider(), &s.id)
+            .await
+            .unwrap();
+
+        let (decision, completions) = counted(
+            crate::providers::decision::OLLAMA_DECISION_PROVIDER,
+            "clef-flash-9b",
+            ProviderTier::Private,
+        );
+        let opening = crate::privacy::next_turn::public_only(agent.reply(
+            Message::user().with_text("from another chat"),
+            cfg(&s),
+            None,
+        ));
+        let switch = async {
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                while !asked.exists() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("the hook runs after Gate B");
+            agent.update_provider(decision, &s.id).await.unwrap();
+            std::fs::write(&go, "").unwrap();
+        };
+        let (stream, ()) = tokio::join!(opening, switch);
+        let events = drain(stream.unwrap()).await;
+
+        assert!(ended_as_public_only(&events), "{}", rendered(&events));
+        assert_eq!(completions.load(Ordering::SeqCst), 0);
+        assert_no_reply_and_no_mark(&sm, &s.id).await;
     }
 
     #[tokio::test]

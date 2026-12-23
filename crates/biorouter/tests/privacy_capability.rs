@@ -326,7 +326,7 @@ const EXPECTED: &[Site] = &[
     Site {
         needle: "CallCapability::sample(",
         file: "crates/biorouter/src/agents/agent.rs",
-        count: 5,
+        count: 6,
         what: "(1) `reply`'s turn ceiling: the capability a turn starts with, sampled \
                right after Gate B's repair and ratchet. The reply loop pins the provider \
                a turn's requests run on for the whole turn, so a call on that turn is \
@@ -358,7 +358,11 @@ const EXPECTED: &[Site] = &[
                (5) Gate B's check on a turn that may run only as a public one \
                (`privacy::next_turn::public_only`), before the ratchet of (1) can mark \
                the chat: a private sample ends the turn, and a public one is kept as the \
-               most (1) may be, so the two samples cannot disagree in the turn's favour",
+               most (1) may be, so the two samples cannot disagree in the turn's favour. \
+               (6) `public_only_turn_ended`, which asks (5)'s question again for the same \
+               turns alone, after each read of the chat's model that comes before the \
+               turn's first request: the slot can move between Gate B and those reads, \
+               and a private sample ends the turn there with nothing sent",
     },
     Site {
         needle: "CallCapability::sample(",
