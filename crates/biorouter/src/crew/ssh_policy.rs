@@ -1135,14 +1135,16 @@ mod tests {
             ("Compression no", Some(WINDOWS_AGENT)),
             (named.as_str(), None),
         ] {
-            let asks: [(fn(&str) -> bool, bool); 2] =
-                [(|pipe| pipe == WINDOWS_AGENT, true), (|_| false, false)];
-            for (pipe_asks, no_agent) in asks {
+            for asks in [true, false] {
                 let root = fixture_tempdir();
                 let config = asking_config(root.path(), "gate-a", extra);
                 let args = ["-F".into(), config_argument(&config)];
                 let here = AgentsHere {
-                    pipe_asks,
+                    pipe_asks: if asks {
+                        |pipe| pipe == WINDOWS_AGENT
+                    } else {
+                        |_| false
+                    },
                     ..agents(auth_sock)
                 };
                 let route = read_unattended(&args, "target", root.path(), &here)
@@ -1150,7 +1152,7 @@ mod tests {
                     .unwrap();
                 assert_eq!(
                     route.args.contains(&"IdentityAgent=none".to_owned()),
-                    no_agent,
+                    asks,
                     "{extra}"
                 );
             }
