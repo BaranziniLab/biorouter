@@ -1611,8 +1611,13 @@ a subagent the caller started while it was public, where every write asks
 The message does not say which private chat sent it. A chat's title is written from its contents, so
 a private sender's title and id stay out of a message to a chat that is not private: out of its
 text, its stored provenance and the notice on the target's tab
-(`WorkspaceClient::caller_provenance`). The sender is private by its stored mark or by the model of
-this call, and a sender that cannot be read counts as private.
+(`WorkspaceClient::caller_provenance`). The notices that another agent changed the target's tools,
+cancelled its turn or stopped it leave the id out by the same rule. The sender is private by its
+stored mark or by the model of this call, and a sender that cannot be read counts as private.
+
+This holds for what is sent from 1.96.1 on. Stored messages are not rewritten: a message that a
+private chat sent into a public one before that version still names the private chat, and the public
+chat's model still receives it with the rest of the chat.
 
 **The matrix.** `✓` allowed · `✓!` allowed, first crossing requires approval showing the payload ·
 `✗` refused with a teaching message · `∅` omitted from results entirely. Nine columns became four:

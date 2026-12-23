@@ -195,7 +195,7 @@ When the projection exceeds `max_chars` it is cut and the reply appends `… [cl
 
 Writes into another conversation. Three modes with three different blast radii; every injection is provenance-stamped `MessageProvenance { kind: AgentInjection, from_session_id, from_session_name }` and the label is stored, so it survives reload.
 
-**A private chat is not named to a public one.** When the sender is private, by its stored mark or by the model it runs on, and the target is not, the message carries neither the sender's name nor its id: not in its text, not in the stored label, not in the notice on the target's tab. The kind stays `AgentInjection`, so the target still sees that another agent wrote it, and the transcript chip reads "Injected by another agent". A sender that cannot be read counts as private. A target that is not known to be private counts as not private. The same holds for the first prompt of a chat `workspace_open` creates.
+**A private chat is not named to a public one.** When the sender is private, by its stored mark or by the model it runs on, and the target is not, the message carries neither the sender's name nor its id: not in its text, not in the stored label, not in the notice on the target's tab. The kind stays `AgentInjection`, so the target still sees that another agent wrote it, and the transcript chip reads "Injected by another agent". A sender that cannot be read counts as private. A target that is not known to be private counts as not private. The same holds for the first prompt of a chat `workspace_open` creates, and for the notices `workspace_set_tools` and `workspace_close` post on the target's tab. A message sent before 1.96.1 is left as it was stored, with the name it carried.
 
 **Any conversation, not only a child.** The target may be a subagent this conversation spawned, a sibling, or a chat the user opened and this agent has never touched. Lineage is not a boundary — the write rule starts from `may_write` ⇔ `may_read`, so no write reaches a conversation this one may not already read in full. What *is* a boundary is the privacy tier: a public-capability chat is refused a private conversation under every verb, and is refused every write to a conversation whose next turn would run on a private model, even while that conversation is still marked public. A conversation that records no model counts as the configured default. And a private-capability chat writing into a public one raises a **first-crossing approval showing the exact payload**, once per (caller, target) pair, in every permission mode including Fully Automatic.
 
@@ -271,7 +271,7 @@ Two things about that contract are easy to get wrong:
 
 An `errored` turn is still an error result, and — exactly as while it travelled as a plain error — it neither reflects in the target's tab nor records the first-crossing pair; every other verdict does both, as the old success results did.
 
-Both `steer` and `turn` post a toast on the target's tab naming the calling conversation. The toast is a notice, not the message — the message itself arrives in the transcript through the session bus (see above).
+Both `steer` and `turn` post a toast on the target's tab naming the calling conversation, except a private one to a target that is not private (see above). The toast is a notice, not the message — the message itself arrives in the transcript through the session bus (see above).
 
 ### When to reach for it
 
@@ -324,7 +324,7 @@ Application then runs in order: extensions → skills → provider → knowledge
 
 The knowledge-base label reports what the **service stored**, not what was asked for, because the service may move the write target itself; echoing the request would teach the model a state the store does not hold.
 
-Every applied change also posts a toast on the target tab listing the labels.
+Every applied change also posts a toast on the target tab listing the labels and naming the calling session, by the same rule as a sent message.
 
 ### The always-confirm rule
 
@@ -364,11 +364,11 @@ Sends a `close_tab` frame. With no GUI attached it is a **stated no-op**, not an
 
 ### `scope: "turn"`
 
-Requires the daemon (`scope:"turn" requires the BioRouter daemon`). Calls `services.cancel_turn`, which is idempotent: a session with nothing in flight returns `Session {id} had no turn in flight (nothing to cancel).` as a success, not an error. A real cancellation returns `Cancelled turn {turn_id} on session {id}.` and posts a toast naming the calling session.
+Requires the daemon (`scope:"turn" requires the BioRouter daemon`). Calls `services.cancel_turn`, which is idempotent: a session with nothing in flight returns `Session {id} had no turn in flight (nothing to cancel).` as a success, not an error. A real cancellation returns `Cancelled turn {turn_id} on session {id}.` and posts a toast naming the calling session, by the same rule as a sent message.
 
 ### `scope: "agent"`
 
-Requires the daemon. Calls `services.stop_agent` (cancel plus evict). The **session record is kept** — this stops the running instance, it does not delete the conversation. Returns `Agent for session {id} stopped and evicted (session record kept).` and posts a toast.
+Requires the daemon. Calls `services.stop_agent` (cancel plus evict). The **session record is kept** — this stops the running instance, it does not delete the conversation. Returns `Agent for session {id} stopped and evicted (session record kept).` and posts the same kind of toast.
 
 ### When to reach for it
 

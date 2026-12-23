@@ -403,6 +403,16 @@ fn another_agent(provenance: &crate::conversation::message::MessageProvenance) -
     }
 }
 
+/// The sender's id as the notice of a change or a stop names it, after "another
+/// agent", or nothing when [`WorkspaceClient::caller_provenance`] did not name it.
+fn its_id(provenance: &crate::conversation::message::MessageProvenance) -> String {
+    provenance
+        .from_session_id
+        .as_deref()
+        .map(|sender| format!(" ({sender})"))
+        .unwrap_or_default()
+}
+
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]
 struct WorkspaceSetToolsParams {
     session_id: String,
@@ -2894,8 +2904,8 @@ impl WorkspaceClient {
     }
 
     /// The stamp on a message this conversation's agent puts in another one, and
-    /// the only source of the sender's name in its text and in the notice on the
-    /// target's tab.
+    /// the only source of the sender's name in its text and in every notice this
+    /// conversation leaves on the target's tab, a change's and a stop's included.
     ///
     /// Issue #56: a conversation's title and id are part of it, so a private
     /// sender is not named to a target that is not private. The kind stays
@@ -3733,10 +3743,14 @@ impl WorkspaceClient {
         // §5 autonomous-mode visibility: every change surfaces on the target tab.
         // (The always-confirm inspector, Task 10, has already run for the
         // security-relevant subset — this toast is what covers the rest.)
+        let provenance = self
+            .caller_provenance(caller_session_id, cap, write_target)
+            .await;
         self.notify_target(
             &args.session_id,
             format!(
-                "Tools changed by another agent ({caller_session_id}): {}{toast_skill_notices}",
+                "Tools changed by another agent{}: {}{toast_skill_notices}",
+                its_id(&provenance),
                 applied.join(", ")
             ),
         )
@@ -4691,10 +4705,11 @@ impl WorkspaceClient {
             self.refuse_unless_direct_subagent_child(caller_session_id, &args.session_id)
                 .await?;
         }
-        // The target's classification is not needed here: `workspace_close`
-        // carries no payload, so there is nothing for a first crossing to
-        // disclose.
-        self.refuse_unless_writable(cap, &args.session_id, caller_session_id)
+        // `workspace_close` carries no payload, so there is nothing for a first
+        // crossing to disclose. The target's classification says only whether the
+        // notice on its tab may name the caller.
+        let target = self
+            .refuse_unless_writable(cap, &args.session_id, caller_session_id)
             .await?;
         let services = workspace_services::get();
         let background = background_subagent_for(caller_session_id, &args.session_id);
@@ -4739,9 +4754,10 @@ impl WorkspaceClient {
                         return Err("scope:\"turn\" requires the BioRouter daemon".into())
                     }
                 };
+                let provenance = self.caller_provenance(caller_session_id, cap, target).await;
                 self.notify_target(
                     &args.session_id,
-                    format!("Turn cancelled by another agent ({caller_session_id})."),
+                    format!("Turn cancelled by another agent{}.", its_id(&provenance)),
                 )
                 .await;
                 Ok(vec![Content::text(reply)])
@@ -4770,9 +4786,10 @@ impl WorkspaceClient {
                     return Err("scope:\"agent\" requires the BioRouter daemon".into());
                 };
                 services.stop_agent(&args.session_id).await?;
+                let provenance = self.caller_provenance(caller_session_id, cap, target).await;
                 self.notify_target(
                     &args.session_id,
-                    format!("Agent stopped by another agent ({caller_session_id})."),
+                    format!("Agent stopped by another agent{}.", its_id(&provenance)),
                 )
                 .await;
                 Ok(vec![Content::text(format!(

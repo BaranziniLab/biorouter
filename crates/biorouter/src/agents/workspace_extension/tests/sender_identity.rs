@@ -3,7 +3,8 @@
 //! A chat's title and id are part of that chat. When a private chat sends to one
 //! that is not private, the message says an agent sent it and nothing else about
 //! the sender: not in the text the other model reads, not in the stored stamp, not
-//! in the notice on the target's tab. Every other pair is named as it always was.
+//! in the notice on the target's tab. A change to the target's tools and a stop leave
+//! only a notice, and it says no more. Every other pair is named as it always was.
 
 use super::*;
 use crate::agents::agent::TurnId;
@@ -15,6 +16,18 @@ use crate::session::session_manager::SessionType;
 
 const SENDER: &str = "Sender chat with a telling title";
 const PAYLOAD: &str = "use the log scale";
+
+/// Every way one chat's agent acts on another without sending it text: the notice on
+/// the target's tab, before and after the place where the sender is named.
+const ACTS: [(&str, &str, &str); 3] = [
+    (
+        "tools",
+        "Tools changed by another agent",
+        ": +skill:single-cell",
+    ),
+    ("turn", "Turn cancelled by another agent", "."),
+    ("agent", "Agent stopped by another agent", "."),
+];
 
 /// Every way one chat's agent puts text into another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +93,54 @@ fn mentions(text: &str, id: &str) -> bool {
         .any(|rest| !rest.starts_with(|next: char| next.is_ascii_digit()))
 }
 
+/// The targets record no model, so the configured one is what their next turn runs
+/// on. It is public, or a public caller could not write to them at all.
+fn a_public_default() -> std::collections::HashMap<String, String> {
+    std::collections::HashMap::from([
+        (ANNOUNCE_ONLY_KEY.to_string(), "false".to_string()),
+        ("BIOROUTER_PROVIDER".to_string(), "openai".to_string()),
+        ("BIOROUTER_MODEL".to_string(), "gpt-4o-mini".to_string()),
+    ])
+}
+
+/// Do one of [`ACTS`] to `target` and collect the notices drawn on its tab.
+async fn notices_of(
+    c: &WorkspaceClient,
+    act: &str,
+    caller: &str,
+    cap: CallCapability,
+    target: &str,
+) -> Vec<String> {
+    let services = FakeServices::with_gui(true).busy(target).install();
+    let (tool, args) = match act {
+        "tools" => (
+            "workspace_set_tools",
+            json!({ "session_id": target, "add_skills": ["single-cell"] }),
+        ),
+        scope => (
+            "workspace_close",
+            json!({ "session_id": target, "scope": scope }),
+        ),
+    };
+    let result = crate::config::with_config_overrides(
+        a_public_default(),
+        call_as(
+            c,
+            tool,
+            args,
+            crate::agents::mcp_client::McpMeta::new(caller.to_string(), cap),
+        ),
+    )
+    .await;
+    crate::workspace_services::clear_test_override();
+    assert_ne!(result.is_error, Some(true), "{act}: {}", text_of(&result));
+    services
+        .notify_frames()
+        .iter()
+        .map(|f| f["message"].as_str().unwrap_or_default().to_string())
+        .collect()
+}
+
 /// Send [`PAYLOAD`] through `door` and collect what arrived in `target`.
 async fn deliver(
     c: &WorkspaceClient,
@@ -131,15 +192,8 @@ async fn deliver(
             }}),
         ),
     };
-    // The targets record no model, so the configured one is what their next turn
-    // runs on. It is public, or a public caller could not write to them at all.
-    let overrides = std::collections::HashMap::from([
-        (ANNOUNCE_ONLY_KEY.to_string(), "false".to_string()),
-        ("BIOROUTER_PROVIDER".to_string(), "openai".to_string()),
-        ("BIOROUTER_MODEL".to_string(), "gpt-4o-mini".to_string()),
-    ]);
     let result = crate::config::with_config_overrides(
-        overrides,
+        a_public_default(),
         call_as(
             c,
             tool,
@@ -297,6 +351,35 @@ async fn a_private_sender_is_not_named_to_a_public_chat() {
     }
 }
 
+/// The same for a change to the target's tools and for a stop. The person is still
+/// told what happened, in a whole sentence.
+#[tokio::test]
+#[serial_test::serial(workspace_services)]
+async fn a_private_sender_is_not_named_in_the_notice_of_a_change_or_a_stop() {
+    let c = client();
+    for (marked_private, model) in [
+        (Some(true), ProviderTier::Private),
+        (Some(true), ProviderTier::Public),
+        (Some(false), ProviderTier::Private),
+        // A row that cannot be read could be a private chat's.
+        (None, ProviderTier::Public),
+    ] {
+        for (act, said, rest) in ACTS {
+            let sender = match marked_private {
+                Some(private) => chat(&c, SENDER, private).await,
+                None => unique_id("no-such-sender"),
+            };
+            let target = chat(&c, "target", false).await;
+            let cap = CallCapability::for_test(model, true);
+            assert_eq!(
+                notices_of(&c, act, &sender, cap, &target).await,
+                vec![format!("{said}{rest}")],
+                "{act}, marked private: {marked_private:?}, model {model:?}"
+            );
+        }
+    }
+}
+
 /// A sender whose row cannot be read could be private, so it is not named either.
 #[tokio::test]
 #[serial_test::serial(workspace_services)]
@@ -432,6 +515,32 @@ async fn every_other_pair_names_its_sender_as_before() {
                     got.notices
                 );
             }
+        }
+    }
+}
+
+/// And in the notice of a change or a stop, which carries the sender's id.
+#[tokio::test]
+#[serial_test::serial(workspace_services)]
+async fn every_other_pair_is_named_in_the_notice_of_a_change_or_a_stop_as_before() {
+    use ProviderTier::{Private, Public};
+    let c = client();
+    // (sender private, its model, target private, tiers on)
+    for (from_private, model, to_private, enforced) in [
+        (false, Public, false, true),
+        (true, Private, true, true),
+        (true, Private, false, false),
+        (false, Public, true, false),
+    ] {
+        for (act, said, rest) in ACTS {
+            let sender = chat(&c, SENDER, from_private).await;
+            let target = chat(&c, "target", to_private).await;
+            let cap = CallCapability::for_test(model, enforced);
+            assert_eq!(
+                notices_of(&c, act, &sender, cap, &target).await,
+                vec![format!("{said} ({sender}){rest}")],
+                "{act}, {from_private} on {model:?} to {to_private}, enforced {enforced}"
+            );
         }
     }
 }
