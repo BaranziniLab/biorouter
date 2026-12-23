@@ -41,7 +41,7 @@ The direct API adapter sends adaptive thinking and the binding-control beta for 
 
 While a chat on your main Anthropic key waits, for example for a long command or a background job, Biorouter sends its last request again about every four minutes. The repeat asks for no output and keeps Anthropic's prompt cache from expiring, so the next real request costs less. Each repeat is billed to your key and counted in the chat's usage, and the repeats stop when another one would cost more than it saves.
 
-There is no setting for this. It does not happen on Claude Code, Amazon Bedrock, a custom address, or an added account such as `anthropic@work`.
+This happens only at **Normal** effort, which is the default, and only after a reply that used the cache. It does not happen at **Quick** or **Deep** effort, on Claude Code, Amazon Bedrock, a custom address, or an added account such as `anthropic@work`. There is no setting for it.
 
 ## Related documentation
 

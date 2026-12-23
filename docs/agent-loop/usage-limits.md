@@ -175,8 +175,8 @@ Other spending doors follow the same rule:
   be reached, is counted the same way, as a side call on the chat (`SideCall::GateJudge`),
   and is not stopped either. So is a decision whose model is under a chat provider's name
   (`side:decision:<row id>`, `SideCall::Decision`), once per decision row.
-- **Prompt cache repeats.** While a chat on your Anthropic key waits, Biorouter
-  [repeats its last request](../providers/anthropic-models.md#keeping-the-prompt-cache-during-long-waits)
+- **Prompt cache repeats.** While a chat on your main Anthropic key waits at Normal effort,
+  Biorouter [repeats its last request](../providers/anthropic-models.md#keeping-the-prompt-cache-during-long-waits)
   to keep the prompt cache. Each repeat is counted as a side call (`SideCall::CacheRefresh`).
   None is sent once the chat or the month is at its limit.
 - **Workflow generation.** The model call that turns a chat into a workflow is added to

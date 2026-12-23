@@ -287,7 +287,7 @@ the site does not describe yet.
 | Package icons for skills and extensions | v1.96.1 | The icon a skill, bundle or extension ships, the plain mark when it has none, and `biorouter icon check`. | Not on the site yet. Only a workflow's `icon` field is on the Workflows page. |
 | Skill bundles as one row | v1.96.1 | A bundle as one row with one switch, Claude Code and Codex plugin folders as bundles, and several links into one folder as one bundle. | Not on the site yet. |
 | Empty replies, right-click on a word, table rows | v1.96.1 | That an empty reply says so and why, that a right-click with nothing selected selects the word under the pointer, and that a table shows 12 rows in the answer and 50 in the side panel, with a filter from 13 rows. | Not on the site yet. The Models and providers page says an empty reply is asked for once more and a second one ends the turn with a note. |
-| Prompt cache during long waits | v1.96.1 | That Biorouter repeats the last request about every four minutes while a chat on your own Anthropic key waits, and stops when that would cost more than it saves. | Not on the site yet. The guide is `docs/providers/anthropic-models.md`. |
+| Prompt cache during long waits | v1.96.1 | That Biorouter repeats the last request about every four minutes while a chat on your main Anthropic key waits at Normal effort, and stops when that would cost more than it saves. | Not on the site yet. The guide is `docs/providers/anthropic-models.md`. |
 
 ## Related documentation
 
