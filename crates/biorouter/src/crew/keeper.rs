@@ -1969,6 +1969,32 @@ impl State {
         hold
     }
 
+    /// Hold `scopes` for `kind`. `missed` came while the dial that ran into it was out.
+    fn hold_all(
+        &mut self,
+        scopes: Vec<Scope>,
+        kind: Kind,
+        missed: Option<By>,
+        now: Duration,
+        saved: &Saved,
+    ) {
+        let pace = self.pace;
+        for scope in scopes {
+            let before = match &scope {
+                Scope::Login(login) => saved.logins.get(login).map_or(0, |l| l.silent),
+                _ => 0,
+            };
+            let hold = self.hold(scope, kind, now);
+            if kind.refused() {
+                hold.event_from = now + pace.refused_apart;
+            }
+            if kind == Kind::Silent && before == 0 {
+                hold.due = Some(now + pace.silent_rest);
+            }
+            hold.event = missed.filter(|by| kind.woken_by(*by));
+        }
+    }
+
     /// Take in how a dial of `id` ended.
     #[allow(clippy::too_many_arguments)]
     fn settle(
@@ -2065,65 +2091,11 @@ impl State {
                 let passed = passed.min(stops.len());
                 self.release(&stops[..passed], By::Sibling);
                 self.link(id).by = By::Timer;
-                let stopped_at = stops.get(passed).or(stops.last());
-                let named = tried.named.as_deref().and_then(|name| {
-                    let name = bare_host(name);
-                    let rest = stops.iter().skip(passed);
-                    rest.clone()
-                        .find(|stop| stop.host.eq_ignore_ascii_case(name))
-                });
-                let link_scope = || Scope::Link(id.into());
-                let scopes: Vec<Scope> = match kind {
-                    Kind::SignInNeeded | Kind::KeyRefused => {
-                        // With no name and every host passed, any of them may have refused.
-                        let refused: Vec<&Stop> = match named.or(stops.get(passed)) {
-                            Some(stop) => vec![stop],
-                            None => stops.iter().collect(),
-                        };
-                        if !by_person {
-                            record.fact = Fact::Refused(
-                                refused
-                                    .iter()
-                                    .map(|stop| (stop.login.clone(), stop.server.clone()))
-                                    .collect(),
-                                at,
-                            );
-                        }
-                        refused
-                            .iter()
-                            .map(|stop| Scope::Login(stop.login.clone()))
-                            .collect()
-                    }
-                    _ => match (kind.holds(), named.or(stopped_at)) {
-                        (Holds::Server, Some(stop)) => {
-                            if kind == Kind::ClosedEarly && !by_person {
-                                record.fact = Fact::Closed(stop.server.clone(), at);
-                            }
-                            vec![Scope::Server(stop.server.clone())]
-                        }
-                        (Holds::Login, Some(stop)) => {
-                            if !by_person {
-                                record.fact = Fact::Silent(stop.login.clone(), at);
-                            }
-                            vec![Scope::Login(stop.login.clone())]
-                        }
-                        _ => vec![link_scope()],
-                    },
-                };
-                for scope in scopes {
-                    let before = match &scope {
-                        Scope::Login(login) => saved.logins.get(login).map_or(0, |l| l.silent),
-                        _ => 0,
-                    };
-                    let hold = self.hold(scope, kind, now);
-                    if kind.refused() {
-                        hold.event_from = now + pace.refused_apart;
-                    }
-                    if kind == Kind::Silent && before == 0 {
-                        hold.due = Some(now + pace.silent_rest);
-                    }
-                    hold.event = missed.filter(|by| kind.woken_by(*by));
+                let (scopes, fact) = stopped(id, kind, &stops, passed, tried.named.as_deref(), at);
+                if !by_person {
+                    record.fact = fact;
                 }
+                self.hold_all(scopes, kind, missed, now, saved);
             }
         }
         // Letting go of the holds it shares with others counted it as one of them.
@@ -2330,6 +2302,50 @@ impl Link {
             .flat_map(Route::logins)
             .map(str::to_owned)
             .collect()
+    }
+}
+
+/// What holds the next dial of `id`, which got past `passed` of `stops` and then ran into
+/// `kind`, and what to write down about it. `named` is the host that `ssh` named, if it did.
+fn stopped(
+    id: &str,
+    kind: Kind,
+    stops: &[Stop],
+    passed: usize,
+    named: Option<&str>,
+    at: u64,
+) -> (Vec<Scope>, Fact) {
+    let mut rest = stops.iter().skip(passed);
+    let next = rest.clone().next();
+    let named = named
+        .map(bare_host)
+        .and_then(|name| rest.find(|stop| stop.host.eq_ignore_ascii_case(name)));
+    if matches!(kind, Kind::SignInNeeded | Kind::KeyRefused) {
+        // With no name and every host passed, any of them may have refused.
+        let refused: Vec<&Stop> = match named.or(next) {
+            Some(stop) => vec![stop],
+            None => stops.iter().collect(),
+        };
+        let whom = refused
+            .iter()
+            .map(|stop| (stop.login.clone(), stop.server.clone()));
+        let logins = refused.iter().map(|stop| Scope::Login(stop.login.clone()));
+        return (logins.collect(), Fact::Refused(whom.collect(), at));
+    }
+    match (kind.holds(), named.or(next).or(stops.last())) {
+        (Holds::Server, Some(stop)) => {
+            let fact = if kind == Kind::ClosedEarly {
+                Fact::Closed(stop.server.clone(), at)
+            } else {
+                Fact::Nothing
+            };
+            (vec![Scope::Server(stop.server.clone())], fact)
+        }
+        (Holds::Login, Some(stop)) => (
+            vec![Scope::Login(stop.login.clone())],
+            Fact::Silent(stop.login.clone(), at),
+        ),
+        _ => (vec![Scope::Link(id.into())], Fact::Nothing),
     }
 }
 
