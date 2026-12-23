@@ -32237,7 +32237,7 @@
         "properties": {
           "accepted_public_model": {
             "type": "boolean",
-            "description": "Issue #56. Did the person decide that this schedule, which belongs to\nprivate work, runs on a public model from now on?\n\n`Some(true)` comes from [`Scheduler::accept_public_model`] alone: the\ndaemon's routes ask for it after a resume or a save that carried the\nperson's own proof, and it records only when the schedule's runs would be\nrefused without it ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a\nchat, an approval card and a caller that states a private model never\nrecord it.\n\n`None` decides nothing, and such a run is refused. It is what every row\nwritten before this field reads as, and every row an older program wrote\nagain.",
+            "description": "Issue #56. Did the person decide that this schedule, which belongs to\nprivate work, runs on a public model from now on?\n\n`Some(true)` comes from [`Scheduler::accept_public_model`] alone: the\ndaemon's routes ask for it after a resume or a save that carried the\nperson's own proof, and it records only when the last run was refused and the\nnext one would be too ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a\nchat, an approval card and a caller that states a private model never\nrecord it.\n\n`None` decides nothing, and such a run is refused. It is what every row\nwritten before this field reads as, and every row an older program wrote\nagain.",
             "nullable": true
           },
           "armed_with_private_reach": {

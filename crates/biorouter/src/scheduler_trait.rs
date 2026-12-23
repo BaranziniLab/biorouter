@@ -100,11 +100,21 @@ pub trait SchedulerTrait: Send + Sync {
     ) -> Result<(), SchedulerError> {
         self.update_schedule(sched_id, new_cron).await
     }
-    /// The person resumed or saved this schedule again, on their own proof: record
-    /// that its runs may use a public model, when that is what they were waiting for
-    /// (`ScheduledJob::accepted_public_model`), and clear the refusal this answers. The
-    /// default records nothing, and such a run stays refused.
+    /// The person resumed or saved this schedule again, on their own proof. When its last
+    /// run was refused, this answers it: record that its runs may use a public model, if
+    /// that is what they need (`ScheduledJob::accepted_public_model`), and clear the
+    /// refusal. When no run was refused, record nothing. The default records nothing, and
+    /// such a run stays refused.
     async fn accept_public_model(&self, _id: &str) -> Result<(), SchedulerError> {
+        Ok(())
+    }
+    /// A run was refused before it was started. Keep the reason on the schedule, as a run
+    /// refused when it starts does (`ScheduledJob::last_error`). The default keeps nothing.
+    async fn record_refusal(
+        &self,
+        _id: &str,
+        _refusal: &'static str,
+    ) -> Result<(), SchedulerError> {
         Ok(())
     }
 }

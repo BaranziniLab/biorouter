@@ -420,8 +420,8 @@ pub struct ScheduledJob {
     ///
     /// `Some(true)` comes from [`Scheduler::accept_public_model`] alone: the
     /// daemon's routes ask for it after a resume or a save that carried the
-    /// person's own proof, and it records only when the schedule's runs would be
-    /// refused without it ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a
+    /// person's own proof, and it records only when the last run was refused and the
+    /// next one would be too ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a
     /// chat, an approval card and a caller that states a private model never
     /// record it.
     ///
@@ -2464,12 +2464,14 @@ impl Scheduler {
     /// model, a chat and an approval card could reach the schedule, and none of them
     /// is the person saying where private work may go.
     ///
-    /// Records nothing for a schedule that would run as it is, so a private schedule
-    /// resumed while its model is private is still refused if that model later turns
-    /// public. A schedule that is gone has nothing to record.
+    /// Records nothing unless the last run was refused ([`last_run_was_refused`]). Until
+    /// one is, nobody has told the person that private work would use a public model, so a
+    /// resume or a new time decides nothing about it. Nor for a schedule that would run as
+    /// it is, so a private schedule resumed while its model is private is still refused if
+    /// that model later turns public. A schedule that is gone has nothing to record.
     ///
-    /// A refusal the last run ended with is cleared, because it asks for the resume or
-    /// the save this is, and the next run can be a day away.
+    /// The refusal is cleared, because it asks for the resume or the save this is, and the
+    /// next run can be a day away.
     pub async fn accept_public_model(&self, sched_id: &str) -> Result<(), SchedulerError> {
         self.sync_if_unknown(sched_id).await;
         let job = self
@@ -2481,26 +2483,50 @@ impl Scheduler {
         let Some(job) = job else {
             return Ok(());
         };
-        let accepted = waits_for_the_person(&job, &self.session_manager).await;
-        if !accepted && !last_run_was_refused(&job) {
+        if !last_run_was_refused(&job) {
             return Ok(());
         }
-        let record = move |job: &mut ScheduledJob| {
+        let accepted = waits_for_the_person(&job, &self.session_manager).await;
+        self.edit_row(sched_id, move |job| {
             if accepted {
                 job.accepted_public_model = Some(true);
             }
             if last_run_was_refused(job) {
                 job.last_error = None;
             }
-        };
+        })
+        .await
+    }
+
+    /// A run was refused before it was started ([`scheduled_run_preflight`]). Keep the
+    /// reason on the schedule, as a run refused when it starts does, so that the page
+    /// shows it and the person's resume or save answers it
+    /// ([`Self::accept_public_model`]).
+    pub async fn record_refusal(
+        &self,
+        sched_id: &str,
+        refusal: &'static str,
+    ) -> Result<(), SchedulerError> {
+        self.edit_row(sched_id, move |job| {
+            job.last_error = Some(refusal.to_string());
+        })
+        .await
+    }
+
+    /// Make `edit` to a schedule in the file and in memory, wherever it still is.
+    async fn edit_row(
+        &self,
+        sched_id: &str,
+        edit: impl Fn(&mut ScheduledJob) + Copy + Send + 'static,
+    ) -> Result<(), SchedulerError> {
         let _sync = self.file_sync.lock().await;
         let id = sched_id.to_string();
         persist_change(&self.storage_path, move |list| {
-            Ok(edit_job(list, &id, record))
+            Ok(edit_job(list, &id, edit))
         })
         .await?;
         if let Some((_, job)) = self.jobs.lock().await.get_mut(sched_id) {
-            record(job);
+            edit(job);
         }
         Ok(())
     }
@@ -2801,7 +2827,8 @@ async fn scheduled_run_model(
 
 /// Does this schedule belong to private work?
 ///
-/// A schedule no chat made does not. One a chat made does when any of these holds:
+/// A schedule no chat made does not, whatever its earlier runs were: it runs on the
+/// default model, and always has. One a chat made does when any of these holds:
 ///
 /// * that chat is private;
 /// * that chat is gone, and whoever last armed the schedule could reach private
@@ -2863,8 +2890,9 @@ async fn run_tier_before_building(
     (!saved_address).then_some(tier)
 }
 
-/// Would a run of `job` started now be refused for [`SCHEDULED_RUN_PRIVATE_WORK`],
-/// so that the person's resume or save is the decision it asks for?
+/// Would a run of `job` started now be refused for [`SCHEDULED_RUN_PRIVATE_WORK`]?
+/// Asked after a refusal, so that the person's resume or save records only a decision
+/// the next run needs.
 async fn waits_for_the_person(job: &ScheduledJob, session_manager: &SessionManager) -> bool {
     if job.accepted_public_model == Some(true)
         || !belongs_to_private_work(job, session_manager).await
@@ -3801,6 +3829,10 @@ impl SchedulerTrait for Scheduler {
 
     async fn accept_public_model(&self, id: &str) -> Result<(), SchedulerError> {
         self.accept_public_model(id).await
+    }
+
+    async fn record_refusal(&self, id: &str, refusal: &'static str) -> Result<(), SchedulerError> {
+        self.record_refusal(id, refusal).await
     }
 }
 
@@ -7463,7 +7495,7 @@ mod armed_standing_tests {
     }
 
     /// The person's decision is recorded through the trait object too, and only on
-    /// a schedule that is waiting for it.
+    /// a schedule whose last run was refused and whose next one would be.
     #[tokio::test]
     async fn the_scheduler_records_the_persons_decision_through_its_trait_object() {
         let temp_dir = tempdir().unwrap();
@@ -7475,25 +7507,29 @@ mod armed_standing_tests {
         .await
         .unwrap();
         let workflow = create_test_workflow(temp_dir.path(), "trait-accepted");
-        let mut job = dormant_job("trait-accepted", &workflow);
-        job.creator_session_id = Some("20000101_1".to_string());
-        job.armed_with_private_reach = Some(true);
-        scheduler.add_scheduled_job(job, false).await.unwrap();
-        for (provider, recorded) in [("versa_azure", None), ("anthropic", Some(true))] {
+        for (id, refused, provider, recorded) in [
+            ("nothing-was-refused", false, "anthropic", None),
+            ("a-private-default", true, "versa_azure", None),
+            ("a-public-default", true, "anthropic", Some(true)),
+        ] {
+            let mut job = dormant_job(id, &workflow);
+            job.creator_session_id = Some("20000101_1".to_string());
+            job.armed_with_private_reach = Some(true);
+            job.last_error = refused.then(|| SCHEDULED_RUN_PRIVATE_WORK.to_string());
+            scheduler.add_scheduled_job(job, false).await.unwrap();
             crate::config::with_config_overrides(
                 HashMap::from([
                     ("BIOROUTER_PROVIDER".to_string(), provider.to_string()),
                     ("BIOROUTER_MODEL".to_string(), "probe-model".to_string()),
                 ]),
-                scheduler.accept_public_model("trait-accepted"),
+                scheduler.accept_public_model(id),
             )
             .await
             .unwrap();
-            assert_eq!(
-                jobs_on_disk(&storage_path)[0].accepted_public_model,
-                recorded,
-                "default {provider}"
-            );
+            let stored = jobs_on_disk(&storage_path);
+            let job = stored.iter().find(|job| job.id == id).unwrap();
+            assert_eq!(job.accepted_public_model, recorded, "{id}");
+            assert_eq!(job.last_error, None, "{id}");
         }
         scheduler.accept_public_model("no-such-job").await.unwrap();
     }

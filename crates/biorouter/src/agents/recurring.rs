@@ -707,6 +707,11 @@ impl Agent {
                 )
                 .await
                 {
+                    // The refusal asks the person to resume the schedule or save it again,
+                    // and that press answers a refusal the schedule holds.
+                    if let Err(error) = scheduler.record_refusal(rest, refusal).await {
+                        tracing::warn!("could not record why '{rest}' was not started: {error}");
+                    }
                     return Ok(Some(
                         Message::assistant()
                             .with_text(format!("`{rest}` was not started. {refusal}")),
@@ -1356,6 +1361,35 @@ mod standing_tests {
         );
         let job = only_job(&chat.scheduler).await;
         assert!(!job.currently_running && job.last_error.is_none() && job.run_count == 0);
+    }
+
+    /// A run `/schedule run` could not start leaves its reason on the schedule, as a run
+    /// that was refused does. The Scheduler page shows it there, and the person's press on
+    /// that page is taken as the answer to it.
+    #[tokio::test]
+    async fn a_schedule_run_that_was_refused_leaves_the_reason_on_the_schedule() {
+        use crate::scheduler::SCHEDULED_RUN_PRIVATE_WORK;
+        let chat = chat(Some(ProviderTier::Private)).await;
+        let creator = row(&chat, Some("openai"), true).await;
+        seed(&chat, "task-work", &creator, false).await;
+
+        let reply = say(&chat, "/schedule run task-work").await;
+        assert!(reply.contains(SCHEDULED_RUN_PRIVATE_WORK), "{reply}");
+        let refused = job(&chat, "task-work").await.unwrap();
+        assert!(!refused.currently_running && refused.last_attempt.is_none());
+        assert_eq!(
+            refused.last_error.as_deref(),
+            Some(SCHEDULED_RUN_PRIVATE_WORK)
+        );
+
+        // What the page's Save does with the person's own proof.
+        chat.scheduler
+            .accept_public_model("task-work")
+            .await
+            .unwrap();
+        let decided = job(&chat, "task-work").await.unwrap();
+        assert_eq!(decided.accepted_public_model, Some(true));
+        assert_eq!(decided.last_error, None);
     }
 
     /// The sentence every list ends with in a chat that is not on a private

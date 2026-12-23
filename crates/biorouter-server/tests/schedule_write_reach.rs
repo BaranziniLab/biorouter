@@ -946,6 +946,19 @@ async fn a_schedules_private_work_is_changed_only_by_a_caller_that_could_reach_i
         ),
     ] {
         let expected = if method == "PUT" { 200 } else { 204 };
+        // The person, before a run was refused: nothing is asked yet, so nothing is
+        // decided.
+        probe
+            .admitted(label, method, uri, body.clone(), &[PROOF], expected)
+            .await;
+        let early = probe
+            .job(id)
+            .await
+            .and_then(|job| job.accepted_public_model);
+        probe.check(
+            early.is_none(),
+            format!("{label} before any refusal recorded {early:?}"),
+        );
         // A timer's run, and the person's Run now, which decides nothing.
         let unattended = state.scheduler().run_now(id).await;
         probe.check(

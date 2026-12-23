@@ -351,6 +351,12 @@ async fn run(job: ScheduledJob, settings: &HashMap<String, String>) -> Result<St
         .expect("the run does not panic")
 }
 
+/// `job` after a run of it ended with `result`, as the scheduler records it.
+fn after_the_run(mut job: ScheduledJob, result: &Result<String>) -> ScheduledJob {
+    RunCompletion::from_result(result, Utc::now()).apply(&mut job);
+    job
+}
+
 /// The refusal a run ended with, when it was one.
 fn refusal(result: &Result<String>) -> Option<&'static str> {
     result
@@ -679,11 +685,10 @@ async fn the_persons_decision_lets_private_work_run_and_survives_a_restart() {
             .unwrap();
         }
         assert_eq!(stored().accepted_public_model, None, "{label}");
-        assert_eq!(
-            refusal(&run(stored(), &model.settings).await),
-            Some(REFUSED),
-            "{label}"
-        );
+        let refused = run(stored(), &model.settings).await;
+        assert_eq!(refusal(&refused), Some(REFUSED), "{label}");
+        let (jobs, running) = (&scheduler.jobs, &scheduler.running_tasks);
+        assert!(record_run_completion(&file, jobs, running, &id, &refused, false).await);
 
         // The person, after the refusal.
         crate::config::with_config_overrides(
@@ -717,6 +722,102 @@ async fn the_persons_decision_lets_private_work_run_and_survives_a_restart() {
             "{label}"
         );
     }
+}
+
+/// The person who resumes a schedule, or saves it to change its time, before any run of
+/// it was refused has been told nothing and has decided nothing. The next run is
+/// refused, and the press after that is the decision.
+#[tokio::test(flavor = "current_thread")]
+async fn a_press_before_a_run_was_refused_decides_nothing() {
+    let model = DefaultModel::public().await;
+    for (label, maker, armed, earlier) in private_work() {
+        for resume in [true, false] {
+            let label = format!("{label}, resume {resume}");
+            let mut fixture = Fixture::new(maker, armed, earlier).await;
+            fixture.job.paused = resume;
+            for job in fixture.pressed_by_the_person(&model.settings).await {
+                assert_eq!(job.accepted_public_model, None, "{label}");
+                fixture.job = job;
+            }
+            let sent = model.requests().await;
+            let refused = fixture.run(&model.settings).await;
+            assert_eq!(refusal(&refused), Some(REFUSED), "{label}: {refused:?}");
+            assert_eq!(model.requests().await, sent, "{label}: something was sent");
+            assert!(fixture.chats_started().await.is_empty(), "{label}");
+
+            fixture.job = after_the_run(fixture.job, &refused);
+            fixture.job.paused = resume;
+            fs::remove_file(fixture.dir.path().join("schedule.json")).unwrap();
+            for job in fixture.pressed_by_the_person(&model.settings).await {
+                assert_eq!(job.accepted_public_model, Some(true), "{label}");
+                assert_eq!(job.last_error, None, "{label}");
+                fixture.job = job;
+            }
+            let result = fixture.run(&model.settings).await;
+            assert!(result.is_ok(), "{label}: {result:?}");
+        }
+    }
+}
+
+/// The reason a run was refused stays on the schedule until the press that answers it:
+/// a new time, a change another process makes to the file, and a restart keep it. A
+/// later run that fails for another reason replaces it, and then the page does not ask
+/// for a press and a press decides nothing. The next refused run asks again.
+#[tokio::test]
+async fn a_refusal_is_kept_until_the_press_that_answers_it() {
+    let fixture = Fixture::new(Maker::PrivateOnAPublicModel, Some(true), None).await;
+    let id = fixture.job.id.clone();
+    let file = fixture.dir.path().join("schedule.json");
+    let open = || async {
+        Scheduler::new(file.clone(), Arc::new(SessionManager::instance()))
+            .await
+            .unwrap()
+    };
+    let stored = || -> ScheduledJob {
+        serde_json::from_str::<Vec<ScheduledJob>>(&fs::read_to_string(&file).unwrap())
+            .unwrap()
+            .remove(0)
+    };
+    let daemon = open().await;
+    daemon
+        .add_scheduled_job(fixture.job.clone(), false)
+        .await
+        .unwrap();
+    assert!(daemon.run_now(&id).await.is_err());
+    assert_eq!(stored().last_error.as_deref(), Some(REFUSED));
+
+    // Another reason takes its place, and that reason is not one a press answers.
+    let away = fixture.dir.path().join("away.yaml");
+    fs::rename(&fixture.job.source, &away).unwrap();
+    assert!(daemon.run_now(&id).await.is_err());
+    let other = stored().last_error;
+    assert!(other.is_some() && other.as_deref() != Some(REFUSED));
+    daemon.accept_public_model(&id).await.unwrap();
+    assert_eq!(stored().last_error, other);
+    assert_eq!(stored().accepted_public_model, None);
+    fs::rename(&away, &fixture.job.source).unwrap();
+
+    // A run another process started, a new time, here and there, and a restart.
+    assert!(open().await.run_now(&id).await.is_err());
+    daemon
+        .update_schedule(&id, "0 0 0 2 1 *".to_string())
+        .await
+        .unwrap();
+    let other_process = open().await;
+    other_process
+        .update_schedule(&id, "0 0 0 3 1 *".to_string())
+        .await
+        .unwrap();
+    daemon.sync_with_file().await.unwrap();
+    for scheduler in [&daemon, &open().await] {
+        let job = scheduler.list_scheduled_jobs().await.remove(0);
+        assert_eq!(job.cron, "0 0 0 3 1 *");
+        assert_eq!(job.last_error.as_deref(), Some(REFUSED));
+    }
+
+    daemon.accept_public_model(&id).await.unwrap();
+    assert_eq!(stored().accepted_public_model, Some(true));
+    assert_eq!(stored().last_error, None);
 }
 
 /// An address on this machine that counts what connects to it and never answers.
@@ -1036,6 +1137,7 @@ async fn the_person_clears_a_schedule_refused_for_its_providers_name() {
                 assert_eq!(refusal(&refused), Some(want), "{label}: {refused:?}");
                 assert_eq!(model.requests().await, sent, "{label}: something was sent");
                 assert!(fixture.chats_started().await.is_empty(), "{label}");
+                fixture.job = after_the_run(fixture.job, &refused);
 
                 for job in fixture.pressed_by_the_person(&model.settings).await {
                     fixture.job = job;
@@ -1087,6 +1189,7 @@ async fn the_persons_press_takes_back_the_refusal_it_answers() {
             fixture.job.last_error = Some("the provider did not answer".to_string());
             for job in fixture.pressed_by_the_person(&model.settings).await {
                 assert_eq!(job.last_error, fixture.job.last_error, "{label}");
+                assert_eq!(job.accepted_public_model, None, "{label}");
             }
         }
     }

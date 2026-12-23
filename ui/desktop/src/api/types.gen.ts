@@ -8432,8 +8432,8 @@ export type ScheduledJob = {
      *
      * `Some(true)` comes from [`Scheduler::accept_public_model`] alone: the
      * daemon's routes ask for it after a resume or a save that carried the
-     * person's own proof, and it records only when the schedule's runs would be
-     * refused without it ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a
+     * person's own proof, and it records only when the last run was refused and the
+     * next one would be too ([`SCHEDULED_RUN_PRIVATE_WORK`]). A timer, a Run now, a
      * chat, an approval card and a caller that states a private model never
      * record it.
      *
