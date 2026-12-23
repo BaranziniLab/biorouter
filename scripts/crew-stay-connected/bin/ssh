@@ -1,0 +1,41 @@
+#!/usr/bin/perl
+# The "ssh" the Biorouter under test finds first on its PATH. It writes one line for each dial,
+# "time pid kind workspace", and becomes the real ssh, so the pid stays the ssh's own. It never
+# writes an address, a user or an argument. The hop to a jump host is started by the real ssh and
+# does not come through here: the jump host's own log counts those.
+use strict;
+use warnings;
+use Time::HiRes ();
+use Fcntl qw(:flock);
+
+my $real = $ENV{CREW_SC_REAL_SSH} || '/usr/bin/ssh';
+my @args = @ARGV;
+
+# A throwaway profile always passes "IdentityAgent=none" and then "IdentitiesOnly=yes". The run
+# with an agent needs the agent back, so exactly that one is taken out and any other is kept.
+if ($ENV{CREW_SC_KEEP_AGENT}) {
+    for my $i (0 .. $#args - 3) {
+        if ($args[$i] eq '-o' && $args[$i + 1] eq 'IdentityAgent=none'
+            && $args[$i + 2] eq '-o' && $args[$i + 3] eq 'IdentitiesOnly=yes') {
+            splice @args, $i, 2;
+            last;
+        }
+    }
+}
+
+my $kind = '';
+if (!grep { $_ eq '-G' || $_ eq '-O' || $_ eq '-V' } @args) {
+    my $last = $args[-1] // '';
+    $kind = $last =~ /biorouter-crew bridge / ? 'bridge'
+          : (grep { $_ eq '-M' || $_ eq 'ControlMaster=yes' } @args) ? 'signin'
+          : 'other';
+    my ($workspace) = $last =~ /--workspace-id ([0-9a-f-]{36})/;
+    if (my $log = $ENV{CREW_SC_DIAL_LOG}) {
+        if (open my $out, '>>', $log) {
+            flock $out, LOCK_EX;
+            printf $out "%.3f %d %s %s\n", Time::HiRes::time(), $$, $kind, $workspace // '-';
+            close $out;
+        }
+    }
+}
+exec { $real } $real, @args or die "ssh wrapper: cannot run the real ssh\n";
