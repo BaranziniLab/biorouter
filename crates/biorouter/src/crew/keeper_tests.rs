@@ -1,0 +1,1247 @@
+//! The keeper with a made-up network and a clock that tests move. Tokio's paused time jumps from
+//! one timer to the next, so a week of tries takes milliseconds, and the wall clock follows it
+//! unless a test sets it.
+
+use super::*;
+use crate::crew::stay_connected::{Change, Choice};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use tokio::time::Instant;
+
+const SECOND: Duration = Duration::from_secs(1);
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+struct FakeClock {
+    began: Instant,
+    /// How far the wall clock was set, in milliseconds, and the forward steps alone.
+    set: AtomicI64,
+    skipped: AtomicI64,
+}
+
+impl FakeClock {
+    fn new() -> Self {
+        Self {
+            began: Instant::now(),
+            set: AtomicI64::new(0),
+            skipped: AtomicI64::new(0),
+        }
+    }
+    fn step(&self, by_ms: i64) {
+        self.set.fetch_add(by_ms, Ordering::SeqCst);
+        self.skipped.fetch_add(by_ms.max(0), Ordering::SeqCst);
+    }
+    /// Time that passed for a server: a step back takes none away, and a step forward is what a
+    /// sleep looks like.
+    fn passed(&self) -> Duration {
+        self.began.elapsed() + Duration::from_millis(self.skipped.load(Ordering::SeqCst) as u64)
+    }
+}
+
+impl Clock for FakeClock {
+    fn now(&self) -> Duration {
+        let real = Duration::from_secs(1_766_400_000) + self.began.elapsed();
+        Duration::from_millis((real.as_millis() as i64 + self.set.load(Ordering::SeqCst)) as u64)
+    }
+}
+
+/// The choice file without a disk.
+#[derive(Default)]
+struct Memory {
+    saved: Mutex<Saved>,
+    broken: AtomicBool,
+}
+
+impl Store for Memory {
+    fn read(&self) -> Arc<Saved> {
+        Arc::new(self.saved.lock().unwrap().clone())
+    }
+    fn change(&self, edit: &mut dyn FnMut(&mut Saved)) -> Result<()> {
+        let mut saved = self.saved.lock().unwrap();
+        let mut next = saved.clone();
+        edit(&mut next);
+        anyhow::ensure!(!self.broken.load(Ordering::SeqCst), "the disk is full");
+        *saved = next;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Host {
+    Works,
+    Dead,
+    Closes,
+    Refuses,
+    Silent,
+    NoBroker,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ending {
+    Running,
+    Cancelled,
+    Crashed,
+    Got(Result<(), Kind>),
+}
+
+#[derive(Clone, Debug)]
+struct Dialled {
+    id: String,
+    by: By,
+    /// `user@host` for each host on the route.
+    route: Vec<String>,
+    began: Duration,
+    ended: Duration,
+    ending: Ending,
+    /// The host that ended it.
+    at: String,
+    wanted: bool,
+    /// Which run of the service made it.
+    service: u32,
+    /// The clock or the network changed meanwhile.
+    disturbed: bool,
+}
+
+/// Every server there is, and every dial that reached one.
+struct World {
+    clock: Arc<FakeClock>,
+    store: Arc<dyn Store>,
+    routes: Mutex<BTreeMap<String, Vec<String>>>,
+    hosts: Mutex<HashMap<String, Host>>,
+    dials: Mutex<Vec<Dialled>>,
+    service: Mutex<u32>,
+    local: Mutex<u8>,
+    verified: AtomicBool,
+    sign_in_ended: AtomicBool,
+}
+
+fn host_of(login: &str) -> &str {
+    login.rsplit_once('@').map_or(login, |(_, host)| host)
+}
+
+/// Notes how a dial ended also when its future is dropped.
+struct Noted<'a>(&'a World, usize, u64);
+
+impl Drop for Noted<'_> {
+    fn drop(&mut self) {
+        let dial = &mut self.0.dials.lock().unwrap()[self.1];
+        dial.ended = self.0.clock.passed();
+        dial.disturbed = self.2 != self.0.surroundings();
+        if dial.ending == Ending::Running {
+            dial.ending = Ending::Cancelled;
+        }
+    }
+}
+
+impl World {
+    /// Changes with each clock step and each network.
+    fn surroundings(&self) -> u64 {
+        self.clock.set.load(Ordering::SeqCst) as u64 ^ u64::from(*self.local.lock().unwrap()) << 56
+    }
+    fn set(&self, host: &str, does: Host) {
+        self.hosts.lock().unwrap().insert(host.into(), does);
+    }
+    fn does(&self, login: &str) -> Host {
+        let hosts = self.hosts.lock().unwrap();
+        hosts.get(host_of(login)).copied().unwrap_or(Host::Works)
+    }
+    fn dials(&self) -> Vec<Dialled> {
+        self.dials.lock().unwrap().clone()
+    }
+    fn count(&self) -> usize {
+        self.dials.lock().unwrap().len()
+    }
+    async fn until(&self, done: impl Fn(&[Dialled]) -> bool) {
+        let until = Instant::now() + DAY;
+        while !done(&self.dials()) {
+            assert!(Instant::now() < until, "it never happened");
+            tokio::time::sleep(SECOND).await;
+        }
+    }
+    /// Wait until the next dial has ended.
+    async fn next_failure(&self) {
+        let before = self.count();
+        let ended = |dial: &Dialled| dial.ending != Ending::Running;
+        self.until(|dials| dials.get(before).is_some_and(ended))
+            .await;
+    }
+}
+
+#[async_trait]
+impl Dialler for World {
+    async fn route(&self, id: &str) -> Result<Route, Kind> {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let route = self.routes.lock().unwrap()[id].clone();
+        Ok(Route {
+            stops: route
+                .iter()
+                .map(|login| Stop {
+                    host: host_of(login).into(),
+                    server: host_of(login).into(),
+                    login: login.clone(),
+                })
+                .collect(),
+            needs_sign_in: false,
+            over_sign_in: false,
+            verified: self.verified.load(Ordering::SeqCst),
+        })
+    }
+
+    async fn dial(&self, id: &str, route: &Route, _: u64, by: By) -> Tried {
+        let logins: Vec<String> = route.logins().map(str::to_owned).collect();
+        let now = self.clock.passed();
+        let at = {
+            let mut dials = self.dials.lock().unwrap();
+            dials.push(Dialled {
+                id: id.into(),
+                by,
+                route: logins.clone(),
+                began: now,
+                ended: Duration::MAX,
+                ending: Ending::Running,
+                at: String::new(),
+                wanted: self.store.read().wants(id),
+                service: *self.service.lock().unwrap(),
+                disturbed: false,
+            });
+            dials.len() - 1
+        };
+        let _noted = Noted(self, at, self.surroundings());
+        let mut tried = Tried::worked();
+        tried.sign_in_ended = self.sign_in_ended.load(Ordering::SeqCst);
+        for login in &logins {
+            let (takes, result) = match self.does(login) {
+                Host::Works => (300, Ok(())),
+                Host::Dead => (30_000, Err(Kind::NoPath)),
+                Host::Closes => (200, Err(Kind::ClosedEarly)),
+                Host::Refuses => (500, Err(Kind::KeyRefused)),
+                Host::Silent => (45_000, Err(Kind::Silent)),
+                Host::NoBroker => (500, Err(Kind::BrokerDown)),
+            };
+            self.dials.lock().unwrap()[at].at = login.clone();
+            tokio::time::sleep(Duration::from_millis(takes)).await;
+            tried.result = result;
+            if result.is_err() {
+                break;
+            }
+            tried.passed += 1;
+        }
+        self.dials.lock().unwrap()[at].ending = Ending::Got(tried.result);
+        tried
+    }
+}
+
+impl Addresses for World {
+    fn local_for(&self, _: Option<IpAddr>) -> Option<IpAddr> {
+        Some(IpAddr::from([192, 0, 2, *self.local.lock().unwrap()]))
+    }
+}
+
+/// One computer: its choice file, its clock, and the Biorouter service running now.
+struct Bench {
+    clock: Arc<FakeClock>,
+    store: Arc<dyn Store>,
+    world: Arc<World>,
+    keeper: Arc<Keeper>,
+    seed: u64,
+}
+
+impl Bench {
+    /// Workspaces the person wants, each with the logins of its route. The first was up last.
+    fn new(workspaces: &[(&str, &[&str])]) -> Self {
+        let memory = Memory::default();
+        for (at, (id, _)) in workspaces.iter().enumerate() {
+            let choice = Choice {
+                wanted: true,
+                up_at: Some(1_000 - at as u64),
+                ..Choice::default()
+            };
+            let mut saved = memory.saved.lock().unwrap();
+            saved.connections.insert((*id).into(), choice);
+        }
+        Self::on(Arc::new(memory), workspaces, 1)
+    }
+
+    fn on(store: Arc<dyn Store>, workspaces: &[(&str, &[&str])], seed: u64) -> Self {
+        let clock = Arc::new(FakeClock::new());
+        let routes = workspaces.iter().map(|(id, route)| {
+            let route = route.iter().map(|login| (*login).to_owned()).collect();
+            ((*id).to_owned(), route)
+        });
+        let world = Arc::new(World {
+            clock: clock.clone(),
+            store: store.clone(),
+            routes: Mutex::new(routes.collect()),
+            hosts: Mutex::default(),
+            dials: Mutex::default(),
+            service: Mutex::new(0),
+            local: Mutex::new(1),
+            verified: AtomicBool::new(true),
+            sign_in_ended: AtomicBool::new(false),
+        });
+        let keeper = service(&store, &world, seed);
+        Self {
+            clock,
+            store,
+            world,
+            keeper,
+            seed,
+        }
+    }
+
+    /// The service is started again, after it was stopped in the usual way or not.
+    async fn restart(&mut self, crash: bool) {
+        if crash {
+            let (mut state, _) = self.keeper.state();
+            state.stopped = true;
+            for link in state.links.values() {
+                if let Stage::Trying(this) = &link.stage {
+                    this.task.abort();
+                }
+            }
+        } else {
+            self.keeper.stop().await;
+        }
+        // The dials end with it.
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let run = *self.world.service.lock().unwrap();
+        for dial in self.world.dials.lock().unwrap().iter_mut() {
+            let just_now = dial.ended.saturating_add(Duration::from_millis(2));
+            let cut = dial.ending == Ending::Cancelled && just_now > self.clock.passed();
+            if crash && dial.service == run && cut {
+                dial.ending = Ending::Crashed;
+            }
+        }
+        *self.world.service.lock().unwrap() += 1;
+        self.seed += 1;
+        self.keeper = service(&self.store, &self.world, self.seed);
+    }
+
+    /// The person presses Connect, and it ends like this.
+    fn person_connects(&self, id: &str, tried: &Tried) {
+        let route = self.world.routes.lock().unwrap()[id].clone();
+        let route = Route {
+            stops: route
+                .iter()
+                .map(|login| Stop {
+                    host: host_of(login).into(),
+                    server: host_of(login).into(),
+                    login: login.clone(),
+                })
+                .collect(),
+            needs_sign_in: false,
+            over_sign_in: false,
+            verified: self.world.verified.load(Ordering::SeqCst),
+        };
+        self.choose(id, true);
+        let generation = self.keeper.take_over(id);
+        assert!(self
+            .keeper
+            .settle(id, generation, Some(route), tried, By::Person));
+    }
+
+    fn choose(&self, id: &str, wanted: bool) {
+        let edit = &mut |saved: &mut Saved| {
+            let choice = saved.connections.entry(id.into()).or_default();
+            choice.wanted = wanted;
+            choice.ended = None;
+        };
+        self.store.change(edit).unwrap();
+    }
+
+    fn state_of(&self, id: &str) -> LinkState {
+        self.keeper.view(id).state
+    }
+}
+
+fn service(store: &Arc<dyn Store>, world: &Arc<World>, seed: u64) -> Arc<Keeper> {
+    let keeper = Keeper::start(Parts {
+        store: store.clone(),
+        dialler: world.clone(),
+        clock: world.clock.clone(),
+        addresses: world.clone(),
+        pace: Pace::default(),
+        seed,
+    });
+    keeper.keep_all();
+    keeper
+}
+
+/// The time from the end of each dial to the start of the next.
+fn gaps(dials: &[Dialled]) -> Vec<Duration> {
+    dials
+        .windows(2)
+        .map(|pair| pair[1].began - pair[0].ended)
+        .collect()
+}
+
+fn about(gap: Duration, wanted: Duration) -> bool {
+    (wanted.mul_f64(0.8)..=wanted.mul_f64(1.2) + 2 * SECOND).contains(&gap)
+}
+
+/// The most of `times` within any `window`.
+fn most_in(times: &[Duration], window: Duration) -> usize {
+    (0..times.len())
+        .map(|from| {
+            let end = times[from] + window;
+            times[from..].iter().take_while(|at| **at < end).count()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+const EVENTS: [By; 5] = [By::Wake, By::Network, By::App, By::Crew, By::Request];
+
+async fn minutes(minutes: u32) {
+    tokio::time::sleep(minutes * MINUTE).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dead_server_is_tried_for_a_week_at_five_minutes() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    bench.world.set("lab", Host::Dead);
+    tokio::time::sleep(7 * DAY).await;
+    let gaps = gaps(&bench.world.dials());
+    for (gap, wanted) in gaps.iter().zip([20, 60, 180]) {
+        assert!(about(*gap, Duration::from_secs(wanted)), "{gap:?}");
+    }
+    for gap in &gaps[3..] {
+        assert!(about(*gap, 5 * MINUTE), "{gap:?}");
+    }
+    // To the last minute of the week, and not one more often.
+    let tries = bench.world.count();
+    assert!((1_600..2_000).contains(&tries), "{tries}");
+    assert_eq!(bench.state_of("a"), LinkState::Retrying);
+
+    bench.world.set("lab", Host::Works);
+    minutes(6).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn gaps_carry_jitter() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    bench.world.set("lab", Host::Dead);
+    tokio::time::sleep(DAY).await;
+    let late = &gaps(&bench.world.dials())[3..];
+    let (least, most) = (late.iter().min().unwrap(), late.iter().max().unwrap());
+    assert!(*least < Duration::from_secs(255), "{least:?}");
+    assert!(*most > Duration::from_secs(345), "{most:?}");
+    let distinct: HashSet<_> = late.iter().collect();
+    assert!(distinct.len() > late.len() / 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn closed_connections_stay_under_three_in_ten_minutes() {
+    let workspaces = ["a", "b", "c", "d", "e"].map(|id| (id, &["me@lab"][..]));
+    let bench = Bench::new(&workspaces);
+    bench.world.set("lab", Host::Closes);
+    // By itself: 2, 4, 8, then 10 minutes, and 30 after two hours, without end.
+    tokio::time::sleep(DAY).await;
+    let dials = bench.world.dials();
+    for (gap, wanted) in gaps(&dials).iter().zip([2, 4, 8, 10, 10]) {
+        assert!(about(*gap, wanted * MINUTE), "{gap:?}");
+    }
+    let late: Vec<_> = dials.into_iter().filter(|d| d.began > 3 * HOUR).collect();
+    assert!((30..60).contains(&late.len()), "{}", late.len());
+    for gap in gaps(&late) {
+        assert!(about(gap, 30 * MINUTE), "{gap:?}");
+    }
+    // However often something happens here.
+    for second in 0..6 * 60 {
+        let by = EVENTS[second % EVENTS.len()];
+        bench.keeper.event(by, About::Everything);
+        tokio::time::sleep(10 * SECOND).await;
+    }
+    let closed: Vec<Duration> = bench.world.dials().iter().map(|d| d.ended).collect();
+    assert_eq!(most_in(&closed, 10 * MINUTE), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn ten_workspaces_on_a_dead_server_cost_one_dial_at_a_time() {
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let bench = Bench::new(&ids.map(|id| (id, &["me@lab"][..])));
+    bench.world.set("lab", Host::Dead);
+    minutes(60).await;
+    let dials = bench.world.dials();
+    for pair in dials.windows(2) {
+        assert!(pair[0].ended <= pair[1].began, "{pair:?}");
+    }
+    // As many as one workspace would make.
+    assert!((10..=16).contains(&dials.len()), "{}", dials.len());
+    // Then all of them, without waiting for a turn each.
+    bench.world.set("lab", Host::Works);
+    minutes(7).await;
+    for id in ids {
+        assert_eq!(bench.state_of(id), LinkState::Connected, "{id}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reachable_server_does_not_wait_behind_nine_silent_ones() {
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    let logins: Vec<String> = ids.iter().map(|id| format!("me@{id}.lab")).collect();
+    let routes: Vec<[&str; 1]> = logins.iter().map(|login| [login.as_str()]).collect();
+    let mut workspaces: Vec<(&str, &[&str])> = ids
+        .iter()
+        .zip(&routes)
+        .map(|(id, route)| (*id, &route[..]))
+        .collect();
+    workspaces.push(("fine", &["me@fine.lab"]));
+    let bench = Bench::new(&workspaces);
+    for login in &logins {
+        bench.world.set(host_of(login), Host::Silent);
+    }
+    tokio::time::sleep(25 * SECOND).await;
+    assert_eq!(bench.state_of("fine"), LinkState::Connected);
+    // Nor did they all start at once.
+    let begun: Vec<Duration> = bench.world.dials().iter().map(|d| d.began).collect();
+    assert_eq!(most_in(&begun, 9 * SECOND), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn twenty_silent_servers_never_cost_more_than_twelve_dials_at_once() {
+    let ids: Vec<String> = (10..30).map(|n| format!("w{n}")).collect();
+    let logins: Vec<String> = ids.iter().map(|id| format!("me@{id}.lab")).collect();
+    let routes: Vec<[&str; 1]> = logins.iter().map(|login| [login.as_str()]).collect();
+    let workspaces: Vec<(&str, &[&str])> = ids
+        .iter()
+        .zip(&routes)
+        .map(|(id, route)| (id.as_str(), &route[..]))
+        .collect();
+    let bench = Bench::new(&workspaces);
+    for login in &logins {
+        bench.world.set(host_of(login), Host::Silent);
+    }
+    let mut most = 0;
+    for _ in 0..90 {
+        tokio::time::sleep(SECOND).await;
+        let dials = bench.world.dials();
+        let running = dials.iter().filter(|dial| dial.ending == Ending::Running);
+        most = most.max(running.count());
+    }
+    assert_eq!(most, 12);
+    let dials = bench.world.dials();
+    assert_eq!(dials.len(), 20);
+    for pair in dials.windows(2) {
+        assert!(pair[1].began - pair[0].began >= Duration::from_millis(500));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_silent_login_is_tried_once_more_then_waits() {
+    let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["me@lab"])]);
+    bench.world.set("lab", Host::Silent);
+    for turn in 0..3 * 24 * 60 {
+        let by = EVENTS[turn % EVENTS.len()];
+        bench.keeper.event(by, About::Everything);
+        minutes(1).await;
+    }
+    let dials = bench.world.dials();
+    assert_eq!(dials.len(), 2, "{dials:?}");
+    assert!(gaps(&dials)[0] >= 10 * MINUTE);
+    for id in ["a", "b"] {
+        let view = bench.keeper.view(id);
+        assert_eq!(view.state, LinkState::NeedsYou, "{id}");
+        assert_eq!(view.reason, Some(Kind::Silent), "{id}");
+        assert_eq!(view.next_try, None, "{id}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_connect_leaves_a_silent_login_one_try() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    bench.world.set("lab", Host::Silent);
+    minutes(60).await;
+    assert_eq!(bench.world.count(), 2);
+
+    // The person answers it once. After the next drop it is asked once, not twice.
+    bench.person_connects("a", &Tried::worked());
+    minutes(30).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    bench.keeper.dropped("a");
+    minutes(5).await;
+    assert_eq!(bench.world.count(), 3);
+    assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+    tokio::time::sleep(DAY).await;
+    assert_eq!(bench.world.count(), 3);
+
+    // One that was only stuck is normal again after that one try.
+    bench.person_connects("a", &Tried::worked());
+    bench.world.set("lab", Host::Works);
+    minutes(30).await;
+    bench.keeper.dropped("a");
+    minutes(1).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    assert_eq!(bench.store.read().logins.get("me@lab"), None);
+}
+
+/// A choice file on disk, with every one of `workspaces` wanted.
+fn on_disk(dir: &tempfile::TempDir, workspaces: &[&str]) -> Arc<dyn Store> {
+    let store = StayConnected::new(dir.path().join("crew"));
+    for id in workspaces {
+        store.choose(id, Change::Want).unwrap();
+    }
+    Arc::new(store)
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_refused_budget_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bench = Bench::on(on_disk(&dir, &["a"]), &[("a", &["me@lab"])], 1);
+    bench.world.set("lab", Host::Refuses);
+    for restart in 0..30 {
+        bench.keeper.event(By::App, About::Everything);
+        minutes(7).await;
+        bench.restart(restart % 2 == 0).await;
+    }
+    minutes(1).await;
+    let dials = bench.world.dials();
+    assert_eq!(dials.len(), 2, "{dials:?}");
+    assert!(gaps(&dials)[0] >= 20 * MINUTE);
+    assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+    // The next day there is room for one more, and the last start still waits for it.
+    tokio::time::sleep(DAY).await;
+    let dials = bench.world.dials();
+    assert_eq!(dials.len(), 3, "{dials:?}");
+    assert!(dials[2].began - dials[0].ended >= DAY);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dial_cut_by_a_crash_counts_as_a_silence() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bench = Bench::on(on_disk(&dir, &["a"]), &[("a", &["me@lab"])], 1);
+    bench.world.set("lab", Host::Silent);
+    // A service that stops in the usual way takes its mark back.
+    tokio::time::sleep(20 * SECOND).await;
+    bench.restart(false).await;
+    tokio::time::sleep(20 * SECOND).await;
+    assert_eq!(bench.world.count(), 2);
+
+    // One that is killed cannot.
+    bench.restart(true).await;
+    minutes(9).await;
+    assert_eq!(bench.world.count(), 2);
+    minutes(5).await;
+    let dials = bench.world.dials();
+    assert_eq!(dials.len(), 3, "{dials:?}");
+    assert!(dials[2].began - dials[1].began >= 10 * MINUTE);
+    tokio::time::sleep(DAY).await;
+    assert_eq!(bench.world.count(), 3);
+    assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_services_share_one_refused_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let bench = Bench::on(
+        on_disk(&dir, &["a", "b"]),
+        &[("a", &["me@lab"]), ("b", &["me@lab"])],
+        1,
+    );
+    bench.world.set("lab", Host::Refuses);
+    // Another process: its own copy of the file and its own memory.
+    let store: Arc<dyn Store> = Arc::new(StayConnected::new(dir.path().join("crew")));
+    let other = service(&store, &bench.world, 2);
+    for _ in 0..12 * 23 {
+        for keeper in [&bench.keeper, &other] {
+            keeper.event(By::Crew, About::Everything);
+        }
+        minutes(5).await;
+    }
+    let dials = bench.world.dials();
+    assert_eq!(dials.len(), 2, "{dials:?}");
+    assert!(gaps(&dials)[0] >= 20 * MINUTE);
+    for keeper in [&bench.keeper, &other] {
+        assert_eq!(keeper.view("a").state, LinkState::NeedsYou);
+        assert_eq!(keeper.view("b").state, LinkState::NeedsYou);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_jump_host_holds_every_workspace_behind_it() {
+    let bench = Bench::new(&[
+        ("a", &["me@gate", "me@one"]),
+        ("b", &["me@gate", "me@two"]),
+        ("c", &["me@gate", "me@three"]),
+        ("other", &["me@four"]),
+    ]);
+    bench.world.set("gate", Host::Refuses);
+    tokio::time::sleep(2 * DAY).await;
+    let behind = |dial: &&Dialled| dial.id != "other";
+    assert_eq!(bench.world.dials().iter().filter(behind).count(), 1);
+    for id in ["a", "b", "c"] {
+        let view = bench.keeper.view(id);
+        assert_eq!(view.state, LinkState::NeedsYou, "{id}");
+        assert_eq!(view.reason, Some(Kind::KeyRefused), "{id}");
+    }
+    assert_eq!(bench.state_of("other"), LinkState::Connected);
+
+    // The person signs in for one of them.
+    bench.world.set("gate", Host::Works);
+    bench.keeper.signed_in("b", true);
+    tokio::time::sleep(5 * SECOND).await;
+    for id in ["a", "b", "c"] {
+        assert_eq!(bench.state_of(id), LinkState::Connected, "{id}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_early_event_runs_when_the_limit_allows() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    bench.world.set("lab", Host::Refuses);
+    minutes(5).await;
+    assert_eq!(bench.world.count(), 1);
+    // Too early for a login that was just refused, and not forgotten.
+    bench.keeper.event(By::App, About::Everything);
+    minutes(14).await;
+    assert_eq!(bench.world.count(), 1);
+    minutes(3).await;
+    let dials = bench.world.dials();
+    assert_eq!(dials.len(), 2);
+    assert_eq!(dials[1].by, By::App);
+    assert!(gaps(&dials)[0] >= 20 * MINUTE);
+
+    // A server that cannot be reached is tried when something changes, four times in ten
+    // minutes; the fifth runs when the first is ten minutes old.
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    bench.world.set("lab", Host::Dead);
+    minutes(30).await;
+    let before = bench.world.count();
+    for _ in 0..8 {
+        bench.keeper.event(By::Network, About::Link("a".into()));
+        tokio::time::sleep(35 * SECOND).await;
+    }
+    let early = |dials: &[Dialled]| -> Vec<Duration> {
+        let dials = dials[before..].iter().filter(|dial| dial.by == By::Network);
+        dials.map(|dial| dial.began).collect()
+    };
+    assert_eq!(early(&bench.world.dials()).len(), 4);
+    minutes(15).await;
+    let dials = early(&bench.world.dials());
+    assert!(most_in(&dials, 10 * MINUTE) <= 4, "{dials:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_clock_set_back_delays_no_try() {
+    for does in [Host::Dead, Host::Closes] {
+        let bench = Bench::new(&[("a", &["me@lab"])]);
+        bench.world.set("lab", does);
+        minutes(50).await;
+        let before = bench.world.count();
+        bench.clock.step(-30 * DAY.as_millis() as i64);
+        minutes(60).await;
+        let dials = bench.world.dials();
+        assert!(dials.len() >= before + 4, "{does:?}: {}", dials.len());
+        for gap in &gaps(&dials)[before - 1..] {
+            assert!(*gap <= 12 * MINUTE + 2 * SECOND, "{does:?}: {gap:?}");
+        }
+    }
+}
+
+/// A link that keeps breaking takes the workspace's places for this account, so it does not get
+/// a new first try each time.
+#[tokio::test(start_paused = true)]
+async fn a_short_life_keeps_the_gap() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    let until = Instant::now() + 10 * MINUTE;
+    while Instant::now() < until {
+        tokio::time::sleep(10 * SECOND).await;
+        bench.keeper.dropped("a");
+    }
+    let flapping = bench.world.count();
+    assert!((3..8).contains(&flapping), "{flapping}");
+
+    minutes(10).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    let before = bench.world.count();
+    bench.keeper.dropped("a");
+    tokio::time::sleep(SECOND).await;
+    assert_eq!(bench.world.count(), before + 1);
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_person_does_ends_a_dial_and_its_result() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    bench.world.set("lab", Host::Silent);
+    tokio::time::sleep(20 * SECOND).await;
+    bench.choose("a", false);
+    let generation = bench.keeper.take_over("a");
+    tokio::time::sleep(SECOND).await;
+    assert_eq!(bench.world.dials()[0].ending, Ending::Cancelled);
+    assert_eq!(bench.state_of("a"), LinkState::Off);
+    // Nothing is left of it that a later start would count.
+    assert_eq!(bench.store.read().logins.get("me@lab"), None);
+    tokio::time::sleep(DAY).await;
+    assert_eq!(bench.world.count(), 1);
+
+    bench.keeper.take_over("a");
+    let late = Tried::worked();
+    assert!(!bench.keeper.settle("a", generation, None, &late, By::Timer));
+    assert_eq!(bench.state_of("a"), LinkState::Off);
+}
+
+/// Another service on this profile disconnects it while this one is about to dial.
+#[tokio::test(start_paused = true)]
+async fn a_choice_made_elsewhere_stops_a_dial_that_was_about_to_start() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    // The route is being read.
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    bench.choose("a", false);
+    tokio::time::sleep(DAY).await;
+    assert_eq!(bench.world.count(), 0);
+    assert_eq!(bench.state_of("a"), LinkState::Off);
+    // Also when the choice comes after the last look at it.
+    let route = bench.world.route("a").await.unwrap();
+    let (saved, now) = (bench.store.read(), bench.clock.now());
+    let allowed = allows(&saved, "a", &route, now, &Pace::default());
+    assert_eq!(allowed, Err(Refusal::Unwanted));
+}
+
+/// A computer that sleeps in the middle of a dial, or moves to another network, makes it silent
+/// without any login asking for something. So does an earlier sign-in that had just ended, and
+/// that one can look like a refusal too.
+#[tokio::test(start_paused = true)]
+async fn a_failure_with_another_cause_counts_nothing() {
+    for cause in ["sleep", "network", "a sign-in that had ended"] {
+        let bench = Bench::new(&[("a", &["me@lab"])]);
+        bench.world.set("lab", Host::Silent);
+        if cause == "a sign-in that had ended" {
+            bench.world.sign_in_ended.store(true, Ordering::SeqCst);
+        }
+        for _ in 0..4 {
+            let running = |dial: &Dialled| dial.ending == Ending::Running;
+            let last = |dials: &[Dialled]| dials.last().is_some_and(running);
+            bench.world.until(last).await;
+            let this = bench.world.count() - 1;
+            match cause {
+                "sleep" => bench.clock.step(5 * MINUTE.as_millis() as i64),
+                "network" => *bench.world.local.lock().unwrap() ^= 1,
+                _ => {}
+            }
+            bench.world.until(|dials| !running(&dials[this])).await;
+            let saved = bench.store.read();
+            let silent = saved.logins.get("me@lab").map(|login| login.silent);
+            assert_eq!(silent.unwrap_or(0), 0, "{cause}");
+            assert_ne!(bench.state_of("a"), LinkState::NeedsYou, "{cause}");
+        }
+    }
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    bench.world.sign_in_ended.store(true, Ordering::SeqCst);
+    for does in [Host::Closes, Host::Refuses] {
+        bench.world.set("lab", does);
+        bench.world.next_failure().await;
+    }
+    tokio::time::sleep(SECOND).await;
+    let saved = bench.store.read();
+    assert!(saved.logins.is_empty() && saved.servers.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dial_that_cannot_be_marked_is_not_made() {
+    let memory = Arc::new(Memory::default());
+    memory.broken.store(true, Ordering::SeqCst);
+    let choice = Choice {
+        wanted: true,
+        ..Choice::default()
+    };
+    memory
+        .saved
+        .lock()
+        .unwrap()
+        .connections
+        .insert("a".into(), choice);
+    let bench = Bench::on(memory.clone(), &[("a", &["me@lab"])], 1);
+    minutes(30).await;
+    assert_eq!(bench.world.count(), 0);
+    assert_eq!(bench.keeper.view("a").reason, Some(Kind::Local));
+    memory.broken.store(false, Ordering::SeqCst);
+    minutes(6).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_network_and_a_wake_try_at_once() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    bench.world.set("lab", Host::Dead);
+    minutes(60).await;
+    bench.world.next_failure().await;
+    bench.world.set("lab", Host::Works);
+    *bench.world.local.lock().unwrap() = 2;
+    tokio::time::sleep(20 * SECOND).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    assert_eq!(bench.world.dials().last().unwrap().by, By::Network);
+
+    // Asleep while the server went away and came back.
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    bench.world.set("lab", Host::Closes);
+    minutes(180).await;
+    bench.world.next_failure().await;
+    minutes(3).await;
+    bench.world.set("lab", Host::Works);
+    bench.clock.step((5 * MINUTE).as_millis() as i64);
+    tokio::time::sleep(20 * SECOND).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unverified_workspace_is_tried_for_an_hour() {
+    let bench = Bench::new(&[("a", &["me@typo"])]);
+    bench.world.set("typo", Host::Dead);
+    bench.world.verified.store(false, Ordering::SeqCst);
+    bench.person_connects("a", &Tried::failed(Kind::NoPath));
+    tokio::time::sleep(DAY).await;
+    let dials = bench.world.dials();
+    assert!((8..=14).contains(&dials.len()), "{}", dials.len());
+    assert!(dials.last().unwrap().began < HOUR);
+    assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_open_sign_in_keeps_its_logins_free() {
+    let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["me@lab"]), ("c", &["me@two"])]);
+    for host in ["lab", "two"] {
+        bench.world.set(host, Host::Dead);
+    }
+    minutes(30).await;
+    let now = bench.keeper.state().1;
+    bench.keeper.signing_in("a", now + 15 * MINUTE);
+    let before = bench.world.dials();
+    minutes(14).await;
+    let ids: HashSet<String> = bench.world.dials()[before.len()..]
+        .iter()
+        .map(|dial| dial.id.clone())
+        .collect();
+    assert_eq!(ids, HashSet::from(["c".to_owned()]));
+    // A window left open does not hold them for ever.
+    minutes(8).await;
+    let after = bench.world.dials();
+    assert!(after[before.len()..].iter().any(|dial| dial.id != "c"));
+}
+
+/// With nothing wanted there is no timer at all.
+#[tokio::test(start_paused = true)]
+async fn an_idle_keeper_sets_no_timer() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    tokio::time::sleep(SECOND).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    assert!(bench.keeper.turn().await.is_some());
+    bench.choose("a", false);
+    bench.keeper.take_over("a");
+    assert_eq!(bench.keeper.turn().await, None);
+}
+
+#[test]
+fn what_ssh_said_decides_the_kind() {
+    let failure = |kind, code: &str, status: &str, detail: &str| {
+        let failure = SshFailure {
+            kind,
+            code: code.into(),
+            status: status.into(),
+            description: String::new(),
+            detail: Some(detail.into()),
+            host: Some("[gate]:2222".into()),
+            outcome_unknown: false,
+        };
+        anyhow::Error::new(failure).context("connecting")
+    };
+    let other = SshFailureKind::Other;
+    let kind = |error: &anyhow::Error, passed| Tried::from_error(error, passed, 2).result;
+    let cut = failure(other, "ssh_eof", "exit_255", "Connection to lab closed.");
+    assert_eq!(kind(&cut, 2), Err(Kind::NoPath));
+    assert_eq!(kind(&cut, 1), Err(Kind::ClosedEarly));
+    let silent = failure(other, "ssh_timeout", "running", "");
+    assert_eq!(kind(&silent, 2), Err(Kind::Silent));
+    for (error, expected) in [
+        (
+            failure(other, "ssh_response_id_mismatch", "running", ""),
+            Kind::AccountFull,
+        ),
+        (
+            failure(other, "ssh_eof", "exit_1", "Error: quota_exceeded: 8 open"),
+            Kind::AccountFull,
+        ),
+        (
+            failure(other, "ssh_eof", "exit_1", "Error: identity_mismatch: UID"),
+            Kind::IdentityMismatch,
+        ),
+        (
+            failure(other, "ssh_eof", "exit_1", "Error: something"),
+            Kind::BridgeFailed,
+        ),
+        (
+            failure(SshFailureKind::Unreachable, "ssh_eof", "exit_255", ""),
+            Kind::NoPath,
+        ),
+        (
+            failure(SshFailureKind::WorkspaceDeleted, "ssh_eof", "exit_1", ""),
+            Kind::Ended(Ended::WorkspaceDeleted),
+        ),
+        (
+            anyhow::anyhow!("Crew SSH configuration preflight timed out"),
+            Kind::Local,
+        ),
+    ] {
+        assert_eq!(kind(&error, 0), Err(expected));
+    }
+    let refused = failure(SshFailureKind::KeyRefused, "ssh_eof", "exit_255", "");
+    let refused = Tried::from_error(&refused, 0, 2);
+    assert_eq!(refused.result, Err(Kind::KeyRefused));
+    assert_eq!(bare_host(&refused.named.unwrap()), "gate");
+}
+
+/// Two days at a time of random failures, events, restarts, networks and clock steps, and what no
+/// server may ever see of them.
+#[test]
+fn no_server_sees_more_than_the_limits() {
+    for seed in 0..5 {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .unwrap();
+        runtime.block_on(random_days(seed));
+    }
+}
+
+/// Several on one server, some behind one jump host, and enough others to fill every place.
+const WORKSPACES: [(&str, &[&str]); 20] = [
+    ("a", &["me@lab"]),
+    ("b", &["me@lab"]),
+    ("c", &["other@lab"]),
+    ("d", &["third@lab"]),
+    ("e", &["me@gate", "me@inner"]),
+    ("f", &["me@gate", "me@deep"]),
+    ("g", &["me@one"]),
+    ("h", &["me@two"]),
+    ("i", &["me@three"]),
+    ("j", &["me@four"]),
+    ("k", &["me@five"]),
+    ("l", &["me@six"]),
+    ("m", &["me@seven"]),
+    ("n", &["me@eight"]),
+    ("o", &["me@nine"]),
+    ("p", &["me@ten"]),
+    ("q", &["me@eleven"]),
+    ("r", &["me@twelve"]),
+    ("s", &["me@thirteen"]),
+    ("t", &["me@fourteen"]),
+];
+
+async fn random_days(seed: u64) {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let memory = Arc::new(Memory::default());
+    for (id, _) in WORKSPACES {
+        let choice = Choice {
+            wanted: true,
+            ..Choice::default()
+        };
+        let mut saved = memory.saved.lock().unwrap();
+        saved.connections.insert(id.into(), choice);
+    }
+    let mut bench = Bench::on(memory.clone(), &WORKSPACES, seed * 1_000);
+    let mut person: Vec<(String, Duration)> = Vec::new();
+    let hosts: Vec<&str> = WORKSPACES
+        .iter()
+        .flat_map(|(_, route)| route.iter().map(|login| host_of(login)))
+        .collect();
+    for _ in 0..400 {
+        let (id, route) = WORKSPACES[rng.gen_range(0..WORKSPACES.len())];
+        match rng.gen_range(0..20) {
+            0..=5 => {
+                let all = [
+                    Host::Works,
+                    Host::Dead,
+                    Host::Closes,
+                    Host::Refuses,
+                    Host::Silent,
+                    Host::NoBroker,
+                ];
+                // Now and then the same for all of them, as when a network goes away.
+                let does = all[rng.gen_range(0..all.len())];
+                let one = rng.gen_range(0..hosts.len());
+                let every = rng.gen_bool(0.1);
+                for (at, host) in hosts.iter().enumerate() {
+                    if every || at == one {
+                        bench.world.set(host, does);
+                    }
+                }
+            }
+            6..=8 => bench.keeper.dropped(id),
+            9..=12 => {
+                let by = EVENTS[rng.gen_range(0..EVENTS.len())];
+                let about = match rng.gen_range(0..3) {
+                    0 => About::Link(id.into()),
+                    1 => About::Server(host_of(route[0]).into()),
+                    _ => About::Everything,
+                };
+                bench.keeper.event(by, about);
+            }
+            13 => {
+                let hours = rng.gen_range(-6.0..6.0);
+                let by: f64 = hours * 3_600_000.0;
+                bench.clock.step(by as i64);
+            }
+            14 => {
+                *bench.world.local.lock().unwrap() ^= 1;
+            }
+            15 => {
+                let broken = !memory.broken.load(Ordering::SeqCst);
+                memory.broken.store(broken, Ordering::SeqCst);
+            }
+            16 | 17 if !memory.broken.load(Ordering::SeqCst) => {
+                bench.keeper.write_records().await;
+                bench.restart(rng.gen_bool(0.5)).await;
+            }
+            18 if !memory.broken.load(Ordering::SeqCst) => {
+                bench.choose(id, false);
+                bench.keeper.take_over(id);
+            }
+            19 if !memory.broken.load(Ordering::SeqCst) => {
+                let mut tried = Tried::worked();
+                tried.passed = route.len();
+                bench.person_connects(id, &tried);
+                bench.keeper.write_records().await;
+                for login in route {
+                    person.push(((*login).into(), bench.clock.passed()));
+                }
+            }
+            _ => {}
+        }
+        let wait = 10f64.powf(rng.gen_range(-1.0..3.2));
+        tokio::time::sleep(Duration::from_secs_f64(wait)).await;
+    }
+    check(seed, &bench.world.dials(), &person);
+
+    // And no server that answers is left behind.
+    memory.broken.store(false, Ordering::SeqCst);
+    for host in hosts {
+        bench.world.set(host, Host::Works);
+    }
+    minutes(75).await;
+    for (id, _) in WORKSPACES {
+        let view = bench.keeper.view(id);
+        let wanted = bench.store.read().wants(id);
+        let expected = match view.state {
+            LinkState::NeedsYou => view
+                .reason
+                .is_some_and(|kind| kind.refused() || kind == Kind::Silent),
+            LinkState::Connected => true,
+            LinkState::Off => !wanted,
+            _ => false,
+        };
+        assert!(expected, "seed {seed}: {id} is {view:?}, wanted {wanted}");
+    }
+}
+
+fn check(seed: u64, dials: &[Dialled], person: &[(String, Duration)]) {
+    let since_person = |login: &str, at: Duration| {
+        person
+            .iter()
+            .filter(|(who, when)| who == login && *when <= at)
+            .count()
+    };
+    let hosts: HashSet<&str> = dials
+        .iter()
+        .flat_map(|dial| dial.route.iter().map(|login| host_of(login)))
+        .collect();
+    let logins: HashSet<&String> = dials.iter().flat_map(|dial| &dial.route).collect();
+    let at = |dial: &Dialled| format!("seed {seed}: {dial:?}");
+    for dial in dials {
+        assert!(dial.wanted, "{}", at(dial));
+    }
+    // At once: one for a server, twelve in all, four of them new.
+    for dial in dials {
+        let now = dial.began;
+        let running: Vec<_> = dials
+            .iter()
+            .filter(|other| other.began <= now && now < other.ended)
+            .collect();
+        assert!(running.len() <= 12, "{}", at(dial));
+        let young = running
+            .iter()
+            .filter(|other| other.began + 10 * SECOND > now);
+        assert!(young.count() <= 4, "{}", at(dial));
+        for host in &dial.route {
+            let same = running
+                .iter()
+                .filter(|other| other.route.iter().any(|h| host_of(h) == host_of(host)));
+            assert_eq!(same.count(), 1, "{}", at(dial));
+        }
+    }
+    for host in hosts {
+        let through = |dial: &&Dialled| dial.route.iter().any(|login| host_of(login) == host);
+        let ended = |kind: Kind| -> Vec<Duration> {
+            dials
+                .iter()
+                .filter(|dial| dial.ending == Ending::Got(Err(kind)) && host_of(&dial.at) == host)
+                .map(|dial| dial.ended)
+                .collect()
+        };
+        let closed = most_in(&ended(Kind::ClosedEarly), 10 * MINUTE);
+        assert!(closed <= 3, "seed {seed}: {closed} closed by {host}");
+        let refused = ended(Kind::KeyRefused);
+        let most = most_in(&refused, DAY);
+        assert!(most <= 4, "seed {seed}: {most} refused by {host}");
+        for dial in dials.iter().filter(through) {
+            let rested = refused
+                .iter()
+                .all(|when| dial.began < *when || dial.began >= *when + MINUTE);
+            assert!(rested, "{}", at(dial));
+        }
+        // Counted in memory, so for each run of the service.
+        let runs: HashSet<u32> = dials.iter().map(|dial| dial.service).collect();
+        for run in runs {
+            let early: Vec<Duration> = dials
+                .iter()
+                .filter(through)
+                .filter(|dial| dial.service == run && EVENTS.contains(&dial.by))
+                .map(|dial| dial.began)
+                .collect();
+            let most = most_in(&early, 10 * MINUTE);
+            assert!(most <= 4, "seed {seed}: {most} event dials to {host}");
+        }
+    }
+    for login in logins {
+        let ended_there = |dial: &&Dialled| dial.at == *login;
+        let refused: Vec<&Dialled> = dials
+            .iter()
+            .filter(ended_there)
+            .filter(|dial| dial.ending == Ending::Got(Err(Kind::KeyRefused)))
+            .collect();
+        for (index, dial) in refused.iter().enumerate() {
+            // The person signed in with it in between: what was refused before says nothing.
+            let era = since_person(login, dial.ended);
+            let before: Vec<_> = refused[..index]
+                .iter()
+                .filter(|other| since_person(login, other.ended) == era)
+                .filter(|other| other.ended + DAY > dial.began)
+                .collect();
+            assert!(before.len() < 2, "{}", at(dial));
+            if let Some(last) = before.last() {
+                assert!(dial.began - last.ended >= 20 * MINUTE, "{}", at(dial));
+            }
+        }
+        // Silences in a row, a crash in the middle of a dial included.
+        let mut row: Vec<&Dialled> = Vec::new();
+        for dial in dials.iter().filter(|dial| dial.route.contains(login)) {
+            let silent = dial.at == *login && dial.ending == Ending::Got(Err(Kind::Silent));
+            match dial.ending {
+                Ending::Got(Ok(())) => row.clear(),
+                _ if dial.disturbed => {}
+                _ if silent || dial.ending == Ending::Crashed => {
+                    if let Some(last) = row.last() {
+                        if since_person(login, dial.ended) > since_person(login, last.ended) {
+                            // One is left after the person connected.
+                            row.truncate(1);
+                        } else {
+                            assert!(dial.began - last.began >= 10 * MINUTE, "{}", at(dial));
+                        }
+                    }
+                    row.push(dial);
+                    assert!(row.len() <= 2, "{}", at(dial));
+                }
+                _ => {}
+            }
+        }
+    }
+}

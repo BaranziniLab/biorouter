@@ -95,12 +95,14 @@ impl Hop {
     }
 
     /// Stands for this server where its refusals are counted: a digest, so that file names none.
+    #[allow(dead_code)] // The background dials use this and `login`.
     pub(super) fn server(&self) -> String {
         digest(&[&self.hostname.to_ascii_lowercase(), &self.port.to_string()])
     }
 
     /// Stands for this sign-in there: the server, the account and the key files. A person who
     /// changes one of them has a sign-in nothing was refused for yet.
+    #[allow(dead_code)]
     pub(super) fn login(&self) -> String {
         let mut parts = vec![self.server(), self.user.clone()];
         parts.extend(self.keys.iter().cloned());
@@ -166,6 +168,7 @@ fn digest(parts: &[&str]) -> String {
 
 /// A route as a dial with nobody at the computer may take it.
 #[derive(Clone, Debug)]
+#[allow(dead_code)] // The background dials read it.
 pub(super) struct Unattended {
     /// `ssh`'s options, before the destination.
     pub(super) args: Vec<String>,
@@ -180,6 +183,7 @@ pub(super) struct Unattended {
 impl Unattended {
     /// How many hosts, from the first, `signed_in` shows were passed. A host reached over a
     /// sign-in made earlier has no line, and a later one that has shows it was passed too.
+    #[allow(dead_code)]
     pub(super) fn passed(&self, signed_in: &[SignedIn]) -> usize {
         signed_in.iter().fold(0, |passed, line| {
             self.hops[passed..]

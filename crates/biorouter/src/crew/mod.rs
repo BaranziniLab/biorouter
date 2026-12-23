@@ -37,6 +37,9 @@ pub use setup::{
     SetupWorkspaceScan, SetupWorkspaceState, SetupWorkspacesUnlisted,
 };
 mod keepalive;
+// The connect paths hand their dials over to it next.
+#[allow(dead_code)]
+mod keeper;
 mod local_host;
 mod revocation;
 mod server_label;

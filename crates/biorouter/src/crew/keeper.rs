@@ -1,0 +1,1817 @@
+//! Keeps the connections a person wants up: when each is dialled again, and when it is not.
+//!
+//! One keeper per process holds every link. It knows no `ssh`: a [`Dialler`] reads routes and
+//! dials, a [`Clock`] says when, and [`Addresses`] says whether the network changed, so the same
+//! rules run on every system and a test can let a week pass.
+//!
+//! **Who waits.** Most failures are the server's or the login's, not the workspace's. The wait is
+//! then kept for that server or login ([`Scope`]), one workspace tries for all of them, and its
+//! success lets the others follow. A route has every host on it, so a jump host's refusal holds
+//! every workspace behind it.
+//!
+//! **What a server sees.** A server may lock out an address or an account that is refused or cut
+//! too often, so those limits are counted in `stay-connected.json`, read and marked under its
+//! lock before each dial: a restart, a crash and a second Biorouter share one count. A dial that
+//! cannot be marked is not made.
+//!
+//! **The person goes first.** [`Keeper::take_over`] ends a dial in progress and raises the link's
+//! generation; what an older generation brings back changes nothing.
+//!
+//! Times are wall-clock times since 1970, so sleep cannot stretch a wait. A clock that is set
+//! back takes every time kept here with it. No lock is held while anything is awaited.
+
+use super::keepalive::KeepaliveTiming;
+use super::stay_connected::{Ended, Login, Saved, Server, StayConnected};
+use super::{SshFailure, SshFailureKind, SshPolicyRefused, WorkspaceIdentityError};
+use anyhow::Result;
+use async_trait::async_trait;
+use rand::{rngs::StdRng, Rng, SeedableRng};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::Notify;
+use tokio::task::{spawn_blocking, AbortHandle};
+
+const MINUTE: Duration = Duration::from_secs(60);
+const HOUR: Duration = Duration::from_secs(60 * 60);
+
+/// Every number the keeper goes by.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Pace {
+    /// The gaps after the first failures that say nothing against this computer, and the gap
+    /// from then on, without end.
+    pub(super) retry_delays: [Duration; 3],
+    pub(super) late_retry_every: Duration,
+    /// The gap while the workspace's server is not running, and for how long: its host
+    /// starting it again is the likely next event.
+    pub(super) broker_down_every: Duration,
+    pub(super) broker_down_for: Duration,
+    /// The gaps after a connection the server closed before the sign-in: the first ones, the
+    /// next ones until `closed_for` is over, and the gap from then on.
+    pub(super) closed_delays: [Duration; 3],
+    pub(super) closed_every: Duration,
+    pub(super) closed_for: Duration,
+    pub(super) closed_late_every: Duration,
+    /// Each gap is multiplied by a random number between these.
+    pub(super) jitter: (f64, f64),
+    /// A dropped link is dialled at once, but not sooner than this after its last dial.
+    pub(super) after_own_dial: Duration,
+    /// A link up for less than this keeps the gap it had: one that keeps breaking would fill the
+    /// workspace's places for this account.
+    pub(super) steady_after: Duration,
+    /// Dials at once, for how long one counts among them, and the most `ssh` at any moment.
+    pub(super) places: usize,
+    pub(super) place_for: Duration,
+    pub(super) most_dials: usize,
+    /// Two of them never start closer together, also when everything is due at once.
+    pub(super) dials_apart: Duration,
+    /// From the start of `ssh` to a verified `hello`.
+    pub(super) dial_limit: Duration,
+    /// Events that come together are one.
+    pub(super) join_events: Duration,
+    /// Dials an event may bring forward for one server, in `event_window`.
+    pub(super) event_dials: usize,
+    pub(super) event_window: Duration,
+    /// How long after a closed connection an event may bring the next dial forward.
+    pub(super) event_rest: Duration,
+    /// Sign-ins a server may refuse in `refused_window` with nobody at the computer: for one
+    /// login, and for all logins there.
+    pub(super) refused_per_login: usize,
+    pub(super) refused_per_server: usize,
+    pub(super) refused_window: Duration,
+    /// The least time between two of them, and how long the server is left alone after one.
+    pub(super) refused_apart: Duration,
+    pub(super) refused_rest: Duration,
+    /// Connections one server may close before the sign-in, in `closed_window`.
+    pub(super) closed_most: usize,
+    pub(super) closed_window: Duration,
+    /// The least time before a login that did not answer is tried once more.
+    pub(super) silent_rest: Duration,
+    /// How long a workspace this computer has never verified is tried after the person's
+    /// Connect: its address may be wrong.
+    pub(super) unverified_for: Duration,
+    /// How long a person's own action holds a link that nothing settled since.
+    pub(super) person_for: Duration,
+    /// How often the clock and the network are looked at while something is wanted.
+    pub(super) tick: Duration,
+    /// A wall clock this far ahead of a tick means that the computer slept.
+    pub(super) slept: Duration,
+}
+
+impl Default for Pace {
+    fn default() -> Self {
+        let timing = KeepaliveTiming::default();
+        Self {
+            retry_delays: timing.retry_delays,
+            late_retry_every: timing.late_retry_every,
+            broker_down_every: timing.broker_down_every,
+            broker_down_for: 10 * MINUTE,
+            closed_delays: [2 * MINUTE, 4 * MINUTE, 8 * MINUTE],
+            closed_every: 10 * MINUTE,
+            closed_for: 2 * HOUR,
+            closed_late_every: 30 * MINUTE,
+            jitter: (0.8, 1.2),
+            after_own_dial: Duration::from_secs(20),
+            steady_after: 2 * MINUTE,
+            places: 4,
+            place_for: Duration::from_secs(10),
+            most_dials: 12,
+            dials_apart: Duration::from_millis(500),
+            dial_limit: Duration::from_secs(45),
+            join_events: Duration::from_secs(1),
+            event_dials: 4,
+            event_window: 10 * MINUTE,
+            event_rest: 2 * MINUTE,
+            refused_per_login: 2,
+            refused_per_server: 4,
+            refused_window: 24 * HOUR,
+            refused_apart: 20 * MINUTE,
+            refused_rest: MINUTE,
+            closed_most: 3,
+            closed_window: 10 * MINUTE,
+            silent_rest: 10 * MINUTE,
+            unverified_for: HOUR,
+            person_for: 2 * MINUTE,
+            tick: Duration::from_secs(15),
+            slept: MINUTE,
+        }
+    }
+}
+
+/// The time of day, as every process on this computer sees it.
+pub(super) trait Clock: Send + Sync {
+    /// Since 1970.
+    fn now(&self) -> Duration;
+}
+
+pub(super) struct WallClock;
+
+impl Clock for WallClock {
+    fn now(&self) -> Duration {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+    }
+}
+
+/// Which network a server is reached over.
+pub(super) trait Addresses: Send + Sync {
+    /// The local address this computer would use now for `server`, or for a server whose address
+    /// is not known yet. Sends nothing and does not wait.
+    fn local_for(&self, server: Option<IpAddr>) -> Option<IpAddr>;
+}
+
+/// `stay-connected.json`, or what stands in for it in a test.
+pub(super) trait Store: Send + Sync {
+    fn read(&self) -> Arc<Saved>;
+    /// Change the file under its lock. An error means that nothing was saved.
+    fn change(&self, edit: &mut dyn FnMut(&mut Saved)) -> Result<()>;
+}
+
+impl Store for StayConnected {
+    fn read(&self) -> Arc<Saved> {
+        StayConnected::read(self)
+    }
+    fn change(&self, edit: &mut dyn FnMut(&mut Saved)) -> Result<()> {
+        StayConnected::change(self, |saved| edit(saved))
+    }
+}
+
+/// One host on a route.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Stop {
+    /// Its resolved name, to match what `ssh` prints. Never logged.
+    pub(super) host: String,
+    /// What stands for the server and for the login there in the file.
+    pub(super) server: String,
+    pub(super) login: String,
+}
+
+/// How a workspace is reached, as the person's settings say now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Route {
+    /// In the order they are reached; the last is the workspace's server.
+    pub(super) stops: Vec<Stop>,
+    /// This route can only be dialled over a sign-in the person already made.
+    pub(super) needs_sign_in: bool,
+    /// Such a sign-in is there, so no host on the route is asked for another.
+    pub(super) over_sign_in: bool,
+    /// This computer has verified the workspace before.
+    pub(super) verified: bool,
+}
+
+impl Route {
+    fn servers(&self) -> impl Iterator<Item = &str> {
+        self.stops.iter().map(|stop| stop.server.as_str())
+    }
+    fn logins(&self) -> impl Iterator<Item = &str> {
+        self.stops.iter().map(|stop| stop.login.as_str())
+    }
+}
+
+/// How one dial ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Tried {
+    pub(super) result: Result<(), Kind>,
+    /// How many hosts, from the first, accepted the sign-in.
+    pub(super) passed: usize,
+    /// The host `ssh` named as the one that refused, when it named one.
+    pub(super) named: Option<String>,
+    /// Where the first host was reached.
+    pub(super) address: Option<IpAddr>,
+    /// The sign-in this dial used was made earlier and had just ended, so its failure says
+    /// nothing about any server or login.
+    pub(super) sign_in_ended: bool,
+}
+
+impl Tried {
+    pub(super) fn worked() -> Self {
+        Self::ended(Ok(()))
+    }
+    pub(super) fn failed(kind: Kind) -> Self {
+        Self::ended(Err(kind))
+    }
+    fn ended(result: Result<(), Kind>) -> Self {
+        Self {
+            result,
+            passed: 0,
+            named: None,
+            address: None,
+            sign_in_ended: false,
+        }
+    }
+
+    /// Read a dial's error. `passed` is how many of the route's `hosts` accepted the sign-in.
+    pub(super) fn from_error(error: &anyhow::Error, passed: usize, hosts: usize) -> Self {
+        let failure = error
+            .chain()
+            .find_map(|cause| cause.downcast_ref::<SshFailure>());
+        Self {
+            passed,
+            named: failure.and_then(|failure| failure.host.clone()),
+            ..Self::failed(Kind::of(error, failure, passed >= hosts))
+        }
+    }
+}
+
+/// Makes the dials. Dropping a future ends what it started.
+#[async_trait]
+pub(super) trait Dialler: Send + Sync + 'static {
+    /// How `id` is reached now. Reads settings only and connects to nothing.
+    async fn route(&self, id: &str) -> Result<Route, Kind>;
+    /// Dial `id` over `route` and, if it answers as the workspace it is pinned to, make that its
+    /// connection, unless `generation` is no longer the link's.
+    async fn dial(&self, id: &str, route: &Route, generation: u64, by: By) -> Tried;
+}
+
+/// Why a link is not up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// The server cannot be reached, or the connection was cut after the sign-in.
+    NoPath,
+    /// A connection that was up has ended.
+    BridgeEnded,
+    /// The workspace's server does not run.
+    BrokerDown,
+    /// The server closed the connection before the sign-in and did not say why.
+    ClosedEarly,
+    /// The workspace has no place left for this account.
+    AccountFull,
+    /// Crew ran on the server and ended for a reason not known here.
+    BridgeFailed,
+    /// Nothing answered in time while `ssh` still ran. The login may wait for the person.
+    Silent,
+    /// This computer could not start the dial.
+    Local,
+    /// Crew cannot be run in the account there.
+    BridgeMissing,
+    SignInNeeded,
+    KeyRefused,
+    HostKeyUnknown,
+    HostKeyChanged,
+    IdentityMismatch,
+    PolicyRefused,
+    Ended(Ended),
+}
+
+/// Whose wait a failure is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Link,
+    Server,
+    Login,
+}
+
+impl Kind {
+    fn of(error: &anyhow::Error, failure: Option<&SshFailure>, all_passed: bool) -> Self {
+        let is_a = |test: fn(&(dyn std::error::Error + 'static)) -> bool| error.chain().any(test);
+        if is_a(|cause| cause.is::<WorkspaceIdentityError>()) {
+            return Self::IdentityMismatch;
+        }
+        if is_a(|cause| cause.is::<SshPolicyRefused>()) {
+            return Self::PolicyRefused;
+        }
+        let Some(failure) = failure else {
+            return Self::Local;
+        };
+        match failure.kind {
+            SshFailureKind::AuthRequired => Self::SignInNeeded,
+            SshFailureKind::KeyRefused => Self::KeyRefused,
+            SshFailureKind::HostKeyUnknown => Self::HostKeyUnknown,
+            SshFailureKind::HostKeyChanged => Self::HostKeyChanged,
+            SshFailureKind::Unreachable => Self::NoPath,
+            SshFailureKind::BridgeMissing => Self::BridgeMissing,
+            SshFailureKind::BrokerNotRunning => Self::BrokerDown,
+            SshFailureKind::WorkspaceDeleted => Self::Ended(Ended::WorkspaceDeleted),
+            SshFailureKind::Other => {
+                let said = |words: &str| {
+                    let detail = failure.detail.as_deref().unwrap_or_default();
+                    detail.lines().any(|line| line.starts_with(words))
+                };
+                if failure.stalled() {
+                    Self::Silent
+                } else if failure.code == "ssh_response_id_mismatch"
+                    || said("Error: quota_exceeded:")
+                {
+                    Self::AccountFull
+                } else if said("Error: identity_mismatch") {
+                    Self::IdentityMismatch
+                } else if failure.status != "exit_255" {
+                    // The remote side ended by itself, so the server took the sign-in.
+                    Self::BridgeFailed
+                } else if all_passed {
+                    Self::NoPath
+                } else {
+                    Self::ClosedEarly
+                }
+            }
+        }
+    }
+
+    fn holds(self) -> Holds {
+        match self {
+            Self::NoPath | Self::ClosedEarly | Self::HostKeyUnknown | Self::HostKeyChanged => {
+                Holds::Server
+            }
+            Self::Silent | Self::SignInNeeded | Self::KeyRefused => Holds::Login,
+            _ => Holds::Link,
+        }
+    }
+
+    fn refused(self) -> bool {
+        matches!(self, Self::SignInNeeded | Self::KeyRefused)
+    }
+
+    /// The gap after `failures` in a row, the first of them `since` ago. `None` waits for the
+    /// person or for an event.
+    fn gap(self, failures: u32, since: Duration, pace: &Pace) -> Option<Duration> {
+        let growing = |gaps: [Duration; 3]| gaps.get(failures.saturating_sub(1) as usize).copied();
+        match self {
+            Self::NoPath | Self::BridgeEnded | Self::Local => {
+                Some(growing(pace.retry_delays).unwrap_or(pace.late_retry_every))
+            }
+            Self::BrokerDown if since < pace.broker_down_for => Some(pace.broker_down_every),
+            Self::BrokerDown => Some(pace.late_retry_every),
+            Self::ClosedEarly | Self::AccountFull | Self::BridgeFailed | Self::BridgeMissing => {
+                Some(
+                    growing(pace.closed_delays).unwrap_or(if since < pace.closed_for {
+                        pace.closed_every
+                    } else {
+                        pace.closed_late_every
+                    }),
+                )
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `by` may bring the next dial forward. A server that says no is not asked again
+    /// because a window came to the front of another chat.
+    fn woken_by(self, by: By) -> bool {
+        match self {
+            Self::Silent | Self::Ended(_) => false,
+            Self::SignInNeeded | Self::KeyRefused => {
+                matches!(by, By::Start | By::Network | By::App | By::Crew)
+            }
+            // `ssh` checks the host key before it offers a key, and a hotel's sign-in page is a
+            // common cause.
+            Self::HostKeyUnknown
+            | Self::HostKeyChanged
+            | Self::IdentityMismatch
+            | Self::PolicyRefused => by == By::Network,
+            _ => true,
+        }
+    }
+
+    /// How long after the last failure an event has to wait.
+    fn event_rest(self, pace: &Pace) -> Duration {
+        match self {
+            Self::ClosedEarly | Self::AccountFull | Self::BridgeFailed | Self::BridgeMissing => {
+                pace.event_rest
+            }
+            _ => Duration::ZERO,
+        }
+    }
+}
+
+/// What started a dial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    Start,
+    Timer,
+    Wake,
+    Network,
+    App,
+    Crew,
+    Request,
+    SignIn,
+    Sibling,
+    Person,
+    Edit,
+}
+
+/// Which links an event is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum About {
+    Everything,
+    Link(String),
+    /// The links whose route begins at this server.
+    Server(String),
+}
+
+/// What a link reads as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LinkState {
+    Connected,
+    Reconnecting,
+    Retrying,
+    NeedsYou,
+    Off,
+    Ended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LinkView {
+    pub(super) state: LinkState,
+    pub(super) reason: Option<Kind>,
+    /// Since 1970.
+    pub(super) next_try: Option<Duration>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum Scope {
+    Link(String),
+    Server(String),
+    Login(String),
+}
+
+/// What keeps everything in one [`Scope`] from being dialled.
+#[derive(Clone, Debug)]
+struct Hold {
+    kind: Kind,
+    /// Failures of this kind in a row, and when the first and the last of them were.
+    failures: u32,
+    first_at: Duration,
+    last_at: Duration,
+    /// When it is tried again by itself; `None` waits for an event or the person.
+    due: Option<Duration>,
+    /// An event that may bring that forward, and the earliest time a limit lets it.
+    event: Option<By>,
+    event_from: Duration,
+}
+
+struct Link {
+    wanted: bool,
+    ended: Option<Ended>,
+    up_at: Option<u64>,
+    /// Only what carries the current one changes anything.
+    generation: u64,
+    stage: Stage,
+    /// As it was last read.
+    route: Option<Route>,
+    /// Read the route again before a hold on it counts: the person may have changed it.
+    look_again: bool,
+    /// Failed dials and short lives in a row.
+    failures: u32,
+    last_dial: Option<Duration>,
+    /// Another service is dialling the same login, or its server is to be left alone.
+    not_before: Duration,
+    /// What the next dial is due to when nothing holds it.
+    by: By,
+    /// An event that came during a dial.
+    missed: Option<By>,
+    /// When the person last connected it here.
+    person_at: Option<Duration>,
+}
+
+enum Stage {
+    Rest,
+    /// A person's own action has it, until this time at the latest.
+    Person(Duration),
+    Trying(Try),
+    Up(Duration),
+}
+
+/// A dial in progress.
+struct Try {
+    task: AbortHandle,
+    /// When its current part began: reading the route, then dialling.
+    since: Duration,
+    /// Set once it dials: the time of its marks in the file.
+    mark: Option<u64>,
+    over_sign_in: bool,
+    local: Option<IpAddr>,
+}
+
+/// What is to be written about a try that is over.
+#[derive(Clone, Debug)]
+struct Record {
+    /// The logins it marked, and when.
+    marks: Vec<String>,
+    at: u64,
+    fact: Fact,
+}
+
+#[derive(Clone, Debug)]
+enum Fact {
+    Nothing,
+    Worked {
+        id: String,
+        logins: Vec<String>,
+        /// The person was there, so it says nothing about how a login answers without them.
+        by_person: bool,
+        /// Each host accepted a new sign-in just now.
+        afresh: bool,
+        address: Option<(String, IpAddr)>,
+        at: u64,
+    },
+    /// Login and server of each host that may have refused.
+    Refused(Vec<(String, String)>, u64),
+    Silent(String, u64),
+    Closed(String, u64),
+    Ended(String, Ended),
+}
+
+impl Record {
+    fn apply(&self, saved: &mut Saved) {
+        saved.unmark(self.marks.iter().map(String::as_str), self.at);
+        match &self.fact {
+            Fact::Nothing => {}
+            Fact::Worked {
+                id,
+                logins,
+                by_person,
+                afresh,
+                address,
+                at,
+            } => {
+                if let Some(choice) = saved.connections.get_mut(id) {
+                    choice.up_at = Some(*at);
+                }
+                for login in logins {
+                    let Some(login) = saved.logins.get_mut(login) else {
+                        continue;
+                    };
+                    if *by_person {
+                        // One automatic try after the next drop, at once: a login that asks
+                        // each time then asks once, and one that was only stuck is normal again.
+                        login.silent = login.silent.min(1);
+                        login.silent_at = None;
+                        if *afresh {
+                            // The key works, so what was refused before says nothing now.
+                            login.refused_at.clear();
+                        }
+                    } else if *afresh {
+                        login.silent = 0;
+                        login.silent_at = None;
+                    }
+                }
+                if let Some((server, address)) = address {
+                    saved.servers.entry(server.clone()).or_default().address = Some(*address);
+                }
+            }
+            Fact::Refused(hosts, at) => {
+                for (login, server) in hosts {
+                    let login = saved.logins.entry(login.clone()).or_default();
+                    login.refused_at.push(*at);
+                    let server = saved.servers.entry(server.clone()).or_default();
+                    server.refused_at.push(*at);
+                }
+            }
+            Fact::Silent(login, at) => {
+                let login = saved.logins.entry(login.clone()).or_default();
+                login.count_silence(*at);
+            }
+            Fact::Closed(server, at) => {
+                let server = saved.servers.entry(server.clone()).or_default();
+                server.closed_at.push(*at);
+            }
+            Fact::Ended(id, ended) => {
+                if let Some(choice) = saved.connections.get_mut(id) {
+                    choice.ended = Some(*ended);
+                }
+            }
+        }
+    }
+}
+
+/// Why the file does not allow a dial now.
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    /// Not wanted any more.
+    Unwanted,
+    /// Wait until then; it says nothing about the link.
+    Busy(Duration),
+    /// This login or server has used up what it allows. A dial may follow by itself at `due`,
+    /// or for an event from `event_from`.
+    Spent {
+        scope: Scope,
+        kind: Kind,
+        due: Option<Duration>,
+        event_from: Duration,
+    },
+}
+
+/// The time at which the `most` last of `times` are no longer all within `window`, if they are.
+/// Saved times are whole seconds, so one more keeps the real gap from being shorter.
+fn full_until(times: &[u64], most: usize, window: Duration, now: Duration) -> Option<Duration> {
+    let oldest = times.len().checked_sub(most).and_then(|at| times.get(at))?;
+    let until = Duration::from_secs(oldest + 1) + window;
+    (until > now).then_some(until)
+}
+
+/// Whether the limits in the file let `id` be dialled over `route` now.
+fn allows(
+    saved: &Saved,
+    id: &str,
+    route: &Route,
+    now: Duration,
+    pace: &Pace,
+) -> Result<(), Refusal> {
+    if !saved.wants(id) {
+        return Err(Refusal::Unwanted);
+    }
+    let mut busy = None;
+    for stop in &route.stops {
+        let login = saved.logins.get(&stop.login).cloned().unwrap_or_default();
+        let server = saved.servers.get(&stop.server).cloned().unwrap_or_default();
+        let spent = |scope, kind, due, event_from| Refusal::Spent {
+            scope,
+            kind,
+            due,
+            event_from,
+        };
+        let this_login = || Scope::Login(stop.login.clone());
+        let this_server = || Scope::Server(stop.server.clone());
+        if login.silent > 1 {
+            return Err(spent(this_login(), Kind::Silent, None, now));
+        }
+        if login.silent == 1 {
+            let last: Vec<u64> = login.silent_at.into_iter().collect();
+            if let Some(until) = full_until(&last, 1, pace.silent_rest, now) {
+                return Err(spent(this_login(), Kind::Silent, Some(until), until));
+            }
+        }
+        if login.is_dialling(now.as_secs()) {
+            busy = busy.max(Some(now + pace.tick));
+        }
+        if route.over_sign_in {
+            continue;
+        }
+        let refused = &login.refused_at;
+        let until = full_until(refused, pace.refused_per_login, pace.refused_window, now)
+            .max(full_until(refused, 1, pace.refused_apart, now));
+        if let Some(until) = until {
+            return Err(spent(this_login(), Kind::SignInNeeded, None, until));
+        }
+        let refused = &server.refused_at;
+        if let Some(until) = full_until(refused, pace.refused_per_server, pace.refused_window, now)
+        {
+            return Err(spent(this_server(), Kind::SignInNeeded, None, until));
+        }
+        busy = busy.max(full_until(refused, 1, pace.refused_rest, now));
+        let closed = &server.closed_at;
+        if let Some(until) = full_until(closed, pace.closed_most, pace.closed_window, now) {
+            return Err(spent(this_server(), Kind::ClosedEarly, Some(until), until));
+        }
+    }
+    busy.map_or(Ok(()), |until| Err(Refusal::Busy(until)))
+}
+
+/// Forget what no limit counts any more.
+fn prune(saved: &mut Saved, now: u64, pace: &Pace) {
+    let within = |window: Duration| move |at: &u64| now.saturating_sub(*at) <= window.as_secs() + 1;
+    let keep = |times: &mut Vec<u64>, window| {
+        times.retain(within(window));
+        // A clock that was set back may have left them out of order.
+        times.sort_unstable();
+    };
+    for login in saved.logins.values_mut() {
+        keep(&mut login.refused_at, pace.refused_window);
+    }
+    for server in saved.servers.values_mut() {
+        keep(&mut server.refused_at, pace.refused_window);
+        keep(&mut server.closed_at, pace.closed_window);
+    }
+}
+
+struct State {
+    pace: Pace,
+    links: BTreeMap<String, Link>,
+    holds: HashMap<Scope, Hold>,
+    /// Dial every wanted link, not only those a person connected here.
+    keep_all: bool,
+    stopped: bool,
+    generation: u64,
+    /// When an event brought a dial forward, for each server.
+    event_dials: HashMap<String, Vec<Duration>>,
+    /// Events that wait for more of their kind, until the time.
+    events: Vec<(By, About)>,
+    events_at: Option<Duration>,
+    /// Links whose sign-in window is open, until the time.
+    signing_in: HashMap<String, Duration>,
+    unwritten: Vec<Record>,
+    /// The local address last seen for each first server.
+    local: HashMap<String, Option<IpAddr>>,
+    /// When the last try began.
+    last_start: Option<Duration>,
+    /// The latest time seen, to notice a clock that was set back.
+    seen: Duration,
+    rng: StdRng,
+}
+
+/// What a [`Keeper`] works with.
+pub(super) struct Parts {
+    pub(super) store: Arc<dyn Store>,
+    pub(super) dialler: Arc<dyn Dialler>,
+    pub(super) clock: Arc<dyn Clock>,
+    pub(super) addresses: Arc<dyn Addresses>,
+    pub(super) pace: Pace,
+    /// For the jitter.
+    pub(super) seed: u64,
+}
+
+pub(super) struct Keeper {
+    parts: Parts,
+    state: Mutex<State>,
+    wake: Arc<Notify>,
+}
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        // Its task waits on this without holding the keeper.
+        self.wake.notify_one();
+    }
+}
+
+impl Keeper {
+    /// A keeper that dials nothing until a person connects something or [`Self::keep_all`].
+    /// Runs until it is dropped or stopped; must be made inside a Tokio runtime.
+    pub(super) fn start(parts: Parts) -> Arc<Self> {
+        let state = State {
+            pace: parts.pace,
+            links: BTreeMap::new(),
+            holds: HashMap::new(),
+            keep_all: false,
+            stopped: false,
+            generation: 0,
+            event_dials: HashMap::new(),
+            events: Vec::new(),
+            events_at: None,
+            signing_in: HashMap::new(),
+            unwritten: Vec::new(),
+            local: HashMap::new(),
+            last_start: None,
+            seen: parts.clock.now(),
+            rng: StdRng::seed_from_u64(parts.seed),
+        };
+        let keeper = Arc::new(Self {
+            parts,
+            state: Mutex::new(state),
+            wake: Arc::new(Notify::new()),
+        });
+        tokio::spawn(run(Arc::downgrade(&keeper), keeper.wake.clone()));
+        keeper
+    }
+
+    /// Dial every connection the person wants, also those nobody connected in this process.
+    pub(super) fn keep_all(&self) {
+        let saved = self.parts.store.read();
+        let (mut state, now) = self.state();
+        state.keep_all = true;
+        // At once, so that none of them reads as off meanwhile.
+        state.follow(&saved, now);
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// Something happened that may let a waiting link connect.
+    pub(super) fn event(&self, by: By, about: About) {
+        let (mut state, now) = self.state();
+        state.events.push((by, about));
+        state
+            .events_at
+            .get_or_insert(now + self.parts.pace.join_events);
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// A person acts on `id`: end its dial and keep others from starting. What follows is told
+    /// with the generation returned here, by [`Self::settle`].
+    pub(super) fn take_over(&self, id: &str) -> u64 {
+        let (mut state, now) = self.state();
+        let generation = state.cancel(id);
+        let link = state.link(id);
+        link.stage = Stage::Person(now + self.parts.pace.person_for);
+        drop(state);
+        self.wake.notify_one();
+        generation
+    }
+
+    /// How a connect of `id` ended, whoever started it. Nothing changes when `generation` is no
+    /// longer the link's. False then.
+    pub(super) fn settle(
+        &self,
+        id: &str,
+        generation: u64,
+        route: Option<Route>,
+        tried: &Tried,
+        by: By,
+    ) -> bool {
+        let saved = self.parts.store.read();
+        let local = route
+            .as_ref()
+            .and_then(|route| self.local_address(&saved, route));
+        let (mut state, now) = self.state();
+        if state.links.get(id).map(|link| link.generation) != Some(generation) {
+            return false;
+        }
+        state.settle(id, route, tried, by, now, local, &saved);
+        drop(state);
+        self.wake.notify_one();
+        true
+    }
+
+    /// The bridge of `id` has ended by itself.
+    pub(super) fn dropped(&self, id: &str) {
+        let (mut state, now) = self.state();
+        state.dropped(id, now);
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// The person changed what `id` waited for: its settings, or a host key they trust now.
+    pub(super) fn changed(&self, id: &str) {
+        let (mut state, _) = self.state();
+        state.holds.remove(&Scope::Link(id.into()));
+        let stops = state.link(id).stops();
+        state.release(&stops, By::Edit);
+        let link = state.link(id);
+        link.look_again = true;
+        link.by = By::Edit;
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// The person is signing in for `id`: nothing is dialled over the same logins until `until`.
+    pub(super) fn signing_in(&self, id: &str, until: Duration) {
+        self.state().0.signing_in.insert(id.into(), until);
+    }
+
+    /// The sign-in for `id` is over. When it `worked`, everything that goes through its logins
+    /// may be dialled again.
+    pub(super) fn signed_in(&self, id: &str, worked: bool) {
+        let (mut state, _) = self.state();
+        state.signing_in.remove(id);
+        if worked {
+            let stops = state.link(id).stops();
+            state.release(&stops, By::SignIn);
+        }
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// What `id` reads as now.
+    pub(super) fn view(&self, id: &str) -> LinkView {
+        let (state, now) = self.state();
+        state.view(id, now)
+    }
+
+    /// End every dial and take back its marks, so the next start does not read them as silences.
+    pub(super) async fn stop(self: &Arc<Self>) {
+        {
+            let (mut state, _) = self.state();
+            state.stopped = true;
+            let ids: Vec<String> = state.links.keys().cloned().collect();
+            for id in ids {
+                state.cancel(&id);
+            }
+        }
+        self.wake.notify_one();
+        self.write_records().await;
+    }
+
+    /// The state, with the time. Every time in it is brought back with a clock that was.
+    fn state(&self) -> (MutexGuard<'_, State>, Duration) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = self.parts.clock.now();
+        if now < state.seen {
+            let step = state.seen - now;
+            state.set_back(step);
+        }
+        state.seen = now;
+        (state, now)
+    }
+
+    fn local_address(&self, saved: &Saved, route: &Route) -> Option<IpAddr> {
+        let first = route.stops.first()?;
+        let known = saved.servers.get(&first.server);
+        self.parts
+            .addresses
+            .local_for(known.and_then(|server| server.address))
+    }
+
+    /// Change the file, with what earlier tries still have to tell it written first. The edit
+    /// sees the state as it is under the file's lock, so a dial that a person ended meanwhile
+    /// leaves no mark.
+    fn write(&self, mut edit: impl FnMut(&mut Saved, &State, Duration)) -> Result<()> {
+        let mut records = Vec::new();
+        let written = self.parts.store.change(&mut |saved| {
+            let (mut state, now) = self.state();
+            records.append(&mut state.unwritten);
+            for record in &records {
+                record.apply(saved);
+            }
+            edit(saved, &state, now);
+            saved.logins.retain(|_, login| *login != Login::default());
+            saved
+                .servers
+                .retain(|_, server| *server != Server::default());
+        });
+        if written.is_err() {
+            let (mut state, _) = self.state();
+            records.append(&mut state.unwritten);
+            state.unwritten = records;
+        }
+        written
+    }
+
+    async fn write_records(self: &Arc<Self>) {
+        if self.state().0.unwritten.is_empty() {
+            return;
+        }
+        let keeper = self.clone();
+        // What cannot be written stays, and is tried again on each tick and before each dial.
+        let _ = spawn_blocking(move || keeper.write(|_, _, _| ())).await;
+    }
+
+    /// Look at everything once and start what is due. How long to sleep; `None` until woken.
+    async fn turn(self: &Arc<Self>) -> Option<Duration> {
+        self.write_records().await;
+        let saved = self.parts.store.read();
+        let (mut state, now) = self.state();
+        if state.stopped {
+            return None;
+        }
+        state.follow(&saved, now);
+        state.look_at_addresses(&saved, &*self.parts.addresses, now);
+        if state.events_at.is_some_and(|at| at <= now) {
+            state.events_at = None;
+            for (by, about) in std::mem::take(&mut state.events) {
+                state.wake(by, &about);
+            }
+        }
+        if let Some(id) = state.next_to_start(now) {
+            state.last_start = Some(now);
+            let generation = state.next_generation();
+            let link = state.link(&id);
+            link.generation = generation;
+            let task = tokio::spawn(self.clone().attempt(id, generation));
+            link.stage = Stage::Trying(Try {
+                task: task.abort_handle(),
+                since: now,
+                mark: None,
+                over_sign_in: false,
+                local: None,
+            });
+        }
+        state.next_look(now)
+    }
+
+    /// One try, from reading the route to its result.
+    async fn attempt(self: Arc<Self>, id: String, generation: u64) {
+        // The dialler bounds both parts itself; these only keep a broken one from holding a link.
+        let slack = Duration::from_secs(5);
+        let limit = self.parts.pace.dial_limit + slack;
+        let route = tokio::time::timeout(limit, self.parts.dialler.route(&id)).await;
+        let route = match route.unwrap_or(Err(Kind::Local)) {
+            Ok(route) => route,
+            Err(kind) => {
+                self.settle(&id, generation, None, &Tried::failed(kind), By::Timer);
+                return;
+            }
+        };
+        let Some(by) = self.reserve(&id, generation, &route) else {
+            return;
+        };
+        let claimed = {
+            let (keeper, id, route) = (self.clone(), id.clone(), route.clone());
+            spawn_blocking(move || keeper.claim(&id, generation, &route, by)).await
+        };
+        if !claimed.unwrap_or(false) {
+            return;
+        }
+        let dial = self.parts.dialler.dial(&id, &route, generation, by.0);
+        let tried = tokio::time::timeout(limit, dial).await;
+        let tried = tried.unwrap_or_else(|_| Tried::failed(Kind::Silent));
+        self.settle(&id, generation, Some(route), &tried, by.0);
+        self.write_records().await;
+    }
+
+    /// Check a route just read against everything known here, and take its servers. What the
+    /// dial is due to, and whether that was an event that beat a wait. `None` leaves the link
+    /// waiting.
+    fn reserve(&self, id: &str, generation: u64, route: &Route) -> Option<(By, bool)> {
+        let local = self.local_address(&self.parts.store.read(), route);
+        let (mut state, now) = self.state();
+        let link = state.links.get_mut(id)?;
+        if link.generation != generation {
+            return None;
+        }
+        link.look_again = false;
+        link.route = Some(route.clone());
+        // Out of the way, so that it is judged like any other link that waits.
+        let Stage::Trying(mut this) = std::mem::replace(&mut link.stage, Stage::Rest) else {
+            return None;
+        };
+        self.wake.notify_one();
+        if route.needs_sign_in && !route.over_sign_in {
+            state.hold(Scope::Link(id.into()), Kind::SignInNeeded, now);
+            return None;
+        }
+        let (at, by, early) = state.due(id, now)?;
+        if at > now || !state.may_start(id, now) {
+            return None;
+        }
+        this.since = now;
+        this.mark = Some(now.as_secs());
+        this.over_sign_in = route.over_sign_in;
+        this.local = local;
+        state.link(id).stage = Stage::Trying(this);
+        Some((by, early))
+    }
+
+    /// Ask the file whether this dial may be made, and mark it there. False leaves the link
+    /// waiting for what the file says.
+    fn claim(&self, id: &str, generation: u64, route: &Route, (by, early): (By, bool)) -> bool {
+        let pace = &self.parts.pace;
+        let mut allowed = Err(Refusal::Unwanted);
+        let written = self.write(|saved, state, now| {
+            let mark = match state.links.get(id) {
+                Some(Link {
+                    generation: current,
+                    stage: Stage::Trying(this),
+                    ..
+                }) if *current == generation => this.mark,
+                _ => None,
+            };
+            saved.catch_up(now.as_secs());
+            prune(saved, now.as_secs(), pace);
+            allowed = allows(saved, id, route, now, pace);
+            if let (Some(mark), Ok(())) = (mark, &allowed) {
+                saved.mark(route.logins(), mark);
+            }
+        });
+        let (mut state, now) = self.state();
+        let Some(link) = state.links.get_mut(id) else {
+            return false;
+        };
+        if link.generation != generation {
+            return false;
+        }
+        match (written, allowed) {
+            (Ok(()), Ok(())) => {
+                link.last_dial = Some(now);
+                if early {
+                    for server in route.servers() {
+                        state
+                            .event_dials
+                            .entry(server.into())
+                            .or_default()
+                            .push(now);
+                    }
+                }
+                return true;
+            }
+            // Without the mark a restart could forget this dial.
+            (Err(_), _) => {
+                link.stage = Stage::Rest;
+                link.failures += 1;
+                state.hold(Scope::Link(id.into()), Kind::Local, now);
+            }
+            (_, Err(refusal)) => {
+                link.stage = Stage::Rest;
+                match refusal {
+                    Refusal::Unwanted => link.wanted = false,
+                    Refusal::Busy(until) => link.not_before = until,
+                    Refusal::Spent {
+                        scope,
+                        kind,
+                        due,
+                        event_from,
+                    } => {
+                        let event = Some(by).filter(|by| kind.woken_by(*by));
+                        let hold = state.holds.entry(scope).or_insert(Hold::new(kind, now));
+                        // What the server said is worth more than what the file remembers.
+                        if hold.kind.refused() != kind.refused() {
+                            *hold = Hold::new(kind, now);
+                        }
+                        hold.due = due;
+                        hold.event_from = event_from;
+                        hold.event = event.or(hold.event);
+                    }
+                }
+            }
+        }
+        drop(state);
+        self.wake.notify_one();
+        false
+    }
+}
+
+/// The keeper's task. It holds the keeper only while it works.
+async fn run(keeper: Weak<Keeper>, wake: Arc<Notify>) {
+    loop {
+        let Some(this) = keeper.upgrade() else { return };
+        let wait = this.turn().await;
+        let before = this.parts.clock.now();
+        if this.state().0.stopped {
+            return;
+        }
+        drop(this);
+        let Some(wait) = wait else {
+            wake.notified().await;
+            continue;
+        };
+        tokio::select! {
+            () = wake.notified() => {}
+            () = tokio::time::sleep(wait) => {}
+        }
+        let Some(this) = keeper.upgrade() else { return };
+        // Not measured with a monotonic clock: on Windows that one goes on during sleep.
+        if this.parts.clock.now() > before + wait + this.parts.pace.slept {
+            this.event(By::Wake, About::Everything);
+        }
+    }
+}
+
+impl Hold {
+    fn new(kind: Kind, now: Duration) -> Self {
+        Self {
+            kind,
+            failures: 0,
+            first_at: now,
+            last_at: now,
+            due: None,
+            event: None,
+            event_from: Duration::ZERO,
+        }
+    }
+}
+
+impl Link {
+    fn new() -> Self {
+        Self {
+            wanted: false,
+            ended: None,
+            up_at: None,
+            generation: 0,
+            stage: Stage::Rest,
+            route: None,
+            look_again: false,
+            failures: 0,
+            last_dial: None,
+            not_before: Duration::ZERO,
+            by: By::Start,
+            missed: None,
+            person_at: None,
+        }
+    }
+
+    /// The servers a dial in progress has to itself, by the route as last read.
+    fn taken(&self) -> impl Iterator<Item = &str> {
+        let trying = matches!(self.stage, Stage::Trying(_));
+        let route = self.route.iter().filter(move |_| trying);
+        route.flat_map(Route::servers)
+    }
+
+    fn stops(&self) -> Vec<Stop> {
+        let route = self.route.as_ref();
+        route.map(|route| route.stops.clone()).unwrap_or_default()
+    }
+}
+
+impl State {
+    fn link(&mut self, id: &str) -> &mut Link {
+        self.links.entry(id.into()).or_insert_with(Link::new)
+    }
+
+    fn next_generation(&mut self) -> u64 {
+        self.generation += 1;
+        self.generation
+    }
+
+    /// End the dial of `id`, if any, and let nothing it still brings back count.
+    fn cancel(&mut self, id: &str) -> u64 {
+        let generation = self.next_generation();
+        let link = self.link(id);
+        link.generation = generation;
+        if let Stage::Trying(this) = &link.stage {
+            this.task.abort();
+            let record = this.mark.map(|at| Record {
+                marks: link.logins(),
+                at,
+                fact: Fact::Nothing,
+            });
+            link.stage = Stage::Rest;
+            self.unwritten.extend(record);
+        }
+        generation
+    }
+
+    /// Follow the person's choices, and notice a try that ended without a word.
+    fn follow(&mut self, saved: &Saved, now: Duration) {
+        for (id, choice) in &saved.connections {
+            let wanted = saved.wants(id);
+            let ours = self.links.contains_key(id) || (self.keep_all && wanted);
+            if !ours {
+                continue;
+            }
+            let link = self.link(id);
+            link.up_at = choice.up_at;
+            link.ended = choice.ended;
+            link.wanted = wanted;
+        }
+        let ids: Vec<String> = self.links.keys().cloned().collect();
+        for id in ids {
+            if !saved.connections.contains_key(&id) {
+                self.link(&id).wanted = false;
+            }
+            let link = self.link(&id);
+            if !link.wanted {
+                // Its own waits go with it; what a server said about a login does not.
+                link.failures = 0;
+                if matches!(link.stage, Stage::Trying(_)) {
+                    self.cancel(&id);
+                }
+                self.holds.remove(&Scope::Link(id));
+                continue;
+            }
+            match &link.stage {
+                Stage::Person(until) if *until <= now => link.stage = Stage::Rest,
+                Stage::Trying(this) if this.task.is_finished() => {
+                    let tried = Tried::failed(Kind::Local);
+                    self.settle(&id, None, &tried, By::Timer, now, None, saved);
+                }
+                _ => {}
+            }
+        }
+        self.signing_in.retain(|_, until| *until > now);
+        let window = self.pace.event_window;
+        for dials in self.event_dials.values_mut() {
+            dials.retain(|at| *at + window > now);
+        }
+    }
+
+    /// Notice a network change by the address this computer would use for each first server.
+    fn look_at_addresses(&mut self, saved: &Saved, addresses: &dyn Addresses, now: Duration) {
+        let firsts: HashSet<&String> = self
+            .links
+            .values()
+            .filter(|link| link.wanted)
+            .filter_map(|link| Some(&link.route.as_ref()?.stops.first()?.server))
+            .collect();
+        let mut local = HashMap::new();
+        for first in firsts {
+            let known = saved.servers.get(first).and_then(|server| server.address);
+            local.insert(first.clone(), addresses.local_for(known));
+        }
+        for (server, address) in &local {
+            // No address is no network: worth nothing until there is one again.
+            if address.is_some() && self.local.get(server).is_some_and(|last| last != address) {
+                self.events
+                    .push((By::Network, About::Server(server.clone())));
+                self.events_at.get_or_insert(now + self.pace.join_events);
+            }
+        }
+        self.local = local;
+    }
+
+    /// Everything that can hold `id`, with its route as last read.
+    fn scopes(&self, id: &str) -> Vec<Scope> {
+        let mut scopes = vec![Scope::Link(id.into())];
+        if let Some(route) = self.links.get(id).and_then(|link| link.route.as_ref()) {
+            for stop in &route.stops {
+                scopes.push(Scope::Server(stop.server.clone()));
+                scopes.push(Scope::Login(stop.login.clone()));
+            }
+        }
+        scopes
+    }
+
+    fn holds_of(&self, id: &str) -> impl Iterator<Item = &Hold> {
+        self.scopes(id)
+            .into_iter()
+            .filter_map(|scope| self.holds.get(&scope))
+    }
+
+    /// `stops` are known to be fine: let go of their holds, so that whatever waited for them is
+    /// dialled now, and so is a link that waited for a sign-in to one of them.
+    fn release(&mut self, stops: &[Stop], by: By) {
+        let mut freed = HashSet::new();
+        for stop in stops {
+            for (key, scope) in [
+                (&stop.server, Scope::Server(stop.server.clone())),
+                (&stop.login, Scope::Login(stop.login.clone())),
+            ] {
+                if self.holds.remove(&scope).is_some() {
+                    freed.insert(key);
+                }
+            }
+        }
+        for (id, link) in &mut self.links {
+            let Some(route) = &link.route else { continue };
+            let shares = |stop: &Stop| stops.iter().any(|known| known.login == stop.login);
+            let own = Scope::Link(id.clone());
+            let waited_for_sign_in = route.stops.iter().any(shares)
+                && self.holds.get(&own).is_some_and(|hold| hold.kind.refused());
+            if waited_for_sign_in {
+                self.holds.remove(&own);
+            }
+            let waited = |stop: &Stop| freed.contains(&stop.server) || freed.contains(&stop.login);
+            if waited_for_sign_in || route.stops.iter().any(waited) {
+                link.by = by;
+            }
+        }
+    }
+
+    /// An event reached `about`: whatever holds it may be brought forward.
+    fn wake(&mut self, by: By, about: &About) {
+        let ids: Vec<String> = self
+            .links
+            .iter()
+            .filter(|(id, link)| {
+                link.wanted
+                    && match about {
+                        About::Everything => true,
+                        About::Link(about) => about == *id,
+                        About::Server(server) => link
+                            .route
+                            .as_ref()
+                            .and_then(|route| route.stops.first())
+                            .is_some_and(|first| first.server == *server),
+                    }
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            let scopes = self.scopes(&id);
+            let link = self.link(&id);
+            match link.stage {
+                Stage::Trying(_) => link.missed = Some(by),
+                Stage::Rest => {
+                    let mut waits_for_person = false;
+                    for scope in &scopes {
+                        let Some(hold) = self.holds.get_mut(scope) else {
+                            continue;
+                        };
+                        if hold.kind.woken_by(by) {
+                            hold.event = Some(by);
+                            waits_for_person |= hold.due.is_none();
+                        }
+                    }
+                    // The person may have changed the settings that failed.
+                    self.link(&id).look_again |= waits_for_person;
+                }
+                Stage::Person(_) | Stage::Up(_) => {}
+            }
+        }
+    }
+
+    /// When an event may bring a dial over `route` forward, by how many did lately.
+    fn events_allow(&self, route: Option<&Route>) -> Duration {
+        route
+            .into_iter()
+            .flat_map(Route::servers)
+            .filter_map(|server| {
+                let dials = self.event_dials.get(server)?;
+                let oldest = dials.get(dials.len().checked_sub(self.pace.event_dials)?)?;
+                Some(*oldest + self.pace.event_window)
+            })
+            .max()
+            .unwrap_or_default()
+    }
+
+    /// When `id` may be dialled, what that is due to, and whether an event beat a wait for it.
+    /// `None` waits for an event or the person.
+    fn due(&self, id: &str, now: Duration) -> Option<(Duration, By, bool)> {
+        let link = self.links.get(id)?;
+        let route = link.route.as_ref();
+        if route.is_some_and(|route| !route.verified) {
+            // It may be the wrong address, and nobody would know.
+            let until = link.person_at? + self.pace.unverified_for;
+            if until <= now {
+                return None;
+            }
+        }
+        let mut found = (link.not_before, link.by, false);
+        for scope in self.scopes(id) {
+            let Some(hold) = self.holds.get(&scope) else {
+                continue;
+            };
+            // A live sign-in passes what a server refused, and a route read again may not go
+            // that way at all.
+            let passes = link.look_again
+                || route.is_some_and(|route| route.over_sign_in) && hold.kind != Kind::Silent;
+            if passes && !matches!(scope, Scope::Link(_)) {
+                continue;
+            }
+            let event = hold.event.map(|by| {
+                let at = (hold.last_at + hold.kind.event_rest(&self.pace))
+                    .max(hold.event_from)
+                    .max(self.events_allow(route));
+                (at, by, true)
+            });
+            let timer = hold.due.map(|at| (at, By::Timer, false));
+            let next = match (timer, event) {
+                (Some(timer), Some(event)) if event.0 < timer.0 && now < timer.0 => event,
+                (Some(timer), _) => timer,
+                (None, event) => event?,
+            };
+            if next.0 >= found.0 || next.2 {
+                found = (next.0.max(found.0), next.1, next.2 | found.2);
+            }
+        }
+        Some(found)
+    }
+
+    /// Whether nothing else is in the way of a link that is due: a sign-in, another dial to one
+    /// of its servers, or too many dials.
+    fn may_start(&self, id: &str, now: Duration) -> bool {
+        let pace = &self.pace;
+        let tries = || {
+            self.links.values().filter_map(|link| match &link.stage {
+                Stage::Trying(this) => Some(this),
+                _ => None,
+            })
+        };
+        let young = tries().filter(|this| this.since + pace.place_for > now);
+        if tries().count() >= pace.most_dials || young.count() >= pace.places {
+            return false;
+        }
+        let Some(link) = self.links.get(id) else {
+            return false;
+        };
+        let route = link.route.as_ref();
+        let signing_in = self.signing_in.keys().any(|other| {
+            other == id
+                || self
+                    .links
+                    .get(other)
+                    .and_then(|other| other.route.as_ref())
+                    .zip(route)
+                    .is_some_and(|(other, route)| {
+                        other
+                            .logins()
+                            .any(|login| route.logins().any(|l| l == login))
+                    })
+        });
+        let taken = self
+            .links
+            .values()
+            .flat_map(Link::taken)
+            .any(|server| route.is_some_and(|route| route.servers().any(|s| s == server)));
+        !signing_in && !taken
+    }
+
+    /// When the next try may begin.
+    fn next_start(&self) -> Option<Duration> {
+        Some(self.last_start? + self.pace.dials_apart)
+    }
+
+    /// The link to dial now: of those that are due and free to go, the one that was up last.
+    fn next_to_start(&self, now: Duration) -> Option<String> {
+        if self.next_start().is_some_and(|at| at > now) {
+            return None;
+        }
+        self.links
+            .iter()
+            .filter(|(id, link)| {
+                link.wanted
+                    && matches!(link.stage, Stage::Rest)
+                    && self.due(id, now).is_some_and(|(at, ..)| at <= now)
+                    && self.may_start(id, now)
+            })
+            .max_by_key(|(id, link)| (link.up_at, Reverse(*id)))
+            .map(|(id, _)| id.clone())
+    }
+
+    /// How long until something is due; `None` while nothing is wanted. What is due and cannot go
+    /// yet waits for another dial to end, which wakes the keeper.
+    fn next_look(&self, now: Duration) -> Option<Duration> {
+        let tick = now + self.pace.tick;
+        let wanted = || self.links.iter().filter(|(_, link)| link.wanted);
+        let mut times: Vec<Duration> = wanted()
+            .filter_map(|(id, link)| match &link.stage {
+                Stage::Trying(this) => Some(this.since + self.pace.place_for),
+                Stage::Rest => self.due(id, now).map(|(at, ..)| at),
+                Stage::Person(until) => Some(*until),
+                Stage::Up(_) => None,
+            })
+            .chain(self.signing_in.values().copied())
+            .chain(self.events_at)
+            .chain(self.next_start())
+            .collect();
+        if wanted().next().is_some() || !self.unwritten.is_empty() {
+            times.push(tick);
+        }
+        times
+            .into_iter()
+            .filter(|at| *at > now)
+            .min()
+            .map(|at| at - now)
+    }
+
+    /// Put `kind` on `scope` as one more failure now.
+    fn hold(&mut self, scope: Scope, kind: Kind, now: Duration) -> &mut Hold {
+        let pace = self.pace;
+        let (least, most) = pace.jitter;
+        let jitter = self.rng.gen_range(least..=most);
+        let hold = self.holds.entry(scope).or_insert(Hold::new(kind, now));
+        if hold.kind != kind {
+            *hold = Hold::new(kind, now);
+        }
+        hold.failures = hold.failures.saturating_add(1);
+        hold.last_at = now;
+        hold.event = None;
+        hold.event_from = Duration::ZERO;
+        hold.due = kind
+            .gap(hold.failures, now.saturating_sub(hold.first_at), &pace)
+            .map(|gap| now + gap.mul_f64(jitter));
+        hold
+    }
+
+    /// Take in how a dial of `id` ended.
+    #[allow(clippy::too_many_arguments)]
+    fn settle(
+        &mut self,
+        id: &str,
+        route: Option<Route>,
+        tried: &Tried,
+        by: By,
+        now: Duration,
+        local: Option<IpAddr>,
+        saved: &Saved,
+    ) {
+        let pace = self.pace;
+        let link = self.link(id);
+        if route.is_some() {
+            link.route = route;
+        }
+        let stops = link.stops();
+        let missed = link.missed.take();
+        let ended = std::mem::replace(&mut link.stage, Stage::Rest);
+        let by_person = by == By::Person;
+        if by_person {
+            link.person_at = Some(now);
+        }
+        let mut record = Record {
+            marks: Vec::new(),
+            at: 0,
+            fact: Fact::Nothing,
+        };
+        let mut disturbed = false;
+        let mut over_sign_in = link.route.as_ref().is_some_and(|route| route.over_sign_in);
+        if let Stage::Trying(this) = &ended {
+            over_sign_in = this.over_sign_in;
+            if let Some(mark) = this.mark {
+                record.marks = link.logins();
+                record.at = mark;
+                // The computer slept, or went to another network, in the middle of it.
+                disturbed = now.saturating_sub(this.since) > pace.dial_limit + pace.slept
+                    || local != this.local;
+            }
+        }
+        let at = now.as_secs();
+        match tried.result {
+            Ok(()) => {
+                link.stage = Stage::Up(now);
+                link.not_before = Duration::ZERO;
+                record.fact = Fact::Worked {
+                    id: id.into(),
+                    logins: link.logins(),
+                    by_person,
+                    afresh: !over_sign_in,
+                    address: stops
+                        .first()
+                        .and_then(|first| Some((first.server.clone(), tried.address?))),
+                    at,
+                };
+                self.holds.remove(&Scope::Link(id.into()));
+                self.release(&stops, By::Sibling);
+            }
+            Err(Kind::Ended(why)) => {
+                link.wanted = false;
+                link.ended = Some(why);
+                record.fact = Fact::Ended(id.into(), why);
+            }
+            Err(kind) => {
+                let kind = match (kind, kind.holds()) {
+                    (Kind::Silent, _) if disturbed => Kind::BridgeEnded,
+                    (_, Holds::Server | Holds::Login) if tried.sign_in_ended => Kind::BridgeEnded,
+                    _ => kind,
+                };
+                link.failures = link.failures.saturating_add(1);
+                link.by = By::Timer;
+                // A host that took the sign-in is fine, whatever comes after it.
+                let passed = tried.passed.min(stops.len());
+                self.release(&stops[..passed], By::Sibling);
+                let stopped_at = stops.get(passed).or(stops.last());
+                let named = tried.named.as_deref().and_then(|name| {
+                    let name = bare_host(name);
+                    let rest = stops.iter().skip(passed);
+                    rest.clone()
+                        .find(|stop| stop.host.eq_ignore_ascii_case(name))
+                });
+                let link_scope = || Scope::Link(id.into());
+                let scopes: Vec<Scope> = match kind {
+                    Kind::SignInNeeded | Kind::KeyRefused => {
+                        // With no name and every host passed, any of them may have refused.
+                        let refused: Vec<&Stop> = match named.or(stops.get(passed)) {
+                            Some(stop) => vec![stop],
+                            None => stops.iter().collect(),
+                        };
+                        if !by_person {
+                            record.fact = Fact::Refused(
+                                refused
+                                    .iter()
+                                    .map(|stop| (stop.login.clone(), stop.server.clone()))
+                                    .collect(),
+                                at,
+                            );
+                        }
+                        refused
+                            .iter()
+                            .map(|stop| Scope::Login(stop.login.clone()))
+                            .collect()
+                    }
+                    _ => match (kind.holds(), named.or(stopped_at)) {
+                        (Holds::Server, Some(stop)) => {
+                            if kind == Kind::ClosedEarly && !by_person {
+                                record.fact = Fact::Closed(stop.server.clone(), at);
+                            }
+                            vec![Scope::Server(stop.server.clone())]
+                        }
+                        (Holds::Login, Some(stop)) => {
+                            if !by_person {
+                                record.fact = Fact::Silent(stop.login.clone(), at);
+                            }
+                            vec![Scope::Login(stop.login.clone())]
+                        }
+                        _ => vec![link_scope()],
+                    },
+                };
+                for scope in scopes {
+                    let before = match &scope {
+                        Scope::Login(login) => saved.logins.get(login).map_or(0, |l| l.silent),
+                        _ => 0,
+                    };
+                    let hold = self.hold(scope, kind, now);
+                    if kind.refused() {
+                        hold.event_from = now + pace.refused_apart;
+                    }
+                    if kind == Kind::Silent && before == 0 {
+                        hold.due = Some(now + pace.silent_rest);
+                    }
+                    hold.event = missed.filter(|by| kind.woken_by(*by));
+                }
+            }
+        }
+        if !record.marks.is_empty() || !matches!(record.fact, Fact::Nothing) {
+            self.unwritten.push(record);
+        }
+    }
+
+    fn dropped(&mut self, id: &str, now: Duration) {
+        let pace = self.pace;
+        let Some(link) = self.links.get_mut(id) else {
+            return;
+        };
+        let Stage::Up(since) = link.stage else { return };
+        link.stage = Stage::Rest;
+        link.by = By::Timer;
+        let rested = link.last_dial.map_or(now, |at| at + pace.after_own_dial);
+        let short = now.saturating_sub(since) < pace.steady_after;
+        let before = if short { link.failures } else { 0 };
+        link.failures = before + u32::from(short);
+        if short || rested > now {
+            let scope = Scope::Link(id.into());
+            let mut hold = Hold::new(Kind::BridgeEnded, now);
+            hold.failures = before;
+            self.holds.insert(scope.clone(), hold);
+            let hold = self.hold(scope, Kind::BridgeEnded, now);
+            hold.due = if short {
+                hold.due.max(Some(rested))
+            } else {
+                Some(rested)
+            };
+        }
+    }
+
+    fn view(&self, id: &str, now: Duration) -> LinkView {
+        let view = |state, reason, next_try| LinkView {
+            state,
+            reason,
+            next_try,
+        };
+        let Some(link) = self.links.get(id) else {
+            return view(LinkState::Off, None, None);
+        };
+        if let Some(why) = link.ended {
+            return view(LinkState::Ended, Some(Kind::Ended(why)), None);
+        }
+        if let Stage::Up(_) = link.stage {
+            return view(LinkState::Connected, None, None);
+        }
+        if !link.wanted {
+            return view(LinkState::Off, None, None);
+        }
+        // What waits for the person says more than what will be tried again anyway.
+        let worst = self
+            .holds_of(id)
+            .max_by_key(|hold| (hold.due.is_none(), hold.last_at));
+        let reason = worst.map(|hold| hold.kind);
+        let failures = self
+            .holds_of(id)
+            .map(|hold| hold.failures)
+            .fold(link.failures, u32::max);
+        let next = self.due(id, now).map(|(at, ..)| at);
+        let waits = next.is_none() || worst.is_some_and(|hold| hold.due.is_none());
+        let next = next.filter(|_| matches!(link.stage, Stage::Rest));
+        match (waits, failures) {
+            (true, _) => view(LinkState::NeedsYou, reason, next),
+            (_, 0..=2) => view(LinkState::Reconnecting, reason, next),
+            _ => view(LinkState::Retrying, reason, next),
+        }
+    }
+
+    /// The clock was set back by `step`: so is every time kept here, or each wait would last
+    /// until the clock is there again.
+    fn set_back(&mut self, step: Duration) {
+        let back = |time: &mut Duration| *time = time.saturating_sub(step);
+        for link in self.links.values_mut() {
+            back(&mut link.not_before);
+            link.last_dial.iter_mut().for_each(back);
+            link.person_at.iter_mut().for_each(back);
+            match &mut link.stage {
+                Stage::Rest => {}
+                Stage::Person(until) => back(until),
+                Stage::Trying(this) => back(&mut this.since),
+                Stage::Up(since) => back(since),
+            }
+        }
+        for hold in self.holds.values_mut() {
+            back(&mut hold.first_at);
+            back(&mut hold.last_at);
+            back(&mut hold.event_from);
+            hold.due.iter_mut().for_each(back);
+        }
+        self.event_dials.values_mut().flatten().for_each(back);
+        self.signing_in.values_mut().for_each(back);
+        self.events_at.iter_mut().for_each(back);
+        self.last_start.iter_mut().for_each(back);
+    }
+}
+
+impl Link {
+    fn logins(&self) -> Vec<String> {
+        self.route
+            .iter()
+            .flat_map(Route::logins)
+            .map(str::to_owned)
+            .collect()
+    }
+}
+
+/// The name in `ssh`'s `[name]:port`.
+fn bare_host(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'))
+        .map_or(host, |(name, _)| name)
+}
+
+#[cfg(test)]
+#[path = "keeper_tests.rs"]
+mod tests;
