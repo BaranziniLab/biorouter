@@ -18,6 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 DESKTOP = ROOT / 'ui/desktop'
 OUTPUT = ROOT / 'target/package-acceptance'
 PYTHON = sys.executable
+# The three macOS binaries from an empty cache: 53 minutes for the first-party
+# crates alone on Apple Silicon, and over 90 for everything on Intel at two jobs
+# (run 50944589943). The job's timeout-minutes must stay longer than this plus
+# the packaging and checks after it; test-computer-use-packaging.py holds the two
+# together.
+MAC_BUILD_TIMEOUT = 150 * 60
 
 
 def run(command, cwd=ROOT, env=None, timeout=5400):
@@ -150,7 +156,9 @@ def sign_macos_candidate(app):
 
 def stage(target):
     platform, arch = target.split('-')
-    env = dict(os.environ, ELECTRON_PLATFORM=platform, ELECTRON_ARCH=arch, BIOROUTER_BUILD_JOBS='2')
+    # The workflow sets this for each runner's cores and memory.
+    jobs = os.environ.get('BIOROUTER_BUILD_JOBS', '2')
+    env = dict(os.environ, ELECTRON_PLATFORM=platform, ELECTRON_ARCH=arch, BIOROUTER_BUILD_JOBS=jobs)
     # Disable the signing/notarization activation knobs read by Forge and the native builder.
     for key in ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'WINDOWS_CERTIFICATE_FILE',
                 'WINDOW_SIGNING_ROLE', 'BIOROUTER_WINDOWS_SIGN_PASSWORD_FILE']:
@@ -160,8 +168,9 @@ def stage(target):
                'darwin-arm64': 'aarch64-apple-darwin', 'darwin-x64': 'x86_64-apple-darwin'}
     triple = triples[target]
     if platform == 'darwin':
-        run(['cargo', 'build', '--release', '--locked', '--target', triple, '-j', '2',
-             '--bin', 'biorouter', '--bin', 'biorouterd', '--bin', 'biorouter-authprompt'])
+        run(['cargo', 'build', '--release', '--locked', '--target', triple, '-j', jobs,
+             '--bin', 'biorouter', '--bin', 'biorouterd', '--bin', 'biorouter-authprompt'],
+            timeout=MAC_BUILD_TIMEOUT)
         # The existing auth helper assembler expects the host ARM build in target/release.
         if arch == 'arm64':
             (ROOT / 'target/release').mkdir(exist_ok=True)

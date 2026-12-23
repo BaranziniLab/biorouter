@@ -126,7 +126,7 @@ describe('ProviderCatalog — the privacy taxonomy, on screen', () => {
   it('each tab opens with the one line that says its tier and why, as visible text', () => {
     renderCatalog();
     const expected = {
-      local: /^Private because inference runs on this machine/,
+      local: /^Private when inference runs on this machine\.$/,
       institutional: /^Private because Biorouter recognizes this institutional gateway endpoint/,
       commercial: /^Public\. /,
     } as const;

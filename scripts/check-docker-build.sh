@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# The Dockerfile's Rust build fits the 16 GB GitHub runners that build the image.
+# The Dockerfile's Rust build fits the 16 GB GitHub runners that build the image, and its web
+# build has every file it reads.
 #
 # Usage:
 #   scripts/check-docker-build.sh [--root DIR]   check (CI `guards` and docker-image.yml)
 #   scripts/check-docker-build.sh --self-test    prove each rule fails when broken
 #
-# The check fails on either of:
+# The check fails on any of:
 #   rule 1  the `cargo build` in the `FROM rust:... AS builder` stage does not name, with
 #           `--bin`, exactly the binaries a later stage copies out of /build/target/release.
 #           Without `--bin` a package links every binary it has (biorouter-server has
@@ -16,12 +17,17 @@
 #           linux/arm64 (24.6 GB for the whole builder, measured in a 4 CPU builder on
 #           2026-11-16), and the arm64 runner, with 16 GB, was killed there in every nightly
 #           run of docker-image.yml before this check existed.
+#   rule 3  a source under ui/desktop, tests aside, reads a file outside ui/desktop that the
+#           web-builder stage does not copy. scripts/check-docker-web-inputs.py holds this rule
+#           and its own self test. A full checkout has the file, so every other check passed
+#           while the image build failed on `npm run build:web` every day from 2026-12-18.
 #
-# Plain bash 3.2 (macOS's /bin/bash), awk and grep; nothing else.
+# Plain bash 3.2 (macOS's /bin/bash), awk and grep, and for rule 3 python3 with its standard library.
 set -euo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 DEFAULT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WEB_INPUTS="$DEFAULT_ROOT/scripts/check-docker-web-inputs.py"
 
 # One logical Dockerfile line per output line: continuations joined, comments dropped.
 logical_lines() {
@@ -87,7 +93,7 @@ built_binaries() {
 }
 
 check() {
-  local root="$1" fail=0 dockerfile builder shipped built lto
+  local root="$1" fail=0 dockerfile builder shipped built lto web
   dockerfile="$root/Dockerfile"
   err() { printf '::error::check-docker-build %s\n' "$1" >&2; fail=1; }
 
@@ -131,8 +137,12 @@ check() {
       ;;
   esac
 
+  # Rule 3: the web-builder stage copies every file the web interface reads. It prints its own errors.
+  web="$(python3 -I "$WEB_INPUTS" --root "$root")" || fail=1
+
   [ "$fail" -eq 0 ] || return 1
   echo "docker build: the builder links only the shipped binaries ($(printf '%s' "$shipped" | tr '\n' ' ' | sed 's/ $//')) and uses no fat LTO"
+  echo "$web"
 }
 
 self_test() {
@@ -142,10 +152,13 @@ self_test() {
   trap "rm -rf '$sandbox'" EXIT
   r="$sandbox/root"
 
-  # A scratch root whose Dockerfile satisfies both rules.
+  # A scratch root whose Dockerfile satisfies every rule.
   clean_root() {
     rm -rf "$r"
-    mkdir -p "$r"
+    mkdir -p "$r/ui/desktop/src" "$r/crates/figure"
+    echo '{"scripts": {"build:web": "vite build"}}' > "$r/ui/desktop/package.json"
+    echo "import look from '../../../crates/figure/look.json';" > "$r/ui/desktop/src/look.ts"
+    echo '{}' > "$r/crates/figure/look.json"
     cat > "$r/Dockerfile" <<'EOF'
 # syntax=docker/dockerfile:1.4
 FROM rust:1.92-bookworm AS builder
@@ -156,6 +169,13 @@ RUN printf 'ready\n' && \
     cargo build --release --locked --package biorouter-cli --package biorouter-server \
       --bin biorouter --bin biorouterd && \
     touch /build/rust.ready
+
+FROM node:24-bookworm AS web-builder
+COPY --from=builder /build/rust.ready /tmp/rust.ready
+WORKDIR /build/ui/desktop
+COPY ui/desktop/ ./
+COPY crates/figure/look.json /build/crates/figure/look.json
+RUN npm ci && npm run build:web
 
 FROM debian:bookworm-slim
 COPY --from=builder /build/target/release/biorouter /usr/local/bin/biorouter
@@ -230,6 +250,18 @@ EOF
   clean_root
   rewrite '{ sub(/AS builder/, "AS compile"); print }'
   expect fail "no builder stage fails" "has no 'FROM rust:... AS builder' stage"
+
+  clean_root
+  expect pass "a web stage that copies what the interface reads passes rule 3" "reads outside ui/desktop (1)"
+
+  clean_root
+  rewrite '/^COPY crates\/figure\/look.json/ { next } { print }'
+  expect fail "an uncopied file fails rule 3 and is named" "rule 3: the web interface reads crates/figure/look.json"
+  expect fail "the source that reads it is named" "(read by ui/desktop/src/look.ts)"
+
+  # Rule 3's other cases, in the script that holds it.
+  cases=$((cases + 1))
+  python3 -I "$WEB_INPUTS" --self-test || failures=$((failures + 1))
 
   if [ "$failures" -ne 0 ]; then
     echo "::error::$failures of $cases self test case(s) did not behave as expected" >&2

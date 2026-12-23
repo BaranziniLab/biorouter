@@ -173,7 +173,7 @@ impl From<BioRouterMode> for ModeHandle {
 }
 
 #[cfg(test)]
-mod census_source_tests;
+pub(crate) mod census_source_tests;
 #[cfg(test)]
 mod door_census_tests;
 #[cfg(test)]

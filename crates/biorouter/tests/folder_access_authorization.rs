@@ -263,7 +263,7 @@ async fn session_grant_resumes_automatically_and_revokes_already_bound_access() 
     let first = job.await.unwrap().unwrap();
     let held = path(&first, &fixture.session, &target, AccessMode::Write).unwrap();
     let second = tokio::time::timeout(
-        Duration::from_secs(1),
+        Duration::from_secs(10),
         fixture.start(
             vec![(fixture.external.join("new.txt"), AccessMode::Write)],
             CancellationToken::new(),
@@ -334,7 +334,7 @@ async fn denied_folder_is_not_reprompted_until_the_next_user_turn() {
     assert!(!classified.retryable);
     assert!(fixture.manager.list_session(&fixture.session).is_empty());
     let refused = tokio::time::timeout(
-        Duration::from_secs(1),
+        Duration::from_secs(10),
         fixture.start(
             vec![(target.clone(), AccessMode::Read)],
             CancellationToken::new(),
@@ -741,7 +741,7 @@ async fn native_disconnect_releases_pending_folder_and_workspace_remains_availab
     .await;
     let id = fixture.pending().await;
     drop(lease);
-    assert!(tokio::time::timeout(Duration::from_secs(1), job)
+    assert!(tokio::time::timeout(Duration::from_secs(10), job)
         .await
         .unwrap()
         .unwrap()

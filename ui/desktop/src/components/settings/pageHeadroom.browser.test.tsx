@@ -133,7 +133,7 @@ const STUBS: Array<{ filter: RegExp; contents: string }> = [
         return h(React.Fragment, null,
           tabsHost ? createPortal(tabs, tabsHost) : null,
           h('p', { 'data-first-row': '', className: 'text-supporting text-text-muted' },
-            'Private because inference runs on this machine. Nothing leaves it.'),
+            'Private when inference runs on this machine.'),
           Array.from({ length: 24 }, (_, i) =>
             h('div', { key: i, className: 'br-first-run-card', style: { marginTop: 16 } },
               h('div', { className: 'flex items-center gap-2' },

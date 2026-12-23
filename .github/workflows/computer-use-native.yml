@@ -46,6 +46,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # A newer push to a pull request cancels its older run, as in rust.yml. A
+  # manual dispatch is a release gate, so it is keyed by run_id: nothing
+  # cancels it and it cancels nothing.
+  group: computer-use-native-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   macos:
     name: Build ${{ matrix.target }}
@@ -276,7 +283,9 @@ jobs:
 
   native-release-gate:
     timeout-minutes: 5
-    if: always()
+    # Runs after a failure, to report it. A superseded run has nothing to report,
+    # so it does not take a runner.
+    if: ${{ !cancelled() }}
     needs: [macos, container, windows, linux-fixture, windows-fixture, upstream-core-tests]
     runs-on: ubuntu-latest
     steps:

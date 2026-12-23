@@ -171,6 +171,48 @@ beforeEach(() => {
 });
 
 describe('BrowseExtensionsModal — marketplace install (issue #116)', () => {
+  it.each([
+    { name: 'CDW', key: 'studyreader', state: 'unconfirmed' },
+    { name: 'Data Warehouse', key: 'cdwagent', state: 'on' },
+  ])(
+    'uses the registry key for $name through download and review',
+    async ({ name, key, state }) => {
+      const user = userEvent.setup({ delay: null });
+      const entry = { ...REGISTRY_ENTRY, name, extension_name: key, privacy: 'private' };
+      loadRegistry.mockResolvedValue({ live: true, registry: { extensions: [entry], skills: [] } });
+      let release!: (value: { path: string }) => void;
+      mockElectron({
+        download: () =>
+          new Promise<{ path: string }>((resolve) => {
+            release = resolve;
+          }),
+        validate: async () => ({ manifest: { ...manifestWith([]), name: key }, skillsPreview: [] }),
+      });
+      renderModal();
+
+      const checkBadge = () => {
+        const badge = screen.getByTestId('privacy-badge');
+        expect(badge).toHaveAttribute('data-privacy', 'private');
+        expect(badge).toHaveAttribute('data-enforcement', state);
+      };
+      const add = await screen.findByRole('button', {
+        name: BROWSE_EXTENSIONS_COPY.addNamed(name),
+      });
+      checkBadge();
+      await user.click(add);
+      await screen.findByText(BRXT_INSTALL_COPY.downloading(name));
+      checkBadge();
+
+      release({ path: '/tmp/fixture.brxt' });
+      await screen.findByRole('button', { name: BRXT_INSTALL_COPY.installExtension });
+      checkBadge();
+      if (state === 'unconfirmed') {
+        expect(screen.queryByText(/only private models/i)).toBeNull();
+        expect(screen.getByText(/confirm that access is limited to private models/)).toBeVisible();
+      }
+    }
+  );
+
   it('never shows local-file controls once a marketplace extension is chosen', async () => {
     const user = userEvent.setup();
     renderModal();

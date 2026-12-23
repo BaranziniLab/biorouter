@@ -50,6 +50,19 @@ fn read_wav16(path: &Path) -> Vec<f32> {
     panic!("{} has no data chunk", path.display());
 }
 
+/// The first 2 s of `jfk.wav`: speech, so a decode of it reaches the encoder, at a fifth
+/// of the cost of the whole clip (the detector runs one pass per 32 ms of audio).
+fn two_seconds_of_speech(jfk: &[f32]) -> &[f32] {
+    &jfk[..2 * 16_000]
+}
+
+/// The threads these tests ask for: 4, the ceiling whisper.cpp's own examples use, and
+/// never more than this machine has. ggml's threads spin at every barrier, so one thread
+/// too many costs far more than it adds.
+fn threads() -> u32 {
+    engine::default_threads().min(4)
+}
+
 fn load(model: &Path, vad: &Path, use_gpu: bool, n_threads: u32) -> Engine {
     let size = std::fs::metadata(model).expect("the model").len();
     Engine::load(&LoadOptions {
@@ -92,7 +105,7 @@ fn the_detector_finds_speech_in_jfk_and_none_in_silence_or_noise() {
         &fixture("models/for-tests-ggml-base.en.bin"),
         &fixture("models/for-tests-silero-v6.2.0-ggml.bin"),
         false,
-        4,
+        threads(),
     );
     let params = engine::vad_params();
 
@@ -101,6 +114,14 @@ fn the_detector_finds_speech_in_jfk_and_none_in_silence_or_noise() {
     assert!(
         spans.iter().any(|s| s.t0_ms < s.t1_ms && s.t1_ms <= 11_100),
         "no speech span within jfk.wav: {spans:?}"
+    );
+    // The 2 s the other tests, here and in the worker's and the CLI's, use for speech.
+    let short = engine
+        .vad_spans(two_seconds_of_speech(&jfk), &params)
+        .expect("detector");
+    assert!(
+        short.iter().any(|s| s.t0_ms < s.t1_ms && s.t1_ms <= 2_100),
+        "no speech span within the first 2 s of jfk.wav: {short:?}"
     );
 
     let silence = vec![0.0f32; 5 * 16_000];
@@ -119,14 +140,14 @@ fn the_fixture_model_decodes_jfk_to_empty_text() {
         &fixture("models/for-tests-ggml-base.en.bin"),
         &fixture("models/for-tests-silero-v6.2.0-ggml.bin"),
         false,
-        4,
+        threads(),
     );
     let jfk = read_wav16(&fixture("samples/jfk.wav"));
     let abort = AtomicI32::new(0);
     let output = engine
         .transcribe(
             &jfk,
-            &engine::decode_params("en", 4),
+            &engine::decode_params("en", threads()),
             &engine::vad_params(),
             &abort,
         )
@@ -138,7 +159,7 @@ fn the_fixture_model_decodes_jfk_to_empty_text() {
     assert!(matches!(
         engine.transcribe(
             &long,
-            &engine::decode_params("en", 4),
+            &engine::decode_params("en", threads()),
             &engine::vad_params(),
             &abort
         ),
@@ -149,8 +170,9 @@ fn the_fixture_model_decodes_jfk_to_empty_text() {
 /// A cancel that lands before the first encoder pass is a cancel, never an empty
 /// transcription. whisper.cpp answers a stop at the encoder begin callback with 0 and no
 /// segments, so the shim must report the flag itself. The real detector finds speech in
-/// `jfk.wav`, so the decode reaches that callback; silence returns before it, and a set
-/// flag still wins.
+/// the first 2 s of `jfk.wav` (asserted here), so the decode reaches that callback; silence
+/// returns before it, and a set flag still wins. The whole clip is decoded in
+/// [`the_fixture_model_decodes_jfk_to_empty_text`].
 #[test]
 fn a_cancel_before_the_first_encoder_pass_is_reported_as_cancelled() {
     let _lock = engine_lock();
@@ -158,14 +180,19 @@ fn a_cancel_before_the_first_encoder_pass_is_reported_as_cancelled() {
         &fixture("models/for-tests-ggml-base.en.bin"),
         &fixture("models/for-tests-silero-v6.2.0-ggml.bin"),
         false,
-        4,
+        threads(),
     );
     let jfk = read_wav16(&fixture("samples/jfk.wav"));
+    let speech = two_seconds_of_speech(&jfk);
     let silence = vec![0.0f32; 2 * 16_000];
-    let params = engine::decode_params("en", 4);
+    let params = engine::decode_params("en", threads());
     let vad = engine::vad_params();
+    assert!(
+        !engine.vad_spans(speech, &vad).expect("detector").is_empty(),
+        "without speech the decode ends before the encoder begin callback"
+    );
     let cancelled = AtomicI32::new(1);
-    for (name, pcm) in [("jfk.wav", &jfk), ("silence", &silence)] {
+    for (name, pcm) in [("speech", speech), ("silence", &silence[..])] {
         let result = engine.transcribe(pcm, &params, &vad, &cancelled);
         assert!(
             matches!(result, Err(engine::EngineError::Aborted)),
@@ -175,7 +202,7 @@ fn a_cancel_before_the_first_encoder_pass_is_reported_as_cancelled() {
     // The same engine decodes again once the flag is clear.
     let clear = AtomicI32::new(0);
     let output = engine
-        .transcribe(&jfk, &params, &vad, &clear)
+        .transcribe(speech, &params, &vad, &clear)
         .expect("a decode after a cancel");
     assert_eq!(output.text, "");
 }

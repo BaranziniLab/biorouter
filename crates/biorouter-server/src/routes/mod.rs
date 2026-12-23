@@ -572,6 +572,37 @@ pub(crate) fn body_of<'a>(src: &'a str, signature: &str) -> &'a str {
         .map_or(from_signature, |(body, _)| body)
 }
 
+/// Give an activity fixture a distinct second before any real SQLite stamp.
+/// Only rewind a newer row, so a missing mutation cannot set up the next step.
+#[cfg(test)]
+async fn backdate_activity(root: &std::path::Path, id: &str, second: usize) {
+    use biorouter::session::session_manager::{DB_NAME, SESSIONS_FOLDER};
+    use sqlx::{ConnectOptions, Connection};
+
+    assert!((1..60).contains(&second));
+    let mut db = sqlx::sqlite::SqliteConnectOptions::new()
+        .filename(root.join(SESSIONS_FOLDER).join(DB_NAME))
+        .create_if_missing(false)
+        .connect()
+        .await
+        .unwrap();
+    // Copying the creation time must never count as new activity.
+    let sql = "UPDATE sessions SET created_at = '2001-01-01 00:00:00', updated_at = ?1 \
+               WHERE id = ?2 AND updated_at > ?1";
+    let changed = sqlx::query(sql)
+        .bind(format!("2001-01-01 00:00:{second:02}"))
+        .bind(id)
+        .execute(&mut db)
+        .await
+        .unwrap();
+    db.close().await.unwrap();
+    assert_eq!(
+        changed.rows_affected(),
+        1,
+        "expected newer activity for {id}"
+    );
+}
+
 #[cfg(test)]
 mod origin_tests {
     use super::{

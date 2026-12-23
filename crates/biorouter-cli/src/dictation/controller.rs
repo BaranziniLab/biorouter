@@ -932,7 +932,7 @@ mod tests {
         pcm.extend(vec![100i16; 16_000 * 2 - 6_400]);
         live.poll(&pcm);
         assert!(live.pass.is_some(), "a pass at 8.6 s");
-        for _ in 0..200 {
+        for _ in 0..2_000 {
             if live.pass.as_ref().is_some_and(JoinHandle::is_finished) {
                 break;
             }

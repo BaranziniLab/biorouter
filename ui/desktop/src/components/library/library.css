@@ -31,6 +31,19 @@
     width: 200px;
   }
 }
+/* Keep Extensions whole beside the Mac titlebar. The band also holds the New chats switch,
+   so the search field gives up space before the title does. */
+@container library-band (width >= 640px) {
+  .br-library-band:has([data-setting-id='capabilities.extensionmanager'])
+    .biorouter-page-header-title {
+    flex-shrink: 0;
+  }
+  .br-library-band
+    .biorouter-page-header-actions:has([data-setting-id='capabilities.extensionmanager']) {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+}
 @container library-band (width < 640px) {
   .br-library-band .br-library-search {
     width: 184px;

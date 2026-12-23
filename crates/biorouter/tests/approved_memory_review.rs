@@ -1,14 +1,16 @@
 biorouter::sandbox_this_test_binary!();
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
+use biorouter::agents::effort::ReasoningEffort;
 use biorouter::agents::extension::ExtensionConfig;
+use biorouter::agents::usage_limit::{set_for_session, ChatLimitOverride};
 use biorouter::config::extensions::{try_set_extension, ExtensionEntry};
-use biorouter::config::paths::Paths;
+use biorouter::config::{paths::Paths, with_config_overrides};
 use biorouter::conversation::{message::Message, Conversation};
 use biorouter::knowledge::{
     affiliation::CallerAffiliation, caller::KbCaller, service::KnowledgeService,
@@ -103,7 +105,20 @@ fn page_body(fact: &str) -> String {
 }
 
 #[derive(Default)]
-struct MemorySuggestProvider(Mutex<Vec<String>>);
+struct MemorySuggestProvider {
+    requests: Mutex<Vec<(String, ModelConfig)>>,
+    /// What the model answers instead of one valid suggestion.
+    answer: Option<Result<&'static str, &'static str>>,
+    /// Runs its own tools, as Claude Code and Codex do.
+    bridged: bool,
+}
+
+impl MemorySuggestProvider {
+    fn inputs(&self) -> Vec<String> {
+        let requests = self.requests.lock().unwrap();
+        requests.iter().map(|(input, _)| input.clone()).collect()
+    }
+}
 
 #[async_trait]
 impl Provider for MemorySuggestProvider {
@@ -119,19 +134,31 @@ impl Provider for MemorySuggestProvider {
         ModelConfig::new_or_fail("fixture-model")
     }
 
+    fn uses_tool_bridge(&self) -> bool {
+        self.bridged
+    }
+
     async fn complete_with_model(
         &self,
-        _model: &ModelConfig,
+        model: &ModelConfig,
         _system: &str,
         messages: &[Message],
         tools: &[Tool],
     ) -> Result<(Message, ProviderUsage), ProviderError> {
         assert!(tools.is_empty());
         assert_eq!(messages.len(), 1);
-        self.0.lock().unwrap().push(messages[0].as_concat_text());
+        self.requests
+            .lock()
+            .unwrap()
+            .push((messages[0].as_concat_text(), model.clone()));
+        let text = self
+            .answer
+            .unwrap_or(Ok(
+                r#"{"facts":[{"fact":"Use fixture labels.","scope":"project"}]}"#,
+            ))
+            .map_err(|error| ProviderError::RequestFailed(error.into()))?;
         Ok((
-            Message::assistant()
-                .with_text(r#"{"facts":[{"fact":"Use fixture labels.","scope":"project"}]}"#),
+            Message::assistant().with_text(text),
             ProviderUsage::new("fixture-model".into(), Usage::default()),
         ))
     }
@@ -194,7 +221,7 @@ async fn long_idle_source_drafts(working_dir: &Path, sessions: &Path) -> Result<
         .replace_conversation(&source_id, &Conversation::new_unvalidated(messages.clone()))
         .await?;
     assert_eq!(scan().await?.drafted, 0);
-    assert!(provider.0.lock().unwrap().is_empty());
+    assert!(provider.inputs().is_empty());
 
     messages.remove(0);
     messages[0] = first.clone().user_only();
@@ -202,20 +229,237 @@ async fn long_idle_source_drafts(working_dir: &Path, sessions: &Path) -> Result<
         .replace_conversation(&source_id, &Conversation::new_unvalidated(messages.clone()))
         .await?;
     assert_eq!(scan().await?.drafted, 0);
-    assert!(provider.0.lock().unwrap().is_empty());
+    assert!(provider.inputs().is_empty());
 
     messages[0] = first;
     manager
         .replace_conversation(&source_id, &Conversation::new_unvalidated(messages))
         .await?;
     assert_eq!(scan().await?.drafted, 1);
-    let captured = provider.0.lock().unwrap();
+    let captured = provider.inputs();
     assert_eq!(captured.len(), 1);
     assert!(captured[0].len() <= 12_000);
     let input: Vec<String> = serde_json::from_str(&captured[0])?;
     assert_eq!(input.len(), 10);
     assert_eq!(input[0], "First fixture request");
     assert_eq!(input[9], "Fixture request 9");
+    // gpt-5 spent a 1400 token reply on reasoning alone and sent no text.
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests[0].1.reasoning_effort, Some(ReasoningEffort::Quick));
+    assert_eq!(requests[0].1.max_tokens, Some(4096));
+    Ok(())
+}
+
+async fn idle_chat(
+    manager: &SessionManager,
+    working_dir: &Path,
+    person: &str,
+    assistant_rows: usize,
+    person_rows: usize,
+) -> Result<String> {
+    let id = source(manager, working_dir).await?;
+    let old = Utc::now().timestamp() - 4 * 60 * 60;
+    let mut messages = vec![Message::assistant().with_text("Fixture reply"); assistant_rows];
+    messages.extend((0..person_rows).map(|i| Message::user().with_text(format!("{person} {i}"))));
+    for message in &mut messages {
+        message.created = old;
+    }
+    manager
+        .replace_conversation(&id, &Conversation::new_unvalidated(messages))
+        .await?;
+    Ok(id)
+}
+
+async fn one_scan_moves_past_a_chat_it_cannot_draft_from(
+    working_dir: &Path,
+    sessions: &Path,
+) -> Result<()> {
+    let manager = SessionManager::new(sessions.to_owned());
+    // Ten stored messages, only two of them written by the person.
+    idle_chat(&manager, working_dir, "Short", 8, 2).await?;
+    idle_chat(&manager, working_dir, "Ready", 0, 10).await?;
+    idle_chat(&manager, working_dir, "Later", 0, 10).await?;
+    let billing = source(&manager, working_dir).await?;
+    let provider = Arc::new(MemorySuggestProvider::default());
+    let counts = scan_and_draft(
+        &manager,
+        provider.clone(),
+        Trigger::Nightly {
+            session_id: billing,
+        },
+        CancellationToken::new(),
+    )
+    .await?;
+    assert_eq!(counts.drafted, 1);
+    assert_eq!(counts.examined, 2);
+    let inputs = provider.inputs();
+    assert_eq!(inputs.len(), 1, "one scan sends at most one request");
+    assert!(inputs[0].contains("Ready 9"));
+    Ok(())
+}
+
+/// The scan's request is billed to one chat, so a limit there or on the month holds it whichever
+/// chat it reads. The scan used to pass over every waiting chat and report them as examined.
+async fn a_usage_limit_ends_the_scan_and_keeps_its_place(
+    working_dir: &Path,
+    sessions: &Path,
+) -> Result<()> {
+    let manager = SessionManager::new(sessions.to_owned());
+    let mut ready = Vec::new();
+    for name in ["Ready", "Later", "Last"] {
+        ready.push(idle_chat(&manager, working_dir, name, 0, 10).await?);
+    }
+    ready.sort();
+    let billing = source(&manager, working_dir).await?;
+    let provider = Arc::new(MemorySuggestProvider::default());
+    let scan = |monthly_tokens: Option<u32>| {
+        let usage = monthly_tokens.map(|limit| {
+            let section = format!(r#"{{"monthly_token_limit":{limit}}}"#);
+            ("USAGE".to_owned(), section)
+        });
+        with_config_overrides(
+            HashMap::from_iter(usage),
+            scan_and_draft(
+                &manager,
+                provider.clone(),
+                Trigger::Nightly {
+                    session_id: billing.clone(),
+                },
+                CancellationToken::new(),
+            ),
+        )
+    };
+    // Nothing is spent yet. The one request alone is estimated past either limit.
+    let chat_limit = |max_tokens| {
+        Some(ChatLimitOverride::Limit {
+            max_tokens: Some(max_tokens),
+            max_usd: None,
+        })
+    };
+    for (own, monthly) in [(chat_limit(1_000), None), (None, Some(1_000))] {
+        assert!(set_for_session(&manager, &billing, own).await?);
+        let counts = scan(monthly).await?;
+        let reason = counts.not_scanned.context("no reason given")?;
+        assert!(reason.contains("usage limit"), "{reason}");
+        assert_eq!((counts.examined, counts.drafted), (0, 0));
+        assert!(provider.inputs().is_empty());
+        assert!(manager.memory_scan_cursor().await?.is_none());
+    }
+    assert!(set_for_session(&manager, &billing, None).await?);
+
+    // A chat at its own limit is passed over for the next one.
+    assert!(set_for_session(&manager, &ready[0], chat_limit(1_000)).await?);
+    let counts = scan(None).await?;
+    assert_eq!((counts.examined, counts.drafted), (2, 1));
+
+    // The month has room for the scan's request, though not for another turn of this long chat.
+    manager
+        .record_token_event(
+            &ready[2],
+            Some(59_000),
+            Some(1_000),
+            60_000,
+            Some("another-model"),
+            Some("another-provider"),
+            None,
+            None,
+        )
+        .await?;
+    let counts = scan(Some(100_000)).await?;
+    assert_eq!((counts.examined, counts.drafted), (1, 1));
+    assert_eq!(provider.inputs().len(), 2);
+    Ok(())
+}
+
+async fn a_model_that_cannot_draft_is_named_as_the_reason(
+    working_dir: &Path,
+    sessions: &Path,
+) -> Result<()> {
+    let manager = SessionManager::new(sessions.to_owned());
+    idle_chat(&manager, working_dir, "Ready", 0, 10).await?;
+    let billing = source(&manager, working_dir).await?;
+    let provider = Arc::new(MemorySuggestProvider {
+        bridged: true,
+        ..Default::default()
+    });
+    let counts = scan_and_draft(
+        &manager,
+        provider.clone(),
+        Trigger::Nightly {
+            session_id: billing,
+        },
+        CancellationToken::new(),
+    )
+    .await?;
+    let reason = counts.not_scanned.context("no reason given")?;
+    assert!(reason.contains("choose an API or local model"), "{reason}");
+    assert_eq!((counts.examined, counts.drafted), (0, 0));
+    assert!(provider.inputs().is_empty());
+    // The chat still waits for a model that can draft.
+    assert!(manager.memory_scan_cursor().await?.is_none());
+    Ok(())
+}
+
+async fn compacting_the_source_stops_recall_and_leaves_the_entry_to_revoke(
+    working_dir: &Path,
+    sessions: &Path,
+) -> Result<()> {
+    const FACT: &str = "Name synthetic plates by letter.";
+    let manager = SessionManager::new(sessions.to_owned());
+    let scope = Scope::project(working_dir)?;
+    let source_id = source(&manager, working_dir).await?;
+    let claim = claim_scan(&manager, &source_id).await?;
+    let suggestion = candidate(FACT, &scope, scope.clone());
+    assert!(manager.publish_memory_scan(&claim, &[suggestion]).await?);
+    let approved = draft(&manager, FACT).await?;
+    assert!(approve(&manager, &approved.id, &scope).await?);
+    manager
+        .add_message(&source_id, &Message::user().with_text("One more message"))
+        .await?;
+    assert!(approved_facts(&manager, Some(&scope)).await?.contains(FACT));
+
+    // Compaction stores the shortened conversation in place of the old rows.
+    let shortened = Conversation::new_unvalidated([Message::user().with_text("Fixture summary")]);
+    manager.replace_conversation(&source_id, &shortened).await?;
+    assert!(approved_facts(&manager, Some(&scope)).await?.is_empty());
+    assert_eq!(draft(&manager, FACT).await?.state, DraftState::Accepted);
+    assert!(revoke(&manager, &approved.id).await?);
+    Ok(())
+}
+
+async fn a_failed_scan_says_why_in_fixed_words(working_dir: &Path, sessions: &Path) -> Result<()> {
+    for (answer, reason) in [
+        (Ok(""), "The model sent an empty reply"),
+        (
+            Ok("Fixture words from the model"),
+            "could not be read as memory suggestions",
+        ),
+        (
+            Err("Fixture words from the provider"),
+            "The request to the model failed",
+        ),
+    ] {
+        let manager = SessionManager::new(sessions.join(uuid::Uuid::new_v4().to_string()));
+        idle_chat(&manager, working_dir, "Ready", 0, 10).await?;
+        let billing = source(&manager, working_dir).await?;
+        let provider = Arc::new(MemorySuggestProvider {
+            answer: Some(answer),
+            ..Default::default()
+        });
+        let error = scan_and_draft(
+            &manager,
+            provider,
+            Trigger::Nightly {
+                session_id: billing,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .expect_err("no suggestion could be read");
+        let shown = format!("{error:#}");
+        assert!(shown.contains(reason), "{shown}");
+        assert!(!shown.contains("Fixture words"), "{shown}");
+    }
     Ok(())
 }
 
@@ -432,5 +676,18 @@ async fn reviewer_actions_keep_destinations_scoped_and_ratchet_knowledge_privacy
     assert!(!public.can_reach(project_kb.root(), KB_ID));
     assert!(matching.can_reach(project_kb.root(), KB_ID));
     long_idle_source_drafts(&project, &fixture.path().join("long-sessions")).await?;
+    one_scan_moves_past_a_chat_it_cannot_draft_from(&project, &fixture.path().join("short-first"))
+        .await?;
+    a_usage_limit_ends_the_scan_and_keeps_its_place(&project, &fixture.path().join("limited"))
+        .await?;
+    a_failed_scan_says_why_in_fixed_words(&project, &fixture.path().join("failures")).await?;
+    a_model_that_cannot_draft_is_named_as_the_reason(&project, &fixture.path().join("bridged"))
+        .await?;
+    // The first project's store turned private above.
+    compacting_the_source_stops_recall_and_leaves_the_entry_to_revoke(
+        &other,
+        &fixture.path().join("compacted"),
+    )
+    .await?;
     Ok(())
 }

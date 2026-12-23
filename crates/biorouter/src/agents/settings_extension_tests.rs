@@ -2,8 +2,10 @@
 //! its errors, the tool row's item, and a person's chat reading and changing through a host.
 
 use super::*;
+use crate::agents::extension_manager::GuardRefusal;
 use crate::agents::person_tools::test_clients::{load, own_client, persons_own, RAN};
 use crate::agents::person_tools::ChangeOffer;
+use crate::agents::tool_errors::InnerRefusal;
 use crate::catalog::CatalogEvents;
 use crate::config::permission::PermissionManager;
 use crate::config::Config;
@@ -363,10 +365,17 @@ async fn an_extension_of_the_persons_own_keyed_settings_keeps_its_tools_everywhe
                         Some(RAN),
                         "{what} {tool}"
                     ),
-                    Err(refusal) if !theirs => assert!(
-                        [NO_HOST, NOT_A_PERSONS_CHAT].contains(&refusal.to_string().as_str()),
-                        "{what} {tool}: {refusal}"
-                    ),
+                    Err(refusal) if !theirs => {
+                        assert!(
+                            [NO_HOST, NOT_A_PERSONS_CHAT].contains(&refusal.to_string().as_str()),
+                            "{what} {tool}: {refusal}"
+                        );
+                        assert_eq!(
+                            GuardRefusal::refused(&refusal),
+                            Some(InnerRefusal::Guard),
+                            "{what} {tool}"
+                        );
+                    }
                     other => panic!("{what} {tool}: {other:?}"),
                 }
             }

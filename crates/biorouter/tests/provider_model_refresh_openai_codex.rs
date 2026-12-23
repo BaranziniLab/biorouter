@@ -5,6 +5,8 @@ use biorouter::providers::openai::{
     OpenAiProvider, OPEN_AI_DEFAULT_FAST_MODEL, OPEN_AI_DEFAULT_MODEL,
 };
 
+mod executable_support;
+
 #[test]
 fn openai_model_refresh_offers_the_current_flagship_and_exact_new_models() {
     let metadata = OpenAiProvider::metadata();
@@ -46,7 +48,6 @@ mod codex {
     use biorouter::providers::errors::ProviderError;
     use futures::StreamExt;
     use serde_json::{json, Value};
-    use std::io::Write;
     use std::path::{Path, PathBuf};
 
     struct FakeCodex {
@@ -112,20 +113,7 @@ for line in sys.stdin:
                 account = serde_json::to_string(account).unwrap(),
                 requests = serde_json::to_string(&requests).unwrap(),
             );
-            // Write in another process so parallel Linux tests cannot inherit a writable executable.
-            let mut writer = std::process::Command::new("/bin/sh")
-                .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-                .arg(&command)
-                .stdin(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            writer
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(script.as_bytes())
-                .unwrap();
-            assert!(writer.wait().unwrap().success());
+            crate::executable_support::write_executable(&command, script, 0o755);
             Self {
                 home,
                 command,

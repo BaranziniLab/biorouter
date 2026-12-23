@@ -1,5 +1,5 @@
 /**
- * The two test timeouts, in ONE place, because they are coupled and were not.
+ * The test timeouts, in ONE place, because they are coupled and were not.
  *
  * There are two independent clocks in every React test here:
  *
@@ -28,7 +28,7 @@
  * contention and was misdiagnosed as such more than once. It is not contention:
  * a single file run ALONE fails at 5000 and passes at 30000, same duration.
  *
- * Both values are now set from here — vitest.config.ts reads TEST_TIMEOUT_MS,
+ * The values are now set from here — vitest.config.ts reads TEST_TIMEOUT_MS,
  * setup.ts reads ASYNC_UTIL_TIMEOUT_MS — and setup.ts asserts the invariant at
  * load, so the two can never drift back into collision silently.
  */
@@ -76,6 +76,16 @@ export const HOOK_TIMEOUT_MS = 300_000;
  * that never appears still fails, just later.
  */
 export const ASYNC_UTIL_TIMEOUT_MS = 5_000;
+
+/**
+ * Budget of one `expect.poll`, which the browser tests use to wait for a page. vitest's own default
+ * is 1 s, and the same load allowance applies: a page posts its message or moves its focus from
+ * another process, and a pull request's shards run the longest Chromium files side by side
+ * (vitest.shard.config.mts). A poll ends as soon as its check passes, so a green run pays nothing.
+ * It keeps the same headroom under TEST_TIMEOUT_MS as ASYNC_UTIL_TIMEOUT_MS does, so a poll that
+ * runs out still says what it last saw.
+ */
+export const POLL_TIMEOUT_MS = 10_000;
 
 /**
  * The headroom the invariant requires. A wait must be able to fail AND report,

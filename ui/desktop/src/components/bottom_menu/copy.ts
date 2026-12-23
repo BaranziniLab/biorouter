@@ -17,6 +17,7 @@
  * `components/privacy/**`, and the effort labels and descriptions, which live
  * beside the store that owns the values (`store/reasoningEffort.ts`).
  */
+import { PRIVATE_ACCESS_UNCONFIRMED } from '../settings/extensions/copy';
 
 function count(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
@@ -85,6 +86,9 @@ export const EXTENSIONS_COPY = {
   /** §14.5, visible on the row: a refusal is never tooltip-only. */
   pairingRefused: 'Unavailable in this chat (public model)',
   pairingRefusedReason: 'Unavailable in this chat: a private extension needs a private model',
+  /** Only the catalog marks it private, so the daemon may still allow it: never "unavailable". */
+  pairingUnconfirmed: 'Private · unverified (public model)',
+  pairingUnconfirmedReason: `${PRIVATE_ACCESS_UNCONFIRMED} Switch to a private model to change it here.`,
   toggleErrorTitle: 'Extension toggle error',
   startChatFirst: 'Start a chat first.',
   toggleFailed: (name: string, enabling: boolean) =>

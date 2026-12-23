@@ -9,7 +9,11 @@ import { FixedExtensionEntry } from '../../../ConfigContext';
 import BuiltInBadge from '../../../ui/BuiltInBadge';
 import { PrivacyBadge } from '../../../ui/PrivacyBadge';
 import { getSubtitle, getFriendlyTitle, isBuiltInExtension } from './ExtensionList';
-import { classifyExtension, extensionPairingRefused } from '../extensionPrivacy';
+import {
+  classifyExtension,
+  extensionPairingRefused,
+  isBundledPrivateExtension,
+} from '../extensionPrivacy';
 import type { DefaultProvider } from '../ExtensionsSection';
 import { extensionProvenance, type RegistryLoad } from '../../../baam/registry';
 import { extensionCredit, type CreditsView } from '../../../baam/credits';
@@ -177,7 +181,11 @@ export default function ExtensionItem({
       ]
     : [];
 
-  const privacyBadge = <PrivacyBadge tier={tier} />;
+  const enforcementUnconfirmed = tier === 'private' && !isBundledPrivateExtension(extension.name);
+  const privacyBadge = <PrivacyBadge tier={tier} enforcementUnconfirmed={enforcementUnconfirmed} />;
+  const pairingLabel = enforcementUnconfirmed
+    ? EXTENSION_ROW_COPY.publicDefault
+    : EXTENSION_ROW_COPY.unavailable;
 
   return (
     <RowContextMenu items={menu} disabled={menu.length === 0}>
@@ -204,7 +212,7 @@ export default function ExtensionItem({
               {title}
             </p>
             {builtIn && <BuiltInBadge />}
-            {builtIn ? (
+            {builtIn && tier === 'public' ? (
               // A built-in's provenance is the badge's help. The span is the focusable trigger
               // (PrivacyBadge takes no props to forward), and the sentence is also kept in a
               // visually hidden node, so it is still in the page for a screen reader.
@@ -222,11 +230,15 @@ export default function ExtensionItem({
               // A privacy STATE, so it stays visible; the sentence names the provider the card
               // judged against and is the badge's help and hidden text.
               <InfoTip
-                label={EXTENSION_ROW_COPY.unavailable}
-                help={EXTENSION_ROW_COPY.unavailableHelp(extension.enabled, defaultProvider.name)}
+                label={pairingLabel}
+                help={EXTENSION_ROW_COPY.unavailableHelp(
+                  extension.enabled,
+                  defaultProvider.name,
+                  enforcementUnconfirmed
+                )}
                 asChild
               >
-                <Badge tone="warning">{EXTENSION_ROW_COPY.unavailable}</Badge>
+                <Badge tone="warning">{pairingLabel}</Badge>
               </InfoTip>
             )}
             <CreditTip credit={credit} name={title} className="shrink-0" />

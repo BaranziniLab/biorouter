@@ -130,14 +130,30 @@ fn offered_renamed_tool<'a>(tools: &'a [Tool], name: &str) -> Option<&'a Tool> {
     tools.iter().find(|tool| tool.name == current.as_ref())
 }
 
+const SCRIPT_TOOL: &str = "code_execution__execute_code";
+
+/// Added to that refusal while scripts are on offer: the roster leaves out the
+/// tools only a script can import. No name is given, because this function sees
+/// the offered roster alone.
+const SCRIPT_ONLY_TOOLS_HINT: &str = " Some tools can be called only from a script: the \
+     `Tools:` lines name them and the module to import them from inside \
+     `code_execution__execute_code`.";
+
 /// The refusal for a bare name no offered tool ends in, listing up to
 /// [`UNKNOWN_NAME_LISTED_TOOLS`] offered names, closest first.
 fn unknown_bare_name_refusal(name: &str, tools: &[Tool]) -> String {
     match offered_names_listing(name, tools) {
-        Some(listing) => format!(
-            "No tool named `{name}` is offered for this turn, so the call was not run. \
-             {listing}"
-        ),
+        Some(listing) => {
+            let scripts = if tools.iter().any(|tool| tool.name == SCRIPT_TOOL) {
+                SCRIPT_ONLY_TOOLS_HINT
+            } else {
+                ""
+            };
+            format!(
+                "No tool named `{name}` is offered for this turn, so the call was not run. \
+                 {listing}{scripts}"
+            )
+        }
         None => {
             format!("No tool named `{name}` is offered for this turn, so the call was not run.")
         }
@@ -5491,6 +5507,24 @@ mod offered_name_tests {
                 "{left_alone}"
             );
         }
+    }
+
+    #[test]
+    fn a_bare_name_only_a_script_can_reach_is_told_where_to_look() {
+        let direct = [tool("developer__shell"), tool("developer__text_editor")];
+        let mut code_mode = direct.to_vec();
+        code_mode.push(tool("code_execution__execute_code"));
+
+        let reason = refusal(&code_mode, "analyze");
+        assert!(reason.contains("only from a script"), "{reason}");
+        assert!(
+            reason.contains("`code_execution__execute_code`"),
+            "{reason}"
+        );
+
+        // With Code Execution off there is no such tool to look for.
+        let reason = refusal(&direct, "analyze");
+        assert!(!reason.contains("script"), "{reason}");
     }
 
     #[test]

@@ -25,7 +25,7 @@ The providers sit on three tabs, always in this order:
 
 | Tab | Opens with | Providers, in order |
 |---|---|---|
-| **Local** | "Private because inference runs on this machine." | `llamacpp` (Llama Server), `ollama`, then any other local provider by display name |
+| **Local** | "Private when inference runs on this machine." | `llamacpp` (Llama Server), `ollama`, then any other local provider by display name |
 | **Institutional** | "Private because Biorouter recognizes this institutional gateway endpoint." | One section for each institution, named as its provider publishes it (such as UCSF, with `versa_azure` and `versa_bedrock`), sections in name order, then "Unaffiliated private gateways" |
 | **Public** | "Public. Biorouter can't verify where this account's endpoint points…" | "AI agents · your subscription" (`claude_code`, then `codex`), then "API providers": `anthropic`, `openai` and `google`, then every other public provider by display name |
 

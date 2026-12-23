@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { existsSync, globSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { load } from 'js-yaml';
 import { describe, expect, it } from 'vitest';
 
@@ -163,7 +163,7 @@ function collect(): Collected {
       jobs?: Record<string, { steps?: Step[] }>;
       runs?: { steps?: Step[] };
     };
-    const rel = relative(REPO, file);
+    const rel = relative(REPO, file).split(sep).join('/');
     const stepLists: [string, Step[]][] = [
       ...Object.entries(doc.jobs ?? {}).map(([job, spec]): [string, Step[]] => [
         `${rel} › ${job}`,
@@ -186,6 +186,9 @@ interface Resolved {
   pool: string;
   isolate: boolean | undefined;
   projectCount: number;
+  discovery: { dir: string; include: string[]; exclude: string[] };
+  /** A sharded command's files, in the order it runs them. */
+  shard?: { index: number; count: number; files: string[] };
 }
 
 /**
@@ -197,15 +200,33 @@ interface Resolved {
  */
 const RESOLVE_IN_CHILD = `
 const { parseCLI, resolveConfig } = await import('vitest/node');
+const { deepStrictEqual } = await import('node:assert');
+const { globSync } = await import('node:fs');
+const { relative, resolve } = await import('node:path');
 const out = [];
 for (const argv of JSON.parse(process.env.VITEST_ISOLATION_GUARD_ARGVS)) {
   const { options } = parseCLI(argv);
   const { vitestConfig } = await resolveConfig({ ...options, root: process.cwd() });
+  let shard;
+  if (vitestConfig.shard) {
+    const { root, include, sequence } = vitestConfig;
+    const specs = globSync(include, { cwd: root }).map(path => ({ moduleId: resolve(root, path) }));
+    const select = async (files) => {
+      const sequencer = new sequence.sequencer({ config: vitestConfig });
+      const mine = await sequencer.sort(await sequencer.shard(files));
+      return mine.map(spec => relative(root, spec.moduleId));
+    };
+    const files = await select([...specs]);
+    deepStrictEqual(await select([...specs].reverse()), files);
+    shard = { ...vitestConfig.shard, files };
+  }
   out.push({
     argv,
+    shard,
     pool: vitestConfig.pool,
     isolate: vitestConfig.isolate,
     projectCount: (vitestConfig.projects ?? []).length,
+    discovery: { dir: vitestConfig.dir, include: vitestConfig.include, exclude: vitestConfig.exclude },
   });
 }
 process.stdout.write('\\n${MARKER}' + JSON.stringify(out) + '\\n');
@@ -270,11 +291,36 @@ describe('every file runs in a worker of its own (the precondition of ./queuedTi
     collected.invocations.forEach((inv, i) => {
       const got = perCommand[i];
       expect(got.argv).toBe(inv.argv);
+      expect(got.projectCount, inv.where).toBe(0);
+      if (got.shard) expect(got.discovery, inv.where).toEqual(resolveAll()[0].discovery);
       expect(PER_FILE_POOLS, `${inv.where} (${inv.argv}) resolves pool to "${got.pool}"`).toContain(
         got.pool
       );
       expect(got.isolate, `${inv.where} (${inv.argv}) resolves isolate to false`).not.toBe(false);
     });
+  });
+
+  it('gives each file to one of the three shards, spreads the long figure files and starts them first', () => {
+    const shards = resolveAll().flatMap(({ shard }) => (shard ? [shard] : []));
+    expect(shards.map(({ index, count }) => [index, count])).toEqual([
+      [1, 3],
+      [2, 3],
+      [3, 3],
+    ]);
+    const all = globSync('src/**/*.{test,spec}.{js,jsx,ts,tsx}', { cwd: DESKTOP });
+    expect(shards.flatMap(({ files }) => files).sort()).toEqual(all.sort());
+    // The files that share the lists of drawings (src/a2ui/figureParts.test.ts): 70 to 115 s each
+    // on a hosted runner, and a few lines long, so vitest itself would start them last.
+    const long = /a2ui[\\/](?:figuresFit|figuresNoLook|plotCases)\d+\.browser\.test\.ts$/;
+    const total = all.filter((file) => long.test(file)).length;
+    expect(total).toBeGreaterThan(0);
+    for (const { index, files } of shards) {
+      const at = files.flatMap((file, i) => (long.test(file) ? [i] : []));
+      expect(at.length, `shard ${index} of 3 has too many of ${total}`).toBeLessThanOrEqual(
+        Math.ceil(total / 2)
+      );
+      expect(Math.max(...at), `shard ${index} of 3 starts one late`).toBeLessThan(10);
+    }
   });
 
   it('has no script or workflow step that passes --no-isolate or a vm pool, in any form', () => {

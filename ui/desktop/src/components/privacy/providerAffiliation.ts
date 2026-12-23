@@ -164,13 +164,12 @@ export function affiliationExplanation(words: AffiliationPresentation): string {
  * ⚠ **Three states a naive mapping renders wrong, and the copy that fixes each:**
  *
  * 1. **`local` is the MOST permissive affiliation, not the narrowest.** A local
- *    model reaches *every* private extension, because no transfer occurs at all
- *    and there is therefore nothing for an agreement to govern
+ *    model clears the affiliation check for *every* private extension
  *    (`privacy::affiliation::compatible` returns for `Local` before any
  *    comparison happens). Rendered as a bare institution-shaped chip beside
  *    `UCSF` it reads as a narrower institution — "UCSF, but even more
  *    restricted" — which inverts the axis. So it does not name an institution at
- *    all: it says where the work happens, and the sentence says nothing leaves.
+ *    all. The label describes where inference runs. Tools may still use the network.
  * 2. **`unstated` is meaningful, not missing.** Such a model clears only
  *    extensions with no institutional constraint, so it is the least-reaching
  *    private model, and an empty-looking chip would show it as the least
@@ -183,7 +182,7 @@ const PRESENTATION: Record<
 > = {
   local: () => ({
     label: 'On this machine',
-    title: 'Runs on this machine, so nothing leaves it.',
+    title: 'Inference runs on this machine.',
     detail:
       'No institution’s agreements are needed, so this is the least restricted affiliation: ' +
       'it can reach every private extension.',
