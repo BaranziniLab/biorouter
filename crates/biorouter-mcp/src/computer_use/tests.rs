@@ -18,7 +18,10 @@ if [ -f "$dir/block-$cmd" ]; then
   # `wait` returns at once for a trapped signal; a bare `sleep 1` holds the trap until it ends.
   while :; do sleep 1 & wait $!; done
 fi
-if [ -f "$dir/$cmd.json" ]; then cat "$dir/$cmd.json"; else
+if [ "$cmd" = is ] && [ -f "$dir/focused" ]; then
+  [ "$last" = "$(cat "$dir/focused")" ] && held=true || held=false
+  echo '{"version":"2.6","ok":true,"command":"is","data":{"property":"focused","result":'$held'}}'
+elif [ -f "$dir/$cmd.json" ]; then cat "$dir/$cmd.json"; else
   echo '{"version":"2.6","ok":true,"command":"'"$cmd"'","data":{"action":"'"$cmd"'","disposition":{"delivery":"delivered_verified","retry":"unsafe"}}}'
 fi
 "#;
@@ -160,6 +163,10 @@ impl Fixture {
 
     fn set(&self, command: &str, body: &str) {
         std::fs::write(self.engine().join(format!("{command}.json")), body).unwrap();
+    }
+
+    fn engine_file(&self, name: &str, body: &str) {
+        std::fs::write(self.engine().join(name), body).unwrap();
     }
 
     fn calls(&self) -> Vec<String> {
@@ -858,6 +865,7 @@ async fn a_drag_by_pixels_cannot_start_or_end_in_a_protected_field() {
 fn every_refusal_about_a_protected_field_begins_with_the_same_words() {
     for text in [
         guard::FOCUSED_PASSWORD_REFUSAL,
+        guard::TOO_MANY_PASSWORDS_REFUSAL,
         guard::SHOWN_SECRET_REFUSAL,
         guard::POINT_REFUSAL,
     ] {
@@ -980,6 +988,178 @@ async fn keys_are_refused_while_a_recorded_password_field_holds_the_keyboard() {
         .await
         .is_ok());
     assert!(!plain.calls().iter().any(|call| call.starts_with("is ")));
+}
+
+/// A look at window `id`: a password box at each number of `passwords`, and at each of `shown` a
+/// box that shows its text and is protected by its name. `status` is a line that has no reference.
+fn boxes(look: &str, id: &str, passwords: &[usize], shown: &[usize], status: &str) -> String {
+    let mut numbers: Vec<usize> = passwords.iter().chain(shown).copied().collect();
+    numbers.sort_unstable();
+    let mut children = vec![json!({"role":"statictext","value":status})];
+    children.extend(numbers.iter().map(|number| {
+        let mut field = json!({"role":"textfield","ref_id":format!("@{look}:e{number}"),
+            "name":format!("Password {number}")});
+        if passwords.contains(number) {
+            field["states"] = json!(["secure"]);
+        }
+        field
+    }));
+    envelope(
+        "snapshot",
+        json!({"app":"TextEdit","complete":true,"snapshot_id":look,
+            "window":{"id":id,"title":"Accounts"},
+            "tree":{"role":"window","name":"Accounts","children":children}}),
+    )
+}
+
+/// What one key press asks of the engine: whether it was refused and why, the references that were
+/// asked about, and whether the key went.
+async fn press(fx: &mut Fixture, focused: &str) -> (Option<String>, Vec<String>, bool) {
+    fx.engine_file("focused", focused);
+    fx.clear_calls();
+    let key = json!({"app":"TextEdit","key":"a"});
+    let done = fx.call("press_key", key, Grant::Act).await;
+    let went = matches!(&done, Ok(result) if result.is_error != Some(true));
+    let refusal = (!went).then(|| refused(done));
+    let calls = fx.calls();
+    let asked = calls
+        .iter()
+        .filter(|call| call.starts_with("is "))
+        .filter_map(|call| call.split(" -- ").nth(1).map(str::to_owned))
+        .collect();
+    assert_eq!(went, calls.iter().any(|call| call.starts_with("press")));
+    (refusal, asked, went)
+}
+
+fn numbered(look: &str, numbers: impl IntoIterator<Item = usize>) -> Vec<String> {
+    let reference = |number| format!("@{look}:e{number}");
+    numbers.into_iter().map(reference).collect()
+}
+
+const HELD: Option<&str> = Some(guard::FOCUSED_PASSWORD_REFUSAL);
+
+/// The box that the app reports as its password box is asked about however many other protected
+/// fields there are, wherever it stands and whichever look saw it.
+#[tokio::test]
+async fn a_password_box_that_holds_the_keyboard_is_found_among_many_protected_fields() {
+    let nobody = "@s9:e999";
+    for platform in [Platform::MacOs, Platform::Windows, Platform::LinuxX11] {
+        // It is the last of thirteen, by number and as text.
+        let mut fx = Fixture::new(platform);
+        let shown: Vec<usize> = (1..=12).collect();
+        fx.set("snapshot", &boxes("s1", "w1", &[99], &shown, ""));
+        fx.observe("TextEdit").await;
+        let (refusal, asked, _) = press(&mut fx, "@s1:e99").await;
+        assert_eq!(refusal.as_deref(), HELD, "{platform:?}");
+        assert_eq!(asked, ["@s1:e99"]);
+        // Nothing holds the keyboard: the password box, then eight of the others by number.
+        let (_, asked, went) = press(&mut fx, nobody).await;
+        assert!(went, "{platform:?}");
+        assert_eq!(asked[0], "@s1:e99");
+        assert_eq!(asked[1..], numbered("s1", 1..=8));
+        let (refusal, ..) = press(&mut fx, "@s1:e8").await;
+        assert_eq!(refusal.as_deref(), HELD, "{platform:?}");
+
+        // A newer look at another window of the app holds only other protected fields.
+        fx.set("snapshot", &boxes("s2", "w2", &[], &shown, ""));
+        fx.observe("TextEdit").await;
+        let (refusal, asked, _) = press(&mut fx, "@s1:e99").await;
+        assert_eq!(refusal.as_deref(), HELD, "{platform:?}");
+        assert_eq!(asked, ["@s1:e99"]);
+        let (_, asked, went) = press(&mut fx, nobody).await;
+        assert!(went, "{platform:?}");
+        assert_eq!(asked[1..], numbered("s2", 1..=8));
+    }
+}
+
+/// Every password box is asked about, in the order of their numbers, or no key goes to the app.
+#[tokio::test]
+async fn no_key_goes_to_an_app_with_more_password_boxes_than_are_asked_about() {
+    let nobody = "@s9:e999";
+    let mut fx = Fixture::new(Platform::LinuxX11);
+    let many: Vec<usize> = (1..=MAX_PASSWORDS_ASKED).collect();
+    fx.set("snapshot", &boxes("s1", "w1", &many, &[], ""));
+    fx.observe("TextEdit").await;
+    let (_, asked, went) = press(&mut fx, nobody).await;
+    assert!(went);
+    assert_eq!(asked, numbered("s1", 1..=MAX_PASSWORDS_ASKED));
+    for number in [9, 10, MAX_PASSWORDS_ASKED] {
+        let (refusal, ..) = press(&mut fx, &format!("@s1:e{number}")).await;
+        assert_eq!(refusal.as_deref(), HELD, "{number}");
+    }
+
+    // One more, in another window.
+    fx.set("snapshot", &boxes("s2", "w2", &[1], &[], ""));
+    fx.observe("TextEdit").await;
+    for focused in [nobody, "@s1:e32", "@s2:e1"] {
+        let (refusal, _, went) = press(&mut fx, focused).await;
+        assert_eq!(
+            refusal.as_deref(),
+            Some(guard::TOO_MANY_PASSWORDS_REFUSAL),
+            "{focused}"
+        );
+        assert!(!went);
+    }
+}
+
+/// A long request looks at one window many times, and each look gives its password box a new
+/// reference. While nothing in the window changed it is one box. A look that differs in anything
+/// may show another box, so there each reference counts.
+#[tokio::test]
+async fn looking_again_at_the_same_password_box_does_not_use_up_the_limit() {
+    let nobody = "@s9:e999";
+    let mut fx = Fixture::new(Platform::Windows);
+    let looks = MAX_PASSWORDS_ASKED + 8;
+    for look in 1..=looks {
+        let look = format!("s{look}");
+        fx.set("snapshot", &boxes(&look, "w1", &[4], &[], "Ready"));
+        fx.observe("TextEdit").await;
+    }
+    let newest = format!("@s{looks}:e4");
+    let (_, asked, went) = press(&mut fx, nobody).await;
+    assert!(went);
+    assert_eq!(asked, [newest.clone()]);
+    let (refusal, ..) = press(&mut fx, &newest).await;
+    assert_eq!(refusal.as_deref(), HELD);
+
+    // The same things in another window, other words beside the box, and a search, which does not
+    // say which window it found them in: each adds a reference to ask about.
+    fx.set("snapshot", &boxes("sa", "w2", &[4], &[], "Ready"));
+    fx.observe("TextEdit").await;
+    fx.set("snapshot", &boxes("sb", "w1", &[4], &[], "Saved"));
+    fx.observe("TextEdit").await;
+    for look in ["sc", "sd"] {
+        let found = json!({"role":"textfield","name":"Password 4","states":["secure"],
+            "ref_id":format!("@{look}:e4")});
+        let found = json!({"matches":[found],"total_matches":1,"truncated":false});
+        fx.set("find", &envelope("find", found));
+        let search = json!({"app":"TextEdit","name":"Password 4"});
+        let read = fx.call("find_elements", search, Grant::Observe).await;
+        assert_ne!(read.unwrap().is_error, Some(true));
+    }
+    let (_, asked, went) = press(&mut fx, nobody).await;
+    assert!(went);
+    assert_eq!(
+        asked,
+        ["@sd:e4", "@sc:e4", "@sb:e4", "@sa:e4", newest.as_str()]
+    );
+    for reference in asked {
+        let (refusal, ..) = press(&mut fx, &reference).await;
+        assert_eq!(refusal.as_deref(), HELD, "{reference}");
+    }
+
+    // A window that is never the same twice reaches the limit.
+    for look in 1..=MAX_PASSWORDS_ASKED {
+        let status = format!("{look} rows");
+        fx.set(
+            "snapshot",
+            &boxes(&format!("sx{look}"), "w1", &[4], &[], &status),
+        );
+        fx.observe("TextEdit").await;
+    }
+    let (refusal, asked, _) = press(&mut fx, nobody).await;
+    assert_eq!(refusal.as_deref(), Some(guard::TOO_MANY_PASSWORDS_REFUSAL));
+    assert!(asked.is_empty());
 }
 
 #[tokio::test]

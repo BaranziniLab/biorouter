@@ -45,6 +45,13 @@ pub const FOCUSED_PASSWORD_REFUSAL: &str = "Protected field, left for the person
 code or card field in that app holds the keyboard, so Biorouter Copilot will not send keys to it. \
 Click another field first, or ask the person to enter this one.";
 
+/// More password boxes than the wrapper asks about before a key, so the one that holds the keyboard
+/// could be among those it did not ask about.
+pub const TOO_MANY_PASSWORDS_REFUSAL: &str = "Protected field, left for the person: Biorouter \
+Copilot has seen too many password fields in that app to check that none of them holds the \
+keyboard, so it sent no key. Use type_text, set_value or click with a reference to the field or \
+button you mean, or ask the person to press the key.";
+
 /// A picture shows what the listing leaves out.
 pub const SHOWN_SECRET_REFUSAL: &str = "Protected field, left for the person: this window shows \
 what is in a password, code or card field as text, so Biorouter Copilot took no picture of it. \

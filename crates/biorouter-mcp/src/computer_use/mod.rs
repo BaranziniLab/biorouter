@@ -19,10 +19,11 @@ mod windows_job;
 
 use contract::{Grant, Platform};
 use guard::{AppFacts, HostProbe, Identity};
-use render::{Extent, HiddenFields, Look, RefRecord, Show};
+use render::{Extent, HiddenFields, Look, Protection, RefRecord, Show};
 use rmcp::model::{CallToolResult, Content, ErrorData};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,6 +38,13 @@ person can do it or allow control in their next message.";
 /// How many windows a picture of a whole display is checked for: the system lists the front ones
 /// first, and each takes a look of its own.
 const MAX_DISPLAY_WINDOWS: usize = 12;
+
+/// How many of the password boxes this request saw in an app are asked about before a key. With
+/// more than that, no key goes to the app: the one left out could hold the keyboard.
+const MAX_PASSWORDS_ASKED: usize = 32;
+
+/// How many of the other protected fields are asked about after them, the newest first.
+const MAX_OTHERS_ASKED: usize = 8;
 
 const STALE_REFUSAL: &str = "computer_use_stale_state: observe this app first. Call get_app_state \
 (or find_elements) for it in this request, then act on a reference from that observation.";
@@ -96,6 +104,13 @@ struct Owned {
     target: Target,
     /// Counts up with every observation, so the newest references can be asked about first.
     seen: u64,
+    /// What the look at its whole window read, as [`Look::outline`].
+    outline: Option<u64>,
+}
+
+/// The number of a reference: 12 for `@s1abc:e12`. It counts through the window from the top.
+fn ref_number(reference: &str) -> Option<u64> {
+    reference.rsplit_once(":e")?.1.parse().ok()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -757,28 +772,39 @@ impl SessionRuntime {
 
     /// AD-12: `press_key` goes to the app's focused element, so any key is refused while a
     /// protected field this request recorded in that app holds the keyboard. One `is` read per
-    /// recorded protected field, the newest first and at most eight, none when the observations
-    /// held none. It sees only recorded fields, and a read that fails (the field is gone, or no
-    /// longer proven unique) counts as not focused. macOS asks this too: its secure input flag
-    /// covers a field the app hides, not one it shows as text, and cannot say which field it is.
-    /// `type_text` and `set_value` act on a reference, which `write` refuses.
+    /// recorded field, none when the observations held none. The password boxes that the app
+    /// reports as such come first and every one is asked about, or no key goes at all; the other
+    /// protected fields follow with a limit of their own. It sees only recorded fields, and a read
+    /// that fails (the field is gone, or no longer proven unique) counts as not focused. macOS asks
+    /// this too: its secure input flag covers a field the app hides, not one it shows as text, and
+    /// cannot say which field it is. `type_text` and `set_value` act on a reference, which `write`
+    /// refuses.
     async fn check_password_focus(&self, target: &Target, cancel: &CancellationToken) -> Step<()> {
         let key = target.key();
-        let mut recorded: Vec<(u64, String)> = self
+        let mut recorded: Vec<(&String, &Owned)> = self
             .task
-            .as_ref()
-            .map(|task| {
-                task.refs
-                    .iter()
-                    .filter(|(_, owned)| {
-                        owned.target.key() == key && owned.record.protection.is_some()
-                    })
-                    .map(|(reference, owned)| (owned.seen, reference.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        recorded.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| x.cmp(y)));
-        for (_, reference) in recorded.iter().take(8) {
+            .iter()
+            .flat_map(|task| &task.refs)
+            .filter(|(_, owned)| owned.target.key() == key && owned.record.protection.is_some())
+            .collect();
+        recorded.sort_by_key(|(reference, owned)| {
+            let number = ref_number(reference).unwrap_or(u64::MAX);
+            (Reverse(owned.seen), number, *reference)
+        });
+        // Every look gives a box a new reference. Two looks that read the same window with the
+        // same things in it gave this one twice, and the newer one speaks for it.
+        let mut boxes = HashSet::new();
+        recorded.retain(|(reference, owned)| {
+            let same = owned.outline.zip(ref_number(reference));
+            same.is_none_or(|same| boxes.insert(same))
+        });
+        let (passwords, others): (Vec<_>, Vec<_>) = recorded
+            .into_iter()
+            .partition(|(_, owned)| owned.record.protection == Some(Protection::Hidden));
+        if passwords.len() > MAX_PASSWORDS_ASKED {
+            return Err(refuse_protected(guard::TOO_MANY_PASSWORDS_REFUSAL));
+        }
+        for (reference, _) in passwords.iter().chain(others.iter().take(MAX_OTHERS_ASKED)) {
             match self
                 .exec(&plan::is_focused(&self.ctx(), reference), cancel)
                 .await
@@ -1279,20 +1305,21 @@ impl SessionRuntime {
         let look = self.task().look(&target.key(), |hidden| {
             render::snapshot(data, &target.name, show, extent, hidden)
         });
-        self.remember(target, &look.refs);
+        self.remember(target, &look);
         look
     }
 
-    fn remember(&mut self, target: &Target, refs: &HashMap<String, RefRecord>) {
+    fn remember(&mut self, target: &Target, look: &Look) {
         let task = self.task();
         task.observations += 1;
-        for (reference, record) in refs {
+        for (reference, record) in &look.refs {
             task.refs.insert(
                 reference.clone(),
                 Owned {
                     record: record.clone(),
                     target: target.clone(),
                     seen: task.observations,
+                    outline: look.outline,
                 },
             );
         }
@@ -1332,7 +1359,7 @@ impl SessionRuntime {
         let look = self.task().look(&target.key(), |hidden| {
             render::find(&data, &target.name, window.as_ref(), hidden)
         });
-        self.remember(&target, &look.refs);
+        self.remember(&target, &look);
         Ok(text_result(look.text))
     }
 

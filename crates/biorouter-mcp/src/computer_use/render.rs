@@ -8,6 +8,7 @@ use crate::untrusted_text::framed_label;
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::LazyLock;
 
 /// Snapshot text returned by default, and the most that can be asked for.
@@ -88,6 +89,9 @@ pub struct Look {
     pub protected: Vec<Option<super::Rect>>,
     /// What this whole window says about its boxes, when all of it was read.
     form: Option<WindowForm>,
+    /// Two looks at a whole window have the same one when it is the same window and the same things
+    /// stand in it: a reference with the same number is then the same element.
+    pub outline: Option<u64>,
 }
 
 /// What a window says about the boxes in it.
@@ -662,6 +666,23 @@ fn form_facts(elements: &[Element<'_>], window: Option<&str>, was_hidden: &[bool
     facts
 }
 
+/// [`Look::outline`]: the window, and where each element is, its role, its words and its states. What
+/// a box holds and which element has the keyboard do not count.
+fn outline(data: &Value, elements: &[Element<'_>]) -> Option<u64> {
+    let mut hash = DefaultHasher::new();
+    data.pointer("/window/id")?.as_str()?.hash(&mut hash);
+    for element in elements {
+        let words = match element.is_box() {
+            true => element.name.as_ref(),
+            false => element.text(),
+        };
+        let mut states = strings(element.node, "states");
+        states.retain(|state| state != "focused");
+        (&element.place, &element.role, words, states).hash(&mut hash);
+    }
+    Some(hash.finish())
+}
+
 /// What these elements say about the kind of form they are.
 fn window_form(elements: &[Element<'_>], window: Option<&str>, was_hidden: &[bool]) -> WindowForm {
     // What a search found stands in no order, so only its own words speak for it.
@@ -1001,6 +1022,7 @@ pub fn snapshot(
     }
     let whole = data.get("complete").and_then(Value::as_bool) != Some(false);
     look.form = judge(&mut elements, window, None, whole, hidden);
+    look.outline = window.and_then(|_| outline(data, &elements));
     let listed = listed(&elements, show.actionable);
     let mut lines = Vec::new();
     // How far in the children of each element stand; none below a protected field, whose text is
