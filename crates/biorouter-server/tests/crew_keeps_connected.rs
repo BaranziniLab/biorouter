@@ -146,6 +146,7 @@ mod fake {
     }
 
     fn settings(root: &Path, args: &[String], host: &str) -> i32 {
+        append(&root.join("asked"), host);
         // A `Match exec` or a name server that takes its time.
         while root.join("settings-hang").exists() {
             std::thread::sleep(Duration::from_millis(50));
@@ -776,15 +777,15 @@ fn a_list_never_waits_for_the_ssh_config() {
 }
 
 /// Before anyone asks for a list, which answers with the address while a name is looked up.
+/// Nothing else asks `ssh` about a workspace that is off. A busy computer may give a look up, so
+/// this holds that there was one; the test above holds what it finds.
 #[test]
 fn the_start_of_the_service_looks_up_each_servers_name() {
     let service = Service::start(&[("lab.crew.test", false)], WORKS);
-    service.until("the names are looked up", || {
-        let changes = service.get("/crew/changes?since=0&timeout_ms=0");
-        let changes = changes["changes"].as_array().unwrap();
-        changes.iter().any(|change| change["kind"] == "server_name")
+    let asked = service.root.path().join("asked");
+    service.until("its name is looked up", || {
+        fs::read_to_string(&asked).is_ok_and(|asked| asked.contains("lab.crew.test"))
     });
-    assert_eq!(service.listed("lab.crew.test")["server_label"], "my-lab");
 }
 
 #[test]
