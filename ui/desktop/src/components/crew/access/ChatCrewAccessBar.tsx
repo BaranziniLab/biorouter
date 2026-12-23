@@ -379,15 +379,16 @@ export function ChatCrewAccessBar({ access, chatTitle, className }: ChatCrewAcce
   );
 
   if (access.state === 'offline') {
-    // A network drop is dialled again by the daemon itself once the network is back (Q4-01), so
-    // the bar says so and its button is an offer, not a requirement (Q4-06). Every other cause —
-    // sign-in, a host key, a membership that ended, a Disconnect — keeps "until you connect".
+    // What the daemon connects again by itself (Q4-01) is said so, and the button is an offer, not
+    // a requirement (Q4-06). Where it waits for the person (sign-in, a host key, a Disconnect, a
+    // membership that ended) the bar keeps "until you connect".
     //
     // Revoke stays here while offline (final polish, observation (a)): it needs no connection.
     // The daemon stops the grant on this device at once (a 503, "Stopped on this device") and
     // confirms it with the workspace by itself once the connection is back (F3). Without it the
     // chat offered only Connect, and stopping the chat meant going to Crew first.
-    const network = access.offlineCause === 'network';
+    const cause = access.offlineCause;
+    const byItself = cause === 'network' || cause === 'reconnecting';
     return (
       <div className={cn('flex flex-col gap-2', className)} data-testid="crew-chat-access-bar">
         {outcomeNote}
@@ -398,13 +399,17 @@ export function ChatCrewAccessBar({ access, chatTitle, className }: ChatCrewAcce
           action={
             <div className="flex flex-wrap items-center gap-2">
               <Button type="button" variant="secondary" size="sm" onClick={connectInCrew}>
-                {network ? accessCopy.chatConnectNow : accessCopy.chatConnectInCrew}
+                {byItself ? accessCopy.chatConnectNow : accessCopy.chatConnectInCrew}
               </Button>
               {confirming || outcome ? null : revokeControl}
             </div>
           }
         >
-          {network ? accessCopy.chatOfflineNetwork : accessCopy.chatOffline(destination)}
+          {cause === 'network'
+            ? accessCopy.chatOfflineNetwork
+            : cause === 'reconnecting'
+              ? accessCopy.chatOfflineReconnecting
+              : accessCopy.chatOffline(destination)}
         </Note>
         {confirming ? revokeQuestion : null}
       </div>

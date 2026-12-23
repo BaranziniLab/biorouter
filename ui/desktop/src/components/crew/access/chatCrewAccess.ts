@@ -16,6 +16,7 @@ import {
   classifyConnectFailure,
   isMembershipEnded,
 } from '../state/connectFailure';
+import { comesBackByItself } from '../state/crewLink';
 import { accessCopy } from './copy';
 import { CREW_READ_CONSENT_EVENT } from '../../toolCallCopy';
 import { crewTurnRefusalOf, type CrewTurnRefusalKind } from './crewTurnRefusal';
@@ -65,6 +66,9 @@ export interface ChatPersonRead {
   grantedAt: number | null;
 }
 
+/** Why a chat's workspace is down, as far as what the person can expect goes. */
+export type ChatOfflineCause = 'network' | 'reconnecting' | 'other';
+
 /** How long after the card is answered the daemon has recorded the consent it gave. */
 export const READ_CONSENT_SETTLE_MS = 400;
 
@@ -83,11 +87,11 @@ export interface ChatCrewAccess {
    */
   workspace?: string | null;
   /**
-   * Why an `offline` chat's connection is down: `network` when the daemon's last answer (or the
-   * computer itself) says the network failed — the daemon dials such a drop again by itself once
-   * the network is back (Q4-01) — else `other`. `null` unless `state` is `offline`.
+   * Why an `offline` chat's connection is down: `network` when the network failed, `reconnecting`
+   * when Crew is connecting it again by itself for any other reason, else `other`, which waits
+   * for the person ({@link offlineCauseOf}). `null` unless `state` is `offline`.
    */
-  offlineCause: 'network' | 'other' | null;
+  offlineCause: ChatOfflineCause | null;
   /**
    * Why an `expired` chat's access ended: `settings` when Crew's settings or the workspace's
    * policy moved since the grant (the daemon refuses its turns with "Crew settings changed since
@@ -228,6 +232,8 @@ interface SavedConnection {
   lastError?: string;
   /** The typed reason beside `last_error`, when the daemon has one (`last_error_code`). */
   lastErrorCode?: string;
+  /** How the daemon keeps it connected. A stand-in without it keeps the older rules. */
+  link?: Pick<Api.CrewLink, 'state' | 'reason'>;
 }
 
 function savedConnections(result: unknown): SavedConnection[] {
@@ -247,6 +253,13 @@ function savedConnections(result: unknown): SavedConnection[] {
     if (lastError) connection.lastError = lastError;
     const lastErrorCode = optionalText(row.last_error_code);
     if (lastErrorCode) connection.lastErrorCode = lastErrorCode;
+    const link = wireOf<Api.CrewLink>(row.link);
+    const linkState = optionalText(link?.state) as Api.CrewLinkState | undefined;
+    if (linkState)
+      connection.link = {
+        state: linkState,
+        reason: (optionalText(link?.reason) as Api.CrewLinkReason | undefined) ?? null,
+      };
     return [connection];
   });
 }
@@ -258,22 +271,30 @@ function isDisconnected(connections: readonly SavedConnection[], connectionId: s
 
 /**
  * Why a disconnected connection is down, for the chat's offline bar (live QA round 4, Q4-06).
- * `network` only when something says the network failed: the daemon's last answer classifies as
- * unreachable (`classifyConnectFailure`, the Crew view's own reading), or this computer has no
- * network at all (`navigator.onLine`) and the answer carries no typed reason of another kind. The
- * daemon dials such a drop again by itself for up to an hour (Q4-01).
  *
- * `other` for everything nothing will reconnect by itself, so the bar keeps "until you connect": a
- * connection with no last answer (a person's Disconnect, a restart), a membership the workspace
- * ended, and every sign-in, host-key or other failure. The daemon's saved answer for an SSH drop is
+ * The daemon's `link` decides when there is one: `network` once its first tries failed for the
+ * network, `reconnecting` while it goes on for any other reason, and `other` where it waits for
+ * the person, so the bar keeps "until you connect".
+ *
+ * Without a `link`, `network` only when something says the network failed: the daemon's last answer
+ * classifies as unreachable (`classifyConnectFailure`, the Crew view's own reading), or this
+ * computer has no network at all (`navigator.onLine`) and the answer carries no typed reason of
+ * another kind. Everything else is `other`: a connection with no last answer (a person's
+ * Disconnect, a restart), a membership the workspace ended, and every sign-in, host-key or other
+ * failure. The daemon's saved answer for an SSH drop is
  * its untyped message ("Crew SSH failure [ssh_eof; child_before_cleanup=exit_255]…"), which the
  * classifier reads as sign-in, as it must for a daemon without codes: a network drop is recognised
  * from it only by a typed `crew_ssh_unreachable` or by the computer being offline.
  */
 export function offlineCauseOf(
-  connection: Pick<SavedConnection, 'lastError' | 'lastErrorCode'> | undefined,
+  connection: Pick<SavedConnection, 'lastError' | 'lastErrorCode' | 'link'> | undefined,
   online: boolean
-): 'network' | 'other' {
+): ChatOfflineCause {
+  if (connection?.link) {
+    if (!comesBackByItself(connection)) return 'other';
+    const { state, reason } = connection.link;
+    return state === 'retrying' && reason === 'network' ? 'network' : 'reconnecting';
+  }
   if (!connection?.lastError) return 'other';
   const code = connection.lastErrorCode;
   if (isMembershipEnded({ last_error_code: code })) return 'other';
@@ -378,7 +399,9 @@ function sameConnections(a: readonly SavedConnection[], b: readonly SavedConnect
         item.status === b[index].status &&
         item.policyEpoch === b[index].policyEpoch &&
         item.lastError === b[index].lastError &&
-        item.lastErrorCode === b[index].lastErrorCode
+        item.lastErrorCode === b[index].lastErrorCode &&
+        item.link?.state === b[index].link?.state &&
+        item.link?.reason === b[index].link?.reason
     )
   );
 }

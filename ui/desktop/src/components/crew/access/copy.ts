@@ -277,8 +277,10 @@ export const accessCopy = {
    * itself once the network is back (Q4-01), so the person need not act (live QA round 4, Q4-06).
    */
   chatOfflineNetwork: 'Crew is offline. It will reconnect by itself when the network is back.',
+  /** The same, while Crew connects the workspace again by itself for any other reason. */
+  chatOfflineReconnecting: 'Crew is reconnecting by itself.',
   chatConnectInCrew: 'Connect in Crew',
-  /** Beside {@link accessCopy.chatOfflineNetwork}: the same one-hop connect, not a requirement. */
+  /** Beside the two sentences above: the same one-hop connect, not a requirement. */
   chatConnectNow: 'Connect now',
   chatNewChat: 'Start a new chat',
   chatGrantAgain: 'Grant access again',
