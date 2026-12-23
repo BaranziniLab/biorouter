@@ -6,6 +6,7 @@
 
 use super::keepalive::KeepaliveTiming;
 use super::link_state::LinkState;
+use super::stay_connected::Change;
 use super::*;
 use std::fs;
 use std::path::Path;
@@ -5255,6 +5256,49 @@ async fn a_bound_request_on_a_silent_bridge_keeps_nobody_waiting() {
         asks.await.unwrap().unwrap_err();
         assert_eq!(methods_on(&f.root, 1), ["hello", "hello"], "nothing sent");
     }
+}
+
+/// Between the workspace's first answer and the moment its bridge counts, the person may have
+/// acted, here or in another process. The keeper's dial looks at both once more.
+#[tokio::test]
+async fn a_dial_looks_again_before_its_bridge_counts() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = fixture("looks-again", &[], quiet()).await;
+    let keeper = Arc::clone(f.manager.keeper().unwrap());
+    let dialler = f.manager.keepers_parts().unwrap().dialler;
+    f.manager
+        .choices
+        .choose(CONNECTION_ID, Change::Want)
+        .unwrap();
+    let dial = async |meanwhile: &dyn Fn()| {
+        let route = dialler.route(CONNECTION_ID).await.unwrap();
+        let generation = keeper.take_over(CONNECTION_ID);
+        let bridge = spawns(&f.root) + 1;
+        // What makes the bridge count needs this guard, and the greeting does not.
+        let guard = f.manager.connection_guard(CONNECTION_ID).await.unwrap();
+        let dial = dialler.dial(CONNECTION_ID, &route, generation, keeper::By::Timer);
+        let act = async {
+            until(async || methods_on(&f.root, bridge) == ["hello"]).await;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            meanwhile();
+            drop(guard);
+        };
+        let (tried, ()) = tokio::join!(dial, act);
+        let up = f.manager.transports.lock().await.len();
+        (tried.result.is_ok(), up, status(&f.manager).await.0)
+    };
+    let refused = (false, 0, "disconnected".to_owned());
+
+    let elsewhere = stay_connected::StayConnected::new(f.manager.root.clone());
+    let disconnect = || elsewhere.choose(CONNECTION_ID, Change::Unwant).unwrap();
+    assert_eq!(dial(&disconnect).await, refused, "disconnected elsewhere");
+    elsewhere.choose(CONNECTION_ID, Change::Want).unwrap();
+    let act = || _ = keeper.take_over(CONNECTION_ID);
+    assert_eq!(dial(&act).await, refused, "the person acts on it here");
+    let kept = (true, 1, "connected".to_owned());
+    assert_eq!(dial(&|| ()).await, kept);
 }
 
 #[tokio::test]
