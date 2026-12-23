@@ -3607,8 +3607,9 @@ const TURN_PROVIDER_HOLDERS: &[TurnProviderHolder] = &[
         // `reply_provider` is the effort-rebuilt provider when there is one, else the
         // slot's own, read once as `bound`. `bound` is not one of these names: it is
         // what the chat is bound to, so a turn held to public models is judged by it.
-        // `provider_with_effort` hands back a model built again only when its tier is
-        // `bound`'s own, so that judgement holds for the one the turn runs on.
+        // While tiers are on, `provider_with_effort` hands back a model built again only
+        // when its tier is `bound`'s own, so that judgement holds for the one the turn
+        // runs on.
         names: &["turn_provider", "reply_provider", "iteration_provider"],
         hand_offs: &[
             (

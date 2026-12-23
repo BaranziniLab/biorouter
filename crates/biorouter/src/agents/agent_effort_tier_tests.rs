@@ -447,6 +447,34 @@ async fn a_private_chats_turn_stays_on_its_private_model_at_every_effort() {
     the_turn_stays_on_the_chats_own_model("127.0.0.1", "0.0.0.0", false).await;
 }
 
+/// With privacy protection off no tier decides anything, so a turn at Quick or Deep goes
+/// to the model the settings name now, wherever its address has moved, and is never ended
+/// for it.
+///
+/// In a process of its own: the master switch is process-global.
+#[cfg(unix)] // Windows does not connect to 0.0.0.0.
+#[tokio::test]
+async fn with_protection_off_every_effort_uses_the_model_the_settings_name_now() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    biorouter_mcp::privacy_toggle::set_privacy_tiers_enabled(false);
+    for (bound_at, configured_at) in [("127.0.0.1", "0.0.0.0"), ("0.0.0.0", "127.0.0.1")] {
+        for effort in [ReasoningEffort::Quick, ReasoningEffort::Deep] {
+            let label = format!("{bound_at} to {configured_at}, {}", effort.as_str());
+            let (own, other) = (LocalOllama::start().await, LocalOllama::start().await);
+            let (_dir, agent, session) = chat_on(own.bound_at(bound_at).await, false).await;
+
+            let ended = turn_ends(&agent, &session, effort, true, other.at(configured_at)).await;
+            assert!(
+                other.asked().await > 0,
+                "{label}: the model the settings name was not asked"
+            );
+            assert!(!ended, "{label}");
+        }
+    }
+}
+
 /// A chat a public decision model made public runs a turn that may run only as a public
 /// one, at every effort (DR-33). The model built again for the effort is private, and so
 /// is the chat's own.

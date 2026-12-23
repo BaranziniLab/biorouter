@@ -3687,7 +3687,7 @@ fn inline_notice_user_only<S: Into<String>>(text: S) -> Message {
 /// `model` is what the turn read from the chat and is about to use, so a switch that
 /// lands between the read and this question changes neither. It is the provider the
 /// chat holds, as every gate asks of (DR-33). A reasoning effort may run the turn on that
-/// model built again, and only while it is judged as this one is
+/// model built again, and while privacy tiers are on only if it is judged as this one is
 /// ([`Agent::provider_with_effort`]).
 ///
 /// `unanswered` is the turn's [`OpenTurn::failure`]. The turn has stored its message by
@@ -11914,9 +11914,10 @@ impl Agent {
     /// `None` when the turn should just use `provider`, the session's, as it always
     /// has (the default effort, or a provider the effort can't be applied to).
     ///
-    /// The model built again has the tier of the session's own model, which every gate
-    /// asked about. One that does not is never used. The institution goes with the tier:
-    /// a provider takes both from the same address.
+    /// While privacy tiers are on, the model built again has the tier of the session's own
+    /// model, which every gate asked about. One that does not is never used. The
+    /// institution goes with the tier: a provider takes both from the same address. With
+    /// tiers off no gate asked, and the model built again is used wherever it is.
     ///
     /// `quick`/`deep` re-stamp the model config with the effort and rebuild the
     /// provider around it, once per reply — the streaming path reads its model
@@ -11959,7 +11960,7 @@ impl Agent {
                 let judged = provider
                     .decision_bound_inner()
                     .unwrap_or_else(|| Arc::clone(provider));
-                if rebuilt.tier() != judged.tier() {
+                if crate::privacy::privacy_tiers_enabled() && rebuilt.tier() != judged.tier() {
                     warn!(
                         "Reasoning effort '{}' not applied: provider '{}' is now configured at \
                          an address with another privacy tier than this session's model; the \
