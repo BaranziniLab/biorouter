@@ -39,11 +39,11 @@ person can do it or allow control in their next message.";
 /// first, and each takes a look of its own.
 const MAX_DISPLAY_WINDOWS: usize = 12;
 
-/// How many of the password boxes this request saw in an app are asked about before a key. With
-/// more than that, no key goes to the app: the one left out could hold the keyboard.
+/// How many references to password boxes are asked about before a key. When this request saw more
+/// boxes than that in the app, no key goes to it: the one left out could hold the keyboard.
 const MAX_PASSWORDS_ASKED: usize = 32;
 
-/// How many of the other protected fields are asked about after them, the newest first.
+/// The same for the other protected fields, asked about after them. More of those stop no key.
 const MAX_OTHERS_ASKED: usize = 8;
 
 const STALE_REFUSAL: &str = "computer_use_stale_state: observe this app first. Call get_app_state \
@@ -106,11 +106,29 @@ struct Owned {
     seen: u64,
     /// What the look at its whole window read, as [`Look::outline`].
     outline: Option<u64>,
+    /// [`Look::unproven`].
+    unproven: bool,
 }
 
 /// The number of a reference: 12 for `@s1abc:e12`. It counts through the window from the top.
 fn ref_number(reference: &str) -> Option<u64> {
     reference.rsplit_once(":e")?.1.parse().ok()
+}
+
+/// References in the order they are asked about, and how many boxes they name. Every look gives a
+/// box a new reference: the newest one of each box comes first, then the older ones, which speak
+/// when that one cannot be read. One that the engine did not prove comes after those it did.
+fn by_box<'a>(mut refs: Vec<(&'a String, &'a Owned)>) -> (Vec<(&'a String, &'a Owned)>, usize) {
+    refs.sort_by_key(|(reference, owned)| {
+        let number = ref_number(reference).unwrap_or(u64::MAX);
+        (owned.unproven, Reverse(owned.seen), number, *reference)
+    });
+    let mut boxes = HashSet::new();
+    let (mut ordered, older): (Vec<_>, Vec<_>) = refs
+        .into_iter()
+        .partition(|(_, owned)| boxes.insert(owned.record.spot));
+    ordered.extend(older);
+    (ordered, boxes.len())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -772,8 +790,8 @@ impl SessionRuntime {
 
     /// AD-12: `press_key` goes to the app's focused element, so any key is refused while a
     /// protected field this request recorded in that app holds the keyboard. One `is` read per
-    /// recorded field, none when the observations held none. The password boxes that the app
-    /// reports as such come first and every one is asked about, or no key goes at all; the other
+    /// reference, none when the observations held no such field. The password boxes that the app
+    /// reports as such come first and each of them is asked about, or no key goes at all; the other
     /// protected fields follow with a limit of their own. It sees only recorded fields, and a read
     /// that fails (the field is gone, or no longer proven unique) counts as not focused. macOS asks
     /// this too: its secure input flag covers a field the app hides, not one it shows as text, and
@@ -781,42 +799,46 @@ impl SessionRuntime {
     /// refuses.
     async fn check_password_focus(&self, target: &Target, cancel: &CancellationToken) -> Step<()> {
         let key = target.key();
-        let mut recorded: Vec<(&String, &Owned)> = self
+        let (passwords, others): (Vec<_>, Vec<_>) = self
             .task
             .iter()
             .flat_map(|task| &task.refs)
             .filter(|(_, owned)| owned.target.key() == key && owned.record.protection.is_some())
-            .collect();
-        recorded.sort_by_key(|(reference, owned)| {
-            let number = ref_number(reference).unwrap_or(u64::MAX);
-            (Reverse(owned.seen), number, *reference)
-        });
-        // Every look gives a box a new reference. Two looks that read the same window with the
-        // same things in it gave this one twice, and the newer one speaks for it.
-        let mut boxes = HashSet::new();
-        recorded.retain(|(reference, owned)| {
-            let same = owned.outline.zip(ref_number(reference));
-            same.is_none_or(|same| boxes.insert(same))
-        });
-        let (passwords, others): (Vec<_>, Vec<_>) = recorded
-            .into_iter()
             .partition(|(_, owned)| owned.record.protection == Some(Protection::Hidden));
-        if passwords.len() > MAX_PASSWORDS_ASKED {
+        let (passwords, boxes) = by_box(passwords);
+        if boxes > MAX_PASSWORDS_ASKED {
             return Err(refuse_protected(guard::TOO_MANY_PASSWORDS_REFUSAL));
         }
-        for (reference, _) in passwords.iter().chain(others.iter().take(MAX_OTHERS_ASKED)) {
-            match self
-                .exec(&plan::is_focused(&self.ctx(), reference), cancel)
-                .await
-            {
-                Ok(envelope)
-                    if envelope.ok
-                        && envelope.data.get("result").and_then(Value::as_bool) == Some(true) =>
-                {
-                    return Err(refuse_protected(guard::FOCUSED_PASSWORD_REFUSAL));
+        let (others, _) = by_box(others);
+        for (refs, limit) in [(passwords, MAX_PASSWORDS_ASKED), (others, MAX_OTHERS_ASKED)] {
+            let mut asked = 0;
+            let mut answered = HashSet::new();
+            for (reference, owned) in refs {
+                // The window read the same in both looks, so a newer reference that was answered
+                // speaks for this one.
+                let same = owned.outline.map(|outline| (outline, owned.record.spot));
+                if same.is_some_and(|same| answered.contains(&same)) {
+                    continue;
                 }
-                Err(halt) if cancel.is_cancelled() => return Err(halt),
-                _ => {}
+                if asked == limit {
+                    break;
+                }
+                asked += 1;
+                let read = self
+                    .exec(&plan::is_focused(&self.ctx(), reference), cancel)
+                    .await;
+                let focused = match read {
+                    Ok(envelope) if envelope.ok => {
+                        envelope.data.get("result").and_then(Value::as_bool)
+                    }
+                    Err(halt) if cancel.is_cancelled() => return Err(halt),
+                    _ => None,
+                };
+                match focused {
+                    Some(true) => return Err(refuse_protected(guard::FOCUSED_PASSWORD_REFUSAL)),
+                    Some(false) => answered.extend(same),
+                    None => {}
+                }
             }
         }
         Ok(())
@@ -1230,8 +1252,10 @@ impl SessionRuntime {
             self.pick_window(&target, Some(requested), cancel).await?;
         }
         let root = arg(arguments, "root");
+        let mut below = None;
         if let Some(root) = root {
             let owned = self.owned(root)?;
+            below = Some(owned.record.spot);
             if owned.target.key() != target.key() {
                 return Err(Halt::Error(refuse("computer_use_stale_reference: root must be a reference from this app's latest observation.")));
             }
@@ -1261,7 +1285,11 @@ impl SessionRuntime {
         };
         // Only a look at the whole window gives an element without a name the same place every time.
         let usual = root.is_none() && request.surface.is_none() && request.max_depth.is_none();
-        let extent = if usual { Extent::Window } else { Extent::Part };
+        let extent = if usual {
+            Extent::Window
+        } else {
+            Extent::Part(below)
+        };
         let look = self.record_snapshot(&mut target, &data, show, extent);
         let mut content = vec![Content::text(look.text)];
         if arguments.get("screenshot").and_then(Value::as_bool) == Some(true) {
@@ -1320,6 +1348,7 @@ impl SessionRuntime {
                     target: target.clone(),
                     seen: task.observations,
                     outline: look.outline,
+                    unproven: look.unproven,
                 },
             );
         }

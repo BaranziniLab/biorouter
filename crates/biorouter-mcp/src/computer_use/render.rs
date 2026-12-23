@@ -76,6 +76,9 @@ pub struct RefRecord {
     pub states: Vec<String>,
     pub actions: Vec<String>,
     pub protection: Option<Protection>,
+    /// Which element this is ([`mark_spots`]): another look at it gives it a new reference and the
+    /// same spot.
+    pub spot: u64,
 }
 
 /// One observation, as text for the model and as facts for the refusals.
@@ -92,6 +95,8 @@ pub struct Look {
     /// Two looks at a whole window have the same one when it is the same window and the same things
     /// stand in it: a reference with the same number is then the same element.
     pub outline: Option<u64>,
+    /// The engine could not prove that each reference names one element, and may refuse to read one.
+    pub unproven: bool,
 }
 
 /// What a window says about the boxes in it.
@@ -107,8 +112,9 @@ struct WindowForm {
 pub enum Extent {
     /// All of it, where an element without a name has one place.
     Window,
-    /// One part of it, or a search: places say nothing.
-    Part,
+    /// One part of it: places say nothing. When it was read below a reference, with the spot of that
+    /// element.
+    Part(Option<u64>),
 }
 
 /// What one request has learned about the protected fields of an app.
@@ -280,6 +286,7 @@ struct Element<'a> {
     protection: Option<Protection>,
     /// It is around a protected field, or right beside one.
     near: bool,
+    spot: u64,
 }
 
 impl<'a> Element<'a> {
@@ -432,6 +439,7 @@ fn flatten<'a>(
         told_apart: false,
         protection: None,
         near: false,
+        spot: 0,
     });
     for (child, place) in below.into_iter().flatten().zip(places) {
         flatten(child, Some(index), place, elements);
@@ -683,6 +691,32 @@ fn outline(data: &Value, elements: &[Element<'_>]) -> Option<u64> {
     Some(hash.finish())
 }
 
+fn hash_of(value: impl Hash) -> u64 {
+    let mut hash = DefaultHasher::new();
+    value.hash(&mut hash);
+    hash.finish()
+}
+
+/// [`RefRecord::spot`]: the roles and names of what an element stands in, its own, and which of its
+/// equals there it is. Nothing else that changes in the window counts. `top` gives the spot of an
+/// element that stands in no other.
+fn mark_spots(elements: &mut [Element<'_>], top: impl Fn(&Element<'_>) -> u64) {
+    let mut equals: HashMap<u64, usize> = HashMap::new();
+    for index in 0..elements.len() {
+        let element = &elements[index];
+        let spot = match element.parent {
+            Some(parent) => hash_of((elements[parent].spot, &element.role, &element.name)),
+            None => top(element),
+        };
+        let nth = equals.entry(spot).or_default();
+        *nth += 1;
+        elements[index].spot = match *nth {
+            1 => spot,
+            nth => hash_of((spot, nth)),
+        };
+    }
+}
+
 /// What these elements say about the kind of form they are.
 fn window_form(elements: &[Element<'_>], window: Option<&str>, was_hidden: &[bool]) -> WindowForm {
     // What a search found stands in no order, so only its own words speak for it.
@@ -927,6 +961,7 @@ fn element_line(look: &mut Look, element: &Element<'_>, known: &HiddenFields) ->
             states,
             actions: strings(node, "available_actions"),
             protection,
+            spot: element.spot,
         };
         look.refs.insert(reference, record);
     }
@@ -1023,6 +1058,13 @@ pub fn snapshot(
     let whole = data.get("complete").and_then(Value::as_bool) != Some(false);
     look.form = judge(&mut elements, window, None, whole, hidden);
     look.outline = window.and_then(|_| outline(data, &elements));
+    look.unproven = data.get("identity_unproven").and_then(Value::as_bool) == Some(true);
+    // Not the name of the window, which can change with every look.
+    let id = data.pointer("/window/id").and_then(Value::as_str);
+    mark_spots(&mut elements, |element| match extent {
+        Extent::Part(Some(spot)) => spot,
+        _ => hash_of((id, &element.role)),
+    });
     let listed = listed(&elements, show.actionable);
     let mut lines = Vec::new();
     // How far in the children of each element stand; none below a protected field, whose text is
@@ -1031,6 +1073,11 @@ pub fn snapshot(
     for (element, listed) in elements.iter().zip(listed) {
         let depth = element.parent.map_or(Some(0), |parent| inner[parent]);
         let (Some(depth), true) = (depth, listed) else {
+            // The model is not shown it, but a password box can stand in another protected field,
+            // and a key or a drop must not reach it either.
+            if element.protection.is_some() {
+                element_line(&mut look, element, hidden);
+            }
             inner.push(None);
             continue;
         };
@@ -1052,7 +1099,7 @@ pub fn snapshot(
     if !whole {
         body.push_str("[The app answered only part of its window in time; observe again or read one part with root.]\n");
     }
-    if data.get("identity_unproven").and_then(Value::as_bool) == Some(true) {
+    if look.unproven {
         body.push_str("[The window could not be read in full in time to prove these references unique, so acting on one may be refused; observe again before acting.]\n");
     }
     if lines.is_empty() {
@@ -1112,6 +1159,20 @@ pub fn find(data: &Value, app: &str, window: Option<&Look>, hidden: &mut HiddenF
     }
     let told = window.and_then(|look| look.form);
     judge(&mut elements, None, told, false, hidden);
+    // A match says what it stands in and not which of its equals there it is, so it is known again
+    // when another search finds as many of them.
+    let stands = |element: &Element<'_>| {
+        let path = strings(element.node, "path");
+        (path, element.role.clone(), element.name.clone())
+    };
+    let mut equals: HashMap<_, usize> = HashMap::new();
+    for element in &elements {
+        *equals.entry(stands(element)).or_default() += 1;
+    }
+    mark_spots(&mut elements, |element| {
+        let stands = stands(element);
+        hash_of((equals.get(&stands), stands))
+    });
     let mut lines = Vec::new();
     for element in elements.iter().filter(|element| element.parent.is_none()) {
         if let Some(mut line) = element_line(&mut look, element, hidden) {
@@ -1382,7 +1443,13 @@ mod tests {
         half["complete"] = json!(false);
         assert_eq!(guarded(&look(&half)), [true; 5]);
         let mut hidden = HiddenFields::default();
-        let part = snapshot(&boxes(data.clone()), "Echo", ALL, Extent::Part, &mut hidden);
+        let part = snapshot(
+            &boxes(data.clone()),
+            "Echo",
+            ALL,
+            Extent::Part(None),
+            &mut hidden,
+        );
         assert_eq!(guarded(&part), [true; 5]);
 
         // What `find` returns is judged with the window it is in.
@@ -1491,7 +1558,7 @@ mod tests {
             assert!(look.text.contains(line), "{}", look.text);
             // The drive reads with a depth, which makes it a part of the window.
             let mut hidden = HiddenFields::default();
-            let part = snapshot(&window, "Fixture", ALL, Extent::Part, &mut hidden);
+            let part = snapshot(&window, "Fixture", ALL, Extent::Part(None), &mut hidden);
             assert_eq!(part.refs["@s1:e1"].protection, None);
             assert_eq!(part.refs["@s1:e4"].protection, Some(Protection::Hidden));
         }
@@ -2227,6 +2294,82 @@ mod tests {
         assert!(text.contains("more lines not shown. Read one part with root"));
         assert!(text.contains("answered only part of its window"));
         assert_eq!(refs.len(), 2000);
+    }
+
+    /// The lines below a protected field stay out of the text, and a protected field among them is
+    /// still known, with its place on the screen.
+    #[test]
+    fn a_protected_field_inside_another_is_known_and_not_listed() {
+        let place = json!({"x": 10.0, "y": 20.0, "width": 80.0, "height": 20.0});
+        let mut data = form(json!([
+            {"role": "combobox", "name": "Password", "ref_id": "@s1:e1", "children": [
+                {"role": "textfield", "ref_id": "@s1:e2", "states": ["secure"], "bounds": place},
+                {"role": "statictext", "value": "hunter2"},
+                {"role": "button", "name": "Open", "ref_id": "@s1:e3"}
+            ]},
+            {"role": "textfield", "name": "Notes", "ref_id": "@s1:e4"}
+        ]));
+        for role in ["textfield", "passwordtext"] {
+            data["tree"]["children"][0]["children"][0]["role"] = json!(role);
+            let seen = look(&data);
+            assert_eq!(seen.refs["@s1:e2"].protection, Some(Protection::Hidden));
+            assert!(seen
+                .protected
+                .contains(&crate::computer_use::Rect::from(&place)));
+            assert!(!seen.refs.contains_key("@s1:e3"));
+            for part in ["@s1:e2", "@s1:e3", "hunter2", "Open"] {
+                assert!(!seen.text.contains(part), "{part}: {}", seen.text);
+            }
+            assert_eq!(seen.refs["@s1:e4"].protection, None);
+        }
+    }
+
+    /// A box keeps its spot while other things in the window change, and no two boxes of one look
+    /// have the same.
+    #[test]
+    fn a_box_keeps_its_spot_and_shares_it_with_no_other() {
+        let rows = |count: usize| {
+            let row = json!({"role": "group", "children": [
+                {"role": "textfield", "name": "Password", "states": ["secure"]}]});
+            let mut rows = vec![row; count];
+            for (index, row) in rows.iter_mut().enumerate() {
+                row["children"][0]["ref_id"] = json!(format!("@s1:e{}", index + 1));
+            }
+            rows
+        };
+        let window = |id: &str, title: &str, status: &str, count| {
+            let mut children = rows(count);
+            children.insert(0, json!({"role": "statictext", "value": status}));
+            json!({"window": {"id": id, "title": title},
+                "tree": {"role": "window", "name": title, "children": children}})
+        };
+        let spots = |data: &Value| -> Vec<u64> {
+            let refs = look(data).refs;
+            let spot = |n| refs[&format!("@s1:e{n}")].spot;
+            (1..=refs.len()).map(spot).collect()
+        };
+        let first = spots(&window("w1", "Accounts", "Ready", 3));
+        assert_eq!(first.iter().collect::<HashSet<_>>().len(), 3);
+        assert_eq!(first, spots(&window("w1", "Accounts *", "Saved", 3)));
+        assert_eq!(first, spots(&window("w1", "Accounts", "Ready", 4))[..3]);
+        let other = spots(&window("w2", "Accounts", "Ready", 3));
+        assert!(first.iter().all(|spot| !other.contains(spot)));
+
+        // A search that found one of them does not say which. What else it found does not matter.
+        let found = |names: &[&str]| {
+            let one = |(n, name): (usize, &&str)| {
+                json!({"role": "textfield", "name": name, "states": ["secure"],
+                    "path": ["window:Accounts", "group"], "ref_id": format!("@s1:e{}", n + 1)})
+            };
+            let data = json!({"matches": names.iter().enumerate().map(one).collect::<Vec<_>>()});
+            let refs = find(&data, "App", None, &mut HiddenFields::default()).refs;
+            let spot = |n| refs[&format!("@s1:e{n}")].spot;
+            (1..=names.len()).map(spot).collect::<Vec<_>>()
+        };
+        let both = found(&["Password", "Password"]);
+        assert_eq!(both, found(&["PIN", "Password", "Password"])[1..]);
+        assert_ne!(both[0], both[1]);
+        assert!(!both.contains(&found(&["Password"])[0]));
     }
 
     #[test]
