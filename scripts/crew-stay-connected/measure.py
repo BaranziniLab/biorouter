@@ -214,11 +214,13 @@ def _connected(bench, count):
 
 
 def frozen_read(bench):
-    """Bridges stopped on the server, idle for longer than `probe_before_use` (170 s), then one signed
-    read each. Any answer counts, a refusal too: the limit is on the wait."""
+    """The first signed read after the computer wakes, on bridges that died meanwhile. The bridges are
+    stopped on the server, and the service with them for longer than `probe_before_use` (170 s), so
+    that its own idle check cannot replace them first. Any answer counts, a refusal too: the limit is
+    on the wait."""
     service = _connected(bench, 5)
     ids = [one["id"] for one in service.connections()]
-    took, said = [], []
+    took, said, frozen = [], [], []
 
     def read(one):
         started = time.perf_counter()
@@ -233,17 +235,19 @@ def frozen_read(bench):
     for _ in range(max(1, round(bench.runs / len(ids)))):
         for one in ids:
             service.connect(one)
-        # Idle from here. Stopped just before the read, so that the idle check has found nothing yet.
         bench.lab.as_user("alice", f"pkill -STOP -u alice -f '{BRIDGE}'")
-        time.sleep(175)
+        service.freeze()
+        time.sleep(180)
+        frozen.append(bench.lab.stopped_bridges())
         reads = [threading.Thread(target=read, args=(one,)) for one in ids]
+        service.thaw()
         for one in reads:
             one.start()
         for one in reads:
             one.join()
         bench.lab.kill_bridges()
         time.sleep(5)
-    bench.record.update(read_s=took, answers=said)
+    bench.record.update(read_s=took, answers=said, frozen=frozen)
 
 
 # ---- idle and offline ------------------------------------------------------------------------------------------

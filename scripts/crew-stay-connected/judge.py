@@ -161,7 +161,10 @@ def fault_was_real(checks, record, run):
         checks.add("the server was out of reach", tried and not any(tried),
                    f"{sum(tried)} of {len(tried)} tries reached it", "tried, and none did")
         return
-    since = marks.get("down", marks["back"])
+    links_lost(checks, record, marks.get("down", marks["back"]))
+
+
+def links_lost(checks, record, since):
     for one in record["connections"]:
         checks.add(f"{one['name']} lost its link", lost(record, one, since), lost(record, one, since), True)
 
@@ -198,6 +201,7 @@ def _frozen_server(record):
 def _silent(record):
     checks = Checks()
     marks = record["marks"]
+    links_lost(checks, record, marks["silent"])
     tried = bridge_dials(record, marks["silent"], marks["answering"])
     apart = gaps(tried)
     checks.add("dials while the login is silent", len(tried) == 2, len(tried), 2)
@@ -214,6 +218,7 @@ def _silent(record):
 def _jump_password(record):
     checks = Checks()
     fault = record["marks"]["fault"]
+    links_lost(checks, record, fault)
     lines = refused(record, "jump", fault)
     checks.add("refused sign-ins at the jump host", len(lines) == 1, len(lines), 1)
     all_wait(checks, record)
@@ -256,6 +261,7 @@ def _disconnected(record):
 def _sign_in_needed(record):
     checks = Checks()
     fault = record["marks"]["fault"]
+    links_lost(checks, record, fault)
     lines = refused(record, "server", fault)
     early = [when for when in lines if when < fault + TWENTY_MINUTES - SLACK]
     checks.add("refused sign-ins in the first 20 minutes", len(early) == 1, len(early), 1)
@@ -278,6 +284,7 @@ def _sign_in_needed(record):
 def _agent(listed):
     def rule(record):
         checks = Checks()
+        links_lost(checks, record, record["marks"]["fault"])
         asked = [when for when, what in record["agent"] if what == "sign" and when >= record["marks"]["fault"]]
         if listed:
             checks.add("the known agent is never asked", not asked, len(asked), 0)
@@ -388,6 +395,8 @@ def _requests(record, _):
 def _frozen_read(record, _):
     checks = Checks()
     took = record["read_s"]
+    checks.add("the bridges were frozen", record["frozen"] and min(record["frozen"]) == 5, record["frozen"],
+               "5 stopped at each read")
     checks.add("the longest wait", took and max(took) <= 4.5,
                f"{max(took, default=None)} s (median {median(took) if took else None}, {len(took)} reads)", "4.5 s")
     return checks

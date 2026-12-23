@@ -22,8 +22,9 @@ PREFIX = "crew-sc-"
 WORKSPACES = ("ws1", "ws2", "ws3")
 # Anchored at the start of the command, so that the shell which carries the pattern never matches it.
 BROKER, BRIDGE = "^[^ ]*biorouter-crew serve", "^[^ ]*biorouter-crew bridge"
-# One sign-in: "sshd-session -D -R" from OpenSSH 9.8 on (behind the emulator's own name), else "sshd: user".
-SESSION = "^[^ ]*(rosetta [^ ]*)?sshd-session|^sshd: "
+# One sign-in: "sshd-session -D -R" from OpenSSH 9.8 on (behind the emulator's own name), else
+# "sshd: user", which the emulator shows as "sshd -D -R". The listener is "sshd -D".
+SESSION = "^[^ ]*(rosetta [^ ]*)?sshd-session|^sshd: |sshd -D -R$"
 #: What a person puts in their SSH settings so that Crew admits a host (docs/crew/design/ssh-hop-policy.md).
 HARDENING = """  IdentitiesOnly yes
   StrictHostKeyChecking yes
@@ -169,7 +170,8 @@ class Lab:
     # ---- workspaces on the server ----------------------------------------------------------------
 
     def as_user(self, user, script, check=True, timeout=60):
-        return docker("exec", "-u", user, "-e", f"HOME=/home/{user}", "-w", f"/home/{user}", self.srv,
+        home = "/root" if user == "root" else f"/home/{user}"
+        return docker("exec", "-u", user, "-e", f"HOME={home}", "-w", home, self.srv,
                       "bash", "-c", script, check=check, timeout=timeout)
 
     def hosted(self):
@@ -204,6 +206,11 @@ class Lab:
         out = self.as_user(user, f"pgrep -u {user} -f '{BRIDGE}' || true")
         return [int(pid) for pid in out.split()]
 
+    def stopped_bridges(self):
+        """How many bridges are stopped at this moment."""
+        pids = ",".join(str(pid) for pid in self.bridges())
+        return self.as_user("alice", f"ps -o stat= -p '{pids}'").count("T") if pids else 0
+
     def kill_bridges(self, user="alice"):
         self.as_user(user, f"pkill -KILL -u {user} -f '{BRIDGE}' || true")
 
@@ -221,8 +228,9 @@ class Lab:
         self.wait_ssh(box)
 
     def cut_box(self, box=None):
-        """End every sign-in at a server, as a changed address does. Its listener stays."""
-        docker("exec", box or self.srv, "sh", "-c", f"pkill -KILL -f '{SESSION}' || true")
+        """End every sign-in at a server, as a changed address does. Its listener stays. There is
+        always one to end, so `pkill` finding none is an error and not a quiet success."""
+        docker("exec", box or self.srv, "pkill", "-KILL", "-f", SESSION)
 
     def login_mode(self, mode, user="alice", box=None):
         """key: as set up. password: this account's key is not taken. silent: sign-in works and then

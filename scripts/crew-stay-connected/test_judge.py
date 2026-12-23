@@ -255,6 +255,7 @@ SPOILED = {
         (put(["asked"], "password:"), "nothing asked"), (put(["second_service"], False), "restarted and doubled"),
         (more(["states", "a"], [T + 60, "reconnecting/unreachable"]), "waits for the person")],
     "agent-listed": [
+        (lambda r: [one.pop() for one in r["states"].values()], "lost its link"),
         (more(["agent"], [T + 12, "sign"]), "never asked"),
         (more(["states", "a"], [T + 800, "reconnecting/unreachable"]), "waits for the person")],
     "agent-other": [
@@ -297,7 +298,8 @@ SPEED = {
         (lambda r: r["hanging"].update(first_token=[30.0] * 20), "first_token"),
         (lambda r: r["hanging"].update(connections=[1.0] * 5), "connections"),
         (put(["still_hanging_at_the_end"], [[5.0, 0, 0]]), "hanging throughout")]),
-    "frozen-read": (lambda: speed("frozen-read", read_s=[4.1] * 20), [
+    "frozen-read": (lambda: speed("frozen-read", read_s=[4.1] * 20, frozen=[5] * 4), [
+        (put(["frozen", 1], 0), "were frozen"),
         (more(["read_s"], 4.6), "longest wait"), (put(["read_s"], []), "longest wait")]),
     "idle": (lambda: speed("idle", up=["connected"] * 5, bytes_per_s=300.0, core_percent=0.1), [
         (put(["up", 2], "disconnected"), "stayed connected"), (put(["bytes_per_s"], 2000.0), "traffic")]),
