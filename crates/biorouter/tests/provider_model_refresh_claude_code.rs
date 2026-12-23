@@ -6,6 +6,8 @@ biorouter::sandbox_this_test_binary!();
 
 use std::path::Path;
 
+mod executable_support;
+
 /// The fixture files that hold a CLI's model answer: they must carry no
 /// account value. Scoped to these names because other cells legitimately
 /// contain `@` (`codex/turn-tools.ndjson`).
@@ -48,7 +50,6 @@ mod claude {
     use biorouter::providers::coding_agent::CodingAgentKind;
     use biorouter::providers::errors::ProviderError;
     use serde_json::{json, Value};
-    use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
@@ -173,21 +174,7 @@ while True:
                 "__CONFIG__",
                 &serde_json::to_string(&config.to_string_lossy()).unwrap(),
             );
-            // Written by another process so a parallel test cannot inherit a
-            // writable executable.
-            let mut writer = std::process::Command::new("/bin/sh")
-                .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-                .arg(&command)
-                .stdin(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            writer
-                .stdin
-                .take()
-                .unwrap()
-                .write_all(script.as_bytes())
-                .unwrap();
-            assert!(writer.wait().unwrap().success());
+            crate::executable_support::write_executable(&command, script, 0o755);
             Self { home, command }
         }
 

@@ -19,6 +19,7 @@ mod test_sandbox;
 
 #[cfg(unix)]
 mod keyed {
+    use crate::test_sandbox::write_executable;
     use std::path::{Path, PathBuf};
 
     use axum::body::Body;
@@ -39,26 +40,6 @@ mod keyed {
         biorouter_server::auth::install_user_action_digest(Some(digest));
     }
 
-    /// Written by a child `sh`, never with `fs::write` from this process, so a
-    /// fork on another thread cannot hold the file open for writing when it is
-    /// run (`ETXTBSY` on Linux).
-    fn write_script(path: &Path, body: &str) {
-        use std::io::Write;
-        let mut writer = std::process::Command::new("/bin/sh")
-            .args(["-c", "cat > \"$1\" && chmod 755 \"$1\"", "sh"])
-            .arg(path)
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn sh");
-        writer
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(body.as_bytes())
-            .unwrap();
-        assert!(writer.wait().unwrap().success());
-    }
-
     struct FakeClis {
         dir: tempfile::TempDir,
         claude: PathBuf,
@@ -73,9 +54,9 @@ mod keyed {
             std::fs::write(main.join("signed-in"), "").unwrap();
             let calls = dir.path().join("calls");
             let claude = dir.path().join("claude");
-            write_script(
+            write_executable(
                 &claude,
-                &format!(
+                format!(
                     r#"#!/bin/sh
 folder="${{CLAUDE_CONFIG_DIR:-{main}}}"
 echo "$folder $*" >> "{calls}"
@@ -93,16 +74,20 @@ exit 2
                     main = main.display(),
                     calls = calls.display(),
                 ),
-            );
+                0o755,
+            )
+            .unwrap();
             let codex = dir.path().join("codex");
-            write_script(
+            write_executable(
                 &codex,
                 "#!/bin/sh\n\
                  while [ \"$1\" = \"-c\" ]; do shift 2; done\n\
                  if [ \"$1\" = \"--version\" ]; then echo 'codex-cli 0.174.0'; exit 0; fi\n\
                  if [ \"$1 $2\" = \"login status\" ]; then echo 'Not logged in'; exit 1; fi\n\
                  exit 2\n",
-            );
+                0o755,
+            )
+            .unwrap();
             Self { dir, claude, codex }
         }
 
@@ -343,9 +328,9 @@ exit 2
         install_the_desktop_key();
         let fake = FakeClis::new();
         let codex = fake.dir.path().join("codex-signed-in");
-        write_script(
+        write_executable(
             &codex,
-            &format!(
+            format!(
                 r#"#!/bin/sh
 while [ "$1" = "-c" ]; do shift 2; done
 if [ "$1" = "--version" ]; then echo 'codex-cli 0.174.0'; exit 0; fi
@@ -364,7 +349,9 @@ fi
 exit 2
 "#
             ),
-        );
+            0o755,
+        )
+        .unwrap();
         let main_home = fake.dir.path().join("main-codex");
         std::fs::create_dir_all(&main_home).unwrap();
         codex_sign_in(&main_home, "acct-personal");

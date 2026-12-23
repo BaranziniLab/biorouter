@@ -559,6 +559,47 @@ pub struct McpMeta {
     pub browser_permit: Option<crate::security::browser_use::BrowserPermit>,
     /// Lease URL admitted only for a foreground call to the built-in developer shell.
     pub tool_door: Option<String>,
+    /// The caller is a Code Execution script, which works on a command's whole
+    /// output rather than reading a preview of it. Set only for the built-in
+    /// developer shell.
+    pub full_output: bool,
+}
+
+/// A tool result with nothing in it, which MCP allows and `rmcp` does not read.
+///
+/// `rmcp` requires content or structured content, so `{"content": []}` arrives
+/// as an answer of no known kind. The call was made and it finished; reporting a
+/// transport failure instead told the model that it might not have run. `None`
+/// for an answer of any other shape, which is still not a tool result.
+fn empty_tool_result(answer: &Value) -> Option<CallToolResult> {
+    let fields = answer.as_object()?;
+    if fields
+        .keys()
+        .any(|key| !["content", "isError", "structuredContent", "_meta"].contains(&key.as_str()))
+        || !fields.get("content")?.as_array()?.is_empty()
+        || !fields.get("structuredContent").is_none_or(Value::is_null)
+    {
+        return None;
+    }
+    let failed = match fields.get("isError") {
+        None | Some(Value::Null) => false,
+        Some(value) => value.as_bool()?,
+    };
+    let meta = match fields.get("_meta") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(Meta(value.as_object()?.clone())),
+    };
+    let text = if failed {
+        "The tool reported an error and gave no details."
+    } else {
+        "The tool ran and returned nothing."
+    };
+    Some(CallToolResult {
+        content: vec![Content::text(text)],
+        structured_content: None,
+        is_error: Some(failed),
+        meta,
+    })
 }
 
 /// The `_meta` key every tools/call carries, naming the running Biorouter's version, so a server
@@ -592,6 +633,7 @@ impl McpMeta {
             workspace_child_scope_only: false,
             browser_permit: None,
             tool_door: None,
+            full_output: false,
         }
     }
 
@@ -640,6 +682,11 @@ impl McpMeta {
         meta.0.remove(door_key);
         if let Some(url) = &self.tool_door {
             meta.0.insert(door_key.into(), Value::String(url.clone()));
+        }
+        let full_output_key = biorouter_mcp::developer::rmcp_developer::FULL_OUTPUT_META_KEY;
+        meta.0.remove(full_output_key);
+        if self.full_output {
+            meta.0.insert(full_output_key.into(), Value::Bool(true));
         }
         extensions.insert(meta);
         if self.post_edit_diagnostics {
@@ -1657,6 +1704,9 @@ impl McpClientTrait for McpClient {
 
         match res? {
             ServerResult::CallToolResult(result) => Ok(result),
+            ServerResult::CustomResult(answer) => {
+                empty_tool_result(&answer.0).ok_or(ServiceError::UnexpectedResponse)
+            }
             _ => Err(ServiceError::UnexpectedResponse),
         }
     }
@@ -2439,6 +2489,14 @@ mod tests {
                             "serverInfo": { "name": "recording", "version": "0" }
                         }
                     })),
+                    // `echo_result` answers with the result its caller spelled out, byte for byte.
+                    Some("tools/call") if message["params"]["name"] == "echo_result" => {
+                        Some(serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": message["id"],
+                            "result": message["params"]["arguments"]["result"]
+                        }))
+                    }
                     Some("tools/call") if message["params"]["name"] != "hang" => {
                         Some(serde_json::json!({
                             "jsonrpc": "2.0",
@@ -2502,6 +2560,83 @@ mod tests {
         .await
         .expect("the recording extension connects");
         (client, seen)
+    }
+
+    /// What the client makes of `result`, sent by an extension as the answer to a tool call.
+    async fn answered_with(result: Value) -> Result<CallToolResult, Error> {
+        let (client, _seen) = connect_recording().await;
+        client
+            .call_tool(
+                "echo_result",
+                serde_json::json!({ "result": result }).as_object().cloned(),
+                recording_meta(),
+                CancellationToken::new(),
+            )
+            .await
+    }
+
+    fn only_text(result: &CallToolResult) -> &str {
+        assert_eq!(result.content.len(), 1, "{result:?}");
+        result.content[0]
+            .as_text()
+            .map(|text| text.text.as_str())
+            .expect("one text block")
+    }
+
+    /// JUP-1: a tool that returns nothing sends an empty `content`. MCP allows it, and it is
+    /// what a FastMCP tool returning `None` puts on the wire. Every such call was reported as
+    /// failed although the tool had run.
+    #[tokio::test]
+    async fn a_tool_that_returns_nothing_ran() {
+        for result in [
+            serde_json::json!({ "content": [], "isError": false }),
+            serde_json::json!({ "content": [] }),
+            serde_json::json!({ "content": [], "structuredContent": null, "isError": false }),
+            serde_json::json!({ "content": [], "isError": false, "_meta": { "took": 3 } }),
+        ] {
+            let answer = answered_with(result.clone())
+                .await
+                .unwrap_or_else(|error| panic!("{result}: {error}"));
+            assert_ne!(answer.is_error, Some(true), "{result}");
+            assert_eq!(only_text(&answer), "The tool ran and returned nothing.");
+        }
+        let with_meta = answered_with(
+            serde_json::json!({ "content": [], "isError": false, "_meta": { "took": 3 } }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(with_meta.meta.unwrap().0["took"], 3);
+    }
+
+    /// The server's own word on failure is kept: an empty result marked as an error is one.
+    #[tokio::test]
+    async fn an_empty_result_marked_as_an_error_stays_one() {
+        let answer = answered_with(serde_json::json!({ "content": [], "isError": true }))
+            .await
+            .expect("a failed tool call is a result, not a protocol error");
+        assert_eq!(answer.is_error, Some(true));
+        assert_eq!(
+            only_text(&answer),
+            "The tool reported an error and gave no details."
+        );
+    }
+
+    /// Only the empty tool result is recognised. Any other shape is still refused.
+    #[tokio::test]
+    async fn an_answer_that_is_not_a_tool_result_is_still_refused() {
+        for result in [
+            serde_json::json!({ "content": [], "isError": "no" }),
+            serde_json::json!({ "content": [], "isError": false, "surprise": 1 }),
+            serde_json::json!({ "content": [], "isError": false, "_meta": "x" }),
+            serde_json::json!({ "content": "", "isError": false }),
+            serde_json::json!({ "anything": "else" }),
+        ] {
+            let answer = answered_with(result.clone()).await;
+            assert!(
+                matches!(answer, Err(ServiceError::UnexpectedResponse)),
+                "{result}: {answer:?}"
+            );
+        }
     }
 
     fn recording_meta() -> McpMeta {
@@ -2599,14 +2734,15 @@ mod tests {
             cancelled_call.await,
             Err(ServiceError::Cancelled { .. })
         ));
-        let sent = received_within(
+        let sent = next_received(&mut seen, "notifications/cancelled").await;
+        assert_eq!(sent["params"]["requestId"], request["id"]);
+        let again = received_within(
             &mut seen,
             "notifications/cancelled",
             Duration::from_millis(500),
         )
         .await;
-        assert_eq!(sent.len(), 1, "{sent:?}");
-        assert_eq!(sent[0]["params"]["requestId"], request["id"]);
+        assert!(again.is_empty(), "one Stop, one notification: {again:?}");
     }
 
     /// Every tools/call names the running Biorouter in `_meta["biorouter-host-version"]`, with

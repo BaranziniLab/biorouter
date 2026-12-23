@@ -88,6 +88,9 @@ pub mod utils;
 pub mod workflow;
 pub mod workflow_deeplink;
 pub mod workspace_services;
+/// Test-binary-only: no test writes a program with `std::fs` and then starts it.
+#[cfg(test)]
+mod written_executables_tests;
 
 pub mod crew;
 pub mod daemon_runtime;

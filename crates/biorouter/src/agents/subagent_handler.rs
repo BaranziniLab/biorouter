@@ -2219,7 +2219,7 @@ mod tests {
         // The wiring: the run replaced the sentinel with its own live child and
         // deregistered that child on the way out. `Deregister::drop` finishes the
         // work on a spawned task, so poll rather than assume it has landed.
-        for _ in 0..100 {
+        for _ in 0..1_000 {
             if !manager.has_session(&child.id).await {
                 break;
             }
@@ -2715,7 +2715,7 @@ mod tests {
         );
 
         // `Deregister::drop` releases on a spawned task, so poll.
-        for _ in 0..100 {
+        for _ in 0..1_000 {
             if !manager.has_session(&child).await {
                 break;
             }

@@ -1,5 +1,5 @@
 // Dictation capture in a real Electron renderer (PR-17, the `dictation-capture-electron`
-// job in .github/workflows/frontend.yml; docs/dictation/testing-and-release.md, "CI jobs").
+// step in .github/workflows/frontend.yml; docs/dictation/testing-and-release.md, "CI jobs").
 //
 // What jsdom cannot show, measured here:
 //

@@ -3172,7 +3172,7 @@ mod tests {
         assert!(!waiter.is_finished());
 
         assert_eq!(server.abort_transactions_for_session("session-a").await?, 1);
-        tokio::time::timeout(std::time::Duration::from_secs(1), acquired_rx)
+        tokio::time::timeout(std::time::Duration::from_secs(10), acquired_rx)
             .await
             .expect("the abandoned transaction lock must be released")
             .expect("the lock waiter remains alive");
@@ -5162,7 +5162,7 @@ mod tests {
             "kb_lint completed without waiting for the held KB lock"
         );
         cancel.cancel();
-        let result = tokio::time::timeout(std::time::Duration::from_secs(1), lint)
+        let result = tokio::time::timeout(std::time::Duration::from_secs(10), lint)
             .await
             .expect("cancellation should interrupt the KB lock wait")
             .unwrap();

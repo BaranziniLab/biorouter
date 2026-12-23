@@ -9,7 +9,7 @@ requirements. Passing one is not evidence for the other.
 
 | Surface                                        | Automated gate                                                                 | What it proves                                                                                                                                      |
 | ---------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Images, PDF, DOCX, XLSX, PPTX, annotation crop | `just preview-panel-e2e`; Frontend / Preview panel (Electron) on pull requests | The shipping React components render real fixtures in a native Electron renderer and the capture overlay reports the selected compositor rectangle. |
+| Images, PDF, DOCX, XLSX, PPTX, annotation crop | `just preview-panel-e2e`; Frontend / Preview panel and dictation capture (Electron) on pull requests | The shipping React components render real fixtures in a native Electron renderer and the capture overlay reports the selected compositor rectangle. |
 | Live websites                                  | Manual dev **and packaged-app** gate below                                     | The app main process creates a real `WebContentsView`, navigation remains interactive, and text/capture context reaches the chat.                   |
 
 The file harness intentionally stubs the Electron IPC boundary. It must never be

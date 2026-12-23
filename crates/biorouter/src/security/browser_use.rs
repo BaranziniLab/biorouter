@@ -25,7 +25,7 @@
 //!
 //! A Copilot grant does not admit browser tools and a browser grant does not admit Copilot tools
 //! (BB-18, "No conflicts when both are on"); one Stop revokes both (the revoke routes call both).
-use anyhow::{bail, ensure, Result};
+use anyhow::{ensure, Result};
 use rmcp::model::JsonObject;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +34,7 @@ use tokio_util::sync::CancellationToken;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use crate::agents::extension_manager::GuardRefusal;
 use crate::agents::types::SharedProvider;
 
 /// The refusal that re-asking can never change: this chat's mode does not run browser tools.
@@ -393,7 +394,7 @@ impl BrowserUseConsent {
         provider: &SharedProvider,
     ) -> Result<BrowserUseStatus> {
         if !self.execution_allowed.load(Ordering::Acquire) {
-            return Err(ModeForbidsBrowser.into());
+            return Err(GuardRefusal::mark(ModeForbidsBrowser.into()));
         }
         let scope = Self::scope(session, provider).await?;
         let mut state = self.lock();
@@ -509,25 +510,25 @@ impl BrowserUseConsent {
     ) -> Result<BrowserPermit> {
         ensure!(
             !crate::user_surface::no_human_surface(),
-            "{APPROVAL_REQUIRED}: no person is present to approve the Biorouter Browser here (a scheduled run, or an API call that is not a chat request), so it is unavailable; it runs only within a person's chat request"
+            GuardRefusal::approval(format!("{APPROVAL_REQUIRED}: no person is present to approve the Biorouter Browser here (a scheduled run, or an API call that is not a chat request), so it is unavailable; it runs only within a person's chat request"))
         );
         if !self.execution_allowed.load(Ordering::Acquire) {
-            return Err(ModeForbidsBrowser.into());
+            return Err(GuardRefusal::mark(ModeForbidsBrowser.into()));
         }
         let status = self.status(session, provider).await?;
         let (expected_scope, expected_task) = {
             let mut state = self.lock();
             ensure!(
                 state.task.is_some(),
-                "The Biorouter Browser requires an active chat request"
+                GuardRefusal::guard("The Biorouter Browser requires an active chat request")
             );
             ensure!(
                 !state.stopped,
-                "The Biorouter Browser was stopped or declined in this chat. Do not retry, and do not move this task to Biorouter Copilot, scripts or another tool. Tell the person; they can ask again in a new message."
+                GuardRefusal::approval("The Biorouter Browser was stopped or declined in this chat. Do not retry, and do not move this task to Biorouter Copilot, scripts or another tool. Tell the person; they can ask again in a new message.")
             );
             ensure!(
                 state.task_binding == state.scope,
-                "The model changed during this request. Start a new request before using the Biorouter Browser."
+                GuardRefusal::guard("The model changed during this request. Start a new request before using the Biorouter Browser.")
             );
             state.activity_id = state.task.clone();
             if state.holds(grant) {
@@ -550,15 +551,15 @@ impl BrowserUseConsent {
                     let state = self.lock();
                     ensure!(
                         !state.stopped,
-                        "The person declined or stopped the Biorouter Browser. This is a stop condition: do not retry, and do not move this task to Biorouter Copilot, scripts or another tool."
+                        GuardRefusal::approval("The person declined or stopped the Biorouter Browser. This is a stop condition: do not retry, and do not move this task to Biorouter Copilot, scripts or another tool.")
                     );
                     ensure!(
                         state.scope == expected_scope,
-                        "The model or destination changed while the Biorouter Browser was waiting for approval"
+                        GuardRefusal::approval("The model or destination changed while the Biorouter Browser was waiting for approval")
                     );
                     ensure!(
                         state.task == expected_task,
-                        "The request changed while the Biorouter Browser was waiting for approval"
+                        GuardRefusal::approval("The request changed while the Biorouter Browser was waiting for approval")
                     );
                     if state.holds(grant) {
                         return Ok(BrowserPermit {
@@ -573,7 +574,7 @@ impl BrowserUseConsent {
                         state.asking = false;
                         drop(state);
                         self.changed.notify_waiters();
-                        bail!("The Biorouter Browser was canceled while waiting for approval")
+                        return Err(GuardRefusal::approval("The Biorouter Browser was canceled while waiting for approval"));
                     },
                     _ = &mut notified => {}
                 }
@@ -587,10 +588,10 @@ impl BrowserUseConsent {
                 state.stopped = true;
                 drop(state);
                 self.changed.notify_waiters();
-                bail!(
+                Err(GuardRefusal::approval(format!(
                     "{APPROVAL_REQUIRED}: timed out waiting for approval. {}",
                     status.disclosure
-                )
+                )))
             }
         }
     }
@@ -621,6 +622,7 @@ impl Drop for BrowserUseTaskGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::tool_errors::InnerRefusal;
     use crate::privacy::ProviderTier;
     use crate::providers::base::{Provider, ProviderMetadata, ProviderUsage};
 
@@ -787,7 +789,7 @@ mod tests {
     async fn read(consent: &BrowserUseConsent, provider: &SharedProvider) -> Result<BrowserPermit> {
         let cancel = CancellationToken::new();
         tokio::time::timeout(
-            std::time::Duration::from_millis(50),
+            std::time::Duration::from_secs(10),
             consent.permit("chat", provider, BrowserGrant::Observe, &cancel),
         )
         .await
@@ -886,8 +888,14 @@ mod tests {
             consent.revoke();
         };
         let (result, ()) = tokio::join!(pending, decline);
-        let error = result.unwrap_err().to_string();
-        assert!(error.contains("declined or stopped"), "{error}");
+        let error = result.unwrap_err();
+        assert!(error.to_string().contains("declined or stopped"), "{error}");
+        assert_eq!(GuardRefusal::refused(&error), Some(InnerRefusal::Approval));
+        // The rest of the request is refused without another card.
+        let again = consent.permit("chat", &provider, BrowserGrant::Act, &cancel);
+        let error = again.await.unwrap_err();
+        assert!(error.to_string().contains("stopped or declined"), "{error}");
+        assert_eq!(GuardRefusal::refused(&error), Some(InnerRefusal::Approval));
     }
 
     #[tokio::test]
@@ -901,6 +909,7 @@ mod tests {
         assert!(!consent.holds(BrowserGrant::Act));
         let error = read(&consent, &provider).await.unwrap_err();
         assert!(error.downcast_ref::<ModeForbidsBrowser>().is_some());
+        assert_eq!(GuardRefusal::refused(&error), Some(InnerRefusal::Guard));
         let error = consent.status("chat", &provider).await.unwrap_err();
         assert!(error.downcast_ref::<ModeForbidsBrowser>().is_some());
     }

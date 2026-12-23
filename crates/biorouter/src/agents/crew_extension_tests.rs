@@ -1,5 +1,6 @@
 use super::*;
 use crate::agents::extension::ExtensionConfig;
+use crate::agents::tool_errors::InnerRefusal;
 use crate::agents::{Agent, AgentConfig};
 use crate::config::permission::PermissionManager;
 use crate::config::BioRouterMode;
@@ -782,6 +783,33 @@ async fn an_ungranted_chat_cannot_call_the_worker_tools() {
     })
     .await;
     assert_eq!(recorded.count(), 0);
+}
+
+/// A script's record says why Crew refused a call. Only a change that waits for an approval
+/// nobody can give is one that lacked approval; what a chat is not offered is a rule.
+#[tokio::test]
+async fn a_crew_refusal_at_dispatch_is_marked_with_its_kind() {
+    let (agent, session) = chat(SessionType::User, "A chat").await;
+    let error = tool_host::with_host_for_tests(
+        None,
+        authorize_dispatch(&agent.extension_manager, &session.id, "crew__request"),
+    )
+    .await
+    .err()
+    .expect("refused at dispatch");
+    assert_eq!(error.to_string(), crate::crew::NO_GRANT);
+    assert_eq!(GuardRefusal::refused(&error), Some(InnerRefusal::Guard));
+
+    for (refusal, refused) in [
+        (PERSON_TOOL_NO_PROOF, InnerRefusal::Approval),
+        (PERSON_TOOL_NO_HOST, InnerRefusal::Guard),
+        (PERSON_TOOL_NOT_A_PERSONS_CHAT, InnerRefusal::Guard),
+        (PERSON_TOOL_IN_A_GRANTED_CHAT, InnerRefusal::Guard),
+    ] {
+        let error = marked_refusal(refusal);
+        assert_eq!(GuardRefusal::refused(&error), Some(refused), "{refusal}");
+        assert_eq!(GuardRefusal::reason(&error).as_deref(), Some(refusal));
+    }
 }
 
 /// AO-12, "How they run": a person tool's call reaches the host with its action, its

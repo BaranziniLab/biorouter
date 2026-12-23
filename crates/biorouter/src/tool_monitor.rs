@@ -1,4 +1,4 @@
-use crate::agents::tool_errors::ToolErrorKind;
+use crate::agents::tool_errors::{InnerRefusal, ToolErrorKind};
 use crate::config::BioRouterMode;
 use crate::conversation::message::{Message, ToolRequest};
 use crate::mcp_utils::ToolResult;
@@ -217,6 +217,28 @@ pub struct ToolOutcome {
     pub kind: Option<ToolErrorKind>,
     /// Authoritative operation retryability; absent keeps the legacy kind-based behavior.
     pub retryable_override: Option<bool>,
+    /// The failure INSIDE this call when the call itself returned: a Code
+    /// Execution script that handled an error from a tool it called.
+    ///
+    /// `failure` is then the inner tool's error, not this tool's. A run of them
+    /// earns a warning that names the inner tool, and in the end stops that tool
+    /// inside scripts ([`stopped_inner_tools`]). It never blocks this tool, which
+    /// worked every time.
+    pub handled: Option<HandledFailure>,
+}
+
+/// A failure that a Code Execution script handled: the tool it called, and what
+/// the call's record says beside the error text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandledFailure {
+    /// The tool the script called.
+    pub tool: String,
+    /// Set when the call was refused, so the tool never ran.
+    pub refused: Option<InnerRefusal>,
+    /// The same tool answered another call of this script, so it works.
+    pub tool_also_worked: bool,
+    /// Tells two errors apart when the record does not carry their text.
+    error_mark: Option<String>,
 }
 
 impl ToolOutcome {
@@ -228,6 +250,14 @@ impl ToolOutcome {
             && self
                 .retryable_override
                 .unwrap_or_else(|| self.kind.is_some_and(ToolErrorKind::retryable))
+    }
+
+    /// Did a script handle the refusal of a tool that [`stopped_inner_tools`]
+    /// had stopped?
+    fn was_stopped(&self) -> bool {
+        self.handled
+            .as_ref()
+            .is_some_and(|inner| inner.refused == Some(InnerRefusal::Repeated))
     }
 }
 
@@ -255,6 +285,16 @@ fn error_signature(text: &str) -> String {
         }
     }
     signature
+}
+
+/// A short mark that is equal for two errors with the same [`error_signature`].
+/// It goes on the record of a script's call whose error text a person is not
+/// shown, so that two different errors do not read as one repeated failure.
+pub(crate) fn error_mark(text: &str) -> String {
+    let digest: [u8; 32] = Sha256::digest(error_signature(text)).into();
+    let mut head = [0; 8];
+    head.copy_from_slice(&digest[..8]);
+    format!("{:016x}", u64::from_be_bytes(head))
 }
 
 /// The error text of a failed tool result, or `None` when it succeeded. A tool
@@ -287,27 +327,19 @@ fn failure_text(result: &ToolResult<CallToolResult>) -> Option<String> {
 /// off the header rather than re-guessed).
 pub fn tool_outcome(tool_name: &str, result: &ToolResult<CallToolResult>) -> ToolOutcome {
     if crate::agents::tool_errors::classify(result).is_none() {
-        if let Some(error) =
-            crate::agents::operation_outcome::observed_operations(tool_name, result)
-                .into_iter()
-                .find_map(|(_, operation)| operation.failure())
-                .or_else(|| {
-                    crate::agents::tool_errors::nested_tool_failures(tool_name, result)
-                        .into_iter()
-                        .next()
-                        .map(|failure| {
-                            let mut error = failure.error;
-                            error.message = format!("{}: {}", failure.tool_name, error.message);
-                            error
-                        })
-                })
-        {
-            return ToolOutcome {
+        let reported = crate::agents::operation_outcome::observed_operations(tool_name, result)
+            .into_iter()
+            .find_map(|(_, operation)| operation.failure())
+            .map(|error| ToolOutcome {
                 tool_name: tool_name.to_string(),
                 failure: Some(error_signature(&error.message)),
                 kind: Some(error.kind),
                 retryable_override: Some(error.retryable),
-            };
+                handled: None,
+            })
+            .or_else(|| handled_failures(tool_name, result).into_iter().next());
+        if let Some(outcome) = reported {
+            return outcome;
         }
     }
     let failure = failure_text(result)
@@ -316,6 +348,7 @@ pub fn tool_outcome(tool_name: &str, result: &ToolResult<CallToolResult>) -> Too
         .filter(|signature| !signature.is_empty());
     ToolOutcome {
         retryable_override: None,
+        handled: None,
         tool_name: tool_name.to_string(),
         kind: failure
             .is_some()
@@ -323,6 +356,40 @@ pub fn tool_outcome(tool_name: &str, result: &ToolResult<CallToolResult>) -> Too
             .flatten(),
         failure,
     }
+}
+
+/// One outcome for each tool whose error a script handled, empty for any other
+/// call. A call Biorouter refused comes before one the tool failed: it is the
+/// one the model must not try to write another way.
+fn handled_failures(tool_name: &str, result: &ToolResult<CallToolResult>) -> Vec<ToolOutcome> {
+    let mut failures = crate::agents::tool_errors::nested_tool_failures(tool_name, result);
+    if failures.is_empty() {
+        return Vec::new();
+    }
+    let refused =
+        |refusal: Option<InnerRefusal>| refusal.is_some_and(InnerRefusal::is_biorouters_own);
+    failures.sort_by_key(|failure| !refused(failure.refused));
+    let worked = crate::agents::tool_errors::nested_tools_that_worked(tool_name, result);
+    let mut seen = HashSet::new();
+    failures
+        .into_iter()
+        .filter(|failure| seen.insert(failure.tool_name.clone()))
+        .map(|failure| ToolOutcome {
+            tool_name: tool_name.to_string(),
+            failure: Some(error_signature(&format!(
+                "{}: {}",
+                failure.tool_name, failure.error.message
+            ))),
+            kind: Some(failure.error.kind),
+            retryable_override: Some(failure.error.retryable),
+            handled: Some(HandledFailure {
+                tool_also_worked: worked.contains(&failure.tool_name),
+                tool: failure.tool_name,
+                refused: failure.refused,
+                error_mark: failure.error_mark,
+            }),
+        })
+        .collect()
 }
 
 /// The outcome of `request_id` as recorded in a tool-response message the agent
@@ -378,24 +445,64 @@ pub fn tool_outcomes_since_last_user_turn(messages: &[Message]) -> Vec<ToolOutco
 /// tools neither resets nor hides the streak. A *success* of the tool ends the
 /// run (progress), and so does a failure with a materially different error — a
 /// new error is new information, which is the opposite of being stuck.
+///
+/// A call that handled an error inside it ([`ToolOutcome::handled`]) and a call
+/// that failed never count towards the same run: the first returned.
 pub fn failing_streak(outcomes: &[ToolOutcome], tool_name: &str, threshold: f32) -> u32 {
     let mut own = outcomes
         .iter()
         .rev()
         .filter(|outcome| outcome.tool_name == tool_name);
 
-    let Some(signature) = own.next().and_then(|outcome| outcome.failure.as_deref()) else {
+    let Some(mut latest) = own.next().filter(|latest| latest.failure.is_some()) else {
         return 0;
     };
 
     let mut streak = 1u32;
     for outcome in own {
-        match outcome.failure.as_deref() {
-            Some(previous) if signatures_match(previous, signature, threshold) => streak += 1,
-            _ => break,
+        if !same_failure(latest, outcome, threshold) {
+            break;
+        }
+        streak += 1;
+        if latest.was_stopped() {
+            // The stop's own words say nothing of the failure behind it.
+            latest = outcome;
         }
     }
     streak
+}
+
+/// Did two calls of one tool fail the same way?
+fn same_failure(a: &ToolOutcome, b: &ToolOutcome, threshold: f32) -> bool {
+    let (Some(a_text), Some(b_text)) = (a.failure.as_deref(), b.failure.as_deref()) else {
+        return false;
+    };
+    match (&a.handled, &b.handled) {
+        (None, None) => signatures_match(a_text, b_text, threshold),
+        (Some(a_inner), Some(b_inner)) if a_inner.tool == b_inner.tool => {
+            // Biorouter's refusals of one tool are one failure however they are
+            // worded: a refusal quotes the path or command it refused.
+            let refused_by_biorouter =
+                |inner: &HandledFailure| inner.refused.is_some_and(InnerRefusal::is_biorouters_own);
+            a.was_stopped()
+                || b.was_stopped()
+                || (refused_by_biorouter(a_inner) && refused_by_biorouter(b_inner))
+                || (a_inner.refused == b_inner.refused
+                    && a_inner.error_mark == b_inner.error_mark
+                    && signatures_match(a_text, b_text, threshold))
+        }
+        _ => false,
+    }
+}
+
+/// The failure inside `tool_name`'s most recent call, when that call itself
+/// returned ([`ToolOutcome::handled`]).
+fn latest_handled<'a>(outcomes: &'a [ToolOutcome], tool_name: &str) -> Option<&'a HandledFailure> {
+    outcomes
+        .iter()
+        .rev()
+        .find(|outcome| outcome.tool_name == tool_name)
+        .and_then(|outcome| outcome.handled.as_ref())
 }
 
 fn signatures_match(a: &str, b: &str, threshold: f32) -> bool {
@@ -442,6 +549,25 @@ pub fn failure_loop_nudge(
     let kind = latest_failure_kind(outcomes, tool_name);
     let retryable = streak_is_retryable(outcomes, tool_name);
 
+    if let Some(inner) = latest_handled(outcomes, tool_name) {
+        // The model may never see a refusal its script caught, so a stop is
+        // told at once rather than at the next threshold.
+        let stopped = inner.refused == Some(InnerRefusal::Repeated);
+        let will_stop = fired(config.escalate_at)
+            && !inner.tool_also_worked
+            && config.hard_stop_at.is_some_and(|at| at > 0)
+            && (config.deny_retryable || !retryable);
+        return (stopped || fired(config.soft_warn_at) || fired(config.escalate_at)).then(|| {
+            handled_failure_nudge(
+                tool_name,
+                inner,
+                streak,
+                will_stop,
+                &failure_diagnosis(kind, retryable),
+            )
+        });
+    }
+
     if fired(config.escalate_at) {
         Some(escalated_failure_nudge(
             tool_name,
@@ -483,6 +609,54 @@ fn failure_diagnosis(kind: Option<ToolErrorKind>, retryable: bool) -> String {
             kind.guidance()
         ),
         None => String::new(),
+    }
+}
+
+/// The warning for calls that each returned after handling the same error from
+/// a tool inside them. It names that tool, because nothing is wrong with the
+/// one that was called. A call that was refused never ran, so there is no error
+/// of the tool's to diagnose and no other way of writing the call to suggest.
+fn handled_failure_nudge(
+    tool_name: &str,
+    inner: &HandledFailure,
+    streak: u32,
+    will_stop: bool,
+    diagnosis: &str,
+) -> String {
+    let inner_tool = &inner.tool;
+    let stop_clause = if will_stop {
+        format!(" If this goes on, scripts will not be able to call '{inner_tool}'.")
+    } else {
+        String::new()
+    };
+    match inner.refused {
+        Some(InnerRefusal::Guard) => format!(
+            "Biorouter refused '{inner_tool}' inside your last {streak} '{tool_name}' calls. The \
+             refused calls did not run, and Biorouter will refuse them for as long as the reason \
+             it gave holds. If the refusal names a permitted way, use that. Otherwise do not try \
+             another spelling or another route: stop and tell the user what was refused and what \
+             you need.{stop_clause}"
+        ),
+        Some(InnerRefusal::Approval) => format!(
+            "'{inner_tool}' needed the user's approval inside your last {streak} '{tool_name}' \
+             calls and did not get it, so those calls did not run. Do not ask for the same thing \
+             in another form. Go on without it, or stop and tell the user what you need it \
+             for.{stop_clause}"
+        ),
+        // The record of a stop does not say what led to it, so neither does this.
+        Some(InnerRefusal::Repeated) => format!(
+            "Biorouter did not run '{inner_tool}' inside your last '{tool_name}' call, because \
+             script after script had got nowhere with it. The stop is automatic, and the user was \
+             not asked about this call. Scripts cannot call '{inner_tool}' while nothing else \
+             makes progress. Go on without it, or stop and tell the user exactly what is blocking \
+             you."
+        ),
+        None => format!(
+            "No progress on '{inner_tool}': your last {streak} '{tool_name}' calls returned, but \
+             inside each of them '{inner_tool}' reported the same error. Handling that error \
+             again will not clear it. Read what it says and fix its cause, call '{inner_tool}' \
+             differently, or do without it.{stop_clause}{diagnosis}"
+        ),
     }
 }
 
@@ -899,6 +1073,10 @@ struct CallObservation {
     fingerprint: Option<[u8; 32]>,
     active_job: bool,
     response_index: Option<usize>,
+    /// The tools a script called whose errors it handled, and the ones that
+    /// answered it. Both empty for any other call.
+    handled: Vec<ToolOutcome>,
+    worked_inside: HashSet<String>,
 }
 
 struct RepetitionHistory {
@@ -929,6 +1107,8 @@ fn call_observations(messages: &[Message], limit: usize) -> Vec<CallObservation>
                     fingerprint: None,
                     active_job: false,
                     response_index: None,
+                    handled: Vec::new(),
+                    worked_inside: HashSet::new(),
                 });
                 if calls.len() == limit {
                     break 'messages;
@@ -954,6 +1134,11 @@ fn call_observations(messages: &[Message], limit: usize) -> Vec<CallObservation>
             let observation = &mut calls[call_index];
             observation.outcome = Some(tool_outcome(&observation.call.name, &response.tool_result));
             observation.response_index = Some(index);
+            observation.handled = handled_failures(&observation.call.name, &response.tool_result);
+            observation.worked_inside = crate::agents::tool_errors::nested_tools_that_worked(
+                &observation.call.name,
+                &response.tool_result,
+            );
             if let Ok(result) = &response.tool_result {
                 observation.active_job = active_operation_result(&observation.call, result);
                 if result.is_error != Some(true)
@@ -1217,19 +1402,194 @@ pub fn tool_outcomes_since_last_progress(
     messages: &[Message],
     config: &FailureLoopConfig,
 ) -> Vec<ToolOutcome> {
+    calls_since_last_progress(messages, config)
+        .into_iter()
+        .filter_map(|call| call.outcome)
+        .collect()
+}
+
+fn calls_since_last_progress(
+    messages: &[Message],
+    config: &FailureLoopConfig,
+) -> Vec<CallObservation> {
     let limit = [config.soft_warn_at, config.escalate_at, config.hard_stop_at]
         .into_iter()
         .flatten()
         .max()
         .unwrap_or(0)
         .max(LOOP_WINDOW as u32) as usize;
-    let calls = call_observations(messages, limit);
+    let mut calls = call_observations(messages, limit);
     let start = last_progress_index(&calls, true, DEFAULT_ARG_SIMILARITY_THRESHOLD).unwrap_or(0);
+    calls.drain(..start);
     calls
-        .into_iter()
-        .skip(start)
-        .filter_map(|call| call.outcome)
+}
+
+/// What scripts kept meeting before a tool inside them was stopped. The model
+/// is told this, and each asks something different of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopCause {
+    /// One of Biorouter's rules refused the calls, and nobody was asked.
+    Refused,
+    /// The calls needed a person's approval and did not get it.
+    NotApproved,
+    /// The tool ran and failed.
+    Failed,
+    /// Only the stop itself is on record, so what led to it is not known.
+    Unknown,
+}
+
+impl StopCause {
+    /// The cause of a run of [`inner_failing_run`], from the latest script that
+    /// met something other than the stop.
+    fn of(run: &[&ToolOutcome]) -> Self {
+        let behind = run
+            .iter()
+            .filter(|outcome| !outcome.was_stopped())
+            .find_map(|outcome| outcome.handled.as_ref());
+        match behind.map(|inner| inner.refused) {
+            Some(None) => Self::Failed,
+            Some(Some(InnerRefusal::Guard)) => Self::Refused,
+            Some(Some(InnerRefusal::Approval)) => Self::NotApproved,
+            Some(Some(InnerRefusal::Repeated)) | None => Self::Unknown,
+        }
+    }
+}
+
+/// A tool that scripts may not call for now. See [`stopped_inner_tools`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoppedInnerTool {
+    pub tool: String,
+    /// Scripts in a row that met the failure, the ones stopped for it included.
+    pub streak: u32,
+    pub cause: StopCause,
+}
+
+impl StoppedInnerTool {
+    /// What the script is told in place of the tool's answer.
+    pub fn reason(&self) -> String {
+        let Self { tool, streak, .. } = self;
+        let not_declined = "The user did NOT decline it; this is an automatic no-progress guard.";
+        let blocked = "stop and tell the user exactly what is blocking you.";
+        let (happened, stopped_by, otherwise) = match self.cause {
+            StopCause::Refused => (
+                format!("Biorouter has refused it in {streak} scripts in a row"),
+                not_declined,
+                blocked,
+            ),
+            StopCause::Failed => (
+                format!("it has failed the same way in {streak} scripts in a row"),
+                not_declined,
+                blocked,
+            ),
+            // The user may have said no, so nothing here says that they did not.
+            StopCause::NotApproved => (
+                format!(
+                    "it needed the user's approval in {streak} scripts in a row and did not get it"
+                ),
+                "This stop is automatic, and the user was not asked about this call. Do not ask \
+                 for the same thing in another form.",
+                "stop and tell the user what you need it for.",
+            ),
+            StopCause::Unknown => (
+                format!("it has got nowhere in {streak} scripts in a row"),
+                "This stop is automatic, and the user was not asked about this call.",
+                blocked,
+            ),
+        };
+        format!(
+            "Biorouter did not run '{tool}': {happened}, and the warnings changed nothing. \
+             {stopped_by} Scripts cannot call '{tool}' while nothing else makes progress. Go on \
+             without it, or {otherwise}"
+        )
+    }
+
+    /// The same for the person, on the call's own row.
+    pub fn user_note(&self) -> &'static str {
+        match self.cause {
+            StopCause::Refused => "Not run: Biorouter refused it too many times in a row",
+            StopCause::NotApproved => "Not run: it went without approval too many times in a row",
+            StopCause::Failed => "Not run: it failed the same way too many times in a row",
+            StopCause::Unknown => "Not run: it got nowhere too many times in a row",
+        }
+    }
+}
+
+/// The tools a Code Execution script may not call now, because the scripts
+/// before it handled the same failure of theirs `hard_stop_at` times in a row.
+///
+/// The hard stop of a failure that scripts handle. Each of those scripts worked,
+/// so the stop is on the tool inside them and never on the script tool, which is
+/// also the way to every other tool. It holds for as long as the failures before
+/// it count: scripts that run into the stop keep it, and new progress or a new
+/// user turn ends it, as for every count of this guard.
+///
+/// Every handled failure of a script counts, not only the one its
+/// [`ToolOutcome`] reports. A script in which the tool also answered a call ends
+/// the run, because a tool that works is not stopped for one call that does not.
+pub fn stopped_inner_tools(
+    messages: &[Message],
+    config: &FailureLoopConfig,
+) -> Vec<StoppedInnerTool> {
+    let Some(hard_stop_at) = config.hard_stop_at.filter(|at| config.enabled && *at > 0) else {
+        return Vec::new();
+    };
+    let calls = calls_since_last_progress(messages, config);
+    let mut seen = HashSet::new();
+    calls
+        .iter()
+        .flat_map(|call| &call.handled)
+        .filter_map(|outcome| outcome.handled.as_ref())
+        .filter(|inner| seen.insert(inner.tool.as_str()))
+        .filter_map(|inner| {
+            let run = inner_failing_run(&calls, &inner.tool, config.similarity_threshold);
+            let failure = run.iter().find(|outcome| !outcome.was_stopped());
+            let already_stopped = run.iter().any(|outcome| outcome.was_stopped());
+            let streak = run.len() as u32;
+            if !already_stopped && streak < hard_stop_at {
+                return None;
+            }
+            if !config.deny_retryable && failure.is_some_and(|outcome| outcome.retryable()) {
+                return None;
+            }
+            Some(StoppedInnerTool {
+                tool: inner.tool.clone(),
+                streak,
+                cause: StopCause::of(&run),
+            })
+        })
         .collect()
+}
+
+/// The trailing run of scripts that handled the same failure of `tool`, latest
+/// first. Calls that did not reach the tool neither end the run nor count.
+fn inner_failing_run<'a>(
+    calls: &'a [CallObservation],
+    tool: &str,
+    threshold: f32,
+) -> Vec<&'a ToolOutcome> {
+    let mut run: Vec<&ToolOutcome> = Vec::new();
+    let mut latest: Option<&ToolOutcome> = None;
+    for call in calls.iter().rev() {
+        if call.worked_inside.contains(tool) {
+            break;
+        }
+        let Some(outcome) = call.handled.iter().find(|outcome| {
+            outcome
+                .handled
+                .as_ref()
+                .is_some_and(|inner| inner.tool == tool)
+        }) else {
+            continue;
+        };
+        if latest.is_some_and(|latest| !same_failure(latest, outcome, threshold)) {
+            break;
+        }
+        if latest.is_none_or(ToolOutcome::was_stopped) {
+            latest = Some(outcome);
+        }
+        run.push(outcome);
+    }
+    run
 }
 
 /// Staged repetition guard (BR-29).
@@ -1580,6 +1940,13 @@ impl RepetitionInspector {
             return None;
         }
         let hard_stop_at = self.failure.hard_stop_at.filter(|at| *at > 0)?;
+        // The calls returned; the error was a tool's inside them, and they
+        // handled it. Denying this tool would stop one that works, and for a
+        // script it is also the way to every tool the chat reaches through one.
+        // The tool inside is stopped instead (`stopped_inner_tools`).
+        if latest_handled(outcomes, tool_name).is_some() {
+            return None;
+        }
         let streak = failing_streak(outcomes, tool_name, self.failure.similarity_threshold);
         if streak < hard_stop_at {
             return None;
@@ -2024,6 +2391,7 @@ mod tests {
     fn failed(tool_name: &str, error: &str) -> ToolOutcome {
         ToolOutcome {
             retryable_override: None,
+            handled: None,
             tool_name: tool_name.to_string(),
             failure: Some(error_signature(error)),
             kind: Some(crate::agents::tool_errors::kind_from_text(error)),
@@ -2033,6 +2401,7 @@ mod tests {
     fn succeeded(tool_name: &str) -> ToolOutcome {
         ToolOutcome {
             retryable_override: None,
+            handled: None,
             tool_name: tool_name.to_string(),
             failure: None,
             kind: None,
@@ -2344,6 +2713,7 @@ mod tests {
         let outcomes = vec![
             ToolOutcome {
                 retryable_override: None,
+                handled: None,
                 tool_name: "fetch".to_string(),
                 failure: Some("timed out".to_string()),
                 kind: None,

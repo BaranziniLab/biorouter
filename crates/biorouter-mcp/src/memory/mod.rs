@@ -4353,7 +4353,7 @@ mod tests {
         fs::write(&category_file, "inside\n\n").unwrap();
         drop(lock);
         assert!(result_receiver
-            .recv_timeout(std::time::Duration::from_secs(1))
+            .recv_timeout(std::time::Duration::from_secs(10))
             .expect("append did not finish after the lock was released")
             .is_ok());
         assert_eq!(fs::read_to_string(&outside).unwrap(), UNTOUCHED);

@@ -175,7 +175,7 @@ Measured on an M4 Max, 2026-09-09, across five runs of the scheduled-artifact sc
 
 The model turn dominates and is the part that varies: the scenario budgets 300 s for it
 inside a 420 s test timeout, and the observed turns finished in well under a minute. A CI
-job running this one scenario on both variants would fit inside `preview-panel`'s 20-minute
+job running this one scenario on both variants would fit inside the `preview-panel` step's 10-minute
 budget with room to spare — the cost concern is the provider call, not the clock.
 
 ### Evidence, and why it is not where you expect
@@ -198,17 +198,17 @@ The scheduled-artifact scenario therefore writes its screenshot to `ui/desktop/e
 
 Nothing in `.github/workflows/` runs `tests/e2e` today. The three existing Playwright
 touch points are unrelated: `frontend.yml`'s `shelf` job installs chromium for the landing
-BAAM privacy facet, its `preview-panel` job runs `scripts/preview-panel-e2e.mjs`, and
+BAAM privacy facet, its `electron` job runs `scripts/preview-panel-e2e.mjs`, and
 `apps-smoke.yml` installs chromium for a `cargo test`.
 
-The `preview-panel` job (`.github/workflows/frontend.yml:312-331`) is the right template
-and the only place in the repo that already downloads Electron for a test:
+The `electron` job in `.github/workflows/frontend.yml` is the right template and the only
+place in the repo that already downloads Electron for a test:
 
 - **A `macos-latest` runner.** The suite launches the real Electron runtime, and the
   packaged variant is macOS-specific.
 - **`env -u ELECTRON_SKIP_BINARY_DOWNLOAD npm ci`.** The workflow-level environment sets
-  `ELECTRON_SKIP_BINARY_DOWNLOAD: "1"` (`frontend.yml:48`) so vitest never downloads a
-  ~150 MB binary; a Playwright-Electron job has to opt back in, exactly as `preview-panel`
+  `ELECTRON_SKIP_BINARY_DOWNLOAD: "1"` (in `frontend.yml`) so vitest never downloads a
+  ~150 MB binary; a Playwright-Electron job has to opt back in, exactly as `electron`
   does.
 - **A `VERSA_AZURE_API_KEY` secret**, for any LIVE spec. This is the decision, not a
   detail: it puts a billable provider call on every run of the job, and a provider outage
@@ -219,7 +219,7 @@ and the only place in the repo that already downloads Electron for a test:
   by a script. Committing the seed's 5542-chat session database is not an option; a
   generated minimal one is the realistic path, and it would also remove the first-run
   privacy notice, since that dialog only appears because the seed has private chats.
-- **A longer `timeout-minutes` than `preview-panel`'s 20**, if more than one live spec runs.
+- **A longer `timeout-minutes` than the `preview-panel` step's 10**, if more than one live spec runs.
 
 ### What is CI-able and what never is
 

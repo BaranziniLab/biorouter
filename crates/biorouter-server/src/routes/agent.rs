@@ -8819,6 +8819,7 @@ mod knowledge_selection_tests {
 #[cfg(test)]
 mod opening_is_not_activity_route_tests {
     use super::*;
+    use crate::routes::backdate_activity;
     use crate::routes::session::diverge_tests::{
         install_test_user_action_key, TEST_USER_ACTION_KEY,
     };
@@ -8883,12 +8884,6 @@ mod opening_is_not_activity_route_tests {
 
     /// A chat with one message that records `provider`, optionally private,
     /// with no live agent.
-    ///
-    /// Each one is written in a second of its own (the sleep): `updated_at` is
-    /// `datetime('now')`, one-second resolution, so two chats seeded in the
-    /// same second tie and a stamp in that second reads as no change. The
-    /// store's pool is not reachable from this crate, so the rows cannot be
-    /// back-dated the way the store's own tests do it.
     async fn seed_chat(
         state: &Arc<AppState>,
         seeded: &mut Seeded,
@@ -8917,7 +8912,8 @@ mod opening_is_not_activity_route_tests {
             update = update.raise_privacy(SessionClassification::Private, "turn:versa_azure");
         }
         update.apply().await.unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        let root = SessionManager::shared_store_root();
+        backdate_activity(root, &session.id, seeded.ids.len()).await;
         // Session ids are reissued: never inherit an agent an earlier test left,
         // and start cold, which is the case that used to write.
         let _ = state.agent_manager.remove_session(&session.id).await;
@@ -9142,9 +9138,8 @@ mod opening_is_not_activity_route_tests {
         assert_eq!(history_order(&state, &ids).await, renamed_first);
         assert_eq!(sidebar_order(&state, &ids).await, renamed_first);
 
-        // ...and so is renaming the private chat, with the proof. A second of
-        // its own, or the two renames tie and `GET /sessions` has no tiebreak.
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        // Keep the public rename first while leaving the current second for the private one.
+        backdate_activity(SessionManager::shared_store_root(), &public, 4).await;
         let (status, body) = call(
             &state,
             "PUT",
@@ -9237,8 +9232,8 @@ mod opening_is_not_activity_route_tests {
             "bundled": null,
             "available_tools": [],
         });
-        // A second of its own each time, or two moves tie (`datetime('now')`).
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        let root = SessionManager::shared_store_root();
+        backdate_activity(root, &switched, 4).await;
         let (status, body) = call(
             &state,
             "POST",
@@ -9253,7 +9248,7 @@ mod opening_is_not_activity_route_tests {
             "turning an extension on moves its chat to the top"
         );
 
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        backdate_activity(root, &toggled, 5).await;
         let (status, body) = call(
             &state,
             "POST",
@@ -9262,7 +9257,12 @@ mod opening_is_not_activity_route_tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK, "add_extension: {body}");
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        assert_eq!(
+            history_order(&state, &ids).await,
+            vec![switched.clone(), toggled.clone(), newest.clone()],
+            "the second add moves the other chat ahead before removal"
+        );
+        backdate_activity(root, &switched, 6).await;
         let (status, body) = call(
             &state,
             "POST",
@@ -9298,7 +9298,8 @@ mod dictionary_script_route_tests {
     use super::*;
     use axum::body::Body;
     use axum::http::Request;
-    use biorouter::security::dictionary_store::{open_store, store};
+    use biorouter::security::dictionary_store::{open_store, store, uninspected_boundary_refusal};
+    use biorouter::security::UninspectedBoundary;
     use tower::ServiceExt;
 
     /// The code execution result's record of each call its script made.
@@ -9359,6 +9360,25 @@ mod dictionary_script_route_tests {
             .unwrap_or_else(|| panic!("the result records no script calls: {body}"));
         assert_eq!(calls.len(), 1, "{body}");
         calls[0].clone()
+    }
+
+    /// The script's one call was refused by the dictionary's own boundary and never ran. A
+    /// failure of the tool carries no `refused`, a call that lacked approval carries another
+    /// one, and every other guard has words of its own, so both fields are asked for.
+    fn assert_refused_by_the_dictionary_boundary(body: &Value, tool: &str) {
+        let call = only_call(body);
+        assert_eq!(call["tool"], tool, "{body}");
+        assert_eq!(call["status"], "error", "{body}");
+        assert_eq!(call["refused"], "guard", "{tool} was not refused: {body}");
+        let sentence =
+            uninspected_boundary_refusal(tool, None, UninspectedBoundary::ExecuteCodeScript)
+                .unwrap_or_else(|| panic!("the dictionary boundary does not refuse {tool}"));
+        assert!(sentence.contains(tool), "{sentence}");
+        assert_eq!(
+            call["error"].as_str(),
+            Some(sentence.as_str()),
+            "{tool} was not refused by the dictionary store's boundary: {body}"
+        );
     }
 
     /// The written forms of every row in the store.
@@ -9445,15 +9465,7 @@ mod dictionary_script_route_tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["is_error"], serde_json::json!(true), "{body}");
-        let call = only_call(&body);
-        assert_eq!(call["tool"], "dictionary__add_terms", "{body}");
-        assert_eq!(call["status"], "error", "{body}");
-        assert!(
-            call["error"]
-                .as_str()
-                .is_some_and(|error| error.contains("dictionary_store")),
-            "the add was not refused by the dictionary store's boundary: {body}"
-        );
+        assert_refused_by_the_dictionary_boundary(&body, "dictionary__add_terms");
         let text = text_of(&body);
         assert!(
             text.contains("dictionary__add_terms") && text.contains("biorouter dictionary add"),
@@ -9476,15 +9488,7 @@ mod dictionary_script_route_tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body["is_error"], serde_json::json!(true), "{body}");
-        let call = only_call(&body);
-        assert_eq!(call["tool"], "dictionary__remove_added_terms", "{body}");
-        assert_eq!(call["status"], "error", "{body}");
-        assert!(
-            call["error"]
-                .as_str()
-                .is_some_and(|error| error.contains("dictionary_store")),
-            "the removal was not refused by the dictionary store's boundary: {body}"
-        );
+        assert_refused_by_the_dictionary_boundary(&body, "dictionary__remove_added_terms");
         assert!(
             text_of(&body).contains("dictionary__remove_added_terms"),
             "{body}"

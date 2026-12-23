@@ -51,8 +51,17 @@ const swap = (from, to) => (text) => {
 // vault passphrase windows remain, and they already spell the brand right.
 const fixed = overlay({});
 
+// The fixed tree is read-only throughout the suite. Mutants, including repeated
+// calls on the same overlay, and the final on-disk gate must run independently.
+let baseline;
+function comparisonFailures(tree) {
+  if (tree !== fixed) return checkCrewManual(tree);
+  baseline ??= Object.freeze(checkCrewManual(fixed));
+  return baseline;
+}
+
 const failuresOf = (tree, rule) =>
-  checkCrewManual(tree).filter((failure) => failure.startsWith(`${rule}:`));
+  comparisonFailures(tree).filter((failure) => failure.startsWith(`${rule}:`));
 
 /** The mutant adds a failure for `rule` that the baseline does not have. */
 function assertCaught(edits, rule, pattern) {
@@ -69,6 +78,23 @@ function assertCaught(edits, rule, pattern) {
       `unexpected failures: ${added.join('\n')}`
     );
 }
+
+test('only the fixed comparison tree reuses its manual check', (t) => {
+  const expected = [...failuresOf(fixed, 'brand')];
+  const listing = t.mock.method(fixed, 'list');
+  const copy = failuresOf(fixed, 'brand');
+  copy.push('brand: a caller changed its result');
+  assert.deepEqual(failuresOf(fixed, 'brand'), expected);
+  assert.equal(listing.mock.callCount(), 0, 'the fixed tree was scanned again');
+
+  let extra = '\n\nBioRouter mutant marker.\n';
+  const changed = overlay({ 'docs/crew/README.md': (text) => text + extra }, fixed);
+  assert.ok(failuresOf(changed, 'brand').some((failure) => failure.includes('mutant marker')));
+  assert.ok(listing.mock.callCount() > 0, 'the mutant must run the full check');
+  extra = '';
+  assert.deepEqual(failuresOf(changed, 'brand'), expected);
+  assert.deepEqual(failuresOf(fixed, 'brand'), expected);
+});
 
 test('markdownBlocks keeps table rows and list items apart and drops fenced code', () => {
   const blocks = markdownBlocks(
@@ -1640,7 +1666,7 @@ test('drop-refusals: the files page says what a dropped file with a hidden-chara
   );
   // The fix and the page together: the page quotes the one sentence, and nothing else fails.
   const fixedDrop = overlay({ [SHARE_PATH]: wordInvisible(), [MESSAGES]: withoutDragNote }, fixed);
-  assert.deepEqual(checkCrewManual(fixedDrop), checkCrewManual(fixed));
+  assert.deepEqual(checkCrewManual(fixedDrop), comparisonFailures(fixed));
   // The same with the arm written as a block behind a label that falls through to it.
   const blockArm = (text) =>
     wordInvisible()(text).replace(
