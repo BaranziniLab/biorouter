@@ -52,6 +52,13 @@ Copilot has seen too many password fields in that app to check that none of them
 keyboard, so it sent no key. Use type_text, set_value or click with a reference to the field or \
 button you mean, or ask the person to press the key.";
 
+/// The app answered too slowly to ask about every password box this request saw in it. Another try
+/// can be faster, so this is no refusal of one field.
+pub const SLOW_CHECK_REFUSAL: &str = "Biorouter Copilot sent no key: that app has a password \
+field, and it took too long to say whether that field holds the keyboard. Use type_text, set_value \
+or click with a reference to the field or button you mean, or try the key once more. If it is \
+refused again, ask the person to press it.";
+
 /// A picture shows what the listing leaves out.
 pub const SHOWN_SECRET_REFUSAL: &str = "Protected field, left for the person: this window shows \
 what is in a password, code or card field as text, so Biorouter Copilot took no picture of it. \

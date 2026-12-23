@@ -26,7 +26,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 
 /// Said when a call needs control and the person allowed looking only (AD-10). No second card
@@ -39,12 +39,24 @@ person can do it or allow control in their next message.";
 /// first, and each takes a look of its own.
 const MAX_DISPLAY_WINDOWS: usize = 12;
 
+/// How many references to password boxes are asked about before a key on Windows and Linux whatever
+/// the rest answer: the first ones, sorted as text. Biorouter 1.96.0 asked about these and no
+/// others, so every key it held back is still held back.
+const FIRST_ASKED: usize = 8;
+
 /// How many references to password boxes are asked about before a key. When this request saw more
 /// boxes than that in the app, no key goes to it: the one left out could hold the keyboard.
 const MAX_PASSWORDS_ASKED: usize = 32;
 
 /// The same for the other protected fields, asked about after them. More of those stop no key.
 const MAX_OTHERS_ASKED: usize = 8;
+
+/// How long all the questions before one key may take together. Each read finds its element in the
+/// app again, and a search of a whole window is the slow case: 2.6 s for Task Manager, by the
+/// engine's own source (`refs/ref_resolve_deadline.rs`). This is time for eleven of those, the
+/// first eight references and the newest one of three boxes. It is also as long as an action may
+/// take ([`plan::ACT`]).
+const KEY_CHECK: Duration = Duration::from_secs(30);
 
 const STALE_REFUSAL: &str = "computer_use_stale_state: observe this app first. Call get_app_state \
 (or find_elements) for it in this request, then act on a reference from that observation.";
@@ -312,6 +324,8 @@ pub struct SessionRuntime {
     platform: Platform,
     executable: Option<PathBuf>,
     runs_root: Option<PathBuf>,
+    /// [`KEY_CHECK`], which a test makes shorter.
+    key_check: Duration,
 }
 
 impl Default for SessionRuntime {
@@ -323,6 +337,7 @@ impl Default for SessionRuntime {
             platform: Platform::current(),
             executable: None,
             runs_root: None,
+            key_check: KEY_CHECK,
         }
     }
 }
@@ -556,6 +571,7 @@ impl SessionRuntime {
             platform,
             executable: Some(executable),
             runs_root: Some(runs_root),
+            key_check: KEY_CHECK,
         }
     }
 
@@ -791,12 +807,13 @@ impl SessionRuntime {
     /// AD-12: `press_key` goes to the app's focused element, so any key is refused while a
     /// protected field this request recorded in that app holds the keyboard. One `is` read per
     /// reference, none when the observations held no such field. The password boxes that the app
-    /// reports as such come first and each of them is asked about, or no key goes at all; the other
-    /// protected fields follow with a limit of their own. It sees only recorded fields, and a read
-    /// that fails (the field is gone, or no longer proven unique) counts as not focused. macOS asks
-    /// this too: its secure input flag covers a field the app hides, not one it shows as text, and
-    /// cannot say which field it is. `type_text` and `set_value` act on a reference, which `write`
-    /// refuses.
+    /// reports as such come first ([`FIRST_ASKED`], then the newest reference to each box, then
+    /// older ones), and each of them is asked about in time ([`KEY_CHECK`]) or no key goes at all.
+    /// The other protected fields follow with a limit of their own. It sees only recorded fields,
+    /// and a read that fails (the field is gone, or no longer proven unique) counts as not focused.
+    /// macOS asks this too: its secure input flag covers a field the app hides, not one it shows as
+    /// text, and cannot say which field it is. `type_text` and `set_value` act on a reference, which
+    /// `write` refuses.
     async fn check_password_focus(&self, target: &Target, cancel: &CancellationToken) -> Step<()> {
         let key = target.key();
         let (passwords, others): (Vec<_>, Vec<_>) = self
@@ -805,43 +822,77 @@ impl SessionRuntime {
             .flat_map(|task| &task.refs)
             .filter(|(_, owned)| owned.target.key() == key && owned.record.protection.is_some())
             .partition(|(_, owned)| owned.record.protection == Some(Protection::Hidden));
+        let first = match self.platform {
+            Platform::MacOs => 0,
+            _ => FIRST_ASKED,
+        };
+        let mut as_text = passwords.clone();
+        as_text.sort_by_key(|(reference, _)| *reference);
         let (passwords, boxes) = by_box(passwords);
         if boxes > MAX_PASSWORDS_ASKED {
             return Err(refuse_protected(guard::TOO_MANY_PASSWORDS_REFUSAL));
         }
         let (others, _) = by_box(others);
-        for (refs, limit) in [(passwords, MAX_PASSWORDS_ASKED), (others, MAX_OTHERS_ASKED)] {
+        let until = Instant::now() + self.key_check;
+        let mut read = HashMap::new();
+        // Of each list: how many are asked about at most, and how many before any key goes.
+        for (refs, limit, needed) in [
+            (as_text, first, first),
+            (passwords, MAX_PASSWORDS_ASKED, boxes),
+            (others, MAX_OTHERS_ASKED, 0),
+        ] {
             let mut asked = 0;
             let mut answered = HashSet::new();
             for (reference, owned) in refs {
+                let must = asked < needed;
                 // The window read the same in both looks, so a newer reference that was answered
                 // speaks for this one.
                 let same = owned.outline.map(|outline| (outline, owned.record.spot));
-                if same.is_some_and(|same| answered.contains(&same)) {
+                if !must && same.is_some_and(|same| answered.contains(&same)) {
                     continue;
                 }
                 if asked == limit {
                     break;
                 }
                 asked += 1;
-                let read = self
-                    .exec(&plan::is_focused(&self.ctx(), reference), cancel)
-                    .await;
-                let focused = match read {
-                    Ok(envelope) if envelope.ok => {
-                        envelope.data.get("result").and_then(Value::as_bool)
-                    }
-                    Err(halt) if cancel.is_cancelled() => return Err(halt),
-                    _ => None,
+                let known = read.get(reference).copied();
+                let focused = match known {
+                    Some(focused) => focused,
+                    None => self.holds_keyboard(reference, until, cancel).await?,
                 };
+                read.insert(reference, focused);
                 match focused {
                     Some(true) => return Err(refuse_protected(guard::FOCUSED_PASSWORD_REFUSAL)),
                     Some(false) => answered.extend(same),
-                    None => {}
+                    None if known.is_some() || Instant::now() < until => {}
+                    // It was cut off, or there was no time left to ask.
+                    None if must => return Err(Halt::Error(refuse(guard::SLOW_CHECK_REFUSAL))),
+                    None => return Ok(()),
                 }
             }
         }
         Ok(())
+    }
+
+    /// Whether the element of `reference` holds the keyboard: `None` when it cannot be read, or not
+    /// by `until`.
+    async fn holds_keyboard(
+        &self,
+        reference: &str,
+        until: Instant,
+        cancel: &CancellationToken,
+    ) -> Step<Option<bool>> {
+        let mut read = plan::is_focused(&self.ctx(), reference);
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(None);
+        }
+        read.deadline = read.deadline.min(left);
+        match self.exec(&read, cancel).await {
+            Ok(envelope) if envelope.ok => Ok(envelope.data.get("result").and_then(Value::as_bool)),
+            Err(halt) if cancel.is_cancelled() => Err(halt),
+            _ => Ok(None),
+        }
     }
 
     /// Look at a window for its protected fields only: the model sees none of it. `None` when the
