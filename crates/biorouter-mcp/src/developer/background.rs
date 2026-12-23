@@ -632,8 +632,12 @@ pub struct BackgroundJobs {
 impl BackgroundJobs {
     pub fn new() -> Self {
         // Reap background jobs orphaned by a previously-crashed Biorouter
-        // process before we start tracking new ones (see "orphan reaping").
-        reap_orphans();
+        // process (see "orphan reaping"). It asks the OS about each one with a
+        // program, so it has a thread of its own: a chat starts on an async
+        // thread that others share. It never looks at this process's jobs, so
+        // nothing waits for it.
+        let records = run_dir();
+        let _ = std::thread::Builder::new().spawn(move || reap_orphans_in(&records));
         Self {
             jobs: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
@@ -1767,13 +1771,10 @@ fn remove_pidfile_in(dir: &Path, parent: u32, child: u32) {
     let _ = std::fs::remove_file(dir.join(pidfile_name(parent, child)));
 }
 
-/// Kill background-job process groups recorded by Biorouter processes that are
-/// no longer alive, then delete their pid files. Best-effort and idempotent.
-fn reap_orphans() {
-    reap_orphans_in(&run_dir());
-}
-
-/// Returns the child pids whose process groups were killed (for tests).
+/// Kill background-job process groups recorded in `dir` by Biorouter processes
+/// that are no longer alive, then delete their pid files. Best-effort and
+/// idempotent. Returns the child pids whose process groups were killed (for
+/// tests).
 fn reap_orphans_in(dir: &Path) -> Vec<u32> {
     let mut reaped = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
