@@ -681,12 +681,12 @@ async fn a_refused_message_stores_no_note() {
 /// message could be kept apart from it either.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_waits_until_the_note_before_it_can_be_stored() {
-    let no_write = (
+    let no_note = format!(
         "CREATE TRIGGER no_note BEFORE INSERT ON messages \
-         WHEN NEW.content_json LIKE '%Biorouter stopped before%' \
-         BEGIN SELECT RAISE(ABORT, 'injected store failure'); END",
-        "DROP TRIGGER no_note",
+         WHEN NEW.content_json LIKE '%{TURN_CUT_OFF_NOTICE}%' \
+         BEGIN SELECT RAISE(ABORT, 'injected store failure'); END"
     );
+    let no_write = (no_note.as_str(), "DROP TRIGGER no_note");
     let no_read = (
         "UPDATE messages SET content_json = '{' || content_json",
         "UPDATE messages SET content_json = substr(content_json, 2)",

@@ -1658,7 +1658,8 @@ impl BioRouterAcpAgent {
         // A WebSocket client that goes away takes this prompt with it, and the process goes on.
         // The turn's token has to be cancelled before its stream is dropped then, or the chat
         // says that Biorouter stopped. So this comes after `running`, and is dropped before it.
-        // Over stdio the process ends with the connection.
+        // Over stdio, closing stdin alone does not end a running turn. A signal does. Without one
+        // the process waits a while for the answer and then leaves, and Biorouter did stop then.
         let gone = (!self.allow_stdio_mcp).then(|| stop.cancel.clone().drop_guard());
         let answer = running.as_mut().await;
         if let Some(gone) = gone {

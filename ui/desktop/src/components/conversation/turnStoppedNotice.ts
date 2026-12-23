@@ -33,6 +33,14 @@ export const TURN_ENDED_NOTICE = 'Stopped.';
  * ⚠ Mirrors `TURN_CUT_OFF_NOTICE` in the same Rust file.
  */
 export const TURN_CUT_OFF_NOTICE =
+  'Note from Biorouter, not from the assistant: Biorouter stopped while a step of this turn was running. That step came after the ones above and is missing from this chat, but it had started and may have had effects. The assistant must not say that it did not run: it should check, or say that it cannot tell.';
+
+/**
+ * What the person reads for that note, whose line holds one row. The stored words
+ * are for the model. The note said just this at first, so a stored chat can hold it
+ * too.
+ */
+const TURN_CUT_OFF_LINE =
   'Biorouter stopped before it finished this turn. Some of its steps may have run.';
 
 /**
@@ -50,7 +58,8 @@ export function turnStoppedNoticeText(message: Message | undefined): string | un
   const [content] = message.content;
   if (content.type === 'text') {
     const text = content.text.trim();
-    return [TURN_STOPPED_NOTICE, TURN_CUT_OFF_NOTICE].find((note) => note === text);
+    if (text === TURN_CUT_OFF_NOTICE) return TURN_CUT_OFF_LINE;
+    return [TURN_STOPPED_NOTICE, TURN_CUT_OFF_LINE].find((note) => note === text);
   }
   if (
     content.type === 'systemNotification' &&

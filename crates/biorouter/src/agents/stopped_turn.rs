@@ -90,14 +90,33 @@ pub const TURN_ENDED_NOTICE: &str = "Stopped.";
 /// The note a turn ends on when Biorouter ended before the turn did. A record,
 /// like [`TURN_STOPPED_NOTICE`], stored and shown in the same way.
 ///
-/// ⚠ Mirrored in the desktop under the same name, beside the other two.
-pub const TURN_CUT_OFF_NOTICE: &str =
-    "Biorouter stopped before it finished this turn. Some of its steps may have run.";
+/// A tool call is stored with its result, so the one that was running is not in the
+/// chat, and a model takes that as proof that it never ran. Each part of the words is
+/// needed, so try a change of them on a real model first. A model that is not told whose
+/// note it is takes it for a wrong reply of its own. "After the ones above" keeps the
+/// step apart from a first try that a check refused, whose result says "Not run". And
+/// "may have been running" did not help. The step can be the model's reply too.
+///
+/// ⚠ Mirrored in the desktop under the same name, beside the other two. Its line holds
+/// one row, so it shows the person the first of the [`EARLIER_NOTICES`] for this note.
+pub const TURN_CUT_OFF_NOTICE: &str = "Note from Biorouter, not from the assistant: Biorouter \
+    stopped while a step of this turn was running. That step came after the ones above and is \
+    missing from this chat, but it had started and may have had effects. The assistant must not \
+    say that it did not run: it should check, or say that it cannot tell.";
 
 /// The note for the model alone, for a turn that ended early in a way the person was
-/// told of: an error, or a cancel that left no note the model reads.
-pub const TURN_ENDED_EARLY_NOTICE: &str =
-    "This turn ended before it finished. Some of its steps may have run.";
+/// told of: an error, or a cancel that left no note the model reads. It says the same
+/// about the step that was running as [`TURN_CUT_OFF_NOTICE`].
+pub const TURN_ENDED_EARLY_NOTICE: &str = "Note from Biorouter, not from the assistant: this turn \
+    ended while a step of it was running. That step came after the ones above and is missing \
+    from this chat, but it had started and may have had effects. The assistant must not say \
+    that it did not run: it should check, or say that it cannot tell.";
+
+/// What the two notes above said at first. A chat can still hold them.
+const EARLIER_NOTICES: [&str; 2] = [
+    "Biorouter stopped before it finished this turn. Some of its steps may have run.",
+    "This turn ended before it finished. Some of its steps may have run.",
+];
 
 /// Who ended an unfinished turn, which decides the note it ends on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,6 +253,7 @@ pub(crate) fn closes_a_turn(message: &Message) -> bool {
         TURN_ENDED_EARLY_NOTICE,
     ]
     .into_iter()
+    .chain(EARLIER_NOTICES)
     .any(|words| is_note(message, words))
 }
 
@@ -494,11 +514,13 @@ mod tests {
             assert!(ends_before_the_reply(&noticed), "{noticed:?}");
             assert!(!noticed.iter().any(closes_a_turn), "{noticed:?}");
             // Any of the notes settles it, so none is ever stored twice.
-            for note in [
+            let notes = [
                 turn_stopped_note(false),
                 turn_cut_off_note(true),
                 turn_ended_early_note(false),
-            ] {
+            ];
+            let earlier = EARLIER_NOTICES.map(|words| note(words, true));
+            for note in notes.into_iter().chain(earlier) {
                 let mut settled = rows.clone();
                 settled.push(note);
                 assert!(!ends_before_the_reply(&settled), "{settled:?}");
@@ -554,6 +576,21 @@ mod tests {
         let known = turn_ended_early_note(false);
         assert!(!known.is_user_visible() && known.is_agent_visible());
         assert_eq!(known.as_concat_text(), TURN_ENDED_EARLY_NOTICE);
+        // The call that was running is not in the chat, and the model must not take that, or a
+        // refused first try above, as proof that it did not run. Nor may it take the note for
+        // a reply of its own.
+        for words in [TURN_CUT_OFF_NOTICE, TURN_ENDED_EARLY_NOTICE] {
+            assert!(
+                words.starts_with("Note from Biorouter, not from the assistant: ")
+                    && words.ends_with(
+                        " was running. That step came after the ones above and is missing from \
+                         this chat, but it had started and may have had effects. The assistant \
+                         must not say that it did not run: it should check, or say that it \
+                         cannot tell."
+                    ),
+                "{words}"
+            );
+        }
     }
 
     #[test]
