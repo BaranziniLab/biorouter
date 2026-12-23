@@ -876,6 +876,9 @@ static PEM_END: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----").expect("static regex")
 });
 
+static ESCAPED_LINE_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:\\+r)?\\+n").expect("static regex"));
+
 /// Characters a PEM body is made of, including the headers of an encrypted key
 /// (`Proc-Type: 4,ENCRYPTED`) and the `\n` escapes of a JSON-embedded key.
 fn is_pem_body_char(c: char) -> bool {
@@ -910,7 +913,12 @@ pub fn redact_text(text: &str) -> Option<(String, Vec<&'static str>)> {
     for (start, end, kind) in merged {
         out.push_str(text.get(cursor..start).unwrap_or(""));
         if kind == "private-key" {
-            out.push_str("\n[REDACTED:private-key]\n");
+            // A key inside a JSON string has its line ends written as `\n`, and so has this one.
+            let body = text.get(start..end).unwrap_or("");
+            let line_end = ESCAPED_LINE_END.find(body).map_or("\n", |m| m.as_str());
+            out.push_str(line_end);
+            out.push_str("[REDACTED:private-key]");
+            out.push_str(line_end);
         } else {
             out.push_str("[REDACTED:");
             out.push_str(kind);
@@ -946,7 +954,10 @@ fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
             };
             // A body that is already this module's marker was redacted by an
             // earlier pass; reporting it again would double-count.
-            let body = text.get(body_start..body_end).unwrap_or("").trim();
+            let body = text
+                .get(body_start..body_end)
+                .unwrap_or("")
+                .trim_matches(|c: char| c.is_whitespace() || matches!(c, '\\' | 'n' | 'r'));
             if body != "[REDACTED:private-key]" && body.chars().any(|c| c.is_ascii_alphanumeric()) {
                 spans.push((body_start, body_end, "private-key"));
             }
@@ -1023,10 +1034,28 @@ fn credential_spans(text: &str) -> Vec<(usize, usize, &'static str)> {
                 }
             }
             if let Some(m) = caps.get(detector.group) {
-                if !m.as_str().is_empty() {
-                    spans.push((m.start(), m.end(), detector.kind));
+                // The quotes around a value stay, so a JSON result still parses.
+                let quoted = m.len() >= 2
+                    && ['"', '\'']
+                        .iter()
+                        .any(|&q| m.as_str().starts_with(q) && m.as_str().ends_with(q));
+                let (start, end) = match quoted {
+                    true => (m.start() + 1, m.end() - 1),
+                    false => (m.start(), m.end()),
+                };
+                if start < end {
+                    spans.push((start, end, detector.kind));
                 }
             }
+        }
+    }
+    // `{\"env\":\"API_KEY=…\"}`: the backslash belongs to the quote after the value.
+    for (start, end, _) in &mut spans {
+        let after = text.get(*end..).unwrap_or("");
+        let value = text.get(*start..*end).unwrap_or("");
+        let kept = value.trim_end_matches('\\').len();
+        if kept > 0 && after.starts_with(['"', '\'']) {
+            *end = *start + kept;
         }
     }
     spans
@@ -2517,6 +2546,66 @@ mod tests {
         // Pretty-printed, as `jq . auth.json` prints it.
         let pretty = format!("{{\n  \"refresh_token\": \"{}\"\n}}", token("rt_"));
         assert!(!redacted(&pretty).contains("A1b2C3d4"));
+    }
+
+    /// A tool's JSON is JSON after its secrets are withheld, whatever the name's case, the layout
+    /// and the nesting, and a second pass finds nothing more in it.
+    #[test]
+    fn every_json_result_still_parses() {
+        let value = "q7Rt9xLm2zz";
+        assert_eq!(
+            redacted(&format!(r#"{{"DB_PASSWORD":"{value}"}}"#)),
+            r#"{"DB_PASSWORD":"[REDACTED:secret-value]"}"#
+        );
+        let long = "A1b2C3d4".repeat(6);
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            "MIIEvQIBADANBg".repeat(5)
+        );
+        let secrets = [
+            ("DB_PASSWORD", value),
+            ("API_KEY", value),
+            ("apiKey", value),
+            ("password", value),
+            ("Password", "it's-q7Rt9xLm2zz"),
+            ("dbPassword", value),
+            ("x-api-key", value),
+            ("client_secret", &long),
+            ("CLIENT_SECRET", &long),
+            ("access_token", &long),
+            ("private_key", &pem),
+            ("privateKey", &pem.replace('\n', "\r\n")),
+            ("url", "postgres://reader:q7Rt9xLm2zz@db.example.org/study"),
+            ("env", "DB_PASSWORD=q7Rt9xLm2zz"),
+            (
+                "command",
+                "run --set 'API_KEY=\"q7Rt9xLm2zz\"' && password='q7Rt9xLm2zz'",
+            ),
+            (
+                "note",
+                "password: \"q7Rt9xLm2zz\", then Uid=reader;Pwd=q7Rt9xLm2zz;",
+            ),
+        ];
+        for (name, secret) in secrets {
+            for json in [
+                serde_json::json!({ name: secret }),
+                serde_json::json!({ "before": [1, { name: secret, "after": "Quality" }], "n": null }),
+                serde_json::json!([{ "text": serde_json::json!({ name: secret }).to_string() }]),
+            ] {
+                for text in [
+                    json.to_string(),
+                    serde_json::to_string_pretty(&json).unwrap(),
+                    json.to_string().replace("\":", "\" : "),
+                ] {
+                    let out = redacted(&text);
+                    let read: Result<Value, _> = serde_json::from_str(&out);
+                    assert!(read.is_ok(), "{name}: {text}\nbecame\n{out}");
+                    assert_eq!(redacted(&out), out, "a second pass changed {name}");
+                }
+            }
+            let once = redacted(&serde_json::json!({ name: secret }).to_string());
+            assert!(once.contains("[REDACTED:"), "{name} shown: {once}");
+        }
     }
 
     /// Ordinary JSON with these field names but no token in them passes.

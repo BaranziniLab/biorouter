@@ -241,7 +241,7 @@ static MRN: Lazy<Regex> = Lazy::new(|| {
 // Date of birth: a date adjacent to a DOB/born keyword, capturing the date.
 static DOB: Lazy<Regex> = Lazy::new(|| {
     Regex::new(
-        r#"(?i)\b(?:dob|d\.o\.b\.?|date of birth|birth ?date|born)\b["']?\s*(?:is\b|was\b|on\b)?\s*[:=\-]?\s*["'(]?(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4})\b"#,
+        r#"(?i)(?:\bborn|(?:\b|_)(?:dob|d\.o\.b\.?|date[ _]of[ _]birth|birth[ _]?date))\b\\*["']?\s*(?:is\b|was\b|on\b)?\s*[:=\-]?\s*\\*["'(]?(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/\-]\d{1,2}[/\-]\d{2,4})\b"#,
     )
     .unwrap()
 });
@@ -406,6 +406,34 @@ static PERSON_NAME: Lazy<Regex> = Lazy::new(|| {
     .unwrap()
 });
 
+// `PATIENT NAME: SMITH, JOHN`, `{"patient_name": "Jane Demo"}`: the label says whose name it is, so
+// capitals, a family name first and an accent are read too. Two words or more: one alone is a type
+// or a class (`patient_name: String`).
+static PATIENT_NAME: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r#"(?:\b|_)(?i:patient(?:['’]?s)?[ _]?(?:full[ _]?)?name|name of (?:the )?patient)\\*["']?\s*[:=]\s*\\*["']?(\p{Lu}[\p{L}'’.-]*(?:,?[ \t]+\p{Lu}[\p{L}'’.-]*){1,3})"#,
+    )
+    .unwrap()
+});
+
+// What stands in place of a name, in any case. Every word has to be one of these: "Anna Field" is
+// a person.
+static NO_NAME: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"(?i)^(?:(?:not|none|unknown|anonymous|withheld|removed|redacted|hidden|missing|required|optional|recorded|provided|text|string|field|column|patient|full|name|last|first|middle|initial|here|n/?a)(?:\W+|$))+$",
+    )
+    .unwrap()
+});
+
+// The label of what comes after the name on the same line. What it labels has to follow it, or it is
+// the name: "Anna Room".
+static NEXT_LABEL: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"(?i),?[ \t]+(?:dob|mrn|ssn|age|sex|gender|date|born|visit|id|phone|tel|address|email|room|admitted|account)\b",
+    )
+    .unwrap()
+});
+
 /// Luhn checksum (credit-card validity).
 fn luhn_ok(digits: &str) -> bool {
     let ds: Vec<u32> = digits.chars().filter_map(|c| c.to_digit(10)).collect();
@@ -426,6 +454,13 @@ fn luhn_ok(digits: &str) -> bool {
         dbl = !dbl;
     }
     sum.is_multiple_of(10)
+}
+
+/// `HEALTH` as `Health`.
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters.flat_map(char::to_lowercase)).collect()
 }
 
 /// The local detector. Cheap to construct (patterns are shared statics).
@@ -506,12 +541,37 @@ impl PiiDetector {
                 let word = all.as_str().to_ascii_lowercase();
                 // A title is always a person's.
                 let thing = (word.starts_with("patient") || word.starts_with("name"))
-                    && NOT_A_PERSON.is_match(g.as_str())
+                    && (NOT_A_PERSON.is_match(g.as_str()) || NO_NAME.is_match(g.as_str()))
                     || word.starts_with("name")
                         && NAME_OF_A_THING.is_match(before(text, all.start(), 24));
                 if !thing {
                     push_full(&mut raw, PiiKind::PersonName, g);
                 }
+            }
+        }
+        for g in PATIENT_NAME
+            .captures_iter(text)
+            .filter_map(|caps| caps.get(1))
+        {
+            let end = NEXT_LABEL
+                .find(g.as_str())
+                .filter(|m| {
+                    let after = text.get(g.start() + m.end()..).unwrap_or_default();
+                    after
+                        .trim_start_matches([' ', '\t'])
+                        .starts_with(|c: char| c.is_ascii_digit() || matches!(c, ':' | '=' | '#'))
+                })
+                .map_or(g.end(), |m| g.start() + m.start());
+            let name = text.get(g.start()..end).unwrap_or_default();
+            // The words of a study, in capitals too.
+            let title: Vec<String> = name.split_whitespace().map(capitalized).collect();
+            if !NOT_A_PERSON.is_match(&title.join(" ")) && !NO_NAME.is_match(name) {
+                raw.push(PiiMatch {
+                    kind: PiiKind::PersonName,
+                    start: g.start(),
+                    end,
+                    text: name.to_string(),
+                });
             }
         }
         for card in cards(text) {
@@ -600,6 +660,16 @@ mod tests {
             "Patient Global Impression of Change",
             "Field name: Quality",
             "Name: Central Macular Thickness",
+            "{\"patient_name\": \"Central Macular Thickness\"}",
+            "PATIENT NAME: HEALTH QUESTIONNAIRE",
+            "Patient name: NOT RECORDED",
+            "patient_name: String",
+            "patient_name = PatientName(required=True)",
+            "Patient name: Last, First",
+            "Patient name: Not Recorded",
+            "Name: Text Field",
+            "PATIENT NAME, BIRTH DATE, MRN",
+            "birth_weight: 2024-10-12",
             "MRN column was empty",
             "MRN is missing",
             "accession 4000123412341234",
@@ -618,6 +688,21 @@ mod tests {
             ("DOB: 1968-07-22", PiiKind::Dob),
             ("date of birth is 1968-07-22", PiiKind::Dob),
             ("{\"dob\": \"1968-07-22\"}", PiiKind::Dob),
+            ("{\"birth_date\":\"1968-07-22\"}", PiiKind::Dob),
+            (
+                "{\\\"patient_birth_date\\\": \\\"1968-07-22\\\"}",
+                PiiKind::Dob,
+            ),
+            ("date_of_birth = 1968-07-22", PiiKind::Dob),
+            ("PATIENT NAME: SMITH, JOHN", PiiKind::PersonName),
+            ("{\"patient_name\":\"Jane Demo\"}", PiiKind::PersonName),
+            (
+                "{\"patientName\": \"O'NEIL-DEMO, ANA M.\"}",
+                PiiKind::PersonName,
+            ),
+            ("Name of patient: Élodie Démo", PiiKind::PersonName),
+            ("Name: Demo Field", PiiKind::PersonName),
+            ("PATIENT NAME: FIELD, DEMO", PiiKind::PersonName),
             ("SSN 123456789", PiiKind::Ssn),
             ("social security number is 123 45 6789", PiiKind::Ssn),
             ("Patient record, SSN: 123-45-6789", PiiKind::Ssn),
@@ -675,6 +760,32 @@ mod tests {
                 "[REDACTED:CC] [REDACTED:CC]",
             ),
             ("Visa 4111-1111-1111-1111", "Visa [REDACTED:CC]"),
+        ] {
+            assert_eq!(mask(line), masked, "{line}");
+        }
+    }
+
+    /// The whole of a labelled name goes, and the label after it stays.
+    #[test]
+    fn a_whole_patient_name_is_masked() {
+        let mask = |text: &str| PiiDetector::new().mask(text).0;
+        for (line, masked) in [
+            (
+                "PATIENT NAME: SMITH, JOHN DOB: 07/22/1968",
+                "PATIENT NAME: [REDACTED:NAME] DOB: [REDACTED:DOB]",
+            ),
+            (
+                "Patient name: Anna Room, seen today",
+                "Patient name: [REDACTED:NAME], seen today",
+            ),
+            (
+                r#"{"patient_name":"Jane Demo","quality":"Good"}"#,
+                r#"{"patient_name":"[REDACTED:NAME]","quality":"Good"}"#,
+            ),
+            (
+                "Patient name: SMITH, JOHN Q\nQuality: Good",
+                "Patient name: [REDACTED:NAME]\nQuality: Good",
+            ),
         ] {
             assert_eq!(mask(line), masked, "{line}");
         }
