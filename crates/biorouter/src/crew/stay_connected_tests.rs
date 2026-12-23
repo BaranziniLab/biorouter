@@ -298,6 +298,11 @@ fn a_mark_and_a_time_ahead_of_the_clock_are_brought_up_to_now() {
     assert!(saved.logins["lab"].is_dialling(2_000));
     saved.unmark(["lab"], 2_000);
     assert_eq!(saved.logins["lab"].dialing, None);
+    // Its own, after a clock that was set back brought it to now.
+    saved.mark(["lab"], 2_000);
+    saved.catch_up(1_990);
+    saved.unmark(["lab"], 2_000);
+    assert_eq!(saved.logins["lab"].dialing, None);
 
     // The clock was set back: no wait may last until it is there again.
     saved.mark(["lab"], 9_000);

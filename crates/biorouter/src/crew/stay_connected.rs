@@ -134,11 +134,12 @@ impl Saved {
         }
     }
 
-    /// Take back the marks a try left at `at`. A newer mark belongs to another service.
+    /// Take back the marks a try left at `at`. A newer mark belongs to another service; an older
+    /// one is this try's, brought back by a clock that was set back meanwhile.
     pub(super) fn unmark<'a>(&mut self, logins: impl IntoIterator<Item = &'a str>, at: u64) {
         for login in logins {
             if let Some(login) = self.logins.get_mut(login) {
-                login.dialing = login.dialing.filter(|mark| *mark != at);
+                login.dialing = login.dialing.filter(|mark| *mark > at);
             }
         }
     }
@@ -334,7 +335,7 @@ impl StayConnected {
         let out = edit(&mut saved);
         let nothing_to_save = before.is_none() && saved == Saved::default();
         if before.as_ref() != Some(&saved) && !nothing_to_save {
-            self.replace(FILE, &serde_json::to_vec(&saved)?)?;
+            replace_file(&self.dir.join(FILE), &serde_json::to_vec(&saved)?)?;
         }
         let mut here = self.here();
         here.stamp = freshness::file_stamp(&self.dir.join(FILE)).ok();
@@ -364,19 +365,7 @@ impl StayConnected {
     fn set_aside(&self, bytes: &[u8]) -> Result<()> {
         // Named by its contents, so trying again never makes a second copy.
         let digest = super::hex(&Sha256::digest(bytes)[..6]);
-        self.replace(&format!("{FILE}.unreadable-{digest}"), bytes)
-    }
-
-    /// Write one file, atomically and durably: half a file would want nobody.
-    fn replace(&self, name: &str, bytes: &[u8]) -> Result<()> {
-        use std::io::Write;
-        let mut file = tempfile::NamedTempFile::new_in(&self.dir)?;
-        file.write_all(bytes)?;
-        file.as_file().sync_all()?;
-        file.persist(self.dir.join(name))?;
-        #[cfg(unix)]
-        std::fs::File::open(&self.dir)?.sync_all()?;
-        Ok(())
+        replace_file(&self.dir.join(format!("{FILE}.unreadable-{digest}")), bytes)
     }
 
     /// The lock that orders writes across every process on this profile, released on drop.
@@ -406,6 +395,21 @@ impl StayConnected {
             }
         }
     }
+}
+
+/// Write one file in Crew's settings folder, atomically and durably: half a file would want
+/// nobody.
+pub(super) fn replace_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let dir = path.parent().context("Crew's settings folder is missing")?;
+    private_directory(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path)?;
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    Ok(())
 }
 
 /// Crew's settings folder: private, and never a symbolic link.
