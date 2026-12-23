@@ -15,7 +15,7 @@ use biorouter::conversation::message::Message;
 use biorouter::privacy::refusal::workspace_out_of_reach;
 use biorouter::privacy::CallCapability;
 use biorouter::workspace_services::{DetachedTurnReach, WorkspaceServices};
-use biorouter_server::routes::session_reach::SESSION_OUT_OF_REACH;
+use biorouter_server::routes::session_reach::{new_turn_reach, SESSION_OUT_OF_REACH};
 use biorouter_server::state::AppState;
 use biorouter_server::workspace::services::ServerWorkspaceServices;
 use support::*;
@@ -74,6 +74,16 @@ async fn a_public_caller_starts_no_private_turn_on_a_daemon_with_a_key() {
     assert_eq!(status, StatusCode::OK, "{body}");
     turn_ends(&state, &switched).await;
     assert!(asked(&stub).await > 0);
+
+    // The turn of a caller without the proof is held to public models, and the
+    // person's own is not.
+    let public = chat(&state, dir.path(), "reach, keyed: public model").await;
+    bind(&state, &public, &stub, PUBLIC).await;
+    for (headers, limited) in [(axum::http::HeaderMap::new(), true), (headers, false)] {
+        let reach = new_turn_reach(&state, &public, false, &headers).await;
+        assert_eq!(reach.ok(), Some(limited));
+    }
+    discard(&state, &public).await;
 
     discard(&state, &unbound).await;
     discard(&state, &switched).await;

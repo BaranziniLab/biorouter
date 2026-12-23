@@ -18,16 +18,18 @@ mod support;
 #[path = "../src/test_sandbox.rs"]
 mod test_sandbox;
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::http::{HeaderMap, StatusCode};
 use biorouter::config::with_config_overrides;
 use biorouter::conversation::message::Message;
-use biorouter::privacy::refusal::workspace_out_of_reach;
+use biorouter::model::ModelConfig;
+use biorouter::privacy::refusal::{public_only_turn_refusal, workspace_out_of_reach};
 use biorouter::privacy::{CallCapability, ProviderTier, SessionClassification};
 use biorouter::workspace_services::{DetachedTurnReach, WorkspaceServices};
 use biorouter_server::auth::{user_action_proof, UserActionProof};
-use biorouter_server::routes::session_reach::SESSION_REACH_NO_KEY;
+use biorouter_server::routes::session_reach::{new_turn_reach, SESSION_REACH_NO_KEY};
 use biorouter_server::state::AppState;
 use biorouter_server::workspace::services::ServerWorkspaceServices;
 use biorouter_server::workspace::turn::{run_turn, TurnRequest};
@@ -155,6 +157,61 @@ async fn a_model_switched_after_the_check_ends_the_turn_before_it_is_sent() {
     discard(&state, &id).await;
 }
 
+/// The restore can leave a model bound that the row alone did not show: a chat keeps
+/// the address its model was saved with, and another address may be configured since.
+/// The daemon asks again of what was restored, so no turn starts.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn a_restore_that_leaves_a_private_model_bound_starts_no_turn() {
+    assert_the_daemon_is_keyless();
+    let stub = stub_model_server().await;
+    let state = AppState::new().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let id = chat(&state, dir.path(), "reach: restored private model").await;
+    let settings = |address: Option<&str>| {
+        let mut settings =
+            HashMap::from([("VERSA_AZURE_API_KEY".to_string(), "test-key".to_string())]);
+        if let Some(address) = address {
+            settings.insert("VERSA_AZURE_ENDPOINT".to_string(), address.to_string());
+        }
+        settings
+    };
+    let saved = with_config_overrides(
+        settings(None),
+        biorouter::providers::create("versa_azure", ModelConfig::new_or_fail("gpt-5.5")),
+    )
+    .await
+    .unwrap();
+    assert!(saved.tier().is_private());
+    let agent = state.get_agent(id.clone()).await.unwrap();
+    agent.update_provider(saved, &id).await.unwrap();
+    drop(agent);
+    state.clear_cached_agents().await;
+
+    let answer = with_config_overrides(
+        settings(Some("https://configured.invalid/general")),
+        async {
+            let row = state
+                .session_manager()
+                .get_session(&id, false)
+                .await
+                .unwrap();
+            assert!(
+                biorouter::privacy::next_turn::next_turn_is_public(&row, None).await,
+                "precondition: the row alone reads as public"
+            );
+            ServerWorkspaceServices::new(state.clone())
+                .start_detached_turn(&id, hello(), a_public_caller())
+                .await
+        },
+    )
+    .await;
+    assert_eq!(answer, Err(workspace_out_of_reach()));
+    assert_untouched(&state, &id, &stub, Some("versa_azure")).await;
+
+    discard(&state, &id).await;
+}
+
 /// Everything the rule leaves alone starts its turn and reaches its model.
 #[tokio::test(flavor = "multi_thread")]
 #[serial]
@@ -258,6 +315,67 @@ async fn a_reply_with_no_private_reach_starts_no_turn_on_a_private_model() {
         }
         discard(&state, &id).await;
     }
+}
+
+/// Who carries the limit to the turn it starts: a caller that reaches public work
+/// only. One that states a private model does not, and one attaching to a turn the
+/// daemon knows starts none.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn only_a_caller_with_public_reach_carries_the_limit() {
+    assert_the_daemon_is_keyless();
+    let stub = stub_model_server().await;
+    let state = AppState::new().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let id = chat(&state, dir.path(), "reply: who carries the limit").await;
+    bind(&state, &id, &stub, PUBLIC).await;
+    for (caller, known_turn, limited) in [
+        (None, false, true),
+        (Some("anthropic"), false, true),
+        (Some("ollama"), false, false),
+        (None, true, false),
+    ] {
+        let mut headers = HeaderMap::new();
+        if let Some(caller) = caller {
+            headers.insert("X-Caller-Provider", caller.parse().unwrap());
+        }
+        let reach = with_config_overrides(
+            configured(&stub, PRIVATE),
+            new_turn_reach(&state, &id, known_turn, &headers),
+        )
+        .await;
+        assert_eq!(reach.ok(), Some(limited), "{caller:?}, known {known_turn}");
+    }
+    discard(&state, &id).await;
+}
+
+/// The model was public when `POST /reply` was allowed and private when the turn
+/// bound it. The limit travels with the turn, so nothing is sent.
+#[tokio::test(flavor = "multi_thread")]
+#[serial]
+async fn a_reply_carries_its_limit_to_the_turn_it_starts() {
+    assert_the_daemon_is_keyless();
+    let stub = stub_model_server().await;
+    // The turn runs on a task of its own, which reads this address. The request reads
+    // the one configured around it, which is on another machine and so public.
+    let _host = env_lock::lock_env([("OLLAMA_HOST", Some(stub.uri()))]);
+    let mut elsewhere = configured(&stub, PRIVATE);
+    elsewhere.insert(
+        "OLLAMA_HOST".to_string(),
+        "http://198.51.100.7:11434".to_string(),
+    );
+    let state = AppState::new().await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let id = chat(&state, dir.path(), "reply: moved after the check").await;
+    record(&state, &id, PRIVATE).await;
+
+    let (status, body) = with_config_overrides(elsewhere, reply(&state, &id, None)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains(&public_only_turn_refusal()), "{body}");
+    turn_ends(&state, &id).await;
+    assert_untouched(&state, &id, &stub, Some("ollama")).await;
+
+    discard(&state, &id).await;
 }
 
 /// The callers the rule leaves alone: one that states a private model, and any

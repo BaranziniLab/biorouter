@@ -377,6 +377,19 @@ fn frame_supervisor_steer(
     )
 }
 
+/// Refuse a transcript whose own row is out of the caller's reach. The gate at the
+/// start of a read looks before the transcript is loaded, and a turn can mark the
+/// chat private in between. The row that carries the text is the one that decides.
+fn refuse_a_loaded_transcript(
+    cap: crate::privacy::CallCapability,
+    row: &crate::session::Session,
+) -> Result<(), String> {
+    if cap.enforced() && !crate::privacy::visibility::may_read(cap.tier(), row.privacy_tier) {
+        return Err(crate::privacy::refusal::workspace_out_of_reach());
+    }
+    Ok(())
+}
+
 /// The sender as the notice on the target's tab names it: its title, else its id,
 /// else nothing, when [`WorkspaceClient::caller_provenance`] named neither.
 fn another_agent(provenance: &crate::conversation::message::MessageProvenance) -> String {
@@ -2245,13 +2258,7 @@ impl WorkspaceClient {
             .get_session(&args.session_id, true)
             .await
             .map_err(|e| format!("failed to load session: {e}"))?;
-        // The gate above read the row before the transcript was loaded, and a turn
-        // can mark the chat private in between. The row that carries the text is
-        // the one that decides.
-        if cap.enforced() && !crate::privacy::visibility::may_read(cap.tier(), session.privacy_tier)
-        {
-            return Err(crate::privacy::refusal::workspace_out_of_reach());
-        }
+        refuse_a_loaded_transcript(cap, &session)?;
 
         // §5 "no covert reads": Hidden sessions honor the same visibility rules
         // as the session list. The read itself is auditable — it IS a tool call
@@ -20229,6 +20236,52 @@ pub(crate) mod tests {
                 .await
                 .unwrap();
             id
+        }
+
+        /// A chat marked private between the first look of a read and the load of its
+        /// transcript is refused on the row the transcript came with.
+        #[tokio::test]
+        async fn the_row_a_transcript_came_with_decides_whether_it_is_read() {
+            let c = client();
+            let sessions = &c.context.session_manager;
+            let id = chat_with_history(&c, "marked while it is read").await;
+            let public = CallCapability::for_test_restricted();
+            let private = CallCapability::for_test(ProviderTier::Private, true);
+            let tiers_off = CallCapability::for_test(ProviderTier::Public, false);
+
+            let before = sessions.get_session(&id, true).await.unwrap();
+            assert_eq!(refuse_a_loaded_transcript(public, &before), Ok(()));
+            sessions
+                .update(&id)
+                .raise_privacy(SessionClassification::Private, "turn:versa_azure")
+                .apply()
+                .await
+                .unwrap();
+            let after = sessions.get_session(&id, true).await.unwrap();
+            assert_eq!(
+                refuse_a_loaded_transcript(public, &after),
+                Err(crate::privacy::refusal::workspace_out_of_reach())
+            );
+            for reader in [private, tiers_off] {
+                assert_eq!(refuse_a_loaded_transcript(reader, &after), Ok(()));
+            }
+
+            // The read asks it of the loaded row, before it uses any of the text.
+            let source = include_str!("workspace_extension.rs");
+            let read = source
+                .split("async fn handle_read_conversation(")
+                .nth(1)
+                .and_then(|rest| rest.split(" async fn ").next())
+                .expect("handle_read_conversation");
+            let at = |needle: &str| {
+                read.find(needle)
+                    .unwrap_or_else(|| panic!("the read no longer has `{needle}`"))
+            };
+            let first_look = at("self.refuse_unless_visible(cap, &args.session_id)");
+            let load = at(".get_session(&args.session_id, true)");
+            let second_look = at("refuse_a_loaded_transcript(cap, &session)?;");
+            let text = at(".conversation");
+            assert!(first_look < load && load < second_look && second_look < text);
         }
 
         /// The same chat after a person switched it to a private model and before
