@@ -28926,11 +28926,15 @@ mod tests {
             )
             .await
             .expect("create a direct child");
+        // A child's row records the model it was started on, and a steer from a
+        // public chat asks what the child's next turn would run on.
         agent
             .config
             .session_manager
             .update(&child.id)
             .parent_session_id(Some(parent_id.clone()))
+            .provider_name("openai")
+            .model_config(crate::model::ModelConfig::new_or_fail("gpt-4o"))
             .apply()
             .await
             .expect("link the direct child");
@@ -34985,8 +34989,8 @@ mod gate_b_turn_tests {
         }
 
         fn tier(&self) -> ProviderTier {
-            if let Ok(mut slot) = self.slot.try_lock() {
-                *slot = Some(Arc::clone(&self.next));
+            if let Ok(mut bound) = self.slot.try_lock() {
+                *bound = Some(Arc::clone(&self.next));
             }
             self.model.tier()
         }
