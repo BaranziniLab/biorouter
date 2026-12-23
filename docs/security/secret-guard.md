@@ -33,7 +33,8 @@
 > it wrote; see "Free text" and "Here-documents" below. Since 2026-12-18 (wave 1e) a command or
 > script that captures the screen, reads which app or window is in front or fakes clicks or key
 > presses is refused in every chat, whether or not Biorouter Copilot is offered; see "Screen, front
-> app and fake input" below.
+> app and fake input" below. Since 2026-12-22 the rule for the fields only a person fills in is
+> described and measured here; see "Fields only a person fills in" below.
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -1203,6 +1204,91 @@ result carries `_meta.biorouterSecretRedaction` (`{count, kinds}`); the agent lo
 a `[BIOROUTER GUARDRAIL]` line above the untrusted-data frame, and the daemon logs a warning that
 names the tool and the kinds — never a value. There is no switch.
 
+A result that was JSON is still JSON after its secrets are withheld. The quotes around a value stay in
+place, whatever the case of the name (`{"DB_PASSWORD":"[REDACTED:secret-value]"}`), and so do an
+escaped quote and the escaped line ends of a private key. The test is `every_json_result_still_parses`.
+
+## Fields only a person fills in
+
+The other half of keeping secrets from a model is not letting it type into, read or picture a field
+that holds one. One rule decides this for the [Biorouter Browser](../desktop-ui/built-in-browser.md#protected-fields-one-rule),
+for [Biorouter Copilot](../extensions/built-in/computer-controller.md#protected-fields) and for the
+questions Biorouter draws in a chat ([Asking](../a2ui/asking.md)). It looks at the kind of form first:
+
+- **Any form.** A password input, a masked field, a field marked for a card, a one time code or the
+  current password, and a field with its own show or hide button are protected.
+- **A sign-in, sign-up or password form, a verification step and a payment form** fail closed. Every
+  field is protected unless it is plainly something else, such as a user name or an amount.
+- **Every other form** is for data entry. A field is protected only when its visible name as a whole
+  asks for a secret. A form that orders laboratory tests, registers a sample or records a two-factor
+  design is one of these.
+
+A question drawn in a chat has no form around it to go by, and its answer is kept in the chat, so the
+words are stricter there. "Study PIN" and "Participant PIN" are ordinary fields of a page, where they are
+study numbers, and are refused in a drawn question. A refused question is named in the refusal.
+
+### How the protected field rule was measured
+
+Until 1.96.1 the browser went by the marks on a field alone: a password input, or `autocomplete` with
+a password, a one time code or a card in it. REDCap writes `autocomplete="new-password"` on every text
+box, so every text box of such a form was refused. On 2026-12-22 the rule of commit `ad443c440` and the
+rule now were asked the same questions on the same pages in headless Chromium. The questions and pages
+are invented.
+
+| Asked | Set | Before | Now |
+|---|---|---|---|
+| Study questions refused, with REDCap's attributes, in forms of 1, 2, 3, 8 and 40 boxes | Kept, 562 questions (553 different ones) | 17,984 of 17,984 | 0 of 17,984 |
+| | Second, 200 questions | 6,400 of 6,400 | 32 of 6,400 |
+| Text boxes that ask for a secret and were missed, without a mark | Kept, 486 labels in 66 kinds of page | 486 | 0 |
+| | Second, 140 labels in 30 kinds of page | 140 | 1 |
+| The same boxes, marked `new-password` | Kept | 0 | 0 |
+| | Second | 0 | 1 |
+
+How to read it:
+
+- **Neither set is a clean test.** The rule was corrected with both, and the kept set has almost all of
+  the second in it. On its first run over the second set the rule refused 388 of 6,400 and missed 16 of
+  140 labels. Expect something between those figures and the ones above on pages nobody has tried.
+- **The boxes without a mark are plain text boxes on purpose.** The old rule knew no words, so it could
+  not find one of them. Password inputs were never missed, before or now.
+- **All 32 refusals are one question**, "Recovery phrase of the breathing test", under each program
+  name.
+- **The one label missed is "Publishable key"**, a key made to be public.
+- **The marks the old rule went by were checked one by one.** On every page of both sets, a password
+  input, `current-password`, `one-time-code` and each card mark give the same answer as before. One
+  case outside the sets differs by design: a user name box that a page marks `current-password` beside
+  its password box is no longer protected.
+- **A third set holds pages that only look like one of the three forms**, and pages that are one without
+  the usual words: a laboratory order under **Place order**, a two-factor design, a sample to register, a
+  long sign-in. The rule was written with it. Of 926 boxes in the first kind, 920 were judged wrongly
+  before and none is now. Of 259 boxes in the second, 37 were before and none is now.
+
+The sets hold wordings somebody thought of. So the names of 24 secrets were also put together with 23
+beginnings and 85 endings, 46,920 labels for each kind of form, all marked `new-password` and so all
+protected before. Most of them are odd, and many only speak of a secret, so these counts are no rate of
+errors. They show where the new rule lets go:
+
+| Form | Left alone now | What they are |
+|---|---|---|
+| Sign-in form, code step | 72 | "Time to enter your password or email" and the like |
+| Payment form | 64 | The same |
+| Data entry form | 15,282 | Half begin with "Last time", "Duration" and other words for when or how long. The rest are two things in one label ("Date and PIN"), "history", "count" or "hours" after the name, "CVC" (a catheter), and a PIN, a code or a card number with words the rule does not know as a note ("PIN last 4 digits") |
+| Question drawn in a chat | 6,667 of the 35,190 refused before | Nearly all say when, how often or how long ("Last time password", "Password history"). The other 89 are questions of five words or more with a question mark ("Date of birth or password?"), "Card number for your visit date" and "Date and PIN entry" |
+
+This is how "Password (change it after login)" and "PIN sent to your phone" were found, which both sets
+had missed.
+
+The words were also put to the questions Biorouter draws as they are written in the sets and in
+`cases.json`. Of 425 labels that ask for a secret, 195 were refused before and 372 are now, and none that
+was refused before is drawn now. Of 658 study questions, 97 were refused before and 12 are now: two about
+a secret ballot, two about a surgical pin, "Clothes pin task, seconds", "Mfa value of white matter",
+"Totp of the assay", "Passwords forgotten this week", "Trouble remembering a PIN or password", "Which
+password tips did you find useful?", "Family secret" and the breathing test.
+
+The kept set is `crates/biorouter-mcp/src/protected_fields/corpus.json`, without the breathing test and
+"Publishable key", and the browser and Copilot must give the right answer for all of it. The labels a
+drawn question may and may not have are in `cases.json` beside it.
+
 ## Known gaps
 
 This is a safety net against mistakes and against a cooperative model being steered, not a
@@ -1224,6 +1310,14 @@ boundary against a determined adversary — the same ruling that governs
   REDCap one in capitals.
 - **A secret told in a sentence** ("the password is …") is not read in a tool result. A bug report
   leaves it out ([Reporting a bug](../agent-loop/bug-reporting.md)).
+- **A protected field** can still be missed. A field marked `new-password` whose visible name Biorouter
+  does not know as a secret is taken for an ordinary one in a data entry form, because that is how
+  REDCap marks every box. The same goes for a text area in a sign-in form, for a form that signs in
+  without a password box and asks more than three things the rule cannot place, and for a password box
+  that stands alone in a longer form, which protects itself but not the boxes beside it. In a chat,
+  vague labels such as "Code", "Card" and "Enter the 6-digit code" are drawn as questions, as before, and
+  so are "Study card number" and "Insurance card number". The browser's own limits are listed in
+  [Protected fields, one rule](../desktop-ui/built-in-browser.md#protected-fields-one-rule).
 - **An array assignment** (`A=(~/.aws/cred*)`, then `cat "$A"`) is not read as one. Its
   parentheses are read as a zsh glob qualifier and dropped, so the elements are never judged,
   though bash and zsh glob them and `$A` names the first. Found by reading on 2026-12-03, not yet
@@ -1370,6 +1464,8 @@ boundary against a determined adversary — the same ruling that governs
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard h1_ bb_23_ extension
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --test developer_guard_execution
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- secret_output extension_manager guardrails::tool_output
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- protected_fields a2ui computer_use
+(cd ui/desktop && npx vitest run src/browser/agent src/a2ui)
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- op_p0_03_
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard::declared brief1_
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- marketplace_declarations

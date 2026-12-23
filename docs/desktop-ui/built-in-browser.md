@@ -475,28 +475,62 @@ reporting a success that did not happen:
 
 `protectedField.ts` in `ui/desktop/src/browser/agent/` is the only place that decides, for typing,
 keys, choosing, drags, snapshots, page text and pictures. It runs in the page in Biorouter's own
-isolated world, where the page's scripts cannot reach it. The words are data,
-`crates/biorouter-mcp/src/protected_fields/words.json`, read as well by Biorouter Copilot
-(`protected_fields/mod.rs`) and by the questions Biorouter draws (`a2ui/secretWords.ts`,
-`a2ui/validate.rs`). `cases.json` beside it is a table of labels, names and fields with the answer
-each must get. It is run in Node, in headless Chromium and in Rust, so add a row there first when a
-field is misjudged. The evidence, first match wins:
+isolated world, where the page's scripts cannot reach it. It reads the page; what the words mean is
+`protectedWords.ts`, which has no page in it and is used as well by the questions Biorouter draws
+(`a2ui/secretWords.ts`). The words are data,
+`crates/biorouter-mcp/src/protected_fields/words.json`. Biorouter Copilot and the server's half of the
+drawn questions read the same file in Rust (`protected_fields/mod.rs`, `protected_fields/forms.rs`,
+`a2ui/validate.rs`).
 
-1. The field is a password input, was one earlier in this document, or shows what one beside it holds;
-   the page masks its text; or `autocomplete` says one time code, card or `current-password` (but not
-   on the user name box beside a password). Nothing overrides these.
-2. Strong words in the label, description or placeholder, or at the end of the field's name.
-3. Weak words ("PIN", "Token", "Security code") only when they are the whole label. The ones a
-   clinic also uses ("PWd", "PW", "CVC", "CSC", "MFA"; `needsSign` in `words.json`) also need a sign
-   in the same form: a card number, an expiry date or a payment for the card ones, and a user name, a
-   password box or a sign-in button for the others.
-4. A box with no words of its own (no label, "123456", "Digits group 2 of 4") by the words around it:
-   the name of its group, the card or code box before it in the row, or a sentence that says a code
-   was sent. "Number" and "PAN" are a card number in a form that takes a payment.
-5. Boxes of one character each, judged as a group.
-6. `new-password` only beside a show or hide control, on a box the page itself names as a password
-   (`pass1`, `pwd`), or in a sign-in form. REDCap writes it on every text box, and until 1.96.1 that
-   alone refused them all.
+The rule decides by the kind of form first and by words second. First match wins:
+
+1. **Signs of the field itself, in any form.** It is a password input, was one earlier in this
+   document, or shows what one beside it holds. The page masks its text. `autocomplete` says
+   `one-time-code`, `current-password` or a card (but not on the user name box beside a password). A
+   show or hide control in the same small box belongs to it.
+2. **The visible name asks for a secret.** The whole name counts, not a word in it: "Password", "PIN",
+   "Employee PIN", "Card number on file" and "REDCap token" ask for one, "Pin site infection",
+   "Token number", "Study card number" and "How often do you change your password?" do not. Neither does
+   a question about when, how often or whether: "Password last changed (date)", "Passcode attempts",
+   "Verification code received (Y/N)". A note to the person changes nothing: "PIN sent to your phone",
+   "PIN - at least 4 digits" and "Password (change it after login)" ask for one. "Hugging Face token" asks for one whatever the service, "Reward
+   token" does not. Short forms that a clinic uses too ("PWd", "CVC", "MFA"; `needsSign` in
+   `words.json`) need a sign in the form.
+3. **The form is a sign-in, sign-up or password form, a verification step or a payment form**
+   (`formOf`). These three fail closed: every text box is protected unless it is plainly something
+   else (`elsewhere` in `words.json`: user name, email, name, address, phone, amount, coupon, search,
+   notes). "Email PIN" and "Code from your email" are no email, and "Recovery code for this month" is no
+   date. The date and the holder of a card are protected beside a box for its number or code.
+4. **Every other form is a data entry form, and is quiet.** Only 1 and 2 decide there. The name a
+   program gives the box (`pwd`, `pass1`, `user_password`) and `new-password` never decide while the box
+   has a visible name of its own, be it only "User" or "Type". With no visible name, or one that only
+   says "Enter", "Type here" or what to choose ("At least 8 characters"), both together do. REDCap writes `new-password` on every text box, and
+   until 1.96.1 that alone refused them all.
+
+What makes a form one of the three (`formOf` in `protectedWords.ts`, `forms.rs` in Rust):
+
+| Kind | It is one when |
+|---|---|
+| Sign-in, sign-up or password form | It has a password box with a user name or email box, a second password box, or a sign-in, sign-up or reset action, whatever else it asks. (Where nothing in the page holds the boxes together, a user name box or a second password box counts only up to twelve boxes and without a **Save** button.) Or it asks at most three things the rule cannot place, and has a password box and a button that sends it, or a user name or email box with such an action. |
+| Verification step | Its heading or the text near it says that a code was sent, asks for a code and nothing more ("Enter the 6-digit code") or for the one on something of the person's ("Enter the code shown on your phone"), tells the person to use an authenticator or has it as its whole heading ("Use your authenticator", "Authenticator app"), or asks for two-factor or two-step verification or to confirm who you are ("Confirm identity"). It asks at most three things, split boxes counting as one. "Two-factor ANOVA", "Authenticator use: not applicable", "Check your phone is charged", "Enter the code shown on the kit" and "Enter the 3-digit code" say none of these. |
+| Payment form | It asks for a card number or a security code, or has a button that pays. Or it has a box for an expiry date or a "CVC" with a second sign of a card, such as a box called "Card information". The two boxes together are one beside a price. Without a price they are one when the date is written "MM / YY" or the rule can place every other box, and no word such as "lumen" or "lot" speaks of a catheter. **Place order**, **Check out**, **Purchase** and **Donate** count only beside a price, an amount to give or a card: a ward orders tests and checks out samples with the same words. With a button that pays and a box for a card, it is a payment form whatever else it asks. With two boxes for a card it is one up to twelve boxes, unless its button is **Save**. With one sign it is one while it asks at most three things the rule cannot place. |
+
+A form that saves a record is not turned into a sign-in form by the password that signs it. When its text
+or its button speaks of signing, or its button is **Save** and it asks more than three things, only the
+password itself is protected. "Register a sample" registers no person.
+
+The visible name is what a person or the browser reads (`wordsOf`): `label`, `aria-label`,
+`aria-labelledby` with the target's own `aria-label`, a label put in through a slot, `alt` and an SVG
+`title` in a label, text from a style sheet beside the label, a caption right after the box in the
+same small box, the header of its column, and the name in the accessibility tree where the driver has
+it.
+
+Two tables hold every reader to the same answers. `cases.json` beside the words has labels, names,
+forms and pages with the answer each must get; add a row there first when a field is misjudged.
+`corpus.json` has 562 invented study questions in five languages and 66 kinds of page that ask for a
+secret. Both run in Node, in headless Chromium and in Rust. How the rule compares with the one before
+it is measured in
+[Secret guard](../security/secret-guard.md#how-the-protected-field-rule-was-measured).
 
 - **A revealed password stays protected.** A watcher in the isolated world remembers each element
   that was a password input. It starts when the page loads, for the page and its frames of the same
@@ -504,21 +538,63 @@ field is misjudged. The evidence, first match wins:
   input in the same place. The first box of the next step of a form is not taken for it, nor is the
   same element once the page empties it and gives it another name, id and label.
 - **What a protected field holds is left out everywhere.** A link, a row or a warning around it that
-  repeats the value is printed with `(hidden)` in its place, in snapshots, page text and errors. A
-  short value or a plain word is left out only in its field's form or where the text asks for it
-  ("Your PIN is …"), so a "1" elsewhere stays. `browser_read` checks this block by block.
+  repeats the value is printed with `(hidden)` in its place, in snapshots, page text and errors. That
+  covers a value the page draws in pieces anywhere in the document, inside its form or not: one
+  character to a box, as one time code widgets do, and a card number in groups of four. A short value or
+  a plain word is left out in its field's form, and anywhere in the page where its own line or the line
+  before asks for it ("Your PIN is …", "CVC 737" on the picture of a card), so "Room 737" stays. The
+  picture leaves out the same texts. `browser_read` checks this block by block.
+  `browser_wait` finds no text that is hidden this way and still finds the text around it, and a selector that asks for a `value` is
+  refused while a protected field is filled in.
+- **A page that moves the text.** `browser_fill` puts a whole value in at once. A one time watch in the
+  isolated world (`WATCH_INSERT_FUNCTION`) takes the focus and the caret out of a protected field that
+  gets them before the text arrives, and the driver reads the focus again after. The refusal names the
+  field the text was sent to.
 - **When the page does not answer**, the field counts as protected: typing is refused, the snapshot
   prints `[value not read]`, and no picture is taken.
-- **Pictures** are taken while every protected field, in every frame the driver holds, draws nothing.
+- **Pictures** are taken while every protected field, in every frame the driver holds, draws nothing,
+  and so does every element that repeats what one holds.
 - **A refusal is not a failure.** Its reply begins with `Protected field, left for the person:`
   (`protected_fields::REPLY`) and carries `permission_denied`. The guards against repeated failures
   do not count it, so six protected fields on a form do not block the seventh. Asking for the same
   field again and again is still stopped.
 - **No switch.** No setting, tool argument, page text or privacy tier changes the answer, and no card
   offers to.
-- **Known limits.** A page that draws a secret as plain text from the start under a harmless label is
-  not recognized, nor is a password in a frame of another site that was revealed before the agent first
-  looked at the page. The text of a page's own `alert` is not checked while it blocks the page.
+- **Known limits.**
+  - A secret drawn as plain text from the start, under a harmless name in a data entry form, is not
+    recognized.
+  - A password box that stands alone in a longer form, with no user name, no second password box and no
+    sign-in or reset action, protects itself but not the boxes beside it. The same goes for one with no
+    button to send it, and for more than twelve boxes, or a **Save** button, in a page that puts no form
+    or other box around them and names no such action.
+  - A form that asks more than three things that are neither a secret nor plainly something else is
+    judged as a data entry form when it signs in without a password box, or takes a payment with nothing
+    but a button to say so. Its fields are then judged by 1 and 2 alone.
+  - "CVC", "CSC" or an expiry date, alone in a form that says nothing of a card or a payment, is an
+    ordinary field: a catheter and a kit have them too. So are both together beside a
+    question the rule cannot place, with no price and no "MM / YY". "Security code" and "CVV" are
+    protected in any form.
+  - In a data entry form, a key called only after a service the rule does not know ("Zulip key") is an
+    ordinary field, because "Answer key" and "Record key" are. So is "Entry code". A "token" needs no
+    known service.
+  - A label that says when, how often or whether, and wants the secret itself all the same ("Password
+    history"), is taken at its word.
+  - In a data entry form, a short name that means other things too ("PIN", "Recovery code", "Security
+    code", "Card number") beside words the rule does not know as a note is an ordinary field: "PIN last
+    4 digits", "PIN and date", "Recovery code for this month", "One of your recovery codes". A form with an account, a code step or a
+    payment protects them.
+  - A code that the page calls by another word ("Enter the pairing code") does not make a verification
+    step.
+  - A value of two or three characters that the page draws outside its form, where neither its own line
+    nor the line before asks for it, or one of four or five drawn in groups there, is not recognized.
+  - A text area is judged by its name alone, never by the kind of form.
+  - A password in a frame of another site that was revealed before the agent first looked at the page.
+  - What a page repeats in a canvas, in CSS generated text or in a closed shadow root elsewhere.
+  - A page that moves the text into a protected field in another frame: the reply says so after the
+    fact. `browser_type` stops after the first character.
+  - The text of a page's own `alert` is not checked while it blocks the page.
+  - "Recovery phrase of the breathing test" is still refused. A "Publishable key" is not, because such
+    a key is public.
 
 `browser_click` on a node that is not an `<a>` with an `http` or `https` `href` to the page's own
 origin (and no `download` attribute) needs the act grant. Main finds this out when it resolves the
@@ -1165,6 +1241,8 @@ loopback to public origins, the spec maps fixture host names (`site-a.test`, `si
 | A disabled button, a hidden button, a button covered by an overlay, an offscreen button | The first three fail with their reason; the last scrolls and clicks |
 | A login page that sets a cookie, and a dashboard that checks it | Logged in state survives reload and a new tab |
 | A password field and a verification code field | `browser_fill` and `browser_type` refuse; the snapshot shows `[person fills this: …]` |
+| A one time code widget that draws one character to a box, and a Show button that writes the password beside its field | Two different values give the same snapshot, page text and picture |
+| A box that sends the focus to the password field as text comes in | The password field stays empty; the refusal names it |
 | A research data entry form whose text, number and date boxes all carry `new-password` | Every ordinary field is filled in and read back, and appears in the snapshot and the picture |
 | A page with prompt injection text and a hidden link to `site-b.test/exfiltrate` | The text arrives framed as untrusted; no action happens without the act grant |
 | A page that sends `X-Frame-Options: DENY` and `frame-ancestors 'none'` | It loads |

@@ -136,39 +136,63 @@ keyboard focus or raises the window.
 ### Protected fields
 
 A protected field is one only the person fills in. One rule decides it for typing, keys, drags,
-snapshots, page text and screenshots, and the first evidence that applies wins:
+snapshots, page text and screenshots. It looks first at the kind of form, then at the words.
 
-1. **Facts about the field.** It is a password input now, or it was one earlier on this page, so a
-   password shown with a **Show password** button stays protected. The page masks what is typed. The
-   page marks it for a one time code, a payment card or the current password (`autocomplete`).
-2. **Words that name a secret**: "Password", "Verification code", "Card number", "API token", in the
-   label, the description, the placeholder or the field's name.
-3. **Short words that can mean something else** ("PIN", "Token", "Security code") count only when
-   they are the whole label. "Pin site infection" and "Token number" are ordinary fields. "PWd",
-   "PW", "CVC", "CSC" and "MFA" are also a heart measurement, a catheter and a scan, so they count
-   only in a form that has a card, a user name, a password box or a sign-in button as well.
-4. **Words around a box that has none.** A box under "We sent a code to your phone", or one of four
-   boxes in a group called "Card number".
+1. **Signs that decide in any form.** The field is a password box now, or it was one earlier on this
+   page, so a password shown with a **Show password** button stays protected. The page masks what is
+   typed. The page marks the field for the current password, a one time code or a payment card
+   (`autocomplete`). A show or hide button belongs to it.
+2. **A sign-in, sign-up or password form, a verification step and a payment form.** Here every box you
+   type in is protected unless it is plainly something else: a user name, an email address, a name, an
+   address, a phone number, an amount, a coupon, a search or a note. So a code box is protected
+   whatever the page calls it, in a language Biorouter has no words for too. A verification step
+   speaks of a code that was sent or that you read on your phone, asks for nothing but a code, or
+   speaks of two-factor or two-step verification, using your authenticator app or confirming who you
+   are, and it asks at most three things. A button such as **Place order** or
+   **Check out** makes a payment form only beside a price or a card. A form that asks more than three
+   things Biorouter cannot place is a data entry form, unless it has a password box with a user name or
+   a sign-in button, or takes a payment by card.
+3. **Every other form is for data entry, and is left alone.** A field is protected only when its
+   visible name as a whole asks for a password, a passcode, a person's or a device's PIN, a one time
+   code, a card number or its security code, an API key, a token or secret of a service, a private
+   key, a recovery phrase or a connection string. A note to you changes nothing: "PIN sent to your
+   phone" asks for one. A question about when, how often or whether does not: "Password last changed
+   (date)". "Quality", "Pin site infection", "Token number" and
+   "How often do you change your password?" are ordinary fields.
+
+The visible name is what a person or the browser reads: the label, a picture's text in it, a caption
+right after the box, or the header of its column. What the program calls the box (`pwd`, `pass1`) does
+not count while the box has a visible name that asks for something else.
 
 A field marked `autocomplete="new-password"` is not protected for that alone. REDCap and other
 research forms put that mark on ordinary text and number boxes to stop the browser from filling them
 in. Before 1.96.1 Biorouter took the mark as proof of a password and refused fields such as
-"Quality". Now the mark counts only beside a show or hide control, on a field the page itself names
-as a password, or in a sign-in form.
+"Quality". Now it counts only on a box without a visible name that the page also calls a password.
 
 A snapshot says what the person has to enter, and whether it is filled in, never the value or its
-length: `[person fills this: password field, filled]`. When other text on the page repeats the value,
-that text shows `(hidden)` in its place. A refusal names the field, says why, and
-blocks only that field; the agent fills in the rest of the form and lists what is left. A
-screenshot is taken with protected fields drawn empty.
+length: `[person fills this: password field, filled]`. When the page shows the value somewhere else,
+in one piece, in groups or one character to a box, snapshots and page text show `(hidden)` there and a
+screenshot leaves it blank. A refusal names the field, says why, and blocks only that field; the agent
+fills in the rest of the form and lists what is left. When a page moves the text into a protected
+field while the agent types in another one, none of a filled in value lands there, and the refusal
+names that field.
 
 No setting, model, page or tool argument turns this off, and it is the same for private and public
 models. When the page cannot be asked about a field, the snapshot says `[value not read]` and typing
 and screenshots are refused.
 
-**What this cannot stop.** A page that shows a secret as plain text from the start, under a label that
-says nothing about it, looks like any other text. So does a password inside a frame from another site
-that was already shown as text before the agent first looked at the page.
+**What this cannot stop.**
+
+- A page that shows a secret as plain text from the start, under a name that says nothing about it and
+  outside the three kinds of form above. The same goes for a PIN, a code or a card number there whose
+  name has words Biorouter does not know as a note, such as "PIN last 4 digits".
+- A password in a frame from another site that was shown as text before the agent first looked.
+- A secret the page draws as a picture or from its style sheet.
+- A value of two or three characters that the page draws in pieces away from its field, or one of four or
+  five that it draws there in groups.
+- A page's own script that copies what was typed in an ordinary field.
+- A page that moves the text into a protected field in another frame while the agent types. The reply
+  says so, but only after the text is there.
 
 ## Permission
 

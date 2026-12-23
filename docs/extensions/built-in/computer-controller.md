@@ -56,11 +56,17 @@ These are checked before anything runs, whatever the person allowed:
 
 ### Protected fields
 
-A field is protected when the system marks it as a password field, when it was one earlier in the request and now shows its text (under another name or in another place too), or when its name asks for a password, a one time code, a card value or a key. For a field without a name, the text right before it counts as its name. The words are the ones the [Biorouter Browser](browser.md#protected-fields) uses, so "Quality", "Pin site infection" and "Token number" are ordinary fields in both. "PWd", "PW", "CVC", "CSC" and "MFA" count only when the window also shows a card, a user name, a password field or a sign-in button. A list to choose from is judged by the plain words only.
+The rule is the one the [Biorouter Browser](browser.md#protected-fields) uses, and it looks at the kind of form first:
+
+- **Any window.** A field is protected when the system marks it as a password field, or when it was one earlier in the request and now shows its text (under another name or in another place too).
+- **A window that signs you in, checks a code or takes a payment.** Every field you type in is protected unless it is plainly something else, such as a user name, an email address or an amount. One password field in a window whose only button is **Save** does not make it one, because that button may keep a document.
+- **Every other window.** A field is protected only when its name as a whole asks for a password, a one time code, a card value or a key. "Quality", "Pin site infection" and "Token number" are ordinary fields. For a field without a name, the text right before it counts as its name.
+
+A list to choose from is judged by the plain words only.
 
 An observation shows a protected field without its value, and shows `(hidden)` where the text of something else repeats it. Copilot looks again before it takes a picture of a window, and takes none while a protected field shows its contents as text. A refusal names the field and blocks only that one.
 
-**What this cannot stop.** An app whose elements cannot be read, and that never showed a protected field during the request, is still pictured. A picture of a whole display checks at most 12 windows. A password shown as text is not recognized when nothing names it and Copilot never saw it hidden in this request, or when the app changed most of what is written around it at the same moment.
+**What this cannot stop.** An app whose elements cannot be read, and that never showed a protected field during the request, is still pictured. A picture of a whole display checks at most 12 windows. A password shown as text is not recognized when nothing names it and Copilot never saw it hidden in this request, or when the app changed most of what is written around it at the same moment. A window with more than 1,200 characters of loose text is not read as one that checks a code.
 
 ## Approval and privacy
 
