@@ -157,7 +157,9 @@
 //! A command line is read whole. The lines of a here-document in it are read as
 //! commands too, even when they are only the text of a file, because telling the
 //! two apart takes most of a shell: a line such as `> /etc/hosts` in a Markdown file
-//! written that way still asks.
+//! written that way still asks, and so does a Dockerfile's `COPY` line. Only a line of R
+//! such as `md <- dcast(...)` is not read as the Windows command it starts with, see
+//! [`without_r_assignments`].
 //!
 //! Reads are never escalated: only redirect targets, mutating-binary targets,
 //! mutating editor writes, recursive deletes and personal file deletes count. A `cat /etc/hosts`, an
@@ -206,10 +208,12 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
 use async_trait::async_trait;
+use regex::{Captures, Regex};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -466,12 +470,93 @@ const SHELL_MUTATING_BINARIES: &[&str] = &[
     "copy", "move", "del", "erase", "md", "rd", "ren", "rename", "xcopy", "robocopy",
 ];
 
-/// The ones among them that are programs on Windows and nowhere else. On macOS and
-/// Linux they are ordinary words: `md <- dcast(d, a ~ b)` is a line of R.
-#[rustfmt::skip]
-const WINDOWS_ONLY_VERBS: &[&str] = &[
-    "copy", "move", "del", "erase", "md", "rd", "ren", "xcopy", "robocopy",
-];
+/// `command` with another name in each line of R that gives a value to a name that
+/// is also a Windows command: `md <- dcast(d, a ~ b)`.
+///
+/// Everything else is judged as it stands, so the names below stay commands on every
+/// system: PowerShell runs on macOS and Linux too and has most of them there. A line
+/// is one of R only when [`is_an_r_value`] says so of what follows the `<-`, `<<-` or
+/// `=`, and never where the command or the chat's shell names PowerShell or cmd, which
+/// may be handed the line.
+fn without_r_assignments<'c>(command: &'c str, env: &EnvFacts) -> Cow<'c, str> {
+    static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?mi)^([ \t]*)(?:copy|move|del|erase|md|rd|ren|xcopy|robocopy)([ \t]+(?:<<?-|=)[ \t]*)(.*)$",
+        )
+        .expect("static regex")
+    });
+    static WINDOWS_SHELL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)pwsh|powershell|\bcmd\b|\.(?:ps1|psm1|bat)\b").expect("static regex")
+    });
+    let shell = env.vars.get("SHELL").map_or("", String::as_str);
+    if env.platform.is_windows() || WINDOWS_SHELL.is_match(command) || WINDOWS_SHELL.is_match(shell)
+    {
+        return Cow::Borrowed(command);
+    }
+    ASSIGNMENT.replace_all(command, |line: &Captures<'_>| {
+        if is_an_r_value(&line[3]) {
+            format!("{}name{}{}", &line[1], &line[2], &line[3])
+        } else {
+            line[0].to_string()
+        }
+    })
+}
+
+/// Is `value` what R writes after an assignment: a call (`dcast(d, a ~ b)`), a formula
+/// (`~ a + b`) or a sum (`total / 2`)?
+///
+/// A shell reads the same line as a command and its arguments, so anything that could
+/// be a path or a command there says no: a quoted text outside the brackets of a call,
+/// a word outside quotes that starts with `/`, `~` or `$` or holds `../`, a backslash, a
+/// substitution, or a sign with nothing after it. In R a path is a quoted argument.
+fn is_an_r_value(value: &str) -> bool {
+    static VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:(?:[A-Za-z.][\w.]*:{2,3})?[A-Za-z.][\w.]*\(|function[ \t]+\(|~[ \t]+[A-Za-z.]|[\w.][\w.$@]*[ \t]+(?:[-+*/^~]|%[^%\s]*%)[ \t]+[\w.(])",
+        )
+        .expect("static regex")
+    });
+    if !VALUE.is_match(value)
+        || ["`", "$(", "${", "<(", ">(", "=("]
+            .iter()
+            .any(|substitution| value.contains(substitution))
+    {
+        return false;
+    }
+    // The value with `s` in place of each quoted argument.
+    let mut code = String::new();
+    let mut depth = 0usize;
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => return false,
+            '"' | '\'' if depth == 0 => return false,
+            '"' | '\'' => {
+                loop {
+                    match chars.next() {
+                        Some('\\') => drop(chars.next()),
+                        Some(end) if end == c => break,
+                        Some(_) => {}
+                        None => return false,
+                    }
+                }
+                code.push('s');
+                continue;
+            }
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        code.push(c);
+    }
+    let words: Vec<&str> = code.split_whitespace().collect();
+    let is_a_sign = |word: &str| matches!(word, "/" | "~");
+    let may_be_a_path = |word: &str| {
+        (word.starts_with(['/', '~', '$']) && !is_a_sign(word)) || word.contains("../")
+    };
+    !words.iter().any(|word| may_be_a_path(word))
+        && !words.last().is_some_and(|word| is_a_sign(word))
+}
 
 /// True for the code-execution `execute_code` tool, whose opaque JS body carries
 /// the real (inner) tool calls and must be scanned for embedded sensitive writes.
@@ -498,14 +583,10 @@ fn command_writes_sensitively(
         }
     }
     // Mutating binaries: their (already classified) path/redirect targets.
-    let parsed = ParsedCommand::parse_for(command, env.platform, env);
+    let command = without_r_assignments(command, env);
+    let parsed = ParsedCommand::parse_for(&command, env.platform, env);
     for seg in &parsed.segments {
-        let binary = seg.binary.to_ascii_lowercase();
-        if !SHELL_MUTATING_BINARIES.contains(&binary.as_str())
-            || (seg.dialect == Dialect::Posix
-                && !env.platform.is_windows()
-                && WINDOWS_ONLY_VERBS.contains(&binary.as_str()))
-        {
+        if !SHELL_MUTATING_BINARIES.contains(&seg.binary.to_ascii_lowercase().as_str()) {
             continue;
         }
         for hit in &seg.targets {

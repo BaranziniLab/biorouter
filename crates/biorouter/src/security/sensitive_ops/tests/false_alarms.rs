@@ -285,7 +285,7 @@ fn a_pattern_in_a_project_on_the_desktop_asks() {
 
 // --- the lines of a here-document --------------------------------------------
 
-/// R code that a command writes to a file. `md`, `rd` and `move` are names there.
+/// R code that a command writes to a file. A name before `<-` is not a command there.
 #[test]
 fn r_code_in_a_here_document_does_not_ask() {
     let env = nix_env();
@@ -341,36 +341,157 @@ fn the_lines_of_a_here_document_are_judged() {
     }
 }
 
-/// `md`, `rd`, `move` and the like are programs on Windows. Elsewhere they are
-/// names a person gives to a variable.
+/// `md`, `rd`, `move` and the like are commands to PowerShell on macOS and Linux too,
+/// which may be the person's shell or be handed the lines of a here-document.
 #[test]
-fn a_windows_verb_is_only_a_verb_on_windows() {
-    for word in ["md", "rd", "copy", "move", "del", "erase", "ren", "xcopy"] {
-        let command = format!("{word} /etc/hosts");
-        assert_eq!(
-            super::command_writes_sensitively(&command, &nix_env()),
-            None,
-            "{word}"
-        );
-    }
-    for command in [
-        "rename 's/a/b/' /etc/hosts",
-        "mv a /etc/hosts",
-        "mkdir /etc/x",
-    ] {
+fn a_windows_command_asks_on_every_system() {
+    let asks = |command: &str, env: &EnvFacts| {
         assert!(
-            super::command_writes_sensitively(command, &nix_env()).is_some(),
+            super::command_writes_sensitively(command, env).is_some(),
             "{command}"
         );
+    };
+    for word in WINDOWS_WORDS {
+        for command in [
+            format!("{word} /etc/hosts"),
+            format!("{word} a /etc/hosts"),
+            format!("{word} a <- /etc/hosts"),
+            format!("pwsh <<'EOF'\n{word} ~/.ssh/config\nEOF"),
+            format!("pwsh -c - <<EOF\n{word} /etc/hosts\nEOF"),
+            format!("pwsh -c '{word} ~/.ssh/config'"),
+            format!("cmd <<'EOF'\n{word} /etc/hosts\nEOF"),
+            format!("wine cmd <<'EOF'\n{word} /etc/hosts\nEOF"),
+        ] {
+            asks(&command, &nix_env());
+        }
+    }
+    for command in [
+        "cat > Dockerfile <<'EOF'\nFROM r-base\nCOPY run.sh /usr/local/bin/run.sh\nEOF",
+        "mv <- /etc/hosts",
+        "cp <- c(a, b) / 2",
+    ] {
+        asks(command, &nix_env());
     }
     let windows = EnvFacts::for_platform(Platform::Windows, r"C:\Users\me\proj", r"C:\Users\me");
     for command in [
         r"md C:\Windows\System32\x",
         r"copy a C:\Windows\System32\x",
         r"cmd /c rd C:\Windows\System32\x",
+        r"md <- C:\Windows\System32\x",
+    ] {
+        asks(command, &windows);
+    }
+}
+
+const WINDOWS_WORDS: [&str; 9] = [
+    "md", "rd", "copy", "move", "del", "erase", "ren", "xcopy", "robocopy",
+];
+
+/// A name, an arrow or `=`, and a value the way R writes one.
+const R_VALUES: [&str; 8] = [
+    "dcast(d, a ~ b)",
+    "reshape2::dcast(d, a ~ b,",
+    "function(x) x / 2",
+    "function (x) x / 2",
+    "merge(a, \"/etc/hosts\") / 2",
+    "~ a + b",
+    "total / 2",
+    "d %>% dcast(a ~ b)",
+];
+
+#[test]
+fn a_line_of_r_does_not_ask() {
+    for word in WINDOWS_WORDS {
+        for arrow in ["<-", "<<-", "="] {
+            for value in R_VALUES {
+                for command in [
+                    format!("{word} {arrow} {value}"),
+                    format!("x <- 1\n\t{word}  {arrow}  {value}"),
+                ] {
+                    assert_eq!(
+                        super::command_writes_sensitively(&command, &nix_env()),
+                        None,
+                        "{command}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The same lines ask where PowerShell or cmd is named, by the command or as the
+/// person's shell.
+#[test]
+fn a_line_of_r_asks_beside_a_windows_shell() {
+    let mut in_pwsh = nix_env();
+    in_pwsh
+        .vars
+        .insert("SHELL".into(), "/usr/local/bin/pwsh".into());
+    for word in WINDOWS_WORDS {
+        for arrow in ["<-", "<<-", "="] {
+            let line = format!("{word} {arrow} dcast(d, a ~ b)");
+            assert!(
+                super::command_writes_sensitively(&line, &in_pwsh).is_some(),
+                "{line}"
+            );
+            for host in [
+                "pwsh",
+                "PowerShell.exe -",
+                "cmd",
+                "cmd.exe",
+                "SHELL=pwsh ./x",
+            ] {
+                let command = format!("{host} <<'EOF'\n{line}\nEOF");
+                assert!(
+                    super::command_writes_sensitively(&command, &nix_env()).is_some(),
+                    "{command}"
+                );
+            }
+        }
+    }
+}
+
+/// What follows the arrow must be R. A path or a second word is an argument to a shell.
+#[test]
+fn a_windows_command_with_an_arrow_or_an_equals_sign_asks() {
+    let mut passed = Vec::new();
+    for word in WINDOWS_WORDS {
+        for rest in [
+            "<- /etc/hosts",
+            "<- \"/etc/hosts\"",
+            "'<-' /etc/hosts",
+            "\"<-\" /etc/hosts",
+            "\\<- /etc/hosts",
+            "<- a /etc/hosts",
+            "<- f(x) /etc/hosts",
+            "<- f(x) \"/etc/hosts\"",
+            "<- f(x, /etc/hosts)",
+            "<- f(x) $HOME/.ssh/config",
+            "<- f($(echo /etc/hosts))",
+            "<- `echo /etc/hosts`",
+            "<- f(x, \"a) /etc/hosts",
+            "<- a /",
+            "<- ~",
+            "= /etc/hosts",
+            "= ~/.ssh/config",
+            "= f(x) /etc/hosts",
+            "= a ~/.ssh/config",
+        ] {
+            let command = format!("{word} {rest}");
+            if super::command_writes_sensitively(&command, &nix_env()).is_none() {
+                passed.push(command);
+            }
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+    // Only the name is taken back, and nothing else on the line.
+    for command in [
+        "md <- dcast(d, a ~ b); del /etc/hosts",
+        "md <- dcast(d, a ~ b) > /etc/hosts",
+        "md <- dcast(d, a ~ b)\ndel /etc/hosts",
     ] {
         assert!(
-            super::command_writes_sensitively(command, &windows).is_some(),
+            super::command_writes_sensitively(command, &nix_env()).is_some(),
             "{command}"
         );
     }
@@ -388,7 +509,7 @@ fn a_script_is_judged_by_its_text_before_it_runs() {
         sensitive_operations_with_env(tool, &args(json!({ "code": code })), &session, &env)
     };
     let writes_r = "import { text_editor } from 'developer';\n\
-                    const cell = `md <- dcast(d, a ~ b)\\nrm(x)`;\n\
+                    const cell = `md <- dcast(d, a ~ b)\nrm(x)`;\n\
                     text_editor({ command: 'write', path: 'a.R', file_text: cell });";
     for tool in ["code_execution__execute_code", "sandbox__execute_code"] {
         let asked = found(tool, "shell({ command: 'echo x > /etc/hosts' });");
