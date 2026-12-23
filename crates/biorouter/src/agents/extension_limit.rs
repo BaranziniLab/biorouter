@@ -132,10 +132,14 @@ mod tests {
     /// An extension Biorouter renamed is one extension under either id.
     #[test]
     fn a_renamed_extension_is_named_by_either_id() {
-        for name in ["gptr", "gptragent"] {
-            let limit = ExtensionLimit::new([name]);
-            assert!(limit.allows(&stdio("gptr")), "{name}");
-            assert!(limit.allows(&stdio("gptragent")), "{name}");
+        let renames = crate::config::extension_renames::renames();
+        assert!(!renames.is_empty());
+        for rename in renames {
+            for name in [&rename.from, &rename.to] {
+                let limit = ExtensionLimit::new([name.as_str()]);
+                assert!(limit.allows(&stdio(&rename.from)), "{name}");
+                assert!(limit.allows(&stdio(&rename.to)), "{name}");
+            }
         }
     }
 
