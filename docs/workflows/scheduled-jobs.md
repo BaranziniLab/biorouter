@@ -146,12 +146,12 @@ A schedule made in a chat runs on that chat's model. When the chat is deleted, o
 **A schedule that belongs to private work does not move to a public model on its own.** It belongs to private work when any of these is true:
 
 - The chat that made it is private.
-- That chat is gone, and the schedule was last set going from private work.
+- That chat is gone, and while it was there you resumed or saved the schedule on the Scheduler page, approved a resume on a card, or a private chat made or resumed it. After the chat is gone, resuming or saving a public schedule does not make it private while your default model is public.
 - One of its earlier runs is a private chat. A run's chat also becomes private when you continue it on a private model.
 
 If the model a run would use is public, the run does not start and nothing is sent. The Scheduler page shows the reason on the job, and a schedule with a limited number of runs does not lose one.
 
-To let it run on your default model from then on, open the **Scheduler** page in the desktop app and resume the schedule, or choose **Edit** and save it, even without a change. Only you can decide this, so three things do not:
+To let it run on your default model from then on, open the **Scheduler** page in the desktop app and resume the schedule, or choose **Edit** and save it, even without a change. The reason then goes from the job. Only you can decide this, so three things do not:
 
 - **Run now** is refused for the same reason.
 - `/schedule resume`, and resuming from an approval card in a chat, start the timer again but the runs are still refused.
@@ -159,7 +159,7 @@ To let it run on your default model from then on, open the **Scheduler** page in
 
 On a computer without the desktop app, first copy the workflow file the schedule uses, because removing a schedule deletes the copy Biorouter keeps. Then remove the schedule and add it again from your copy with [`biorouter schedule`](#from-the-cli). A schedule added that way belongs to no chat, so it runs on your default model.
 
-If you resumed or saved a public schedule on the Scheduler page and later delete the chat that made it, its runs are refused in the same way until you resume it or save it again, because Biorouter can no longer tell what that chat was.
+If you, or a private chat, resumed or saved a public schedule and the chat that made it is deleted later, its runs on a public model are refused in the same way until you resume it or save it again on the Scheduler page, because Biorouter can no longer tell what that chat was.
 
 ## Environment and credentials
 
