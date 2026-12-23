@@ -630,13 +630,16 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     if (before.some((word) => not.has(word)) || has(before, contact)) return false;
     return askedFor(all, i) || !isQuestion(all);
   };
-  /** The words are one of `list` and nothing more, but for "Enter your" and "(no spaces)". */
-  const whole = (text: string, list: string[][]) => {
+  /** The words, then without "Enter your", then without "(no spaces)" too. */
+  const wholeForms = (text: string) => {
     const all = tokens(text);
     const rest = meaning(all);
-    const short = rest.filter((word) => !hint.has(word));
-    return list.some((phrase) => [all, rest, short].some((said) => same(said, phrase)));
+    return [all, rest, rest.filter((word) => !hint.has(word))];
   };
+  const isOneOf = (forms: string[][], list: string[][]) =>
+    list.some((phrase) => forms.some((said) => same(said, phrase)));
+  /** The words are one of `list` and nothing more, but for "Enter your" and "(no spaces)". */
+  const whole = (text: string, list: string[][]) => isOneOf(wholeForms(text), list);
 
   /**
    * "Zulip token": whose token it is and nothing more, whatever the service. A study has tokens of
@@ -740,10 +743,12 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
   const handedWeak = (all: string[]): Kind | null => {
     for (const { kind, list } of weak)
       for (const phrase of list) {
-        const [i, end] = [find(all, phrase), find(all, phrase) + phrase.length];
+        const i = find(all, phrase);
+        if (i < 1) continue;
+        const end = i + phrase.length;
         const next = all[end];
         const ends = !next || askedAfter.has(next) || /^(?:for|on|so|with|please|if)$/.test(next);
-        if (i < 1 || !ends || !isHandedOver(all, i, end)) continue;
+        if (!ends || !isHandedOver(all, i, end)) continue;
         const whose = all[i - 1];
         if (!/^(?:an?|any|no|of)$/.test(whose) && !tokenOther.has(whose) && !talkOf(all, i, end))
           return kind;
@@ -769,10 +774,11 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     if (about || said) return { kind: 'topic' };
     const asks = all.map(handedWeak).find(Boolean) || namedLast(text);
     if (asks) return { kind: asks, weight: 'weak' };
-    const rest = meaning(tokens(text));
+    const forms = wholeForms(text);
+    const rest = forms[1];
     for (const { kind, list } of weak) {
       // "Enter your clave de acceso": its own "de" is a word without meaning too.
-      if (whole(text, list) || (rest.length > 0 && list.some((it) => same(rest, meaning(it)))))
+      if (isOneOf(forms, list) || (rest.length > 0 && list.some((it) => same(rest, meaning(it)))))
         return { kind, weight: 'weak' };
     }
     if (isServiceToken(text)) return { kind: 'key', weight: 'weak' };
@@ -1352,8 +1358,8 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     // "1", "A." and "User" are the names of a question.
     const wordless = labels.every(tells);
     const unsaid = labels.every((text) => tells(text) || onlyCode(text));
-    const given = names.map(name);
-    const fits = (it: WordVerdict | null) => wordless || (unsaid && it?.kind === 'code');
+    const given = unsaid ? names.map(name) : [];
+    const fits = (it: WordVerdict | null) => wordless || it?.kind === 'code';
     if (!verdicts.some((it) => it?.kind === 'topic')) {
       const named = says(given.find((it) => weighs(it, 'strong') && fits(it)));
       if (named) return named;
