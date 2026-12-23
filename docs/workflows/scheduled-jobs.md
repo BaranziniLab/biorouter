@@ -147,14 +147,19 @@ A schedule made in a chat runs on that chat's model. When the chat is deleted, o
 **A schedule that belongs to private work does not move to a public model on its own.** A schedule made in a chat belongs to private work when any of these is true:
 
 - The chat that made it is private.
-- That chat is gone, and while it was there you resumed or saved the schedule on the Scheduler page, approved a resume on a card, or a private chat made or resumed it. After the chat is gone, resuming or saving a public schedule does not make it private while your default model is public.
+- That chat is gone, and while it was there you resumed or saved the schedule on the Scheduler page, approved a resume on a card, or a private chat made or resumed it. After the chat is gone, resuming or saving a public schedule does not make it private while your default model is public, unless the provider ships as private (see below).
 - One of its earlier runs is a private chat. A run's chat also becomes private when you continue it on a private model.
 
 If the model a run would use is public, the run does not start and nothing is sent. The Scheduler page shows the reason on the job, and a schedule with a limited number of runs does not lose one.
 
-To let it run on a public model from then on, open the **Scheduler** page in the desktop app, choose **Edit** for the job and save it, even without a change. A paused job can also be resumed there. A refused run does not pause a job, so one that is not paused has no **Resume**. The reason then goes from the job.
+To let it run on a public model from then on, open the **Scheduler** page in the desktop app, **Pause** the job and then **Resume** it. The reason then goes from the job. Saving it with **Edit** counts too, where the dialog can show the job's schedule. It cannot show some, such as every 2 hours.
 
-Saving or resuming decides this only while the job shows that reason. Before a run was refused, nothing is decided, and the next run is refused first. The same goes for a job that was refused because its model was private, when you have since made a public model your default: the first save only clears the old reason, the next run is refused with the new one, and then you save the job once more. If the provider ships as private and is set to a public model, such as an Ollama cloud model, one save is enough.
+This decides it only while the job shows that reason. Before that, nothing is decided, and the next run is refused first.
+
+A job can also be refused because its model is private and nobody chose that model for it. Pausing and resuming it then lets it run on that private model, and decides nothing about a public one. If the job belongs to private work and its next run would use a public model, that run is refused with the reason above, and you pause and resume it once more. That happens in two cases:
+
+- You have since made a public model your default. A public schedule simply runs.
+- The provider ships as private and is set to a public model, such as an Ollama cloud model. The first reason goes by the provider's name. Here a public schedule whose chat is gone takes the second step too, because Biorouter can no longer tell what that chat was.
 
 Only you can decide this, so three things do not:
 

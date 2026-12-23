@@ -140,14 +140,15 @@ this section is the ledger.
     schedule no chat made is not held to this, whatever its earlier runs were
     (`scheduler::belongs_to_private_work`): it runs on the default model, as before. The run is
     refused before a provider is built, and again of the built one before a chat exists. The person
-    decides otherwise on the Scheduler page, by saving the schedule with **Edit** or by resuming it
-    there when it is paused: those two routes, on the user-action proof alone, record
-    `ScheduledJob::accepted_public_model`, and only when the last run was refused for this and the
-    next one would be refused for it too (`scheduler::the_press_decides`). Before that refusal
-    nothing has told the person that private work would use a public model, so a resume or a new time
-    then records nothing. Nor does a press after one of the two refusals above, which are about a
-    private model, when the default has become a public one since: it clears that refusal, the next
-    run is refused for this, and the press after that decides. Run now, `/schedule resume`, an
+    decides otherwise on the Scheduler page, by pausing the schedule and resuming it, or by saving it
+    with **Edit** where that dialog can show its time. The resume and the save, on the user-action
+    proof alone, record `ScheduledJob::accepted_public_model`, and only when the last run was refused
+    for this and the next one would be refused for it too (`scheduler::waits_for_the_person`). Before
+    that refusal nothing has told the person that private work would use a public model, so a resume
+    or a new time then records nothing. Nor does one after either of the two refusals above, which
+    are about a private model: it clears that refusal and records the standing. If the schedule
+    belongs to private work and its next run would use a public model, that run is refused for this,
+    and the resume or save after that decides, so two are enough. Run now, `/schedule resume`, an
     approval card and a stated private capability record nothing. A `/schedule run` that is refused
     leaves the reason on the schedule as a refused run does, so the press answers that one too. A
     row without the field, from an older file or an older program, decides nothing, so its runs are
@@ -157,8 +158,7 @@ this section is the ledger.
     gone, a schedule that runs on a public model gets no such record, so the resume does not stop it
     (`Scheduler::reach_to_record`). The exception is a provider that ships private and is set to a
     public model, such as an Ollama cloud model: the first refusal goes by the provider's name, so
-    the record is written, and the same press on the Scheduler page records the decision that lets
-    the next run go.
+    the record is written, the next run is refused for this, and a second resume or save lets it go.
     ⚠ The daemon follows `schedule.json`, which a chat's shell can write, so the file remains a way
     around these routes, the recorded standing and that decision included.
   - **The `/schedule` and `/loop` commands** answer to the same definition, with the chat they are

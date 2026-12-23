@@ -258,9 +258,9 @@ schedule's `last_error` says why.
 
 The other direction is held too, since 1.96.1. A schedule that belongs to private work is not run on
 a public model unless the person decided so on the Scheduler page, after a run was refused for it: by
-saving the schedule there with **Edit**, or by resuming it when it is paused. A program cannot record
-that decision: it takes the user-action proof, and a stated private model is not enough. What counts
-as private work, and the way out, are in
+pausing the schedule and resuming it there, or by saving it with **Edit** where that dialog can show
+its time. A program cannot record that decision: it takes the user-action proof, and a stated private
+model is not enough. What counts as private work, and the way out, are in
 [Which model a run uses](../workflows/scheduled-jobs.md#which-model-a-run-uses).
 
 Otherwise the run starts as it always has: a schedule that names no chat runs on the configured
