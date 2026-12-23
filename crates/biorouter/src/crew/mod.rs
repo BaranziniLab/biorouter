@@ -65,6 +65,12 @@ pub use institution::{refusal_details as institution_refusal_details, AFFILIATIO
 pub use refusal::CrewRefusal;
 mod ssh_policy;
 pub use ssh_policy::SshPolicyRefused;
+// Nothing dials by it yet: the connect paths take it up next.
+#[allow(dead_code)]
+mod stay_connected;
+#[cfg(test)]
+#[path = "stay_connected_tests.rs"]
+mod stay_connected_tests;
 mod transport;
 #[cfg(test)]
 use crate::privacy::ProviderTier;
