@@ -108,10 +108,10 @@ What that means in practice:
   help. Starting a *new* chat on the commercial model is always available and is the intended way
   through — the boundary is the transcript, not the model.
 - **A public chat cannot reach private material through the tools it has by default.** It cannot
-  call the private data extensions, read a private chat's transcript through chat recall, read a
-  knowledge base marked private, or spawn a subagent on a private model to fetch any of it on its
-  behalf. ⚠ **Two paths are exceptions and are listed under *What it does not do* below** — read
-  them before relying on this bullet.
+  call the private data extensions, read a private chat's transcript through Chat Recall or
+  Workspace Control, read a knowledge base marked private, or spawn a subagent on a private model to
+  fetch any of it on its behalf. ⚠ **Its shell is not held to this.** Read *What it does not do*
+  below before relying on this bullet.
 - **Knowledge bases carry the same mark.** A base takes the tier of the most sensitive chat that has
   written into it, and a public chat may not read a private base. You can publicize or privatize a
   base deliberately; a publicize tells you how many pages and sources it is about to release.
@@ -152,15 +152,12 @@ private:
   This is the one the guardrails were explicitly not extended to cover, and it is why the
   [what a non-private model can reach](#what-a-non-private-model-can-reach) disclosure is shown
   whether or not privacy tiers are enabled.
-- **Workspace Control reads private transcripts.** If you have turned on the **Workspace Control**
-  extension (it is off by default, and you get the whole tool set when you enable it), a public chat
-  can read *any* other chat's transcript with `workspace_read_conversation` — including a private
-  one. That tool checks only whether a chat is hidden, not its privacy tier, so the door chat recall
-  closes is left open beside it. **"Chat recall refused it" does not mean the content is
-  unreachable.** If you use Workspace Control and you keep PHI in chats, treat every chat on the
-  machine as reachable by whichever model is driving.
-- **The chat list is not filtered.** Anything that can talk to the local Biorouter daemon can list
-  every chat on the machine — name, working directory and privacy mark, though not the contents.
+- **A chat that is not marked private can be read.** Workspace Control and Chat Recall are on by
+  default. With them a public chat can read any other public chat, and with Workspace Control steer
+  it, so patient data typed into a chat that was never marked is within reach of whichever model is
+  driving. A private chat is left out of their lists and results, and refused when it is named.
+- **The `biorouter` command lists every chat.** In a public chat's shell, `biorouter session list`
+  prints the names of private chats too, though not their transcripts.
 
 That is why the guidance below still matters: **de-identify first, and pick the right provider
 first.** The enforcement is a backstop for a chat that drifts into sensitive territory, not a licence
