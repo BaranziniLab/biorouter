@@ -486,8 +486,8 @@ impl SecretGuard {
                 let name = folded(*part);
                 name.len() > 4 && name.ends_with(".app")
             }) {
-                let bundle: PathBuf = parts[..root_len + at + 1].iter().collect();
-                return Some(bundle);
+                let names: PathBuf = inside[..=at].iter().collect();
+                return Some(resolve::joined(parts[..root_len].iter().collect(), &names));
             }
         }
         None
@@ -701,16 +701,9 @@ impl SecretGuard {
         // Only now pay for IO: a path can still be inside the project by a
         // different route (a symlinked ancestor). Canonicalize the deepest
         // ancestor that exists — the tail below it cannot contain links.
-        let mut ancestor = path;
-        loop {
-            if let Ok(real) = ancestor.canonicalize() {
-                return real.starts_with(&self.canonical_root);
-            }
-            match ancestor.parent() {
-                Some(parent) => ancestor = parent,
-                None => return false,
-            }
-        }
+        let ancestors: Vec<&Path> = path.ancestors().collect();
+        resolve::nearest_real(&ancestors)
+            .is_some_and(|(_, real)| real.starts_with(&self.canonical_root))
     }
 
     /// Scan a tool call's arguments for a reference to a denied (secret) path.
@@ -9390,7 +9383,7 @@ mod text_argument_tests {
             "~/.aws/cred?ntials",
             "X=~/.aws; cat $X/cred*",
             "creds-link ./creds-link aws-link/x",
-            "process\\.env C:\\x\\y.txt",
+            "C:\\x\\y.txt",
             "config/.env.example",
             "--key-file=~/.ssh/id_rsa.pub",
             "[a](file:///srv/a.md) file:///srv/b.md",
@@ -9434,6 +9427,11 @@ mod text_argument_tests {
             let found = judge(&fake, "file_text", text).map(|denied| denied.shown);
             assert_eq!(found.as_deref(), Some(shown), "{text}");
         }
+        // Per system: a backslash is between a folder and a name on Windows, where a program opens
+        // this word as `.env` in the folder `process`. Elsewhere it is one name.
+        let found = judge(&fake, "file_text", "process\\.env").map(|denied| denied.shown);
+        let shown = cfg!(windows).then_some("process\\.env");
+        assert_eq!(found.as_deref(), shown);
     }
 
     /// A name with a space in it is no one word. A text of one line is judged whole as well, as a
@@ -9689,32 +9687,175 @@ mod text_argument_tests {
             .contains("in the `file_text` argument"));
     }
 
-    /// The ceiling only catches work that grows faster than the text: 1 MB of each shape takes
-    /// well under two seconds of processor time in a debug build.
+    /// Four times the length takes about four times as long, not sixteen, whatever the argument
+    /// holds. On Windows one path of many folders used to take the square of its length: the
+    /// guard's folder starts with `\\?\` there, and a path below it was put together again for
+    /// every name in it.
     #[test]
-    fn a_large_text_is_read_in_time_that_follows_its_length() {
-        const LEN: usize = 500_000;
+    fn an_argument_is_read_in_time_that_follows_its_length() {
+        use std::time::{Duration, Instant};
+        const LEN: usize = 8_000;
         let fake = FakeHome::new();
-        let fill = |unit: &str| unit.repeat(LEN / unit.len());
-        let distinct: String = (0..LEN / 10)
-            .map(|i| format!("d{:x}/{i:x} ", i % 97))
-            .collect();
-        let started = std::time::Instant::now();
-        for text in [
-            fill("The dose (0.5 µM), see src/fit.py and docs/a.md. "),
-            distinct,
-            fill("a/"),
-            fill("C:\\ab\\"),
-            format!("~{}", fill("\\")),
-            fill("(((("),
-            fill("{a,b}"),
-            fill("file:///srv/a "),
-            format!("file:///{}", fill("a/%2E")),
-        ] {
-            assert!(judge(&fake, "file_text", &text).is_none());
+        let (guard, env) = (fake.guard(), fake.env());
+        let shapes = [
+            ("", "The dose (0.5 µM), see src/fit.py and docs/a.md. "),
+            // Every word another one.
+            ("", ""),
+            ("", "a/"),
+            ("/", "a/"),
+            ("", "a\\"),
+            ("", "C:\\ab\\"),
+            ("C:\\", "ab\\"),
+            ("\\\\?\\C:\\", "ab\\"),
+            ("~", "\\"),
+            ("", "see file:///srv/data/notes/a.md and the rest "),
+            ("file:///", "a/%2E"),
+            // Read by no path pass in a text.
+            ("", "(((("),
+            ("", "{a,b}"),
+        ];
+        for key in ["file_text", "path", "command"] {
+            for (start, unit) in shapes {
+                if key != "file_text" && unit.starts_with(['(', '{']) {
+                    continue;
+                }
+                let time = |len: usize| {
+                    let text = match unit {
+                        "" => (0..len / 20)
+                            .map(|i| format!("src/notes/{i:x}.txt "))
+                            .collect(),
+                        _ => format!("{start}{}", unit.repeat(len / unit.len())),
+                    };
+                    let arguments = json!({ key: text });
+                    let started = Instant::now();
+                    let found = guard.find_denied_access_in(arguments.as_object().unwrap(), &env);
+                    let took = started.elapsed();
+                    assert!(key != "file_text" || found.is_none(), "{start}{unit}");
+                    took
+                };
+                // The least of several runs, since other programs can only make one slower.
+                let started = Instant::now();
+                let (mut one, mut four) = (Duration::MAX, Duration::MAX);
+                loop {
+                    (one, four) = (one.min(time(LEN)), four.min(time(4 * LEN)));
+                    if four <= one * 6 + Duration::from_millis(50) {
+                        break;
+                    }
+                    assert!(
+                        started.elapsed() < Duration::from_secs(10),
+                        "{key}, {start}{unit}: {one:?}, then {four:?} for four times the length"
+                    );
+                }
+            }
         }
-        let elapsed = started.elapsed();
-        assert!(elapsed < std::time::Duration::from_secs(120), "{elapsed:?}");
+    }
+
+    /// A path no system could open is still read to its end, and so is what stands beside it.
+    #[test]
+    fn a_protected_file_is_found_beside_and_below_a_very_long_path() {
+        let fake = FakeHome::new();
+        let deep = "a/".repeat(20_000);
+        for (key, value) in [
+            ("file_text", format!("{deep} ~/.aws/credentials")),
+            ("file_text", format!("/{deep}.aws/credentials")),
+            ("file_text", format!("file:///{deep}%2Eaws/credentials")),
+            ("path", format!("{deep}.aws/credentials")),
+            ("path", format!("/{deep}.aws/credentials")),
+            ("command", format!("cat {deep} ~/.aws/credentials")),
+            ("command", format!("cat /{deep}.aws/credentials")),
+        ] {
+            let found = judge(&fake, key, &value).map(|denied| denied.reason);
+            assert_eq!(found, Some(resolve::Reason::Pattern), "{key}");
+        }
+        // Past the links one scan resolves, a path is looked up folder by folder. One of too many
+        // folders is refused; it used to end the process, one call deeper for each folder.
+        let many = "/srv/a ".repeat(600);
+        let found = judge(&fake, "command", &format!("cat {many} /srv/{deep}b"));
+        assert_eq!(found.unwrap().reason, resolve::Reason::TooComplex);
+        assert!(judge(&fake, "command", &format!("cat {many} /srv/x/y/b")).is_none());
+    }
+
+    /// Joining the names of a path once, and finding its nearest real folder by halves, give what
+    /// one name at a time gives.
+    #[test]
+    fn a_path_is_resolved_as_one_name_at_a_time_would() {
+        fn normalized(path: &Path) -> PathBuf {
+            let mut out = PathBuf::new();
+            for component in path.components() {
+                match component {
+                    Component::CurDir => {}
+                    Component::ParentDir => {
+                        if !out.pop() {
+                            out.push("..");
+                        }
+                    }
+                    other => out.push(other.as_os_str()),
+                }
+            }
+            out
+        }
+        fn real(path: &Path) -> PathBuf {
+            let mut tail = Vec::new();
+            let mut probe = path;
+            loop {
+                if let Ok(mut out) = probe.canonicalize() {
+                    tail.iter().rev().for_each(|name| out.push(name));
+                    return out;
+                }
+                match (probe.file_name(), probe.parent()) {
+                    (Some(name), Some(parent)) if !parent.as_os_str().is_empty() => {
+                        tail.push(name);
+                        probe = parent;
+                    }
+                    _ => return path.to_path_buf(),
+                }
+            }
+        }
+        let fake = FakeHome::new();
+        #[cfg(unix)]
+        let fake = fake.with_links();
+        let (project, home) = (fake.project.display(), fake.home.display());
+        let temp = std::env::temp_dir();
+        let starts = [
+            format!("{project}/"),
+            format!("{home}/.aws/"),
+            format!("{project}/aws-link/"),
+            format!("{}/", temp.display()),
+            String::new(),
+            "/".to_string(),
+            "C:/".to_string(),
+            "C:".to_string(),
+            "//server/share/".to_string(),
+        ];
+        let ends = [
+            String::new(),
+            "src".to_string(),
+            "src/new/../a.txt".to_string(),
+            "./a//b/./c/".to_string(),
+            "../../x".to_string(),
+            "../../../../../../../../../../x/../..".to_string(),
+            "a/C:/b/../c".to_string(),
+            "C:/a".to_string(),
+            "m/".repeat(31),
+            "m/".repeat(33),
+            "m/".repeat(100),
+            format!("{}../../x", "m/".repeat(100)),
+            format!("src/../{}x", "m/".repeat(100)),
+        ];
+        for start in &starts {
+            for end in &ends {
+                let path = format!("{start}{end}").replace('/', std::path::MAIN_SEPARATOR_STR);
+                let path = Path::new(&path);
+                let (new, old) = (resolve::lexical_normalize(path), normalized(path));
+                assert_eq!(new.as_os_str(), old.as_os_str(), "{path:?}");
+                if start.starts_with("//") {
+                    // Windows would look for that server.
+                    continue;
+                }
+                let (new, old) = (resolve::canonical_prefix(path), real(path));
+                assert_eq!(new.as_os_str(), old.as_os_str(), "{path:?}");
+            }
+        }
     }
 
     /// The link check's quick pass finds a link next to a letter that is not ASCII, as before.

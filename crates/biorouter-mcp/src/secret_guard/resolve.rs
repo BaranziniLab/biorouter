@@ -57,6 +57,12 @@ use super::SecretGuard;
 const MAX_CWDS: usize = 16;
 const MAX_NESTING: u8 = 4;
 const MAX_CANONICALIZE: u32 = 512;
+/// How many parents of one path are looked up one after another before the search for
+/// the nearest real one halves what is left ([`nearest_real`]).
+const MAX_PARENTS_IN_TURN: usize = 32;
+/// How many folders above one path are looked at, past the resolutions above, to find one
+/// already resolved ([`Resolver::composed`]).
+const MAX_COMPOSED_FOLDERS: usize = 256;
 const MAX_LISTINGS: u32 = 64;
 const MAX_LISTING_ENTRIES: usize = 4096;
 const MAX_GLOB_MATCHES: usize = 1024;
@@ -2462,11 +2468,12 @@ impl<'a> Resolver<'a> {
         if out.len() >= MAX_GLOB_MATCHES {
             return;
         }
-        let mut cur = dir;
+        let mut names = PathBuf::new();
         for (k, comp) in comps.iter().enumerate() {
             match classify(comp) {
-                Kind::Literal(name) => push_component(&mut cur, &name),
+                Kind::Literal(name) => push_component(&mut names, &name),
                 Kind::Glob(tokens) => {
+                    let cur = joined(dir, &names);
                     if let Listing::Names(names) = self.list(&cur) {
                         for name in names.iter() {
                             if glob::matches(&tokens, name, !self.dotglob) {
@@ -2481,7 +2488,7 @@ impl<'a> Resolver<'a> {
                 Kind::Recursive | Kind::Hole => break,
             }
         }
-        out.push(cur);
+        out.push(joined(dir, &names));
     }
 
     /// The extension bundles, found on first use.
@@ -2932,17 +2939,19 @@ impl<'a> Resolver<'a> {
             },
         };
         let mut dirs = vec![start];
+        // The names every one of `dirs` still gets.
+        let mut names = PathBuf::new();
         for comp in &comps {
             let mut next = Vec::new();
             match classify(comp) {
                 Kind::Literal(name) => {
-                    for mut dir in dirs {
-                        push_component(&mut dir, &name);
-                        next.push(dir);
-                    }
+                    push_component(&mut names, &name);
+                    continue;
                 }
                 Kind::Glob(tokens) => {
+                    let below = std::mem::take(&mut names);
                     for dir in dirs {
+                        let dir = joined(dir, &below);
                         match self.list(&dir) {
                             Listing::Names(names) => {
                                 for name in names.iter() {
@@ -2964,7 +2973,7 @@ impl<'a> Resolver<'a> {
             dirs = next;
         }
         dirs.into_iter()
-            .map(|d| Base::Dir(lexical_normalize(&d)))
+            .map(|dir| Base::Dir(lexical_normalize(&joined(dir, &names))))
             .collect()
     }
 
@@ -3461,19 +3470,23 @@ impl<'a> Resolver<'a> {
     }
 
     fn eval_from(&mut self, dir: PathBuf, comps: &[Template], shown: &str) -> Scan {
-        let mut cur = dir;
+        let mut names = PathBuf::new();
         for (k, comp) in comps.iter().enumerate() {
+            let rest = &comps[k + 1..];
             match classify(comp) {
-                Kind::Literal(name) => push_component(&mut cur, &name),
-                Kind::Glob(tokens) => return self.eval_glob(cur, &tokens, &comps[k + 1..], shown),
-                // `**` only recurses when a `/` follows it; at the end it is `*`.
-                Kind::Recursive if k + 1 == comps.len() => {
-                    return self.eval_glob(cur, &[Tok::Star], &[], shown)
+                Kind::Literal(name) => push_component(&mut names, &name),
+                Kind::Glob(tokens) => {
+                    return self.eval_glob(joined(dir, &names), &tokens, rest, shown)
                 }
-                Kind::Recursive => return self.eval_recursive(cur, &comps[k + 1..], shown),
-                Kind::Hole => return self.eval_hole(cur, &comps[k..], shown),
+                // `**` only recurses when a `/` follows it; at the end it is `*`.
+                Kind::Recursive if rest.is_empty() => {
+                    return self.eval_glob(joined(dir, &names), &[Tok::Star], &[], shown)
+                }
+                Kind::Recursive => return self.eval_recursive(joined(dir, &names), rest, shown),
+                Kind::Hole => return self.eval_hole(joined(dir, &names), &comps[k..], shown),
             }
         }
+        let cur = joined(dir, &names);
         match self.denied_resolved(&cur) {
             Verdict::Clear => Ok(()),
             Verdict::Denied => Err(self.finding(shown, Some(cur), Reason::Pattern)),
@@ -3763,24 +3776,25 @@ impl<'a> Resolver<'a> {
     }
 
     /// `path` from a folder already resolved, past the budget. See
-    /// [`Self::physical`].
-    fn composed(&mut self, path: &Path) -> Option<PathBuf> {
-        let (Some(name), Some(parent)) = (path.file_name(), path.parent()) else {
-            return None;
-        };
-        if parent.as_os_str().is_empty() || !is_stable_name(name) || is_link(path) {
-            return None;
-        }
-        let folder = match self.resolved_dirs.get(parent) {
-            Some(folder) => folder.clone(),
-            None => {
-                let folder = self.composed(parent)?;
-                self.resolved_dirs
-                    .insert(parent.to_path_buf(), folder.clone());
-                folder
+    /// [`Self::physical`]. The nearest such folder is looked for among the
+    /// [`MAX_COMPOSED_FOLDERS`] above `path`: each look reads the whole path, so
+    /// with no limit one long path took the square of its length.
+    fn composed(&self, path: &Path) -> Option<PathBuf> {
+        let mut names = Vec::new();
+        let mut below = path;
+        for _ in 0..MAX_COMPOSED_FOLDERS {
+            let (name, folder) = (below.file_name()?, below.parent()?);
+            if folder.as_os_str().is_empty() || !is_stable_name(name) || is_link(below) {
+                return None;
             }
-        };
-        Some(folder.join(name))
+            names.push(name);
+            if let Some(real) = self.resolved_dirs.get(folder) {
+                let names: PathBuf = names.iter().rev().collect();
+                return Some(joined(real.clone(), &names));
+            }
+            below = folder;
+        }
+        None
     }
 
     /// Does `dir` directly hold a protected file, or sit under a directory
@@ -7027,54 +7041,90 @@ fn push_component(path: &mut PathBuf, name: &str) {
     }
 }
 
+/// `names` below `dir`, joined once.
+///
+/// A path that starts with `\\?\`, as every canonical path does on Windows, is read
+/// and written again in full by each `PathBuf::push`, so a path of many folders built name
+/// by name took the square of its length there. Every such loop gathers its names in a path
+/// of their own, where a push only adds, and joins them here. The result is the same.
+pub(super) fn joined(mut dir: PathBuf, names: &Path) -> PathBuf {
+    if !names.as_os_str().is_empty() {
+        dir.push(names);
+    }
+    dir
+}
+
 /// A path with every component taken literally (glob characters as written,
 /// holes as [`UNKNOWN`]).
 fn literalize(start: &Path, comps: &[Template]) -> PathBuf {
-    let mut path = start.to_path_buf();
+    let mut names = PathBuf::new();
     for comp in comps {
-        push_component(&mut path, &expand::render(comp));
+        push_component(&mut names, &expand::render(comp));
     }
-    path
+    joined(start.to_path_buf(), &names)
 }
 
 /// Fold `.` and `..` out of a path textually, the way `cd` does by default.
 pub(crate) fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
+    let mut root = PathBuf::new();
+    let mut names = PathBuf::new();
     for component in path.components() {
         match component {
+            Component::Prefix(_) | Component::RootDir => root.push(component),
             Component::CurDir => {}
             Component::ParentDir => {
-                if !out.pop() {
-                    out.push("..");
+                if !names.pop() {
+                    names.push("..");
                 }
             }
-            other => out.push(other.as_os_str()),
+            Component::Normal(name) => names.push(name),
         }
     }
-    out
+    joined(root, &names)
+}
+
+/// The first of `ancestors` (a path, then its parents in order) that exists: its place
+/// among them, and where it really is.
+///
+/// Each lookup hands the system the whole path, so asking about every parent in turn took
+/// the square of the path's length: minutes on Windows for one word of 100,000 folders.
+/// Nothing exists below a folder that does not, so after the first
+/// [`MAX_PARENTS_IN_TURN`] the rest are searched by halves.
+pub(crate) fn nearest_real(ancestors: &[&Path]) -> Option<(usize, PathBuf)> {
+    let (near, far) = ancestors.split_at(ancestors.len().min(MAX_PARENTS_IN_TURN));
+    for (at, ancestor) in near.iter().enumerate() {
+        if let Ok(real) = std::fs::canonicalize(ancestor) {
+            return Some((at, real));
+        }
+    }
+    let at = far.partition_point(|ancestor| std::fs::canonicalize(ancestor).is_err());
+    let real = std::fs::canonicalize(far.get(at)?).ok()?;
+    Some((near.len() + at, real))
 }
 
 /// Canonicalize the deepest existing ancestor and re-append the rest, so a
 /// path that does not exist yet still gets its parent's real identity.
 pub(crate) fn canonical_prefix(path: &Path) -> PathBuf {
-    let mut tail = Vec::new();
-    let mut probe = path.to_path_buf();
-    loop {
-        if let Ok(canonical) = std::fs::canonicalize(&probe) {
-            let mut out = canonical;
-            for part in tail.iter().rev() {
-                out.push(part);
-            }
-            return out;
+    // Up to the first one whose own name cannot be taken off: a root, a folder spelled
+    // `..`, or the first name of a relative path.
+    let mut ancestors = vec![path];
+    let mut below = path;
+    while let (Some(_), Some(parent)) = (below.file_name(), below.parent()) {
+        if parent.as_os_str().is_empty() {
+            break;
         }
-        match (probe.file_name().map(|n| n.to_os_string()), probe.parent()) {
-            (Some(name), Some(parent)) if !parent.as_os_str().is_empty() => {
-                tail.push(name);
-                probe = parent.to_path_buf();
-            }
-            _ => return path.to_path_buf(),
-        }
+        ancestors.push(parent);
+        below = parent;
     }
+    let Some((at, real)) = nearest_real(&ancestors) else {
+        return path.to_path_buf();
+    };
+    let names: PathBuf = ancestors[..at]
+        .iter()
+        .rev()
+        .filter_map(|missing| missing.file_name())
+        .collect();
+    joined(real, &names)
 }
 
 fn shorten(text: &str) -> String {
