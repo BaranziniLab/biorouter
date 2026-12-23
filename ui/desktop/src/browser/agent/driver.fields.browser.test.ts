@@ -146,6 +146,37 @@ const STEPS = `<!doctype html><title>Steps</title><form onsubmit="return false">
   window.next = (value) => { Object.assign(box, { type: 'text', name: 'quality', id: 'quality', value }); l.htmlFor = 'quality'; l.textContent = 'Quality'; };
 </script>`;
 
+/**
+ * A wizard that keeps its two inputs from step to step, as React does, and changes their type and
+ * the words around them. The boxes are called by number, or not at all, or have a star between
+ * them and their name.
+ */
+const WIZARD = `<!doctype html><title>Reading</title><form onsubmit="return false"><h2></h2>
+<div class="box"><b></b><i></i><input></div><div class="box"><b></b><i></i><input></div>
+<button type="button" onclick="go(1)">Next</button></form>
+<script>
+  const steps = [
+    ['Sign in', ['User name', 'text'], ['Password', 'password']],
+    ['Scan 1', ['Acuity', 'text'], ['Depth', 'text']],
+    ['Scan 2', ['Kodo', 'text'], ['Quality', 'text']],
+    ['Sign the record', ['Reader', 'text'], ['Password', 'password']],
+  ];
+  let step = 0;
+  const go = (by) => {
+    step += by;
+    const [title, ...boxes] = steps[step];
+    document.querySelector('h2').textContent = title;
+    document.querySelectorAll('.box').forEach((box, i) => {
+      const [label, type] = boxes[i], input = box.querySelector('input');
+      box.querySelector('b').textContent = label;
+      Object.assign(input, { type, value: '' });
+      if (location.search.startsWith('?numbered')) input.name = input.id = 'field-' + i;
+      if (location.search.startsWith('?starred')) box.querySelector('i').textContent = '*';
+    });
+  };
+  go(0);
+</script>`;
+
 /** A short PIN and a password that is a plain word, repeated in the page's own words. */
 const REPEATED = `<!doctype html><title>Repeated</title><form><label>PIN <input type="password" value="4821"></label></form>
 <p>Your PIN is <b>4821</b></p><p>Room 4821</p>
@@ -294,6 +325,7 @@ beforeAll(async () => {
       '/names': NAMES,
       '/new-user': NEW_USER,
       '/steps': STEPS,
+      '/wizard': WIZARD,
       '/repeated': REPEATED,
       '/pickers': PICKERS,
       '/peek': PEEK,
@@ -1131,6 +1163,44 @@ describe('a password field that a Show button turned into text', () => {
     expect(await value(tab, '#quality')).toBe('7');
     await tab.close();
   });
+
+  test.each(['numbered', 'nameless', 'starred'])(
+    'is an ordinary field in the next steps of a wizard that keeps its boxes (%s)',
+    async (names) => {
+      const tab = await openTab(`/wizard?${names}`, watch);
+      const boxes = tab.page.locator('input');
+      const secret = /person fills this/;
+      const rows = async () =>
+        (await tab.snapshot()).split('\n').filter((row) => row.includes('[textbox]'));
+      expect((await rows())[1]).toMatch(secret);
+      await boxes.nth(1).fill('invented-6');
+      expect((await rows())[1]).toContain('person fills this: password field, filled');
+      for (const labels of [
+        ['Acuity', 'Depth'],
+        ['Kodo', 'Quality'],
+      ]) {
+        await tab.page.evaluate('go(1)');
+        expect(await tab.snapshot(), labels.join()).not.toMatch(secret);
+        for (const [i, text] of ['7', '28'].entries()) {
+          const ref = (await rows())[i].match(/@e\d+/)?.[0];
+          const filled = await tab.op('fill', { ref, value: text });
+          expect(filled, filled.detail).toMatchObject({ ok: true });
+          expect(await boxes.nth(i).inputValue()).toBe(text);
+        }
+      }
+      // The last step asks for the password again, in the same box, and a Show button shows it.
+      await tab.page.evaluate('go(1)');
+      await boxes.nth(1).fill('invented-6');
+      expect((await rows())[1]).toMatch(secret);
+      await boxes.nth(1).evaluate((box) => Object.assign(box, { type: 'text' }));
+      expect((await rows())[1]).toMatch(secret);
+      expect(await tab.snapshot()).not.toContain('invented-6');
+      // Back to the step before.
+      await tab.page.evaluate('go(-1)');
+      expect(await tab.snapshot()).not.toMatch(secret);
+      await tab.close();
+    }
+  );
 
   test('is still one when the next question keeps what was typed', async () => {
     const tab = await openTab('/steps', watch);

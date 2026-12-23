@@ -110,6 +110,12 @@ pub fn form_asks_for_secret(text: &str) -> bool {
     label(text).is_some_and(|verdict| verdict.asks().is_some()) || RULE.form(text)
 }
 
+/// Whether this stands beside a box and is no name of it: "*", "(required)", "At least 8
+/// characters", "Find it under Settings."
+pub fn is_nameless(text: &str) -> bool {
+    RULE.nameless(text)
+}
+
 /// Whether these are the words of a control that shows or hides a password, and nothing more.
 pub fn is_reveal(text: &str) -> bool {
     RULE.reveal.0.contains(&tokens(text))
@@ -246,6 +252,22 @@ struct Rule {
     record_answer: Phrases,
     question: Phrases,
     asks_what: Phrases,
+    hand_ask: Phrases,
+    hand_verb: Set,
+    hand_to: Set,
+    hand_have: Phrases,
+    hand_with: Phrases,
+    hand_what: Phrases,
+    hand_not: Set,
+    hand_of: Set,
+    hand_part: Set,
+    hand_about: Set,
+    hand_by: Set,
+    hand_other: Set,
+    pin_other: Set,
+    secret_other: Set,
+    articles: Set,
+    nameless: Phrases,
     ask: Set,
     ask_below: Phrases,
     ask_below_what: Phrases,
@@ -282,9 +304,10 @@ struct Drawn {
     measures: Set,
     allow: Phrases,
     question: Phrases,
+    question_abroad: Phrases,
     receive: Phrases,
     whole: Table<Phrases>,
-    credential: Phrases,
+    credential: Set,
     credential_degree: Set,
     credential_login: Set,
     account: Phrases,
@@ -308,40 +331,52 @@ static RULE: LazyLock<Rule> = LazyLock::new(|| {
 /// How much of a name is read.
 const MAX_CHARS: usize = 1200;
 
-/// Lower case, without accents, compatibility forms folded, one form of sigma, and `#` read as
-/// "number".
-fn plain(text: &str) -> String {
+/// Without accents, compatibility forms folded, and `#` read as "number".
+fn folded(text: &str) -> String {
     text.chars()
         .take(MAX_CHARS)
         .collect::<String>()
         .replace('#', " number ")
         .nfkd()
         .filter(|c| !is_combining_mark(*c))
+        .collect()
+}
+
+/// The same in lower case, with one form of sigma.
+fn plain(text: &str) -> String {
+    folded(text)
+        .chars()
         .flat_map(char::to_lowercase)
         .map(|c| if c == '\u{03c2}' { '\u{03c3}' } else { c })
         .collect()
 }
 
-fn tokens(text: &str) -> Phrase {
-    plain(text)
-        .split(|c: char| !c.is_alphanumeric())
+fn split(text: &str) -> Phrase {
+    text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_owned)
         .collect()
+}
+
+fn tokens(text: &str) -> Phrase {
+    split(&plain(text))
 }
 
 fn squash(text: &str) -> String {
     plain(text).chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-fn sentences(text: &str) -> Vec<Phrase> {
-    text.chars()
-        .take(MAX_CHARS)
-        .collect::<String>()
-        .split(['.', '!', '?', ';', ':', '\n', '。', '！', '？', '；', '：'])
-        .map(tokens)
-        .filter(|all| !all.is_empty())
+fn apart(text: &str) -> Vec<String> {
+    let text: String = text.chars().take(MAX_CHARS).collect();
+    text.split(['.', '!', '?', ';', ':', '\n', '。', '！', '？', '；', '：'])
+        .map(str::to_owned)
         .collect()
+}
+
+fn sentences(text: &str) -> Vec<Phrase> {
+    let mut all: Vec<Phrase> = apart(text).iter().map(|said| tokens(said)).collect();
+    all.retain(|said| !said.is_empty());
+    all
 }
 
 fn find(all: &[String], phrase: &[String], from: usize) -> Option<usize> {
@@ -375,6 +410,7 @@ enum Talk {
 #[derive(Default)]
 struct Strong {
     hit: Option<Kind>,
+    handed: bool,
     about: bool,
     said: Option<Kind>,
 }
@@ -384,11 +420,21 @@ impl Rule {
         self.filler.has(word) || is_number(word)
     }
 
+    /// "Type your PIN" tells a person what to do. In "PIN type" and "Type of PIN" it is a thing.
+    fn is_type_of(&self, all: &[String], i: usize) -> bool {
+        let note = |word: &String| self.tells_note.has(word) || is_number(word);
+        all[i] == "type"
+            && (all.get(i + 1).is_some_and(|word| word == "of")
+                || all[..i].iter().any(|word| !self.empty_word(word))
+                    && all[i + 1..].iter().all(note))
+    }
+
     /// The words that carry meaning: not "Enter your", not a number.
     fn meaning(&self, all: &[String]) -> Phrase {
-        let mut all = all.to_vec();
-        all.retain(|word| !self.empty_word(word));
-        all
+        (0..all.len())
+            .filter(|&i| !self.empty_word(&all[i]) || self.is_type_of(all, i))
+            .map(|i| all[i].clone())
+            .collect()
     }
 
     /// Only filler between a word that asks ("Enter") and position `end`.
@@ -470,6 +516,146 @@ impl Rule {
             || (self.bare_code.has(&all[start]) && self.other_code(all, start))
     }
 
+    /// "The secret to a long life", "the best kept secret". "The secret to continue" and "the secret
+    /// for the webhook" are a key.
+    fn is_secret_of(&self, all: &[String], start: usize, end: usize) -> bool {
+        let next = |i: usize| all.get(i).map_or("", String::as_str);
+        end - start == 1
+            && all[start] == "secret"
+            && (start > 0 && self.secret_other.has(&all[start - 1])
+                || next(end) == "to"
+                    && !matches!(
+                        next(end + 1),
+                        "continue" | "proceed" | "unlock" | "sign" | "log" | "connect"
+                    )
+                || next(end) == "for"
+                    && !matches!(next(end + 1), "the" | "this" | "your" | "our" | "my"))
+    }
+
+    /// Where what is given begins after "the last digits of your" or "a photo of the", which are
+    /// given with it, or 0.
+    fn part_of(&self, said: &[String]) -> usize {
+        let part = |i: &usize| {
+            self.hand_part.has(&said[*i])
+                && said.get(i + 1).is_some_and(|word| word == "of")
+                && said.get(i + 2).is_some_and(|word| self.articles.has(word))
+        };
+        (0..said.len()).rev().find(part).map_or(0, |i| i + 2)
+    }
+
+    /// Another thing is spoken of before the phrase: "your thoughts on", "the color of the".
+    fn breaks_off(&self, said: &[String]) -> bool {
+        let mut said = said[self.part_of(said)..].iter().skip(1);
+        said.any(|word| self.hand_of.has(word))
+    }
+
+    /// The phrase after these words is what is given: "me your", "us with the new server". In "your
+    /// thoughts on", "the last time you lost your" and "a story about your" it is something else, and
+    /// so it is after more words than `most`.
+    fn is_object(&self, given: &[String], most: usize) -> bool {
+        // "Your user name and your password": each of them is asked for.
+        let joins = |i: &usize| {
+            matches!(given[*i].as_str(), "and" | "or")
+                && given.get(i + 1).is_some_and(|word| self.articles.has(word))
+        };
+        let and = (0..given.len()).rev().find(joins).map_or(0, |i| i + 1);
+        let given = &given[and.max(self.part_of(given))..];
+        let to_me = |i: Option<usize>| {
+            i.and_then(|i| given.get(i))
+                .is_some_and(|word| self.hand_to.has(word))
+        };
+        let said: Phrase = (0..given.len())
+            .filter(|&i| {
+                !to_me(Some(i))
+                    && !(self.hand_by.has(&given[i])
+                        && (to_me(i.checked_sub(1)) || to_me(Some(i + 1))))
+            })
+            .map(|i| given[i].clone())
+            .collect();
+        let first = said.iter().position(|word| !self.empty_word(word));
+        let names = &said[first.unwrap_or(said.len())..];
+        !self.breaks_off(&said)
+            // "A story about your", "ways you remember".
+            && !names.iter().any(|word| {
+                self.articles.has(word) && word != "new" || matches!(word.as_str(), "you" | "they")
+            })
+            && !self.hand_about.any(names)
+            && names.iter().filter(|word| !self.empty_word(word)).count() < most
+    }
+
+    /// The words ask the person to hand it over: "Can you share your password with me?", "Can I
+    /// have the password so I can sign in?", "If yes, what is the password?". "Could you tell us
+    /// how often you change your password?" and "Would you share your password with a friend?" do
+    /// not. Neither do "Can you share your thoughts on passwords?" and "What is the secret to a
+    /// long life?", which ask for something else.
+    fn is_handed_over(&self, all: &[String], start: usize, end: usize) -> bool {
+        let mut before = all[..start].to_vec();
+        before.retain(|word| word != "please");
+        let after = &all[end..];
+        // Where the last of these phrases before it ends, or 0.
+        let past = |list: &Phrases| {
+            let ends = |phrase: &Phrase| {
+                let last = places(&before, phrase).last();
+                last.map_or(0, |i| i + phrase.len())
+            };
+            list.0.iter().map(ends).max().unwrap_or(0)
+        };
+        let plainly = |from: usize| !self.hand_not.any(&before[from..]);
+        let (what, have, asks) = (
+            past(&self.hand_what),
+            past(&self.hand_have),
+            past(&self.hand_ask),
+        );
+        let verbs = || {
+            (0..before.len())
+                .rev()
+                .filter(|&i| self.hand_verb.has(&before[i]))
+        };
+        let last = verbs().next().map_or(0, |i| i + 1);
+        // "Would you mind sharing it?", but not "Can you describe your experience sharing it?".
+        let small = |word: &String| word == "mind" || self.empty_word(word);
+        let verb = verbs()
+            .find(|&i| !before[i].ends_with("ing") || before[asks.min(i)..i].iter().all(small))
+            .map_or(0, |i| i + 1);
+        let next = after.first().map_or("", String::as_str);
+        if self.hand_about.has(next) || self.is_secret_of(all, start, end) {
+            return false;
+        }
+        let gives = |from: usize, most: usize| {
+            from > 0 && plainly(from) && self.is_object(&before[from..], most)
+        };
+        if gives(what, 4) || gives(have, 6) {
+            return true;
+        }
+        let to_me = before.get(verb).is_some_and(|word| self.hand_to.has(word));
+        // "with your partner", "tell a stranger".
+        let other = after.iter().position(|word| self.hand_other.has(word));
+        if other.is_some_and(|i| self.hand_by.any(&after[i.saturating_sub(3)..i]))
+            || verb > 0 && !to_me && self.hand_other.any(&before[verb..])
+            || !plainly(if asks > 0 && asks < verb { asks } else { verb })
+        {
+            return false;
+        }
+        // "Können Sie mir Ihr Passwort nennen?"
+        let late = asks > 0 && after.last().is_some_and(|word| self.hand_verb.has(word));
+        let asked = if asks > 0 {
+            verb > asks
+        } else {
+            to_me && !self.is_question(all)
+        };
+        if late || verb > 0 && asked {
+            return self.is_object(&before[if verb > 0 { verb } else { asks }..], 6);
+        }
+        if !self.hand_with.within(all) && next != "please" {
+            return false;
+        }
+        if last > 0 {
+            self.is_object(&before[last..], 6)
+        } else {
+            !self.breaks_off(&before[asks..])
+        }
+    }
+
     fn talk_of(&self, all: &[String], start: usize, end: usize) -> Option<Talk> {
         if self.is_other(all, start, end) {
             return Some(Talk::About);
@@ -478,7 +664,7 @@ impl Rule {
         if self.not.any(before) || self.is_recorded(all, start, end) {
             return Some(Talk::Said);
         }
-        if self.asked_for(all, start) {
+        if self.asked_for(all, start) || self.is_handed_over(all, start, end) {
             return None;
         }
         if self.is_question(all) || self.topic_said.within(before) {
@@ -522,6 +708,7 @@ impl Rule {
                     let first = || self.meaning(&all[..start]).is_empty();
                     if !only_asked || self.asked_for(all, start) || first() {
                         out.hit = Some(kind);
+                        out.handed = self.is_handed_over(all, start, end);
                     }
                 }
             }
@@ -545,7 +732,8 @@ impl Rule {
             let mut rest = self.meaning(&all[end..]);
             rest.retain(|word| !self.hint.has(word) && word != "card");
             rest.extend(self.meaning(&all[..i]));
-            let pays = rest.is_empty() || self.card_pay.any(&rest);
+            let pays =
+                rest.is_empty() || self.card_pay.any(&rest) || self.is_handed_over(all, i, end);
             if !pays || self.card_study.any(&rest) {
                 out.about = true;
             } else if wants(&mut out, Kind::Card, i, end) {
@@ -656,6 +844,90 @@ impl Rule {
         })
     }
 
+    /// "Nurse credentials" and "Credentials (MD, RN)" are degrees, "Nurse portal credentials" no.
+    fn is_login(&self, all: &[String]) -> bool {
+        self.form.credential_login.any(all) || !self.form.credential_degree.any(all)
+    }
+
+    /// "Could you share your PIN with me?": a word that counts alone counts where it is asked for.
+    fn handed_weak(&self, all: &[String]) -> Option<Kind> {
+        let asks = |phrase: &Phrase| {
+            let Some(i) = find(all, phrase, 0).filter(|&i| i > 0) else {
+                return false;
+            };
+            let end = i + phrase.len();
+            let ends = all.get(end).is_none_or(|next| {
+                self.asked_after.has(next)
+                    || matches!(
+                        next.as_str(),
+                        "for" | "on" | "so" | "with" | "please" | "if"
+                    )
+            });
+            let whose = all[i - 1].as_str();
+            ends && self.is_handed_over(all, i, end)
+                && !matches!(whose, "a" | "an" | "any" | "no" | "of")
+                && !self.is_token_other(whose)
+                && self.talk_of(all, i, end).is_none()
+        };
+        let mut words = self.weak.every();
+        words.find(|(_, phrase)| asks(phrase)).map(|(kind, _)| kind)
+    }
+
+    /// The last word of a name is the thing it asks for: "Caregiver PIN", "REDCap credentials",
+    /// "TOTP secret". So is a "PIN for the tablet". A PIN is written in capitals, a pin in a bone
+    /// is not, and a study has PINs of its own: "Participant PIN", "PIN for the site".
+    fn named_last(&self, text: &str) -> Option<Kind> {
+        let note = |word: &String| {
+            self.tells_note.has(word)
+                || self.hint.has(word)
+                || is_number(word)
+                || matches!(
+                    word.as_str(),
+                    "digit" | "digits" | "number" | "code" | "again" | "here" | "below"
+                )
+        };
+        apart(text).iter().find_map(|said| {
+            let (written, all) = (split(&folded(said)), tokens(said));
+            let last = all.iter().rposition(|word| !note(word))?;
+            let asks = |i: usize| self.talk_of(&all, i, i + 1).is_none();
+            let is_pin = |i: usize| written[i] == "PIN" && asks(i);
+            let for_one = (1..all.len()).any(|i| {
+                all[i] == "for"
+                    && all.get(i + 1).is_some_and(|word| self.articles.has(word))
+                    && i + 2 <= last
+                    && is_pin(i - 1)
+            });
+            if for_one && !self.pin_other.has(&all[last]) {
+                return Some(Kind::Code);
+            }
+            let mut whose = all[..last].iter().rev().peekable();
+            whose.next_if(|word| *word == "s");
+            let whose = whose.next().filter(|word| !self.empty_word(word))?;
+            if is_pin(last) && !self.pin_other.has(whose) {
+                return Some(Kind::Code);
+            }
+            match all[last].as_str() {
+                "secret" if !self.secret_other.has(whose) && asks(last) => Some(Kind::Key),
+                "credentials" if self.is_login(&all) && asks(last) => Some(Kind::Password),
+                _ => None,
+            }
+        })
+    }
+
+    /// What stands beside a box and is no name of it: "*", "(required)", "Min. 8 characters", help.
+    fn nameless(&self, text: &str) -> bool {
+        let all = tokens(text);
+        let mut said = all.clone();
+        said.retain(|word| !self.tells_note.has(word));
+        let known = |phrase: &Phrase| *phrase == all || *phrase == said;
+        said.is_empty()
+            || forms::is_rules(text)
+            || self.nameless.0.iter().any(known)
+            || all.len() > 3
+                && text.trim_end().ends_with(['.', '!', '。', '！'])
+                && protected_name(text).is_none()
+    }
+
     fn form(&self, text: &str) -> bool {
         let text = &without_rules(text);
         self.form_of_label(text) || without_note(text).is_some_and(|bare| self.form_of_label(&bare))
@@ -671,8 +943,9 @@ impl Rule {
             return true;
         }
         let every = tokens(text);
-        if form.credential.within(&every)
-            && (form.credential_login.any(&every) || !form.credential_degree.any(&every))
+        if form.credential.any(&every)
+            && self.is_login(&every)
+            && !(0..every.len()).any(|i| self.is_type_of(&every, i))
         {
             return true;
         }
@@ -683,14 +956,13 @@ impl Rule {
         }
         let words = [&self.strong, &self.label_only, &form.holds];
         let holds = || words.iter().flat_map(|table| table.every());
-        let aside = self.asks_about(text);
         let below = self.asks_below(text);
-        sentences(text).iter().any(|all| {
-            // "How often do you ...", and any whole question that has no "enter" or "type" in it.
-            let habitual = form.question.starts(all) || aside && !self.ask.any(all);
-            if habitual && !below {
-                return false;
-            }
+        let every = sentences(text);
+        let abroad =
+            self.asks_about(text) && every.iter().any(|all| form.question_abroad.starts(all));
+        every.iter().any(|all| {
+            // "How often do you ...", "Do you use ...". Any other question asks for the thing.
+            let habitual = !below && (abroad || form.question.starts(all));
             if form.allow.within(all) || self.asked_other.within(all) {
                 return false;
             }
@@ -708,7 +980,9 @@ impl Rule {
                     let token = phrase[0] == "token"
                         && (next.is_some_and(|word| !form.token_after.has(word))
                             || before.last().is_some_and(|word| self.is_token_other(word)));
-                    !(measure
+                    let habit = habitual && !self.is_handed_over(all, i, i + phrase.len());
+                    !(habit
+                        || measure
                         || pin
                         || token
                         || card && self.card_study.any(all)
@@ -771,7 +1045,8 @@ fn without_note(text: &str) -> Option<String> {
     if start == 0 && end.is_none() {
         return None;
     }
-    let name = all[start..end.unwrap_or(all.len())].join(" ");
+    // As it is written: "iPad PIN" of "iPad PIN sent to your phone".
+    let name = split(&folded(text))[start..end.unwrap_or(all.len())].join(" ");
     // "TFA (%)" stays a measure.
     Some(if text.contains('%') {
         name + " %"
@@ -803,7 +1078,7 @@ fn label_of(text: &str) -> Option<Verdict> {
     for sentence in &all {
         let found = rule.strong_in(sentence, false);
         match found.hit {
-            Some(_) if aside => return Some(Verdict::Topic),
+            Some(_) if aside && !found.handed => return Some(Verdict::Topic),
             Some(kind) => return Some(Verdict::Strong(kind)),
             None => {}
         }
@@ -817,6 +1092,10 @@ fn label_of(text: &str) -> Option<Verdict> {
         Some(kind) if rule.asks_below(text) => return Some(Verdict::Strong(kind)),
         None if !about => {}
         _ => return Some(Verdict::Topic),
+    }
+    let handed = all.iter().find_map(|sentence| rule.handed_weak(sentence));
+    if let Some(kind) = handed.or_else(|| rule.named_last(text)) {
+        return Some(Verdict::Weak(kind));
     }
     let rest = rule.meaning(&tokens(text));
     for kind in Kind::ALL {
@@ -1001,6 +1280,12 @@ mod tests {
                 "{name}: {:?}",
                 identifier(name)
             );
+        }
+        for (key, wanted) in [("yes", true), ("no", false)] {
+            for text in cases["words"]["nameless"][key].as_array().unwrap() {
+                let text = text.as_str().unwrap();
+                assert_eq!(is_nameless(text), wanted, "{text}");
+            }
         }
     }
 

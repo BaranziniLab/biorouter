@@ -63,6 +63,10 @@ describe.each(rules)('the words (%s)', (_, rule) => {
   it.each(cases.words.ordinaryNames)('is an ordinary name: %s', (text) => {
     expect(secret(rule.name(text))).toBeNull();
   });
+  it('knows what stands beside a box and is no name of it', () => {
+    expect(cases.words.nameless.yes.filter((text) => !rule.nameless(text))).toEqual([]);
+    expect(cases.words.nameless.no.filter(rule.nameless)).toEqual([]);
+  });
 
   type Row = Partial<FormFacts> &
     Pick<AskedBox, 'description' | 'lines'> & {
@@ -292,8 +296,13 @@ describe('remembering a password field', () => {
       return { world, field };
     };
 
-    it('is an ordinary box when it is empty and nothing it is called by is left', async () => {
-      const { world, field } = await next({});
+    it.each<[string, Change]>([
+      ['nothing it was called by', {}],
+      ['its name', { name: 'password' }],
+      ['its id', { id: 'password' }],
+      ['its name and id', { name: 'password', id: 'password' }],
+    ])('is an ordinary box when it is empty, has another label and keeps %s', async (_, change) => {
+      const { world, field } = await next(change);
       expect(world.check(field)).toBeNull();
       expect(world.remembered()).toEqual([]);
       field.value = '7';
@@ -319,10 +328,39 @@ describe('remembering a password field', () => {
       expect(world.check(field)).toBeNull();
     });
 
+    it('says nothing about the kind of its new form, also while it keeps its text', async () => {
+      const { world, field } = await next({ value: 'invented-7' });
+      const beside = document.createElement('input');
+      beside.setAttribute('aria-label', 'Depth');
+      field.after(beside);
+      expect(world.check(field)?.reason).toBe('was-password');
+      expect(world.check(beside)).toBeNull();
+    });
+
+    it.each(['*', '(required)'])('is told by the name before "%s"', async (mark) => {
+      document.body.innerHTML = `<form><div><b>Kodo</b><i>${mark}</i><input name="q[]" type="password"></div><button>Next</button></form>`;
+      const world = open();
+      const field = document.querySelector('input')!;
+      expect(world.check(field)?.reason).toBe('password-input');
+      field.type = 'text';
+      document.querySelector('b')!.textContent = 'Quality';
+      await settle();
+      expect(world.check(field)).toBeNull();
+    });
+
+    it('is an ordinary box when the page draws a new element under the same name', async () => {
+      document.body.innerHTML =
+        '<form><input name="q[]" type="password"><button>Next</button></form>';
+      const world = open();
+      world.scan();
+      document.body.innerHTML =
+        '<form><label>Quality <input name="q[]"></label><button>Next</button></form>';
+      await settle();
+      expect(world.check(document.querySelector('input')!)).toBeNull();
+    });
+
     it.each<[string, Change]>([
       ['its text', { value: 'invented-7' }],
-      ['its name', { name: 'password' }],
-      ['its id', { id: 'password' }],
       ['its label', { label: 'Password' }],
       ['no label at all', { label: '' }],
     ])('stays protected when it keeps %s', async (_, change) => {

@@ -133,6 +133,8 @@ export function protectedFieldWorld(
   const marked = new WeakMap<Element, 'password' | 'masked'>();
   const passwords: Array<WeakRef<Element>> = [];
   const prints: Print[] = [];
+  /** The label each of them had when it was protected as a password box. */
+  const askedAs = new WeakMap<Element, string>();
   const observed = new WeakSet<Node>();
   /** Protected fields asked about one by one: a scan does not reach into a closed shadow root. */
   const asked: Array<WeakRef<Element>> = [];
@@ -244,12 +246,15 @@ export function protectedFieldWorld(
     labels: Map<Node, Map<string, Element[]>>;
     /** Table cells that are the label of a box: not a sentence of the form. */
     cells: Set<Node>;
+    /** What stands before a box with a star, a rule or a line of help between them. */
+    beside: Map<Element, string>;
     forms: Map<Node, Form>;
   };
   const newLook = (): Look => ({
     words: new Map(),
     labels: new Map(),
     cells: new Set(),
+    beside: new Map(),
     forms: new Map(),
   });
 
@@ -293,52 +298,92 @@ export function protectedFieldWorld(
     const heads = over.localName === 'th' || top.parentElement?.localName === 'thead';
     return heads && !over.querySelector(FIELDS) ? over : null;
   };
+  /** A label for another box than `el`, or an element with one in it. */
+  const isLabelOfOther = (node: Element, el: Element) =>
+    [node, ...node.querySelectorAll('label')].some((label) => {
+      const id = label.localName === 'label' ? attr(label, 'for') : '';
+      const root = el.getRootNode() as Document | ShadowRoot;
+      const box = id && typeof root.getElementById === 'function' ? root.getElementById(id) : null;
+      return !!box && box !== el;
+    });
+  /** It asks for a secret in any form. */
+  const asksAlone = (text: string) =>
+    !!rule.asks({ labels: [text] }, () => ({
+      kind: null,
+      signs: false,
+      sent: false,
+      pays: false,
+      card: false,
+      holds: null,
+    }));
   /**
    * The words beside a field that has no label of its own, best first: its table row, what is
    * before it, the head of its column, and a caption right after it in the same small box.
+   *
+   * "*", "(required)", "At least 8 characters" and a line of help are no name. The piece before
+   * them, up to three back in the same row or small box, is one more name when it asks for a secret.
    */
   const besideIt = (el: Element, look: Look): string[] => {
     const out: string[] = [];
     const cell = el.closest('td,th');
-    for (let at = cell?.previousElementSibling; at && out.length === 0; ) {
-      if (at.querySelector(FIELDS)) break;
+    let passed = 0;
+    const goesOn = (text: string) => {
+      passed += 1;
+      const isName = text.length <= 160 && !rule.nameless(text);
+      if (isName) look.beside.set(el, text);
+      return passed < 4 && !isName;
+    };
+    for (let at = cell?.previousElementSibling; at; at = at.previousElementSibling) {
+      if (at.querySelector(FIELDS) || (passed > 0 && isLabelOfOther(at, el))) break;
       const text = textOf(at);
-      if (text) {
+      if (!text) continue;
+      if (passed === 0 || asksAlone(text)) {
         out.push(text);
         look.cells.add(at);
       }
-      at = at.previousElementSibling;
+      if (!goesOn(text)) break;
     }
-    const near = (level: number, from: Element, way: 'previousSibling' | 'nextSibling'): string => {
+    /** The first text on one side, and past what is no name one that asks for a secret. */
+    const near = (
+      level: number,
+      from: Element,
+      way: 'previousSibling' | 'nextSibling'
+    ): string[] => {
+      const found: string[] = [];
       for (let node: Element | null = from; node && level < 4; level += 1) {
         const parent = up(node);
         const alone = !!parent && parent.querySelectorAll(TEXT_FIELDS).length < 2;
         // After a box in a row of boxes stands the name of the next one.
-        if (way === 'nextSibling' && !alone) return '';
+        if (way === 'nextSibling' && !alone) return found;
         for (let at = node[way]; at; at = at[way]) {
           const other = at as Element;
           if (at.nodeType === 1) {
-            if (other.matches(FIELDS) || other.querySelector(FIELDS)) return '';
+            if (other.matches(FIELDS) || other.querySelector(FIELDS)) return found;
             if (way === 'nextSibling' && (other.matches(BUTTONS) || other.querySelector(BUTTONS)))
-              return '';
+              return found;
+            if (found.length > 0 && isLabelOfOther(other, el)) return found;
           }
           const text = textOf(at);
-          if (text) return text.length > (way === 'nextSibling' ? 60 : 160) ? '' : text;
+          if (!text) continue;
+          if (found.length === 0)
+            found.push(text.length > (way === 'nextSibling' ? 60 : 160) ? '' : text);
+          else if (text.length <= 160 && asksAlone(text)) found.push(text);
+          if (way === 'nextSibling' || !goesOn(text)) return found;
         }
         const ends = /^(body|form|td|th|fieldset|table|main|html)$/;
-        if (!parent || !alone || ends.test(parent.localName)) return '';
+        if (!parent || !alone || ends.test(parent.localName)) return found;
         node = parent;
       }
-      return '';
+      return found;
     };
-    if (out.length === 0) out.push(near(0, el, 'previousSibling'));
+    if (out.length === 0) out.push(...near(0, el, 'previousSibling'));
     const column = cell && columnOf(cell);
     if (column) {
       out.push(textOf(column));
       look.cells.add(column);
     }
     // "[ ] Password", but not "[ ] at least 8 characters" where a label stands before the box.
-    const after = near(2, el, 'nextSibling');
+    const [after = ''] = near(2, el, 'nextSibling');
     if (rule.label(after) || !out.some(Boolean)) out.push(after);
     return out;
   };
@@ -382,8 +427,12 @@ export function protectedFieldWorld(
     look.words.set(el, out);
     return out;
   };
-  const labelOf = (el: Element, look: Look) =>
-    squeeze(wordsOf(el, look).visible[0] || '').toLowerCase();
+  /** What a person reads as its name: "Quality", not the star beside it. */
+  const labelOf = (el: Element, look: Look) => {
+    const { visible } = wordsOf(el, look);
+    const name = visible.find((said) => !rule.nameless(said)) || look.beside.get(el) || visible[0];
+    return squeeze(name || '').toLowerCase();
+  };
 
   /** The form a field belongs to, else its dialog, else the nearest box that holds a button. */
   const scopeOf = (el: Element): Element => {
@@ -425,7 +474,10 @@ export function protectedFieldWorld(
       if (was === el) return true;
       if (was && isPassword(was) && isShown(was)) return false;
       if (home && home.isConnected && home !== form) return false;
-      if (print.label && label && print.label !== label) return false;
+      if (label && print.label !== label) {
+        // Named or numbered alike, but another question. An unnamed box may show its text now.
+        if (print.label || valueOf(el) === '') return false;
+      }
       return (
         (print.name !== '' && print.name === attr(el, 'name')) ||
         (print.id !== '' && print.id === el.id) ||
@@ -439,7 +491,7 @@ export function protectedFieldWorld(
   const isNamedApart = (el: Element, was: Element, look: Look) => {
     const label = labelOf(el, look);
     if (label === '') return false;
-    const print = prints.find((each) => each.of && each.of.deref() === was);
+    const print = printOf(was);
     return label !== (print ? print.label : labelOf(was, look));
   };
   /** Both are in one small box that holds no other text box. */
@@ -465,50 +517,57 @@ export function protectedFieldWorld(
     });
   };
 
+  const printOf = (el: Element) => prints.find((each) => each.of && each.of.deref() === el);
   /** Remember a field. `print` keeps its name and label too, so only for a real password box. */
   const markAs = (el: Element, how: 'password' | 'masked', print = how === 'password') => {
     if (marked.get(el) === 'password' || (how === 'masked' && marked.has(el))) return;
     marked.set(el, how);
     if (how !== 'password' || passwords.length >= 400) return;
     passwords.push(new WeakRef(el));
+    const label = labelOf(el, newLook());
+    askedAs.set(el, label);
     if (!print || prints.length >= 200) return;
     const form = formOf(el);
     prints.push({
       name: attr(el, 'name'),
       id: el.id,
-      label: labelOf(el, newLook()),
+      label,
       form: form ? new WeakRef<Element>(form) : null,
       of: new WeakRef(el),
     });
   };
+  /** The next step may ask for another password in the same element. */
+  const printAgain = (el: Element, look: Look) => {
+    const label = labelOf(el, look);
+    askedAs.set(el, label);
+    const print = printOf(el);
+    if (print) Object.assign(print, { name: attr(el, 'name'), id: el.id, label });
+  };
   /**
    * A password box the page now uses for its next question: the same element, emptied, with another
-   * name, id and label (React keeps the element of the step before). It holds nothing of the
-   * password, so it is judged like any box from here on. One that kept its text, or anything it is
-   * called by, is the same box shown as text. The print stays, for a box drawn later under the old
-   * name.
+   * label (React keeps the element of the step before, and a form with numbered boxes its name and
+   * id too). It holds nothing of the password, so it is judged like any box from here on. One that
+   * kept its text or its label is the same box shown as text. The print stays, for a box drawn
+   * later under the old label.
    */
   const isReused = (el: Element, look = newLook()): boolean => {
-    const print = prints.find((each) => each.of && each.of.deref() === el);
-    if (!print || isPassword(el) || valueOf(el) !== '') return false;
+    const was = askedAs.get(el);
+    if (was === undefined || isPassword(el) || valueOf(el) !== '') return false;
     const label = labelOf(el, look);
-    const pairs = [
-      [print.name, attr(el, 'name')],
-      [print.id, el.id],
-    ];
-    if (label === '' || label === print.label) return false;
-    // A box that never had a name can only be told by its id, and the other way round.
-    if (pairs.some(([was, is]) => was !== '' && was === is)) return false;
-    if (pairs.every(([was, is]) => was === is)) return false;
-    print.of = null;
+    if (label === '' || label === was) return false;
+    const print = printOf(el);
+    if (print) print.of = null;
+    askedAs.delete(el);
     marked.delete(el);
     const i = passwords.findIndex((each) => each.deref() === el);
     if (i >= 0) passwords.splice(i, 1);
     return true;
   };
-  /** A password box that shows its text now. */
-  const isPrinted = (el: Element, look: Look) =>
-    prints.some((print) => print.of && print.of.deref() === el) && !isReused(el, look);
+  /**
+   * A password box that shows its text now, under the label it had. Under another label it may be
+   * protected itself, but it says nothing about the form around it, which is that of another step.
+   */
+  const isPrinted = (el: Element, look: Look) => printOf(el)?.label === labelOf(el, look);
   const markWithin = (node: Node) => {
     if (node.nodeType !== 1 && node.nodeType !== 11 && node.nodeType !== 9) return;
     const root = node as Element;
@@ -861,6 +920,7 @@ export function protectedFieldWorld(
     // 1. Signs that decide by themselves.
     if (isPassword(el)) {
       markAs(el, 'password');
+      printAgain(el, look);
       return { kind: 'password', reason: 'password-input' };
     }
     if (marked.get(el) === 'password' && !isReused(el, look))

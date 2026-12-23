@@ -412,13 +412,21 @@ fn flatten<'a>(
 
 /// The text a person reads as the name of the box at `index`: what is written right before it, or
 /// the name of what holds this box and no other.
+///
+/// "*", "(required)", "At least 8 characters" and a line of help are no name. The text before
+/// them, up to three back in the same row or small box, is the name when it asks for a secret.
+/// The Biorouter Browser does the same (`besideIt` in `protectedField.ts`).
 fn caption(elements: &[Element<'_>], index: usize) -> Option<String> {
     let mut around = elements[index].parent;
+    // What stands right before it, once that is no name.
+    let mut beside: Option<Option<String>> = None;
+    let (mut passed, mut level) = (0, 0);
     for (i, before) in elements[..index].iter().enumerate().rev() {
         let text = before.text();
         if around == Some(i) {
             around = before.parent;
-            if text.is_some() && before.parent.is_some() {
+            level += 1;
+            let boxes = || {
                 let inside = |mut at: usize| {
                     while let Some(parent) = elements[at].parent {
                         if parent == i {
@@ -428,23 +436,54 @@ fn caption(elements: &[Element<'_>], index: usize) -> Option<String> {
                     }
                     false
                 };
-                let boxes = (i + 1..elements.len())
+                (i + 1..elements.len())
                     .take_while(|&at| inside(at))
                     .filter(|&at| elements[at].is_box())
-                    .count();
-                return before.name.clone().filter(|_| boxes == 1);
+                    .count()
+            };
+            if text.is_some() && before.parent.is_some() {
+                let name = before.name.clone().filter(|_| boxes() == 1);
+                return match beside {
+                    Some(beside) => name.filter(|name| asks_alone(name)).or(beside),
+                    None => name,
+                };
+            }
+            if beside.is_some() && (level > 3 || before.role == "row" || boxes() > 1) {
+                break;
             }
             continue;
         }
         if before.is_box() {
-            return None;
+            break;
         }
-        if let Some(text) = text {
-            return (is_text(&before.role) && text.chars().count() <= LABEL_CHARS)
-                .then(|| text.clone());
+        let Some(text) = text else {
+            continue;
+        };
+        let says = is_text(&before.role);
+        let short = text.chars().count() <= LABEL_CHARS;
+        if beside.is_none() {
+            beside = Some((says && short).then(|| text.clone()));
+        } else if says && short && asks_alone(text) {
+            return Some(text.clone());
+        }
+        passed += 1;
+        if !says || passed > 3 || short && !protected_fields::is_nameless(text) {
+            break;
         }
     }
-    None
+    beside.flatten()
+}
+
+/// A box with this name asks for a secret in any form.
+fn asks_alone(name: &str) -> bool {
+    let named = AskedBox {
+        form: FormBox {
+            labels: vec![name.to_owned()],
+            ..FormBox::default()
+        },
+        ..AskedBox::default()
+    };
+    forms::asks(&named, &FormVerdict::default()).is_some()
 }
 
 fn screen(elements: &[Element<'_>]) -> Screen {
@@ -1532,6 +1571,92 @@ mod tests {
             assert_eq!(found(json!("28"), Some(&seen)), None);
             assert!(found(json!("28"), None).is_some());
             assert!(found(Value::Null, Some(&seen)).is_some());
+        }
+    }
+
+    /// A star, a rule or a line of help between a box and its name is no name.
+    #[test]
+    fn the_name_of_a_box_is_found_past_a_star_or_a_rule() {
+        let text = |text: &str| json!({"role": "statictext", "value": text});
+        let field = || json!({"role": "textfield", "value": "28", "ref_id": "@s1:e1"});
+        let row = |cells: Vec<Value>| {
+            let cell = |inner: Value| json!({"role": "cell", "children": [inner]});
+            json!({"role": "row", "children": cells.into_iter().map(cell).collect::<Vec<_>>()})
+        };
+        let group = |inside: Vec<Value>| json!({"role": "group", "children": inside});
+        let help = "You can find it on your profile page.";
+        let long = "The key is on the page of your profile. ".repeat(8);
+        for (window, wanted) in [
+            (
+                json!([row(vec![text("Password"), text("*"), field()])]),
+                Some(Kind::Password),
+            ),
+            (
+                json!([row(vec![text("API key"), text(help), field()])]),
+                Some(Kind::Key),
+            ),
+            (
+                json!([group(vec![text("API key"), text(&long), field()])]),
+                Some(Kind::Key),
+            ),
+            (
+                json!([group(vec![
+                    text("PIN"),
+                    text("(required)"),
+                    text("At least 8 characters"),
+                    field()
+                ])]),
+                Some(Kind::Code),
+            ),
+            (
+                json!([{"role": "group", "name": "Verification code", "children": [text("*"), field()]}]),
+                Some(Kind::Code),
+            ),
+            (
+                json!([row(vec![text("Quality"), text("*"), field()])]),
+                None,
+            ),
+            (
+                json!([group(vec![
+                    text("Date password was last changed"),
+                    text("*"),
+                    field()
+                ])]),
+                None,
+            ),
+            // The name of another box, or of another row.
+            (
+                json!([
+                    row(vec![
+                        text("API key"),
+                        json!({"role": "textfield", "ref_id": "@s1:e2"})
+                    ]),
+                    row(vec![text("*"), field()])
+                ]),
+                None,
+            ),
+            (
+                json!([
+                    row(vec![text("API key"), text("Kept by the study")]),
+                    row(vec![text("*"), field()])
+                ]),
+                None,
+            ),
+            (
+                json!([
+                    text("API key"),
+                    group(vec![
+                        text("*"),
+                        field(),
+                        json!({"role": "textfield", "ref_id": "@s1:e2"})
+                    ])
+                ]),
+                None,
+            ),
+        ] {
+            let seen = look(&form(window.clone()));
+            let wanted = wanted.map(Protection::Named);
+            assert_eq!(seen.refs["@s1:e1"].protection, wanted, "{window}");
         }
     }
 

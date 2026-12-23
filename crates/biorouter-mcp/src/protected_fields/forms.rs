@@ -5,8 +5,8 @@
 //! a code or takes a payment, every box is protected unless it is plainly something else. Every
 //! other form holds data, and a box of it is protected only when its own name asks for a secret.
 use super::{
-    description, find, identifier_words, is_reveal, label, plain, sentences, tokens, Kind, Phrase,
-    Phrases, Set, Table, Verdict, RULE,
+    description, find, folded, identifier_words, is_reveal, label, plain, sentences, split, tokens,
+    Kind, Phrase, Phrases, Set, Table, Verdict, RULE,
 };
 use regex::Regex;
 use serde::Deserialize;
@@ -302,7 +302,7 @@ fn is_elsewhere(text: &str) -> bool {
 
 /// A heading or button that begins with one of `list`: "Log in to the study", never "Login audit".
 /// `opens` is handed what stands after the phrase, and the phrase.
-fn begins(text: &str, list: &Phrases, opens: fn(&[String], &Phrase) -> bool) -> bool {
+fn begins(text: &str, list: &Phrases, opens: impl Fn(&[String], &Phrase) -> bool) -> bool {
     let said = tokens(text);
     let mut list = list.0.iter();
     list.any(|phrase| said.starts_with(phrase) && opens(&said[phrase.len()..], phrase))
@@ -322,6 +322,17 @@ fn any_after(after: &[String], _: &Phrase) -> bool {
     after
         .next()
         .is_none_or(|word| LISTS.sign_in_after.has(word))
+}
+
+/// "Reset password", "Change PIN", "Set pin code". A pin that is not in capitals is on a map.
+fn sets_secret(text: &str) -> bool {
+    let written = split(&folded(text));
+    begins(text, &LISTS.set_password, |after, phrase| {
+        let pin = phrase.iter().position(|word| word == "pin");
+        let secret = |i: usize| written.get(i).is_some_and(|word| word == "PIN");
+        any_after(after, phrase)
+            && (pin.is_none_or(secret) || phrase.iter().any(|word| word == "code"))
+    })
 }
 
 /// "Log in to the study", "Create an account for the study"; not "Sign in for your visit".
@@ -528,10 +539,7 @@ pub fn form_of(facts: &FormFacts) -> FormVerdict {
     let someone = typed.iter().any(|form| {
         !form.password && (form.who || form.labels.iter().any(|said| is_identity(said)))
     });
-    let sets = buttons
-        .iter()
-        .chain(headings)
-        .any(|said| begins(said, &lists.set_password, any_after));
+    let sets = buttons.iter().chain(headings).any(|said| sets_secret(said));
     let other = secrets == 0 && headings.iter().any(|said| registers_other(said));
     let presses = pressed(&lists.sign_in) || !other && pressed(&lists.sign_up);
     let opens = headings.iter().any(|said| {

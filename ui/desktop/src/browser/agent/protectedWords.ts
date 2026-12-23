@@ -68,6 +68,8 @@ export type FormVerdict = {
   pays: boolean;
   /** It has a box for the number or the code of a card. */
   card: boolean;
+  /** It holds a password box, or a box for a card number, however many other questions it has. */
+  holds: Kind | null;
 };
 
 /** A box, with everything else the page says about it. */
@@ -112,6 +114,11 @@ export type WordRule = {
   /** It says nothing of its own: "", "Enter the code", "123456", "Digits group 1 of 4". */
   quiet(text: string): boolean;
   /**
+   * It stands beside a box and is no name of it: "*", "(required)", "At least 8 characters", "Find
+   * it under Settings."
+   */
+  nameless(text: string): boolean;
+  /**
    * For the forms Biorouter draws, which have only a label to go by: any mention of one of these
    * things counts, unless the label plainly asks about something else.
    */
@@ -124,15 +131,18 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
   const KINDS: Kind[] = ['password', 'code', 'card', 'key'];
   const [passwordKind] = KINDS;
   const LONGEST = 1200;
-  const plain = (text: string) =>
+  const folded = (text: string) =>
     String(text || '')
       .slice(0, LONGEST)
       .replace(/#/g, ' number ')
       .normalize('NFKD')
-      .replace(/\p{M}+/gu, '')
+      .replace(/\p{M}+/gu, '');
+  const plain = (text: string) =>
+    folded(text)
       .toLowerCase()
       .replace(/\u03c2/g, '\u03c3');
-  const tokens = (text: string): string[] => plain(text).match(/[\p{L}\p{N}]+/gu) || [];
+  const split = (text: string): string[] => text.match(/[\p{L}\p{N}]+/gu) || [];
+  const tokens = (text: string) => split(plain(text));
   const phrases = (list: string[]) => list.map(tokens).filter((phrase) => phrase.length > 0);
   const set = (list: string[]) => new Set(list.map((word) => tokens(word).join(' ')));
   const byKind = (...tables: Table[]) =>
@@ -169,6 +179,25 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
   const noteRest = set(words.noteRest);
   const question = phrases(words.question);
   const asksWhat = phrases(words.asksWhat);
+  const handAsk = phrases(words.handAsk);
+  const handVerb = set(words.handVerb);
+  const handTo = set(words.handTo);
+  const handHave = phrases(words.handHave);
+  const handWith = phrases(words.handWith);
+  const handWhat = phrases(words.handWhat);
+  const handNot = set(words.handNot);
+  const handOf = set(words.handOf);
+  const handPart = set(words.handPart);
+  const handAbout = set(words.handAbout);
+  const handOther = set(words.handOther);
+  const handBy = set(words.handBy);
+  const pinOther = set(words.pinOther);
+  const secretOther = set(words.secretOther);
+  const [credential, credentialDegree, credentialLogin] = [
+    words.form.credential,
+    words.form.credentialDegree,
+    words.form.credentialLogin,
+  ].map(set);
   const identityList = phrases(words.identity);
   const signIn = phrases(words.signIn);
   const signInId = phrases(words.signInId);
@@ -209,6 +238,9 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
   const filler = set(words.filler);
   const hint = set(words.hint);
   const neutralWords = set(words.neutral);
+  const repeatsList = phrases(words.repeats);
+  const nameNumbered = set(words.nameNumbered);
+  const namelessList = phrases(words.nameless);
   const bareCode = set(words.bareCode);
   const codeOther = set(words.codeOther);
   const placeWords = set([...words.place, ...words.neutral]);
@@ -263,11 +295,19 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
   const same = (a: string[], b: string[]) => a.length === b.length && at(a, b, 0);
   const isNumber = (word: string) => /^\p{N}+$/u.test(word);
   const empty = (word: string) => filler.has(word) || isNumber(word);
-  const meaning = (all: string[]) => all.filter((word) => !empty(word));
-  const sentences = (text: string) =>
+  /** "Type your PIN" tells a person what to do. In "PIN type" and "Type of PIN" it is a thing. */
+  const isTypeOf = (all: string[], i: number) =>
+    all[i] === 'type' &&
+    (all[i + 1] === 'of' ||
+      (all.slice(0, i).some((word) => !empty(word)) &&
+        all.slice(i + 1).every((word) => tellsNote.has(word) || isNumber(word))));
+  const meaning = (all: string[]) => all.filter((word, i) => !empty(word) || isTypeOf(all, i));
+  const apart = (text: string) =>
     String(text || '')
       .slice(0, LONGEST)
-      .split(/[.!?;:\n。！？；：]+/u)
+      .split(/[.!?;:\n。！？；：]+/u);
+  const sentences = (text: string) =>
+    apart(text)
       .map(tokens)
       .filter((all) => all.length > 0);
   /** "Do you share your password with anyone?", "Passwords: how many?": about it, not for it. */
@@ -329,6 +369,105 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     askedOther.some((phrase) => at(all, phrase, start)) ||
     (bareCode.has(all[start]) && codeOther.has(all[start - 1] || ''));
   /**
+   * "The secret to a long life", "the best kept secret". "The secret to continue" and "the secret for
+   * the webhook" are a key.
+   */
+  const isSecretOf = (all: string[], start: number, end: number) =>
+    end - start === 1 &&
+    all[start] === 'secret' &&
+    (secretOther.has(all[start - 1] || '') ||
+      (all[end] === 'to' &&
+        !/^(?:continue|proceed|unlock|sign|log|connect)$/.test(all[end + 1] || '')) ||
+      (all[end] === 'for' && !/^(?:the|this|your|our|my)$/.test(all[end + 1] || '')));
+  /** "The last digits of your", "a photo of the": what follows is given with it. */
+  const partOf = (said: string[]) =>
+    said.reduce(
+      (from, word, i) =>
+        handPart.has(word) && said[i + 1] === 'of' && articles.has(said[i + 2] || '')
+          ? i + 2
+          : from,
+      0
+    );
+  /** Another thing is spoken of before the phrase: "your thoughts on", "the color of the". */
+  const breaksOff = (said: string[]) =>
+    said.slice(partOf(said)).some((word, i) => i > 0 && handOf.has(word));
+  /**
+   * The phrase after these words is what is given: "me your", "us with the new server". In "your
+   * thoughts on", "the last time you lost your" and "a story about your" it is something else, and
+   * so it is after more words than `most`.
+   */
+  const isObject = (given: string[], most: number) => {
+    // "Your user name and your password": each of them is asked for.
+    const and = given.reduce(
+      (from, word, i) =>
+        /^(?:and|or)$/.test(word) && articles.has(given[i + 1] || '') ? i + 1 : from,
+      0
+    );
+    const said = given
+      .slice(Math.max(and, partOf(given)))
+      .filter(
+        (word, i, its) =>
+          !handTo.has(word) &&
+          !(handBy.has(word) && [its[i - 1], its[i + 1]].some((next) => handTo.has(next || '')))
+      );
+    const first = said.findIndex((word) => !empty(word));
+    const names = first < 0 ? [] : said.slice(first);
+    return (
+      !breaksOff(said) &&
+      // "A story about your", "ways you remember".
+      !names.some(
+        (word) => (articles.has(word) && word !== 'new') || /^(?:you|they)$/.test(word)
+      ) &&
+      !names.some((word) => handAbout.has(word)) &&
+      names.filter((word) => !empty(word)).length < most
+    );
+  };
+  /**
+   * The words ask the person to hand it over: "Can you share your password with me?", "Can I have
+   * the password so I can sign in?", "If yes, what is the password?". "Could you tell us how often
+   * you change your password?" and "Would you share your password with a friend?" do not. Neither do
+   * "Can you share your thoughts on passwords?" and "What is the secret to a long life?", which ask
+   * for something else.
+   */
+  const isHandedOver = (all: string[], start: number, end: number) => {
+    const before = all.slice(0, start).filter((word) => word !== 'please');
+    const after = all.slice(end);
+    /** Where the last of these phrases before it ends, or 0. */
+    const past = (list: string[][]) =>
+      Math.max(
+        0,
+        ...list.flatMap((phrase) =>
+          before.map((_, i) => (at(before, phrase, i) ? i + phrase.length : 0))
+        )
+      );
+    const plainly = (from: number) => !before.slice(from).some((word) => handNot.has(word));
+    const [what, have, asks] = [handWhat, handHave, handAsk].map(past);
+    const verbs = before.flatMap((word, i) => (handVerb.has(word) ? i + 1 : []));
+    // "Would you mind sharing it?", but not "Can you describe your experience sharing it?".
+    const asking = verbs.filter(
+      (i) =>
+        !/ing$/.test(before[i - 1]) ||
+        before.slice(asks, i - 1).every((word) => word === 'mind' || empty(word))
+    );
+    const [verb = 0, last = 0] = [asking.pop(), verbs.pop()];
+    if (handAbout.has(after[0] || '') || isSecretOf(all, start, end)) return false;
+    if (what > 0 && plainly(what) && isObject(before.slice(what), 4)) return true;
+    if (have > 0 && plainly(have) && isObject(before.slice(have), 6)) return true;
+    const toMe = handTo.has(before[verb] || '');
+    // "with your partner", "tell a stranger".
+    const other = after.findIndex((word) => handOther.has(word));
+    if (after.slice(Math.max(0, other - 3), Math.max(0, other)).some((word) => handBy.has(word)))
+      return false;
+    if (verb > 0 && !toMe && before.slice(verb).some((word) => handOther.has(word))) return false;
+    if (!plainly(asks > 0 && asks < verb ? asks : verb)) return false;
+    // "Können Sie mir Ihr Passwort nennen?"
+    const late = asks > 0 && handVerb.has(after[after.length - 1] || '');
+    if (late || (verb > 0 && (asks > 0 ? verb > asks : toMe && !isQuestion(all))))
+      return isObject(before.slice(verb || asks), 6);
+    if (!has(all, handWith) && after[0] !== 'please') return false;
+    return last > 0 ? isObject(before.slice(last), 6) : !breaksOff(before.slice(asks));
+  };
+  /**
    * A phrase that is talked about rather than asked for: `about` a thing of its own ("Password
    * policy"), or only `said`, in a question, as forgotten or with a "not", which a request beside
    * it undoes.
@@ -337,7 +476,7 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     if (isOther(all, start, end)) return 'about';
     const before = all.slice(0, start);
     if (before.some((word) => not.has(word)) || isRecorded(all, start, end)) return 'said';
-    if (askedFor(all, start)) return null;
+    if (askedFor(all, start) || isHandedOver(all, start, end)) return null;
     if (isQuestion(all) || has(before, topicSaid)) return 'said';
     return has(before, topicBefore) ? 'about' : null;
   };
@@ -355,16 +494,18 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     }
     return null;
   };
-  type Strong = { hit: Kind | null; about: boolean; said: Kind | null };
+  type Strong = { hit: Kind | null; handed: boolean; about: boolean; said: Kind | null };
   /** Strong words of one sentence. `onlyAsked` keeps only what the sentence asks for. */
   const strongIn = (all: string[], onlyAsked: boolean): Strong => {
-    const out: Strong = { hit: null, about: false, said: null };
+    const out: Strong = { hit: null, handed: false, about: false, said: null };
     const wants = (kind: Kind, start: number, end: number) => {
       const talk = talkOf(all, start, end);
       if (talk === 'about') out.about = true;
       else if (talk) out.said = out.said || kind;
-      else if (!onlyAsked || askedFor(all, start) || meaning(all.slice(0, start)).length === 0)
+      else if (!onlyAsked || askedFor(all, start) || meaning(all.slice(0, start)).length === 0) {
         out.hit = kind;
+        out.handed = isHandedOver(all, start, end);
+      }
       return out.hit !== null;
     };
     for (const { kind, list } of strong) {
@@ -381,7 +522,8 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
         ...meaning(all.slice(0, i)),
         ...meaning(all.slice(end)).filter((word) => !hint.has(word) && word !== 'card'),
       ];
-      const pays = rest.length === 0 || rest.some((word) => cardPay.has(word));
+      const pays =
+        rest.length === 0 || rest.some((word) => cardPay.has(word)) || isHandedOver(all, i, end);
       if (!pays || rest.some((word) => cardStudy.has(word))) out.about = true;
       else if (wants('card', i, end)) return out;
     }
@@ -490,9 +632,43 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
       return i > first && ((starts(i) && tail.every(rest)) || rulesOnly(tail.join(' ')));
     });
     if (first < 0 || (start === 0 && end < 0)) return text;
-    const name = all.slice(start, end < 0 ? all.length : end).join(' ');
+    // As it is written: "iPad PIN" of "iPad PIN sent to your phone".
+    const name = split(folded(text))
+      .slice(start, end < 0 ? all.length : end)
+      .join(' ');
     // "TFA (%)" stays a measure.
     return text.includes('%') ? `${name} %` : name;
+  };
+
+  /**
+   * The last word of a name is the thing it asks for: "Caregiver PIN", "REDCap credentials", "TOTP
+   * secret". So is a "PIN for the tablet". A PIN is written in capitals, a pin in a bone is not,
+   * and a study has PINs of its own: "Participant PIN", "PIN for the site".
+   */
+  const namedLast = (text: string): Kind | null => {
+    for (const said of apart(text)) {
+      const [written, all] = [split(folded(said)), tokens(said)];
+      let end = all.length;
+      const note = (word: string) =>
+        tellsNote.has(word) ||
+        hint.has(word) ||
+        isNumber(word) ||
+        /^(?:digits?|number|code|again|here|below)$/.test(word);
+      while (end > 0 && note(all[end - 1])) end -= 1;
+      const last = end - 1;
+      const whose = all[last - 1] === 's' ? all[last - 2] : all[last - 1];
+      const asks = (i: number) => talkOf(all, i, i + 1) === null;
+      const isPin = (i: number) => written[i] === 'PIN' && asks(i);
+      const to = all.findIndex(
+        (word, i) => word === 'for' && articles.has(all[i + 1] || '') && i + 2 < end && isPin(i - 1)
+      );
+      if (to > 0 && !pinOther.has(all[last])) return 'code';
+      if (!whose || empty(whose)) continue;
+      if (isPin(last) && !pinOther.has(whose)) return 'code';
+      if (all[last] === 'secret' && !secretOther.has(whose) && asks(last)) return 'key';
+      if (all[last] === 'credentials' && isLogin(all) && asks(last)) return passwordKind;
+    }
+    return null;
   };
 
   const label = (given: string): WordVerdict | null => {
@@ -503,6 +679,20 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     const named = labelOf(bare);
     return named && 'weight' in named ? named : found;
   };
+  /** "Could you share your PIN with me?": a word that counts alone counts where it is asked for. */
+  const handedWeak = (all: string[]): Kind | null => {
+    for (const { kind, list } of weak)
+      for (const phrase of list) {
+        const [i, end] = [find(all, phrase), find(all, phrase) + phrase.length];
+        const next = all[end];
+        const ends = !next || askedAfter.has(next) || /^(?:for|on|so|with|please|if)$/.test(next);
+        if (i < 1 || !ends || !isHandedOver(all, i, end)) continue;
+        const whose = all[i - 1];
+        if (!/^(?:an?|any|no|of)$/.test(whose) && !tokenOther.has(whose) && !talkOf(all, i, end))
+          return kind;
+      }
+    return null;
+  };
   const labelOf = (text: string): WordVerdict | null => {
     const foreign = unspacedVerdict(text);
     if (foreign) return foreign;
@@ -512,7 +702,7 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     const aside = asksAbout(text);
     for (const sentence of all) {
       const found = strongIn(sentence, false);
-      if (found.hit && aside) return { kind: 'topic' };
+      if (found.hit && aside && !found.handed) return { kind: 'topic' };
       if (found.hit) return { kind: found.hit, weight: 'strong' };
       about = about || found.about;
       said = said || found.said;
@@ -520,6 +710,8 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     if (all.some(labelArrives)) return { kind: 'code', weight: 'strong' };
     if (said && asksBelow(text)) return { kind: said, weight: 'strong' };
     if (about || said) return { kind: 'topic' };
+    const asks = all.map(handedWeak).find(Boolean) || namedLast(text);
+    if (asks) return { kind: asks, weight: 'weak' };
     const rest = meaning(tokens(text));
     for (const { kind, list } of weak) {
       // "Enter your clave de acceso": its own "de" is a word without meaning too.
@@ -538,6 +730,11 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     }
     return null;
   };
+
+  /** "Nurse credentials" and "Credentials (MD, RN)" are degrees, "Nurse portal credentials" no. */
+  const isLogin = (all: string[]) =>
+    all.some((word) => credentialLogin.has(word)) ||
+    !all.some((word) => credentialDegree.has(word));
 
   const nameTokens = (text: string) =>
     tokens(
@@ -670,22 +867,19 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
   const formOfLabel = (text: string): boolean => {
     const verdict = label(text);
     if (verdict && 'weight' in verdict) return true;
-    const aside = asksAbout(text);
     const { form: strict } = words;
     const holds = [
       ...byKind(words.strong, words.labelOnly, strict.holds).flatMap(({ list }) => list),
       ...cardNumber,
     ];
-    const [allow, habit, receive, account, credential] = [
+    const [allow, habit, abroad, receive, account] = [
       [...strict.allow, ...words.askedOther],
       strict.question,
+      strict.questionAbroad,
       strict.receive,
       strict.account,
-      strict.credential,
     ].map(phrases);
-    const [degree, login, other, bank, measured, measures, pinClinic, tokenAfter] = [
-      strict.credentialDegree,
-      strict.credentialLogin,
+    const [other, bank, measured, measures, pinClinic, tokenAfter] = [
       strict.accountOther,
       strict.accountBank,
       strict.measured,
@@ -698,17 +892,21 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     // "TFA (%)" is a trans fatty acid.
     if (!text.includes('%') && whole(text, phrases(strict.whole.code))) return true;
     const every = tokens(text);
-    if (has(every, credential) && (any(every, login) || !any(every, degree))) return true;
+    if (any(every, credential) && isLogin(every) && !every.some((_, i) => isTypeOf(every, i)))
+      return true;
     if (has(every, account) && (any(every, bank) || !any(every, other))) return true;
     const below = asksBelow(text);
+    const opens = (list: string[][]) => (all: string[]) =>
+      list.some((phrase) => at(all, phrase, 0));
+    const habitAbroad = asksAbout(text) && sentences(text).some(opens(abroad));
     return sentences(text).some((all) => {
-      // "How often do you ...", and any whole question that has no "enter" or "type" in it.
-      const habitual = habit.some((phrase) => at(all, phrase, 0));
-      if ((habitual || (aside && !all.some((word) => ask.has(word)))) && !below) return false;
+      // "How often do you ...", "Do you use ...". Any other question asks for the thing.
+      const habitual = !below && (habitAbroad || opens(habit)(all));
       return holds.some((phrase) => {
         for (let i = find(all, phrase); i >= 0; i = find(all, phrase, i + 1)) {
           const before = all.slice(0, i);
           const about =
+            (habitual && !isHandedOver(all, i, i + phrase.length)) ||
             isOther(all, i, i + phrase.length) ||
             (!below && isRecorded(all, i, i + phrase.length)) ||
             // "PWd (mm)", "PW thickness".
@@ -792,6 +990,33 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
         all.slice(1).every((word) => tellsRest.has(word) || isNumber(word)))
     );
   };
+  /** Nothing, or only that it is the same thing again: "Repeat it", "New one", "Three digits". */
+  const isRepeat = (text: string) => {
+    const all = tokens(text).filter((word) => !tellsNote.has(word));
+    return tells(text) || repeatsList.some((phrase) => same(all, phrase));
+  };
+  const isNothing = (text: string) => tokens(text).every((word) => tellsNote.has(word));
+  /** `acuity` is what an unlabelled box is about. `field_7`, `confirm2` and `:r3:` say nothing. */
+  const namesThing = (text: string) =>
+    tokens(text.replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')).some(
+      (word) =>
+        /^\p{L}{3,}$/u.test(word) &&
+        !filler.has(word) &&
+        !placeWords.has(word) &&
+        !nameNumbered.has(word) &&
+        !repeatsList.some((phrase) => phrase.includes(word))
+    );
+  /** What stands beside a box and is no name of it: "*", "(required)", "Min. 8 characters", help. */
+  const nameless = (text: string) => {
+    const all = tokens(text);
+    const said = all.filter((word) => !tellsNote.has(word));
+    return (
+      said.length === 0 ||
+      rulesOnly(text) ||
+      namelessList.some((phrase) => same(all, phrase) || same(said, phrase)) ||
+      (all.length > 3 && /[.!。！]\s*$/.test(text) && !('weight' in (label(text) || {})))
+    );
+  };
   /** "Code", "Enter the number": a word that needs the page to say which. */
   const onlyCode = (text: string) => {
     const said = (word: string) => !tellsTo.has(word) && !tellsRest.has(word) && word !== 'new';
@@ -844,6 +1069,16 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     (anyAfter(after) &&
       !articles.has(after[0]) &&
       (after[0] !== 'for' || (phrase.length > 1 && phrase.some((word) => accountThing.has(word)))));
+  /** "Reset password", "Change PIN", "Set pin code". A pin that is not in capitals is on a map. */
+  const setsSecret = (text: string) => {
+    const written = split(folded(text));
+    return begins(text, setPassword, (after, phrase) => {
+      const pin = phrase.indexOf('pin');
+      return (
+        anyAfter(after) && (pin < 0 || written[pin] === 'PIN' || phrase.some((it) => it === 'code'))
+      );
+    });
+  };
   /** "Register a sample", "Sample registration": what it takes in is no person. */
   const registersOther = (text: string) => {
     const said = tokens(text);
@@ -910,7 +1145,7 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     ).length;
     // "Login" on a password box is what it signs in to, not who.
     const someone = typed.some((box) => !box.password && (box.who || box.labels.some(identity)));
-    const sets = [...buttons, ...headings].some((said) => begins(said, setPassword, anyAfter));
+    const sets = [...buttons, ...headings].some(setsSecret);
     const other = !named && !unnamed && headings.some(registersOther);
     const presses = pressed(signIn) || (!other && pressed(signUp));
     const opens = headings.some(
@@ -1025,6 +1260,7 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
       sent,
       card: number || (payment && (code || anyLabel(cardNumberHere))),
       pays: payment,
+      holds: typed.some((box) => box.password) ? passwordKind : number ? 'card' : null,
     };
   };
 
@@ -1075,22 +1311,29 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
       return { kind: 'card', by: 'beside-card' };
     if (box.other || box.who) return null;
     const still = labels.every(quiet);
-    const group = still && box.group ? box.group() : [];
+    const repeats = labels.every(isRepeat);
+    const group = (still || repeats) && box.group ? box.group() : [];
     const shared = says(
-      group
+      (still ? group : [])
         .filter((said) => !needsSign(said))
         .map(label)
         .find((it) => weighs(it))
     );
     if (shared) return shared;
+    if (box.lines) return null;
+    const isOtherName = names.some((text) => nameOther.has(nameTokens(text).pop() || ''));
+    // "Repeat it" beside a password, "Three digits" beside a card number, in a form of any length.
+    const isNamed = isOtherName || (labels.every(isNothing) && names.some(namesThing));
+    if (box.fresh && form.holds && repeats && !isNamed && !group.some(elsewhere))
+      return form.holds === 'card'
+        ? { kind: 'card', by: 'beside-card' }
+        : { kind: passwordKind, by: 'account' };
     // Fail closed: in these forms a box is protected unless it is plainly something else.
-    if (!form.kind || box.lines) return null;
+    if (!form.kind) return null;
     // "PWd" stays the wall of a heart in the form of a payment.
     if (form.kind === 'payment' && labels.some(needsSign)) return null;
     const said = labels.find((text) => !quiet(text));
-    const plainly = said
-      ? elsewhere(said)
-      : names.some((text) => nameOther.has(nameTokens(text).pop() || '')) || group.some(elsewhere);
+    const plainly = said ? elsewhere(said) : isOtherName || group.some(elsewhere);
     if (plainly) return null;
     const KIND = { account: 'password', verify: 'code', payment: 'card' } as const;
     return { kind: KIND[form.kind], by: form.kind };
@@ -1111,6 +1354,7 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
       return strongIn(all, false).hit === passwordKind ? 'password' : 'any';
     },
     quiet,
+    nameless,
     form,
   };
 }
