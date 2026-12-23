@@ -111,6 +111,7 @@ pub enum CrewErrorCode {
     CrewConnectionNotFound,
     CrewConnectionRequired,
     CrewNotConnected,
+    CrewDisconnectNotSaved,
     CrewMembershipEnded,
     CrewSshAuthRequired,
     CrewSshKeyRefused,

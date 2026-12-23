@@ -47,6 +47,9 @@ pub const NOT_SENT: &str = "crew_not_sent";
 /// to connect it (and sign in when SSH asks); nothing was sent (T3-BE-3). It used to be a bare
 /// sentence, answered as `400 crew_request_refused`, so no client could word it for itself.
 pub const NOT_CONNECTED: &str = "crew_not_connected";
+/// `crew_disconnect_not_saved`: the connection was disconnected, but that it is to stay so could
+/// not be saved, so a restart of Biorouter may connect it again.
+pub const DISCONNECT_NOT_SAVED: &str = "crew_disconnect_not_saved";
 
 /// `crew_workspace_deleted`: the workspace's host deleted it (design OW-5), so its server answers
 /// nothing but that; the person can only remove the connection from this computer.
@@ -181,6 +184,15 @@ impl CrewRefusal {
         Self::new(NOT_CONNECTED, NOT_CONNECTED_TEXT)
             .status(409)
             .with("workspace", serde_json::json!(workspace))
+    }
+
+    /// [`DISCONNECT_NOT_SAVED`], answered `500`: the disconnect itself was done.
+    pub(super) fn disconnect_not_saved() -> Self {
+        Self::new(
+            DISCONNECT_NOT_SAVED,
+            "Disconnected for now. Crew couldn’t save this, so it may connect again when Biorouter restarts.",
+        )
+        .status(500)
     }
 
     /// [`REGISTRY_UNREADABLE`], answered `409`: `sentence` for the person, and the reader's

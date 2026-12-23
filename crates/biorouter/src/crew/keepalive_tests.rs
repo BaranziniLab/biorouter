@@ -112,7 +112,7 @@ fn signed_hello(node: &str, v2: bool, capabilities: &[&str]) -> Value {
 /// exits at once, before anyone writes another, as a bridge whose `ssh` was killed does;
 /// `drop-after-N` answers N requests and
 /// then ends on the next without answering, as a bridge the broker dropped does
-/// (`join-drop-after-1` too, announcing `join_by_name_v1` first); `v2-then-v1` answers its
+/// (`join-drop-after-N` too, announcing `join_by_name_v1` first); `v2-then-v1` answers its
 /// first `hello` v2-signed and every later one v1 only, as a relay stripping the signature
 /// would; `other-node-after-1` answers later `hello`s from a different node; `revoked`
 /// answers `hello` and `auth.challenge` but refuses every other request as a device the
@@ -143,6 +143,13 @@ fn signed_hello(node: &str, v2: bool, capabilities: &[&str]) -> Value {
 /// ([`storage_stopped_hello`]) until a test removes `storage-stopped` under the root; it refuses
 /// `blob.chunk` as one attachment that could not be written, which stops nothing. Every request line is logged as `<spawn> <line>` to
 /// `requests.log`.
+///
+/// `hang-before-auth` never says a word, and `hang-after-auth` only that the sign-in was taken;
+/// both leave their pid in `hung-<spawn>` ([`hung`]). `closed-early` ends as a server that closes
+/// the connection before the sign-in does, and `quota` as a bridge the workspace has no place left
+/// for. `freeze-after-N` answers N requests and then none, though it still runs. `slow-hello` takes
+/// a second to answer each `hello`. With `-M` the script is a sign-in's master, which `-O check`
+/// finds and `-O exit` ends; masters are not counted as spawns.
 fn write_fake_ssh(root: &Path, plan: &[&str]) {
     let bin = root.join("bin");
     fs::create_dir_all(&bin).unwrap();
@@ -195,11 +202,23 @@ if [ "$1" = "-G" ]; then
     'clearallforwardings yes' 'nohostauthenticationforlocalhost no' \
     'tunnel no' 'forkafterauthentication no' \
     'gssapidelegatecredentials no' 'proxycommand none' \
-    'controlmaster no' 'controlpersist no' 'controlpath none'
+    'controlmaster no' 'controlpersist no' 'controlpath none' \
+    'user crew' 'batchmode yes'
   exit 0
 fi
+control=''
 for arg; do
-  if [ "$arg" = "-O" ]; then exit 0; fi
+  case "$control$arg" in
+    -M)
+      printf '%s\n' "$$" > "$root/master.pid"
+      exec sleep 600 ;;
+    -O) control='-O ' ;;
+    '-O check')
+      pid=$(cat "$root/master.pid" 2>/dev/null) && kill -0 "$pid" 2>/dev/null || exit 255
+      printf 'Master running (pid=%s)\r\n' "$pid" >&2
+      exit 0 ;;
+    '-O '*) exit 0 ;;
+  esac
 done
 n=$(cat "$root/spawns" 2>/dev/null || echo 0)
 n=$((n+1))
@@ -219,6 +238,17 @@ case "$plan" in
   workspace-deleted)
     printf '%s\n' 'Error: workspace_deleted: The host deleted this workspace. Remove it from this computer.' >&2
     exit 1 ;;
+  closed-early)
+    printf '%s\n' 'Connection closed by 127.0.0.1 port 22' >&2
+    exit 255 ;;
+  quota)
+    printf '%s\n' 'Error: quota_exceeded: too many connections for this account' >&2
+    exit 1 ;;
+  hang-*-auth)
+    [ "$plan" = hang-after-auth ] &&
+      printf '%s\n' 'Authenticated to 127.0.0.1 ([127.0.0.1]:22) using "publickey".' >&2
+    printf '%s\n' "$$" > "$root/hung-$n"
+    exec sleep 600 ;;
 esac
 answered=0
 signed=0
@@ -237,6 +267,7 @@ while IFS= read -r line; do
   case "$plan" in
     drop-at-post) case "$line" in *'"method":"run.project"'*) exit 0 ;; esac ;;
     *drop-after-*) [ "$answered" -ge "${{plan##*drop-after-}}" ] && exit 0 ;;
+    freeze-after-*) [ "$answered" -ge "${{plan##*freeze-after-}}" ] && exec sleep 600 ;;
     broker-lost-after-*)
       if [ "$answered" -ge "${{plan##*broker-lost-after-}}" ]; then
         printf '%s\n' 'Error: broker_unavailable: the workspace server closed the connection; reconnect to continue' >&2
@@ -246,11 +277,12 @@ while IFS= read -r line; do
   answered=$((answered+1))
   id=$(printf '%s\n' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   if printf '%s\n' "$line" | grep -q '"method":"hello"'; then
+    [ "$plan" = slow-hello ] && sleep 1
     body='{hello}'
     case "$plan" in
       v2-then-v1) [ "$answered" -eq 1 ] && body='{hello_v2}' ;;
       other-node-after-1) [ "$answered" -gt 1 ] && body='{hello_other}' ;;
-      join-drop-after-1) body='{hello_join}' ;;
+      join-drop-after-*) body='{hello_join}' ;;
     esac
     [ -e "$root/storage-stopped" ] && body='{hello_storage}'
     [ -e "$root/hello-deleted" ] && body='{hello_deleted}'
@@ -460,10 +492,9 @@ fn fast(retry: Duration) -> KeepaliveTiming {
         tick: Duration::from_millis(40),
         idle: Duration::from_millis(80),
         probe_before_use: Duration::from_secs(600),
+        request_wait: Duration::from_secs(4),
         retry_delays: [retry; 3],
-        // No later tries unless a test asks for them (see `with_late_retries`).
         late_retry_every: retry,
-        late_retry_for: Duration::ZERO,
         broker_down_every: retry,
         ended_check: Duration::from_millis(40),
         revocation_retry_first: Duration::from_millis(40),
@@ -471,15 +502,19 @@ fn fast(retry: Duration) -> KeepaliveTiming {
     }
 }
 
-/// `timing` with later network retries every `every` for `window` (Q3-11).
-fn with_late_retries(
-    timing: KeepaliveTiming,
-    every: Duration,
-    window: Duration,
-) -> KeepaliveTiming {
+/// `timing` with later network retries every `every` (Q3-11).
+fn with_late_retries(timing: KeepaliveTiming, every: Duration) -> KeepaliveTiming {
     KeepaliveTiming {
         late_retry_every: every,
-        late_retry_for: window,
+        ..timing
+    }
+}
+
+/// `timing` for a request that is to be carried by the next bridge: under load, one dial of the
+/// fixture takes longer than a person would wait.
+fn patient(timing: KeepaliveTiming) -> KeepaliveTiming {
+    KeepaliveTiming {
+        request_wait: Duration::from_secs(60),
         ..timing
     }
 }
@@ -497,6 +532,23 @@ impl Drop for Fixture {
 }
 
 async fn fixture(label: &str, plan: &[&str], timing: KeepaliveTiming) -> Fixture {
+    fixture_with(label, plan, timing, |root| {
+        CrewManager::shared(root.join("manager")).unwrap()
+    })
+    .await
+}
+
+/// [`fixture`] on this process's own manager, the one a sign-in window uses.
+async fn sign_in_fixture(label: &str, plan: &[&str], timing: KeepaliveTiming) -> Fixture {
+    fixture_with(label, plan, timing, |_| manager().unwrap()).await
+}
+
+async fn fixture_with(
+    label: &str,
+    plan: &[&str],
+    timing: KeepaliveTiming,
+    manager: impl FnOnce(&Path) -> Arc<CrewManager>,
+) -> Fixture {
     let root = std::env::temp_dir().join(format!(
         "biorouter-crew-keepalive-{label}-{}",
         uuid::Uuid::new_v4()
@@ -504,7 +556,8 @@ async fn fixture(label: &str, plan: &[&str], timing: KeepaliveTiming) -> Fixture
     fs::create_dir_all(&root).unwrap();
     write_fake_ssh(&root, plan);
     let profile = root.join("profile");
-    fs::create_dir_all(&profile).unwrap();
+    // The home folder too: a sign-in's terminal starts there.
+    fs::create_dir_all(profile.join("home")).unwrap();
     let original_path = std::env::var("PATH").unwrap_or_default();
     let path = format!("{}:{original_path}", root.join("bin").display());
     let profile = profile.to_string_lossy().into_owned();
@@ -517,7 +570,7 @@ async fn fixture(label: &str, plan: &[&str], timing: KeepaliveTiming) -> Fixture
         ],
     );
     *super::TEST_HELLO_NONCE.lock().unwrap() = Some(NONCE.into());
-    let manager = CrewManager::shared(root.join("manager")).unwrap();
+    let manager = manager(&root);
     manager.set_keepalive_timing(timing);
     manager.registry.lock().await.connections.push(connection());
     manager
@@ -538,9 +591,25 @@ async fn status(manager: &CrewManager) -> (String, Option<String>) {
     (c.status, c.last_error)
 }
 
-/// Wait up to five seconds for `condition`.
+/// Whether the daemon is dialling the fixture's connection by itself, or will.
+fn owed(manager: &CrewManager) -> bool {
+    use super::keeper::LinkState;
+    manager.keeper.get().is_some_and(|keeper| {
+        matches!(
+            keeper.view(CONNECTION_ID).state,
+            LinkState::Reconnecting | LinkState::Retrying
+        )
+    })
+}
+
+/// How long until that dial, while nothing is being dialled.
+fn next_try_in(manager: &CrewManager) -> Option<Duration> {
+    manager.comes_back(CONNECTION_ID).flatten()
+}
+
+/// Wait up to ten seconds for `condition`.
 async fn until(mut condition: impl AsyncFnMut() -> bool) {
-    for _ in 0..250 {
+    for _ in 0..500 {
         if condition().await {
             return;
         }
@@ -619,7 +688,11 @@ async fn a_redial_that_needs_sign_in_stops_at_once_and_says_why() {
     .await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
     let manager = Arc::clone(&f.manager);
-    until(async || status(&manager).await.0 == "disconnected").await;
+    until(async || {
+        let (state, error) = status(&manager).await;
+        state == "disconnected" && error.is_some_and(|error| error.contains("sign in"))
+    })
+    .await;
     // Several retry gaps later: no retry, because only a person can sign in.
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(spawns(&f.root), 2);
@@ -634,7 +707,7 @@ async fn a_redial_that_needs_sign_in_stops_at_once_and_says_why() {
 }
 
 #[tokio::test]
-async fn a_network_failure_is_retried_a_few_times_with_gaps_then_left_showing() {
+async fn a_network_failure_is_retried_a_few_times_with_gaps_then_less_often() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
         return;
     }
@@ -648,23 +721,24 @@ async fn a_network_failure_is_retried_a_few_times_with_gaps_then_left_showing() 
             "unreachable",
             "serve",
         ],
-        fast(Duration::from_millis(60)),
+        with_late_retries(fast(Duration::from_millis(60)), Duration::from_secs(60)),
     )
     .await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
     let root = f.root.clone();
     until(async || spawns(&root) == 5).await;
-    // The first re-dial and three retries, then nothing more: never a tight loop.
+    // The first re-dial and three quick retries, then the long gap: never a tight loop.
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert_eq!(spawns(&f.root), 5);
     let (state, error) = status(&f.manager).await;
     assert_eq!(state, "disconnected");
     assert!(error.is_some(), "the failure stays visible");
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    assert!(owed(&f.manager), "and it is tried again, less often");
 
-    // A person's Connect still works, with no keepalive debt left over.
+    // A person's Connect still works at once, with no keepalive debt left over.
     f.manager.connect(CONNECTION_ID).await.unwrap();
     assert_eq!(status(&f.manager).await, ("connected".into(), None));
+    assert!(!owed(&f.manager));
 }
 
 #[tokio::test]
@@ -683,7 +757,7 @@ async fn a_network_failure_that_clears_reconnects_on_a_retry() {
     let manager = Arc::clone(&f.manager);
     until(async || spawns(&root) == 3 && status(&manager).await == ("connected".to_owned(), None))
         .await;
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    until(async || !owed(&manager)).await;
 }
 
 #[tokio::test]
@@ -731,9 +805,9 @@ async fn a_request_after_a_long_idle_is_never_written_to_a_dropped_bridge() {
             tick: Duration::from_secs(600),
             idle: Duration::from_secs(600),
             probe_before_use: Duration::from_millis(50),
+            request_wait: Duration::from_secs(60),
             retry_delays: [Duration::from_secs(600); 3],
             late_retry_every: Duration::from_secs(600),
-            late_retry_for: Duration::ZERO,
             broker_down_every: Duration::from_secs(600),
             ended_check: Duration::from_secs(600),
             revocation_retry_first: Duration::from_secs(600),
@@ -760,11 +834,8 @@ async fn a_request_after_a_long_idle_is_never_written_to_a_dropped_bridge() {
     );
     // The request went once, over the new bridge, after its own verified hello.
     assert_eq!(
-        sent.iter()
-            .filter(|(spawn, _)| *spawn == 2)
-            .map(|(_, method)| method.as_str())
-            .collect::<Vec<_>>(),
-        ["hello", "auth.challenge", "workspace.snapshot"]
+        carried_by(&f.root, 2),
+        ["auth.challenge", "workspace.snapshot"]
     );
     assert_eq!(status(&f.manager).await, ("connected".into(), None));
 }
@@ -776,6 +847,15 @@ fn methods_on(root: &Path, spawn: usize) -> Vec<String> {
         .filter(|(n, _)| *n == spawn)
         .map(|(_, method)| method)
         .collect()
+}
+
+/// What bridge `spawn` carried after its own verified `hello`, without the ones that only check
+/// it: with a check after 50 ms, one more may fit in before a request.
+fn carried_by(root: &Path, spawn: usize) -> Vec<String> {
+    let mut methods = methods_on(root, spawn);
+    assert_eq!(methods.first().map(String::as_str), Some("hello"));
+    methods.retain(|method| method != "hello");
+    methods
 }
 
 #[tokio::test]
@@ -819,7 +899,7 @@ async fn a_heartbeat_whose_answer_lost_its_signature_is_final_and_never_redialle
         Some(2),
         "the v1 answer was never cached"
     );
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    assert!(!owed(&f.manager));
 }
 
 #[tokio::test]
@@ -874,9 +954,9 @@ fn slept() -> KeepaliveTiming {
         tick: Duration::from_secs(600),
         idle: Duration::from_secs(600),
         probe_before_use: Duration::from_millis(50),
+        request_wait: Duration::from_secs(60),
         retry_delays: [Duration::from_secs(600); 3],
         late_retry_every: Duration::from_secs(600),
-        late_retry_for: Duration::ZERO,
         broker_down_every: Duration::from_secs(600),
         ended_check: Duration::from_secs(600),
         revocation_retry_first: Duration::from_secs(600),
@@ -943,7 +1023,7 @@ async fn a_scoped_worker_request_after_a_long_idle_dials_again_first() {
     // Nothing was written to the dropped bridge but the probe's hello; the request went once,
     // over the new one.
     assert_eq!(methods_on(&f.root, 1), ["hello", "hello"]);
-    assert_eq!(methods_on(&f.root, 2), ["hello", "messages.history"]);
+    assert_eq!(carried_by(&f.root, 2), ["messages.history"]);
     assert_eq!(status(&f.manager).await, ("connected".into(), None));
 }
 
@@ -957,7 +1037,9 @@ async fn a_hello_refresh_after_a_long_idle_dials_again_first() {
     tokio::time::sleep(Duration::from_millis(120)).await;
     f.manager.refresh_broker_hello(CONNECTION_ID).await.unwrap();
     assert_eq!(methods_on(&f.root, 1), ["hello", "hello"]);
-    assert_eq!(methods_on(&f.root, 2), ["hello", "hello"]);
+    let on_the_new_one = methods_on(&f.root, 2);
+    assert!(on_the_new_one.len() > 1, "its own check, and the refresh");
+    assert!(on_the_new_one.iter().all(|method| method == "hello"));
     assert_eq!(status(&f.manager).await, ("connected".into(), None));
 }
 
@@ -966,17 +1048,19 @@ async fn a_join_status_read_after_a_long_idle_dials_again_first() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
         return;
     }
-    let f = fixture("pre-auth-probe", &["join-drop-after-1", "serve"], slept()).await;
+    let plan = ["join-drop-after-1", "join-drop-after-99"];
+    let f = fixture("pre-auth-probe", &plan, slept()).await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
     tokio::time::sleep(Duration::from_millis(120)).await;
     f.manager.join_status(CONNECTION_ID).await.unwrap();
     // The unsigned `enrollment.pending` never met the dropped bridge.
     assert_eq!(methods_on(&f.root, 1), ["hello", "hello"]);
-    assert_eq!(
-        methods_on(&f.root, 2).first().map(String::as_str),
-        Some("hello")
+    let carried = carried_by(&f.root, 2);
+    assert!(
+        carried.contains(&"enrollment.pending".to_owned()),
+        "{carried:?}, {:?}",
+        requests(&f.root)
     );
-    assert!(methods_on(&f.root, 2).contains(&"enrollment.pending".to_owned()));
     assert_eq!(status(&f.manager).await, ("connected".into(), None));
 }
 
@@ -1702,7 +1786,7 @@ async fn a_revoked_device_stops_its_keepalive_and_says_its_membership_ended() {
     );
     assert!(membership_ended(&f.manager).await);
     assert!(f.manager.transport(CONNECTION_ID).await.is_err());
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    assert!(!owed(&f.manager));
     // Many heartbeat and retry gaps later: not one more hello, and no second bridge.
     let heard = hellos(&f.root);
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1794,11 +1878,7 @@ async fn a_network_that_comes_back_after_the_quick_retries_reconnects_by_itself(
             "unreachable",
             "serve",
         ],
-        with_late_retries(
-            fast(Duration::from_millis(30)),
-            Duration::from_millis(60),
-            Duration::from_secs(30),
-        ),
+        with_late_retries(fast(Duration::from_millis(30)), Duration::from_millis(60)),
     )
     .await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
@@ -1807,52 +1887,48 @@ async fn a_network_that_comes_back_after_the_quick_retries_reconnects_by_itself(
     // The first re-dial, three quick retries, two later ones, then the network is back.
     until(async || spawns(&root) == 8 && status(&manager).await == ("connected".to_owned(), None))
         .await;
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    until(async || !owed(&manager)).await;
 }
 
-/// Q3-11: the later tries end when their window does, never in a tight loop, and never after
-/// a Disconnect.
+/// Q3-11: the later tries have no end while the person wants the connection, are never made in a
+/// tight loop, and stop at a Disconnect. They used to end after an hour, and the connection then
+/// stayed down until someone pressed Connect.
 #[tokio::test]
-async fn later_network_retries_end_with_their_window_and_at_a_disconnect() {
+async fn later_network_retries_have_no_end_and_stop_at_a_disconnect() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
         return;
     }
-    let plan = [&["drop-after-1"][..], &["unreachable"; 20][..]].concat();
+    let plan = [&["drop-after-1"][..], &["unreachable"; 40][..]].concat();
     let f = fixture(
-        "late-retry-window",
+        "late-retry-endless",
         &plan,
-        with_late_retries(
-            fast(Duration::from_millis(30)),
-            Duration::from_millis(50),
-            Duration::from_millis(200),
-        ),
+        with_late_retries(fast(Duration::from_millis(30)), Duration::from_millis(50)),
     )
     .await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
     let root = f.root.clone();
-    // The first re-dial, three quick retries and four later ones (200 ms / 50 ms).
-    until(async || spawns(&root) == 9).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(spawns(&f.root), 9);
+    let manager = Arc::clone(&f.manager);
+    // Three times as many as fitted in the old window of four later tries.
+    until_within(Duration::from_secs(60), "twelve later tries", async || {
+        spawns(&root) >= 17
+    })
+    .await;
+    assert!(owed(&f.manager), "and more to come");
     assert_eq!(status(&f.manager).await.0, "disconnected");
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
     drop(f);
+    drop(manager);
 
     let f = fixture(
         "late-retry-disconnect",
         &plan,
-        with_late_retries(
-            fast(Duration::from_millis(30)),
-            Duration::from_millis(150),
-            Duration::from_secs(30),
-        ),
+        with_late_retries(fast(Duration::from_millis(30)), Duration::from_millis(600)),
     )
     .await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
     let root = f.root.clone();
     until(async || spawns(&root) == 5).await;
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     assert_eq!(spawns(&f.root), 5, "no later retry after a Disconnect");
 }
 
@@ -1860,6 +1936,7 @@ async fn later_network_retries_end_with_their_window_and_at_a_disconnect() {
 /// an ended bridge): only a request, or a person, finds it. The retries come every `retry`.
 fn request_finds(retry: Duration) -> KeepaliveTiming {
     KeepaliveTiming {
+        request_wait: Duration::from_secs(4),
         retry_delays: [retry; 3],
         late_retry_every: retry,
         broker_down_every: retry,
@@ -1875,8 +1952,9 @@ async fn connect_then_lose_the_bridge(f: &Fixture) {
 }
 
 /// Q4-01, Bob's F3: with Crew on screen, the desktop's own read finds the dead bridge before the
-/// keepalive does. Its re-dial meets the network still down; the retries it arms reconnect once
-/// the network is back, with no click, and the request itself is never sent again.
+/// keepalive does. The dials that follow meet the network still down; they go on until it is
+/// back, with no click. The request dials nothing itself: it waits a moment, and the new bridge
+/// carries it, once.
 #[tokio::test]
 async fn a_drop_a_request_finds_first_is_dialled_again_until_the_network_is_back() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
@@ -1885,48 +1963,32 @@ async fn a_drop_a_request_finds_first_is_dialled_again_until_the_network_is_back
     let f = fixture(
         "request-finds",
         &["end-after-1", "unreachable", "unreachable", "serve"],
-        request_finds(Duration::from_millis(60)),
+        patient(request_finds(Duration::from_millis(60))),
     )
     .await;
     connect_then_lose_the_bridge(&f).await;
-    let refused = f
+    let answer = f
         .manager
         .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
         .await
-        .unwrap_err();
-    assert!(
-        refused
-            .chain()
-            .any(|cause| cause.downcast_ref::<SshFailure>().is_some()),
-        "{refused:#}"
-    );
-    // W2-DMN-7: lost before anything was written, and said so.
-    let typed = super::CrewRefusal::find(&refused).expect("a typed refusal");
-    assert_eq!(typed.code(), "crew_not_sent");
-    assert_eq!(typed.http_status(), 503);
-    assert!(
-        refused.to_string().contains("nothing was sent"),
-        "{refused}"
-    );
+        .unwrap();
+    assert_eq!(answer["accepted_method"], "fixture");
     assert_eq!(
         methods_on(&f.root, 1),
         ["hello"],
         "nothing written to the dead bridge"
     );
-    let root = f.root.clone();
-    let manager = Arc::clone(&f.manager);
-    until(async || spawns(&root) == 4 && status(&manager).await == ("connected".to_owned(), None))
-        .await;
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
-    assert!(
-        !requests(&f.root)
-            .iter()
-            .any(|(_, method)| method == "workspace.snapshot"),
-        "the request is never sent again by itself"
-    );
-    // The new bridge is kept alive in turn: no fourth dial.
+    assert_eq!(spawns(&f.root), 4);
+    assert_eq!(status(&f.manager).await, ("connected".into(), None));
+    let carried = requests(&f.root)
+        .into_iter()
+        .filter(|(_, method)| method == "workspace.snapshot")
+        .collect::<Vec<_>>();
+    assert_eq!(carried, [(4, "workspace.snapshot".to_owned())], "once");
+    // The new bridge is kept alive in turn: no fifth dial.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(spawns(&f.root), 4);
+    assert!(!owed(&f.manager));
 }
 
 /// Q4-01: a bridge that breaks while carrying a request is a drop that request found. The
@@ -1934,7 +1996,7 @@ async fn a_drop_a_request_finds_first_is_dialled_again_until_the_network_is_back
 ///
 /// W2-DMN-6: dialled at once, as a drop the keepalive finds is. The first try used to wait the
 /// schedule's first gap (20 s, then 60 s), and here the gap is a minute: only an immediate dial
-/// reconnects within the five seconds `until` waits. And a read that broke changed nothing, so
+/// reconnects within the ten seconds `until` waits. And a read that broke changed nothing, so
 /// neither its answer nor the saved error raises the "submitted operation" alarm.
 #[tokio::test]
 async fn a_bridge_that_breaks_under_a_request_is_dialled_again_at_once() {
@@ -1965,7 +2027,7 @@ async fn a_bridge_that_breaks_under_a_request_is_dialled_again_at_once() {
             .any(|(_, method)| method == "workspace.snapshot"),
         "never re-sent"
     );
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    until(async || !owed(&manager)).await;
     drop(f);
 
     let f = fixture(
@@ -1990,13 +2052,13 @@ async fn a_bridge_that_breaks_under_a_request_is_dialled_again_at_once() {
     let manager = Arc::clone(&f.manager);
     until(async || spawns(&root) == 2 && status(&manager).await == ("connected".to_owned(), None))
         .await;
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    until(async || !owed(&manager)).await;
 }
 
-/// W2-DMN-6: while a broken bridge is being dialled again, a request is told the connection is
-/// coming back (`crew_reconnecting`), not to sign in, and nothing is dialled or written for it.
-/// A bridge that broke under a read leaves the plain "dropped" error, not the alarm about a
-/// submitted operation.
+/// W2-DMN-6: while a broken bridge is being dialled again, a request brings the next dial
+/// forward, once. When that fails too, the request is told the connection is coming back
+/// (`crew_reconnecting`), not to sign in, and nothing is written for it. A bridge that broke
+/// under a read leaves the plain "dropped" error, not the alarm about a submitted operation.
 #[tokio::test]
 async fn a_request_while_a_redial_is_owed_is_told_it_is_reconnecting() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
@@ -2004,8 +2066,8 @@ async fn a_request_while_a_redial_is_owed_is_told_it_is_reconnecting() {
     }
     let f = fixture(
         "request-reconnecting",
-        &["drop-after-1", "unreachable", "serve"],
-        request_finds(Duration::from_secs(60)),
+        &["drop-after-1", "unreachable", "unreachable", "serve"],
+        patient(request_finds(Duration::from_secs(120))),
     )
     .await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
@@ -2013,12 +2075,9 @@ async fn a_request_while_a_redial_is_owed_is_told_it_is_reconnecting() {
         .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
         .await
         .unwrap_err();
-    // The immediate dial meets the network still down; the next try is a minute away.
-    let root = f.root.clone();
-    until(async || spawns(&root) == 2).await;
-    let manager = Arc::clone(&f.manager);
-    until(async || !manager.transports.lock().await.contains_key(CONNECTION_ID)).await;
-    assert!(!f.manager.idle_redial.lock().unwrap().is_empty(), "armed");
+    // The immediate dial meets the network still down; the next try is two minutes away.
+    until_the_next_try_waits(&f.manager).await;
+    assert_eq!(spawns(&f.root), 2);
     let asked = requests(&f.root).len();
     let error = f
         .manager
@@ -2030,7 +2089,7 @@ async fn a_request_while_a_redial_is_owed_is_told_it_is_reconnecting() {
     assert_eq!(typed.http_status(), 503);
     assert!(error.to_string().starts_with("Reconnecting to "), "{error}");
     assert!(!error.to_string().contains("authenticate"), "{error}");
-    assert_eq!(spawns(&f.root), 2, "nothing dialled for it");
+    assert_eq!(spawns(&f.root), 3, "one dial brought forward by it");
     assert_eq!(requests(&f.root).len(), asked, "nothing written for it");
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
 }
@@ -2174,8 +2233,7 @@ async fn only_a_lost_change_leaves_the_submitted_operation_alarm() {
         let answer: Result<Value> = Err(answer);
         f.manager
             .retire_broken_bridge(CONNECTION_ID, &bridge, method, &answer)
-            .await
-            .unwrap();
+            .await;
         let (state, saved) = status(&f.manager).await;
         assert_eq!(state, "disconnected");
         let saved = saved.expect("why it is down");
@@ -2185,7 +2243,7 @@ async fn only_a_lost_change_leaves_the_submitted_operation_alarm() {
             "{method} answered {:#}: {saved}",
             answer.as_ref().unwrap_err()
         );
-        f.manager.disarm_idle_redial(CONNECTION_ID);
+        f.manager.disconnect(CONNECTION_ID).await.unwrap();
     }
 }
 
@@ -2325,7 +2383,6 @@ async fn a_workspace_server_that_is_down_is_tried_again_at_a_steady_pace() {
             Duration::from_secs(30),
         ],
         late_retry_every: Duration::from_secs(60),
-        late_retry_for: Duration::from_secs(120),
         broker_down_every: Duration::from_millis(100),
         ..fast(Duration::from_millis(50))
     };
@@ -2345,9 +2402,12 @@ async fn a_workspace_server_that_is_down_is_tried_again_at_a_steady_pace() {
     f.manager.connect(CONNECTION_ID).await.unwrap();
     let root = f.root.clone();
     let manager = Arc::clone(&f.manager);
-    // Five tries that meet no server, then one that does, in well under the 10 s gap.
-    until(async || spawns(&root) == 6 && status(&manager).await == ("connected".to_owned(), None))
-        .await;
+    // Four tries that meet no server, then one that does. The growing gaps alone would take
+    // half a minute.
+    until_within(Duration::from_secs(25), "the steady tries", async || {
+        spawns(&root) == 6 && status(&manager).await == ("connected".to_owned(), None)
+    })
+    .await;
     drop(f);
 
     // Any other failure keeps the growing gaps: after the network fails twice, the next try is
@@ -2366,47 +2426,35 @@ async fn a_workspace_server_that_is_down_is_tried_again_at_a_steady_pace() {
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
 }
 
-/// T3-BE-15 (review): the tries while the server is down use up the schedule's time without
-/// taking gaps from the growing list. When the failure then changes kind (the host stopped the
-/// server, then its computer went off the network), the schedule ends there. Before, the next
-/// failure took every gap still listed, each cut to the zero time left, and dialled back to back
-/// until the list ran out: about 12 SSH spawns in well under a second under the default timing.
+/// T3-BE-15 (review): when the failure changes kind after steady tries (the host stopped the
+/// server, then its computer went off the network), the next try waits that failure's own first
+/// gap. Before, the steady tries used up the schedule's time, and the next failure dialled back
+/// to back through every gap left: about 12 SSH spawns in well under a second.
 #[tokio::test]
-async fn a_schedule_whose_time_the_steady_tries_used_up_ends_at_the_next_failure() {
+async fn a_failure_of_another_kind_after_the_steady_tries_waits_its_own_gap() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
         return;
     }
     let timing = KeepaliveTiming {
-        // 50 ms, then 30 later gaps of 10 ms: a budget of 450 ms, and 32 gaps listed.
-        retry_delays: [Duration::from_millis(50); 3],
-        late_retry_every: Duration::from_millis(10),
-        late_retry_for: Duration::from_millis(300),
-        // One steady wait is longer than the whole budget, so the first one uses it up.
-        broker_down_every: Duration::from_secs(5),
-        ..fast(Duration::from_millis(50))
+        broker_down_every: Duration::from_millis(20),
+        ..fast(Duration::from_secs(2))
     };
-    // The connect; the dial at once when the bridge is found gone, which arms the schedule;
-    // the schedule's first try after its first gap, which meets no server and so waits the
-    // steady interval, cut to the 400 ms left; and the try after it, which is unreachable.
+    // The connect; the dial at once when the bridge is found gone; three steady tries; and one
+    // that is unreachable.
     let plan = [
-        &["broker-lost-after-1", "broker-stopped", "broker-stopped"][..],
+        &["broker-lost-after-1"][..],
+        &["broker-stopped"; 4][..],
         &["unreachable"; 40][..],
     ]
     .concat();
     let f = fixture("broker-down-then-unreachable", &plan, timing).await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
     let root = f.root.clone();
-    until(async || spawns(&root) == 4).await;
-    tokio::time::sleep(Duration::from_millis(800)).await;
-    assert_eq!(
-        spawns(&f.root),
-        4,
-        "no dial after the schedule's time ran out"
-    );
-    assert!(
-        !f.manager.redial_pending(CONNECTION_ID),
-        "the schedule ended and disarmed itself"
-    );
+    until(async || spawns(&root) == 6).await;
+    // The shortest gap jitter allows is 1.6 s.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert_eq!(spawns(&f.root), 6, "the gap is kept");
+    assert!(owed(&f.manager));
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
 }
 
@@ -2419,8 +2467,8 @@ async fn a_request_while_a_long_redial_is_owed_says_how_long() {
     }
     let f = fixture(
         "request-reconnecting-long",
-        &["drop-after-1", "unreachable", "serve"],
-        request_finds(Duration::from_secs(90)),
+        &["drop-after-1", "unreachable", "unreachable", "serve"],
+        patient(request_finds(Duration::from_secs(90))),
     )
     .await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
@@ -2428,19 +2476,8 @@ async fn a_request_while_a_long_redial_is_owed_says_how_long() {
         .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
         .await
         .unwrap_err();
-    let root = f.root.clone();
-    until(async || spawns(&root) == 2).await;
-    let manager = Arc::clone(&f.manager);
-    until(async || !manager.transports.lock().await.contains_key(CONNECTION_ID)).await;
-    // The immediate dial has failed and the schedule waits its gap. While that dial is still
-    // under way the wait is "a moment", which is true then.
-    let manager = Arc::clone(&f.manager);
-    until(async || {
-        manager
-            .next_redial_in(CONNECTION_ID)
-            .is_some_and(|wait| wait > Duration::from_secs(10))
-    })
-    .await;
+    until_the_next_try_waits(&f.manager).await;
+    // It brings one dial forward, which fails too, and the wait is the gap after that.
     let error = f
         .manager
         .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
@@ -2461,7 +2498,8 @@ async fn a_request_while_a_long_redial_is_owed_says_how_long() {
         .unwrap()
         .parse()
         .unwrap();
-    assert!((80..=90).contains(&seconds), "{seconds}");
+    // 90 s, give or take a fifth.
+    assert!((70..=108).contains(&seconds), "{seconds}");
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
 }
 
@@ -2484,22 +2522,8 @@ fn the_reconnecting_sentence_names_a_wait_longer_than_a_moment() {
     );
 }
 
-// The three W2-DMN-6 tests below depend on how long a dial takes. A drop found less than the
-// first retry gap after the daemon's own dial waits the gap; one found later is rightly dialled at
-// once, since the daemon's own dials only have to be the gap apart. Each `ssh` the fixture spawns
-// is a shell script that forks for most lines it reads, and a dial with the request or two around
-// it took from 0.3 s to 51 s, depending on how loaded the machine was. So no fixed gap makes a dial
-// "fresh" when its drop is found. These tests choose the gap from what they measure instead, and
-// never count spawns while a dial may be on its way.
-
-/// The gap the two tight-loop tests start from. Each one doubles it while the machine is too
-/// slow for a dial and its drop to fit inside it ([`until_a_dial_is_held_back`]), up to
-/// [`LAST_OWN_DIAL_GAP`].
-const FIRST_OWN_DIAL_GAP: Duration = Duration::from_secs(4);
-
-/// The largest gap [`until_a_dial_is_held_back`] gives the daemon: a machine on which a dial
-/// and its drop take longer than this fails the test rather than waiting any longer.
-const LAST_OWN_DIAL_GAP: Duration = Duration::from_secs(256);
+/// The gap the tight-loop tests keep.
+const OWN_DIAL_GAP: Duration = Duration::from_secs(4);
 
 /// Wait up to `limit` for `condition`; `what` names it if it never holds.
 async fn until_within(limit: Duration, what: &str, mut condition: impl AsyncFnMut() -> bool) {
@@ -2523,117 +2547,50 @@ async fn until_the_bridge_has_ended(manager: &CrewManager) {
     .await;
 }
 
-/// When the daemon last dialled the fixture's connection by itself, if it has.
-fn last_own_dial(manager: &CrewManager) -> Option<std::time::SystemTime> {
-    manager
-        .own_dials
-        .lock()
-        .unwrap()
-        .get(CONNECTION_ID)
-        .copied()
+/// When the daemon last dialled the fixture's connection by itself, since 1970, if it has.
+fn last_own_dial(manager: &CrewManager) -> Option<Duration> {
+    manager.keeper.get()?.last_dial(CONNECTION_ID)
 }
 
-/// Whether the daemon is holding back its next dial of the fixture's connection: no bridge is
-/// up, and the retries are armed with their next try at least `margin` away. Nothing is being
-/// dialled while this holds, so spawns counted then are not racing a dial on its way.
-async fn held_back(manager: &CrewManager, margin: Duration) -> bool {
-    !manager.transports.lock().await.contains_key(CONNECTION_ID)
-        && manager
-            .next_redial_in(CONNECTION_ID)
-            .is_some_and(|next| next >= margin)
-}
-
-/// For the two tight-loop tests, whose every bridge breaks right after it is dialled: follow the
-/// daemon from its first own dial until it holds a dial back, and return the gap it held for and
-/// the own dial it held back after. The fixture starts at [`FIRST_OWN_DIAL_GAP`], and `timing`
-/// gives the fixture's timing for any gap.
-///
-/// Each drop is found right after the daemon's own dial. When the dial and its drop took longer
-/// than the gap, the daemon dials again at once; that dial is checked against the rule that the
-/// daemon's own dials are at least the gap apart, and the gap is doubled. A drop that comes inside
-/// the gap is held back.
-async fn until_a_dial_is_held_back(
-    f: &Fixture,
-    timing: impl Fn(Duration) -> KeepaliveTiming,
-) -> (Duration, std::time::SystemTime) {
-    let manager = &f.manager;
-    until_within(
-        Duration::from_secs(60),
-        "the daemon's own dial",
-        async || last_own_dial(manager).is_some(),
-    )
+/// Wait until the daemon holds back its next dial of the fixture's connection. Nothing is being
+/// dialled then, so spawns counted are not racing a dial on its way.
+async fn until_the_next_try_waits(manager: &CrewManager) {
+    until_within(Duration::from_secs(60), "a dial held back", async || {
+        !manager.transports.lock().await.contains_key(CONNECTION_ID)
+            && next_try_in(manager).is_some_and(|next| next > Duration::from_secs(1))
+    })
     .await;
-    let mut last = last_own_dial(manager).unwrap();
-    let mut gap = FIRST_OWN_DIAL_GAP;
-    // The smallest gap the daemon can have judged the latest drop by: a doubled gap may only
-    // reach it after that drop was found.
-    let mut judged_by = gap;
-    loop {
-        let mut again = None;
-        until_within(
-            gap + Duration::from_secs(60),
-            "a dial held back, or another own dial",
-            async || {
-                again = last_own_dial(manager).filter(|at| *at != last);
-                again.is_some() || held_back(manager, judged_by / 2).await
-            },
-        )
-        .await;
-        let Some(at) = again else {
-            return (judged_by, last);
-        };
-        let apart = at.duration_since(last).unwrap_or_default();
-        assert!(
-            apart >= judged_by,
-            "the daemon dialled again {apart:?} after its own dial, inside the {judged_by:?} gap"
-        );
-        assert!(
-            gap < LAST_OWN_DIAL_GAP,
-            "no drop was held back, with dials {apart:?} apart"
-        );
-        last = at;
-        judged_by = gap;
-        gap *= 2;
-        manager.set_keepalive_timing(timing(gap));
-    }
 }
 
-/// The end of both tight-loop tests below, once the daemon has dialled a dropped bridge by
-/// itself. A drop so soon after the daemon's own dial waits the gap: no bridge is up, the next
-/// try is due no sooner than the gap after that own dial, and nothing is dialled for half of the
-/// wait. A Disconnect then ends the retries: nothing is dialled past the time the next try was
-/// due.
-async fn held_back_then_stopped_by_a_disconnect(
-    f: &Fixture,
-    timing: impl Fn(Duration) -> KeepaliveTiming,
-) {
-    let (gap, own_dial) = until_a_dial_is_held_back(f, timing).await;
-    let due = f
-        .manager
-        .next_redial_in(CONNECTION_ID)
-        .expect("the retries are armed");
-    let next_try = std::time::SystemTime::now() + due;
-    let after_the_dial = next_try.duration_since(own_dial).unwrap_or_default();
+/// The end of both tight-loop tests below, whose every bridge breaks right after it is dialled,
+/// and which wait [`OWN_DIAL_GAP`]. The first drop is dialled at once. The next one, of the
+/// bridge the daemon dialled itself, waits: the next try is due no sooner than the gap after
+/// that own dial, and nothing is dialled for half of the wait. A Disconnect then ends the
+/// retries: nothing is dialled past the time the next try was due.
+async fn held_back_then_stopped_by_a_disconnect(f: &Fixture) {
+    until_the_next_try_waits(&f.manager).await;
+    let own_dial = last_own_dial(&f.manager).expect("the daemon dialled by itself");
+    let due = next_try_in(&f.manager).expect("the next try waits");
+    let next_try = std::time::UNIX_EPOCH.elapsed().unwrap() + due;
+    let after_the_dial = next_try.saturating_sub(own_dial);
+    // A little less, for the time between the two readings of the clock.
     assert!(
-        after_the_dial >= gap,
-        "the next try is due {after_the_dial:?} after the daemon's own dial, inside the {gap:?} gap"
+        after_the_dial + Duration::from_millis(10) >= OWN_DIAL_GAP,
+        "the next try is due {after_the_dial:?} after the daemon's own dial"
     );
-    let dialled = spawns(&f.root);
+    assert_eq!(spawns(&f.root), 2, "one dial at once, and no more");
     tokio::time::sleep(due / 2).await;
     assert_eq!(
         (spawns(&f.root), last_own_dial(&f.manager)),
-        (dialled, Some(own_dial)),
+        (2, Some(own_dial)),
         "nothing dialled while the next try is held back"
     );
-    let due = f
-        .manager
-        .next_redial_in(CONNECTION_ID)
-        .expect("the retries are still armed");
+    let due = next_try_in(&f.manager).expect("the next try still waits");
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
     tokio::time::sleep(due + Duration::from_secs(1)).await;
     assert_eq!(
         (spawns(&f.root), last_own_dial(&f.manager)),
-        (dialled, Some(own_dial)),
+        (2, Some(own_dial)),
         "nothing after a Disconnect"
     );
 }
@@ -2649,7 +2606,7 @@ async fn a_bridge_that_breaks_after_every_connect_is_never_dialled_in_a_tight_lo
         return;
     }
     let plan = [&["drop-after-3"][..], &["drop-after-1"; 60][..]].concat();
-    let f = fixture("request-flapping", &plan, request_finds(FIRST_OWN_DIAL_GAP)).await;
+    let f = fixture("request-flapping", &plan, request_finds(OWN_DIAL_GAP)).await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
     // A member: the workspace accepted a signed request, so every dial is followed by a
     // membership check.
@@ -2663,29 +2620,28 @@ async fn a_bridge_that_breaks_after_every_connect_is_never_dialled_in_a_tight_lo
         .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
         .await
         .unwrap_err();
-    held_back_then_stopped_by_a_disconnect(&f, request_finds).await;
+    held_back_then_stopped_by_a_disconnect(&f).await;
 }
 
 /// W2-DMN-6 (review): a request that finds a bridge ended right after the daemon dialled it
-/// does not dial it again at once. The bridge is retired, the retries are armed, and the request
-/// is told the connection is coming back, with nothing sent; the connection comes back after the
-/// first gap, and not before.
+/// brings no dial at once. The bridge is retired, the next try waits, and the request is told the
+/// connection is coming back, with nothing sent; the connection comes back after the first gap,
+/// and not before.
 ///
 /// "Right after" is set up rather than assumed. The gap is chosen once the daemon's dial and
-/// the request it carried are done: the time since just before the dial, plus the time the next
-/// request is allowed to take to find the bridge ended. So the dial is younger than the gap at
-/// that moment, however long it took.
+/// the request it carried are done: the time since just before the dial, plus more than the next
+/// request waits. So the dial is younger than the gap at that moment, however long it took.
 #[tokio::test]
 async fn a_request_that_finds_a_fresh_redial_ended_waits_the_gap() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
         return;
     }
-    // The second request writes nothing and starts no process before it finds the bridge ended.
-    const ALLOWED: Duration = Duration::from_secs(5);
+    // More than twice what the second request waits for a dial.
+    const ALLOWED: Duration = Duration::from_secs(10);
     let f = fixture(
         "request-finds-fresh-redial-ended",
         &["end-after-1", "end-after-3", "serve"],
-        request_finds(FIRST_OWN_DIAL_GAP),
+        patient(request_finds(OWN_DIAL_GAP)),
     )
     .await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
@@ -2700,44 +2656,33 @@ async fn a_request_that_finds_a_fresh_redial_ended_waits_the_gap() {
     assert_eq!(spawns(&f.root), 2);
     until_the_bridge_has_ended(&f.manager).await;
     let asked = requests(&f.root).len();
-    let before_second = Instant::now();
-    let gap = before_second.duration_since(before_dial) + ALLOWED;
+    let gap = before_dial.elapsed() + ALLOWED;
     f.manager.set_keepalive_timing(request_finds(gap));
-    let answer = f
+    let error = f
         .manager
         .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
-        .await;
-    let took = before_second.elapsed();
-    // A slow answer that is right is still right: the time only explains a request that was
-    // carried, which a request taking longer than allowed could rightly be.
-    let error = match answer {
-        Ok(value) => panic!(
-            "the request was carried ({value}) after {took:?}; the test allowed {ALLOWED:?} \
-             for it to find the bridge ended while the dial was fresh"
-        ),
-        Err(error) => error,
-    };
+        .await
+        .unwrap_err();
     let typed = super::CrewRefusal::find(&error).expect("typed");
     assert_eq!(typed.code(), "crew_reconnecting", "{error}");
     assert_eq!(spawns(&f.root), 2, "not dialled again at once");
     assert_eq!(requests(&f.root).len(), asked, "nothing written");
     let root = f.root.clone();
     let manager = Arc::clone(&f.manager);
-    // The schedule is disarmed just after the status reads connected, so it is waited for too.
     until_within(
-        gap + Duration::from_secs(60),
-        "the connection coming back, with no retries left armed",
+        gap * 2 + Duration::from_secs(60),
+        "the connection coming back, with nothing left owed",
         async || {
             spawns(&root) == 3
                 && status(&manager).await == ("connected".to_owned(), None)
-                && manager.idle_redial.lock().unwrap().is_empty()
+                && !owed(&manager)
         },
     )
     .await;
-    let waited = before_second.elapsed();
+    let waited = before_dial.elapsed();
     assert!(
         waited >= gap,
-        "dialled again {waited:?} after the request, inside the {gap:?} gap"
+        "dialled again {waited:?} after the daemon's own dial, inside the {gap:?} gap"
     );
 }
 
@@ -2750,21 +2695,16 @@ async fn a_bridge_that_ends_after_every_connect_is_never_dialled_in_a_tight_loop
     if !crate::test_sandbox::in_a_process_of_its_own() {
         return;
     }
-    let timing = |gap| KeepaliveTiming {
+    let timing = KeepaliveTiming {
         ended_check: Duration::from_millis(40),
-        retry_delays: [gap; 3],
+        retry_delays: [OWN_DIAL_GAP; 3],
         ..quiet()
     };
-    let f = fixture(
-        "ended-flapping",
-        &["end-after-1"; 60],
-        timing(FIRST_OWN_DIAL_GAP),
-    )
-    .await;
+    let f = fixture("ended-flapping", &["end-after-1"; 60], timing).await;
     // The keepalive finds the connect's bridge ended and dials at once: the daemon had not
     // dialled this connection itself. Every drop after that comes right after one of its own.
     f.manager.connect(CONNECTION_ID).await.unwrap();
-    held_back_then_stopped_by_a_disconnect(&f, timing).await;
+    held_back_then_stopped_by_a_disconnect(&f).await;
 }
 
 /// W2-DMN-7: a request that could have changed something, lost with its frame written, is an
@@ -2830,7 +2770,10 @@ async fn a_disconnect_stops_the_retries_a_request_armed() {
     let f = fixture(
         "request-finds-disconnect",
         &["end-after-1", "unreachable", "serve"],
-        request_finds(Duration::from_millis(400)),
+        KeepaliveTiming {
+            request_wait: Duration::from_millis(500),
+            ..request_finds(Duration::from_secs(2))
+        },
     )
     .await;
     connect_then_lose_the_bridge(&f).await;
@@ -2838,13 +2781,13 @@ async fn a_disconnect_stops_the_retries_a_request_armed() {
         .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
         .await
         .unwrap_err();
+    until_the_next_try_waits(&f.manager).await;
     assert_eq!(spawns(&f.root), 2);
-    assert!(!f.manager.idle_redial.lock().unwrap().is_empty(), "armed");
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    tokio::time::sleep(Duration::from_millis(3000)).await;
     assert_eq!(spawns(&f.root), 2, "no retry after a Disconnect");
     assert_eq!(status(&f.manager).await.0, "disconnected");
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    assert!(!owed(&f.manager));
 }
 
 /// Q4-01: a request's re-dial that fails for a reason only a person can fix arms nothing.
@@ -2864,7 +2807,7 @@ async fn a_request_s_redial_that_needs_sign_in_schedules_nothing() {
         .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
         .await
         .unwrap_err();
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    assert!(!owed(&f.manager));
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(spawns(&f.root), 2, "no retry: only a person can sign in");
     let (state, error) = status(&f.manager).await;
@@ -2895,7 +2838,7 @@ async fn a_connect_that_fails_for_a_network_reason_keeps_trying_by_itself() {
     let manager = Arc::clone(&f.manager);
     until(async || spawns(&root) == 3 && status(&manager).await == ("connected".to_owned(), None))
         .await;
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    until(async || !owed(&manager)).await;
     drop(f);
 
     let f = fixture(
@@ -2907,21 +2850,25 @@ async fn a_connect_that_fails_for_a_network_reason_keeps_trying_by_itself() {
     f.manager.connect(CONNECTION_ID).await.unwrap_err();
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(spawns(&f.root), 1, "only a person can sign in");
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    assert!(!owed(&f.manager));
 }
 
 /// Q4-01: two finders of one drop (a request, then a person's Connect) run one schedule: the
-/// second arming replaces the first, which stops at its next try.
+/// tries that follow are the gap apart.
 #[tokio::test]
 async fn two_finders_of_one_drop_run_one_schedule() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
         return;
     }
-    let plan = [&["end-after-1"][..], &["unreachable"; 12][..]].concat();
+    const GAP: Duration = Duration::from_secs(1);
+    let plan = [&["end-after-1"][..], &["unreachable"; 30][..]].concat();
     let f = fixture(
         "two-finders",
         &plan,
-        request_finds(Duration::from_millis(300)),
+        KeepaliveTiming {
+            request_wait: Duration::from_millis(200),
+            ..request_finds(GAP)
+        },
     )
     .await;
     connect_then_lose_the_bridge(&f).await;
@@ -2930,19 +2877,32 @@ async fn two_finders_of_one_drop_run_one_schedule() {
         .await
         .unwrap_err();
     f.manager.connect(CONNECTION_ID).await.unwrap_err();
-    assert_eq!(spawns(&f.root), 3);
-    let root = f.root.clone();
-    // The Connect's three retries, and none of the request's.
-    until(async || spawns(&root) == 6).await;
-    tokio::time::sleep(Duration::from_millis(900)).await;
-    assert_eq!(spawns(&f.root), 6, "one schedule, not two");
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    let mut last = last_own_dial(&f.manager);
+    let mut apart = Vec::new();
+    while apart.len() < 3 {
+        until_within(Duration::from_secs(60), "the next own dial", async || {
+            last_own_dial(&f.manager) != last
+        })
+        .await;
+        let next = last_own_dial(&f.manager);
+        // The first of them follows the person's failed Connect, not an own dial.
+        if let (Some(next), Some(last)) = (next, last) {
+            apart.push(next.saturating_sub(last));
+        }
+        last = next;
+    }
+    assert!(
+        apart[1..].iter().all(|apart| *apart >= GAP.mul_f64(0.8)),
+        "one schedule, not two: {apart:?}"
+    );
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
 }
 
-/// Q4-01 keeps Q3-12: a device the workspace no longer knows is never dialled again by
-/// itself, whoever meets the network down afterwards; a person's Connect still dials once.
+/// Q4-01 keeps Q3-12: a device the workspace no longer knows is never dialled again by itself.
+/// A person's Connect asks for it again, and is then kept trying as any other: the workspace may
+/// know this computer again.
 #[tokio::test]
-async fn a_revoked_device_is_never_scheduled() {
+async fn a_revoked_device_is_dialled_again_only_after_a_connect() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
         return;
     }
@@ -2962,18 +2922,20 @@ async fn a_revoked_device_is_never_scheduled() {
         .await
         .unwrap_err();
     assert!(membership_ended(&f.manager).await);
+    assert!(!owed(&f.manager));
     // A request finds no bridge and dials nothing.
     f.manager
         .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
         .await
         .unwrap_err();
-    assert_eq!(spawns(&f.root), 1);
-    // A person's Connect meets the network down: nothing is armed after it.
-    f.manager.connect(CONNECTION_ID).await.unwrap_err();
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
     tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(spawns(&f.root), 2, "never dialled again by itself");
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    assert_eq!(spawns(&f.root), 1, "never dialled again by itself");
+
+    f.manager.connect(CONNECTION_ID).await.unwrap_err();
+    let root = f.root.clone();
+    let manager = Arc::clone(&f.manager);
+    until(async || spawns(&root) == 3 && status(&manager).await == ("connected".to_owned(), None))
+        .await;
 }
 
 /// Q4-08: a bridge whose `ssh` exited is noticed between ticks, from local process state
@@ -3044,14 +3006,11 @@ async fn a_workspace_server_that_restarts_is_reconnected_by_itself() {
     let saved = status(&f.manager).await.1.expect("why it is down");
     assert!(saved.starts_with("Crew SSH failure ["), "{saved}");
     assert!(!saved.contains("Submitted operation"), "{saved}");
-    assert!(
-        !f.manager.idle_redial.lock().unwrap().is_empty(),
-        "the retries are armed"
-    );
+    assert!(owed(&f.manager), "it is tried again");
     let root = f.root.clone();
     until(async || spawns(&root) == 4 && status(&manager).await == ("connected".to_owned(), None))
         .await;
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    until(async || !owed(&manager)).await;
     assert_eq!(error_code(&f.manager).await, None);
 }
 
@@ -3084,7 +3043,7 @@ async fn a_request_or_connect_that_meets_no_workspace_server_keeps_trying() {
     let manager = Arc::clone(&f.manager);
     until(async || spawns(&root) == 3 && status(&manager).await == ("connected".to_owned(), None))
         .await;
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    until(async || !owed(&manager)).await;
     assert!(
         !requests(&f.root)
             .iter()
@@ -3109,7 +3068,7 @@ async fn a_request_or_connect_that_meets_no_workspace_server_keeps_trying() {
     let manager = Arc::clone(&f.manager);
     until(async || spawns(&root) == 2 && status(&manager).await == ("connected".to_owned(), None))
         .await;
-    assert!(f.manager.idle_redial.lock().unwrap().is_empty());
+    until(async || !owed(&manager)).await;
 }
 
 #[test]
@@ -3161,17 +3120,14 @@ fn the_default_pace_keeps_every_gap_well_inside_the_brokers_timeout() {
     // Never a tight loop: every retry waits, and each waits longer than the last.
     assert!(timing.retry_delays[0] >= Duration::from_secs(10));
     assert!(timing.retry_delays.windows(2).all(|pair| pair[0] < pair[1]));
-    // Q3-11: then every 5 minutes for an hour, never faster than the last quick retry.
+    // Q3-11: then every 5 minutes, without end, never faster than the last quick retry.
     assert_eq!(timing.late_retry_every, Duration::from_secs(300));
-    assert_eq!(timing.late_retry_for, Duration::from_secs(3600));
     assert!(timing.late_retry_every > timing.retry_delays[2]);
     // Q4-08: an ended bridge is looked for every few seconds between ticks.
     assert_eq!(timing.ended_check, Duration::from_secs(5));
     assert!(timing.ended_check < timing.tick);
-    let gaps: Vec<Duration> = timing.redial_gaps().collect();
-    assert_eq!(gaps.len(), 3 + 12);
-    assert_eq!(gaps[..3], timing.retry_delays);
-    assert!(gaps[3..].iter().all(|gap| *gap == timing.late_retry_every));
+    // A person at the window never waits long for a request.
+    assert_eq!(timing.request_wait, Duration::from_secs(4));
     // The broker's own timeout is the number this pace is measured against.
     let broker = include_str!("../../../biorouter-crew/src/broker.rs");
     assert!(broker.contains("set_read_timeout(Some(Duration::from_secs(300)))"));
@@ -4769,7 +4725,7 @@ async fn a_bridge_that_finds_its_workspace_deleted_is_never_dialled_again() {
         .await;
     assert!(f.manager.workspace_deleted(CONNECTION_ID));
     assert_eq!(error_code(&f.manager).await, Some("crew_workspace_deleted"));
-    assert!(!f.manager.redial_pending(CONNECTION_ID), "no retries armed");
+    until(async || !owed(&manager)).await;
     assert_eq!(spawns(&f.root), 2);
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(spawns(&f.root), 2, "never dialled again by itself");
@@ -4783,7 +4739,7 @@ async fn a_bridge_that_finds_its_workspace_deleted_is_never_dialled_again() {
     let refused = f.manager.connect(CONNECTION_ID).await.unwrap_err();
     assert_deleted_refusal(&refused);
     assert_eq!(spawns(&f.root), 2, "nor by a request or a person's Connect");
-    assert!(!f.manager.redial_pending(CONNECTION_ID));
+    assert!(!owed(&f.manager));
 }
 
 /// L7: a member who was offline while the host deleted the workspace learns it at their next
@@ -4809,7 +4765,7 @@ async fn an_offline_member_learns_the_workspace_was_deleted_at_the_next_connect(
          door does: {refused:?}"
     );
     assert!(f.manager.workspace_deleted(CONNECTION_ID));
-    assert!(!f.manager.redial_pending(CONNECTION_ID), "nothing to retry");
+    assert!(!owed(&f.manager), "nothing to retry");
     tokio::time::sleep(Duration::from_millis(400)).await;
     assert_eq!(spawns(&f.root), 1);
     let refused = f
@@ -5039,4 +4995,289 @@ async fn a_redial_reports_a_device_added_while_the_bridge_was_down() {
         "{redialled:?}"
     );
     assert_eq!(status(&f.manager).await, ("connected".into(), None));
+}
+
+/// The pid of spawn `n`, once it hangs (see `hang-before-auth`).
+async fn hung(root: &Path, n: usize) -> i32 {
+    let file = root.join(format!("hung-{n}"));
+    let mut pid = None;
+    until(async || {
+        pid = fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok());
+        pid.is_some()
+    })
+    .await;
+    pid.unwrap()
+}
+
+fn runs(pid: i32) -> bool {
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+/// `answer`, which must come within `limit`: at once for what waits on no network, four seconds
+/// and a little for a request, and in no case a dial's or a check's own 45 s.
+async fn within<T>(limit: Duration, what: &str, answer: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(limit, answer)
+        .await
+        .unwrap_or_else(|_| panic!("{what} took longer than {limit:?}"))
+}
+
+const AT_ONCE: Duration = Duration::from_secs(3);
+const A_REQUEST: Duration = Duration::from_secs(8);
+
+/// The refusal of a request while its connection is dialled: nothing was sent.
+fn assert_reconnecting(error: &anyhow::Error) {
+    let refused = CrewRefusal::find(error).unwrap_or_else(|| panic!("typed: {error:#}"));
+    assert_eq!(refused.code(), refusal::RECONNECTING, "{error:#}");
+}
+
+/// The saved connection under another name, as the edit window sends it.
+async fn renamed(f: &Fixture) -> SaveConnection {
+    let c = f.manager.connection(CONNECTION_ID).await.unwrap();
+    SaveConnection {
+        preparation_id: None,
+        name: "renamed".into(),
+        ssh_target: c.ssh_target,
+        port: c.port,
+        identity_file: c.identity_file,
+        proxy_jump: c.proxy_jump,
+        socket_path: c.socket_path,
+        owner_uid: c.owner_uid,
+        workspace_id: c.workspace_id,
+        workspace_public_key: c.workspace_public_key,
+        remote_root: c.remote_root,
+        remote_execution: c.remote_execution,
+        remote_access: c.remote_access,
+        cluster_connection_id: Some(c.cluster_connection_id),
+        mode: c.mode,
+        institution_id: c.institution_id,
+    }
+}
+
+/// A dropped bridge is retired before it is dialled again, so a list says at once that the
+/// workspace is not connected, however long the dial takes.
+#[tokio::test]
+async fn a_list_answers_while_a_dial_hangs() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = fixture(
+        "list-while-dialling",
+        &["drop-after-1", "hang-before-auth"],
+        fast(Duration::from_millis(60)),
+    )
+    .await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    hung(&f.root, 2).await;
+    for _ in 0..5 {
+        let listed = within(AT_ONCE, "the list", f.manager.list()).await;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].status, "disconnected", "it is not connected now");
+        assert!(listed[0].last_error.is_some(), "and says what happened");
+    }
+}
+
+#[tokio::test]
+async fn a_signed_request_never_waits_for_a_dial() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = fixture(
+        "request-while-dialling",
+        &["drop-after-1", "hang-before-auth"],
+        fast(Duration::from_millis(60)),
+    )
+    .await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    hung(&f.root, 2).await;
+    let before = requests(&f.root).len();
+    let error = within(
+        A_REQUEST,
+        "the request",
+        f.manager
+            .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None),
+    )
+    .await
+    .unwrap_err();
+    assert_reconnecting(&error);
+    assert_eq!(requests(&f.root).len(), before, "nothing was sent");
+}
+
+/// The bridge is still there and says nothing, as after a sleep. A request never checks it
+/// itself: it waits a moment for the keepalive's check, then says that Crew is reconnecting.
+#[tokio::test]
+async fn a_request_on_a_frozen_bridge_answers_in_four_seconds() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = KeepaliveTiming {
+        request_wait: KeepaliveTiming::default().request_wait,
+        ..slept()
+    };
+    let f = fixture("frozen-bridge", &["freeze-after-1"], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    // The second one meets the first one's check, and waits no longer for it.
+    for _ in 0..2 {
+        let error = within(
+            A_REQUEST,
+            "the request",
+            f.manager
+                .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None),
+        )
+        .await
+        .unwrap_err();
+        assert_reconnecting(&error);
+    }
+    assert_eq!(
+        methods_on(&f.root, 1),
+        ["hello", "hello"],
+        "one check, and no request"
+    );
+}
+
+#[tokio::test]
+async fn a_disconnect_ends_a_hanging_dial_at_once() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = fixture(
+        "disconnect-while-dialling",
+        &["drop-after-1", "hang-before-auth"],
+        fast(Duration::from_millis(60)),
+    )
+    .await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    let dial = hung(&f.root, 2).await;
+    within(AT_ONCE, "Disconnect", f.manager.disconnect(CONNECTION_ID))
+        .await
+        .unwrap();
+    until(async || !runs(dial)).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(spawns(&f.root), 2, "and nothing dials it again");
+    assert_eq!(status(&f.manager).await.0, "disconnected");
+}
+
+/// A sign-in window has the connection to itself: the daemon's dial ends, and none begins until
+/// the window is closed.
+#[tokio::test]
+async fn opening_a_sign_in_cancels_the_background_dial() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = sign_in_fixture(
+        "sign-in-while-dialling",
+        &["drop-after-1", "hang-before-auth", "serve"],
+        fast(Duration::from_millis(60)),
+    )
+    .await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    let dial = hung(&f.root, 2).await;
+    let [request, controller] = [(); 2].map(|()| uuid::Uuid::new_v4().to_string());
+    let session = within(
+        AT_ONCE,
+        "opening the sign-in",
+        authentication::prepare(CONNECTION_ID, &request, &controller, 80, 24),
+    )
+    .await
+    .unwrap();
+    until(async || !runs(dial)).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(spawns(&f.root), 2, "no dial beside the window");
+    // Closed without signing in: the workspace is still wanted.
+    authentication::detach(&session.authentication_id, &controller)
+        .await
+        .unwrap();
+    until(async || status(&f.manager).await.0 == "connected").await;
+    assert_eq!(spawns(&f.root), 3);
+}
+
+/// The person's Connect goes first, and what the daemon's own dial would still have said about
+/// this connection no longer counts.
+#[tokio::test]
+async fn a_late_failure_after_a_connect_changes_nothing() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = fixture(
+        "late-failure",
+        &["drop-after-1", "hang-before-auth", "serve"],
+        fast(Duration::from_millis(60)),
+    )
+    .await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    let dial = hung(&f.root, 2).await;
+    within(AT_ONCE, "Connect", f.manager.connect(CONNECTION_ID))
+        .await
+        .unwrap();
+    until(async || !runs(dial)).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(status(&f.manager).await, ("connected".into(), None));
+    assert_eq!(spawns(&f.root), 3, "the person's bridge is the one kept");
+}
+
+/// A save, a setup's save and a sign-in each connect at their end. When that connect fails for a
+/// passing reason, the daemon goes on trying, as after a Connect.
+#[tokio::test]
+async fn a_failed_save_setup_or_handoff_is_followed_by_a_try() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let mut never = Vec::new();
+    // The hand-off first: the one manager of this process keeps the folder it was made with.
+    for what in ["handoff", "save", "setup"] {
+        let (f, dials) = if what == "handoff" {
+            let f = sign_in_fixture("failed-handoff", &["unreachable", "serve"], timing).await;
+            let error = sign_in(CONNECTION_ID).await.unwrap_err();
+            assert!(error.is::<authentication::HandoffFailed>(), "{error:?}");
+            (f, 2)
+        } else {
+            let plan = ["serve", "unreachable", "serve"];
+            let f = fixture(&format!("failed-{what}"), &plan, timing).await;
+            // A save checks the server group's ID, which the other tests never need.
+            f.manager.registry.lock().await.connections[0].cluster_connection_id =
+                uuid::Uuid::new_v4().to_string();
+            f.manager.connect(CONNECTION_ID).await.unwrap();
+            let saved = if what == "save" {
+                f.manager.update(CONNECTION_ID, renamed(&f).await).await
+            } else {
+                let input = renamed(&f).await;
+                f.manager.save_keeping_master(CONNECTION_ID, input).await
+            };
+            assert_eq!(saved.unwrap().status, "disconnected", "{what}");
+            (f, 3)
+        };
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while status(&f.manager).await != ("connected".into(), None) {
+            if tokio::time::Instant::now() > deadline {
+                let keeper = f.manager.keeper.get();
+                let link = keeper.map(|keeper| keeper.view(CONNECTION_ID));
+                never.push((what, status(&f.manager).await, link, spawns(&f.root)));
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(spawns(&f.root) <= dials, "{what}");
+    }
+    assert!(
+        never.is_empty(),
+        "never tried again after a failed {never:?}"
+    );
+}
+
+/// Sign in to `id` through its window, as a person would, until Crew has taken the sign-in over
+/// or could not.
+async fn sign_in(id: &str) -> Result<()> {
+    let [request, controller] = [(); 2].map(|()| uuid::Uuid::new_v4().to_string());
+    let session = authentication::prepare(id, &request, &controller, 80, 24).await?;
+    let _output = authentication::attach(&session.authentication_id, &controller).await?;
+    for _ in 0..200 {
+        if authentication::handoff(&session.authentication_id, &controller).await? {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the sign-in was never taken over");
 }

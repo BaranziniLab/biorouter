@@ -4,6 +4,7 @@ pub mod changes;
 mod consent;
 mod credentials;
 mod devices;
+mod dial;
 mod freshness;
 pub use consent::{PersonRead, PersonReadRow};
 pub use devices::{added_via_words, NewDevice};
@@ -37,8 +38,6 @@ pub use setup::{
     SetupWorkspaceScan, SetupWorkspaceState, SetupWorkspacesUnlisted,
 };
 mod keepalive;
-// The connect paths hand their dials over to it next.
-#[allow(dead_code)]
 mod keeper;
 mod local_host;
 mod revocation;
@@ -68,8 +67,6 @@ pub use institution::{refusal_details as institution_refusal_details, AFFILIATIO
 pub use refusal::CrewRefusal;
 mod ssh_policy;
 pub use ssh_policy::SshPolicyRefused;
-// Nothing dials by it yet: the connect paths take it up next.
-#[allow(dead_code)]
 mod stay_connected;
 #[cfg(test)]
 #[path = "stay_connected_tests.rs"]
@@ -81,6 +78,7 @@ use crate::{privacy::CallCapability, providers::base::Provider};
 use anyhow::{ensure, Result};
 use chrono::{DateTime, Datelike, Offset, TimeZone};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use keepalive::LiveBridge;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -1298,17 +1296,16 @@ pub struct CrewManager {
     this: std::sync::OnceLock<std::sync::Weak<CrewManager>>,
     /// How often an idle bridge is kept alive, and how a dropped one is dialled again.
     keepalive: StdMutex<keepalive::KeepaliveTiming>,
-    /// Connections whose bridge dropped while idle and whose re-dial may be tried again,
-    /// each with the token of the attempt that armed it. A person's Connect or Disconnect
-    /// (any connect or disconnect) clears it, so a retry never undoes what someone chose.
-    idle_redial: StdMutex<HashMap<String, u64>>,
-    /// When the daemon last dialled each connection by itself (a re-dial, never a person's
-    /// Connect), by the wall clock, so a bridge that breaks again right after it is not dialled
-    /// at once a second time (W2-DMN-6); see `keepalive.rs`.
-    own_dials: StdMutex<HashMap<String, std::time::SystemTime>>,
-    /// When the armed re-dial schedule of each connection (by its token) dials next, by the wall
-    /// clock, so a request refused meanwhile can say how long the wait is (T3-BE-16).
-    next_redial: StdMutex<HashMap<String, (u64, std::time::SystemTime)>>,
+    /// Which connections the person wants connected, on this computer.
+    choices: Arc<stay_connected::StayConnected>,
+    /// Held while a choice is made and saved, so that two made at once are saved in order.
+    choosing: Arc<Mutex<()>>,
+    /// Dials what the person wants and is not connected; see `keeper.rs` and `dial.rs`.
+    keeper: std::sync::OnceLock<Arc<keeper::Keeper>>,
+    #[cfg(test)]
+    keepers_runtime: std::sync::OnceLock<tokio::runtime::Handle>,
+    /// Connections whose bridge is being checked now, which may take as long as a request.
+    checking: StdMutex<HashSet<String>>,
     /// Connections whose device the workspace accepted a person-signed request from in this
     /// process (Q3-12). Only these can have a membership that *ended*: a device the workspace
     /// never knew is one still joining, which keeps its bridge (see `keepalive.rs`).
@@ -1445,6 +1442,8 @@ pub fn manager() -> Result<Arc<CrewManager>> {
         return Ok(manager.clone());
     }
     let manager = CrewManager::shared(path.clone())?;
+    #[cfg(test)]
+    let _ = manager.keepers_runtime.set(dial::runtime_for_all_tests());
     managers.insert(path, manager.clone());
     Ok(manager)
 }
@@ -2198,6 +2197,12 @@ impl CrewManager {
         }
         Ok(Self {
             credential_vault: Arc::new(credentials::CredentialVault::new(root.clone())),
+            choices: Arc::new(stay_connected::StayConnected::new(root.clone())),
+            choosing: Arc::default(),
+            keeper: std::sync::OnceLock::new(),
+            #[cfg(test)]
+            keepers_runtime: std::sync::OnceLock::new(),
+            checking: StdMutex::default(),
             root,
             registry: Mutex::new(registry),
             transports: Mutex::new(HashMap::new()),
@@ -2211,9 +2216,6 @@ impl CrewManager {
             session_store: StdMutex::new(None),
             this: std::sync::OnceLock::new(),
             keepalive: StdMutex::new(keepalive::KeepaliveTiming::default()),
-            idle_redial: StdMutex::new(HashMap::new()),
-            own_dials: StdMutex::new(HashMap::new()),
-            next_redial: StdMutex::new(HashMap::new()),
             members: StdMutex::new(std::collections::HashSet::new()),
             error_codes: StdMutex::new(HashMap::new()),
             run_reads: StdMutex::new(HashMap::new()),
@@ -2292,10 +2294,17 @@ impl CrewManager {
         if !deleted {
             return Err(error);
         }
-        Err(error.context(self.note_workspace_deleted(id).await))
+        Err(error.context(self.end_deleted_workspace(id).await))
     }
-    /// Remember that `id`'s host deleted its workspace (OW-5), stop every dial of it, and return
-    /// the typed refusal every request on it is answered with from now on. Its code is kept
+    /// [`Self::note_workspace_deleted`] for what a request or a heartbeat was answered: nothing
+    /// dials `id` any more. A dial says so itself, with its result.
+    async fn end_deleted_workspace(&self, id: &str) -> CrewRefusal {
+        let refused = self.note_workspace_deleted(id).await;
+        let ended = stay_connected::Ended::WorkspaceDeleted;
+        self.tell_keeper_refused(id, keeper::Kind::Ended(ended));
+        refused
+    }
+    /// Remember that `id`'s host deleted its workspace (OW-5), and return the typed refusal every request on it is answered with from now on. Its code is kept
     /// beside that sentence, so a connection a dial or a heartbeat then leaves disconnected
     /// with it reads `last_error_code` `crew_workspace_deleted`, and no client says it twice.
     async fn note_workspace_deleted(&self, id: &str) -> CrewRefusal {
@@ -2303,8 +2312,6 @@ impl CrewManager {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(id.to_owned());
-        // Nothing is left to dial: the workspace's server stops for good.
-        self.disarm_idle_redial(id);
         let refused = self.workspace_deleted_refusal(id).await;
         self.error_codes
             .lock()
@@ -2565,6 +2572,31 @@ impl CrewManager {
     /// lock another process holds for longer than [`REGISTRY_LOCK_WAIT`] is refused with
     /// [`REGISTRY_BUSY`], never waited on forever, and the runtime is never blocked on it.
     async fn lock_saved_registry(&self) -> Result<std::fs::File> {
+        let file = self.open_registry_lock()?;
+        let deadline = tokio::time::Instant::now() + REGISTRY_LOCK_WAIT;
+        let mut pause = std::time::Duration::from_millis(2);
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    ensure!(tokio::time::Instant::now() < deadline, REGISTRY_BUSY);
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(std::time::Duration::from_millis(50));
+                }
+                Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+            }
+        }
+    }
+    /// [`Self::lock_saved_registry`] without the wait.
+    fn try_lock_saved_registry(&self) -> Result<std::fs::File> {
+        let file = self.open_registry_lock()?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(std::fs::TryLockError::WouldBlock) => anyhow::bail!(REGISTRY_BUSY),
+            Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+    fn open_registry_lock(&self) -> Result<std::fs::File> {
         #[cfg_attr(not(unix), allow(unused_variables))]
         let created = self.prepare_registry_directory()?;
         // A directory this call created must survive a crash as the save's would.
@@ -2581,20 +2613,7 @@ impl CrewManager {
                 .mode(0o600)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
         }
-        let file = options.open(self.root.join("connections.lock"))?;
-        let deadline = tokio::time::Instant::now() + REGISTRY_LOCK_WAIT;
-        let mut pause = std::time::Duration::from_millis(2);
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Ok(file),
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    ensure!(tokio::time::Instant::now() < deadline, REGISTRY_BUSY);
-                    tokio::time::sleep(pause).await;
-                    pause = (pause * 2).min(std::time::Duration::from_millis(50));
-                }
-                Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
-            }
-        }
+        Ok(options.open(self.root.join("connections.lock"))?)
     }
     /// The saved registry as it is now, to edit: the file's copy with this process's own state
     /// carried in ([`carry_process_state`]), or — when the file is exactly what `here` was last
@@ -2666,9 +2685,21 @@ impl CrewManager {
         edit: impl FnOnce(&mut Registry) -> Result<R>,
     ) -> Result<Result<R>> {
         let mut registry = self.registry.lock().await;
-        let opened = match self.lock_saved_registry().await {
+        let lock = self.lock_saved_registry().await;
+        self.edit_saved_registry(&mut registry, lock, unsaved, edit)
+    }
+    /// Steps 3 to 5 of [`Self::update_registry`], once both locks are held (or the file's could
+    /// not be taken).
+    fn edit_saved_registry<R>(
+        &self,
+        registry: &mut Registry,
+        lock: Result<std::fs::File>,
+        unsaved: Unsaved,
+        edit: impl FnOnce(&mut Registry) -> Result<R>,
+    ) -> Result<Result<R>> {
+        let opened = match lock {
             Ok(lock) => self
-                .read_saved_registry(&registry)
+                .read_saved_registry(registry)
                 .map(|saved| (lock, saved)),
             Err(error) => Err(error),
         };
@@ -2830,6 +2861,7 @@ impl CrewManager {
     /// nothing is not a save at all (P-1): the connection is answered as it stands, still
     /// connected, and every grant keeps working. A refused edit changes nothing either.
     pub async fn update(&self, id: &str, input: SaveConnection) -> Result<Connection> {
+        let turn = self.take_over(id);
         let _lifecycle = self.connection_guard(id).await?;
         Self::validate_connection(&input)?;
         if let Some(unchanged) = self.unchanged_by(id, &input).await? {
@@ -2841,8 +2873,7 @@ impl CrewManager {
         // login, server, socket and pinned workspace: a privacy, institution or name change)
         // reconnects it at once. The save still drops the bridge and moves the policy epoch,
         // which ends every grant; the new bridge is verified from scratch, and grants are not
-        // revived. Nothing reconnected it before, and the desktop must not connect by itself,
-        // so the workspace read "offline" until someone pressed Connect.
+        // revived. Any other save leaves the dial to the keeper, if the person wants it connected.
         let reconnect = self.transports.lock().await.contains_key(id)
             && self
                 .connection(id)
@@ -2850,23 +2881,26 @@ impl CrewManager {
                 .is_ok_and(|saved| same_route(&saved, &input));
         self.disconnect_locked(id).await?;
         let saved = self.save_inner(Some(id), input).await?;
-        if !reconnect || authentication::ensure_connect_available(id).is_err() {
+        self.finish_save(turn, saved, reconnect).await
+    }
+    /// The end of a save over a connection: dial it again at once when it was `connected`, and
+    /// answer with it as it is then, also when that fails. The caller holds its lifecycle guard.
+    async fn finish_save(
+        &self,
+        turn: dial::PersonsTurn<'_>,
+        saved: Connection,
+        connected: bool,
+    ) -> Result<Connection> {
+        let id = saved.id.clone();
+        self.settings_changed(&id);
+        if !connected || authentication::ensure_connect_available(&id).is_err() {
             return Ok(saved);
         }
-        match self.connect_locked(id).await {
+        match turn.connect(None).await {
             Ok(connected) => Ok(connected),
             Err(error) => {
-                let message = error.to_string();
-                tracing::info!(connection = id, %error, "Crew couldn't reconnect after saving a connection");
-                {
-                    let mut registry = self.registry.lock().await;
-                    if let Some(c) = registry.connections.iter_mut().find(|c| c.id == id) {
-                        c.status = "disconnected".into();
-                        c.last_error = Some(message.clone());
-                    }
-                }
-                self.note_error_code(id, &error, &message);
-                self.connection(id).await
+                self.note_failed_dial(&id, None, &error).await;
+                self.connection(&id).await
             }
         }
     }
@@ -3298,9 +3332,16 @@ impl CrewManager {
     /// runs are revoked first, over the bridge when it is up; removal never dials a connection
     /// that is down, so a run it cannot reach still ends only when it expires (an hour at most).
     pub async fn remove(&self, id: &str) -> Result<()> {
-        // Before the lifecycle guard: a request whose bridge dropped dials again under that
-        // guard, and this one would then wait on itself.
+        // Before the lifecycle guard: a request whose bridge breaks retires it under that guard,
+        // and this one would then wait on itself.
         self.revoke_before_removal(id).await;
+        // Whatever else fails: what the person wants gone is not dialled again.
+        let (_turn, unsaved) = self
+            .take_over_and_choose(id, stay_connected::Change::Unwant)
+            .await;
+        if let Err(error) = unsaved {
+            tracing::warn!(connection = id, %error, "Couldn't save that a removed Crew connection is not to be dialled");
+        }
         let lifecycle = self.connection_guard(id).await?;
         self.disconnect_locked(id).await?;
         // AO-11: the removal revoked each run, or the run lapses within the hour it may still
@@ -3337,6 +3378,7 @@ impl CrewManager {
                 ))
             })
             .await??;
+        self.forget_choice(id).await;
         // What this process learned of the connection's server goes with it.
         self.bridges
             .lock()
@@ -3608,9 +3650,8 @@ impl CrewManager {
         };
         Ok(lock.lock_owned().await)
     }
-    /// A person's Connect. One that fails for a network reason keeps being tried by the daemon
-    /// on the keepalive's schedule, so a network that comes back reconnects without a second
-    /// click (Q4-01, [`Self::connect_failed`]); any other failure is final and left showing.
+    /// A person's Connect: from now on the connection is to stay connected, until they
+    /// disconnect it. One that fails for a reason that may pass is tried again by itself.
     ///
     /// Once connected, and with the lifecycle guard let go (a request whose bridge breaks takes
     /// it), the account's devices are read once (AO-10), so a computer that was offline when
@@ -3629,36 +3670,37 @@ impl CrewManager {
             .await
     }
 
-    async fn connect_checked(
-        &self,
-        id: &str,
-        bound: Option<(&Connection, &CancellationToken)>,
-    ) -> Result<Connection> {
+    async fn connect_checked(&self, id: &str, bound: dial::Bound<'_>) -> Result<Connection> {
+        // What can be refused without a dial is refused before the person's choice is saved.
+        if self.workspace_deleted(id) {
+            return Err(self.workspace_deleted_refusal(id).await.into());
+        }
+        if bound.is_some() {
+            self.refresh_registry().await;
+        }
+        self.require_bound_connection(&self.connection(id).await?, bound)?;
+        let turn = self.take_over_to_connect(id).await;
         let connected = {
             let _lifecycle = self.connection_guard(id).await?;
             authentication::ensure_connect_available(id)?;
+            // Disconnected again while this waited for its turn.
+            if !self.choices.read().wants(id) {
+                let workspace = self.workspace_label(id).await;
+                return Err(CrewRefusal::not_connected(&workspace).into());
+            }
             if bound.is_some() {
                 self.refresh_registry().await;
             }
-            let connected = self.connect_locked_checked(id, bound).await;
-            if bound.is_none() {
-                if let Err(error) = &connected {
-                    self.connect_failed(id, error).await;
-                }
-            }
-            connected?
+            turn.connect(bound).await?
         };
         self.observe_devices_at_connect(id).await;
         Ok(connected)
-    }
-    pub(super) async fn connect_locked(&self, id: &str) -> Result<Connection> {
-        self.connect_locked_checked(id, None).await
     }
 
     fn require_bound_connection(
         &self,
         connection: &Connection,
-        bound: Option<(&Connection, &CancellationToken)>,
+        bound: dial::Bound<'_>,
     ) -> Result<()> {
         if let Some((expected, cancel)) = bound {
             ensure!(!cancel.is_cancelled(), "The Crew request was cancelled");
@@ -3671,89 +3713,6 @@ impl CrewManager {
         Ok(())
     }
 
-    async fn connect_locked_checked(
-        &self,
-        id: &str,
-        bound: Option<(&Connection, &CancellationToken)>,
-    ) -> Result<Connection> {
-        // Its host deleted the workspace, whose server has stopped for good: a dial, a person's
-        // or the daemon's own, could only learn that again (L6, L7).
-        if self.workspace_deleted(id) {
-            return Err(self.workspace_deleted_refusal(id).await.into());
-        }
-        let c = self.connection(id).await?;
-        self.require_bound_connection(&c, bound)?;
-        let mut transport = transport::Transport::connect(&c, &self.control_path(id)?).await?;
-        let challenge_nonce = hello_nonce();
-        let hello = match transport
-            .request(
-                "hello",
-                json!({"challenge_nonce":challenge_nonce}),
-                None,
-                None,
-                None,
-            )
-            .await
-        {
-            Ok(hello) => hello,
-            // L7: the bridge found no server, only the tombstone it left when the host deleted
-            // the workspace: a member idle through the grace period, or offline then. The
-            // refusal replaces the SSH failure, so every door answers the same 409.
-            Err(error) if bridge_said_deleted(&error) => {
-                tracing::info!(connection = id, error = %error, "The Crew workspace's host deleted it; not dialling it again");
-                return Err(self.note_workspace_deleted(id).await.into());
-            }
-            Err(error) => return Err(error),
-        };
-        let verified = Self::verify_workspace_identity(&c, &hello, &challenge_nonce)?;
-        // A server counting down to its erase answers nothing but `hello` (OW-5).
-        if hello_says_deleted(&hello) {
-            transport.close().await;
-            return Err(self.note_workspace_deleted(id).await.into());
-        }
-        let broker_takes_full = verified
-            .broker
-            .capabilities
-            .iter()
-            .any(|capability| capability == REMOTE_ACCESS_CAPABILITY);
-        // OW-6: what the person's own bridge can do, asked once per verified connect, before
-        // the connection reads as connected. A bridge that broke answering leaves the transport
-        // ended, which the next request finds and dials again, as it would have found the same
-        // bridge gone without this question.
-        let bridge = Self::ask_bridge(&mut transport).await;
-        let connected = self.adopt_verified_hello(id, &c, verified).await?;
-        self.remember_bridge(
-            id,
-            BridgeState {
-                hello: bridge,
-                broker_takes_full,
-            },
-        );
-        let transport = Arc::new(Mutex::new(transport));
-        let replaced = self
-            .transports
-            .lock()
-            .await
-            .insert(id.into(), Arc::clone(&transport));
-        if let Some(replaced) = replaced {
-            // Its keepalive sees it is no longer current and stops; its `ssh` ends here, or
-            // when a request still holding it lets go.
-            if let Ok(mut old) = replaced.try_lock() {
-                old.close().await;
-            }
-        }
-        // Connected again, by whoever asked: no idle re-dial is still owed, and an ended
-        // membership's code went with the error this connect cleared.
-        self.disarm_idle_redial(id);
-        self.clear_error_code(id);
-        self.start_keepalive(id, &transport);
-        // Whoever connected (a person, the keepalive's re-dial, a request finding its bridge
-        // gone), a revocation the workspace has not confirmed is asked again now (F3).
-        if !self.unconfirmed_revocations(id).await.is_empty() {
-            self.schedule_revocation_retries(id);
-        }
-        Ok(connected)
-    }
     /// Pin the verified node, merge its cluster, persist, and only then remember what the
     /// broker announced. Nothing from `hello` other than the node enters the saved connection.
     async fn adopt_verified_hello(
@@ -3809,27 +3768,26 @@ impl CrewManager {
             .node_id
             .clone()
             .ok_or_else(|| anyhow::anyhow!("Connect to this workspace first."))?;
-        let transport = self.live_transport(id).await?;
-        let (answer, usable) = self.hello_over(id, &c, &pinned, &transport).await;
+        let LiveBridge { bridge, held } = self.live_bridge(id).await?;
+        let (answer, usable) = self.hello_over(id, &c, &pinned, &bridge, held).await;
         if !usable {
-            self.retire_broken_bridge(id, &transport, "hello", &answer)
-                .await?;
+            self.retire_broken_bridge(id, &bridge, "hello", &answer)
+                .await;
         }
         answer
     }
-    /// [`Self::refresh_broker_hello`]'s exchange over one given bridge, and whether that bridge
-    /// is still usable afterwards. Never retires it: the caller decides what a dead bridge
-    /// means (a refresh retires it; the keepalive dials again).
+    /// [`Self::refresh_broker_hello`]'s exchange over one given bridge, `held` until it is
+    /// answered, and whether that bridge is still usable afterwards. Never retires it.
     pub(super) async fn hello_over(
         &self,
         id: &str,
         c: &Connection,
         pinned: &str,
         transport: &Arc<Mutex<transport::Transport>>,
+        mut locked: tokio::sync::OwnedMutexGuard<transport::Transport>,
     ) -> (Result<BrokerHello>, bool) {
         let cached = self.broker_hello(id);
         let challenge_nonce = hello_nonce();
-        let mut locked = transport.lock().await;
         let answer = locked
             .request(
                 "hello",
@@ -3848,9 +3806,9 @@ impl CrewManager {
             Ok((verified, false)) => verified,
             // The host deleted the workspace (OW-5): its server counts down to the erase, or
             // the bridge found it gone, leaving its tombstone (L7). Never dialled again.
-            Ok((_, true)) => return (Err(self.note_workspace_deleted(id).await.into()), usable),
+            Ok((_, true)) => return (Err(self.end_deleted_workspace(id).await.into()), usable),
             Err(error) if bridge_said_deleted(&error) => {
-                return (Err(self.note_workspace_deleted(id).await.into()), usable)
+                return (Err(self.end_deleted_workspace(id).await.into()), usable)
             }
             Err(error) => return (Err(error), usable),
         };
@@ -4018,14 +3976,30 @@ impl CrewManager {
             plain_label(&this_institution),
         ))
     }
+    /// A person's Disconnect: nothing connects it again until they do, also after a restart.
     pub async fn disconnect(&self, id: &str) -> Result<()> {
-        let _lifecycle = self.connection_guard(id).await?;
-        self.disconnect_locked(id).await
+        let (_turn, saved) = self
+            .take_over_and_choose(id, stay_connected::Change::Unwant)
+            .await;
+        {
+            let _lifecycle = self.connection_guard(id).await?;
+            // Connected again while this waited for its turn.
+            if self.choices.read().wants(id) {
+                return Ok(());
+            }
+            self.disconnect_locked(id).await?;
+        }
+        if let Err(error) = saved {
+            tracing::warn!(connection = id, %error, "Couldn't save that a Crew connection was disconnected");
+            return Err(error.context(CrewRefusal::disconnect_not_saved()));
+        }
+        Ok(())
     }
+    /// End `id`'s bridge, its shared sign-in and an open sign-in. For an edit and a removal
+    /// too, so it says nothing about what the person wants.
     pub(super) async fn disconnect_locked(&self, id: &str) -> Result<()> {
-        // A disconnect (the person's, or an edit or removal) ends any idle re-dial for good.
-        self.disarm_idle_redial(id);
         authentication::cancel_connection(id);
+        self.sign_in_over(id, false);
         if let Ok(connection) = self.connection(id).await {
             let control = self.control_path(id)?;
             if control.exists() {
@@ -4047,6 +4021,7 @@ impl CrewManager {
         if let Some(t) = removed {
             t.lock().await.close().await;
         }
+        self.tell_keeper_dropped(id);
         // The next connect may reach another broker binary (an upgrade, or an edited target),
         // so what this one announced is not carried over.
         self.forget_broker(id);
@@ -4057,41 +4032,20 @@ impl CrewManager {
         Ok(())
     }
     /// Retire `failed`, a bridge that broke carrying `method`, whose answer was `answer`, while
-    /// it is still `id`'s bridge, with [`bridge_loss_message`]. Dials nothing.
-    async fn retire_failed_transport<T>(
-        &self,
-        id: &str,
-        failed: &Arc<Mutex<transport::Transport>>,
-        method: &str,
-        answer: &Result<T>,
-    ) -> Result<()> {
-        // Callers release the transport mutex before taking lifecycle ownership.
-        // Connect/update/remove hold this same guard while replacing publication.
-        let _lifecycle = self.connection_guard(id).await?;
-        self.retire_locked(id, failed, bridge_loss_message(method, answer))
-            .await;
-        Ok(())
-    }
-    /// [`Self::retire_failed_transport`] for a bridge that broke carrying `method`, whose
-    /// answer was `answer`. While it was still `id`'s bridge, a network failure also dials the
-    /// connection again, at once, never the request (Q4-01, W2-DMN-6, see
-    /// [`Self::request_bridge_failed`]). Only a request whose outcome was lost leaves the
-    /// "inspect any submitted operation" alarm ([`bridge_loss_message`]).
+    /// it is still `id`'s bridge. The connection is dialled again, never the request (Q4-01).
+    /// Only a request whose outcome was lost leaves the "inspect any submitted operation" alarm
+    /// ([`bridge_loss_message`]). The caller holds neither the bridge nor the connection's
+    /// lifecycle guard, and is not kept waiting while a person connects.
     async fn retire_broken_bridge<T>(
         &self,
         id: &str,
         failed: &Arc<Mutex<transport::Transport>>,
         method: &str,
         answer: &Result<T>,
-    ) -> Result<()> {
-        let _lifecycle = self.connection_guard(id).await?;
+    ) {
         let message = bridge_loss_message(method, answer);
-        if self.retire_locked(id, failed, message).await {
-            if let Err(error) = answer {
-                self.request_bridge_failed(id, error);
-            }
-        }
-        Ok(())
+        let wait = self.keepalive_timing().request_wait;
+        self.retire_dropped(id, failed, message, wait).await;
     }
     /// Unpublish `failed` if it is still `id`'s bridge, mark the connection disconnected with
     /// `message`, and end its `ssh`; `true` when it was. The caller holds the connection's
@@ -4136,20 +4090,25 @@ impl CrewManager {
         }
         // A bridge that broke is being dialled again by itself: nothing needs signing in, and
         // the request can be sent again in a moment (W2-DMN-6).
-        if self.redial_pending(id) {
-            let workspace = self.workspace_label(id).await;
-            return Err(CrewRefusal::new(
-                refusal::RECONNECTING,
-                reconnecting_sentence(&workspace, self.next_redial_in(id)),
-            )
-            .status(503)
-            .with("workspace", json!(workspace))
-            .into());
+        if self.comes_back(id).is_some() {
+            return Err(self.coming_back(id).await);
         }
         // Nothing is dialling it: a person connects it. Typed, so each client can say so in its
         // own words; the sentence stays the one older clients match (T3-BE-3).
         let workspace = self.workspace_label(id).await;
         Err(CrewRefusal::not_connected(&workspace).into())
+    }
+    /// What a request on `id` is told while its connection is coming back.
+    async fn coming_back(&self, id: &str) -> anyhow::Error {
+        let workspace = self.workspace_label(id).await;
+        let next_try = self.comes_back(id).flatten();
+        CrewRefusal::new(
+            refusal::RECONNECTING,
+            reconnecting_sentence(&workspace, next_try),
+        )
+        .status(503)
+        .with("workspace", json!(workspace))
+        .into()
     }
     pub async fn human_request(
         &self,
@@ -4329,17 +4288,18 @@ impl CrewManager {
                 "Enrollment identity changed; refresh the saved connection before joining"
             );
         }
-        // A bridge that ended, or sat idle long enough for the broker to drop it, is checked
-        // (and dialled again without a prompt) before anything is written to it.
-        let transport = if bound.is_some() {
-            // The lifecycle guard pins the published bridge. Redialling takes
-            // that guard itself and may reopen a connection after it changes.
-            self.transport(id).await
+        let live = if bound.is_some() {
+            // The lifecycle guard pins the published bridge, so no other can come while this
+            // waits.
+            self.published_bridge(id).await
         } else {
-            self.live_transport(id).await
+            self.live_bridge(id).await
         };
-        let transport = match transport {
-            Ok(transport) => transport,
+        let LiveBridge {
+            bridge: transport,
+            held: mut locked,
+        } = match live {
+            Ok(live) => live,
             Err(error) => {
                 let workspace = self.workspace_label(id).await;
                 return Err(lost_request(
@@ -4351,7 +4311,6 @@ impl CrewManager {
                 ));
             }
         };
-        let mut locked = transport.lock().await;
         if bound.is_some() {
             let current = self.connection(id).await?;
             self.require_bound_connection(&current, bound)?;
@@ -4364,7 +4323,7 @@ impl CrewManager {
         drop(lifecycle);
         if !usable {
             self.retire_broken_bridge(id, &transport, method, &result)
-                .await?;
+                .await;
         }
         // AO-9: a device the workspace no longer knows, on a server that can say whether the
         // account is still a member, is told apart from a membership that ended.
@@ -5457,10 +5416,11 @@ impl CrewManager {
         let remote_path = (method == "remote.read")
             .then(|| params["path"].as_str().map(str::to_owned))
             .flatten();
-        // As every request: a bridge that ended, or sat idle long enough for the broker to drop
-        // it, is checked (and dialled again without a prompt) before anything is written.
-        let transport = match self.live_transport(&s.connection_id).await {
-            Ok(transport) => transport,
+        let LiveBridge {
+            bridge: transport,
+            held: mut locked,
+        } = match self.live_bridge(&s.connection_id).await {
+            Ok(live) => live,
             Err(error) => {
                 let workspace = self.workspace_label(&s.connection_id).await;
                 return Err(lost_request(
@@ -5472,7 +5432,6 @@ impl CrewManager {
                 ));
             }
         };
-        let mut locked = transport.lock().await;
         self.validate_worker_scope(session, &s, &c).await?;
         let credential = self.read_credential(&format!("run:{session}"))?;
         let request_key = params["idempotency_key"].as_str().map(str::to_owned);
@@ -5488,7 +5447,7 @@ impl CrewManager {
         drop(locked);
         if !usable {
             self.retire_broken_bridge(&s.connection_id, &transport, method, &result)
-                .await?;
+                .await;
         }
         self.heed_storage_refusal(&s.connection_id, &result);
         let mut result = match result {

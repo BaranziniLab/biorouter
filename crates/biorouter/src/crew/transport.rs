@@ -1,4 +1,7 @@
-use super::{ssh_policy::Unattended, Connection};
+use super::{
+    ssh_policy::{Hop, Unattended},
+    Connection,
+};
 use anyhow::{bail, ensure, Result};
 use serde_json::{json, Value};
 use std::{
@@ -158,7 +161,6 @@ impl SshFailure {
 
     /// Nothing failed: `ssh` still ran when the time for an answer was over. From here a login
     /// that waits for a person's approval looks no different.
-    #[allow(dead_code)] // The background dials read it.
     pub(super) fn stalled(&self) -> bool {
         self.code == STALLED && self.status == ChildState::Running.label()
     }
@@ -562,15 +564,24 @@ fn unattended_command(c: &Connection, route: &Unattended) -> tokio::process::Com
 }
 
 impl Transport {
+    #[cfg(test)]
     pub async fn connect(c: &Connection, control: &Path) -> Result<Self> {
+        Self::connect_over(c, control, &mut Vec::new()).await
+    }
+    /// [`connect`](Self::connect), with the hosts on the way put in `hops`: a dial that fails
+    /// has to say at which of them.
+    pub(super) async fn connect_over(
+        c: &Connection,
+        control: &Path,
+        hops: &mut Vec<Hop>,
+    ) -> Result<Self> {
         let mut args = bridge_args(c, control)?;
         args.extend(bridge_destination(c));
-        super::ssh_policy::preflight(&args, &c.ssh_target).await?;
+        *hops = super::ssh_policy::checked_route(&args, &c.ssh_target).await?;
         Self::spawn(c, bridge_command(&args))
     }
     /// Read the route a dial with nobody at the computer would take now, and check it. `dir` is
     /// Crew's settings folder.
-    #[allow(dead_code)] // The background dials use this and the two below.
     pub(super) async fn unattended_route(
         c: &Connection,
         control: &Path,
@@ -579,13 +590,11 @@ impl Transport {
         super::ssh_policy::unattended(&bridge_args(c, control)?, &c.ssh_target, dir).await
     }
     /// [`connect`](Self::connect) over a `route` just read, where no host may ask for anything.
-    #[allow(dead_code)]
     pub(super) fn connect_unattended(c: &Connection, route: &Unattended) -> Result<Self> {
         Self::spawn(c, unattended_command(c, route))
     }
     /// The hosts that accepted this `ssh` so far, in the order it reached them. Empty over a
     /// sign-in made earlier, where `ssh` prints no such line.
-    #[allow(dead_code)]
     pub(super) fn signed_in(&self) -> Vec<SignedIn> {
         String::from_utf8_lossy(&self.stderr.snapshot())
             .lines()
@@ -791,6 +800,13 @@ impl Transport {
             }
         }
         anyhow::Error::new(classified)
+    }
+    /// Give up on a bridge that did not answer within a limit of the caller's, and say why as
+    /// a request that ran out of time does. Nothing it carried could change anything.
+    pub(super) async fn give_up(&mut self) -> anyhow::Error {
+        self.unusable = true;
+        self.fatal_failure(WireFailure::new(STALLED, "Crew request timed out"), false)
+            .await
     }
     pub fn is_usable(&self) -> bool {
         !self.unusable

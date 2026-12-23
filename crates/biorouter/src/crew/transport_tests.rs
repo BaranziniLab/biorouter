@@ -459,9 +459,8 @@ async fn stale_failed_transport_cannot_retire_a_newer_replacement() {
 
     let lost: anyhow::Result<serde_json::Value> = Err(anyhow::anyhow!("answer lost"));
     manager
-        .retire_failed_transport(connection_id, &failed, "message.post", &lost)
-        .await
-        .unwrap();
+        .retire_broken_bridge(connection_id, &failed, "message.post", &lost)
+        .await;
 
     let current = manager
         .transports
@@ -484,9 +483,8 @@ async fn stale_failed_transport_cannot_retire_a_newer_replacement() {
 
     replacement.lock().await.unusable = true;
     manager
-        .retire_failed_transport(connection_id, &replacement, "message.post", &lost)
-        .await
-        .unwrap();
+        .retire_broken_bridge(connection_id, &replacement, "message.post", &lost)
+        .await;
     assert!(!manager.transports.lock().await.contains_key(connection_id));
     let registry = manager.registry.lock().await;
     let connection = registry

@@ -30,7 +30,7 @@
 use super::server_label::{own_alias_for_login, OwnAlias};
 use super::{
     hex, institution, manager, safe_atom, transport, unhex, AuthenticationPlan, ClusterMode,
-    Connection, CrewManager, RemoteAccess, SaveConnection,
+    Connection, CrewManager, LiveBridge, RemoteAccess, SaveConnection,
 };
 use anyhow::{ensure, Context, Result};
 use biorouter_crew::invitation::{self as crew_invitation, ParsedInvitation, WorkspaceInvitation};
@@ -48,7 +48,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, LazyLock, Mutex, PoisonError,
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 use tokio::sync::mpsc;
 
@@ -197,6 +197,11 @@ impl OwnedChild {
         self.terminal_status
     }
 }
+/// How long a sign-in may wait for its window.
+const ATTACH_WITHIN: Duration = Duration::from_secs(60);
+/// A sign-in window nobody typed in for this long was left open, and stops nothing any more.
+const LEFT_OPEN_AFTER: Duration = Duration::from_secs(15 * 60);
+
 struct AuthSession {
     info: AuthenticationSession,
     request_id: String,
@@ -204,6 +209,8 @@ struct AuthSession {
     adopted: Arc<AtomicBool>,
     plan: AuthenticationPlan,
     created: Instant,
+    /// When it was opened, or last typed in.
+    used: Mutex<SystemTime>,
     size: PtySize,
     started: Mutex<bool>,
     runtime: Mutex<Option<Runtime>>,
@@ -224,6 +231,13 @@ enum Purpose {
         route: Vec<u8>,
         target: String,
     },
+}
+impl AuthSession {
+    /// Whether the person may still be signing in with it.
+    fn is_pending(&self) -> bool {
+        let unused = self.used.lock().unwrap().elapsed().unwrap_or_default();
+        !self.adopted.load(Ordering::Acquire) && unused < LEFT_OPEN_AFTER
+    }
 }
 /// The manager whose control paths and lifecycle a sign-in uses: a setup job's own while the
 /// job is known, else the daemon's.
@@ -278,6 +292,7 @@ pub async fn prepare(
     uuid::Uuid::parse_str(controller)?;
     let size = dimensions(cols, rows)?;
     let manager = manager()?;
+    let _turn = manager.take_over(connection);
     let _lifecycle = manager.connection_guard(connection).await?;
     let plan = foreground_plan(manager.authentication_plan(connection).await?);
     let binding = binding(connection).await?;
@@ -285,7 +300,7 @@ pub async fn prepare(
         .lock()
         .map_err(|_| anyhow::anyhow!("Authentication state unavailable"))?;
     sessions.retain(|_, session| {
-        session.created.elapsed() < Duration::from_secs(60) || *session.started.lock().unwrap()
+        session.created.elapsed() < ATTACH_WITHIN || *session.started.lock().unwrap()
     });
     for session in sessions.values() {
         if session.request_id == request && session.info.controller_id == controller {
@@ -294,6 +309,7 @@ pub async fn prepare(
                     && *session.binding.lock().unwrap() == binding,
                 "Authentication request changed; use a fresh request ID"
             );
+            manager.sign_in_open(connection, ATTACH_WITHIN);
             return Ok(session.info.clone());
         }
         ensure!(session.info.connection_id != connection, "This connection already has an authentication controller; close it before opening another");
@@ -317,12 +333,14 @@ pub async fn prepare(
             adopted: Arc::new(AtomicBool::new(false)),
             plan,
             created: Instant::now(),
+            used: Mutex::new(SystemTime::now()),
             size,
             started: Mutex::new(false),
             runtime: Mutex::new(None),
             purpose: Purpose::Connection,
         }),
     );
+    manager.sign_in_open(connection, ATTACH_WITHIN);
     Ok(info)
 }
 /// Prepare the terminal sign-in a setup job waits for (design OW-9), under the same rules as a
@@ -350,6 +368,7 @@ pub(super) async fn prepare_setup(
     uuid::Uuid::parse_str(request)?;
     uuid::Uuid::parse_str(controller)?;
     let size = dimensions(cols, rows)?;
+    let _turn = manager.take_over(key);
     let _lifecycle = manager.connection_guard(key).await?;
     let plan = foreground_plan(plan);
     // Which jobs other setup sign-ins on this key are for, asked outside the sessions lock.
@@ -391,7 +410,7 @@ pub(super) async fn prepare_setup(
         .lock()
         .map_err(|_| anyhow::anyhow!("Authentication state unavailable"))?;
     sessions.retain(|_, session| {
-        session.created.elapsed() < Duration::from_secs(60) || *session.started.lock().unwrap()
+        session.created.elapsed() < ATTACH_WITHIN || *session.started.lock().unwrap()
     });
     for session in sessions.values() {
         if session.request_id == request && session.info.controller_id == controller {
@@ -400,6 +419,7 @@ pub(super) async fn prepare_setup(
                     && matches!(&session.purpose, Purpose::Setup { job_id: job, route: bound, .. } if job == job_id && *bound == route),
                 "Authentication request changed; use a fresh request ID"
             );
+            manager.sign_in_open(key, ATTACH_WITHIN);
             return Ok(session.info.clone());
         }
         ensure!(
@@ -426,6 +446,7 @@ pub(super) async fn prepare_setup(
             adopted: Arc::new(AtomicBool::new(false)),
             plan,
             created: Instant::now(),
+            used: Mutex::new(SystemTime::now()),
             size,
             started: Mutex::new(false),
             runtime: Mutex::new(None),
@@ -436,6 +457,7 @@ pub(super) async fn prepare_setup(
             },
         }),
     );
+    manager.sign_in_open(key, ATTACH_WITHIN);
     Ok(info)
 }
 /// End the setup masters adopted at `key` whose job signed in to another route than
@@ -534,9 +556,9 @@ pub(super) fn ensure_connect_available(connection: &str) -> Result<()> {
         .lock()
         .map_err(|_| anyhow::anyhow!("Authentication state unavailable"))?;
     sessions.retain(|_, session| {
-        session.created.elapsed() < Duration::from_secs(60) || *session.started.lock().unwrap()
+        session.created.elapsed() < ATTACH_WITHIN || *session.started.lock().unwrap()
     });
-    ensure!(!sessions.values().any(|session| session.info.connection_id == connection && !session.adopted.load(Ordering::Acquire)),
+    ensure!(!sessions.values().any(|session| session.info.connection_id == connection && session.is_pending()),
         "Native SSH authentication is still pending. Wait for its verified daemon completion, or close authentication before connecting again");
     Ok(())
 }
@@ -598,12 +620,14 @@ pub async fn attach(id: &str, controller: &str) -> Result<mpsc::Receiver<Termina
         .lock()
         .map_err(|_| anyhow::anyhow!("Authentication state unavailable"))?;
     ensure!(
-        !*started && session.created.elapsed() < Duration::from_secs(60),
+        !*started && session.created.elapsed() < ATTACH_WITHIN,
         "Authentication session already attached or expired"
     );
     let (runtime, output) = spawn(&session.plan, session.size, session.adopted.clone())?;
     *session.runtime.lock().unwrap() = Some(runtime);
     *started = true;
+    *session.used.lock().unwrap() = SystemTime::now();
+    manager.sign_in_open(&connection, LEFT_OPEN_AFTER);
     Ok(output)
 }
 fn command(plan: &AuthenticationPlan) -> CommandBuilder {
@@ -884,6 +908,11 @@ pub fn input(id: &str, controller: &str, data: &str) -> Result<()> {
         .input
         .try_send(data.as_bytes().to_vec())
         .map_err(|_| anyhow::anyhow!("Authentication input queue is full or closed"))?;
+    drop(runtime);
+    *session.used.lock().unwrap() = SystemTime::now();
+    if !session.adopted.load(Ordering::Acquire) {
+        session_manager(&session)?.sign_in_open(&session.info.connection_id, LEFT_OPEN_AFTER);
+    }
     Ok(())
 }
 pub fn resize(id: &str, controller: &str, cols: u16, rows: u16) -> Result<()> {
@@ -954,6 +983,12 @@ pub async fn handoff(id: &str, controller: &str) -> Result<bool> {
         // A replaced or cancelled session must not clean up a later connection.
         let adopted_before = session(id, controller)?.adopted.load(Ordering::Acquire);
         let handed_off = handoff_connection(&manager, &connection, id, controller).await;
+        if !matches!(handed_off, Ok(false)) {
+            // Kept, also when the server has no Crew yet; else it was closed.
+            let kept = session(id, controller)
+                .is_ok_and(|session| session.adopted.load(Ordering::Acquire));
+            manager.sign_in_over(&connection, kept);
+        }
         // A session adopted earlier answers `true` again without connecting anything.
         let connected_now = !adopted_before && matches!(handed_off, Ok(true));
         (handed_off, connected_now)
@@ -1046,6 +1081,7 @@ async fn handoff_setup(id: &str, controller: &str, job_id: &str, target: &str) -
         );
     }
     session.adopted.store(true, Ordering::Release);
+    manager.sign_in_over(&key, true);
     super::setup::signed_in(job_id);
     Ok(true)
 }
@@ -1077,9 +1113,12 @@ async fn handoff_locked(id: &str, controller: &str) -> Result<bool> {
         return Ok(false);
     }
     validate(id, controller).await?;
-    let connected = manager()?
-        .connect_locked(&session.info.connection_id)
-        .await?;
+    // A person who signs in wants to be connected.
+    let manager = manager()?;
+    let turn = manager
+        .take_over_to_connect(&session.info.connection_id)
+        .await;
+    let connected = turn.connect(None).await?;
     let expected =
         Sha256::digest(serde_json::to_vec(&super::connection_binding(&connected)?)?).to_vec();
     ensure!(
@@ -1144,6 +1183,7 @@ pub async fn detach(id: &str, controller: &str) -> Result<()> {
     let current = session(id, controller)?;
     if !current.adopted.load(Ordering::Acquire) {
         cancel(id, controller)?;
+        manager.sign_in_over(&connection, false);
     }
     Ok(())
 }
@@ -1155,9 +1195,11 @@ pub async fn cancel_and_disconnect(id: &str, controller: &str) -> Result<()> {
     let manager = session_manager(&current)?;
     let setup = matches!(current.purpose, Purpose::Setup { .. });
     drop(current);
+    let _turn = manager.take_over(&connection);
     let _lifecycle = manager.connection_guard(&connection).await?;
     session(id, controller)?;
     cancel(id, controller)?;
+    manager.sign_in_over(&connection, false);
     if setup {
         return Ok(());
     }
@@ -3238,7 +3280,7 @@ impl CrewManager {
     async fn observe_join(&self, id: &str) -> Result<ObservedJoin> {
         let c = self.connection(id).await?;
         // Disconnected is an error, not a status: nothing can be asked.
-        self.transport(id).await?;
+        self.live_bridge(id).await?;
         let hello = self.broker_hello(id);
         let signed_name = hello
             .as_ref()
@@ -3430,14 +3472,13 @@ impl CrewManager {
             ),
             "Only the join status is read before authentication"
         );
-        let transport = self.live_transport(id).await?;
-        let mut locked = transport.lock().await;
-        let result = locked.request(method, params, None, None, None).await;
-        let usable = locked.is_usable();
-        drop(locked);
+        let LiveBridge { bridge, mut held } = self.live_bridge(id).await?;
+        let result = held.request(method, params, None, None, None).await;
+        let usable = held.is_usable();
+        drop(held);
         if !usable {
-            self.retire_failed_transport(id, &transport, method, &result)
-                .await?;
+            self.retire_broken_bridge(id, &bridge, method, &result)
+                .await;
         }
         result
     }
@@ -3545,7 +3586,7 @@ impl CrewManager {
     /// without [`ACCOUNT_IDENTITY_CAPABILITY`] is `crew_account_unsupported`, worded by role.
     pub async fn account_status(&self, id: &str) -> Result<AccountStatus> {
         self.connection(id).await?;
-        self.transport(id).await?;
+        self.live_bridge(id).await?;
         if !self.offers_account_identity(id) {
             return Err(self.account_unsupported(id).await.into());
         }
@@ -3570,7 +3611,7 @@ impl CrewManager {
     pub async fn account_join(&self, id: &str) -> Result<AccountJoined> {
         let c = self.connection(id).await?;
         // Disconnected is an error, not a status: nothing can be asked.
-        self.transport(id).await?;
+        self.live_bridge(id).await?;
         if !self.offers_account_identity(id) {
             return Err(self.account_unsupported(id).await.into());
         }
@@ -3645,11 +3686,11 @@ impl CrewManager {
     ///
     /// ⚠ **Device identity; needs human review.**
     pub async fn rejoin(&self, id: &str) -> Result<AccountJoined> {
-        // Before the lifecycle guard: a bridge found gone is dialled again under that guard,
-        // and this would then wait on itself. Finding the words of an older server's refusal
+        // Before the lifecycle guard: a bridge found gone is replaced under that guard, and this
+        // would then wait on itself. Finding the words of an older server's refusal
         // sends requests of its own, so it is done here too.
         self.connection(id).await?;
-        self.live_transport(id).await?;
+        self.live_bridge(id).await?;
         if !self.offers_account_identity(id) {
             return Err(self.account_unsupported(id).await.into());
         }
@@ -3657,8 +3698,11 @@ impl CrewManager {
         let lifecycle = self.connection_guard(id).await?;
         let c = self.connection(id).await?;
         let (signer, pending) = self.staged_device(&c).await?;
-        // The bridge as it is now: nothing under this guard may dial.
-        let transport = self.transport(id).await?;
+        // The bridge as it is now: nothing dials while this guard is held.
+        let LiveBridge {
+            bridge: transport,
+            held: mut locked,
+        } = self.published_bridge(id).await?;
         let staged = Connection {
             public_key: pending.public_key.clone(),
             device_id: pending.device_id.clone(),
@@ -3669,19 +3713,15 @@ impl CrewManager {
             "replaces_device_id": pending.replaces_device_id,
             "idempotency_key": uuid::Uuid::new_v4().to_string(),
         });
-        let mut locked = transport.lock().await;
         let result = self
             .signed_exchange(&mut locked, &staged, "auth.account", params, None, &signer)
             .await;
         let usable = locked.is_usable();
         drop(locked);
         if !usable {
-            self.retire_locked(
-                id,
-                &transport,
-                super::bridge_loss_message("auth.account", &result),
-            )
-            .await;
+            let message = super::bridge_loss_message("auth.account", &result);
+            self.retire_locked(id, &transport, message).await;
+            self.tell_keeper_dropped(id);
         }
         let answer = match result {
             Ok(answer) => answer,
@@ -4670,6 +4710,7 @@ mod admission_tests {
                 authentication_id: auth_id.clone(),
             },
             created: Instant::now(),
+            used: Mutex::new(SystemTime::now()),
             size: dimensions(80, 24).unwrap(),
             started: Mutex::new(true),
             runtime: Mutex::new(None),

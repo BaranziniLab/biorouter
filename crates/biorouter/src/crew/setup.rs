@@ -4659,7 +4659,12 @@ impl CrewManager {
     /// (C11): the route is the same, so they are still this connection's, and the dial rides
     /// them. A password-only account would otherwise end setup disconnected, asked for its
     /// password again.
-    async fn save_keeping_master(&self, id: &str, input: SaveConnection) -> Result<Connection> {
+    pub(super) async fn save_keeping_master(
+        &self,
+        id: &str,
+        input: SaveConnection,
+    ) -> Result<Connection> {
+        let turn = self.take_over(id);
         let _lifecycle = self.connection_guard(id).await?;
         Self::validate_connection(&input)?;
         let saved = self.connection(id).await?;
@@ -4672,12 +4677,12 @@ impl CrewManager {
         }
         // P-1: a save that would be refused is refused while the bridge is still up.
         self.refusal_before_saving(id, &input).await?;
-        self.disarm_idle_redial(id);
         let removed = self.transports.lock().await.remove(id);
-        let reconnect = removed.is_some();
+        let connected = removed.is_some();
         if let Some(transport) = removed {
             transport.lock().await.close().await;
         }
+        self.tell_keeper_dropped(id);
         self.forget_broker(id);
         {
             let mut registry = self.registry.lock().await;
@@ -4686,25 +4691,7 @@ impl CrewManager {
             }
         }
         let saved = self.save_inner(Some(id), input).await?;
-        if !reconnect || authentication::ensure_connect_available(id).is_err() {
-            return Ok(saved);
-        }
-        match self.connect_locked(id).await {
-            Ok(connected) => Ok(connected),
-            Err(error) => {
-                let message = error.to_string();
-                tracing::info!(connection = id, %error, "Crew couldn't reconnect after setup saved the connection");
-                {
-                    let mut registry = self.registry.lock().await;
-                    if let Some(c) = registry.connections.iter_mut().find(|c| c.id == id) {
-                        c.status = "disconnected".into();
-                        c.last_error = Some(message.clone());
-                    }
-                }
-                self.note_error_code(id, &error, &message);
-                self.connection(id).await
-            }
-        }
+        self.finish_save(turn, saved, connected).await
     }
 
     /// The server's facts over `id`'s own control path, and the context document drafted from

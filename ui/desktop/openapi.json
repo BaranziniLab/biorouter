@@ -4013,6 +4013,16 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "`crew_disconnect_not_saved`: it is disconnected, but that could not be written to this computer's disk, so it may connect again when Biorouter restarts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CrewError"
+                }
+              }
+            }
           }
         }
       }
@@ -19369,6 +19379,7 @@
           "crew_connection_not_found",
           "crew_connection_required",
           "crew_not_connected",
+          "crew_disconnect_not_saved",
           "crew_membership_ended",
           "crew_ssh_auth_required",
           "crew_ssh_key_refused",

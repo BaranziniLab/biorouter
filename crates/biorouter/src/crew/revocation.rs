@@ -9,9 +9,8 @@
 //!
 //! Now the daemon asks again by itself, with no person involved:
 //!
-//! - **whenever the connection comes back** — a person's Connect, a keepalive re-dial, a request
-//!   that re-dials a bridge found gone: every one of them ends in `connect_locked`, which arms
-//!   the retries for that connection;
+//! - **whenever the connection comes back**, through a person's Connect or the keeper's own dial:
+//!   both arm the retries for that connection (`dial.rs`);
 //! - **and, while it stays up, with growing gaps** ([`KeepaliveTiming::revocation_retry_first`],
 //!   doubling up to [`KeepaliveTiming::revocation_retry_max`]) when an attempt fails for a reason
 //!   a retry can fix, until the workspace confirms every unconfirmed stop on the connection.

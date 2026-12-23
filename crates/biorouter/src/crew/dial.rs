@@ -1,0 +1,652 @@
+//! Every dial of a connection, and what the keeper is told about it.
+//!
+//! A dial has two halves. In the first, `ssh` starts and the workspace proves who it is; that
+//! can take 45 s. In the second, the new bridge becomes the connection's, under its lifecycle
+//! guard, in milliseconds.
+//!
+//! - **A person's dial** runs both halves under the guard, in a [`PersonsTurn`]: Connect, an
+//!   edit, setup, a finished sign-in.
+//! - **The keeper's dial** ([`Dials`]) holds nothing during the first half, so a list, a request
+//!   and the person never wait for it. The second half looks again at everything the person may
+//!   have changed meanwhile.
+//!
+//! Each action of a person begins with [`CrewManager::take_over`], before it waits for the
+//! guard, and that ends the keeper's dial. What an ended dial still brings back is of an older
+//! generation and changes nothing.
+//!
+//! Background dials sign nothing and read no key, so they never raise a credential prompt.
+
+use super::keeper::{
+    By, Dialler, Keeper, Kind, LinkState, Pace, Parts, Route, SameNetwork, Stop, Tried, WallClock,
+};
+use super::ssh_policy::{Hop, Unattended};
+use super::stay_connected::{Change, Ended};
+use super::transport::{self, Transport};
+use super::{
+    authentication, bridge_said_deleted, hello_nonce, hello_says_deleted, refusal, BridgeState,
+    Connection, CrewManager, CrewRefusal, Registry, Unsaved, VerifiedHello,
+    REMOTE_ACCESS_CAPABILITY,
+};
+use anyhow::Result;
+use async_trait::async_trait;
+use serde_json::json;
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex as StdMutex, PoisonError, Weak};
+use std::time::Duration;
+use tokio::runtime::Handle;
+use tokio::sync::Mutex;
+use tokio_util::sync::CancellationToken;
+
+/// How long the keeper's dial waits for the bridge's own answer after the workspace's. The
+/// `hello` has its own limit ([`transport::REQUEST_DEADLINE`]).
+const GREETING_LIMIT: Duration = Duration::from_secs(48);
+/// How long the keeper's dial waits for its turn to publish.
+const PUBLISH_LIMIT: Duration = Duration::from_secs(4);
+const SIGN_IN_CHECK_LIMIT: Duration = Duration::from_secs(2);
+
+/// The descriptor a direct request authorized, and the token that ends the request.
+pub(super) type Bound<'a> = Option<(&'a Connection, &'a CancellationToken)>;
+
+/// A workspace that proved to be the pinned one, and what it and the bridge said.
+struct Greeting {
+    verified: VerifiedHello,
+    bridge: BridgeState,
+}
+
+/// What the second half of the keeper's dial came to.
+enum Published {
+    Ours,
+    /// Somebody's bridge was already there.
+    Theirs,
+    /// The person changed something meanwhile.
+    NotNow,
+}
+
+/// What a person's dial learnt about the way there.
+#[derive(Default)]
+struct Way {
+    hops: Vec<Hop>,
+    over_sign_in: bool,
+    verified: bool,
+}
+
+impl Way {
+    fn route(&self) -> Option<Route> {
+        let route = route_over(&self.hops, false, self.over_sign_in, self.verified);
+        (!self.hops.is_empty()).then_some(route)
+    }
+}
+
+fn route_over(hops: &[Hop], needs_sign_in: bool, over_sign_in: bool, verified: bool) -> Route {
+    let stops = hops.iter().map(|hop| Stop {
+        host: hop.hostname.clone(),
+        server: hop.server(),
+        login: hop.login(),
+    });
+    Route {
+        stops: stops.collect(),
+        needs_sign_in,
+        over_sign_in,
+        verified,
+    }
+}
+
+/// How a dial that failed with `error` reads to the keeper.
+fn tried(error: &anyhow::Error, passed: usize, hosts: usize) -> Tried {
+    match CrewRefusal::find(error).map(CrewRefusal::code) {
+        Some(refusal::WORKSPACE_DELETED) => Tried::failed(Kind::Ended(Ended::WorkspaceDeleted)),
+        // One computer never mixes institutions on one server; only an edit changes that.
+        Some(refusal::INSTITUTION_MISMATCH) => Tried::failed(Kind::PolicyRefused),
+        _ => Tried::from_error(error, passed, hosts),
+    }
+}
+
+fn since_1970() -> Duration {
+    std::time::UNIX_EPOCH.elapsed().unwrap_or_default()
+}
+
+/// Whether `transport` can still carry something. One in use can, as far as anyone knows.
+fn is_live(transport: &Arc<Mutex<Transport>>) -> bool {
+    transport
+        .try_lock()
+        .map_or(true, |mut transport| !transport.has_ended())
+}
+
+/// One action of a person on a connection. While it lasts the keeper leaves the connection
+/// alone, and it always learns how the action ended, also when the action is dropped halfway.
+pub(super) struct PersonsTurn<'a> {
+    manager: &'a CrewManager,
+    id: String,
+    /// `None` when there is nobody to tell: no keeper, or it knows.
+    generation: Option<u64>,
+    dialling: bool,
+}
+
+impl PersonsTurn<'_> {
+    /// Connect. The caller holds the connection's lifecycle guard.
+    pub(super) async fn connect(mut self, bound: Bound<'_>) -> Result<Connection> {
+        self.dialling = true;
+        let mut way = Way::default();
+        let connected = self.manager.connect_locked(&self.id, bound, &mut way).await;
+        let how = match &connected {
+            Ok(_) => Tried::worked(),
+            Err(error) => tried(error, 0, way.hops.len()),
+        };
+        self.settle(way.route(), &how);
+        connected
+    }
+
+    fn settle(&mut self, route: Option<Route>, how: &Tried) {
+        let keeper = self.manager.keeper.get();
+        if let (Some(keeper), Some(generation)) = (keeper, self.generation.take()) {
+            keeper.settle(&self.id, generation, route, how, By::Person);
+        }
+    }
+}
+
+impl Drop for PersonsTurn<'_> {
+    fn drop(&mut self) {
+        if self.dialling {
+            // Whoever asked for it is gone; the person still wants it.
+            self.settle(None, &Tried::failed(Kind::Local));
+        } else if let (Some(keeper), Some(generation)) =
+            (self.manager.keeper.get(), self.generation.take())
+        {
+            keeper.let_go(&self.id, generation);
+        }
+    }
+}
+
+impl CrewManager {
+    /// The keeper of this manager's connections, started on first use. `None` for a manager
+    /// built without [`CrewManager::shared`], which keeps nothing up.
+    pub(super) fn keeper(&self) -> Option<&Arc<Keeper>> {
+        if let Some(keeper) = self.keeper.get() {
+            return Some(keeper);
+        }
+        let manager = self.this.get()?.clone();
+        let runtime = self.keepers_runtime()?;
+        let _entered = runtime.enter();
+        Some(self.keeper.get_or_init(|| {
+            Keeper::start(Parts {
+                store: self.choices.clone(),
+                dialler: Arc::new(Dials {
+                    manager,
+                    ways: StdMutex::default(),
+                }),
+                clock: Arc::new(WallClock),
+                addresses: Arc::new(SameNetwork),
+                pace: Pace::from(self.keepalive_timing()),
+                seed: rand::random(),
+            })
+        }))
+    }
+
+    fn keepers_runtime(&self) -> Option<Handle> {
+        // Each test has a runtime of its own, and the process's one manager outlives them.
+        #[cfg(test)]
+        if let Some(runtime) = self.keepers_runtime.get() {
+            return Some(runtime.clone());
+        }
+        Handle::try_current().ok()
+    }
+
+    /// A person acts on `id`: the keeper's dial of it ends, and none begins until the turn is
+    /// over. Comes before the wait for the connection's guard.
+    pub(super) fn take_over(&self, id: &str) -> PersonsTurn<'_> {
+        PersonsTurn {
+            manager: self,
+            id: id.to_owned(),
+            generation: self.keeper().map(|keeper| keeper.take_over(id)),
+            dialling: false,
+        }
+    }
+
+    /// [`Self::take_over`] for an action that says whether the person wants `id` up, and
+    /// whether that could be saved. Both at once: of two actions, the later one is then also
+    /// the choice that stays.
+    pub(super) async fn take_over_and_choose(
+        &self,
+        id: &str,
+        change: Change,
+    ) -> (PersonsTurn<'_>, Result<()>) {
+        let in_order = self.choosing.clone().lock_owned().await;
+        let turn = self.take_over(id);
+        if let (Change::Want, Some(keeper)) = (change, self.keeper.get()) {
+            keeper.keep(id);
+        }
+        let (choices, id) = (self.choices.clone(), id.to_owned());
+        let saved = tokio::task::spawn_blocking(move || {
+            let _in_order = in_order;
+            choices.choose(&id, change)
+        })
+        .await
+        .unwrap_or_else(|error| Err(error.into()));
+        (turn, saved)
+    }
+
+    /// `id`'s bridge is gone, or was ended for the person.
+    pub(super) fn tell_keeper_dropped(&self, id: &str) {
+        if let Some(keeper) = self.keeper.get() {
+            keeper.dropped(id);
+        }
+    }
+
+    /// `id`'s bridge was ended, or a dial of it was, for a reason another dial would not change.
+    pub(super) fn tell_keeper_refused(&self, id: &str, kind: Kind) {
+        if let Some(keeper) = self.keeper.get() {
+            keeper.refused(id, kind);
+        }
+    }
+
+    /// The person opened a sign-in for `id`, or typed in it: nothing is dialled over its logins
+    /// for this long, unless [`Self::sign_in_over`] says so sooner.
+    pub(super) fn sign_in_open(&self, id: &str, for_long: Duration) {
+        if let Some(keeper) = self.keeper.get() {
+            keeper.signing_in(id, since_1970() + for_long);
+        }
+    }
+
+    /// That sign-in is over. `kept` when its shared sign-in is there to dial over.
+    pub(super) fn sign_in_over(&self, id: &str, kept: bool) {
+        if let Some(keeper) = self.keeper.get() {
+            keeper.signed_in(id, kept);
+        }
+    }
+
+    /// The person saved other settings for `id`.
+    pub(super) fn settings_changed(&self, id: &str) {
+        if let Some(keeper) = self.keeper.get() {
+            keeper.changed(id);
+        }
+    }
+
+    /// While `id` is being connected by itself, or will be: how long until the next dial, when
+    /// that is known. `None` when it waits for the person, or is off.
+    pub(super) fn comes_back(&self, id: &str) -> Option<Option<Duration>> {
+        let link = self.keeper.get()?.view(id);
+        matches!(
+            link.state,
+            LinkState::Connected | LinkState::Reconnecting | LinkState::Retrying
+        )
+        .then(|| link.next_try.map(|at| at.saturating_sub(since_1970())))
+    }
+
+    /// `id` was removed: nothing is kept about it.
+    pub(super) async fn forget_choice(&self, id: &str) {
+        let (_, saved) = self.take_over_and_choose(id, Change::Forget).await;
+        if let Err(error) = saved {
+            tracing::warn!(connection = id, %error, "Couldn't delete what was kept about a removed Crew connection");
+        }
+    }
+
+    /// The person wants `id` connected.
+    pub(super) async fn take_over_to_connect(&self, id: &str) -> PersonsTurn<'_> {
+        let (turn, saved) = self.take_over_and_choose(id, Change::Want).await;
+        if let Err(error) = saved {
+            // It holds in this process, and is saved with the next choice that can be.
+            tracing::warn!(connection = id, %error, "Couldn't save that this Crew connection is to stay connected");
+        }
+        turn
+    }
+
+    /// Whether a sign-in the person made to `c`'s server is there to dial over.
+    async fn signed_in_already(&self, c: &Connection, control: &Path) -> bool {
+        if !control.exists() {
+            return false;
+        }
+        let mut args = transport::ssh_args(c, control);
+        args.extend(["-O".into(), "check".into(), c.ssh_target.clone()]);
+        let mut command = tokio::process::Command::new("ssh");
+        command
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        crate::subprocess::prepare_agent_child_command(&mut command);
+        let checked = tokio::time::timeout(SIGN_IN_CHECK_LIMIT, command.status()).await;
+        matches!(checked, Ok(Ok(status)) if status.success())
+    }
+
+    /// The first half of a dial, over an `ssh` just started: the workspace proves that it is
+    /// the one `c` pinned, and the bridge says what it can do.
+    async fn greet(&self, id: &str, c: &Connection, transport: &mut Transport) -> Result<Greeting> {
+        let challenge_nonce = hello_nonce();
+        let hello = match transport
+            .request(
+                "hello",
+                json!({"challenge_nonce":challenge_nonce}),
+                None,
+                None,
+                None,
+            )
+            .await
+        {
+            Ok(hello) => hello,
+            // L7: the bridge found no server, only the tombstone it left when the host deleted
+            // the workspace: a member idle through the grace period, or offline then. The
+            // refusal replaces the SSH failure, so every door answers the same 409.
+            Err(error) if bridge_said_deleted(&error) => {
+                tracing::info!(connection = id, error = %error, "The Crew workspace's host deleted it; not dialling it again");
+                return Err(self.note_workspace_deleted(id).await.into());
+            }
+            Err(error) => return Err(error),
+        };
+        let verified = Self::verify_workspace_identity(c, &hello, &challenge_nonce)?;
+        // A server counting down to its erase answers nothing but `hello` (OW-5).
+        if hello_says_deleted(&hello) {
+            return Err(self.note_workspace_deleted(id).await.into());
+        }
+        let broker_takes_full = verified
+            .broker
+            .capabilities
+            .iter()
+            .any(|capability| capability == REMOTE_ACCESS_CAPABILITY);
+        // OW-6: what the person's own bridge can do, asked once per verified connect, before
+        // the connection reads as connected. A bridge that broke answering leaves the transport
+        // ended, which is then found as any bridge that ended.
+        let hello = Self::ask_bridge(transport).await;
+        Ok(Greeting {
+            verified,
+            bridge: BridgeState {
+                hello,
+                broker_takes_full,
+            },
+        })
+    }
+
+    /// A person's dial, both halves, under the connection's lifecycle guard.
+    async fn connect_locked(
+        &self,
+        id: &str,
+        bound: Bound<'_>,
+        way: &mut Way,
+    ) -> Result<Connection> {
+        // Its host deleted the workspace, whose server has stopped for good: a dial, a person's
+        // or the keeper's own, could only learn that again (L6, L7).
+        if self.workspace_deleted(id) {
+            return Err(self.workspace_deleted_refusal(id).await.into());
+        }
+        let c = self.connection(id).await?;
+        self.require_bound_connection(&c, bound)?;
+        let control = self.control_path(id)?;
+        way.verified = c.node_id.is_some();
+        way.over_sign_in = self.signed_in_already(&c, &control).await;
+        let mut transport = Transport::connect_over(&c, &control, &mut way.hops).await?;
+        let Greeting { verified, bridge } = self.greet(id, &c, &mut transport).await?;
+        let connected = self.adopt_verified_hello(id, &c, verified).await?;
+        way.verified = true;
+        self.remember_bridge(id, bridge);
+        let transport = Arc::new(Mutex::new(transport));
+        let replaced = self
+            .transports
+            .lock()
+            .await
+            .insert(id.into(), Arc::clone(&transport));
+        if let Some(replaced) = replaced {
+            // Its keepalive sees it is no longer current and stops; its `ssh` ends here, or
+            // when a request still holding it lets go.
+            if let Ok(mut old) = replaced.try_lock() {
+                old.close().await;
+            }
+        }
+        // An ended membership's code went with the error this connect cleared.
+        self.clear_error_code(id);
+        self.start_keepalive(id, &transport);
+        self.ask_again_for_revocations(id).await;
+        Ok(connected)
+    }
+
+    /// Whoever connected, a revocation the workspace has not confirmed is asked again (F3).
+    async fn ask_again_for_revocations(&self, id: &str) {
+        if !self.unconfirmed_revocations(id).await.is_empty() {
+            self.schedule_revocation_retries(id);
+        }
+    }
+
+    /// The keeper's dial of `id` over `way`, both halves.
+    async fn dial_unattended(
+        &self,
+        id: &str,
+        way: &Unattended,
+        over_sign_in: bool,
+        generation: u64,
+    ) -> Tried {
+        let hosts = way.hops.len();
+        let Ok(c) = self.connection(id).await else {
+            return Tried::failed(Kind::Local);
+        };
+        let mut transport = match Transport::connect_unattended(&c, way) {
+            Ok(transport) => transport,
+            Err(error) => {
+                self.note_failed_dial(id, Some(generation), &error).await;
+                return tried(&error, 0, hosts);
+            }
+        };
+        let greeted =
+            tokio::time::timeout(GREETING_LIMIT, self.greet(id, &c, &mut transport)).await;
+        let greeted = match greeted {
+            Ok(greeted) => greeted,
+            Err(_) => Err(transport.give_up().await),
+        };
+        let signed_in = transport.signed_in();
+        let address = signed_in.first().and_then(|host| host.address);
+        let greeting = match greeted {
+            Ok(greeting) => greeting,
+            Err(error) => {
+                self.note_failed_dial(id, Some(generation), &error).await;
+                // Over a sign-in made earlier `ssh` prints no line about any host.
+                let passed = if over_sign_in {
+                    hosts
+                } else {
+                    way.passed(&signed_in)
+                };
+                return Tried {
+                    address,
+                    ..tried(&error, passed, hosts)
+                };
+            }
+        };
+        let publish = self.publish(id, &c, greeting, transport, generation);
+        match tokio::time::timeout(PUBLISH_LIMIT, publish).await {
+            Ok(Ok(Published::Ours)) => {
+                self.look_around_after_a_dial(id);
+                Tried {
+                    address,
+                    ..Tried::worked()
+                }
+            }
+            Ok(Ok(Published::Theirs)) => Tried::worked(),
+            Ok(Ok(Published::NotNow)) | Err(_) => Tried::failed(Kind::Local),
+            Ok(Err(error)) => {
+                self.note_failed_dial(id, Some(generation), &error).await;
+                tried(&error, hosts, hosts)
+            }
+        }
+    }
+
+    /// The second half of the keeper's dial: make `transport` the bridge of `id`, if the person
+    /// still wants that and everything it was dialled with still holds. Otherwise its `ssh` ends
+    /// here.
+    async fn publish(
+        &self,
+        id: &str,
+        c: &Connection,
+        greeting: Greeting,
+        transport: Transport,
+        generation: u64,
+    ) -> Result<Published> {
+        let _lifecycle = self.connection_guard(id).await?;
+        // Another process may have edited or removed it.
+        self.refresh_registry().await;
+        if authentication::ensure_connect_available(id).is_err() {
+            return Ok(Published::NotNow);
+        }
+        let mut registry = self.registry.lock().await;
+        let mut transports = self.transports.lock().await;
+        // Nothing is awaited from here on, so an action of the person that ends this dial finds
+        // either all of it done or nothing.
+        let current = self
+            .keeper
+            .get()
+            .is_some_and(|keeper| keeper.is_current(id, generation));
+        if !current || !self.choices.read().wants(id) || self.is_unreadable() {
+            return Ok(Published::NotNow);
+        }
+        if transports.get(id).is_some_and(is_live) {
+            return Ok(Published::Theirs);
+        }
+        let Greeting { verified, bridge } = greeting;
+        let VerifiedHello { node_id, broker } = verified;
+        self.adopt_without_waiting(&mut registry, id, c, &node_id)?;
+        self.remember_broker(id, broker);
+        self.remember_bridge(id, bridge);
+        let transport = Arc::new(Mutex::new(transport));
+        transports.insert(id.into(), Arc::clone(&transport));
+        self.clear_error_code(id);
+        self.start_keepalive(id, &transport);
+        Ok(Published::Ours)
+    }
+
+    /// [`CrewManager::adopt_verified_hello`]'s edit for a dial nobody waits for. What describes
+    /// this process alone is not written, and a file another process is writing is not waited
+    /// for: everything that reads the registry would wait too.
+    fn adopt_without_waiting(
+        &self,
+        registry: &mut Registry,
+        id: &str,
+        c: &Connection,
+        node_id: &str,
+    ) -> Result<()> {
+        let mut adopted = registry.clone();
+        Self::adopt_node(&mut adopted, id, c, node_id.to_owned())?;
+        let mut to_save = adopted.clone();
+        for (saved, here) in to_save.connections.iter_mut().zip(&registry.connections) {
+            saved.status.clone_from(&here.status);
+            saved.last_error.clone_from(&here.last_error);
+        }
+        if serde_json::to_value(&to_save)? == serde_json::to_value(&*registry)? {
+            *registry = adopted;
+            return Ok(());
+        }
+        let lock = self.try_lock_saved_registry();
+        self.edit_saved_registry(registry, lock, Unsaved::Discard, |registry| {
+            Self::adopt_node(registry, id, c, node_id.to_owned())
+        })??;
+        Ok(())
+    }
+
+    /// Leave `error` showing on `id`, unless `generation` is over.
+    pub(super) async fn note_failed_dial(
+        &self,
+        id: &str,
+        generation: Option<u64>,
+        error: &anyhow::Error,
+    ) {
+        tracing::info!(connection = id, %error, "Crew couldn't connect by itself");
+        let message = error.to_string();
+        let mut registry = self.registry.lock().await;
+        let over = generation.is_some_and(|generation| {
+            let keeper = self.keeper.get();
+            !keeper.is_some_and(|keeper| keeper.is_current(id, generation))
+        });
+        if over {
+            return;
+        }
+        if let Some(connection) = registry.connections.iter_mut().find(|c| c.id == id) {
+            connection.status = "disconnected".into();
+            connection.last_error = Some(message.clone());
+        }
+        self.note_error_code(id, error, &message);
+    }
+
+    /// After the keeper connected `id`: ask again about what is unconfirmed there, and find out
+    /// whether this computer is still a member. On its own, since both send requests.
+    fn look_around_after_a_dial(&self, id: &str) {
+        let Some(manager) = self.this.get().and_then(Weak::upgrade) else {
+            return;
+        };
+        let id = id.to_owned();
+        tokio::spawn(async move {
+            manager.ask_again_for_revocations(&id).await;
+            manager.probe_membership(&id).await;
+        });
+    }
+}
+
+/// The keeper's way to dial this manager's connections.
+struct Dials {
+    manager: Weak<CrewManager>,
+    /// Each route as last read, until it is dialled.
+    ways: StdMutex<HashMap<String, Unattended>>,
+}
+
+#[async_trait]
+impl Dialler for Dials {
+    async fn route(&self, id: &str) -> Result<Route, Kind> {
+        let manager = self.manager.upgrade().ok_or(Kind::Local)?;
+        if manager.workspace_deleted(id) {
+            return Err(Kind::Ended(Ended::WorkspaceDeleted));
+        }
+        manager.refresh_registry().await;
+        let c = manager.connection(id).await.map_err(|_| Kind::Local)?;
+        let read = async {
+            let control = manager.control_path(id)?;
+            let way = Transport::unattended_route(&c, &control, &manager.root).await?;
+            let over_sign_in = manager.signed_in_already(&c, &control).await;
+            anyhow::Ok((way, over_sign_in))
+        };
+        match read.await {
+            Ok((way, over_sign_in)) => {
+                let route = route_over(
+                    &way.hops,
+                    way.needs_sign_in,
+                    over_sign_in,
+                    c.node_id.is_some(),
+                );
+                self.ways
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(id.to_owned(), way);
+                Ok(route)
+            }
+            Err(error) => {
+                manager.note_failed_dial(id, None, &error).await;
+                Err(tried(&error, 0, 0).result.err().unwrap_or(Kind::Local))
+            }
+        }
+    }
+
+    async fn dial(&self, id: &str, route: &Route, generation: u64, _by: By) -> Tried {
+        let way = self
+            .ways
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id);
+        let (Some(manager), Some(way)) = (self.manager.upgrade(), way) else {
+            return Tried::failed(Kind::Local);
+        };
+        if manager.transports.lock().await.get(id).is_some_and(is_live) {
+            return Tried::worked();
+        }
+        manager
+            .dial_unattended(id, &way, route.over_sign_in, generation)
+            .await
+    }
+}
+
+/// For the keeper of the one manager that every test of this process shares: its tasks must not
+/// end with the runtime of the test that used it first.
+#[cfg(test)]
+pub(super) fn runtime_for_all_tests() -> Handle {
+    static RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> = std::sync::LazyLock::new(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("a runtime for the shared keeper")
+    });
+    RUNTIME.handle().clone()
+}

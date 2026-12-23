@@ -197,10 +197,13 @@ pub(super) enum Change {
     Want,
     /// The person disconnected, or is removing it.
     Unwant,
+    #[allow(dead_code)] // the keeper records an end with the other results of its dials
     Ended(Ended),
     /// The workspace answered this device as a member.
+    #[allow(dead_code)]
     Member,
     /// It was connected at this time.
+    #[allow(dead_code)] // likewise
     Up(u64),
     /// It was removed: the entry goes once the registry no longer holds the connection.
     Forget,
@@ -271,6 +274,7 @@ impl StayConnected {
 
     /// Write the file if this profile has none yet, wanting every connection this computer has
     /// verified. A profile with no connection gets no file.
+    #[allow(dead_code)] // for a service that keeps connections from its start
     pub(super) fn upgrade(&self) -> Result<()> {
         self.write(|_| ())
     }
@@ -283,6 +287,7 @@ impl StayConnected {
     }
 
     /// Save the choices that could not be saved before, if any.
+    #[allow(dead_code)]
     pub(super) fn save_again(&self) -> Result<()> {
         if self.here().unsaved.is_empty() {
             return Ok(());

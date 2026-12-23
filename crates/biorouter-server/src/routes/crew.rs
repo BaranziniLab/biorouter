@@ -676,7 +676,8 @@ fn connect_refusal(error: anyhow::Error) -> CrewRouteError {
     responses(
         (status = 200, description = "Disconnected. Disconnecting a connection that is not connected changes nothing", body = CrewDisconnected),
         (status = 400, description = "`crew_request_refused`: no saved connection has that ID", body = CrewError),
-        (status = 403, description = "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key", body = CrewError)
+        (status = 403, description = "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key", body = CrewError),
+        (status = 500, description = "`crew_disconnect_not_saved`: it is disconnected, but that could not be written to this computer's disk, so it may connect again when Biorouter restarts", body = CrewError)
     ),
     tag = "Crew"
 )]

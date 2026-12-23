@@ -140,6 +140,25 @@ impl Default for Pace {
     }
 }
 
+impl From<KeepaliveTiming> for Pace {
+    /// The same pace, with the gaps `timing` has. A shorter first gap (a test's) shortens what
+    /// comes before it too.
+    fn from(timing: KeepaliveTiming) -> Self {
+        let pace = Self::default();
+        let first = timing.retry_delays[0];
+        Self {
+            retry_delays: timing.retry_delays,
+            late_retry_every: timing.late_retry_every,
+            broker_down_every: timing.broker_down_every,
+            after_own_dial: first,
+            dials_apart: pace.dials_apart.min(first),
+            join_events: pace.join_events.min(first),
+            tick: timing.tick / 2,
+            ..pace
+        }
+    }
+}
+
 /// The time of day, as every process on this computer sees it.
 pub(super) trait Clock: Send + Sync {
     /// Since 1970.
@@ -161,6 +180,15 @@ pub(super) trait Addresses: Send + Sync {
     /// The local address this computer would use now for `server`, or for a server whose address
     /// is not known yet. Sends nothing and does not wait.
     fn local_for(&self, server: Option<IpAddr>) -> Option<IpAddr>;
+}
+
+/// Until the network is watched, every address looks the same.
+pub(super) struct SameNetwork;
+
+impl Addresses for SameNetwork {
+    fn local_for(&self, _server: Option<IpAddr>) -> Option<IpAddr> {
+        None
+    }
 }
 
 /// `stay-connected.json`, or what stands in for it in a test.
@@ -423,7 +451,9 @@ pub(super) enum By {
     Timer,
     Wake,
     Network,
+    #[allow(dead_code)] // sent by the window, once it can
     App,
+    #[allow(dead_code)] // likewise
     Crew,
     Request,
     SignIn,
@@ -483,6 +513,8 @@ struct Hold {
 }
 
 struct Link {
+    /// A person connected it in this process, so it is this process's to keep.
+    kept: bool,
     wanted: bool,
     ended: Option<Ended>,
     up_at: Option<u64>,
@@ -508,8 +540,13 @@ struct Link {
 
 enum Stage {
     Rest,
-    /// A person's own action has it, until this time at the latest.
-    Person(Duration),
+    /// A person's own action has it.
+    Person {
+        /// At the latest: nothing may have told how the action ended.
+        until: Duration,
+        /// Since when it is up, while the action has not ended its bridge.
+        up: Option<Duration>,
+    },
     Trying(Try),
     Up(Duration),
 }
@@ -797,6 +834,7 @@ impl Keeper {
     }
 
     /// Dial every connection the person wants, also those nobody connected in this process.
+    #[allow(dead_code)] // for a service that keeps them from its start
     pub(super) fn keep_all(&self) {
         let saved = self.parts.store.read();
         let (mut state, now) = self.state();
@@ -824,10 +862,41 @@ impl Keeper {
         let (mut state, now) = self.state();
         let generation = state.cancel(id);
         let link = state.link(id);
-        link.stage = Stage::Person(now + self.parts.pace.person_for);
+        let up = match link.stage {
+            Stage::Up(since) => Some(since),
+            Stage::Person { up, .. } => up,
+            Stage::Rest | Stage::Trying(_) => None,
+        };
+        link.stage = Stage::Person {
+            until: now + self.parts.pace.person_for,
+            up,
+        };
         drop(state);
         self.wake.notify_one();
         generation
+    }
+
+    /// The person's action on `id` is over and dialled nothing: the link goes on as it was,
+    /// unless it was taken over again since.
+    pub(super) fn let_go(&self, id: &str, generation: u64) {
+        let (mut state, _) = self.state();
+        let Some(link) = state.links.get_mut(id) else {
+            return;
+        };
+        if link.generation != generation {
+            return;
+        }
+        if let Stage::Person { up, .. } = link.stage {
+            link.stage = up.map_or(Stage::Rest, Stage::Up);
+        }
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// Whether what `generation` brings back still counts for `id`.
+    pub(super) fn is_current(&self, id: &str, generation: u64) -> bool {
+        let (state, _) = self.state();
+        state.links.get(id).map(|link| link.generation) == Some(generation)
     }
 
     /// How a connect of `id` ended, whoever started it. Nothing changes when `generation` is no
@@ -862,6 +931,40 @@ impl Keeper {
         self.wake.notify_one();
     }
 
+    /// The bridge of `id` was ended here because of what the workspace answered, which another
+    /// dial would not change.
+    pub(super) fn refused(&self, id: &str, kind: Kind) {
+        let saved = self.parts.store.read();
+        let (mut state, now) = self.state();
+        let over = matches!(kind, Kind::Ended(_));
+        match state.links.get_mut(id).map(|link| &mut link.stage) {
+            // The person's action brings its own answer.
+            Some(Stage::Person { up, .. }) => *up = None,
+            Some(Stage::Up(_)) => {
+                state.settle(id, None, &Tried::failed(kind), By::Timer, now, None, &saved);
+            }
+            Some(_) if over => {
+                state.cancel(id);
+                state.settle(id, None, &Tried::failed(kind), By::Timer, now, None, &saved);
+            }
+            _ => {}
+        }
+        drop(state);
+        self.wake.notify_one();
+    }
+
+    /// A person connects `id` here: from now on it is this process's to keep. An end that was
+    /// noticed and not saved yet must not be saved over the choice they make now.
+    pub(super) fn keep(&self, id: &str) {
+        let (mut state, _) = self.state();
+        state.link(id).kept = true;
+        for record in &mut state.unwritten {
+            if matches!(&record.fact, Fact::Ended(ended, _) if ended == id) {
+                record.fact = Fact::Nothing;
+            }
+        }
+    }
+
     /// The person changed what `id` waited for: its settings, or a host key they trust now.
     pub(super) fn changed(&self, id: &str) {
         let (mut state, _) = self.state();
@@ -893,6 +996,22 @@ impl Keeper {
         self.wake.notify_one();
     }
 
+    /// Whether `id` may be up again within `wait`: it is being dialled, or will be by then.
+    pub(super) fn may_connect_within(&self, id: &str, wait: Duration) -> bool {
+        let (state, now) = self.state();
+        let Some(link) = state.links.get(id) else {
+            return false;
+        };
+        match link.stage {
+            Stage::Rest if !link.wanted || state.signing_in.contains_key(id) => false,
+            Stage::Rest => {
+                !state.events.is_empty()
+                    || state.due(id, now).is_some_and(|(at, ..)| at <= now + wait)
+            }
+            Stage::Person { .. } | Stage::Trying(_) | Stage::Up(_) => true,
+        }
+    }
+
     /// What `id` reads as now.
     pub(super) fn view(&self, id: &str) -> LinkView {
         let (state, now) = self.state();
@@ -900,6 +1019,7 @@ impl Keeper {
     }
 
     /// End every dial and take back its marks, so the next start does not read them as silences.
+    #[allow(dead_code)] // for a service that ends in order
     pub(super) async fn stop(self: &Arc<Self>) {
         {
             let (mut state, _) = self.state();
@@ -911,6 +1031,17 @@ impl Keeper {
         }
         self.wake.notify_one();
         self.write_records().await;
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_pace(&self, pace: Pace) {
+        self.state().0.pace = pace;
+    }
+
+    /// When this keeper last dialled `id` itself.
+    #[cfg(test)]
+    pub(super) fn last_dial(&self, id: &str) -> Option<Duration> {
+        self.state().0.links.get(id)?.last_dial
     }
 
     /// The state, with the time. Every time in it is brought back with a clock that was.
@@ -1184,6 +1315,7 @@ impl Hold {
 impl Link {
     fn new() -> Self {
         Self {
+            kept: false,
             wanted: false,
             ended: None,
             up_at: None,
@@ -1245,14 +1377,16 @@ impl State {
     fn follow(&mut self, saved: &Saved, now: Duration) {
         for (id, choice) in &saved.connections {
             let wanted = saved.wants(id);
-            let ours = self.links.contains_key(id) || (self.keep_all && wanted);
-            if !ours {
-                continue;
+            if self.keep_all && wanted {
+                self.link(id).kept = true;
             }
-            let link = self.link(id);
+            let Some(link) = self.links.get_mut(id) else {
+                continue;
+            };
             link.up_at = choice.up_at;
             link.ended = choice.ended;
-            link.wanted = wanted;
+            // Another process may keep it, and here only its settings were changed.
+            link.wanted = wanted && link.kept;
         }
         let ids: Vec<String> = self.links.keys().cloned().collect();
         for id in ids {
@@ -1270,7 +1404,9 @@ impl State {
                 continue;
             }
             match &link.stage {
-                Stage::Person(until) if *until <= now => link.stage = Stage::Rest,
+                Stage::Person { until, up } if *until <= now => {
+                    link.stage = up.map_or(Stage::Rest, Stage::Up);
+                }
                 Stage::Trying(this) if this.task.is_finished() => {
                     let tried = Tried::failed(Kind::Local);
                     self.settle(&id, None, &tried, By::Timer, now, None, saved);
@@ -1395,7 +1531,7 @@ impl State {
                     // The person may have changed the settings that failed.
                     self.link(&id).look_again |= waits_for_person;
                 }
-                Stage::Person(_) | Stage::Up(_) => {}
+                Stage::Person { .. } | Stage::Up(_) => {}
             }
         }
     }
@@ -1527,7 +1663,7 @@ impl State {
             .filter_map(|(id, link)| match &link.stage {
                 Stage::Trying(this) => Some(this.since + self.pace.place_for),
                 Stage::Rest => self.due(id, now).map(|(at, ..)| at),
-                Stage::Person(until) => Some(*until),
+                Stage::Person { until, .. } => Some(*until),
                 Stage::Up(_) => None,
             })
             .chain(self.signing_in.values().copied())
@@ -1586,6 +1722,10 @@ impl State {
         let by_person = by == By::Person;
         if by_person {
             link.person_at = Some(now);
+            // The choice they just made, which no turn has followed yet.
+            link.kept = true;
+            link.wanted = saved.wants(id);
+            link.ended = saved.connections.get(id).and_then(|choice| choice.ended);
         }
         let mut record = Record {
             marks: Vec::new(),
@@ -1609,6 +1749,9 @@ impl State {
             Ok(()) => {
                 link.stage = Stage::Up(now);
                 link.not_before = Duration::ZERO;
+                if by_person {
+                    link.failures = 0;
+                }
                 record.fact = Fact::Worked {
                     id: id.into(),
                     logins: link.logins(),
@@ -1709,25 +1852,37 @@ impl State {
         let Some(link) = self.links.get_mut(id) else {
             return;
         };
-        let Stage::Up(since) = link.stage else { return };
+        let since = match &mut link.stage {
+            Stage::Up(since) => *since,
+            Stage::Person { up, .. } => {
+                *up = None;
+                return;
+            }
+            Stage::Rest | Stage::Trying(_) => return,
+        };
         link.stage = Stage::Rest;
         link.by = By::Timer;
         let rested = link.last_dial.map_or(now, |at| at + pace.after_own_dial);
         let short = now.saturating_sub(since) < pace.steady_after;
         let before = if short { link.failures } else { 0 };
         link.failures = before + u32::from(short);
-        if short || rested > now {
-            let scope = Scope::Link(id.into());
-            let mut hold = Hold::new(Kind::BridgeEnded, now);
-            hold.failures = before;
-            self.holds.insert(scope.clone(), hold);
-            let hold = self.hold(scope, Kind::BridgeEnded, now);
-            hold.due = if short {
-                hold.due.max(Some(rested))
-            } else {
-                Some(rested)
-            };
+        if before == 0 && rested <= now {
+            return;
         }
+        let scope = Scope::Link(id.into());
+        let mut hold = Hold::new(Kind::BridgeEnded, now);
+        // The first short life was dialled again at once, so the gaps begin at the second.
+        hold.failures = before.saturating_sub(1);
+        self.holds.insert(scope.clone(), hold);
+        let hold = self.hold(scope, Kind::BridgeEnded, now);
+        // Whatever asks for it: a bridge that breaks under each request would be dialled as
+        // fast as they come.
+        hold.event_from = rested;
+        hold.due = if before == 0 {
+            Some(rested)
+        } else {
+            hold.due.max(Some(rested))
+        };
     }
 
     fn view(&self, id: &str, now: Duration) -> LinkView {
@@ -1742,7 +1897,7 @@ impl State {
         if let Some(why) = link.ended {
             return view(LinkState::Ended, Some(Kind::Ended(why)), None);
         }
-        if let Stage::Up(_) = link.stage {
+        if matches!(link.stage, Stage::Up(_) | Stage::Person { up: Some(_), .. }) {
             return view(LinkState::Connected, None, None);
         }
         if !link.wanted {
@@ -1777,7 +1932,10 @@ impl State {
             link.person_at.iter_mut().for_each(back);
             match &mut link.stage {
                 Stage::Rest => {}
-                Stage::Person(until) => back(until),
+                Stage::Person { until, up } => {
+                    back(until);
+                    up.iter_mut().for_each(back);
+                }
                 Stage::Trying(this) => back(&mut this.since),
                 Stage::Up(since) => back(since),
             }

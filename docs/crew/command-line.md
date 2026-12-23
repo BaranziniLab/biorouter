@@ -696,6 +696,7 @@ Your own daemon refuses some requests before they reach the workspace, each with
 | `crew_outcome_unknown` | The request may have reached the workspace. See [Retry after an uncertain result](#retry-after-an-uncertain-result). |
 | `crew_credential_store_unavailable`, `crew_credential_store_refused` | Crew cannot use this computer's keyring. See [Keep device keys in an encrypted vault](#keep-device-keys-in-an-encrypted-vault). |
 | `crew_not_connected` | The connection is disconnected, and Crew is not dialling it again. The command says ``lab is disconnected. Run biorouter crew connect, then try again.`` Run `connect`, or `auth` if the server asks for a password or code. Nothing was sent. |
+| `crew_disconnect_not_saved` | The connection is closed, but Crew couldn't write that to this computer's disk, so it may connect again when Biorouter restarts. Free some disk space, then run `disconnect` again. |
 | `crew_grant_ended` | The chat's Crew access ended. In JSON, `reason` is `settings_changed` or `ended`. The sentence names the `grants grant` command that grants it again. |
 | `crew_registry_unreadable` | Crew's saved connections on this computer (`connections.json`) were saved by a newer Biorouter, or are damaged, so nothing was changed. Update Biorouter, or restore the file from a backup. In JSON, `detail` holds what could not be read, for support. |
 | `crew_file_name_invisible` | The file's name has an invisible or formatting character. Rename the file, then share it again. |
