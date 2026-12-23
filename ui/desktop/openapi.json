@@ -32273,7 +32273,7 @@
           },
           "last_error": {
             "type": "string",
-            "description": "The last run's failure, kept ON THE JOB so the schedules UI can show it.\n\nA cron tick that returns `Err` used to leave nothing behind but a log\nline, and a scheduled run mints a fresh session each time, so there was\nno surface anywhere that a repeating job had been failing since the day\nit was created. Cleared by the next successful run.",
+            "description": "The last run's failure, kept ON THE JOB so the schedules UI can show it.\n\nA cron tick that returns `Err` used to leave nothing behind but a log\nline, and a scheduled run mints a fresh session each time, so there was\nno surface anywhere that a repeating job had been failing since the day\nit was created. Cleared by the next successful run, and by the person's\nresume or save when it is a refusal that asks for one\n([`Scheduler::accept_public_model`]).",
             "nullable": true
           },
           "last_run": {

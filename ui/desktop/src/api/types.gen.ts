@@ -8519,7 +8519,9 @@ export type ScheduledJob = {
      * A cron tick that returns `Err` used to leave nothing behind but a log
      * line, and a scheduled run mints a fresh session each time, so there was
      * no surface anywhere that a repeating job had been failing since the day
-     * it was created. Cleared by the next successful run.
+     * it was created. Cleared by the next successful run, and by the person's
+     * resume or save when it is a refusal that asks for one
+     * ([`Scheduler::accept_public_model`]).
      */
     last_error?: string | null;
     last_run?: string | null;

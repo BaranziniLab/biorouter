@@ -102,8 +102,8 @@ pub trait SchedulerTrait: Send + Sync {
     }
     /// The person resumed or saved this schedule again, on their own proof: record
     /// that its runs may use a public model, when that is what they were waiting for
-    /// (`ScheduledJob::accepted_public_model`). The default records nothing, and
-    /// such a run stays refused.
+    /// (`ScheduledJob::accepted_public_model`), and clear the refusal this answers. The
+    /// default records nothing, and such a run stays refused.
     async fn accept_public_model(&self, _id: &str) -> Result<(), SchedulerError> {
         Ok(())
     }

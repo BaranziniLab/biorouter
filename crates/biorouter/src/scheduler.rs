@@ -339,7 +339,9 @@ pub struct ScheduledJob {
     /// A cron tick that returns `Err` used to leave nothing behind but a log
     /// line, and a scheduled run mints a fresh session each time, so there was
     /// no surface anywhere that a repeating job had been failing since the day
-    /// it was created. Cleared by the next successful run.
+    /// it was created. Cleared by the next successful run, and by the person's
+    /// resume or save when it is a refusal that asks for one
+    /// ([`Scheduler::accept_public_model`]).
     #[serde(default)]
     pub last_error: Option<String>,
     #[serde(default)]
@@ -2465,6 +2467,9 @@ impl Scheduler {
     /// Records nothing for a schedule that would run as it is, so a private schedule
     /// resumed while its model is private is still refused if that model later turns
     /// public. A schedule that is gone has nothing to record.
+    ///
+    /// A refusal the last run ended with is cleared, because it asks for the resume or
+    /// the save this is, and the next run can be a day away.
     pub async fn accept_public_model(&self, sched_id: &str) -> Result<(), SchedulerError> {
         self.sync_if_unknown(sched_id).await;
         let job = self
@@ -2476,19 +2481,26 @@ impl Scheduler {
         let Some(job) = job else {
             return Ok(());
         };
-        if !waits_for_the_person(&job, &self.session_manager).await {
+        let accepted = waits_for_the_person(&job, &self.session_manager).await;
+        if !accepted && !last_run_was_refused(&job) {
             return Ok(());
         }
+        let record = move |job: &mut ScheduledJob| {
+            if accepted {
+                job.accepted_public_model = Some(true);
+            }
+            if last_run_was_refused(job) {
+                job.last_error = None;
+            }
+        };
         let _sync = self.file_sync.lock().await;
         let id = sched_id.to_string();
         persist_change(&self.storage_path, move |list| {
-            Ok(edit_job(list, &id, |stored| {
-                stored.accepted_public_model = Some(true);
-            }))
+            Ok(edit_job(list, &id, record))
         })
         .await?;
         if let Some((_, job)) = self.jobs.lock().await.get_mut(sched_id) {
-            job.accepted_public_model = Some(true);
+            record(job);
         }
         Ok(())
     }
@@ -2868,6 +2880,18 @@ async fn waits_for_the_person(job: &ScheduledJob, session_manager: &SessionManag
         // Only a built model can say, and the last run built one.
         None => job.last_error.as_deref() == Some(SCHEDULED_RUN_PRIVATE_WORK),
     }
+}
+
+/// Did the last run of `job` end with one of the refusals that ask the person to resume
+/// the schedule or save it again?
+fn last_run_was_refused(job: &ScheduledJob) -> bool {
+    [
+        SCHEDULED_RUN_NEEDS_PRIVATE_REACH,
+        SCHEDULED_RUN_CREATOR_GONE,
+        SCHEDULED_RUN_PRIVATE_WORK,
+    ]
+    .iter()
+    .any(|refusal| job.last_error.as_deref() == Some(*refusal))
 }
 
 /// Would a run of `job` started NOW, on the standing `armed_with_private_reach`

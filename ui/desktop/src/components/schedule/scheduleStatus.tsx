@@ -43,7 +43,8 @@ export function scheduleState(job: ScheduledJob): {
 } {
   const running = Boolean(job.currently_running);
   // Issue #56: a failed tick leaves no chat to open, so `last_error` is the
-  // only record that a run went wrong. It is cleared by the next success.
+  // only record that a run went wrong. It is cleared by the next success, or by the
+  // resume or save that answers a refusal.
   const failed = Boolean(job.last_error) && !running;
   const words: string[] = [];
   if (running) words.push(scheduleCopy.status.running);

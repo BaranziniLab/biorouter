@@ -1058,6 +1058,47 @@ async fn the_person_clears_a_schedule_refused_for_its_providers_name() {
     }
 }
 
+/// A refusal says to resume the schedule or save it again. Once the person has, it is
+/// taken off the schedule: the next run may be a day away, and until then the page would
+/// still ask for what was just done. Any other failure stays, and so does a refusal when
+/// someone else resumes the schedule or saves it.
+#[tokio::test(flavor = "current_thread")]
+async fn the_persons_press_takes_back_the_refusal_it_answers() {
+    let public = DefaultModel::public().await;
+    let private = DefaultModel::private().await;
+    let [(_, by_name_only), _] = DefaultModel::private_by_name_only().await;
+    for (model, armed, want) in [
+        (&public, Some(true), SCHEDULED_RUN_PRIVATE_WORK),
+        (&private, None, SCHEDULED_RUN_CREATOR_GONE),
+        (&private, Some(false), SCHEDULED_RUN_NEEDS_PRIVATE_REACH),
+        (&by_name_only, None, SCHEDULED_RUN_CREATOR_GONE),
+    ] {
+        for resume in [true, false] {
+            let label = format!("{armed:?}, resume {resume}: {want}");
+            let mut fixture = Fixture::new(Maker::Deleted, armed, None).await;
+            fixture.job.paused = resume;
+            let refused = fixture.run(&model.settings).await;
+            assert_eq!(refusal(&refused), Some(want), "{label}");
+            fixture.job.last_error = Some(want.to_string());
+            for job in fixture.pressed_by_the_person(&model.settings).await {
+                assert_eq!(job.last_error, None, "{label}");
+            }
+            fs::remove_file(fixture.dir.path().join("schedule.json")).unwrap();
+            fixture.job.last_error = Some("the provider did not answer".to_string());
+            for job in fixture.pressed_by_the_person(&model.settings).await {
+                assert_eq!(job.last_error, fixture.job.last_error, "{label}");
+            }
+        }
+    }
+
+    // Anyone else's resume or save leaves private work refused on a public model.
+    let mut fixture = Fixture::new(Maker::Deleted, Some(true), None).await;
+    fixture.job.last_error = Some(REFUSED.to_string());
+    for job in fixture.resumed(&public.settings).await {
+        assert_eq!(job.last_error.as_deref(), Some(REFUSED));
+    }
+}
+
 /// The other way round: a provider the person added is public by name, and private when
 /// its address is this machine. Its runs need the record, so the press writes it.
 ///
