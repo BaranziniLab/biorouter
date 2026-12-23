@@ -15,7 +15,7 @@ import {
 } from '../integration/harness';
 import { crewObservationCopy } from '../state/copy';
 import { installResizeObserverStub } from '../test/crewTestUtils';
-import { trustCopy } from './copy';
+import { emptyCopy } from './copy';
 
 vi.mock('../crewApi', async () => {
   const actual = await vi.importActual<typeof import('../crewApi')>('../crewApi');
@@ -138,14 +138,14 @@ describe('a screen that came up by itself leaves the keyboard alone', () => {
   });
 
   it('when Crew found another reason, and another screen, by itself', async () => {
-    saved = linked('needs_you', 'host_key_unknown');
+    saved = linked('needs_you', 'sign_in_needed');
     renderCrew();
-    const tryAgain = await screen.findByRole('button', { name: trustCopy.tryAgain });
-    act(() => tryAgain.focus());
+    const signIn = await screen.findByRole('button', { name: emptyCopy.signInAction });
+    act(() => signIn.focus());
     saved = linked('retrying', 'network');
     tellOfLinkChange(connection.id);
     await screen.findByRole('heading', { name: `Can’t reach ${SERVER}` });
-    expect(tryAgain).not.toBeInTheDocument();
+    expect(signIn).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Connect to Fixture' })).not.toHaveFocus();
   });
 

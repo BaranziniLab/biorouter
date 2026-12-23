@@ -6,6 +6,7 @@ import {
   deriveCrewScreen,
   type ConnectionStatusKey,
   type CrewScreen,
+  type CrewScreenInput,
 } from './crewStatus';
 
 /**
@@ -17,7 +18,8 @@ import {
 function shown(
   state: CrewLinkState,
   reason: CrewLinkReason | null = null,
-  own: ConnectFailureKind | null = null
+  own: ConnectFailureKind | null = null,
+  more: Partial<Pick<CrewScreenInput, 'inFlight' | 'view'>> = {}
 ): { status: ConnectionStatusKey | null; screen: CrewScreen } {
   const connection = {
     status: state === 'connected' ? 'connected' : 'disconnected',
@@ -40,6 +42,7 @@ function shown(
       signInOpen: false,
       view: null,
       channelId: '',
+      ...more,
     }),
   };
 }
@@ -91,12 +94,26 @@ describe('a connection Biorouter keeps connected by itself', () => {
     });
   });
 
-  it.each(['host_key_unknown', 'host_key_changed', 'identity_mismatch'] as const)(
-    'shows the trust screen for %s, however it was found',
-    (reason) => {
-      expect(shown('needs_you', reason)).toEqual({ status: 'cant-verify', screen: 'trust' });
-    }
-  );
+  // The trust screen shows fingerprints and whose key it is, and only the person's own Connect
+  // brings those: found by itself, a refusal has none, and may be a jump host's.
+  it.each([
+    ['host_key_unknown', 'host_key_unknown'],
+    ['host_key_changed', 'host_key_changed'],
+    ['identity_mismatch', 'workspace_identity_mismatch'],
+  ] as const)('offers a Connect for %s, and the trust screen after it', (reason, kind) => {
+    expect(shown('needs_you', reason)).toEqual({ status: 'cant-verify', screen: 'offline' });
+    expect(shown('needs_you', reason, kind)).toEqual({ status: 'cant-verify', screen: 'trust' });
+  });
+
+  it('shows nothing of a workspace it can no longer verify', () => {
+    const view = { teams: [{ id: 't' }], channels: [{ id: 'c', team_id: 't' }] };
+    expect(shown('needs_you', 'host_key_changed', null, { view }).screen).toBe('offline');
+  });
+
+  it('says that it connects once the person asked for it', () => {
+    const asked = { inFlight: true };
+    expect(shown('needs_you', 'host_key_changed', null, asked).screen).toBe('connecting');
+  });
 
   it('reads “Offline” when it waits for the person after two sign-ins nobody answered', () => {
     expect(shown('needs_you', 'stalled')).toEqual({ status: 'offline', screen: 'offline' });
@@ -128,7 +145,7 @@ describe('beside a Connect of the person’s own that failed', () => {
   });
 
   it('gives way to what Crew found out since', () => {
-    expect(shown('needs_you', 'host_key_changed', 'unreachable').screen).toBe('trust');
+    expect(shown('needs_you', 'host_key_changed', 'unreachable').status).toBe('cant-verify');
     expect(shown('needs_you', 'sign_in_needed', 'unreachable').status).toBe('sign-in-needed');
     expect(shown('retrying', 'network', 'auth_required')).toEqual({
       status: 'cant-connect',

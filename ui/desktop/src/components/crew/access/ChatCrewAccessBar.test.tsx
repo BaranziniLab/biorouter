@@ -570,7 +570,7 @@ describe('a chat whose Crew connection is offline', () => {
 
     const note = await screen.findByTestId('crew-chat-access-offline');
     expect(note).toHaveTextContent(
-      'Crew is offline. It will reconnect by itself when the network is back.'
+      'Crew is offline. It will reconnect by itself when the server can be reached.'
     );
     expect(note).not.toHaveTextContent('until you connect');
     expect(screen.getByTestId('blocked')).toHaveTextContent('false');

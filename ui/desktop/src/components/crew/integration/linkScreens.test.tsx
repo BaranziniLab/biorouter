@@ -112,7 +112,7 @@ describe('the whole view, from the saved record’s link', () => {
       record: linked('reconnecting'),
       word: crewStatusCopy.reconnecting,
       title: 'Reconnecting to Fixture',
-      body: `Crew has been reconnecting by itself since ${attemptTime(SINCE * 1000)}. Nothing reaches the workspace until then. You can connect now instead.`,
+      body: `Crew has been reconnecting by itself since ${attemptTime(SINCE * 1000)}. Nothing reaches the workspace until it connects. You can connect now instead.`,
       action: 'Connect now',
     },
     {
@@ -120,7 +120,7 @@ describe('the whole view, from the saved record’s link', () => {
       record: linked('retrying', 'network', { last_error_code: 'crew_ssh_unreachable' }),
       word: crewStatusCopy.cantConnect,
       title: `Can’t reach ${SERVER}`,
-      body: 'Crew keeps trying by itself while the network is down.',
+      body: 'Crew keeps trying by itself. If your institution needs a VPN, check that it is on.',
       action: 'Connect to Fixture',
     },
     {
@@ -172,17 +172,25 @@ describe('the whole view, from the saved record’s link', () => {
       row: 'the server’s key changed',
       record: linked('needs_you', 'host_key_changed'),
       word: crewStatusCopy.cantVerify,
-      title: trustCopy.changedTitle(SERVER),
-      body: trustCopy.changedBody,
-      action: trustCopy.copyForIt,
+      title: `Can’t verify the connection to ${SERVER}`,
+      body: 'An identity check failed, so Crew waits for you. Connect to see what it found.',
+      action: 'Connect to Fixture',
     },
     {
       row: 'the server’s key is not known here',
       record: linked('needs_you', 'host_key_unknown'),
       word: crewStatusCopy.cantVerify,
-      title: trustCopy.unknownTitle(SERVER),
-      body: trustCopy.unknownBody,
-      action: trustCopy.tryAgain,
+      title: emptyCopy.unverifiedTitle(SERVER),
+      body: emptyCopy.unverifiedBody,
+      action: 'Connect to Fixture',
+    },
+    {
+      row: 'the workspace’s key is another one',
+      record: linked('needs_you', 'identity_mismatch'),
+      word: crewStatusCopy.cantVerify,
+      title: emptyCopy.unverifiedTitle(SERVER),
+      body: emptyCopy.unverifiedBody,
+      action: 'Connect to Fixture',
     },
     {
       row: 'Crew is missing in the account',
@@ -253,6 +261,31 @@ describe('beside what the person did', () => {
       `Couldn’t reach ${SERVER}. ${emptyCopy.keepsTrying}`
     );
     await waitFor(() => expect(bar()).toHaveTextContent(connectionBarCopy.unreachable(SERVER)));
+  });
+
+  it('shows which key changed once the person connects, a jump host’s here', async () => {
+    const gate = 'gate.example.edu';
+    saved = linked('needs_you', 'host_key_changed', {
+      proxy_jump: gate,
+      last_error_code: 'crew_ssh_host_key_changed',
+    });
+    renderCrew();
+    const button = await screen.findByRole('button', { name: 'Connect to Fixture' });
+    // Nobody read a key yet, and the server's own may be fine.
+    expect(screen.queryByText(trustCopy.changedTitle(SERVER))).toBeNull();
+    expect(screen.queryByText(trustCopy.copyForIt)).toBeNull();
+
+    const refusal = 'Crew SSH failure [ssh_eof; child_before_cleanup=exit_255]: SSH closed';
+    const code = 'crew_ssh_host_key_changed';
+    const words = 'REMOTE HOST IDENTIFICATION HAS CHANGED!';
+    connectFails = new CrewHttpError(refusal, 502, code, words, undefined, undefined, {
+      host: gate,
+    });
+    await act(async () => button.click());
+    expect(
+      await screen.findByRole('heading', { name: trustCopy.changedTitle(gate) })
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: trustCopy.copyForIt })).toBeInTheDocument();
   });
 
   it('is offline after a Disconnect Biorouter could not save, and says it may not stay so', async () => {

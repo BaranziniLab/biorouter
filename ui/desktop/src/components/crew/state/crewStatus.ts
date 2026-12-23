@@ -197,7 +197,7 @@ export interface CrewScreenInput {
   connectionsState: 'loading' | 'loaded' | 'failed';
   connectionCount: number;
   connection: ({ status: string } & LinkedConnection) | null;
-  lastConnectFailure: { kind: ConnectFailureKind } | null;
+  lastConnectFailure: { kind: ConnectFailureKind; background?: true } | null;
   /** A connect is in flight or the sign-in dialog is open. */
   inFlight: boolean;
   signInOpen: boolean;
@@ -242,17 +242,23 @@ export function deriveCrewScreen(input: CrewScreenInput): CrewScreen {
   // deleted workspace's server stops answering at all), only removal is left. A verified view
   // still on screen stays, with the connection bar saying it.
   if (input.workspaceDeleted === true && !view) return 'workspace-deleted';
-  const failure = failureOnShow(connection, input.lastConnectFailure)?.kind;
-  if (isTrustFailure(failure)) return 'trust';
+  const onShow = failureOnShow(connection, input.lastConnectFailure);
+  const failure = onShow?.kind;
+  const unverified = isTrustFailure(failure);
+  // Found by itself, a refusal has no fingerprint and may be a jump host's: only the person's own
+  // Connect says enough for the trust screen, so until then the screen offers that.
+  const byItself = unverified && onShow?.background === true;
+  if (unverified && !byItself) return 'trust';
   // A workspace that was verified is shown until it is replaced or a failure clears it; the
   // re-verification view never falls back to a setup or join screen.
-  if (view) {
+  if (view && !byItself) {
     if (view.teams.length === 0) return 'no-team';
     return view.channels.some((channel) => channel.id === input.channelId)
       ? 'channel'
       : 'no-channel';
   }
   if (input.inFlight || input.reconnecting === true) return 'connecting';
+  if (byItself) return 'offline';
   if (failure === 'auth_required' && !input.signInOpen) return 'sign-in';
   if (isNotSetUpFailure(failure)) return 'not-set-up';
   if (input.notJoined) return 'join';

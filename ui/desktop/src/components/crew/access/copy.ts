@@ -273,10 +273,11 @@ export const accessCopy = {
   chatOffline: (destination: string) =>
     `Crew is offline. This chat can’t read or post in ${destination} until you connect.`,
   /**
-   * The same, when the connection went down for a network reason: the daemon dials it again by
-   * itself once the network is back (Q4-01), so the person need not act (live QA round 4, Q4-06).
+   * The same, when the server cannot be reached: the daemon goes on dialling it by itself (Q4-01),
+   * so the person need not act (live QA round 4, Q4-06). The computer's own network may be fine.
    */
-  chatOfflineNetwork: 'Crew is offline. It will reconnect by itself when the network is back.',
+  chatOfflineNetwork:
+    'Crew is offline. It will reconnect by itself when the server can be reached.',
   /** The same, while Crew connects the workspace again by itself for any other reason. */
   chatOfflineReconnecting: 'Crew is reconnecting by itself.',
   chatConnectInCrew: 'Connect in Crew',

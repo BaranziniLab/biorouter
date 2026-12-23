@@ -15,7 +15,7 @@ import { connectErrorText } from '../channel/ConnectionBar';
 import { connectionBarCopy } from '../channel/copy';
 import type { Invitation, Snapshot } from '../crewApi';
 import { serverLabel } from '../sidebar/sidebarView';
-import { savedFailureKind, type ConnectFailureKind } from '../state/connectFailure';
+import { isTrustFailure, savedFailureKind, type ConnectFailureKind } from '../state/connectFailure';
 import { crewObservationCopy } from '../state/copy';
 import { useCrew } from '../state/CrewControllerContext';
 import { comesBackByItself, waitsForApproval } from '../state/crewLink';
@@ -208,6 +208,8 @@ export function OfflineState() {
   // words; anything else in the daemon's sentence, when that says more than the title.
   const retrying = link?.state === 'retrying' && !keyRefused;
   const unreachable = cause === 'unreachable';
+  // Found by itself: the person's own Connect brings the trust screen (`deriveCrewScreen`).
+  const unverified = lastConnectFailure?.background === true && isTrustFailure(cause);
   const said = connectErrorText(
     savedFailureKind(connection),
     connection?.last_error ?? '',
@@ -221,7 +223,9 @@ export function OfflineState() {
         ? unreachable
           ? emptyCopy.cantReachTitle(server || workspace)
           : emptyCopy.cantConnectTitle(server || workspace)
-        : emptyCopy.offlineTitle(workspace);
+        : unverified
+          ? emptyCopy.unverifiedTitle(server || workspace)
+          : emptyCopy.offlineTitle(workspace);
   const description = keyRefused
     ? emptyCopy.keyRefusedBody(
         server || workspace,
@@ -238,20 +242,21 @@ export function OfflineState() {
               .join(' ')
         : waitsForApproval(connection)
           ? emptyCopy.waitsForApprovalBody(server || workspace)
-          : emptyCopy.offlineBody;
+          : unverified
+            ? emptyCopy.unverifiedBody
+            : emptyCopy.offlineBody;
   // After the person's own try, that Crew goes on, unless the screen says so above it.
+  const keepsOn = own
+    ? link
+      ? link.state === 'reconnecting'
+      : RETRIED_FAILURES.includes(own.kind)
+    : false;
   const goesOn =
-    !tried || !own || brokerStopped
+    !tried || !keepsOn || brokerStopped
       ? null
-      : link
-        ? link.state !== 'reconnecting'
-          ? null
-          : own.kind === 'unreachable'
-            ? emptyCopy.keepsTrying
-            : emptyCopy.keepsTryingAnyway
-        : RETRIED_FAILURES.includes(own.kind)
-          ? emptyCopy.keepsTrying
-          : null;
+      : own?.kind === 'unreachable'
+        ? emptyCopy.keepsTrying
+        : emptyCopy.keepsTryingAnyway;
 
   const actions = (
     <div className="crew-onboard-offline-actions">

@@ -120,8 +120,8 @@ export interface ChatCrewAccessBarProps {
  *   grant stops on this device at once and the workspace confirms it by itself later (F3). Nothing
  *   is held. The chat notices the outage while it is
  *   watched: `useChatCrewAccess` re-reads the connections while it holds a grant (Q3-04). When the
- *   cause is the network, which the daemon retries by itself, it says Crew will reconnect when the
- *   network is back, with **Connect now** (Q4-06).
+ *   server cannot be reached, which the daemon retries by itself, it says Crew will reconnect when
+ *   it can, with **Connect now** (Q4-06).
  * - **Revoked or expired:** a calm notice, "Crew access to #general was removed, so this chat
  *   can't continue. …", with **Start a new chat** and **Grant access again**, which opens this
  *   chat's consent in Crew in one hop. The chat holds its composer (`access.blocksComposer`) so the

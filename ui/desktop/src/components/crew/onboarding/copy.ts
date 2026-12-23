@@ -1050,11 +1050,11 @@ export const emptyCopy = {
     }
   },
   /**
-   * Biorouter keeps connecting a workspace by itself for as long as the person wants it. Said for a
-   * network failure in the words of one, and for any other plainly; never for a sign-in or host-key
-   * failure, which waits for the person (Q4-06).
+   * Biorouter keeps connecting a workspace by itself for as long as the person wants it. Never said
+   * for a sign-in or host-key failure, which waits for the person (Q4-06). For a server that cannot
+   * be reached it names the VPN: this computer's own network is often fine then.
    */
-  keepsTrying: 'Crew keeps trying by itself while the network is down.',
+  keepsTrying: 'Crew keeps trying by itself. If your institution needs a VPN, check that it is on.',
   keepsTryingAnyway: 'Crew keeps trying by itself.',
   cantReachTitle: (server: string) => `Can’t reach ${server}`,
   cantConnectTitle: (server: string) => `Can’t connect to ${server}`,
@@ -1064,6 +1064,13 @@ export const emptyCopy = {
    */
   waitsForApprovalBody: (server: string) =>
     `${server} did not finish the last sign-in. It may be waiting for your approval, so Crew waits for you to connect.`,
+  /**
+   * An unknown or changed key, or another workspace, that Biorouter met while it connected by
+   * itself. Whose key it is, a jump host's perhaps, and the fingerprints come with the person's own
+   * Connect, which shows the trust screen.
+   */
+  unverifiedTitle: (server: string) => `Can’t verify the connection to ${server}`,
+  unverifiedBody: 'An identity check failed, so Crew waits for you. Connect to see what it found.',
   /**
    * The workspace server is not running (R-7): stopped, killed, or the server restarted. The host
    * gets the line that starts it, from the manual's "After the server restarts"; a member is told
@@ -1079,7 +1086,7 @@ export const emptyCopy = {
    */
   redialTitle: (workspace: string) => `Reconnecting to ${workspace}`,
   redialBody: (time: string) =>
-    `Crew has been reconnecting by itself since ${time}. Nothing reaches the workspace until then. You can connect now instead.`,
+    `Crew has been reconnecting by itself since ${time}. Nothing reaches the workspace until it connects. You can connect now instead.`,
   redialAction: 'Connect now',
   /** When this computer cannot tell whether its person hosts the workspace. */
   brokerStoppedUnknown: (workspace: string) =>
