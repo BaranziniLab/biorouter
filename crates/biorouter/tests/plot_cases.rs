@@ -16,6 +16,10 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{CallToolResult, RawContent, ResourceContents};
 use serde_json::{json, Value};
 
+mod executable_support;
+#[cfg(unix)]
+use executable_support::write_executable;
+
 biorouter::sandbox_this_test_binary!();
 
 #[ctor::ctor]
@@ -500,11 +504,9 @@ fn the_worker_answers_as_this_process_does() {
 #[cfg(unix)]
 #[test]
 fn the_worker_gets_an_empty_environment() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let stand_in = dir.path().join("worker");
-    std::fs::write(&stand_in, "#!/bin/sh\nexec /usr/bin/env\n").unwrap();
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&stand_in, "#!/bin/sh\nexec /usr/bin/env\n", 0o755);
     let printed = figure_worker::spawn_worker(&stand_in, "{}")
         .expect("the stand-in starts")
         .unwrap_or_else(|said| panic!("the stand-in was stopped: {said}"));
@@ -613,18 +615,16 @@ fn a_script_that_closes_the_wrapper_is_ended_as_any_other() {
 #[cfg(unix)]
 #[test]
 fn only_a_few_workers_run_at_once() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let running = dir.path().join("running");
     std::fs::create_dir(&running).unwrap();
     let stand_in = dir.path().join("worker");
     // The environment is cleared, so every program is named by its path.
-    std::fs::write(
+    write_executable(
         &stand_in,
         "#!/bin/sh\nread dir\n: > \"$dir/$$\"\n/bin/sleep 0.4\nset -- \"$dir\"/*\nn=$#\n/bin/rm \"$dir/$$\"\necho $n\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).unwrap();
+        0o755,
+    );
     let data = format!("{}\n", running.display());
     let seen: Vec<usize> = std::thread::scope(|scope| {
         let runs: Vec<_> = (0..3 * figure_worker::WORKERS_AT_ONCE)

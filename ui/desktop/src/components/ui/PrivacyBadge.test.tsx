@@ -521,3 +521,63 @@ describe('DR-33: the pill says why a decision model made the chat public', () =>
     expect(screen.getByTestId('privacy-badge')).not.toHaveClass('br-info-tip-target');
   });
 });
+
+describe('Extension enforcement', () => {
+  const warning =
+    'BAAM marks this extension private and Biorouter cannot confirm enforcement. Use only with a private model.';
+
+  it('marks unverified privacy in words and explains the risk by keyboard', async () => {
+    const user = userEvent.setup();
+    render(<PrivacyBadge tier="private" enforcementUnconfirmed />);
+    const pill = screen.getByTestId('privacy-badge');
+    expect(pill).toHaveAttribute('data-privacy', 'private');
+    expect(pill).toHaveAttribute('data-enforcement', 'unconfirmed');
+    expect(pill).toHaveTextContent(/^Private · unverified$/);
+    expect(pill.querySelector('svg')).toBeNull();
+    expect(pill).toHaveAccessibleName('Private · unverified');
+    expect(pill).toHaveAccessibleDescription(warning);
+    await user.tab();
+    expect(pill).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(pill).toHaveAttribute('data-pinned', 'true');
+    expect(document.querySelector('[data-slot="info-tip-content"]')).toHaveTextContent(warning);
+  });
+
+  it('keeps source and affiliation alongside the enforcement warning', () => {
+    const help = 'Published on the Biorouter marketplace. Affiliation: UCSF.';
+    const pill = badgeOf(<PrivacyBadge tier="private" enforcementUnconfirmed help={help} />);
+    expect(pill).toHaveAccessibleDescription(warning + ' ' + help);
+  });
+
+  it('gives the global off state precedence', () => {
+    withPrivacyTiers(false);
+    const pill = badgeOf(<PrivacyBadge tier="private" enforcementUnconfirmed />);
+    expect(pill).toHaveAttribute('data-enforcement', 'off');
+    expect(pill).toHaveTextContent(/^Private \(enforcement off\)$/);
+    expect(pill).not.toHaveAttribute('aria-describedby');
+  });
+
+  it('leaves public pills and dense model marks unchanged', () => {
+    const pill = badgeOf(<PrivacyBadge tier="public" enforcementUnconfirmed />);
+    expect(pill).toHaveTextContent(/^Public$/);
+    expect(pill).toHaveAttribute('data-enforcement', 'on');
+    expect(pill).not.toHaveAttribute('aria-describedby');
+    const mark = badgeOf(
+      <PrivacyBadge tier="private" dense subject="model" enforcementUnconfirmed />
+    )!;
+    expect(mark).toHaveAccessibleName('Private model');
+    expect(mark).toHaveAttribute('data-enforcement', 'on');
+    expect(mark.querySelector('svg')).not.toBeNull();
+  });
+
+  it('keeps the warning visible without nesting a tip inside another control', () => {
+    const pill = badgeOf(
+      <button type="button">
+        <PrivacyBadge tier="private" enforcementUnconfirmed />
+      </button>
+    );
+    expect(pill).toHaveTextContent('Private · unverified');
+    expect(pill).not.toHaveAttribute('tabindex');
+    expect(pill).not.toHaveAttribute('role');
+  });
+});

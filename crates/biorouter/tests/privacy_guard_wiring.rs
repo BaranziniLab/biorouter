@@ -76,6 +76,7 @@ biorouter::sandbox_this_test_binary!();
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 // ---------------------------------------------------------------------------
 // The registry.
@@ -4304,7 +4305,14 @@ struct Tree {
     excluded_text: String,
 }
 
-fn scan_tree() -> Tree {
+fn scan_tree() -> Arc<Tree> {
+    // All checks inspect the same immutable checkout. OnceLock retries a failed
+    // scan so each check still reports the offending file if a read panics.
+    static TREE: OnceLock<Arc<Tree>> = OnceLock::new();
+    Arc::clone(TREE.get_or_init(|| Arc::new(read_source_tree())))
+}
+
+fn read_source_tree() -> Tree {
     let root = repo_root();
     let mut production = BTreeMap::new();
     let mut excluded_text = String::new();
@@ -4403,6 +4411,10 @@ fn is_word(ch: char) -> bool {
 /// Occurrences of `ident` as a whole identifier in one line of code text, split
 /// into calls (`ident(`, allowing spaces) and bare references.
 fn occurrences(line: &str, ident: &str) -> (usize, usize) {
+    // Nearly no line holds the name, and copying each one took the census 2 minutes.
+    if !line.contains(ident) {
+        return (0, 0);
+    }
     let chars: Vec<char> = line.chars().collect();
     let pat: Vec<char> = ident.chars().collect();
     let (mut calls, mut refs) = (0usize, 0usize);
@@ -4455,6 +4467,10 @@ fn defines(line: &str, ident: &str) -> bool {
 fn measure(tree: &Tree, ident: &str, defined_in: &str) -> BTreeMap<String, Counts> {
     let mut out: BTreeMap<String, Counts> = BTreeMap::new();
     for (rel, lines) in &tree.production {
+        // Most files never name the guard, so nothing below could count a line of them.
+        if !lines.iter().any(|(_, text)| text.contains(ident)) {
+            continue;
+        }
         // A `use` statement may span lines; track it so every line of one counts
         // as an import.
         let mut in_use = false;
@@ -4523,6 +4539,34 @@ fn public_fns(tree: &Tree, file: &str) -> Vec<String> {
 // The controls. A completeness test never seen to fail is not known to work,
 // and a walk that reads nothing reports the same clean tree as a clean tree.
 // ---------------------------------------------------------------------------
+
+#[test]
+fn census_checks_share_the_source_scan_across_threads() {
+    let first = scan_tree();
+    let other = std::thread::spawn(scan_tree)
+        .join()
+        .unwrap_or_else(|error| std::panic::resume_unwind(error));
+    assert!(std::ptr::eq(&first.production, &other.production));
+    assert!(std::ptr::eq(&first.excluded_text, &other.excluded_text));
+}
+
+#[test]
+fn occurrences_counts_whole_names_only() {
+    for (line, expected) in [
+        ("", (0, 0)),
+        ("may_write(x)", (0, 0)),
+        ("may_reader(x) + dismay_read(x)", (0, 0)),
+        ("if may_read(x) && may_read  (y) {", (2, 0)),
+        (".filter(may_read)", (0, 1)),
+        ("may_read", (0, 1)),
+        (
+            "é.may_read(é) || may_readé(x) || visibility::may_read",
+            (1, 1),
+        ),
+    ] {
+        assert_eq!(occurrences(line, "may_read"), expected, "{line}");
+    }
+}
 
 #[test]
 fn the_scan_really_separates_production_from_tests() {

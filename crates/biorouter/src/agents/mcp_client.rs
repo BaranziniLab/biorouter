@@ -2734,14 +2734,15 @@ mod tests {
             cancelled_call.await,
             Err(ServiceError::Cancelled { .. })
         ));
-        let sent = received_within(
+        let sent = next_received(&mut seen, "notifications/cancelled").await;
+        assert_eq!(sent["params"]["requestId"], request["id"]);
+        let again = received_within(
             &mut seen,
             "notifications/cancelled",
             Duration::from_millis(500),
         )
         .await;
-        assert_eq!(sent.len(), 1, "{sent:?}");
-        assert_eq!(sent[0]["params"]["requestId"], request["id"]);
+        assert!(again.is_empty(), "one Stop, one notification: {again:?}");
     }
 
     /// Every tools/call names the running Biorouter in `_meta["biorouter-host-version"]`, with

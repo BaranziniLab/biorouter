@@ -7376,6 +7376,52 @@ mod tests {
         });
     }
 
+    /// A command that starts a grandchild and waits for it: each records its PID, and the
+    /// grandchild then marks `started`. It sleeps far past any wait below, so only a kill
+    /// ends it in time. It becomes the sleep (`exec`), so nothing forks after `started`: on
+    /// macOS a child that is being forked while its group is killed can outlive the group.
+    #[cfg(unix)]
+    fn shell_tree(dir: &Path) -> String {
+        fs::write(
+            dir.join("tree.sh"),
+            "echo $$ > owner\n\
+             sh -c 'echo $$ > grandchild && : > started; exec sleep 30' &\n\
+             wait\n",
+        )
+        .unwrap();
+        // Keep the group leader's PID while giving the fixture POSIX syntax on any login shell.
+        "exec sh tree.sh".to_string()
+    }
+
+    /// The whole tree [`shell_tree`] started in `dir` is gone: its process group, its owner
+    /// and its grandchild.
+    #[cfg(unix)]
+    async fn assert_tree_reaped(dir: &Path) {
+        assert!(dir.join("started").exists(), "the grandchild never started");
+        let pid = |file: &str| {
+            let value = fs::read_to_string(dir.join(file)).unwrap();
+            let id = value.trim().parse::<i32>().unwrap();
+            assert!(id > 1);
+            id
+        };
+        let owner = pid("owner");
+        let grandchild = pid("grandchild");
+        assert_ne!(owner, grandchild);
+        // An escaped grandchild can outlive its original group. Signal zero checks
+        // both identities without sending a signal, even if a PID has been reused.
+        let absent = |target| {
+            let result = unsafe { libc::kill(target, 0) };
+            result == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+        };
+        timeout(Duration::from_secs(5), async {
+            while !absent(-owner) || !absent(owner) || !absent(grandchild) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the shell group or its grandchild is still present");
+    }
+
     /// Issue #72, foreground supervision: the budget is the shell tool's own,
     /// and when it fires it kills the tree rather than abandoning it.
     ///
@@ -7390,56 +7436,59 @@ mod tests {
     #[cfg(unix)]
     fn a_foreground_command_is_killed_when_it_blows_its_budget() {
         run_shell_test(|| async {
-            let server =
-                create_test_server().with_foreground_timeout(Some(Duration::from_millis(500)));
-            let running_service = serve_directly(server.clone(), create_test_transport(), None);
-            let peer = running_service.peer().clone();
+            // The budget must outlast the start of two shells, or its kill says nothing about
+            // the tree. That takes milliseconds, and seconds on a stalled runner, so a budget
+            // that fired before the grandchild started is tried again with a longer one.
+            for budget_ms in [500, 2_000, 8_000] {
+                let dir = tempfile::tempdir().unwrap();
+                let server = create_test_server()
+                    .with_working_dir(dir.path().to_path_buf())
+                    .with_foreground_timeout(Some(Duration::from_millis(budget_ms)));
+                let running_service = serve_directly(server.clone(), create_test_transport(), None);
+                let peer = running_service.peer().clone();
+                let command = shell_tree(dir.path());
 
-            let dir = tempfile::tempdir().unwrap();
-            let survived = dir.path().join("survived");
-            let command = format!("sh -c 'sleep 4; touch \"{}\"' & wait", survived.display());
+                let context = RequestContext {
+                    ct: Default::default(),
+                    id: NumberOrString::Number(720),
+                    meta: Default::default(),
+                    extensions: Default::default(),
+                    peer: peer.clone(),
+                };
+                let result = server
+                    .shell(
+                        Parameters(ShellParams {
+                            working_directory: None,
+                            command,
+                            background: None,
+                            timeout_secs: None,
+                            label: None,
+                        }),
+                        context,
+                    )
+                    .await;
 
-            let context = RequestContext {
-                ct: Default::default(),
-                id: NumberOrString::Number(720),
-                meta: Default::default(),
-                extensions: Default::default(),
-                peer: peer.clone(),
-            };
-            let result = server
-                .shell(
-                    Parameters(ShellParams {
-                        working_directory: None,
-                        command,
-                        background: None,
-                        timeout_secs: None,
-                        label: None,
-                    }),
-                    context,
-                )
-                .await;
+                let error = result.expect_err("a command over its budget must fail");
+                let message = error.message.to_string();
+                assert!(
+                    message.contains("foreground limit"),
+                    "the error must say the foreground budget is what stopped it: {message}"
+                );
+                assert!(
+                    message.contains("background=true"),
+                    "and must point at the workflow that handles work of that size: {message}"
+                );
 
-            let error = result.expect_err("a command over its budget must fail");
-            let message = error.message.to_string();
-            assert!(
-                message.contains("foreground limit"),
-                "the error must say the foreground budget is what stopped it: {message}"
-            );
-            assert!(
-                message.contains("background=true"),
-                "and must point at the workflow that handles work of that size: {message}"
-            );
-
-            // The tree, not just the direct child.
-            tokio::time::sleep(Duration::from_secs(6)).await;
-            assert!(
-                !survived.exists(),
-                "the budget must take the whole process group, but a grandchild \
-                 outlived it and wrote {}",
-                survived.display()
-            );
-
-            cleanup_test_service(running_service, peer);
+                let started = dir.path().join("started").exists();
+                if started || budget_ms == 8_000 {
+                    // The tree, not just the direct child.
+                    assert_tree_reaped(dir.path()).await;
+                }
+                cleanup_test_service(running_service, peer);
+                if started {
+                    return;
+                }
+            }
         });
     }
 
@@ -7805,9 +7854,11 @@ mod tests {
                 fs::write(
                     &script,
                     format!(
-                        "cd \"{}\" && nohup sh -c 'sleep 6; touch \"{}\"' > job.log 2>&1 &\necho started\n",
-                        dir.path().display(),
-                        done.display()
+                        "cd \"{}\" && nohup sh -c 'i=0; \
+                         while [ ! -f release ] && [ \"$i\" -lt 240 ]; do \
+                         sleep 0.05; i=$((i+1)); done; \
+                         [ -f release ] && : > done' > job.log 2>&1 &\necho started\n",
+                        dir.path().display()
                     ),
                 )
                 .unwrap();
@@ -7819,13 +7870,16 @@ mod tests {
                     5361,
                     format!("bash \"{}\"", script.display()),
                 )
-                .await
-                .expect("the idiom must not fail");
+                .await;
                 let elapsed = began.elapsed();
+                let returned_before_done = !done.exists();
+                fs::write(dir.path().join("release"), []).unwrap();
+                let result = result.expect("the idiom must not fail");
                 let text = model_text(&result);
+                assert!(returned_before_done, "the job finished before release");
                 assert!(
                     elapsed < Duration::from_secs(4),
-                    "the call must return when the shell exits, not when the 6 s job ends; \
+                    "the call must return when the shell exits, before the job ends; \
                      took {elapsed:?}: {text}"
                 );
                 assert!(text.contains("started"), "{text}");
@@ -8216,18 +8270,12 @@ mod tests {
     #[cfg(unix)]
     fn dropping_the_shell_future_reaps_the_whole_process_tree() {
         run_shell_test(|| async {
-            let server = create_test_server();
+            let dir = tempfile::tempdir().unwrap();
+            let server = create_test_server().with_working_dir(dir.path().to_path_buf());
             let running_service = serve_directly(server.clone(), create_test_transport(), None);
             let peer = running_service.peer().clone();
-
-            let dir = tempfile::tempdir().unwrap();
             let started = dir.path().join("started");
-            let survived = dir.path().join("survived");
-            let command = format!(
-                "sh -c 'sleep 4; touch \"{}\"' & touch \"{}\"; wait",
-                survived.display(),
-                started.display()
-            );
+            let command = shell_tree(dir.path());
 
             let server_clone = server.clone();
             let context = RequestContext {
@@ -8261,17 +8309,10 @@ mod tests {
 
             // Drop the tool future without going through cancellation at all.
             shell_task.abort();
-            let _ = shell_task.await;
+            let joined = shell_task.await;
 
-            // Give the orphan every chance to surface.
-            tokio::time::sleep(Duration::from_secs(7)).await;
-
-            assert!(
-                !survived.exists(),
-                "issue #72: dropping the shell future left a grandchild running: \
-                 it woke up afterwards and wrote {}",
-                survived.display()
-            );
+            assert_tree_reaped(dir.path()).await;
+            assert!(matches!(joined, Err(error) if error.is_cancelled()));
 
             cleanup_test_service(running_service, peer);
         });

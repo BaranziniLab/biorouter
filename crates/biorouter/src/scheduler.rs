@@ -2917,6 +2917,10 @@ async fn execute_job(
     ) {
         return Err(ScheduledRunRefused(refusal).into());
     }
+    // Said on the schedule before a chat exists, not as a run that examined 0 chats.
+    if stock_meditation && !crate::memory::can_draft(agent_provider.as_ref()) {
+        return Err(ScheduledRunRefused(crate::memory::MODEL_CANNOT_DRAFT).into());
+    }
 
     update_attempt(&jobs, &job_id, |attempt| {
         attempt.phase = "provider_readiness".to_string();
@@ -3079,10 +3083,7 @@ async fn execute_job(
             })
             .await?;
             if !run_token.is_cancelled() {
-                let status = Message::assistant().with_text(format!(
-                    "Examined {} chats and prepared {} memory suggestions for review.",
-                    counts.examined, counts.drafted
-                ));
+                let status = Message::assistant().with_text(counts.report());
                 agent
                     .config
                     .session_manager
@@ -5317,6 +5318,61 @@ mod tests {
         assert!(at("without_human_surface(async") < at("crate::memory::scan_and_draft("));
         assert!(at("crate::memory::Trigger::Nightly") < at("return Ok(None)"));
         assert!(at("return Ok(None)") < at(".reply(user_message, session_config"));
+    }
+
+    /// Claude Code and Codex cannot draft suggestions, so a scan on them looks at no
+    /// chat. The run used to finish as a success that "Examined 0 chats".
+    #[tokio::test(flavor = "current_thread")]
+    async fn daily_meditation_says_when_its_model_cannot_draft() {
+        use crate::knowledge::soul::{MEDITATION_SCHEDULE_ID, MEDITATION_WORKFLOW_YAML};
+
+        let dir = tempdir().unwrap();
+        let workflow = dir.path().join("meditation.yaml");
+        fs::write(&workflow, MEDITATION_WORKFLOW_YAML).unwrap();
+        // Found, and never started: the run ends before anything runs it.
+        let command = dir.path().join("claude");
+        fs::write(&command, "").unwrap();
+        let sessions = SessionManager::instance();
+        let runs = || async {
+            sessions
+                .list_sessions_by_types_including_empty(&[SessionType::Scheduled])
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|session| session.name == "Scheduled job: daily-meditation")
+                .collect::<Vec<_>>()
+        };
+        let overrides = HashMap::from([
+            ("BIOROUTER_PROVIDER".to_string(), "claude_code".to_string()),
+            ("BIOROUTER_MODEL".to_string(), "claude-opus-5-5".to_string()),
+            (
+                "CLAUDE_CODE_COMMAND".to_string(),
+                command.to_string_lossy().into_owned(),
+            ),
+        ]);
+        let result = crate::config::with_config_overrides(
+            overrides,
+            Box::pin(execute_job(
+                dormant_job(MEDITATION_SCHEDULE_ID, &workflow),
+                Arc::new(Mutex::new(JobsMap::new())),
+                MEDITATION_SCHEDULE_ID.to_string(),
+                CancellationToken::new(),
+            )),
+        )
+        .await;
+        let left = runs().await;
+        for session in &left {
+            sessions.delete_session(&session.id).await.unwrap();
+        }
+        let error = result.expect_err("a run that can draft nothing is not a success");
+        assert!(
+            error
+                .to_string()
+                .contains("choose an API or local model for new chats on the Models page"),
+            "{error:#}"
+        );
+        assert!(error.is::<ScheduledRunRefused>(), "{error:#}");
+        assert!(left.is_empty(), "a refused run leaves no chat behind");
     }
 
     /// **The scope has to cover the RUN, not the call that builds it.**

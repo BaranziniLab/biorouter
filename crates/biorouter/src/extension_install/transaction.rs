@@ -431,9 +431,37 @@ fn lock_filename(key: &str) -> String {
     format!("{:x}.lock", Sha256::digest(key.as_bytes()))
 }
 
+/// One install lock file held by this process, let go when dropped.
+///
+/// Closing the file is not enough: a child another thread is starting holds a copy of every
+/// descriptor open at that moment until its own `exec`, and an `flock` lasts until its last copy
+/// closes. The next operation on the package was then refused as already in progress although
+/// nothing held it any more. An explicit unlock releases the lock for every copy at once.
+#[derive(Debug)]
+pub(crate) struct InstallLock(std::fs::File);
+
+impl InstallLock {
+    /// Take the lock on `file` now, or `None` while another operation holds it.
+    pub(crate) fn try_take(file: std::fs::File) -> std::io::Result<Option<Self>> {
+        match fs2::FileExt::try_lock_exclusive(&file) {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+impl Drop for InstallLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
 #[derive(Debug)]
 pub struct PackageLease {
-    _locks: Vec<std::fs::File>,
+    _locks: Vec<InstallLock>,
     marker: PathBuf,
     generation: String,
 }
@@ -473,15 +501,11 @@ pub fn acquire_package_lease(name: &str) -> anyhow::Result<PackageLease> {
         .with_extension("generation");
     let mut locks = Vec::with_capacity(ids.len());
     for id in ids {
-        let lock = open_install_lock_file(id)?;
-        if let Err(error) = fs2::FileExt::try_lock_exclusive(&lock) {
-            if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() {
-                anyhow::bail!(
-                    "An install for `{name}` is already in progress. Retry when it finishes."
-                );
-            }
-            return Err(error.into());
-        }
+        let Some(lock) = InstallLock::try_take(open_install_lock_file(id)?)? else {
+            anyhow::bail!(
+                "An install for `{name}` is already in progress. Retry when it finishes."
+            );
+        };
         locks.push(lock);
     }
     let generation = uuid::Uuid::new_v4().to_string();
@@ -2447,6 +2471,66 @@ mod tests {
         assert!(acquire_package_lease("gptragent").is_ok());
     }
 
+    /// Another handle on `lease`'s first lock file, as a child process holds from the moment
+    /// another thread starts it until its `exec`: the same open file, so the same `flock`.
+    fn copy_a_starting_child_holds(lease: &PackageLease) -> std::fs::File {
+        lease._locks[0].0.try_clone().unwrap()
+    }
+
+    /// The next operation on a package is not refused because an unrelated child process was
+    /// being started when the last one let go.
+    #[test]
+    fn a_released_lease_is_free_while_a_starting_child_still_holds_a_copy() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let name = format!("released-lease-{}", uuid::Uuid::new_v4().simple());
+        let lease = acquire_package_lease(&name).unwrap();
+        let copy = copy_a_starting_child_holds(&lease);
+        drop(lease);
+        let next = acquire_package_lease(&name).expect("the last holder let go");
+
+        // The copy closing, as the child's `exec` does, takes nothing from the new holder.
+        drop(copy);
+        let refused = acquire_package_lease(&name).unwrap_err();
+        assert!(
+            refused.to_string().contains("already in progress"),
+            "{refused:#}"
+        );
+        next.check().unwrap();
+        drop(next);
+        acquire_package_lease(&name).unwrap();
+    }
+
+    /// A second installer is refused for as long as the first holds the lease, whatever copies
+    /// of its lock file come and go meanwhile.
+    #[test]
+    fn a_held_lease_refuses_a_second_installer_whatever_copies_close() {
+        let _root = crate::test_sandbox::pin_sandbox_path_root();
+        let name = format!("held-lease-{}", uuid::Uuid::new_v4().simple());
+        let held = acquire_package_lease(&name).unwrap();
+        for _ in 0..3 {
+            let copy = copy_a_starting_child_holds(&held);
+            assert!(acquire_package_lease(&name).is_err());
+            drop(copy);
+            assert!(acquire_package_lease(&name).is_err());
+        }
+        held.check().unwrap();
+    }
+
+    /// An operation refused at the second of two locks leaves the first one free at once, even
+    /// while a starting child holds a copy of it.
+    #[test]
+    fn a_lock_let_go_after_a_refusal_is_free_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = |key| open_install_lock_file_in(dir.path(), key).unwrap();
+        let first = InstallLock::try_take(open("first")).unwrap().unwrap();
+        let copy = first.0.try_clone().unwrap();
+        let _second = InstallLock::try_take(open("second")).unwrap().unwrap();
+        assert!(InstallLock::try_take(open("second")).unwrap().is_none());
+        drop(vec![first]);
+        assert!(InstallLock::try_take(open("first")).unwrap().is_some());
+        drop(copy);
+    }
+
     #[tokio::test]
     async fn streamed_downloads_enforce_the_measured_limit() {
         let root = tempfile::tempdir().unwrap();
@@ -3081,24 +3165,6 @@ mod tests {
         );
     }
 
-    /// Wait until nobody holds `name`'s package lease, then let it go. A child
-    /// process another test thread starts with `fork` (std falls back to it for
-    /// a bare program name under a custom PATH) holds a copy of every descriptor
-    /// open at the fork, this lease's lock file included, until it execs. So on
-    /// a loaded machine the lease an install just dropped can still read as held
-    /// for a moment, and a second install of the same name straight after it
-    /// would be refused as already in progress.
-    async fn wait_until_the_lease_is_free(name: &str) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while let Err(error) = acquire_package_lease(name) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "the package lease for `{name}` stayed held: {error:#}"
-            );
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    }
-
     #[tokio::test]
     async fn direct_install_stages_the_verified_archive_only_on_first_install() {
         use crate::marketplace::MarketplaceCatalog;
@@ -3192,7 +3258,6 @@ mod tests {
         assert_eq!(first.archive_sha256.as_deref(), Some(digest.as_str()));
         let receipt = crate::privacy::provenance::extension_provenance_for_key(&name).unwrap();
 
-        wait_until_the_lease_is_free(&name).await;
         let retry = bundles
             .scope(transaction().run(CredentialPolicy::Refuse, None))
             .await;
@@ -3232,7 +3297,6 @@ mod tests {
         assert_ne!(archive_sha256(&swapped).unwrap(), hashed_sha);
         let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         for pin in [None, Some(hashed_sha.clone())] {
-            wait_until_the_lease_is_free(&name).await;
             let archive = dir.path().join("bundle.brxt");
             std::fs::copy(&hashed, &archive).unwrap();
             let bundles = local_bundles::LocalBundles::default();

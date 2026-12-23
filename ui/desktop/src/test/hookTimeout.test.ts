@@ -3,7 +3,12 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { HOOK_TIMEOUT_MS, TEST_TIMEOUT_MS } from './timeouts';
+import {
+  HOOK_TIMEOUT_MS,
+  MIN_TIMEOUT_HEADROOM,
+  POLL_TIMEOUT_MS,
+  TEST_TIMEOUT_MS,
+} from './timeouts';
 
 /**
  * The hook budget the Chromium-backed files depend on, pinned.
@@ -42,15 +47,28 @@ const MARKER = '@@hook-timeout-guard@@';
 
 const RESOLVE_IN_CHILD = `
 const { parseCLI, resolveConfig } = await import('vitest/node');
-const { options } = parseCLI('vitest run');
-const { vitestConfig } = await resolveConfig({ ...options, root: process.cwd() });
-process.stdout.write('\\n${MARKER}' + JSON.stringify({
-  hookTimeout: vitestConfig.hookTimeout,
-  testTimeout: vitestConfig.testTimeout,
-}) + '\\n');
+const out = [];
+for (const command of ['vitest run', 'vitest run --config=vitest.shard.config.mts --shard=1/3']) {
+  const { options } = parseCLI(command);
+  const { vitestConfig } = await resolveConfig({ ...options, root: process.cwd() });
+  out.push({
+    command,
+    hookTimeout: vitestConfig.hookTimeout,
+    testTimeout: vitestConfig.testTimeout,
+    pollTimeout: vitestConfig.expect?.poll?.timeout,
+  });
+}
+process.stdout.write('\\n${MARKER}' + JSON.stringify(out) + '\\n');
 `;
 
-function resolveConfigInChild(): { hookTimeout: number; testTimeout: number } {
+interface Budgets {
+  command: string;
+  hookTimeout: number;
+  testTimeout: number;
+  pollTimeout?: number;
+}
+
+function resolveConfigInChild(): Budgets[] {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => key !== 'VITEST' && !key.startsWith('VITEST_'))
   );
@@ -99,12 +117,15 @@ describe('the hook budget the Chromium-backed files rely on', () => {
     expect(HOOK_TIMEOUT_MS).toBeGreaterThan(TEST_TIMEOUT_MS);
   });
 
-  it('is what vitest.config.ts resolves, and the test budget is untouched', () => {
-    const resolved = resolveConfigInChild();
-    expect(resolved.hookTimeout, 'vitest.config.ts resolves a different hookTimeout').toBe(
-      HOOK_TIMEOUT_MS
-    );
-    expect(resolved.testTimeout).toBe(TEST_TIMEOUT_MS);
+  it('is what both configs resolve, and the test and poll budgets are untouched', () => {
+    // A poll allowed as long as its test could never report what it last saw (./timeouts.ts).
+    expect(POLL_TIMEOUT_MS * MIN_TIMEOUT_HEADROOM).toBeLessThanOrEqual(TEST_TIMEOUT_MS);
+    for (const { command, ...budgets } of resolveConfigInChild())
+      expect(budgets, `"${command}" resolves another budget`).toEqual({
+        hookTimeout: HOOK_TIMEOUT_MS,
+        testTimeout: TEST_TIMEOUT_MS,
+        pollTimeout: POLL_TIMEOUT_MS,
+      });
   });
 
   it('is not undercut by a --hookTimeout flag in any script, workflow, action or Justfile', () => {

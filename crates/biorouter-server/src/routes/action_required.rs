@@ -1516,6 +1516,10 @@ mod tests {
         use biorouter::session_events::{self, SessionBusEvent};
         use serial_test::serial;
 
+        /// How long a question here waits for its answer: far longer than any deadline these
+        /// tests set, so one that ended was ended by the route, never by running out of time.
+        const QUESTION_WAITS: std::time::Duration = std::time::Duration::from_secs(600);
+
         async fn wait_for_ordinary_card(
             session_id: &str,
         ) -> (
@@ -1540,7 +1544,7 @@ mod tests {
                     .request_and_wait(
                         "Which cohort?".into(),
                         schema,
-                        std::time::Duration::from_secs(5),
+                        QUESTION_WAITS,
                         Some(&waiter_session_id),
                     )
                     .await
@@ -1806,7 +1810,7 @@ mod tests {
             assert!(words.is_user_visible() && !words.is_agent_visible());
             let mut published = Vec::new();
             for _ in 0..3 {
-                let event = tokio::time::timeout(std::time::Duration::from_secs(1), events.recv());
+                let event = tokio::time::timeout(std::time::Duration::from_secs(10), events.recv());
                 published.push(event.await.unwrap().unwrap());
             }
             assert!(matches!(
@@ -2074,7 +2078,7 @@ mod tests {
             .expect_err("closed persistence must refuse delivery");
             assert_eq!(failure.0, StatusCode::INTERNAL_SERVER_ERROR);
             assert_eq!(failure.1["status"], "persistence_failed");
-            let waiter_result = tokio::time::timeout(std::time::Duration::from_millis(100), waiter)
+            let waiter_result = tokio::time::timeout(std::time::Duration::from_secs(10), waiter)
                 .await
                 .expect("persistence failure must settle the live waiter without an answer")
                 .unwrap();

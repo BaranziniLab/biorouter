@@ -1,12 +1,18 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ExtensionModal from './ExtensionModal';
 import { ExtensionFormData } from '../utils';
 import { EXTENSION_MODAL_COPY as COPY } from '../copy';
 import ExtensionTimeoutField from './ExtensionTimeoutField';
+import { rememberPrivateExtensionKeys } from '../../../baam/privateSet';
 
-const mocks = vi.hoisted(() => ({ upsertConfig: vi.fn() }));
+const mocks = vi.hoisted(() => ({ upsertConfig: vi.fn(), tiersEnabled: true }));
+
+vi.mock('../../../ConfigContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../ConfigContext')>()),
+  usePrivacyTiersEnabled: () => mocks.tiersEnabled,
+}));
 
 // Saving an environment variable goes to the credential store through the daemon; nothing here
 // should reach one.
@@ -155,7 +161,7 @@ describe('ExtensionModal', () => {
    * `delay: null` because this types 13 characters and the suite above documents
    * what user-event's default inter-event delay costs.
    */
-  it('the add form states the badge the name will produce', async () => {
+  it('the add form states the badge the name will produce', async ({ onTestFinished }) => {
     const user = userEvent.setup({ delay: null });
     const initialData: ExtensionFormData = {
       name: '',
@@ -193,7 +199,53 @@ describe('ExtensionModal', () => {
     expect(await screen.findByText(COPY.tierPrivate)).toBeVisible();
     expect(tierInfo()).toHaveAccessibleDescription(/only private models/i);
     expect(screen.queryByText(/always Public/i)).toBeNull();
+    expect(screen.getByTestId('privacy-badge')).toHaveAttribute('data-enforcement', 'on');
+
+    rememberPrivateExtensionKeys(['studyreader']);
+    onTestFinished(() => localStorage.clear());
+    fireEvent.change(screen.getByLabelText(COPY.nameLabel), { target: { value: 'Study Reader' } });
+    expect(screen.getByTestId('privacy-badge')).toHaveTextContent('Private · unverified');
+    expect(screen.getByText(/confirm that access is limited to private models/)).toBeVisible();
+    expect(tierInfo()).not.toHaveAccessibleDescription(/only private models/i);
   });
+
+  it.each(['ucsfomopagent', 'Study Reader'])(
+    'the add form promises %s no limit while privacy tiers are off',
+    (name) => {
+      rememberPrivateExtensionKeys(['studyreader']);
+      mocks.tiersEnabled = false;
+      onTestFinished(() => {
+        mocks.tiersEnabled = true;
+        localStorage.clear();
+      });
+      render(
+        <ExtensionModal
+          title="Add custom extension"
+          initialData={{
+            name,
+            description: '',
+            type: 'stdio',
+            cmd: '',
+            endpoint: '',
+            enabled: true,
+            timeout: 300,
+            envVars: [],
+            headers: [],
+          }}
+          onClose={vi.fn()}
+          onSubmit={vi.fn()}
+          submitLabel="Add extension"
+          modalType="add"
+        />
+      );
+
+      expect(screen.getByTestId('privacy-badge')).toHaveTextContent('Private (enforcement off)');
+      expect(screen.getByText(COPY.tierPrivate)).toBeVisible();
+      expect(
+        screen.getByRole('button', { name: `About ${COPY.tierLabel}` })
+      ).toHaveAccessibleDescription('Privacy tiers are off, so any model can call this extension.');
+    }
+  );
 });
 
 it('discloses retained credentials and offers separate review before extension removal', async () => {

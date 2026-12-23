@@ -46,52 +46,15 @@ export const PRIVATE_EXTENSION_KEYS: readonly string[] = [
   'ucsfomopagent',
 ];
 
-/**
- * R11(ii): anything not on the marketplace list is Public. Fail-open, by
- * operator ruling.
- *
- * The list is `PRIVATE_EXTENSION_KEYS ∪ private(last_good_fetch)` (§10.2), so an
- * extension marked private upstream after this build shipped is badged private
- * here from the next successful catalogue fetch onward, permanently. The union
- * only ever adds: a live document cannot take a badge off an extension this
- * build names, and cannot take one off an extension a previous fetch learned.
- *
- * The learned half is read synchronously off persisted storage rather than
- * awaited, because every caller is a render.
- *
- * ⚠ **The learned half can disagree with Rust, and in the over-marking
- * direction.** Rust's `classify_extension` reads the compiled baseline alone —
- * deliberately, and at length, in `crates/biorouter/src/privacy/extensions.rs`:
- * the last-good fetch is written and read entirely on the Electron side, and an
- * always-empty reader in Rust would read as enforcement that does not exist. So
- * the moment the site publishes a NEW private extension, this function badges it
- * Private and the daemon still treats it Public — until the app updates and the
- * generator rewrites the baseline. That is §15.4's first-run-after-upgrade
- * window, seen from the GUI side.
- *
- * The direction matters and is not the same as the constant's drift documented
- * above. That one under-marks: no warning, then a refusal, and the user is never
- * misled about what the daemon will do. This one over-marks: the user is told
- * about a wall that is not there yet. It is the safer direction for the user's
- * *behaviour* — they avoid pasting a cohort into a public chat, which is the
- * point of the badge — but it is still a promise the daemon is not yet keeping,
- * and it should not be discovered by someone puzzled that a Private-badged
- * extension answered a public model. Closing it means giving Rust a reader for
- * the last-good document, which is a one-line change at the `||` there.
- *
- * ⚠ **A third, narrower divergence, added by Task 43 (DR-23), and it
- * under-marks.** Rust now resolves a tier from the union of the config name and
- * the BAAM registry `id` the install recorded in
- * `<config dir>/extension-provenance.json` — including, for an entry renamed
- * after installation, by matching the recorded install directory against the
- * entry's own arguments. This function has neither input: `GET
- * /config/extensions` carries no provenance, deliberately (see above), and the
- * renderer never reads that file. So a *renamed* private extension is badged
- * Public here while every gate refuses it. Under-marking, i.e. the safe half —
- * no warning, then a refusal — and Task 43's gate asserts on enforcement rather
- * than on this badge for exactly that reason. Closing it needs a wire field or
- * an IPC read, both of which are their own decision.
- */
+// Rust's name_to_key uses Unicode White_Space. JavaScript's whitespace matcher strips a
+// byte order mark and keeps U+0085, so it cannot establish a daemon match.
+export function isBundledPrivateExtension(name: string): boolean {
+  return PRIVATE_EXTENSION_KEYS.includes(name.replace(/\p{White_Space}/gu, '').toLowerCase());
+}
+
+// The desktop and daemon cache BAAM independently. The daemon can also match
+// install receipts for renamed extensions. Without a per-entry verdict the
+// desktop can warn about learned names but cannot confirm their enforcement.
 export function classifyExtension(name: string): ProviderTier {
   const key = nameToKey(name);
   if (PRIVATE_EXTENSION_KEYS.includes(key)) return 'private';

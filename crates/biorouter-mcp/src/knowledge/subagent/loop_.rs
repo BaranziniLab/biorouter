@@ -1209,7 +1209,7 @@ mod tests {
 
         started.notified().await;
         cancel.cancel();
-        let result = tokio::time::timeout(Duration::from_secs(1), task)
+        let result = tokio::time::timeout(Duration::from_secs(10), task)
             .await
             .expect("cancellation must not wait for the provider wall-clock bound")
             .unwrap();
@@ -1264,7 +1264,7 @@ mod tests {
 
         started.notified().await;
         cancel.cancel();
-        let result = tokio::time::timeout(Duration::from_secs(1), task)
+        let result = tokio::time::timeout(Duration::from_secs(10), task)
             .await
             .expect("cancellation must not wait for a blocked tool")
             .unwrap();

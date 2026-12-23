@@ -69,13 +69,13 @@ Where each dictation check runs since #498, with `cf8aff075`'s change that a pus
 |---|---|---|
 | vendored whisper.cpp, fixture budget, build prerequisites | `guards` | every pull request and push |
 | engine build script, C and C++ in the cross images | `cross-check` | the Windows image on every pull request; both images on a push to `main` and on dispatch |
-| lib tests, the MSVC engine build (M-3) and the macOS self inspection | `lib tests (ubuntu)`; `test (macos-latest)` and `test (windows-latest)` on the full suite | every pull request on Ubuntu; the full macOS and Windows suites as above |
+| lib tests, the MSVC engine build (M-3) and the macOS self inspection | the two `lib tests` jobs on a pull request (`lib tests (ubuntu)` until 2026-12-22), `lib tests (ubuntu, all)` elsewhere; `test (macos-latest)` and `test (windows-latest)` on the full suite | every pull request on Ubuntu; the full macOS and Windows suites as above |
 | `dictation_engine_offline`, `dictation_worker_role`, `dictation_worker` | the offline step of the integration shards; on the full suites also `test (macos-latest)` (Metal) and `test (windows-latest)` (MSVC) | as above |
 | "Backends declare macOS 12.0" | `test (macos-latest)`, full suite | as above |
 | served dictation in Chromium and Firefox, the worklet build output | `integration (ubuntu, 3/3)` on a pull request; `integration (ubuntu, 1/1)`, which runs every shard's steps, on a push to `main`, nightly and dispatch | every pull request and push |
 | the self test on bullseye, old processors, Windows DLLs, capture absent from the daemon (P-10) | `cross-build-nightly` | nightly and dispatch |
 | the shipped mingw binaries on real Windows under a folder whose name is not ASCII (M-1) | `windows-native-dictation` | nightly and dispatch, after `cross-build-nightly` |
-| the worklet loaded from `app.asar` | `frontend.yml` `Dictation capture (Electron)` | every pull request and push |
+| the worklet loaded from `app.asar` | `frontend.yml` `Preview panel and dictation capture (Electron)` (its own job, `Dictation capture (Electron)`, until 2026-12-21) | every pull request and push |
 | Tier 1 accuracy | `dictation-accuracy.yml` | nightly, weekly for turbo, dispatch, and a pull request that touches the engine |
 
 The two steps that the batch's pull request run skipped by design (`cross-build-nightly`, `windows-native-dictation`) run on the next nightly or a dispatch of `rust.yml` on `main`; that run is the one to record here for them.

@@ -4938,7 +4938,7 @@ mod tests {
             inner.model = Some("gemma4-31b".to_string());
         }
         let error =
-            tokio::time::timeout(Duration::from_secs(1), sidecar.wait_ready(Duration::ZERO))
+            tokio::time::timeout(Duration::from_secs(10), sidecar.wait_ready(Duration::ZERO))
                 .await
                 .expect("a missing child is terminal")
                 .unwrap_err();

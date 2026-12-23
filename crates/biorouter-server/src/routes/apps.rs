@@ -16346,6 +16346,7 @@ mod app_decision_tests {
 #[cfg(test)]
 mod opening_is_not_activity_app_tests {
     use super::{configure_agent, configure_worker_agent};
+    use crate::routes::backdate_activity;
     use biorouter::agents::{Agent, AgentConfig as BrAgentConfig};
     use biorouter::config::permission::PermissionManager;
     use biorouter::config::with_config_overrides;
@@ -16497,9 +16498,7 @@ mod opening_is_not_activity_app_tests {
         sm.add_message(&session, &Message::user().with_text("hello"))
             .await
             .unwrap();
-        // `datetime('now')` has one-second resolution: connect in a later
-        // second, so a stamp cannot hide in the second the row was written in.
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        backdate_activity(dir.path(), &session, 1).await;
         let before = sm.get_session(&session, false).await.unwrap().updated_at;
 
         for connect in ["first connect", "a reload after a restart"] {
@@ -16561,7 +16560,7 @@ mod opening_is_not_activity_app_tests {
         sm.add_message(&session, &Message::user().with_text("hello"))
             .await
             .unwrap();
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        backdate_activity(dir.path(), &session, 1).await;
         let before = sm.get_session(&session, false).await.unwrap().updated_at;
 
         let mut manifest = manifest();
@@ -16834,9 +16833,8 @@ mod opening_is_not_activity_app_tests {
         // saved state, so the next loads seed it from the manifest.
         manifest.surface.state_initial = Some(serde_json::json!({ "count": 1 }));
         store.save_manifest(&manifest).unwrap();
-        // `datetime('now')` has one-second resolution: load again in a later
-        // second, so a stamp cannot hide in the second the row was written in.
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        let root = SessionManager::shared_store_root();
+        backdate_activity(root, &session, 1).await;
         let before = sm.get_session(&session, false).await.unwrap().updated_at;
 
         for load in ["a reload", "another reload", "a reload after a restart"] {
@@ -16878,7 +16876,9 @@ mod opening_is_not_activity_app_tests {
 
         // Later reloads find that saved document and close with it unchanged:
         // the warm bridge, then one seeded from disk after a restart.
-        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        backdate_activity(root, &session, 2).await;
+        let saved_at = sm.get_session(&session, false).await.unwrap().updated_at;
+        assert!(before < saved_at && saved_at < row.updated_at);
         for load in ["a reload", "a reload after a restart"] {
             if load == "a reload after a restart" {
                 forget_bridge(&session);
@@ -16886,7 +16886,7 @@ mod opening_is_not_activity_app_tests {
             assert_eq!(load_page(addr, &app, &client, None).await, session);
             assert_eq!(
                 sm.get_session(&session, false).await.unwrap().updated_at,
-                row.updated_at,
+                saved_at,
                 "{load}: closing a page whose saved state is unchanged is not activity (R-30)"
             );
         }

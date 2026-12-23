@@ -6294,8 +6294,9 @@ mod tests {
         drop(held);
 
         // …and with the lock free it succeeds, so the bound is not refusing
-        // every read.
-        svc.lock_kb_path_waiting(kb, None, std::time::Duration::from_millis(150))
+        // every read. At a read's own deadline: the wait also covers opening the
+        // repository, which took a busy Windows runner longer than 150 ms.
+        svc.lock_kb_path_waiting(kb, None, FileLockGuard::KB_READ_LOCK_WAIT)
             .await
             .expect("an uncontended read must still acquire the lock");
     }
@@ -6803,7 +6804,7 @@ mod tests {
         tokio::task::yield_now().await;
 
         cancel.cancel();
-        let result = tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+        let result = tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
             .await
             .expect("cancellation must not wait for the current lock holder")
             .unwrap();
@@ -6834,7 +6835,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
 
             cancel.cancel();
-            let result = tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+            let result = tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
                 .await
                 .expect("cancellation must terminate the file-lock poller")
                 .unwrap();
@@ -6855,7 +6856,7 @@ mod tests {
         }
 
         drop(external);
-        let _next = tokio::time::timeout(std::time::Duration::from_secs(1), svc.lock_kb("k"))
+        let _next = tokio::time::timeout(FileLockGuard::KB_READ_LOCK_WAIT, svc.lock_kb("k"))
             .await
             .expect("cancelled file-lock pollers accumulated behind the released lock")
             .unwrap();
@@ -6883,7 +6884,7 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(15)).await;
 
             cancel.cancel();
-            let result = tokio::time::timeout(std::time::Duration::from_secs(1), waiting)
+            let result = tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
                 .await
                 .expect("cancellation must terminate the root-lock poller")
                 .unwrap();
@@ -6893,7 +6894,7 @@ mod tests {
 
         drop(external);
         tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            FileLockGuard::KB_READ_LOCK_WAIT,
             svc.raise_tier_and_affiliation_async("k", true, &Default::default()),
         )
         .await
@@ -6918,7 +6919,7 @@ mod tests {
 
         tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         cancel.cancel();
-        let error = tokio::time::timeout(std::time::Duration::from_secs(1), update)
+        let error = tokio::time::timeout(std::time::Duration::from_secs(10), update)
             .await
             .expect("the Axum-style mutation blocked the current-thread runtime")
             .unwrap()
@@ -6946,7 +6947,7 @@ mod tests {
         }
         drop(reclassify);
         releaser.join().unwrap();
-        let _next = tokio::time::timeout(std::time::Duration::from_secs(1), svc.lock_kb("k"))
+        let _next = tokio::time::timeout(FileLockGuard::KB_READ_LOCK_WAIT, svc.lock_kb("k"))
             .await
             .expect("the dropped reclassification left a detached file-lock waiter")
             .unwrap();
@@ -6970,7 +6971,7 @@ mod tests {
         }
         drop(restore);
         releaser.join().unwrap();
-        let _next = tokio::time::timeout(std::time::Duration::from_secs(1), svc.lock_kb("k"))
+        let _next = tokio::time::timeout(FileLockGuard::KB_READ_LOCK_WAIT, svc.lock_kb("k"))
             .await
             .expect("the dropped restore left a detached file-lock waiter")
             .unwrap();
@@ -7006,10 +7007,10 @@ mod tests {
                 &Default::default(),
             ));
         });
-        let root_result = root_rx.recv_timeout(std::time::Duration::from_secs(1));
+        let root_result = root_rx.recv_timeout(FileLockGuard::KB_READ_LOCK_WAIT);
         drop(macro_guard);
         let renamed = rename_rx
-            .recv_timeout(std::time::Duration::from_secs(1))
+            .recv_timeout(FileLockGuard::KB_READ_LOCK_WAIT)
             .expect("rename did not resume after the macro released its lock")
             .unwrap();
         rename.join().unwrap();

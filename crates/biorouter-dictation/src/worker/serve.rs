@@ -803,6 +803,13 @@ mod tests {
         audio::s16le_bytes(&wav.samples).into_owned()
     }
 
+    /// The first 2 s of [`jfk_payload`]: speech, for the requests that check an answer's
+    /// kind, order or cancellation and not a whole recording. The `for-tests` model decodes
+    /// any length to nothing.
+    fn short_payload(jfk: &[u8]) -> &[u8] {
+        &jfk[..2 * 16_000 * 2]
+    }
+
     fn transcribe(id: u64) -> ToWorker {
         ToWorker::Transcribe(Transcribe {
             id,
@@ -1041,7 +1048,12 @@ mod tests {
             .iter()
             .all(|s| s.t0_ms < s.t1_ms && s.t1_ms <= 11_100));
 
-        worker.send(&transcribe(3), &jfk);
+        // The decodes below carry 2 s of the recording: the order of the answers and an
+        // empty text do not depend on its length, and each whole one costs 65 s or more on a
+        // 3 core runner. `the_fixture_model_decodes_jfk_to_empty_text` decodes all of it on
+        // every system; `dictation_cli` and `dictation_routes` do through this loop.
+        let short = short_payload(&jfk);
+        worker.send(&transcribe(3), short);
         let FromWorker::Result(result) = worker.recv() else {
             panic!("expected a result")
         };
@@ -1081,7 +1093,7 @@ mod tests {
                 scope: "public".into(),
             });
         }
-        worker.send(&prompted, &jfk);
+        worker.send(&prompted, short);
         let FromWorker::Result(result) = worker.recv() else {
             panic!("expected a result")
         };
@@ -1094,7 +1106,7 @@ mod tests {
                 scope: "all".into(),
             });
         }
-        worker.send(&unknown, &jfk);
+        worker.send(&unknown, short);
         assert!(matches!(worker.recv(), FromWorker::Result(r) if r.id == 7));
         worker.send_raw(&protocol::frame_head(br#"{"type":"warm_up","id":9}"#, 0).expect("head"));
         assert_eq!(
@@ -1118,10 +1130,10 @@ mod tests {
 
         // A request cancelled before it starts is answered `cancelled`.
         worker.send(&ToWorker::Cancel { id: 11 }, &[]);
-        worker.send(&transcribe(11), &jfk);
+        worker.send(&transcribe(11), short);
         assert_eq!(error_of(worker.recv()).1, ErrorCode::Cancelled);
         // And the next one runs.
-        worker.send(&transcribe(12), &jfk);
+        worker.send(&transcribe(12), short);
         assert!(matches!(worker.recv(), FromWorker::Result(r) if r.id == 12));
 
         worker.send(&ToWorker::Shutdown, &[]);

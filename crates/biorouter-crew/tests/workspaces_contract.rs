@@ -888,7 +888,8 @@ mod linux {
 
         // A newer copy installed over it: the running broker no longer runs the installed file.
         fs::remove_file(bin.join("biorouter-crew")).unwrap();
-        fs::copy(std::env::current_exe().unwrap(), bin.join("biorouter-crew")).unwrap();
+        let newer = fs::read(std::env::current_exe().unwrap()).unwrap();
+        support::write_executable(&bin.join("biorouter-crew"), &newer, 0o755);
         let answer =
             Broker::list_workspaces_with(home.path(), runtime.path(), host_uid(), &alice());
         assert_eq!(entry(&answer, &id)["binary_current"], false);

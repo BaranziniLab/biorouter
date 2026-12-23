@@ -613,12 +613,11 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_binary_that_reports_another_version_is_caught() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         for name in ["biorouterd", "biorouter"] {
             let path = dir.path().join(name);
-            std::fs::write(&path, format!("#!/bin/sh\necho {name} 1.94.1\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let script = format!("#!/bin/sh\necho {name} 1.94.1\n");
+            crate::test_sandbox::write_executable(&path, script, 0o755);
         }
         binaries_report(dir.path(), "1.94.1").await.unwrap();
         let error = binaries_report(dir.path(), "1.95.0").await.unwrap_err();

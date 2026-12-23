@@ -63,7 +63,7 @@ The group label, its one-line note and the tier dot all come from
 too, so a trigger and the panel it opens cannot come to name different things.
 
 **The panel prints the tier note, not the group label.** Since the 2026-10 redesign a panel opens
-with one muted line, the group's note ("Private because inference runs on this machine.", "Public.
+with one muted line, the group's note ("Private when inference runs on this machine.", "Public.
 Biorouter can't verify…"), and no heading: the tab already names the group, and the note starts with
 the same word the tier dot means, so the old "Private · Local" heading only repeated the tab. The
 line is privacy information, so it is visible text and never an InfoTip

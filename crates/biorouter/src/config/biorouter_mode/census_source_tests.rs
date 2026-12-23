@@ -7,14 +7,16 @@
 //! `#[cfg(test)]` attribute (a module, function, `impl`, field or statement),
 //! found with a small lexer that skips strings, character literals and
 //! comments. If an end is ever not found, [`shipped_rust_sources`] panics
-//! rather than guess.
+//! rather than guess. The census of the programs tests write
+//! (`written_executables_tests`) reads the same marked sources.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use regex::Regex;
 
-pub(super) fn repository_root() -> PathBuf {
+pub(crate) fn repository_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -35,25 +37,25 @@ pub(super) fn enclosing_rust_fn(lines: &[String], line: usize) -> String {
 }
 
 /// The zero-based line a byte offset of `code` falls on.
-pub(super) fn line_of(code: &str, byte: usize) -> usize {
+pub(crate) fn line_of(code: &str, byte: usize) -> usize {
     code.as_bytes()[..byte]
         .iter()
         .filter(|b| **b == b'\n')
         .count()
 }
 
-pub(super) struct RustSource {
+pub(crate) struct RustSource {
     /// Path from the repository root, `/`-separated.
-    pub(super) rel: String,
+    pub(crate) rel: String,
     /// The file's lines, comment lines blanked so the count is kept.
-    pub(super) lines: Vec<String>,
+    pub(crate) lines: Vec<String>,
     /// Per line: true when it is test-only.
-    pub(super) test_only: Vec<bool>,
+    pub(crate) test_only: Vec<bool>,
 }
 
 impl RustSource {
     /// The lines joined, so a call split across lines still matches.
-    pub(super) fn code(&self) -> String {
+    pub(crate) fn code(&self) -> String {
         self.lines.join("\n")
     }
 }
@@ -254,9 +256,11 @@ fn mark_test_items(
     rel: &str,
     file_is_test: bool,
 ) -> (Vec<bool>, Vec<(String, Option<String>)>) {
-    let module =
-        Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;").unwrap();
-    let path_attr = Regex::new(r#"^\s*#\[path\s*=\s*"([^"]+)"\s*\]"#).unwrap();
+    static MODULE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;").unwrap()
+    });
+    static PATH_ATTR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^\s*#\[path\s*=\s*"([^"]+)"\s*\]"#).unwrap());
     let mut test_only = vec![file_is_test; lines.len()];
     if !file_is_test {
         let code = lines.join("\n");
@@ -302,12 +306,12 @@ fn mark_test_items(
         if !test_only[i] {
             continue;
         }
-        if let Some(found) = module.captures(line) {
+        if let Some(found) = MODULE.captures(line) {
             let path = lines[..i]
                 .iter()
                 .rev()
                 .take_while(|l| l.trim_start().starts_with("#["))
-                .find_map(|l| path_attr.captures(l).map(|c| c[1].to_string()));
+                .find_map(|l| PATH_ATTR.captures(l).map(|c| c[1].to_string()));
             children.push((found[1].to_string(), path));
         }
     }
@@ -343,7 +347,16 @@ fn module_file(root: &Path, parent: &str, name: &str, path: Option<&str>) -> Opt
 
 /// Every `.rs` file under `crates/*/src`, each line marked shipped or
 /// test-only.
-pub(super) fn shipped_rust_sources(root: &Path) -> Vec<RustSource> {
+pub(crate) fn shipped_rust_sources(root: &Path) -> Arc<[RustSource]> {
+    static SOURCES: OnceLock<Arc<[RustSource]>> = OnceLock::new();
+    // Only the checkout is immutable for the duration of the test process.
+    if root != repository_root() {
+        return scan_rust_sources(root).into();
+    }
+    Arc::clone(SOURCES.get_or_init(|| scan_rust_sources(root).into()))
+}
+
+fn scan_rust_sources(root: &Path) -> Vec<RustSource> {
     let mut sources: Vec<RustSource> = Vec::new();
     for entry in walkdir::WalkDir::new(root.join("crates")) {
         let entry = entry.expect("the census must not silently skip an unreadable directory");
@@ -399,6 +412,16 @@ pub(super) fn shipped_rust_sources(root: &Path) -> Vec<RustSource> {
             mark_test_items(&source.lines, &source.rel, test_files.contains(&source.rel)).0;
     }
     sources
+}
+
+#[test]
+fn the_mode_censuses_share_the_marked_workspace_sources() {
+    let root = repository_root();
+    let first = shipped_rust_sources(&root);
+    let other = std::thread::spawn(move || shipped_rust_sources(&root))
+        .join()
+        .unwrap_or_else(|error| std::panic::resume_unwind(error));
+    assert!(std::ptr::eq(first.as_ptr(), other.as_ptr()));
 }
 
 #[test]

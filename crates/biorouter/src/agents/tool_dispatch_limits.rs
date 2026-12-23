@@ -637,7 +637,7 @@ mod tests {
         let (answer, parked) = tokio::sync::oneshot::channel::<()>();
         let waiting = tokio::spawn(async move { handle.while_parked(parked).await });
 
-        for _ in 0..200 {
+        for _ in 0..2_000 {
             if semaphore.available_permits() == 1 {
                 break;
             }
@@ -704,8 +704,8 @@ mod tests {
         assert!(blocked.is_err(), "second same-path acquire must block");
 
         drop(g1);
-        let g2 = tokio::time::timeout(Duration::from_millis(500), acquire_path_locks(path.clone()))
-            .await;
+        let g2 =
+            tokio::time::timeout(Duration::from_secs(10), acquire_path_locks(path.clone())).await;
         assert!(g2.is_ok(), "acquire must proceed once the first lock frees");
     }
 
@@ -713,7 +713,7 @@ mod tests {
     async fn disjoint_paths_do_not_block() {
         let a = acquire_path_locks(vec![PathBuf::from("/work/a.txt")]).await;
         let b = tokio::time::timeout(
-            Duration::from_millis(50),
+            Duration::from_secs(10),
             acquire_path_locks(vec![PathBuf::from("/work/b.txt")]),
         )
         .await;

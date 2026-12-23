@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-# Fail if production code opens a socket that a Windows child process inherits.
+# Fail if production code opens a socket that a Windows child process inherits,
+# or calls `sys_info::hostname`, which opens a console window on Windows (#461).
+#
+# The second is no socket. It is in this gate because this is the one lint on
+# every pull request that reads production code with the features that ship:
+# scripts/ci/check-windows-gnu.sh forbids the same call, but it compiles the tests
+# too, and their features leave out branches such as
+# `cfg(not(feature = "test-support"))`.
 #
 # THREAT MODEL. This gate stops MISTAKES (a developer or a model writing an
 # inheritable socket call into production code), not a determined evader. It
@@ -34,11 +41,13 @@
 # name the same function and are all caught.
 #
 # What it lints: `--lib --bins` in the `release` profile, i.e. the production
-# code that ships. `#[cfg(test)]` code and `tests/` are not compiled, so a test
-# may bind a tokio listener freely; `cfg(not(debug_assertions))` code, compiled
-# only in a release build, is linted, and `cfg(debug_assertions)` code, which
-# never ships, is not. `cfg(windows)` code is linted only when this runs with
-# `--target x86_64-pc-windows-gnu`, which the `cross-check` CI job does.
+# code that ships, with the features that ship (a feature only a dev-dependency
+# asks for is off, because no test is built). `#[cfg(test)]` code and `tests/`
+# are not compiled, so a test may bind a tokio listener freely;
+# `cfg(not(debug_assertions))` code, compiled only in a release build, is linted,
+# and `cfg(debug_assertions)` code, which never ships, is not. `cfg(windows)` code
+# is linted only when this runs with `--target x86_64-pc-windows-gnu`, which the
+# `socket-gate` CI job does.
 #
 # ⚠ The lint runs at `--force-warn`, and that is the point of it. At `-D`, as it
 # used to, an `#[allow]` in the source silences it, and a reviewer did so seven
@@ -49,15 +58,16 @@
 # clap `default_value_t`, which clap_derive wraps in `#[allow(clippy::style)]`).
 # No attribute can lower a force-warned lint, so there is no allow to look for:
 # every call site is reported, and it is gate.py reading cargo's JSON, not
-# rustc's exit status, that fails on one. Every other clippy lint is allowed, and
-# ordinary rustc warnings are counted and do not fail it.
+# rustc's exit status, that fails on one. Clippy's `correctness` lints, which it
+# denies by itself, stop the run as a compile error does. Every other clippy lint
+# is allowed, and ordinary rustc warnings are counted and do not fail it.
 #
 # Exit status, so a CI log says which kind of failure it is:
 #   0  no site, and every production crate was linted
 #   1  SITES: production code calls a function the configuration forbids
-#   2  BROKEN: the check did not complete (a compile error, a clippy.toml clippy
-#      cannot parse, cargo failing, a crate never linted, a clippy that does not
-#      know `clippy::disallowed_methods`); it proves nothing
+#   2  BROKEN: the check did not complete (a compile error, a `correctness` lint,
+#      a clippy.toml clippy cannot parse, cargo failing, a crate never linted, a
+#      clippy that does not know `clippy::disallowed_methods`); it proves nothing
 #   3  CONFIGURATION: the gate would guard less than it says: clippy.toml (an
 #      entry in a form the gate does not read, a crate no production code links,
 #      a path clippy cannot resolve to a function), or source that hides code

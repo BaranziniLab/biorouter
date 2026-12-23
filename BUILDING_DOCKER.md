@@ -203,6 +203,8 @@ USER biorouter
 
 `.github/workflows/docker-image.yml` runs nightly and on manual dispatch. It builds amd64 and arm64 images, checks the offline engine self test and empty model state, installs the SHA-256 pinned Light model into a volume, checks file transcription and `serve`, and drives a fake microphone in Chromium on host loopback. It caches only the model and voice detector after a successful default branch run. The workflow does not publish an image.
 
+`scripts/check-docker-build.sh` runs first there, and in the `guards` job on every pull request. It fails when the Rust build links more than the shipped binaries or uses fat LTO, or when a source under `ui/desktop` reads a file outside it that the `web-builder` stage does not copy.
+
 A local tag exists only on the Docker host that built it. A separate CI job must build the image from source or load an image artifact before it can run `biorouter:local`. The repository's Docker workflow builds and checks the source in its own jobs. It does not make the tag available to other jobs or registries.
 
 ## Image Details

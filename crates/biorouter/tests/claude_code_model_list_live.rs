@@ -41,6 +41,8 @@
 
 biorouter::sandbox_this_test_binary!();
 
+mod executable_support;
+
 use serde_json::Value;
 
 /// The window the CLI states for its model in a `get_context_usage` answer:
@@ -207,7 +209,6 @@ mod live {
     use biorouter::providers::coding_agent::env::configure_subscription_child;
     use biorouter::providers::coding_agent::CodingAgentKind;
     use serde_json::{json, Value};
-    use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Stdio;
     use std::time::Duration;
@@ -439,16 +440,15 @@ mod live {
         let wrapper = dir.path().join("claude");
         let quote =
             |path: &Path| format!("'{}'", path.display().to_string().replace('\'', r"'\''"));
-        std::fs::write(
+        crate::executable_support::write_executable(
             &wrapper,
             format!(
                 "#!/bin/bash\nset -o pipefail\n{} \"$@\" | /usr/bin/tee -a {}\n",
                 quote(real),
                 quote(&out)
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+            0o755,
+        );
 
         let config = ModelConfig::new(model)
             .unwrap()

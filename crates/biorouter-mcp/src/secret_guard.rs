@@ -3365,12 +3365,11 @@ pub(crate) mod h1_fixtures {
                 "import pyautogui; pyautogui.click(1, 1)\n",
             )
             .unwrap();
-            fs::write(p.join("shot.sh"), "#!/bin/sh\nscreencapture -x out.png\n").unwrap();
+            let shot = "#!/bin/sh\nscreencapture -x out.png\n";
             #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                fs::set_permissions(p.join("shot.sh"), fs::Permissions::from_mode(0o755)).unwrap();
-            }
+            crate::test_sandbox::write_executable(&p.join("shot.sh"), shot, 0o755);
+            #[cfg(not(unix))]
+            fs::write(p.join("shot.sh"), shot).unwrap();
             fs::write(
                 p.join("front.applescript"),
                 "tell application \"System Events\" to get name of first application process \
@@ -4105,7 +4104,12 @@ mod tests {
     fn install_helper_app(extensions: &Path) -> PathBuf {
         let bundle = extensions.join("desktop-helper/1.2.0/Helper Kit.app");
         fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
-        fs::write(bundle.join("Contents/MacOS/helper"), "#!/bin/sh\n").unwrap();
+        // A real helper can run; whether a copied or opened file can is part of the rule.
+        let helper = bundle.join("Contents/MacOS/helper");
+        #[cfg(unix)]
+        crate::test_sandbox::write_executable(&helper, "#!/bin/sh\n", 0o755);
+        #[cfg(not(unix))]
+        fs::write(helper, "#!/bin/sh\n").unwrap();
         fs::write(
             bundle.join("Contents/Info.plist"),
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n\
@@ -4115,16 +4119,6 @@ mod tests {
              </dict></plist>\n",
         )
         .unwrap();
-        // A real helper can run; whether a copied or opened file can is part of the rule.
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(
-                bundle.join("Contents/MacOS/helper"),
-                fs::Permissions::from_mode(0o755),
-            )
-            .unwrap();
-        }
         fs::create_dir_all(extensions.join("desktop-helper/bin")).unwrap();
         fs::write(extensions.join("desktop-helper/README.md"), "notes\n").unwrap();
         bundle

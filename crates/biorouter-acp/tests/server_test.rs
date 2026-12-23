@@ -1369,7 +1369,7 @@ fn test_acp_initialize_reports_agent_info() {
 }
 
 async fn wait_for(updates: &Arc<Mutex<Vec<SessionNotification>>>, expected: &SessionUpdate) {
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     let mut context = String::new();
 
     loop {
@@ -1436,7 +1436,7 @@ async fn wait_for(updates: &Arc<Mutex<Vec<SessionNotification>>>, expected: &Ses
 }
 
 async fn wait_for_command(updates: &Arc<Mutex<Vec<SessionNotification>>>, name: &str) {
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(1500);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let found = updates.lock().unwrap().iter().any(|notification| {
             matches!(

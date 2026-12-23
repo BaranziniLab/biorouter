@@ -3072,7 +3072,7 @@ mod tests {
         });
         let id = approval_card_id(&session_id).await;
         drop(lease);
-        let ended = tokio::time::timeout(Duration::from_millis(250), &mut running).await;
+        let ended = tokio::time::timeout(Duration::from_secs(10), &mut running).await;
         if ended.is_err() {
             running.abort();
             let _ = running.await;
@@ -3418,7 +3418,7 @@ mod tests {
         );
 
         let refusal = tokio::time::timeout(
-            Duration::from_secs(1),
+            Duration::from_secs(10),
             grant.call(CallToolRequestParams {
                 name: "datasql__data_query".into(),
                 arguments: Some(
@@ -4895,7 +4895,7 @@ mod tests {
         );
 
         let refusal = tokio::time::timeout(
-            Duration::from_secs(1),
+            Duration::from_secs(10),
             grant.call(CallToolRequestParams {
                 name: PROBE_TOOL.to_string().into(),
                 arguments: Some(

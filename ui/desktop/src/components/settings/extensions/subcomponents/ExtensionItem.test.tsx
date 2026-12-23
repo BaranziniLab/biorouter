@@ -7,6 +7,7 @@ import type { FixedExtensionEntry } from '../../../ConfigContext';
 import ExtensionItem from './ExtensionItem';
 import { EXTENSION_ROW_COPY as COPY } from '../copy';
 import { loadRegistry } from '../../../baam/registry';
+import { rememberPrivateExtensionKeys } from '../../../baam/privateSet';
 import { menuKeys } from '../../../../test/menuKeys';
 
 const builtin = {
@@ -147,6 +148,29 @@ describe('ExtensionItem', () => {
     const trigger = container.querySelector('.br-ext-badge-target') as HTMLElement;
     expect(trigger).toHaveAccessibleDescription(COPY.builtInProvenance);
     expect(trigger).toHaveAttribute('tabindex', '0');
+  });
+
+  it('qualifies a learned tier without disabling the switch', ({ onTestFinished }) => {
+    rememberPrivateExtensionKeys(['studyreader']);
+    onTestFinished(() => localStorage.clear());
+    const { rerender } = render(
+      <ExtensionItem
+        extension={{ ...external, name: 'Study Reader' }}
+        onToggle={vi.fn()}
+        defaultProvider={{ name: 'Anthropic', tier: 'public' }}
+      />
+    );
+
+    expect(screen.getByTestId('privacy-badge')).toHaveTextContent('Private · unverified');
+    expect(screen.queryByText(COPY.unavailable)).toBeNull();
+    expect(screen.getByText('Public default model')).toHaveAccessibleDescription(
+      /Anthropic.*confirm that access is limited to private models/
+    );
+    expect(screen.getByRole('switch')).toBeEnabled();
+
+    rerender(<ExtensionItem extension={{ ...builtin, name: 'studyreader' }} onToggle={vi.fn()} />);
+    expect(screen.queryByText(COPY.builtInProvenance)).toBeNull();
+    expect(screen.getByTestId('privacy-badge')).toHaveTextContent('Private · unverified');
   });
 
   it('states a refused pairing as a visible warning badge with the full sentence as its help', () => {
