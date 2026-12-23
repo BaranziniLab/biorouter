@@ -1526,6 +1526,75 @@ test('reconnect-timing: the pages say how soon Crew tries again, and quote each 
   );
 });
 
+// Crew tries for as long as the person wants the workspace connected. Every page once said it gave
+// up after an hour, so a person whose laptop slept overnight had no reason to wait for it.
+test('a page that still promises an hour fails', () => {
+  const says = (sentence) => (text) => `${text}\n\n${sentence}\n`;
+  const promises = {
+    [TROUBLE]: [
+      'After a network drop, the background service reconnects by itself for up to an hour, and your channels come back.',
+      '- A network outage longer than an hour.',
+      'Check that you are online. Crew keeps trying for an hour.',
+    ],
+    [COMMAND_LINE]: ['After a drop, the daemon tries every 5 minutes, for up to an hour.'],
+    'docs/crew/hosting-a-workspace.md': [
+      "Members' Crew tries again by itself every few minutes for an hour, so it reconnects soon.",
+    ],
+    'docs/crew/design/cli-guide.md': [
+      'While the last try found no server, it tries every 30 s instead, for the same hour.',
+    ],
+  };
+  for (const [page, sentences] of Object.entries(promises)) {
+    for (const sentence of sentences) {
+      assertCaught(
+        { [page]: says(sentence) },
+        'reconnect-timing',
+        new RegExp(`${page.split('/').pop()} says Crew stops trying after an hour`)
+      );
+    }
+  }
+  assertCaught(
+    {
+      'landing/docs.html': swap(
+        '<h2 id="crew-troubleshooting">',
+        '<p>After a network drop, Crew reconnects by itself for up to an hour.</p>\n<h2 id="crew-troubleshooting">'
+      ),
+    },
+    'reconnect-timing',
+    /docs\.html#crew says Crew stops trying after an hour/
+  );
+  // The hours that are true: what a chat's access lasts, and the one workspace Crew does give up.
+  const kept = overlay(
+    {
+      [TROUBLE]: says(
+        'A chat keeps its access for an hour. A workspace that has never connected on this computer is tried for an hour.'
+      ),
+    },
+    fixed
+  );
+  assert.deepEqual(failuresOf(kept, 'reconnect-timing'), failuresOf(fixed, 'reconnect-timing'));
+});
+
+test('reconnect-timing: the slow gaps of a server that closes the connection are the ones the keeper keeps', () => {
+  for (const gap of ['every 10 minutes', 'every 30 minutes']) {
+    assertCaught(
+      { [TROUBLE]: (text) => text.replaceAll(gap, 'now and then') },
+      'reconnect-timing',
+      new RegExp(`does not say Crew tries again "${gap}"`)
+    );
+  }
+  assertCaught(
+    {
+      'crates/biorouter/src/crew/keeper.rs': swap(
+        'closed_late_every: 30 * MINUTE,',
+        'closed_late_every: 45 * MINUTE,'
+      ),
+    },
+    'reconnect-timing',
+    /does not say Crew tries again "every 45 minutes"/
+  );
+});
+
 test('source-line: the agents page quotes the source line for a work-folder file as the daemon writes it (T3-DOC-5)', () => {
   // The result table as the live check found it: no work-folder form.
   assertCaught(
