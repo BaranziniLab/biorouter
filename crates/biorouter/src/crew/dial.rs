@@ -167,14 +167,30 @@ impl PersonsTurn<'_> {
     /// Connect. The caller holds the connection's lifecycle guard.
     pub(super) async fn connect(mut self, bound: Bound<'_>) -> Result<Connection> {
         self.dialling = true;
+        let (route, how, connected) = self.dial(bound).await;
+        self.settle(route, &how);
+        connected
+    }
+
+    /// Connect what the person may not want connected ([`CrewManager::look`]). The caller holds
+    /// the connection's lifecycle guard.
+    async fn look(mut self) -> Result<Connection> {
+        let (route, how, connected) = self.dial(None).await;
+        // The keeper is not told of a bridge that nobody wants: it would end it at once.
+        if connected.is_err() || self.manager.choices.read().wants(&self.id) {
+            self.settle(route, &how);
+        }
+        connected
+    }
+
+    async fn dial(&self, bound: Bound<'_>) -> (Option<Route>, Tried, Result<Connection>) {
         let mut way = Way::default();
         let connected = self.manager.connect_locked(&self.id, bound, &mut way).await;
         let how = match &connected {
             Ok(_) => Tried::worked(),
             Err(error) => tried(error, 0, way.hops.len()),
         };
-        self.settle(way.route(), &how);
-        connected
+        (way.route(), how, connected)
     }
 
     fn settle(&mut self, route: Option<Route>, how: &Tried) {
@@ -372,6 +388,61 @@ impl CrewManager {
             tracing::warn!(connection = id, %error, "Couldn't save that this Crew connection is to stay connected");
         }
         turn
+    }
+
+    /// Connect `id` only to ask its workspace something. That says nothing about what the
+    /// person wants: one they do not want connected is disconnected again after a short while,
+    /// whatever became of whoever asked for the look.
+    pub async fn look(self: &Arc<Self>, id: &str) -> Result<Connection> {
+        let (manager, id) = (Arc::clone(self), id.to_owned());
+        // On its own, or a caller that gives up halfway could leave a bridge that nothing ends.
+        tokio::spawn(async move {
+            let (connected, bridge) = manager.look_now(&id).await?;
+            let look_for = manager.keepalive_timing().look_for;
+            let manager = Arc::downgrade(&manager);
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(look_for).await;
+                    match manager.upgrade() {
+                        Some(manager) if !manager.end_look(&id, &bridge).await => {}
+                        _ => return,
+                    }
+                }
+            });
+            Ok(connected)
+        })
+        .await?
+    }
+
+    async fn look_now(&self, id: &str) -> Result<(Connection, Weak<Mutex<Transport>>)> {
+        let turn = self.take_over(id);
+        let _lifecycle = self.connection_guard(id).await?;
+        authentication::ensure_connect_available(id)?;
+        let connected = turn.look().await?;
+        let transports = self.transports.lock().await;
+        let bridge = transports.get(id).map(Arc::downgrade);
+        Ok((connected, bridge.unwrap_or_default()))
+    }
+
+    /// The look at `id` over `bridge` is over. False while the person signs in to `id`, which
+    /// would end with it.
+    async fn end_look(&self, id: &str, bridge: &Weak<Mutex<Transport>>) -> bool {
+        let Ok(_lifecycle) = self.connection_guard(id).await else {
+            return true;
+        };
+        if authentication::ensure_connect_available(id).is_err() {
+            return false;
+        }
+        let up = self.transports.lock().await.get(id).map(Arc::downgrade);
+        // Connected meanwhile, or gone already.
+        if self.choices.read().wants(id) || !up.is_some_and(|up| up.ptr_eq(bridge)) {
+            return true;
+        }
+        if let Err(error) = self.disconnect_locked(id).await {
+            tracing::warn!(connection = id, %error, "Couldn't end a Crew connection after a look at it");
+        }
+        link_changed(id);
+        true
     }
 
     /// The control socket of a live sign-in the person made that a dial of `c` over `hops` can
@@ -886,12 +957,17 @@ impl Dialler for Dials {
     }
 
     fn shown(&self, id: &str) {
-        let ids = ChangeIds {
-            connection_id: Some(id.into()),
-            ..ChangeIds::default()
-        };
-        changes::publish("link", ids);
+        link_changed(id);
     }
+}
+
+/// Every open Crew view reads how `id` stands again.
+fn link_changed(id: &str) {
+    let ids = ChangeIds {
+        connection_id: Some(id.into()),
+        ..ChangeIds::default()
+    };
+    changes::publish("link", ids);
 }
 
 /// For the keeper of the one manager that every test of this process shares: its tasks must not

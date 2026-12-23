@@ -6,7 +6,7 @@
 
 use super::keepalive::KeepaliveTiming;
 use super::link_state::LinkState;
-use super::stay_connected::Change;
+use super::stay_connected::{Change, Ended, Saved};
 use super::*;
 use std::fs;
 use std::path::Path;
@@ -544,6 +544,7 @@ fn fast(retry: Duration) -> KeepaliveTiming {
         ended_check: Duration::from_millis(40),
         revocation_retry_first: Duration::from_millis(40),
         revocation_retry_max: Duration::from_millis(160),
+        look_for: Duration::from_secs(2),
     }
 }
 
@@ -836,6 +837,62 @@ async fn a_disconnect_is_never_undone_by_the_keepalive() {
     assert_eq!(status(&f.manager).await.0, "disconnected");
 }
 
+/// A command that only has to ask the workspace something connects it for a look. That says
+/// nothing about what the person wants, so the bridge ends by itself, also when the command was
+/// stopped before it could end it, and an end of the membership stays.
+#[tokio::test]
+async fn a_look_saves_nothing_and_ends_by_itself() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = fixture("look", &[], fast(Duration::from_secs(2))).await;
+    let manager = &f.manager;
+    let chosen = || {
+        let choice = manager
+            .choices
+            .read()
+            .connections
+            .get(CONNECTION_ID)
+            .cloned();
+        choice.map(|choice| (choice.wanted, choice.ended))
+    };
+    let state = || manager.keeper().unwrap().view(CONNECTION_ID).state;
+    manager.connect(CONNECTION_ID).await.unwrap();
+    manager.disconnect(CONNECTION_ID).await.unwrap();
+    for (ended, reads_as) in [
+        (None, LinkState::Off),
+        (Some(Ended::Membership), LinkState::Ended),
+    ] {
+        if let Some(why) = ended {
+            let edit = &mut |saved: &mut Saved| {
+                let choice = saved.connections.get_mut(CONNECTION_ID).unwrap();
+                choice.end(why);
+            };
+            manager.choices.change(edit).unwrap();
+        }
+        let before = chosen();
+        manager.look(CONNECTION_ID).await.unwrap();
+        assert_eq!(chosen(), before, "{reads_as:?}");
+        manager
+            .human_request(CONNECTION_ID, "workspace.snapshot", json!({}), None)
+            .await
+            .expect("there is time to ask");
+        until(async || status(manager).await.0 == "disconnected").await;
+        assert_eq!(state(), reads_as);
+        assert_eq!(chosen(), before, "{reads_as:?}");
+    }
+    assert_eq!(spawns(&f.root), 3);
+
+    // The person wants it after all: what they press now counts, and nothing ends it.
+    manager.look(CONNECTION_ID).await.unwrap();
+    manager.connect(CONNECTION_ID).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(status(manager).await.0, "connected");
+    manager.look(CONNECTION_ID).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert_eq!(status(manager).await.0, "connected", "it was wanted before");
+}
+
 #[tokio::test]
 async fn a_request_after_a_long_idle_is_never_written_to_a_dropped_bridge() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
@@ -856,6 +913,7 @@ async fn a_request_after_a_long_idle_is_never_written_to_a_dropped_bridge() {
             ended_check: Duration::from_secs(600),
             revocation_retry_first: Duration::from_secs(600),
             revocation_retry_max: Duration::from_secs(600),
+            look_for: Duration::from_secs(600),
         },
     )
     .await;
@@ -1005,6 +1063,7 @@ fn slept() -> KeepaliveTiming {
         ended_check: Duration::from_secs(600),
         revocation_retry_first: Duration::from_secs(600),
         revocation_retry_max: Duration::from_secs(600),
+        look_for: Duration::from_secs(600),
     }
 }
 

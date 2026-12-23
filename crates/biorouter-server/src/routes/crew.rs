@@ -1,5 +1,6 @@
 use crate::state::AppState;
-use axum::extract::{DefaultBodyLimit, Path, State};
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -651,22 +652,47 @@ pub async fn delete_workspace(
     }))
 }
 
+#[derive(Debug, Deserialize, utoipa::IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub struct ConnectQuery {
+    /// Connect only to ask the workspace something. That is not a person's Connect: whether it is
+    /// to stay connected is as it was, and one that is not is disconnected again after a short
+    /// while.
+    #[serde(default)]
+    pub look: bool,
+}
+
 #[utoipa::path(
     post,
     operation_id = "crew_connect",
     path = "/crew/connections/{id}/connect",
-    params(("id" = String, Path, description = "The saved connection")),
+    params(("id" = String, Path, description = "The saved connection"), ConnectQuery),
     responses(
         (status = 200, description = "The connection, connected and verified against its pinned workspace key", body = CrewConnectionView),
-        (status = 400, description = "`code` classifies an SSH or workspace-identity failure (`crew_ssh_auth_required`, `crew_ssh_key_refused`, `crew_ssh_host_key_unknown`, `crew_ssh_host_key_changed`, `crew_ssh_unreachable`, `crew_bridge_missing`, `crew_broker_not_running`, `crew_ssh_failed`, `crew_workspace_identity_mismatch`); `error` is the unchanged message, `detail`, when present, OpenSSH's own bounded words for Copy details, and `host`, when present, the host the failure concerns (a jump host's included). Otherwise `crew_institution_mismatch` when the workspace's connections disagree about its institution, `crew_credential_store_unavailable` or `crew_credential_store_refused` when the device key cannot be read, or `crew_request_refused`", body = CrewError),
+        (status = 400, description = "`code` classifies an SSH or workspace-identity failure (`crew_ssh_auth_required`, `crew_ssh_key_refused`, `crew_ssh_host_key_unknown`, `crew_ssh_host_key_changed`, `crew_ssh_unreachable`, `crew_bridge_missing`, `crew_broker_not_running`, `crew_ssh_failed`, `crew_workspace_identity_mismatch`); `error` is the unchanged message, `detail`, when present, OpenSSH's own bounded words for Copy details, and `host`, when present, the host the failure concerns (a jump host's included). Otherwise `crew_institution_mismatch` when the workspace's connections disagree about its institution, `crew_credential_store_unavailable` or `crew_credential_store_refused` when the device key cannot be read, `crew_request_invalid` for an unknown query parameter, or `crew_request_refused`", body = CrewError),
         (status = 403, description = "No proof that a person asked: `crew_user_action_required`, or `crew_human_authority_unavailable` on a daemon that holds no user-action key", body = CrewError),
         (status = 409, description = "`crew_workspace_deleted`: the workspace's host deleted it (its server said so, or the bridge found the tombstone its server left), so the connection is never dialled again and can only be removed from this computer; `workspace` names it", body = CrewError)
     ),
     tag = "Crew"
 )]
-pub async fn connect(headers: HeaderMap, Path(id): Path<String>) -> CrewResult<CrewConnectionView> {
+pub async fn connect(
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    query: Result<Query<ConnectQuery>, QueryRejection>,
+) -> CrewResult<CrewConnectionView> {
     require_person(&headers)?;
-    let connected = manager()?.connect(&id).await.map_err(connect_refusal)?;
+    let Query(ConnectQuery { look }) = query.map_err(|rejection| {
+        let (status, text) = (rejection.status(), rejection.body_text());
+        CrewRouteError::new(status, wire::REQUEST_INVALID_CODE, text)
+    })?;
+    let manager = manager()?;
+    let connected = if look {
+        manager.look(&id).await
+    } else {
+        manager.connect(&id).await
+    };
+    let connected = connected.map_err(connect_refusal)?;
     Ok(Json(connection_view(&connected).await?))
 }
 

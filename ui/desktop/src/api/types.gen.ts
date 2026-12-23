@@ -14103,13 +14103,20 @@ export type CrewConnectData = {
          */
         id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Connect only to ask the workspace something. That is not a person's Connect: whether it is
+         * to stay connected is as it was, and one that is not is disconnected again after a short
+         * while.
+         */
+        look?: boolean;
+    };
     url: '/crew/connections/{id}/connect';
 };
 
 export type CrewConnectErrors = {
     /**
-     * `code` classifies an SSH or workspace-identity failure (`crew_ssh_auth_required`, `crew_ssh_key_refused`, `crew_ssh_host_key_unknown`, `crew_ssh_host_key_changed`, `crew_ssh_unreachable`, `crew_bridge_missing`, `crew_broker_not_running`, `crew_ssh_failed`, `crew_workspace_identity_mismatch`); `error` is the unchanged message, `detail`, when present, OpenSSH's own bounded words for Copy details, and `host`, when present, the host the failure concerns (a jump host's included). Otherwise `crew_institution_mismatch` when the workspace's connections disagree about its institution, `crew_credential_store_unavailable` or `crew_credential_store_refused` when the device key cannot be read, or `crew_request_refused`
+     * `code` classifies an SSH or workspace-identity failure (`crew_ssh_auth_required`, `crew_ssh_key_refused`, `crew_ssh_host_key_unknown`, `crew_ssh_host_key_changed`, `crew_ssh_unreachable`, `crew_bridge_missing`, `crew_broker_not_running`, `crew_ssh_failed`, `crew_workspace_identity_mismatch`); `error` is the unchanged message, `detail`, when present, OpenSSH's own bounded words for Copy details, and `host`, when present, the host the failure concerns (a jump host's included). Otherwise `crew_institution_mismatch` when the workspace's connections disagree about its institution, `crew_credential_store_unavailable` or `crew_credential_store_refused` when the device key cannot be read, `crew_request_invalid` for an unknown query parameter, or `crew_request_refused`
      */
     400: CrewError;
     /**

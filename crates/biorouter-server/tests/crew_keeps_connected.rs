@@ -684,6 +684,34 @@ fn try_now_needs_proof_and_dials() {
     );
 }
 
+/// `biorouter crew connections remove` looks at a connection this way.
+#[test]
+fn a_look_needs_proof_and_is_no_connect() {
+    let service = Service::start(&[("lab.crew.test", false)], WORKS);
+    let id = connection_id("lab.crew.test");
+    let connect = format!("/crew/connections/{id}/connect");
+
+    let look = format!("{connect}?look=true");
+    let (status, body) = service.send(service.http.post(service.url(&look)));
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["code"], "crew_user_action_required");
+    let (status, body) = service.post(&format!("{connect}?peek=true"), &json!({}));
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["code"], "crew_request_invalid");
+    assert_eq!(service.dialled("lab.crew.test"), 0);
+
+    let (status, body) = service.post(&look, &json!({}));
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["status"], "connected", "{body}");
+    service.until("it ends by itself", || {
+        service.state("lab.crew.test") == "off"
+    });
+    assert_eq!(service.dialled("lab.crew.test"), 1);
+    let saved = service.root.path().join("config/crew/stay-connected.json");
+    let saved: Value = serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
+    assert_eq!(saved["connections"][&id]["wanted"], false, "{saved}");
+}
+
 #[test]
 fn a_trusted_host_key_wakes_the_workspace() {
     let service = Service::start(&[("lab.crew.test", true)], NEEDS_ITS_KEY_KNOWN);

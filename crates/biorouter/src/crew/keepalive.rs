@@ -95,6 +95,8 @@ pub(super) struct KeepaliveTiming {
     pub revocation_retry_first: Duration,
     /// The largest gap between those tries.
     pub revocation_retry_max: Duration,
+    /// How long a connection the person does not want stays up for a look at it.
+    pub look_for: Duration,
 }
 
 impl Default for KeepaliveTiming {
@@ -114,6 +116,7 @@ impl Default for KeepaliveTiming {
             ended_check: Duration::from_secs(5),
             revocation_retry_first: Duration::from_secs(5),
             revocation_retry_max: Duration::from_secs(5 * 60),
+            look_for: Duration::from_secs(20),
         }
     }
 }
