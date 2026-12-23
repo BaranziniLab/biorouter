@@ -90,6 +90,7 @@ COPY crates/biorouter-mcp/src/autovisualiser/figure/figure-core.mjs \
      crates/biorouter-mcp/src/autovisualiser/figure/look-adapters.json \
      crates/biorouter-mcp/src/autovisualiser/figure/look-words.json \
      /build/crates/biorouter-mcp/src/autovisualiser/figure/
+COPY crates/biorouter-mcp/src/protected_fields/words.json /build/crates/biorouter-mcp/src/protected_fields/words.json
 RUN npm ci && npm run build:web
 
 # Runtime stage - minimal Debian
