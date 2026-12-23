@@ -184,29 +184,42 @@ impl AgentsHere {
     }
 }
 
-/// Whether the agent behind a named pipe could ask the person something. Windows's own runs as a
-/// service, in session 0, where nothing can show a window; any other runs in the person's session.
-/// An agent this cannot tell about may ask, and a pipe that is not there has none.
+/// Whether an agent could ask the person something, from the session of the program behind its
+/// named pipe. Windows's own is a service, in session 0, where nothing can show a window; any
+/// other runs in the person's session. An agent this cannot tell about may ask, and a pipe that is
+/// not there has none.
+#[cfg(any(windows, test))]
+fn session_asks(session: std::io::Result<u32>) -> bool {
+    match session {
+        Ok(session) => session != 0,
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 #[cfg(windows)]
 fn pipe_asks(pipe: &str) -> bool {
+    session_asks(pipe_session(pipe))
+}
+
+/// The session of the program that serves a named pipe.
+#[cfg(windows)]
+fn pipe_session(pipe: &str) -> std::io::Result<u32> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::{
         Storage::FileSystem::SECURITY_IDENTIFICATION, System::Pipes::GetNamedPipeServerSessionId,
     };
     // To read is all an ordinary account may ask of Windows's agent, beside writing data. The
     // other end may learn who opened it, and not act as them.
-    let opened = std::fs::OpenOptions::new()
+    let pipe = std::fs::OpenOptions::new()
         .read(true)
         .security_qos_flags(SECURITY_IDENTIFICATION)
-        .open(pipe);
-    let pipe = match opened {
-        Ok(pipe) => pipe,
-        Err(error) => return error.kind() != std::io::ErrorKind::NotFound,
-    };
-    let mut session = u32::MAX;
+        .open(pipe)?;
+    let mut session = 0;
     // SAFETY: the handle is open until `pipe` is dropped, and `session` is a valid place for it.
-    let told = unsafe { GetNamedPipeServerSessionId(pipe.as_raw_handle(), &mut session) } != 0;
-    !told || session != 0
+    if unsafe { GetNamedPipeServerSessionId(pipe.as_raw_handle(), &mut session) } == 0 {
+        return Err(std::io::Error::other("the pipe names no session"));
+    }
+    Ok(session)
 }
 
 /// Only Windows has agents behind named pipes.
@@ -1157,6 +1170,47 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Only a program in session 0 is known to ask nobody.
+    #[test]
+    fn an_agent_outside_the_service_session_may_ask() {
+        use std::io::{Error, ErrorKind};
+        assert!(!session_asks(Ok(0)));
+        assert!(session_asks(Ok(1)));
+        // Busy, or not to be opened by this account.
+        assert!(session_asks(Err(Error::other("busy"))));
+        assert!(session_asks(Err(ErrorKind::PermissionDenied.into())));
+        assert!(!session_asks(Err(ErrorKind::NotFound.into())));
+    }
+
+    /// The other half of the rule above, against a real pipe that this process serves.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_named_pipe_tells_the_session_of_the_program_that_serves_it() {
+        use std::os::windows::io::AsRawHandle;
+        use tokio::net::windows::named_pipe::ServerOptions;
+        use windows_sys::Win32::System::Pipes::GetNamedPipeClientSessionId;
+
+        let name = format!(r"\\.\pipe\biorouter-crew-agent-{}", std::process::id());
+        let missing = pipe_session(&name).unwrap_err();
+        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+        assert!(!pipe_asks(&name));
+
+        // What Windows says of this process as a client is what it has to say of it as a server.
+        let first = ServerOptions::new().create(&name).unwrap();
+        let client = std::fs::OpenOptions::new().read(true).open(&name).unwrap();
+        let mut ours = u32::MAX;
+        // SAFETY: `first` is open here, and `ours` is a valid place for the answer.
+        let told = unsafe { GetNamedPipeClientSessionId(first.as_raw_handle(), &mut ours) };
+        assert_ne!(told, 0);
+        // The one place is taken, so nothing can be told, and that may ask.
+        assert!(pipe_asks(&name));
+        let _second = ServerOptions::new().create(&name).unwrap();
+        assert_eq!(pipe_session(&name).unwrap(), ours);
+        drop(client);
+        let _third = ServerOptions::new().create(&name).unwrap();
+        assert_eq!(pipe_asks(&name), ours != 0);
     }
 
     #[tokio::test]
