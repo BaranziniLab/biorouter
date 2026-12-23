@@ -426,7 +426,7 @@ None. The owner decided on 2026-11-05 that no microphone or dictation feature is
 |---|---|---|
 | audio block | an ACP prompt with `ContentBlock::Audio` yields MSG-ACP-NOTE in the turn and no audio reaches the agent; in a prompt that also holds text the note is a text part in place of the clip, and a prompt that holds only audio is answered locally with the note and no model turn | PR-30 |
 | capabilities | `on_initialize` still advertises `audio(false)` [C `server.rs:755`] | PR-30 |
-| `/dictate` | after a new and a loaded session the server sends `AvailableCommandsUpdate` with a `/dictate` command; invoking it answers MSG-ACP-DICTATE and a provider double counts zero calls; a session the Jupyter AI persona starts (`BIOROUTER_ACP_CLIENT=jupyter-ai`) lists no `/dictate` (O-30, `client_hides_dictate`); the persona's own test, `integrations/jupyter-ai/tests/test_persona.py`, runs in no workflow | PR-30 |
+| `/dictate` | after a new and a loaded session the server sends `AvailableCommandsUpdate` with a `/dictate` command; invoking it answers MSG-ACP-DICTATE and a provider double counts zero calls; a session the Jupyter AI persona starts (`BIOROUTER_ACP_CLIENT=jupyter-ai`) lists no `/dictate` (O-30, `client_hides_dictate`); the persona's own test, `integrations/jupyter-ai/tests/test_persona.py`, runs in the `Jupyter AI package` job of `frontend.yml` and checks that the persona sets the variable | PR-30 |
 | `--ws` | a `--ws` agent loads no `dictionary`, and `--with-builtin dictionary` is refused there | PR-23, PR-30 |
 | stdio | ACP stdio offers the capability in suggest form only and runs no extractor; the tool answer appends MSG-TOOL-REVIEW-HINT | PR-23, PR-24 |
 

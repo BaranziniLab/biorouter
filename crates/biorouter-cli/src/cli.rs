@@ -2629,6 +2629,18 @@ enum Command {
         #[arg(long, value_enum, default_value_t = AcpExtensions::Profile)]
         extensions: AcpExtensions,
 
+        /// Load only these of your enabled extensions
+        #[arg(
+            long = "only-extensions",
+            value_name = "NAMES",
+            help = "Load only these of your enabled extensions, comma-separated (e.g. 'developer,todo')",
+            long_help = "Load only these of the extensions you have switched on, comma-separated. \
+                         Built-in ones count too: name 'workspace' to keep subagents. The agent \
+                         cannot add one that is not listed. MCP servers from the client still load.",
+            value_delimiter = ','
+        )]
+        only_extensions: Option<Vec<String>>,
+
         /// Add builtin extensions by name
         #[arg(
             long = "with-builtin",
@@ -4798,20 +4810,33 @@ fn needs_tool_bridge(command: &Option<Command>) -> bool {
 pub struct CommandLine(Cli);
 
 fn check_command_line(cli: Cli) -> Result<CommandLine, clap::Error> {
-    if matches!(
-        &cli.command,
+    let conflict = match &cli.command {
         Some(Command::Acp {
-            extensions: AcpExtensions::ClientOnly,
+            extensions,
+            only_extensions,
             builtins,
             ws,
-        }) if ws.is_some() || !builtins.is_empty()
-    ) {
-        return Err(Cli::command().error(
-            clap::error::ErrorKind::ArgumentConflict,
-            "--extensions client-only cannot be used with --ws or --with-builtin",
-        ));
+        }) => {
+            let more = ws.is_some() || !builtins.is_empty();
+            match (extensions, only_extensions) {
+                (AcpExtensions::ClientOnly, Some(_)) => {
+                    Some("--extensions client-only cannot be used with --only-extensions")
+                }
+                (AcpExtensions::ClientOnly, None) if more => {
+                    Some("--extensions client-only cannot be used with --ws or --with-builtin")
+                }
+                (AcpExtensions::Profile, Some(_)) if more => {
+                    Some("--only-extensions cannot be used with --ws or --with-builtin")
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    match conflict {
+        Some(why) => Err(Cli::command().error(clap::error::ErrorKind::ArgumentConflict, why)),
+        None => Ok(CommandLine(cli)),
     }
-    Ok(CommandLine(cli))
 }
 
 /// Read the command line. `--help`, `--version` and a usage mistake are answered here and the
@@ -4858,18 +4883,21 @@ fn mark_cli_surface() {
 }
 
 async fn handle_acp_command(command: Command) -> anyhow::Result<()> {
+    use biorouter_acp::server::{run, run_ws, Extensions};
     let Command::Acp {
         extensions,
+        only_extensions,
         builtins,
         ws,
     } = command
     else {
         unreachable!("only ACP commands reach this handler")
     };
-    match (extensions, ws) {
-        (AcpExtensions::ClientOnly, _) => biorouter_acp::server::run_client_only().await,
-        (AcpExtensions::Profile, Some(addr)) => biorouter_acp::server::run_ws(builtins, addr).await,
-        (AcpExtensions::Profile, None) => biorouter_acp::server::run(builtins).await,
+    match (extensions, only_extensions, ws) {
+        (AcpExtensions::ClientOnly, ..) => run(Extensions::ClientOnly).await,
+        (AcpExtensions::Profile, Some(names), _) => run(Extensions::Only(names)).await,
+        (AcpExtensions::Profile, None, Some(addr)) => run_ws(builtins, addr).await,
+        (AcpExtensions::Profile, None, None) => run(Extensions::Profile(builtins)).await,
     }
 }
 
@@ -5026,6 +5054,7 @@ mod cli_tests {
                 cli.command,
                 Some(Command::Acp {
                     extensions: AcpExtensions::Profile,
+                    only_extensions: None,
                     builtins,
                     ws: None,
                 }) if builtins.is_empty()
@@ -5047,6 +5076,7 @@ mod cli_tests {
             cli.command,
             Some(Command::Acp {
                 extensions: AcpExtensions::Profile,
+                only_extensions: None,
                 builtins,
                 ws: Some(addr),
             }) if builtins == ["developer", "memory"] && addr == biorouter_acp::server::DEFAULT_WS_ADDR
@@ -5077,6 +5107,38 @@ mod cli_tests {
             assert!(error.to_string().contains(extra[0]));
         }
         assert!(Cli::try_parse_from(["biorouter", "acp", "--extensions", "unknown"]).is_err());
+    }
+
+    #[test]
+    fn acp_only_extensions_is_a_list_for_the_profile_over_stdio() {
+        let names = |value: &str| {
+            let args = ["biorouter", "acp", "--only-extensions", value];
+            let CommandLine(cli) = check_command_line(Cli::try_parse_from(args).unwrap()).unwrap();
+            match cli.command {
+                Some(Command::Acp {
+                    extensions: AcpExtensions::Profile,
+                    only_extensions: Some(names),
+                    ..
+                }) => names,
+                _ => panic!("the list was not read"),
+            }
+        };
+        assert_eq!(names("developer,todo"), ["developer", "todo"]);
+        assert!(names("").iter().all(String::is_empty), "none, not all");
+
+        let launch = ["biorouter", "acp", "--only-extensions", "developer"];
+        for extra in [
+            &["--ws"][..],
+            &["--with-builtin", "memory"],
+            &["--extensions", "client-only"],
+        ] {
+            let error = Cli::try_parse_from(launch.iter().chain(extra))
+                .and_then(check_command_line)
+                .err()
+                .expect("--only-extensions must reject flags that name another set");
+            assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+            assert!(error.to_string().contains(extra[0]), "{error}");
+        }
     }
 
     /// W1-13: `biorouter mcp --help` names the five servers it can run, and an unknown name

@@ -146,6 +146,52 @@ describe('the stored cancel note', () => {
     expect(line.closest('[data-testid="message-container"]')?.querySelector('button')).toBeNull();
   });
 
+  // Alone, and as the new paragraph it is stored as after half a reply. Shared with the model
+  // in chats from an earlier version. Now the model has a row of its own before it.
+  const forTheModel = {
+    ...note,
+    id: 'for-the-model',
+    content: [{ type: 'text', text: 'Note from Biorouter, not from the assistant: it stopped.' }],
+    metadata: { userVisible: false, agentVisible: true },
+  } as Message;
+  it.each([
+    ['', [forTheModel], false],
+    ['\n\n', [forTheModel], false],
+    ['', [], true],
+  ])(
+    'draws the note of a turn Biorouter cut off the same way (%j, %#)',
+    async (opens, before, agentVisible) => {
+      const { TURN_CUT_OFF_NOTICE, transcriptEndsStopped } = await import('./turnStoppedNotice');
+      const cutOff = {
+        ...note,
+        content: [{ type: 'text', text: `${opens}${TURN_CUT_OFF_NOTICE}` }],
+        metadata: { userVisible: true, agentVisible },
+      } as Message;
+      const messages = [question, halfReply, ...before, cutOff];
+      expect(transcriptEndsStopped(messages)).toBe(true);
+
+      render(
+        <ProgressiveMessageList
+          messages={messages}
+          onRunInTerminal={null}
+          chat={{ sessionId: 'stored-cut-off-note' }}
+          toolCallNotifications={new Map()}
+          isUserMessage={(m: Message) => m.role !== 'assistant'}
+          batchSize={15}
+          batchDelay={30}
+          showLoadingThreshold={30}
+          onOpenArtifact={vi.fn()}
+        />
+      );
+
+      const line = screen.getByTestId('chat-turn-stopped');
+      expect(line).toHaveTextContent(TURN_CUT_OFF_NOTICE);
+      expect(screen.getAllByText(TURN_CUT_OFF_NOTICE)).toHaveLength(1);
+      expect(screen.queryByText(/not from the assistant/)).toBeNull();
+      expect(line.closest('[data-testid="message-container"]')?.querySelector('button')).toBeNull();
+    }
+  );
+
   it('keeps drawing a chat stored before the note, which ended on the short line', async () => {
     const { isTurnStoppedNotice } = await import('./turnStoppedNotice');
     const older = {

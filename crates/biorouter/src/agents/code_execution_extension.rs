@@ -76,6 +76,7 @@ pub(crate) fn confidential_page_admission() -> bool {
     CONFIDENTIAL_PAGE.try_with(|_| ()).is_ok()
 }
 
+pub(crate) mod job_watch;
 mod parallel;
 #[cfg(test)]
 mod script_failure_tests;
@@ -2629,6 +2630,15 @@ fn request_from_handler(name: &str, payload: String) -> Result<String, ScriptFai
         .and_then(|r| r)
 }
 
+fn sleep_too_long() -> String {
+    format!(
+        "sleep() waits at most {} s per call, and a script may wait {} s in all \
+         (sleep() and wait_for() together); for a longer wait, use watch_job()",
+        wait::MAX_SLEEP_SECS,
+        wait::SCRIPT_WAIT_BUDGET_SECS
+    )
+}
+
 /// Register `sleep(seconds)`, `wait_for({...})` and `watch_job({...})`, which
 /// the tool handler serves (see `wait` and `watch`): a script waits on a job
 /// inside one model turn, or sets a watch and ends.
@@ -2646,12 +2656,7 @@ fn register_wait_functions(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), 
         }
         if seconds > wait::MAX_SLEEP_SECS as f64 {
             return Err(JsNativeError::range()
-                .with_message(format!(
-                    "sleep() waits at most {} s per call, and a script may wait {} s in all \
-                     (sleep() and wait_for() together); for a longer wait, use watch_job()",
-                    wait::MAX_SLEEP_SECS,
-                    wait::SCRIPT_WAIT_BUDGET_SECS
-                ))
+                .with_message(job_watch::advice(sleep_too_long()))
                 .into());
         }
         request_from_handler(wait::SLEEP_REQUEST, seconds.to_string())
@@ -2714,7 +2719,10 @@ fn register_wait_functions(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), 
     );
     ctx.register_global_callable(js_string!("wait_for"), 1, wait_for)
         .map_err(|e| format!("Failed to register wait_for: {e}"))?;
-    register_watch_job_function(ctx, tools)
+    if job_watch::offered() {
+        register_watch_job_function(ctx, tools)?;
+    }
+    Ok(())
 }
 
 fn register_watch_job_function(ctx: &mut Context, tools: &[ToolInfo]) -> Result<(), String> {
@@ -3985,7 +3993,7 @@ impl CodeExecutionClient {
                 icons: None,
                 website_url: None,
             },
-            instructions: Some(indoc! {r#"
+            instructions: Some(job_watch::advice(indoc! {r#"
                 Use execute_code to CHAIN MULTIPLE DEPENDENT TOOL CALLS INTO ONE round-trip.
 
                 This capability exists to reduce round-trips when a task genuinely needs several
@@ -4017,7 +4025,7 @@ impl CodeExecutionClient {
                 return to the model just to check on it. Call wait_for once, or wait inside one script with
                 wait_for() or sleep() and a status call, and return only the final status. For a job that may
                 run longer than a few minutes, call watch_job and end your turn: the chat resumes by itself.
-            "#}.to_string()),
+            "#}.to_string())),
         };
 
         Ok(Self { info, context })
@@ -5926,7 +5934,7 @@ impl McpClientTrait for CodeExecutionClient {
         };
 
         Ok(ListToolsResult {
-            tools: vec![
+            tools: job_watch::tools(vec![
                 with_output(McpTool::new(
                     "tool_job",
                     "Check the status of a background tool job in this chat, retrieve its result, or request cancellation using its operation ID.",
@@ -6155,7 +6163,7 @@ impl McpClientTrait for CodeExecutionClient {
                     idempotent_hint: Some(true),
                     open_world_hint: Some(false),
                 }),
-            ],
+            ]),
             next_cursor: None,
             meta: None,
         })
