@@ -64,7 +64,8 @@ Open a chat, type `@`, choose **Biorouter** and ask.
   was cut off, so your new message is read as a request of its own. Steps of the
   earlier request may have run, and after a crash a command may still be
   running. Check before you ask again. When you shut down JupyterLab (File, Shut
-  Down, or Ctrl-C in its terminal), Biorouter ends its commands first. Closing
+  Down, or Ctrl-C in its terminal) on macOS or Linux, Biorouter ends its commands
+  first. Closing
   the browser tab does not stop anything.
 - **Attachments.** Biorouter gets the file you attach, not the cells or lines you
   selected in it. Name those in your message.
