@@ -140,21 +140,25 @@ this section is the ledger.
     schedule no chat made is not held to this, whatever its earlier runs were
     (`scheduler::belongs_to_private_work`): it runs on the default model, as before. The run is
     refused before a provider is built, and again of the built one before a chat exists. The person
-    decides otherwise by resuming or saving the schedule on the Scheduler page: those two routes, on
-    the user-action proof alone, record `ScheduledJob::accepted_public_model`, and only when the last
-    run was refused and the next one would be refused too. Before a refusal nothing has told the
-    person where the runs would go, so a resume or a new time then records nothing. Run now,
-    `/schedule resume`, an approval card and a stated private capability record nothing. A
-    `/schedule run` that is refused leaves the reason on the schedule as a refused run does, so the
-    press answers that one too. A row without the field, from an older file or an older program,
-    decides nothing, so its runs are refused. A public schedule whose chat is gone keeps running,
-    unless a person or a private chat last set it going while that chat was there: the record is
-    then `Some(true)`, nothing left says that the chat was public, and its runs wait for the same
-    decision. Set going after the chat is gone, a schedule that runs on a public model gets no such
-    record, so the resume does not stop it (`Scheduler::reach_to_record`). The exception is a
-    provider that ships private and is set to a public model, such as an Ollama cloud model: the
-    first refusal goes by the provider's name, so the record is written, and the same press on the
-    Scheduler page records the decision that lets the next run go.
+    decides otherwise on the Scheduler page, by saving the schedule with **Edit** or by resuming it
+    there when it is paused: those two routes, on the user-action proof alone, record
+    `ScheduledJob::accepted_public_model`, and only when the last run was refused for this and the
+    next one would be refused for it too (`scheduler::the_press_decides`). Before that refusal
+    nothing has told the person that private work would use a public model, so a resume or a new time
+    then records nothing. Nor does a press after one of the two refusals above, which are about a
+    private model, when the default has become a public one since: it clears that refusal, the next
+    run is refused for this, and the press after that decides. Run now, `/schedule resume`, an
+    approval card and a stated private capability record nothing. A `/schedule run` that is refused
+    leaves the reason on the schedule as a refused run does, so the press answers that one too. A
+    row without the field, from an older file or an older program, decides nothing, so its runs are
+    refused. A public schedule whose chat is gone keeps running, unless a person or a private chat
+    last set it going while that chat was there: the record is then `Some(true)`, nothing left says
+    that the chat was public, and its runs wait for the same decision. Set going after the chat is
+    gone, a schedule that runs on a public model gets no such record, so the resume does not stop it
+    (`Scheduler::reach_to_record`). The exception is a provider that ships private and is set to a
+    public model, such as an Ollama cloud model: the first refusal goes by the provider's name, so
+    the record is written, and the same press on the Scheduler page records the decision that lets
+    the next run go.
     ⚠ The daemon follows `schedule.json`, which a chat's shell can write, so the file remains a way
     around these routes, the recorded standing and that decision included.
   - **The `/schedule` and `/loop` commands** answer to the same definition, with the chat they are
@@ -167,7 +171,12 @@ this section is the ledger.
     what `schedule_reach` now asks, so the two doors cannot drift. `/loop stop all` leaves the rest
     and says how many; `/schedule sessions` lists only the runs that chat could list. A refused
     tick no longer counts toward a `/loop`'s run limit, and `/schedule run` says a run was refused
-    rather than that it started.
+    rather than that it started. Since 1.96.1 a chat that is not on a private model is not told about
+    private schedules either. Its `/schedule` and `/loop` lists and `manage_schedule`'s `list` leave
+    out every schedule whose work is not public and always end by saying so, and `inspect` answers
+    such a schedule as an unknown id. Its agent can still ask to run, pause, resume, stop or delete
+    one by id, and a person still approves that on a card, but the answer does not say what came of
+    it (`schedule_tool::outcome_withheld`). The Scheduler page shows it.
   - **Restoring a chat that records no model** onto the configured default (`POST /agent/restart`,
     `POST /agent/update_working_dir`, a workspace turn injected into a cold chat) is a first bind,
     and follows `POST /agent/start`'s rule (2026-09-14): a private default needs the user-action

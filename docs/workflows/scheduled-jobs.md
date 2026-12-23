@@ -63,6 +63,7 @@ The card says in words when the job runs (for example *every day at 02:00, this 
 - **The card appears in every permission mode**, Autonomous included. The tool parks the card itself, so the permission mode does not decide whether you are asked. The card for saving a workflow with `platform__manage_workflow` works the same way.
 - **Only you can approve it.** The card needs proof that a person clicked it, so an agent cannot approve its own schedule.
 - **Reading asks nothing.** `list`, `inspect`, `sessions` and `session_content` change nothing and raise no card.
+- **A chat that is not on a private model is not told about private schedules.** `list` leaves them out and always ends by saying that such schedules are not listed. `inspect` answers as if the schedule did not exist. The agent can still ask to run, pause, resume, stop or delete one by its ID. You approve that on a card as usual, but the chat is not told what came of it. The Scheduler page shows it.
 - **Impossible changes are refused without a card.** For example: a schedule that does not exist, stopping a run that is not running, a cron expression the scheduler cannot parse, or a workflow that hides characters the card could not show.
 - **In a browser session started by `biorouter serve`**, nobody can approve anything, so the tool offers only the read actions. Make changes in the desktop app or with the `biorouter` command line instead.
 - **The command line is not a way round the card.** An agent with a shell can run `biorouter schedule add` (and `remove`, and `run-now`), and until 2026-09 that wrote a standing agent run with nobody asked. Those three now need a person whenever the command has to change the schedule file itself: a confirmation at an interactive terminal, and a refusal — exit 2, nothing written — when there is no terminal to ask at, which is the case in every agent's shell. The confirmation says when the job will run in the same words the card uses. A script without a terminal is not locked out: give it `BIOROUTER_SERVER__SECRET_KEY` and a running daemon and the change goes through that daemon, which is the operator's own key and is deliberately never passed to a tool.
@@ -151,7 +152,11 @@ A schedule made in a chat runs on that chat's model. When the chat is deleted, o
 
 If the model a run would use is public, the run does not start and nothing is sent. The Scheduler page shows the reason on the job, and a schedule with a limited number of runs does not lose one.
 
-To let it run on your default model from then on, open the **Scheduler** page in the desktop app and resume the schedule, or choose **Edit** and save it, even without a change. The reason then goes from the job. This works while the job shows that reason. If you resume or save the schedule before a run was refused, nothing is decided, and the next run is refused first. Only you can decide this, so three things do not:
+To let it run on a public model from then on, open the **Scheduler** page in the desktop app, choose **Edit** for the job and save it, even without a change. A paused job can also be resumed there. A refused run does not pause a job, so one that is not paused has no **Resume**. The reason then goes from the job.
+
+Saving or resuming decides this only while the job shows that reason. Before a run was refused, nothing is decided, and the next run is refused first. The same goes for a job that was refused because its model was private, when you have since made a public model your default: the first save only clears the old reason, the next run is refused with the new one, and then you save the job once more. If the provider ships as private and is set to a public model, such as an Ollama cloud model, one save is enough.
+
+Only you can decide this, so three things do not:
 
 - **Run now** is refused for the same reason.
 - `/schedule resume`, and resuming from an approval card in a chat, start the timer again but the runs are still refused.
@@ -159,7 +164,7 @@ To let it run on your default model from then on, open the **Scheduler** page in
 
 On a computer without the desktop app, first copy the workflow file the schedule uses, because removing a schedule deletes the copy Biorouter keeps. Then remove the schedule and add it again from your copy with [`biorouter schedule`](#from-the-cli). A schedule added that way belongs to no chat, so it runs on your default model.
 
-If you resumed or saved a public schedule, approved a resume on a card, or a private chat resumed it, and the chat that made it is deleted later, its runs on a public model are refused in the same way until you resume it or save it again on the Scheduler page, because Biorouter can no longer tell what that chat was.
+If you resumed or saved a public schedule, approved a resume on a card, or a private chat resumed it, and the chat that made it is deleted later, its runs on a public model are refused in the same way, because Biorouter can no longer tell what that chat was. The way out is the same.
 
 ## Environment and credentials
 
