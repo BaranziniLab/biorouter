@@ -267,7 +267,8 @@ pub enum UserActionOutcome {
     /// The user allowed the call. `permission` distinguishes a one-off from an
     /// `AlwaysAllow` the caller may want to record.
     Approved { permission: Permission },
-    /// The user refused. Also carries the flavour (`DenyOnce` / `AlwaysDeny`).
+    /// The call was refused. Also carries the flavour (`DenyOnce` / `AlwaysDeny`), and
+    /// `DenyUnanswered` when a surface refused because nobody answered.
     Denied { permission: Permission },
     /// An elicitation was answered.
     Provided { data: Value },

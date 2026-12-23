@@ -38,7 +38,7 @@
 //! ancestor directory are the other known gap, for the same reason.
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
@@ -341,7 +341,8 @@ impl State {
 pub(crate) struct Resolver<'a> {
     guard: &'a SecretGuard,
     env: &'a ShellEnv,
-    expansion_incomplete: Cell<bool>,
+    /// The first word with more readings than the scan can hold, as the refusal it becomes.
+    unread: RefCell<Option<Finding>>,
     canonicalize_left: u32,
     listings_left: u32,
     listings: HashMap<PathBuf, Listing>,
@@ -410,7 +411,7 @@ impl<'a> Resolver<'a> {
         Self {
             guard,
             env,
-            expansion_incomplete: Cell::new(false),
+            unread: RefCell::new(None),
             canonicalize_left: MAX_CANONICALIZE,
             listings_left: MAX_LISTINGS,
             listings: HashMap::new(),
@@ -489,10 +490,10 @@ impl<'a> Resolver<'a> {
             // them for free.
             self.canonicalize_left = MAX_CANONICALIZE;
             self.listings_left = MAX_LISTINGS;
-            self.expansion_incomplete.set(false);
+            self.unread.take();
             result = scan(self);
-            if self.expansion_incomplete.get() {
-                return Err(self.finding("command alternatives", None, Reason::TooComplex));
+            if let Some(finding) = self.unread.take() {
+                return Err(finding);
             }
             if result.is_err() {
                 break;
@@ -822,30 +823,39 @@ impl<'a> Resolver<'a> {
                 }
             }
             if let Some(body) = &redirect.body {
-                let (read, reading) = if redirect.data {
-                    (self.read_data_body(body, state), BodyReading::Data)
-                } else {
-                    // A here-document is either data or a script (`bash
-                    // <<EOF`, `cat <<EOF | sh`, `ssh host <<EOF`). Read it as
-                    // both, and as code read from stdin (`python3 - <<EOF`).
-                    let read = self
-                        .nested(body, state)
-                        .and_then(|()| self.scan_code_in(body, state))
-                        .and_then(|()| self.scan_code_strings(body, state))
-                        .and_then(|()| self.refuse_desktop_code(body));
-                    (read, BodyReading::Script)
-                };
-                // The outermost body wins: it is the one the caller wrote.
-                read.map_err(|finding| Finding {
-                    heredoc: Some(reading),
-                    ..finding
-                })?;
+                self.here_document(body, redirect.data, state)?;
             }
         }
         if args.is_empty() {
             return Ok(());
         }
         self.program_semantics(args, state)
+    }
+
+    /// Judge a here-document body, as `data` or as a script, and say in a refusal which it was.
+    fn here_document(&mut self, body: &str, data: bool, state: &mut State) -> Scan {
+        let unread_before = self.unread.get_mut().is_some();
+        let (read, reading) = if data {
+            (self.read_data_body(body, state), BodyReading::Data)
+        } else {
+            // A here-document is either data or a script (`bash
+            // <<EOF`, `cat <<EOF | sh`, `ssh host <<EOF`). Read it as
+            // both, and as code read from stdin (`python3 - <<EOF`).
+            let read = self
+                .nested(body, state)
+                .and_then(|()| self.scan_code_in(body, state))
+                .and_then(|()| self.scan_code_strings(body, state))
+                .and_then(|()| self.refuse_desktop_code(body));
+            (read, BodyReading::Script)
+        };
+        // The outermost body wins: it is the one the caller wrote.
+        if let Some(finding) = self.unread.get_mut().as_mut().filter(|_| !unread_before) {
+            finding.heredoc = Some(reading);
+        }
+        read.map_err(|finding| Finding {
+            heredoc: Some(reading),
+            ..finding
+        })
     }
 
     /// A quoted here-document body written straight to a file (#546; which
@@ -3060,16 +3070,23 @@ impl<'a> Resolver<'a> {
         match expand::expand_word(word, &ctx, assignment, globbing) {
             Ok(templates) => templates,
             Err(_) => {
-                self.expansion_incomplete.set(true);
+                self.leave_unread(&word_text(word));
                 Vec::new()
             }
         }
     }
 
+    /// Refuse the scan for a word it could not read in full ([`Self::under_grammars`]).
+    fn leave_unread(&self, shown: &str) {
+        self.unread
+            .borrow_mut()
+            .get_or_insert_with(|| self.finding(shown, None, Reason::TooComplex));
+    }
+
     fn push_var(&self, state: &mut State, name: &str, value: Template) {
         let entry = state.vars.entry(name.to_string()).or_default();
         if expand::push_distinct(entry, value).is_err() {
-            self.expansion_incomplete.set(true);
+            self.leave_unread(&format!("${name}"));
         }
     }
 
@@ -3213,8 +3230,8 @@ impl<'a> Resolver<'a> {
 
     fn extend_readings(&self, out: &mut Vec<String>, readings: impl IntoIterator<Item = String>) {
         for reading in readings {
-            if expand::push_distinct(out, reading).is_err() {
-                self.expansion_incomplete.set(true);
+            if expand::push_distinct(out, reading.clone()).is_err() {
+                self.leave_unread(&reading);
                 return;
             }
         }
@@ -3237,7 +3254,7 @@ impl<'a> Resolver<'a> {
                     }
                     joined.push_str(reading);
                     if expand::push_distinct(&mut next, joined).is_err() {
-                        self.expansion_incomplete.set(true);
+                        self.leave_unread(&word_text(word));
                         return Vec::new();
                     }
                 }
@@ -6779,7 +6796,7 @@ static BACKSLASH_RUN: Lazy<Regex> =
 /// (`\\server\share\…`). A path is also read from a drive, `~` or `%NAME%` inside the run, for
 /// a verbatim prefix (`\\?\C:\…`) or a raw string's `r` the shell left on it once it took the
 /// quote away, and without a last one-letter part, for an escape after it (`…\credentials\n`).
-fn backslash_code_path_readings(literal: &str) -> Vec<String> {
+pub(super) fn backslash_code_path_readings(literal: &str) -> Vec<String> {
     static EMBEDDED_ROOT: Lazy<Regex> = Lazy::new(|| {
         Regex::new(r"[A-Za-z]:\\|~[A-Za-z0-9._-]*\\|%[A-Za-z_][A-Za-z0-9_]*%\\")
             .expect("static regex")

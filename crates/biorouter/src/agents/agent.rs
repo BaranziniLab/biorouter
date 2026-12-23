@@ -14797,9 +14797,11 @@ impl Agent {
                     // tool, and recording it as one would teach the permission
                     // store something the user never said.
                     Permission::Cancel => UserActionOutcome::Cancelled,
-                    Permission::DenyOnce | Permission::AlwaysDeny => UserActionOutcome::Denied {
-                        permission: confirmation.permission,
-                    },
+                    Permission::DenyOnce | Permission::AlwaysDeny | Permission::DenyUnanswered => {
+                        UserActionOutcome::Denied {
+                            permission: confirmation.permission,
+                        }
+                    }
                 };
                 let Some(session_id) = session_id else {
                     debug!(
@@ -17734,10 +17736,11 @@ impl Agent {
         working_dir: &std::path::Path,
         conversation: &Conversation,
         active_goal: Option<crate::agents::goal::GoalState>,
+        stopped: bool,
     ) -> TurnStop {
         let mut notices: Vec<Message> = Vec::new();
         if active_goal.is_none() {
-            match self.checklist_stop(session_id, conversation).await {
+            match self.checklist_stop(session_id, conversation, stopped).await {
                 crate::agents::planning_gate::ChecklistStop::Block { feedback, notice } => {
                     return TurnStop::KeepWorking {
                         feedback,
@@ -21308,6 +21311,7 @@ impl Agent {
                         &session.working_dir,
                         &conversation,
                         active_goal,
+                        is_token_cancelled(&cancel_token),
                     ).await {
                         TurnStop::Finish { notices } => {
                             for notice in notices {
@@ -24272,7 +24276,7 @@ mod tests {
     /// `workspace_set_tools` that names a built-in capability for removal is
     /// DENIED by the inspection round — never queued for approval, in Fully
     /// Automatic or in Manual — and the model is handed the extension
-    /// manager's own sentence, not "the user has declined to run this tool".
+    /// manager's own sentence, not the general refusal.
     ///
     /// `workspace` is the removal that proves it on every machine: it is on the
     /// always-confirm inspector's compiled security-relevant list, so before F4
@@ -37093,7 +37097,7 @@ mod gate_c_dispatch_tests {
                 "refusal did not reach the caller intact: {t}"
             );
             assert!(
-                !t.contains("The user has declined"),
+                !t.contains("The user has declined") && !t.contains("Nobody allowed"),
                 "laundered as a decline: {t}"
             );
         }

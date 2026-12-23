@@ -1194,6 +1194,15 @@ const BOA_NOT_CALLABLE: &str = "not a callable function";
 /// failure is thrown as `Error("Tool error from <tool>: …")`.
 const TOOL_ERROR_DISPLAY: &str = "Error: Tool error from ";
 
+/// The words of the tool whose error ended a script, out of the text of the script's
+/// own failed result.
+pub(crate) fn tool_error_that_ended_a_script(text: &str) -> Option<&str> {
+    let error = text
+        .strip_prefix("Error: Module error: ")?
+        .strip_prefix(TOOL_ERROR_DISPLAY)?;
+    error.split_once(": ").map(|(_tool, error)| error)
+}
+
 /// Attach a recovery hint to JS engine errors whose own text is too opaque to act on.
 ///
 /// Boa reports only that *something* was not callable. Two distinct mistakes are
@@ -11296,6 +11305,7 @@ mod gate_c_bridge_tests {
         .to_string();
         assert!(text.contains(&refusal), "{text}");
         assert!(!text.contains("The user has declined"), "{text}");
+        assert!(!text.contains("Nobody allowed"), "{text}");
     }
 
     /// The other direction: the bridge is not simply broken for this extension.

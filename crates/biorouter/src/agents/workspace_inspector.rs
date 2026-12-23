@@ -313,7 +313,7 @@ fn open_confirmation_reason_with(
 /// [`WorkspaceMutationInspector`]'s `name()`. Shared with the agent loop's
 /// denied-call arm, which hands a `Deny` reason from this inspector to the model
 /// verbatim — it is Biorouter's refusal of an impossible change, and the stock
-/// "the user has declined to run this tool" would be false.
+/// "nobody allowed this tool call" would not say what to change.
 pub(crate) const WORKSPACE_MUTATION_INSPECTOR_NAME: &str = "workspace_mutation";
 
 pub struct WorkspaceMutationInspector {

@@ -150,8 +150,8 @@ use crate::tool_monitor::{
 
 use super::tool_errors::InnerRefusal;
 use super::tool_execution::{
-    denied_response_text, CANCELLED_RESPONSE, DECLINED_RESPONSE, EXPIRED_RESPONSE,
-    UNATTENDED_APPROVAL_RESPONSE,
+    denied_response_text, person_declined_response, CANCELLED_RESPONSE, DECLINED_RESPONSE,
+    EXPIRED_RESPONSE, UNATTENDED_APPROVAL_RESPONSE,
 };
 
 tokio::task_local! {
@@ -759,7 +759,8 @@ impl ScriptCallGate {
             Some(permit) => permit.while_parked(wait).await,
             None => wait.await,
         };
-        self.verdict_for_answer(call, outcome, cancel).await
+        self.verdict_for_answer(call, &pending.id, inspections, outcome, cancel)
+            .await
     }
 
     /// **D10.** Show a delegated child's card in the conversation a person is
@@ -871,6 +872,8 @@ impl ScriptCallGate {
     async fn verdict_for_answer(
         &self,
         call: CallToolRequestParams,
+        request_id: &str,
+        inspections: &[InspectionResult],
         outcome: UserActionOutcome,
         cancel: &CancellationToken,
     ) -> ScriptCallVerdict {
@@ -897,9 +900,21 @@ impl ScriptCallGate {
                         .update_permission_manager(&name, PermissionLevel::NeverAllow)
                         .await;
                 }
+                if !permission.is_a_persons_no() {
+                    return ScriptCallVerdict::Refuse(ScriptCallRefusal::new(
+                        "approval_declined",
+                        DECLINED_RESPONSE,
+                        "Not run: nobody allowed it",
+                    ));
+                }
                 ScriptCallVerdict::Refuse(ScriptCallRefusal::new(
                     "approval_declined",
-                    DECLINED_RESPONSE,
+                    person_declined_response(
+                        &name,
+                        call.arguments.as_ref(),
+                        request_id,
+                        inspections,
+                    ),
                     "Not run: you declined it",
                 ))
             }
@@ -926,9 +941,10 @@ impl ScriptCallGate {
                     "Not run: nobody could be asked",
                 ))
             }
+            // The turn goes on: the card alone was dismissed, or a client could not show it.
             UserActionOutcome::Cancelled => ScriptCallVerdict::Refuse(ScriptCallRefusal::new(
                 "approval_dismissed",
-                CANCELLED_RESPONSE,
+                DECLINED_RESPONSE,
                 "Not run: the approval was dismissed",
             )),
             // `Provided` / `SecretsConfigured` cannot answer a tool approval —
@@ -1776,7 +1792,7 @@ mod tests {
         let result = recorded(&output);
         let caught = result["caught"].as_str().unwrap_or_default();
         assert!(
-            caught.contains(SHELL) && caught.contains("declined"),
+            caught.contains(SHELL) && caught.contains("Nobody allowed this tool call"),
             "the always-denied call must come back into the script as a tool error: {output}"
         );
         assert!(
@@ -1861,6 +1877,111 @@ mod tests {
                 .is_some_and(|caught| caught.contains("declined")),
             "{output}"
         );
+    }
+
+    /// A person's no is about the call they were asked about. The script is told
+    /// what was flagged, so the model can tell which of its calls it was, and that
+    /// the rest of the work may go on.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_declined_script_call_is_told_what_was_declined() {
+        let f = fixture(BioRouterMode::Auto).await;
+        let code = r#"import { shell } from "developer";
+            shell({ command: "echo first > a.txt" });
+            shell({ command: "echo probe > /etc/biorouter-f7-sensitive-probe" });
+            shell({ command: "echo last > b.txt" });"#;
+        let mut script = run_script(&f, code, CancellationToken::new()).await;
+        let card = card_or_completion(&f.session.id, &mut script)
+            .await
+            .unwrap_or_else(|(_, output)| panic!("must ask: {output}"));
+        answer(&f, &card, Permission::DenyOnce).await;
+        let (is_error, output) = finish(script).await;
+        assert!(is_error, "{output}");
+        assert!(
+            crate::agents::tool_execution::says_a_person_declined(&output),
+            "{output}"
+        );
+        assert!(
+            output.contains("/etc/biorouter-f7-sensitive-probe"),
+            "the declined operation must be named: {output}"
+        );
+        assert!(
+            !output.contains("STOP") && output.contains("does not need it"),
+            "other work may go on: {output}"
+        );
+    }
+
+    /// A check that `wait_for` makes is named to the model like a script's call. Its answer
+    /// starts with that tool's own words, so the checklist check does not count it, which
+    /// `docs/extensions/built-in/todo.md` tells the person.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_declined_check_of_a_wait_is_named_and_leaves_the_checklist_alone() {
+        use crate::agents::tool_execution::{says_a_person_declined, PERSON_DECLINED_START};
+
+        let f = fixture(BioRouterMode::Approve).await;
+        let wait_for = "code_execution__wait_for";
+        f.permissions
+            .update_user_permission(wait_for, PermissionLevel::AlwaysAllow);
+        let call = CallToolRequestParams {
+            task: None,
+            meta: None,
+            name: wait_for.into(),
+            arguments: Some(object!({ "tool": SHELL, "arguments": { "command": "echo state" } })),
+        };
+        let cancel = Some(CancellationToken::new());
+        let (_, dispatched) = f
+            .agent
+            .dispatch_tool_call(call, "outer-wait-for".into(), cancel, &f.session)
+            .await;
+        let result = dispatched.expect("wait_for dispatches").result;
+        let mut wait = tokio::spawn(async move {
+            let result = result.await.expect("wait_for returns a result");
+            (result.is_error.unwrap_or(false), text_of(&result))
+        });
+        let card = card_or_completion(&f.session.id, &mut wait)
+            .await
+            .unwrap_or_else(|(_, output)| panic!("must ask: {output}"));
+        assert_eq!(card.tool_name, SHELL);
+        answer(&f, &card, Permission::DenyOnce).await;
+        let (is_error, output) = finish(wait).await;
+        assert!(is_error, "{output}");
+        assert!(
+            output.contains(PERSON_DECLINED_START) && output.contains("echo state"),
+            "{output}"
+        );
+        assert!(!says_a_person_declined(&output), "{output}");
+    }
+
+    /// A surface that refuses because nobody answered, and a client that could not show
+    /// the card, must not have the script told that a person declined.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_card_nobody_answered_is_not_told_as_a_persons_no() {
+        let f = fixture(BioRouterMode::Auto).await;
+        for unanswered in [Permission::DenyUnanswered, Permission::Cancel] {
+            let code = r#"import { shell } from "developer";
+                shell({ command: "echo probe > /etc/biorouter-f7-sensitive-probe" });"#;
+            let mut script = run_script(&f, code, CancellationToken::new()).await;
+            let card = card_or_completion(&f.session.id, &mut script)
+                .await
+                .unwrap_or_else(|(_, output)| panic!("must ask: {output}"));
+            answer(&f, &card, unanswered.clone()).await;
+            let (is_error, output) = finish(script).await;
+            assert!(is_error, "{unanswered:?}: {output}");
+            assert!(
+                output.contains(crate::agents::tool_execution::DECLINED_RESPONSE)
+                    && !output.contains("The user"),
+                "{unanswered:?}: {output}"
+            );
+            assert!(
+                !crate::agents::tool_execution::says_a_person_declined(&output),
+                "{unanswered:?}: {output}"
+            );
+        }
     }
 
     /// `always_allow` is keyed by the inner tool's name in the other direction
@@ -2562,8 +2683,10 @@ mod tests {
 
         answer_from(&f, &child.id, &card, Permission::DenyOnce).await;
         let (_, output) = finish(script).await;
+        // The decline names the command; the command's own output would name it again.
         assert!(
-            !output.contains("SCRIPT-GATE-BYSTANDER"),
+            output.contains("declined to run this tool")
+                && output.matches("SCRIPT-GATE-BYSTANDER").count() == 1,
             "the bystander's Allow must not have run the command: {output}"
         );
     }

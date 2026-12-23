@@ -5502,11 +5502,17 @@ impl ExtensionManager {
         let guard = biorouter_mcp::secret_guard::SecretGuard::cached_for_dir(&cwd);
         drop(secret_guard_phase);
         let _scan_phase = crate::agents::phase_timing::Phase::start("mcp.secret_guard_scan");
-        let denied = guard.find_denied_access(args)?;
+        let message = guard.find_denied_access(args)?.message();
+        // The arguments are well formed: what refuses them is a rule, and repeating the call
+        // another way is not the answer.
+        let refused = crate::agents::tool_errors::ToolError::new(
+            crate::agents::tool_errors::ToolErrorKind::PermissionDenied,
+            message.clone(),
+        );
         Some(ErrorData::new(
             ErrorCode::INVALID_PARAMS,
-            denied.message(),
-            None,
+            message,
+            Some(refused.to_envelope()),
         ))
     }
 
@@ -12563,8 +12569,19 @@ mod tests {
             .await
         {
             Ok(_) => panic!("BR-23 must block an argument naming an existing .env"),
-            Err(e) => e.to_string(),
+            Err(e) => e,
         };
+        // A rule refused it. The arguments themselves are fine.
+        let kind = denied
+            .downcast_ref::<ErrorData>()
+            .and_then(|error| error.data.as_ref())
+            .map(|data| data["error"]["kind"].clone());
+        assert_eq!(
+            kind,
+            Some(serde_json::json!("permission_denied")),
+            "{denied:?}"
+        );
+        let denied = denied.to_string();
         assert!(
             denied.contains("secret/credential deny pattern"),
             "{denied}"

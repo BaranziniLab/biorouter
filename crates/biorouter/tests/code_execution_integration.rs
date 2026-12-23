@@ -1532,7 +1532,7 @@ async fn case29_a_script_cannot_reach_a_private_extension_from_a_public_call() {
         "a private server's tool names must not reach a public model, got: {out}"
     );
     assert!(
-        !out.contains("The user has declined"),
+        !out.contains("The user has declined") && !out.contains("Nobody allowed"),
         "a privacy refusal must not be laundered as a decline, got: {out}"
     );
 }

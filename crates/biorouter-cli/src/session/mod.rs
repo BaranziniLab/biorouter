@@ -2289,7 +2289,7 @@ impl CliSession {
                                         //
                                         // ⚠ That prompt has a defensive non-tty
                                         // arm which can reach here having
-                                        // decided `DenyOnce` with nobody
+                                        // decided `DenyUnanswered` with nobody
                                         // present. Harmless, because the gate
                                         // fires only on an ALLOW — but it does
                                         // mean this word is not a proof that a
@@ -3283,7 +3283,7 @@ fn jobs_left_running(
 /// that could never come — or, with no terminal at all, died as the opaque
 /// `Error: not connected`. Auto-deny exactly when nobody can answer: the run
 /// was started non-interactively (`biorouter run` without `-s`), or stdin is
-/// not a TTY (piped/redirected). Deny-once is the only safe default; the
+/// not a TTY (piped/redirected). Denying is the only safe default; the
 /// denial goes back to the model as a tool error so the turn continues.
 ///
 /// `interactive && stdin_is_tty` is authoritative — a structured stdout
@@ -3301,7 +3301,7 @@ fn headless_auto_decision(
     stdin_is_tty: bool,
 ) -> Option<Permission> {
     if !interactive || !stdin_is_tty {
-        Some(Permission::DenyOnce)
+        Some(Permission::DenyUnanswered)
     } else {
         None
     }
@@ -3328,7 +3328,7 @@ fn prompt_tool_confirmation(
             "Tool call requires interactive approval but stdin is not a terminal - denied \
              automatically."
         );
-        return Ok(Permission::DenyOnce);
+        return Ok(Permission::DenyUnanswered);
     }
 
     let prompt = if let Some(security_message) = security_prompt {
@@ -4888,26 +4888,26 @@ mod tests {
         // Non-interactive (headless `biorouter run -t ...`): deny.
         assert_eq!(
             headless_auto_decision(false, "text", true),
-            Some(Permission::DenyOnce)
+            Some(Permission::DenyUnanswered)
         );
         // No TTY on stdin (piped/redirected/CI): deny, even if "interactive".
         assert_eq!(
             headless_auto_decision(true, "text", false),
-            Some(Permission::DenyOnce)
+            Some(Permission::DenyUnanswered)
         );
         assert_eq!(
             headless_auto_decision(true, "json", false),
-            Some(Permission::DenyOnce)
+            Some(Permission::DenyUnanswered)
         );
 
-        // Fully headless combinations: still exactly DenyOnce (never Cancel —
+        // Fully headless combinations: still a plain denial (never Cancel —
         // the turn must CONTINUE with the denial as a tool error).
         for output_format in ["text", "json", "stream-json"] {
             for stdin_is_tty in [true, false] {
                 let decision = headless_auto_decision(false, output_format, stdin_is_tty);
                 assert_eq!(
                     decision,
-                    Some(Permission::DenyOnce),
+                    Some(Permission::DenyUnanswered),
                     "non-interactive must always auto-deny (format={output_format}, tty={stdin_is_tty})"
                 );
             }
@@ -4934,7 +4934,7 @@ mod tests {
             // the old hardcoded false on the SAME run:
             assert_eq!(
                 headless_auto_decision(false, output_format, true),
-                Some(Permission::DenyOnce),
+                Some(Permission::DenyUnanswered),
                 "hardcoding interactive=false forced auto-denial \
                  (format={output_format})"
             );

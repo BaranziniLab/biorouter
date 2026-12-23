@@ -987,10 +987,10 @@ pub const fn tier_refuses(extension_tier: ProviderTier, caller_tier: ProviderTie
 /// `ErrorData` directly, **not** a `ToolInspector`. `Agent::handle_denied_tools`
 /// passes a real reason through for exactly three inspector names — the hook
 /// inspector, `"security"` and the repetition inspector — and everything else
-/// falls to `DECLINED_RESPONSE`, which the code itself calls "actively
-/// misleading": it tells the model *the user* refused. An inspector-shaped Gate
-/// C would also be invisible to `POST /agent/call_tool`, to the `execute_code`
-/// bridge and to `Agent::call_prefetch_tool`, none of which run inspectors.
+/// falls to `DECLINED_RESPONSE`, which says that nobody allowed the call and
+/// not why. An inspector-shaped Gate C would also be invisible to
+/// `POST /agent/call_tool`, to the `execute_code` bridge and to
+/// `Agent::call_prefetch_tool`, none of which run inspectors.
 ///
 /// §14.4: the string reaches the model's context, so it names the extension and
 /// the two tiers and nothing else — no session id, no title, no working

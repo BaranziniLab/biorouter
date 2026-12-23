@@ -76,10 +76,15 @@ pub const DEFAULT_PROVIDER_ERROR_RETRIES: u32 = 1;
 /// real tool name to report, because the call never parsed.
 pub const MALFORMED_TOOL_NAME: &str = "a malformed tool call";
 
-/// Normalized-signature prefix of [`crate::agents::tool_execution::DECLINED_RESPONSE`].
-/// A declined call comes back flagged `is_error`, so without this it would read
-/// as a model mistake. Guarded by a test against the real constant.
+/// Normalized-signature prefix of a person's own decline
+/// (`tool_execution::person_declined_response`). A declined call comes back flagged
+/// `is_error`, so without this it would read as a model mistake. Guarded by a test
+/// against the real text.
 const DECLINE_SIGNATURE_PREFIX: &str = "the user has declined to run this tool";
+
+/// Normalized-signature prefix of [`crate::agents::tool_execution::DECLINED_RESPONSE`],
+/// guarded like [`DECLINE_SIGNATURE_PREFIX`].
+const NOT_ALLOWED_SIGNATURE_PREFIX: &str = "nobody allowed this tool call";
 
 /// Normalized-signature prefix of
 /// [`crate::agents::tool_execution::UNATTENDED_APPROVAL_RESPONSE`]. Guarded by a
@@ -445,13 +450,14 @@ impl MistakeTracker {
 }
 
 /// Is this outcome a call refused at its approval rather than a failure of the
-/// model's? Either the *user* declined it, or it needed a person's approval in a
-/// run that had nobody to ask (#543). Each already tells the model, in the tool
-/// result itself, what to do next; counting it as a mistake would nudge the
-/// model for a decision it did not make.
+/// model's? Either the *user* declined it, or nobody allowed it, or it needed a
+/// person's approval in a run that had nobody to ask (#543). Each already tells the
+/// model, in the tool result itself, what to do next; counting it as a mistake would
+/// nudge the model for a decision it did not make.
 pub fn is_approval_refusal(outcome: &ToolOutcome) -> bool {
     outcome.failure.as_deref().is_some_and(|signature| {
         signature.starts_with(DECLINE_SIGNATURE_PREFIX)
+            || signature.starts_with(NOT_ALLOWED_SIGNATURE_PREFIX)
             || signature.starts_with(UNATTENDED_SIGNATURE_PREFIX)
     })
 }
@@ -931,21 +937,25 @@ mod tests {
 
     #[test]
     fn a_user_decline_is_not_the_models_mistake() {
-        // The real constant, through the real normalization the reply loop uses.
-        let declined = tool_outcome(
-            "shell",
-            &Ok(CallToolResult {
-                content: vec![Content::text(DECLINED_RESPONSE)],
-                structured_content: None,
-                is_error: Some(true),
-                meta: None,
-            }),
-        );
-        assert!(declined.failure.is_some(), "a decline is flagged is_error");
-        assert!(
-            is_approval_refusal(&declined),
-            "and must be recognised as a decline, not a mistake"
-        );
+        // The real texts, through the real normalization the reply loop uses.
+        let by_a_person =
+            crate::agents::tool_execution::person_declined_response("shell", None, "a", &[]);
+        for text in [by_a_person.as_str(), DECLINED_RESPONSE] {
+            let declined = tool_outcome(
+                "shell",
+                &Ok(CallToolResult {
+                    content: vec![Content::text(text)],
+                    structured_content: None,
+                    is_error: Some(true),
+                    meta: None,
+                }),
+            );
+            assert!(declined.failure.is_some(), "a decline is flagged is_error");
+            assert!(
+                is_approval_refusal(&declined),
+                "and must be recognised as a decline, not a mistake: {text}"
+            );
+        }
         assert!(!is_approval_refusal(&failed("shell")));
         assert!(!is_approval_refusal(&succeeded("shell")));
     }

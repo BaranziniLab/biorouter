@@ -43,9 +43,96 @@ use crate::conversation::message::{
 use crate::session::Session;
 use crate::tool_inspection::get_security_finding_id_from_results;
 
-pub const DECLINED_RESPONSE: &str = "The user has declined to run this tool. \
+/// What the model is told of a refusal that no person gave on the call's own card: a
+/// hook, a standing permission or an ancestor agent said no, or the card was dismissed
+/// or nobody answered it. It does not say that a person declined, because none did. A
+/// person's own no is [`person_declined_response`].
+pub const DECLINED_RESPONSE: &str = "Nobody allowed this tool call, so it was not run. \
     DO NOT attempt to call this tool again. \
     If there are no alternative methods to proceed, clearly explain the situation and STOP.";
+
+/// How the answer to a call starts when a person refused it on its approval card, and
+/// only then. No other refusal says that the user declined. The checklist check
+/// (`planning_gate`) reads it with [`says_a_person_declined`] and does not send the
+/// model back to finish work that a person stopped.
+pub(crate) const PERSON_DECLINED_START: &str =
+    "The user has declined to run this tool. Their answer is about this one operation:";
+
+/// The most of an operation a decline repeats.
+const MAX_DECLINED_OPERATION: usize = 300;
+
+/// What the model is told when a person declined a call.
+///
+/// It names the operation, because a script may have made several calls and
+/// "this tool" does not say which. It rules out the same operation by another
+/// route, and nothing else: work that does not need it may go on. Clients and the
+/// mistake tracker recognise the first sentence. One function for a direct call and
+/// a script's call, so the two read alike.
+pub(crate) fn person_declined_response(
+    tool_name: &str,
+    arguments: Option<&rmcp::model::JsonObject>,
+    request_id: &str,
+    inspection_results: &[crate::tool_inspection::InspectionResult],
+) -> String {
+    // Only the two inspectors that describe the command itself are quoted. What
+    // another one told the person may hold text the model must not see.
+    let flagged = inspection_results.iter().find(|result| {
+        result.tool_request_id == request_id
+            && matches!(
+                result.action,
+                crate::tool_inspection::InspectionAction::RequireApproval(_)
+            )
+            && matches!(
+                result.inspector_name.as_str(),
+                crate::security::sensitive_ops::SENSITIVE_OPS_INSPECTOR_NAME
+                    | crate::security::security_inspector::SECURITY_INSPECTOR_NAME
+            )
+            && !result.reason.trim().is_empty()
+    });
+    let argument = || {
+        ["command", "path"]
+            .into_iter()
+            .find_map(|key| arguments?.get(key)?.as_str())
+    };
+    let operation = if let Some(result) = flagged {
+        format!("{tool_name}, flagged as \"{}\"", shortened(&result.reason))
+    } else if let Some(argument) = argument() {
+        format!("{tool_name} with \"{}\"", shortened(argument))
+    } else {
+        tool_name.to_string()
+    };
+    format!(
+        "{PERSON_DECLINED_START} {operation}. Do not do the same thing any other way, with a \
+         different command, in a script or with another tool. Work that does not need it may go \
+         on. If the rest of the task depends on it, say what is left undone and ask the user how \
+         to go on."
+    )
+}
+
+/// Does `text`, the text of a failed call, say that a person refused that call, or one
+/// that a script made and did not catch?
+///
+/// The text must start with [`PERSON_DECLINED_START`], after what Biorouter itself puts
+/// before it: the header of a failed result, and the name of the tool whose error ended a
+/// script. A text that quotes the sentence further on says nothing. Neither does the
+/// answer of `wait_for` when a person declined one of its checks, because it starts with
+/// that tool's own words: the checklist check then works as after any other failed call.
+pub(crate) fn says_a_person_declined(text: &str) -> bool {
+    let text = super::tool_errors::without_tool_error_header(text);
+    super::code_execution_extension::tool_error_that_ended_a_script(text)
+        .unwrap_or(text)
+        .starts_with(PERSON_DECLINED_START)
+}
+
+/// `text` on one line, cut to what a decline repeats.
+fn shortened(text: &str) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= MAX_DECLINED_OPERATION {
+        return line;
+    }
+    let cut: String = line.chars().take(MAX_DECLINED_OPERATION).collect();
+    format!("{cut}...")
+}
 
 /// #543: what the model is told when a call needs a person's approval and the
 /// run has nobody to give it (a headless `biorouter run`, a scheduled run).
@@ -155,8 +242,8 @@ pub(crate) fn denied_response_text(
         // #63: a cross-session memory shape Biorouter refuses (the whole-store
         // global read). Same reasoning as the loop guards above — the user
         // declined nothing, and the reason is the only thing that tells the
-        // model the itemised call still works. `DECLINED_RESPONSE` here would be
-        // both untrue and unactionable, and would read as the feature being off.
+        // model the itemised call still works. `DECLINED_RESPONSE` here would
+        // name no way on, and would read as the feature being off.
         Some(result)
             if result.inspector_name
                 == crate::security::global_memory::GLOBAL_MEMORY_INSPECTOR_NAME =>
@@ -178,8 +265,8 @@ pub(crate) fn denied_response_text(
         }
         // F4: a `workspace_set_tools` change that cannot be made — a built-in
         // capability named for removal, a knowledge base that does not exist —
-        // refused BEFORE any card. Nobody was asked, so "the user has declined"
-        // would be false, and the reason is the handler's own sentence.
+        // refused BEFORE any card. Nobody was asked, and the reason is the handler's
+        // own sentence.
         Some(result)
             if result.inspector_name
                 == crate::agents::workspace_inspector::WORKSPACE_MUTATION_INSPECTOR_NAME =>
@@ -188,9 +275,8 @@ pub(crate) fn denied_response_text(
         }
         // The planning gate: nobody declined, and the reason IS the instruction
         // — write the checklist, then repeat the call. `DECLINED_RESPONSE` here
-        // would answer the redirect with "the user has declined", which is both
-        // false and unactionable, and would silently remove the one behaviour
-        // the gate exists to deliver.
+        // would tell the model not to call the tool again, and would silently
+        // remove the one behaviour the gate exists to deliver.
         Some(result)
             if result.inspector_name == crate::agents::planning_gate::PLANNING_GATE_NAME =>
         {
@@ -826,8 +912,23 @@ impl Agent {
                             .await;
                     }
                 } else {
-                    // User declined - update the specific response message for this request
-                    write_tool_response(request, request_to_response_map, DECLINED_RESPONSE).await;
+                    // Declined - update the specific response message for this request
+                    let by_a_person = confirmation.permission.is_a_persons_no()
+                        && !matches!(
+                            delegation,
+                            crate::agents::approval_relay::Delegation::DecidedByAncestor(_)
+                        );
+                    let declined = if by_a_person {
+                        person_declined_response(
+                            &tool_call.name,
+                            tool_call.arguments.as_ref(),
+                            &request.id,
+                            inspection_results,
+                        )
+                    } else {
+                        DECLINED_RESPONSE.to_string()
+                    };
+                    write_tool_response(request, request_to_response_map, &declined).await;
 
                     if confirmation.permission == Permission::AlwaysDeny {
                         self.tool_inspection_manager
@@ -947,6 +1048,7 @@ mod tests {
             Permission::AlwaysAllow,
             Permission::DenyOnce,
             Permission::AlwaysDeny,
+            Permission::DenyUnanswered,
         ] {
             let mut decision = allow_once();
             decision.permission = permission;
@@ -1218,7 +1320,7 @@ mod issue543_approval_tests {
         results: &[InspectionResult],
         response: Arc<Mutex<Message>>,
         futures: Arc<Mutex<Vec<(String, ToolStream)>>>,
-        answer_as_person: bool,
+        answer: Option<Permission>,
     ) -> Vec<Message> {
         let requests = [request.clone()];
         let responses = HashMap::from([(request.id.clone(), response)]);
@@ -1245,14 +1347,14 @@ mod issue543_approval_tests {
             let Some(message) = next else { break };
             let message = message.unwrap();
             if let Some(card_id) = crate::pending_user_action::ephemeral_card_id(&message) {
-                if answer_as_person {
+                if let Some(permission) = answer.clone() {
                     assert_eq!(
                         f.agent
                             .handle_confirmation(
                                 card_id.to_owned(),
                                 PermissionConfirmation {
                                     principal_type: PrincipalType::Tool,
-                                    permission: Permission::DenyOnce,
+                                    permission,
                                 }
                             )
                             .await,
@@ -1517,7 +1619,7 @@ mod issue543_approval_tests {
             results,
             Arc::clone(&response),
             Arc::clone(&futures),
-            false,
+            None,
         ))
         .await;
         assert!(
@@ -1599,7 +1701,7 @@ mod issue543_approval_tests {
             &human_only(&request),
             Arc::clone(&response),
             Arc::clone(&futures),
-            true,
+            Some(Permission::DenyOnce),
         )
         .await;
         assert_eq!(
@@ -1618,7 +1720,196 @@ mod issue543_approval_tests {
             .filter_map(MessageContent::as_tool_response_text)
             .collect::<Vec<_>>()
             .join("\n");
+        assert!(
+            text.starts_with("The user has declined to run this tool."),
+            "{text}"
+        );
+    }
+
+    /// What the model is told when a person refuses a call the inspectors judged
+    /// with `results`.
+    async fn declined_text(results: impl Fn(&ToolRequest) -> Vec<InspectionResult>) -> String {
+        answered_text(results, Permission::DenyOnce).await
+    }
+
+    /// What the model is told when the card ends with `answer`.
+    async fn answered_text(
+        results: impl Fn(&ToolRequest) -> Vec<InspectionResult>,
+        answer: Permission,
+    ) -> String {
+        let f = fixture(false, HooksConfig::default()).await;
+        let (text, cards) = refused_text(&f, results, answer).await;
+        assert_eq!(cards, 1);
+        text
+    }
+
+    /// The text of a refused call, and how many cards it showed.
+    async fn refused_text(
+        f: &Fixture,
+        results: impl Fn(&ToolRequest) -> Vec<InspectionResult>,
+        answer: Permission,
+    ) -> (String, usize) {
+        let request = request();
+        let response = Arc::new(Mutex::new(Message::user()));
+        let futures = Arc::new(Mutex::new(Vec::new()));
+        let observed = drain(
+            f,
+            &request,
+            &results(&request),
+            Arc::clone(&response),
+            Arc::clone(&futures),
+            Some(answer),
+        )
+        .await;
+        assert_eq!(f.calls.load(Ordering::SeqCst), 0);
+        let response = response.lock().await;
+        let reply = response
+            .content
+            .iter()
+            .find_map(MessageContent::as_tool_response)
+            .expect("the declined call is answered");
+        assert_eq!(reply.tool_result.as_ref().unwrap().is_error, Some(true));
+        let text = response
+            .content
+            .iter()
+            .filter_map(MessageContent::as_tool_response_text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        (text, card_count(&observed))
+    }
+
+    /// Only a person who refused this call on its card is said to have declined it. A
+    /// card that was dismissed or that nobody answered, and an answer an ancestor's chat
+    /// already gave, still refuse the call, and say that nobody allowed it.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn only_a_person_who_refused_the_card_is_quoted() {
+        for answer in [Permission::DenyOnce, Permission::AlwaysDeny] {
+            let text = answered_text(|_| Vec::new(), answer.clone()).await;
+            assert!(
+                text.starts_with(PERSON_DECLINED_START),
+                "{answer:?}: {text}"
+            );
+            assert!(says_a_person_declined(&text), "{answer:?}: {text}");
+        }
+        for answer in [Permission::Cancel, Permission::DenyUnanswered] {
+            let text = answered_text(|_| Vec::new(), answer.clone()).await;
+            assert_eq!(text, DECLINED_RESPONSE, "{answer:?}");
+            assert!(!says_a_person_declined(&text), "{answer:?}");
+        }
+        assert!(DECLINED_RESPONSE.starts_with("Nobody allowed this tool call"));
+        assert!(!DECLINED_RESPONSE.to_lowercase().contains("declined"));
+        assert!(DECLINED_RESPONSE.contains("DO NOT attempt to call this tool again"));
+
+        use crate::agents::approval_relay as relay;
+        let f = fixture(true, HooksConfig::default()).await;
+        let parent = f.parent.as_deref().unwrap();
+        let first = request();
+        let response = Arc::new(Mutex::new(Message::user()));
+        let responses = HashMap::from([(first.id.clone(), response)]);
+        let mut stream = f.agent.handle_approval_tool_requests(
+            std::slice::from_ref(&first),
+            Arc::new(Mutex::new(Vec::new())),
+            &responses,
+            None,
+            &f.session,
+            None,
+            &[],
+        );
+        let route = relay::lookup_route(&shown_card(&mut stream).await, parent).unwrap();
+        assert!(matches!(
+            route.resolve(Permission::DenyOnce, parent),
+            relay::ResolveOutcome::Resolved { .. }
+        ));
+        let no = PermissionConfirmation {
+            principal_type: PrincipalType::Tool,
+            permission: Permission::DenyOnce,
+        };
+        let authority = crate::pending_user_action::DecisionAuthority::for_test_proven();
+        assert_eq!(
+            route.deliver(&f.agent, no, authority).await,
+            ConfirmationOutcome::Delivered
+        );
+        assert!(stream.next().await.is_none());
+        let (text, cards) = refused_text(&f, |_| Vec::new(), Permission::DenyOnce).await;
+        assert_eq!(cards, 0, "the ancestor's chat answered");
         assert_eq!(text, DECLINED_RESPONSE);
+    }
+
+    fn flagged_by(inspector: &str, request: &ToolRequest, reason: &str) -> InspectionResult {
+        InspectionResult {
+            tool_request_id: request.id.clone(),
+            action: crate::tool_inspection::InspectionAction::RequireApproval(Some(format!(
+                "card text: {reason}"
+            ))),
+            reason: reason.into(),
+            confidence: 1.0,
+            inspector_name: inspector.into(),
+            finding_id: None,
+        }
+    }
+
+    /// PERM-5. The model is told which operation was declined, that no other way
+    /// to it is allowed, and that work which does not need it may go on.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_declined_call_names_what_was_flagged_and_lets_other_work_go_on() {
+        let flagged = declined_text(|request| {
+            vec![flagged_by(
+                crate::security::sensitive_ops::SENSITIVE_OPS_INSPECTOR_NAME,
+                request,
+                "Sensitive file operation (recursively deletes /p/scratch/before)",
+            )]
+        })
+        .await;
+        let plain = declined_text(|_| Vec::new()).await;
+        for text in [&flagged, &plain] {
+            assert!(
+                text.starts_with("The user has declined to run this tool."),
+                "{text}"
+            );
+            assert!(text.contains(TOOL), "{text}");
+            assert!(text.contains("another tool"), "{text}");
+            assert!(text.contains("does not need it"), "{text}");
+            assert!(text.contains("ask"), "{text}");
+            assert!(!text.contains("STOP"), "{text}");
+        }
+        assert!(
+            flagged.contains("recursively deletes /p/scratch/before"),
+            "{flagged}"
+        );
+        // A decline is a decline, whatever words the operation held.
+        let timeout = declined_text(|request| {
+            vec![flagged_by(
+                crate::security::sensitive_ops::SENSITIVE_OPS_INSPECTOR_NAME,
+                request,
+                "Sensitive file operation (writes to /etc/timeout.conf)",
+            )]
+        })
+        .await;
+        for text in [&flagged, &plain, &timeout] {
+            assert_eq!(
+                crate::agents::tool_errors::kind_from_text(text),
+                crate::agents::tool_errors::ToolErrorKind::PermissionDenied,
+                "{text}"
+            );
+        }
+    }
+
+    /// Only the two inspectors that describe the command itself are quoted. A
+    /// card may show the person text that was never meant for the model.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_declined_call_does_not_pass_on_what_another_card_told_the_person() {
+        let text = declined_text(|request| {
+            vec![flagged_by(
+                crate::security::global_memory::GLOBAL_MEMORY_INSPECTOR_NAME,
+                request,
+                "FOR-THE-PERSON-ONLY",
+            )]
+        })
+        .await;
+        assert!(!text.contains("FOR-THE-PERSON-ONLY"), "{text}");
     }
 
     #[cfg(unix)]
@@ -1635,7 +1926,7 @@ mod issue543_approval_tests {
             &[],
             response,
             Arc::clone(&futures),
-            false,
+            None,
         ))
         .await;
         assert_eq!(card_count(&observed), 0);
