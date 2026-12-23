@@ -4504,11 +4504,17 @@ fn workspace_deleted_lines(connection: &Value) -> Vec<String> {
 /// own text follows as its details (a wave-1 follow-up to CLI-7); otherwise the text is shown
 /// as it is.
 fn last_error_lines(connection: &Value) -> Vec<String> {
-    // A login on this machine is told what a member on the server itself must fix.
+    // A login on this machine is told what a member on the server itself must fix, and nobody is
+    // asked for a connect that Crew makes by itself.
     let advice = |code: &str| {
-        str_field(connection, "ssh_target")
+        let sentence = str_field(connection, "ssh_target")
             .and_then(|ssh_target| same_host_connect_failure_text(code, ssh_target))
-            .or_else(|| connect_failure_text(code).map(str::to_owned))
+            .or_else(|| connect_failure_text(code).map(str::to_owned))?;
+        Some(if comes_back(connection) {
+            sentence.replace(", then connect again", "")
+        } else {
+            sentence
+        })
     };
     let Some(error) = str_field(connection, "last_error") else {
         return waits_for(connection, advice)
@@ -5992,6 +5998,43 @@ mod tests {
         for reason in ["network", "broker_stopped"] {
             let shown = plain(&down("retrying", Some(reason)));
             assert!(!shown.contains("Last error"), "{shown}");
+        }
+    }
+
+    /// Crew connects these by itself, so the reason stays and the advice to connect goes.
+    #[test]
+    fn a_last_error_asks_for_no_connect_while_crew_keeps_trying() {
+        for (code, says) in [
+            (
+                "crew_ssh_unreachable",
+                "Couldn't reach the server. Check your network or your VPN",
+            ),
+            (
+                "crew_broker_not_running",
+                "Crew isn't running on the server.",
+            ),
+            ("crew_ssh_failed", "SSH or Crew on the server failed."),
+            (
+                "crew_bridge_missing",
+                "Crew isn't set up for your account on the server",
+            ),
+        ] {
+            for state in ["reconnecting", "retrying", "needs_you"] {
+                let mut down = down(state, None);
+                down["last_error"] = json!("Crew SSH failure [ssh_eof]: ssh exited");
+                down["last_error_code"] = json!(code);
+                for shown in [plain(&down), plain(&json!({"connections": [down.clone()]}))] {
+                    assert!(
+                        shown.contains(&format!("\n  Last error: {says}")),
+                        "{shown}"
+                    );
+                    assert_eq!(
+                        shown.contains("connect again"),
+                        state == "needs_you",
+                        "{shown}"
+                    );
+                }
+            }
         }
     }
 
