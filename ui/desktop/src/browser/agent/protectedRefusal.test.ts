@@ -48,6 +48,7 @@ describe('the refusal of a protected field', () => {
     expect(label).not.toMatch(/[\n\u202e]/);
     expect(label.slice(1, -1)).not.toContain('"');
     expect([...label].length).toBeLessThanOrEqual(42);
+    expect(quotedLabel('Visit\u2028date\n\u202e(new)\u0007')).toBe('"Visit date (new)"');
     const text = protectedRefusal('type', hostile, { kind: 'code', reason: 'says', empty: true });
     expect(text.split('\n')).toHaveLength(1);
     expect(text.length).toBeLessThan(300);

@@ -1,3 +1,4 @@
+import { stripHiddenCharacters } from '../../utils/untrustedText';
 import type { ProtectedField, ProtectedKind, ProtectedReason } from './protectedField';
 
 /**
@@ -64,8 +65,8 @@ function because(kind: ProtectedKind, reason: ProtectedReason): string {
 
 /** Page text as one short quoted phrase: no line breaks, control or direction characters. */
 export function quotedLabel(label: string): string {
-  const line = label
-    .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, ' ')
+  // A line break becomes a space first, so that the words on both sides of it stay apart.
+  const line = stripHiddenCharacters(label.replace(/\s/g, ' '))
     .replace(/["“”]/g, "'")
     .replace(/\s+/g, ' ')
     .trim();
