@@ -159,7 +159,7 @@ To let it run on your default model from then on, open the **Scheduler** page in
 
 On a computer without the desktop app, first copy the workflow file the schedule uses, because removing a schedule deletes the copy Biorouter keeps. Then remove the schedule and add it again from your copy with [`biorouter schedule`](#from-the-cli). A schedule added that way belongs to no chat, so it runs on your default model.
 
-If you, or a private chat, resumed or saved a public schedule and the chat that made it is deleted later, its runs on a public model are refused in the same way until you resume it or save it again on the Scheduler page, because Biorouter can no longer tell what that chat was.
+If you resumed or saved a public schedule, approved a resume on a card, or a private chat resumed it, and the chat that made it is deleted later, its runs on a public model are refused in the same way until you resume it or save it again on the Scheduler page, because Biorouter can no longer tell what that chat was.
 
 ## Environment and credentials
 
