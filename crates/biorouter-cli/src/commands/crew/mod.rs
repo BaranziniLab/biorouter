@@ -2380,6 +2380,7 @@ impl Api {
     /// does not (CLIDOCS-F6): a disconnected connection is named, with the command that
     /// connects it, in place of the daemon's "authenticate and connect in Crew", which is
     /// written for the desktop. The refusal stays its source, so JSON keeps the daemon's code.
+    /// A connection that came back meanwhile, or is on its way, needs no connect.
     async fn worded_failure(&self, error: anyhow::Error) -> anyhow::Error {
         if !disconnected(&error) || error.chain().any(|cause| cause.is::<Worded>()) {
             return error;
@@ -2400,11 +2401,23 @@ impl Api {
         };
         // L6: once the host deleted the workspace its server stops, so the connection is
         // down for good; connecting again cannot help, and removing it here is what is left.
-        let sentence = if connection["workspace_deleted"].as_bool() == Some(true) {
+        let link = &connection["link"]["state"];
+        let sentence = if is_deleted(&connection) {
             format!(
                 "The host deleted {} on the server. Remove it from this computer with {}.",
                 name_text(&name),
                 command("connections remove")
+            )
+        } else if is_over(&connection) {
+            format!(
+                "{} If your host let you in again, run {}.",
+                output::membership_ended(&name_text(&name)),
+                command("connect")
+            )
+        } else if link == "connected" || output::comes_back(&connection) {
+            format!(
+                "Reconnecting to {}. Nothing was sent; try again in a moment.",
+                name_text(&name)
             )
         } else {
             format!(
@@ -12657,6 +12670,50 @@ mod tests {
             failure(&bare, OutputFormat::Text, "req-1", false).to_string(),
             NOT_CONNECTED_SENTENCE
         );
+    }
+
+    /// A person is asked to connect only where nothing else does. A refusal that crossed with
+    /// Crew's own try says to run the command again, and an ended one says what ended.
+    #[tokio::test]
+    async fn a_refusal_while_crew_reconnects_asks_for_no_connect() {
+        const CONNECT: &str =
+            "UCSF HPC is disconnected. Run biorouter crew connect, then try again.";
+        const AGAIN: &str = "Reconnecting to UCSF HPC. Nothing was sent; try again in a moment.";
+        for (state, reason, says) in [
+            ("reconnecting", None, AGAIN),
+            ("retrying", Some("network"), AGAIN),
+            ("connected", None, AGAIN),
+            ("needs_you", Some("sign_in_needed"), CONNECT),
+            ("needs_you", Some("stalled"), CONNECT),
+            ("off", Some("person"), CONNECT),
+            (
+                "ended",
+                Some("membership_ended"),
+                "This computer is no longer a member of UCSF HPC. If your host let you in again, run biorouter crew connect.",
+            ),
+            (
+                "ended",
+                Some("deleted"),
+                "The host deleted UCSF HPC on the server. Remove it from this computer with biorouter crew connections remove.",
+            ),
+        ] {
+            let handler = move |method: &str, path: &str, body: Option<&Value>| -> Result<Value> {
+                if path.ends_with("/request") {
+                    return Err(refuse(409, Some(NOT_CONNECTED), LEGACY_DISCONNECTED));
+                }
+                let mut answer = standard(method, path, body)?;
+                if path == "/crew/connections" {
+                    answer["connections"][0]["link"] = json!({"state": state, "reason": reason});
+                }
+                Ok(answer)
+            };
+            let (api, _) = api_with(OutputFormat::Text, handler);
+            let error = run(&api, history("methods")).await.expect_err("refused");
+            let error = api.worded_failure(error).await;
+            let shown = failure(&error, OutputFormat::Text, "req-1", false).to_string();
+            assert_eq!(shown, says, "{state} {reason:?}");
+            assert_eq!(error_code(&error).as_deref(), Some(NOT_CONNECTED));
+        }
     }
 
     /// CLI-6: a watch starts at the newest page by default, after the newest message with

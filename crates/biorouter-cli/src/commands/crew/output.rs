@@ -3451,8 +3451,10 @@ impl Ctx {
             None => format!("biorouter crew {verb}"),
         };
         // `profile devices` reads the workspace, so on a connection that is down it is refused
-        // until it connects, as every read is: the line names connect first.
-        let down = str_field(connection, "status").is_some_and(|status| status != "connected");
+        // until it connects, as every read is: the line names connect first, unless Crew
+        // connects it by itself.
+        let down = str_field(connection, "status").is_some_and(|status| status != "connected")
+            && !comes_back(connection);
         let check = if down {
             format!(
                 "Connect with {}, then check it with {}.",
@@ -4430,12 +4432,34 @@ impl Ctx {
 
 /// A saved connection's status word, as the desktop's status row says it: "Not joined yet" for a
 /// connection the host has not let in (`joined: false`, SC2-N5), which is connected but not a
-/// member, before the transport's own status.
+/// member, before how its `link` stands. An older daemon sends no `link`, only `status`.
 fn connection_status(connection: &Value) -> Option<String> {
     if connection.get("joined").and_then(Value::as_bool) == Some(false) {
         return Some("Not joined yet".to_owned());
     }
-    str_field(connection, "status").map(sentence_case)
+    let says = match link(connection) {
+        (Some("reconnecting"), _) => "Reconnecting",
+        (Some("retrying"), Some("network")) => "Can't reach the server. Crew keeps trying.",
+        (Some("retrying"), Some("broker_stopped")) => {
+            "Crew isn't running on the server. Crew keeps trying."
+        }
+        (Some("retrying"), _) => "Can't connect. Crew keeps trying.",
+        (Some("needs_you"), Some("sign_in_needed")) => "Sign-in needed",
+        (Some("needs_you"), Some("stalled")) => "Waiting for you to connect",
+        _ => return str_field(connection, "status").map(sentence_case),
+    };
+    Some(says.to_owned())
+}
+
+/// The state and the reason of a connection's `link`.
+fn link(connection: &Value) -> (Option<&str>, Option<&str>) {
+    let link = connection.get("link").unwrap_or(&Value::Null);
+    (str_field(link, "state"), str_field(link, "reason"))
+}
+
+/// Whether Crew is connecting `connection` by itself, so the person has nothing to do.
+pub fn comes_back(connection: &Value) -> bool {
+    matches!(link(connection).0, Some("reconnecting" | "retrying"))
 }
 
 /// [`SERVER_STOPPED_SAVING`] for a connection whose `server_storage` says so, and, for its host
@@ -4465,7 +4489,8 @@ fn server_storage_lines(connection: &Value) -> Vec<String> {
 /// it (`workspace_deleted`), and the one thing left is to remove it here. A last error that
 /// already says so is not said twice.
 fn workspace_deleted_lines(connection: &Value) -> Vec<String> {
-    let marked = connection.get("workspace_deleted").and_then(Value::as_bool) == Some(true);
+    let marked = connection.get("workspace_deleted").and_then(Value::as_bool) == Some(true)
+        || link(connection).1 == Some("deleted");
     if !marked || str_field(connection, "last_error_code") == Some("crew_workspace_deleted") {
         return Vec::new();
     }
@@ -4479,21 +4504,55 @@ fn workspace_deleted_lines(connection: &Value) -> Vec<String> {
 /// own text follows as its details (a wave-1 follow-up to CLI-7); otherwise the text is shown
 /// as it is.
 fn last_error_lines(connection: &Value) -> Vec<String> {
-    let Some(error) = str_field(connection, "last_error") else {
-        return Vec::new();
-    };
-    let code = str_field(connection, "last_error_code");
     // A login on this machine is told what a member on the server itself must fix.
-    let same_host = code
-        .zip(str_field(connection, "ssh_target"))
-        .and_then(|(code, ssh_target)| same_host_connect_failure_text(code, ssh_target));
-    match same_host.or_else(|| code.and_then(connect_failure_text).map(str::to_owned)) {
+    let advice = |code: &str| {
+        str_field(connection, "ssh_target")
+            .and_then(|ssh_target| same_host_connect_failure_text(code, ssh_target))
+            .or_else(|| connect_failure_text(code).map(str::to_owned))
+    };
+    let Some(error) = str_field(connection, "last_error") else {
+        return waits_for(connection, advice)
+            .map(|sentence| vec![format!("  Last error: {sentence}")])
+            .unwrap_or_default();
+    };
+    match str_field(connection, "last_error_code").and_then(advice) {
         Some(sentence) => vec![
             format!("  Last error: {sentence}"),
             format!("    Details: {}", safe_text(error)),
         ],
         None => vec![format!("  Last error: {}", safe_text(error))],
     }
+}
+
+/// What a connection that Crew does not try by itself waits for, in `advice`'s words. Its
+/// `link` keeps the reason across a restart of the daemon, which clears `last_error`.
+fn waits_for(connection: &Value, advice: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let code = match link(connection) {
+        (Some("needs_you"), Some(reason)) => match reason {
+            "sign_in_needed" => "crew_ssh_auth_required",
+            "key_refused" => "crew_ssh_key_refused",
+            "host_key_unknown" => "crew_ssh_host_key_unknown",
+            "host_key_changed" => "crew_ssh_host_key_changed",
+            "identity_mismatch" => "crew_workspace_identity_mismatch",
+            "bridge_missing" => "crew_bridge_missing",
+            _ => return None,
+        },
+        (Some("ended"), Some("membership_ended")) => {
+            return Some(membership_ended(&text_or(
+                connection,
+                "name",
+                "this workspace",
+            )));
+        }
+        _ => return None,
+    };
+    advice(code)
+}
+
+/// The daemon's own sentence for a connection whose membership ended, about `workspace`, which
+/// is safe to print.
+pub fn membership_ended(workspace: &str) -> String {
+    format!("This computer is no longer a member of {workspace}.")
 }
 
 /// What a prepared device key is for, both ways (`command-line.md` "Host a workspace", and
@@ -4783,9 +4842,9 @@ impl Effective {
 }
 
 /// Why a Public connection's workspace privacy was not read: it is disconnected, or the
-/// workspace did not answer in time.
+/// workspace did not answer in time, or Crew is still connecting it.
 fn unchecked_because(connection: &Value) -> &'static str {
-    if str_field(connection, "status") == Some("connected") {
+    if str_field(connection, "status") == Some("connected") || comes_back(connection) {
         "right now"
     } else {
         "while disconnected"
@@ -5819,6 +5878,121 @@ mod tests {
         assert!(
             plain(&failed).contains("  Last error: This computer is no longer a member of lab.")
         );
+    }
+
+    /// `connection` as a daemon that keeps connections up sends it, when it is not up.
+    fn down(state: &str, reason: Option<&str>) -> Value {
+        let mut down = connection();
+        down["status"] = json!("disconnected");
+        down["link"] = json!({"state": state, "reason": reason, "since": 1_790_214_015,
+            "next_try": null, "background_reads": true});
+        down
+    }
+
+    /// A workspace Crew connects again by itself says so. "Disconnected" would ask the person
+    /// for a Connect that nothing waits for.
+    #[test]
+    fn a_reconnecting_workspace_is_not_called_disconnected() {
+        for (state, reason, says) in [
+            ("reconnecting", None, "Reconnecting"),
+            ("reconnecting", Some("bridge_ended"), "Reconnecting"),
+            (
+                "retrying",
+                Some("network"),
+                "Can't reach the server. Crew keeps trying.",
+            ),
+            (
+                "retrying",
+                Some("broker_stopped"),
+                "Crew isn't running on the server. Crew keeps trying.",
+            ),
+            (
+                "retrying",
+                Some("closed_early"),
+                "Can't connect. Crew keeps trying.",
+            ),
+            ("retrying", None, "Can't connect. Crew keeps trying."),
+            ("needs_you", Some("sign_in_needed"), "Sign-in needed"),
+            ("needs_you", Some("stalled"), "Waiting for you to connect"),
+            ("needs_you", Some("key_refused"), "Disconnected"),
+            ("off", Some("person"), "Disconnected"),
+            ("off", None, "Disconnected"),
+            ("ended", Some("membership_ended"), "Disconnected"),
+        ] {
+            let down = down(state, reason);
+            let row = plain(&json!({"connections": [down.clone()]}));
+            assert!(
+                row.starts_with(&format!(
+                    "Bob UCSF · crew_bob@34.217.178.174 · {says} · Private (ucsf)"
+                )),
+                "{state} {reason:?}: {row}"
+            );
+            let show = plain(&down);
+            assert!(
+                show.contains(&format!("\n  Status: {says}\n")),
+                "{state} {reason:?}: {show}"
+            );
+        }
+
+        // Nor by the lines around the status, which ask for a connect only where one is needed.
+        for (state, reason, self_dialled) in [
+            ("reconnecting", None, true),
+            ("retrying", Some("network"), true),
+            ("needs_you", Some("sign_in_needed"), false),
+            ("off", Some("person"), false),
+        ] {
+            let mut down = down(state, reason);
+            down["mode"] = json!("public");
+            down["effective_mode"] = Value::Null;
+            down["new_devices"] = json!([{"fingerprint": "3F2A 9C1E 77B0 D4E1"}]);
+            for shown in [plain(&down), plain(&json!({"connections": [down.clone()]}))] {
+                assert_eq!(!shown.contains("disconnected"), self_dialled, "{shown}");
+                assert_eq!(!shown.contains("Connect with"), self_dialled, "{shown}");
+            }
+        }
+
+        // An older daemon says only that it is down, and reads as before.
+        let mut older = connection();
+        older["status"] = json!("disconnected");
+        assert!(plain(&older).contains("\n  Status: Disconnected\n"));
+    }
+
+    /// What a connection waits for outlives the daemon's `last_error`, which a restart clears.
+    #[test]
+    fn what_a_workspace_waits_for_is_said_without_a_last_error() {
+        for (state, reason, says) in [
+            (
+                "needs_you",
+                "sign_in_needed",
+                "The server wants your password or a verification code. Run biorouter crew auth to sign in.",
+            ),
+            ("needs_you", "key_refused", "The server refused this computer's SSH key."),
+            ("needs_you", "host_key_unknown", "Crew can't verify the server yet"),
+            ("needs_you", "host_key_changed", "The server's host key changed"),
+            ("needs_you", "identity_mismatch", "This isn't the workspace you joined"),
+            ("needs_you", "bridge_missing", "Crew isn't set up for your account on the server"),
+            ("ended", "membership_ended", "This computer is no longer a member of Bob UCSF."),
+        ] {
+            let shown = plain(&down(state, Some(reason)));
+            assert!(
+                shown.contains(&format!("\n  Last error: {says}")),
+                "{reason}: {shown}"
+            );
+            // The daemon's own words, while it has them, are not said twice.
+            let mut told = down(state, Some(reason));
+            told["last_error"] = json!("what the daemon said");
+            assert_eq!(plain(&told).matches("Last error:").count(), 1, "{reason}");
+        }
+        let deleted = plain(&down("ended", Some("deleted")));
+        assert!(
+            deleted.contains(&format!("\n  {WORKSPACE_DELETED}")),
+            "{deleted}"
+        );
+        // While Crew keeps trying, the status says all of it.
+        for reason in ["network", "broker_stopped"] {
+            let shown = plain(&down("retrying", Some(reason)));
+            assert!(!shown.contains("Last error"), "{shown}");
+        }
     }
 
     #[test]
