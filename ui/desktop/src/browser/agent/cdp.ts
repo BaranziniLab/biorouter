@@ -90,7 +90,7 @@ export class TabCdp {
       'Page.addScriptToEvaluateOnNewDocument',
       { ...this.everyDocument, runImmediately: true },
       sessionId
-    ).catch((error) => log.info('[BiorouterBrowser] no document script:', String(error)));
+    ).catch((error) => log.info('[BiorouterBrowser] no document script:', errorKind(error)));
   }
 
   detach(): void {
