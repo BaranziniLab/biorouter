@@ -249,6 +249,14 @@ export function protectedFieldWorld(
     /** What stands before a box with a star, a rule or a line of help between them. */
     beside: Map<Element, string>;
     forms: Map<Node, Form>;
+    /**
+     * The text boxes in an element, whether it has a button, whether a person sees it. Every box of
+     * a form asks this of the same few elements around it: read each time, a form of 1,500 boxes in
+     * one element took 1,500 walks through all of them.
+     */
+    boxes: Map<Element, Element[]>;
+    buttons: Map<Element, boolean>;
+    shown: Map<Element, boolean>;
   };
   const newLook = (): Look => ({
     words: new Map(),
@@ -256,7 +264,18 @@ export function protectedFieldWorld(
     cells: new Set(),
     beside: new Map(),
     forms: new Map(),
+    boxes: new Map(),
+    buttons: new Map(),
+    shown: new Map(),
   });
+  /** Reads it the first time only. A look lasts for one question, in which no page can change. */
+  const once = <T>(known: Map<Element, T>, el: Element, read: () => T): T => {
+    let found = known.get(el);
+    if (found === undefined) known.set(el, (found = read()));
+    return found;
+  };
+  const boxesUnder = (el: Element, look: Look) =>
+    once(look.boxes, el, () => [...el.querySelectorAll(TEXT_FIELDS)]);
 
   const labelsFor = (el: Element, look: Look): Element[] => {
     const root = el.getRootNode() as Document | ShadowRoot;
@@ -352,7 +371,7 @@ export function protectedFieldWorld(
       const found: string[] = [];
       for (let node: Element | null = from; node && level < 4; level += 1) {
         const parent = up(node);
-        const alone = !!parent && parent.querySelectorAll(TEXT_FIELDS).length < 2;
+        const alone = !!parent && boxesUnder(parent, look).length < 2;
         // After a box in a row of boxes stands the name of the next one.
         if (way === 'nextSibling' && !alone) return found;
         for (let at = node[way]; at; at = at[way]) {
@@ -435,7 +454,7 @@ export function protectedFieldWorld(
   };
 
   /** The form a field belongs to, else its dialog, else the nearest box that holds a button. */
-  const scopeOf = (el: Element): Element => {
+  const scopeOf = (el: Element, look = newLook()): Element => {
     const own = (el as HTMLInputElement).form;
     if (own) return own;
     for (let at: Element | null = el; at; at = up(at)) {
@@ -447,20 +466,22 @@ export function protectedFieldWorld(
     }
     let node = up(el);
     for (let level = 0; node && level < 8; level += 1) {
-      if (node.querySelector(BUTTONS)) return node;
-      node = up(node);
+      const at: Element = node;
+      if (once(look.buttons, at, () => !!at.querySelector(BUTTONS))) return at;
+      node = up(at);
     }
     return document.body || document.documentElement;
   };
 
-  const isShown = (el: Element) => {
-    const box = el.getBoundingClientRect();
-    return (
-      el.isConnected &&
-      (box.width > 0 || box.height > 0) &&
-      view.getComputedStyle(el).visibility !== 'hidden'
-    );
-  };
+  const isShown = (el: Element, look: Look) =>
+    once(look.shown, el, () => {
+      const box = el.getBoundingClientRect();
+      return (
+        el.isConnected &&
+        (box.width > 0 || box.height > 0) &&
+        view.getComputedStyle(el).visibility !== 'hidden'
+      );
+    });
   const formOf = (el: Element) => (el as HTMLInputElement).form || null;
 
   /** A password field this one replaced: same name, id or label, and the first one is gone. */
@@ -472,7 +493,7 @@ export function protectedFieldWorld(
       const was = print.of && print.of.deref();
       const home = print.form && print.form.deref();
       if (was === el) return true;
-      if (was && isPassword(was) && isShown(was)) return false;
+      if (was && isPassword(was) && isShown(was, look)) return false;
       if (home && home.isConnected && home !== form) return false;
       if (label && print.label !== label) {
         // Named or numbered alike, but another question. An unnamed box may show its text now.
@@ -495,10 +516,10 @@ export function protectedFieldWorld(
     return label !== (print ? print.label : labelOf(was, look));
   };
   /** Both are in one small box that holds no other text box. */
-  const inOneBox = (a: Element, b: Element) => {
+  const inOneBox = (a: Element, b: Element, look: Look) => {
     let box = up(a);
     for (let level = 0; box && level < 4 && !box.contains(b); level += 1) box = up(box);
-    return !!box && box.contains(b) && box.querySelectorAll(TEXT_FIELDS).length === 2;
+    return !!box && box.contains(b) && boxesUnder(box, look).length === 2;
   };
   /**
    * The second half of a "show password" pair: a text box that holds the same text as a password
@@ -512,8 +533,8 @@ export function protectedFieldWorld(
       if (!was || was === el) return false;
       const same = mine !== '' && mine === valueOf(was);
       if (same && mine.length >= 6) return true;
-      const swapped = was.isConnected && !isShown(was) && isShown(el);
-      return (same || swapped) && inOneBox(el, was) && !isNamedApart(el, was, look);
+      const swapped = was.isConnected && !isShown(was, look) && isShown(el, look);
+      return (same || swapped) && inOneBox(el, was, look) && !isNamedApart(el, was, look);
     });
   };
 
@@ -713,7 +734,7 @@ export function protectedFieldWorld(
   const CONTACT =
     /^(?:name|honorific|given|family|additional|nickname|tel|street|address|postal|country|organization|bday|sex|language|url|photo|transaction)(?:-|$)/;
   const kindOf = (el: Element, look: Look): Form => {
-    const scope = scopeOf(el);
+    const scope = scopeOf(el, look);
     const seen = look.forms.get(scope);
     if (seen) return seen;
     const fields = fieldsIn(scope).slice(0, 200);
@@ -778,11 +799,11 @@ export function protectedFieldWorld(
    * with a label of its own it must be about the field: it names the password, or it is an eye to
    * press. A "Show" link can fold a section, and an eye clinic decorates its forms with eyes.
    */
-  const besideReveal = (el: Element, labelled: boolean): boolean => {
+  const besideReveal = (el: Element, labelled: boolean, look: Look): boolean => {
     let box = up(el);
     for (let level = 0; box && level < 3; level += 1) {
       if (/^(body|form|html|table|tr)$/.test(box.localName)) return false;
-      if (box.querySelectorAll(TEXT_FIELDS).length > 1) return false;
+      if (boxesUnder(box, look).length > 1) return false;
       const near = box.querySelectorAll(
         'button,[role="button"],[role="switch"],a,label,i,svg,span,input[type=checkbox]'
       );
@@ -845,7 +866,7 @@ export function protectedFieldWorld(
     let group = up(el);
     let boxes: Element[] = [];
     for (let level = 0; group && boxes.length < 4; level += 1) {
-      const all = [...group.querySelectorAll(TEXT_FIELDS)];
+      const all = boxesUnder(group, look);
       if (level > 3 || all.length > 24 || all.some((box) => !one(box))) return false;
       boxes = all;
       if (boxes.length < 4) group = up(group);
@@ -878,7 +899,7 @@ export function protectedFieldWorld(
       out.push(...byIds(group, 'aria-labelledby'), attr(group, 'aria-label'), textOf(legend));
     }
     for (let row = up(el), level = 0; row && level < 3; row = up(row), level += 1) {
-      const boxes = [...row.querySelectorAll(TEXT_FIELDS)];
+      const boxes = boxesUnder(row, look);
       if (boxes.length > 8) break;
       const named = boxes
         .slice(0, Math.max(0, boxes.indexOf(el)))
@@ -969,7 +990,7 @@ export function protectedFieldWorld(
     if (asked) return { kind: asked.kind, reason: REASONS[asked.by] };
     if (picked || tag !== 'input' || words.visible.some(rule.identity)) return null;
     if (isSplitCode(el, look)) return { kind: 'code', reason: 'split-code' };
-    return besideReveal(el, words.visible.length > 0)
+    return besideReveal(el, words.visible.length > 0, look)
       ? { kind: 'password', reason: 'show-control' }
       : null;
   };
@@ -1276,18 +1297,20 @@ export function protectedFieldWorld(
     },
     scan() {
       onChange(observer.takeRecords());
-      const look = newLook();
-      const elements: Element[] = [];
-      const fields: ProtectedField[] = [];
-      for (const root of roots()) {
-        for (const el of root.querySelectorAll(FIELDS)) {
-          const found = judge(el, look);
-          if (!found) continue;
-          elements.push(el);
-          fields.push(answer(el, found));
+      return rule.scanning(() => {
+        const look = newLook();
+        const elements: Element[] = [];
+        const fields: ProtectedField[] = [];
+        for (const root of roots()) {
+          for (const el of root.querySelectorAll(FIELDS)) {
+            const found = judge(el, look);
+            if (!found) continue;
+            elements.push(el);
+            fields.push(answer(el, found));
+          }
         }
-      }
-      return { elements, fields };
+        return { elements, fields };
+      });
     },
     drawn() {
       const fields = api.scan().elements;

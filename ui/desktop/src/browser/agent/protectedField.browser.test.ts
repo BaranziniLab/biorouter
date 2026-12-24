@@ -3,6 +3,11 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import cases from '../../../../../crates/biorouter-mcp/src/protected_fields/cases.json';
 import corpus from '../../../../../crates/biorouter-mcp/src/protected_fields/corpus.json';
+import {
+  HIDE_PROTECTED_FIELDS,
+  PICTURE_FRAME_ANSWER_MS,
+  RESTORE_PROTECTED_FIELDS,
+} from './pictureGuard';
 import { PROTECTED_FIELD_WORLD, type ProtectedField } from './protectedField';
 
 /**
@@ -255,21 +260,70 @@ describe('the rule in Chromium', () => {
     expect(drawn > 0).toBe(wanted.includes('(hidden)'));
   });
 
-  it('scans a form of 1,500 fields well inside the 500 ms a picture gives a frame', async () => {
-    if (!browser) return;
-    const rows = Array.from(
-      { length: 1_500 },
-      (_, i) =>
-        `<tr id="row-${i}"><td><label for="f${i}">Measurement ${i} (um)</label></td><td><input id="f${i}" name="m_${i}" autocomplete="new-password" type="text"></td></tr>`
-    ).join('');
-    await page.setContent(`<form><table>${rows}</table><input type="password"></form>`);
-    const { found, ms } = (await page.evaluate(`(() => {
-      const start = performance.now();
-      const found = ${PROTECTED_FIELD_WORLD}.scan().elements.length;
-      return { found, ms: performance.now() - start };
-    })()`)) as { found: number; ms: number };
-    expect(found).toBe(1);
-    expect(ms).toBeLessThan(500);
-    console.info(`protected field scan of 1,500 fields: ${Math.round(ms)} ms`);
-  });
+  /**
+   * What the rule costs a frame for one picture, in ms: the best of five, in processor time of the
+   * page's own thread, so that a busy machine does not count. By the clock where Chromium does not
+   * tell the processor time.
+   */
+  const pictureCost = async (html: string): Promise<number> => {
+    const own = await browser!.newPage();
+    try {
+      await own.setContent(html);
+      const session = await own.context().newCDPSession(own);
+      await session.send('Performance.enable');
+      const now = async () => {
+        const { metrics } = await session.send('Performance.getMetrics');
+        const read = (name: string) => metrics.find((it) => it.name === name)?.value ?? 0;
+        return { thread: read('ThreadTime') * 1000, clock: performance.now() };
+      };
+      const costs: number[] = [];
+      for (let i = 0; i < 5; i += 1) {
+        const before = await now();
+        const hidden = await own.evaluate(HIDE_PROTECTED_FIELDS);
+        const after = await now();
+        expect(hidden).toBe(1);
+        costs.push(after.thread - before.thread || after.clock - before.clock);
+        await own.evaluate(RESTORE_PROTECTED_FIELDS);
+      }
+      return Math.min(...costs);
+    } finally {
+      await own.close();
+    }
+  };
+  const label = (i: number) => `<label for="f${i}">Measurement ${i} (um)</label>`;
+  const box = (i: number) => `<input id="f${i}" name="m_${i}" autocomplete="new-password">`;
+  const each = (count: number, row: (i: number) => string) =>
+    Array.from({ length: count }, (_, i) => row(i)).join('');
+  const PASSWORD_BOX = '<input type="password">';
+  it.each<[string, (count: number) => string]>([
+    [
+      'a table in a form',
+      (count) =>
+        `<form><table>${each(count, (i) => `<tr><td>${label(i)}</td><td>${box(i)}</td></tr>`)}</table>${PASSWORD_BOX}</form>`,
+    ],
+    [
+      'rows in one element, with no form and no button',
+      (count) =>
+        `<main><div>${each(count, (i) => `<div>${label(i)}${box(i)}</div>`)}</div></main>${PASSWORD_BOX}`,
+    ],
+    [
+      'boxes with no label in one element',
+      (count) =>
+        `<form><div>${each(count, (i) => `<div>${box(i)}</div>`)}</div>${PASSWORD_BOX}<button>Save</button></form>`,
+    ],
+  ])(
+    'judges 1,500 fields for a picture in time, and in step with their number: %s',
+    async (name, page) => {
+      if (!browser) return;
+      const [few, many] = [await pictureCost(page(375)), await pictureCost(page(1_500))];
+      console.info(
+        `protected fields for a picture, ${name}: 375 in ${Math.round(few)} ms, 1,500 in ${Math.round(many)} ms`
+      );
+      // Four times the fields take about four times as long. Work that is done again for every
+      // field over the whole form takes sixteen times as long.
+      expect(many / few).toBeLessThan(6);
+      expect(many).toBeLessThan(PICTURE_FRAME_ANSWER_MS);
+    },
+    60_000
+  );
 });

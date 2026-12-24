@@ -125,6 +125,8 @@ export type WordRule = {
   form(text: string): boolean;
   /** The same for a question Biorouter draws, where one about habits counts too. */
   drawn(text: string): boolean;
+  /** Runs one scan, and splits each text in it into words once: a label is asked many things. */
+  scanning<T>(scan: () => T): T;
 };
 
 /** Self-contained: embedded in the page with `toString()`. */
@@ -204,7 +206,14 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
       .join('');
   };
   const plain = (text: string) => lower(folded(text));
-  const tokens = (text: string) => split(plain(text));
+  /** The words of each text in the scan that runs now. Text of a page is never kept longer. */
+  let read: Map<string, string[]> | null = null;
+  /** The words of a text, for reading only: a scan gives the same list to every question. */
+  const tokens = (text: string): string[] => {
+    const found = read?.get(text) || split(plain(text));
+    read?.set(text, found);
+    return found;
+  };
   const byKind = (...tables: Table[]) =>
     KINDS.map((kind) => ({ kind, list: phrases(tables.flatMap((table) => table[kind] || [])) }));
   const squash = (text: string) => plain(text).replace(/\s+/g, '');
@@ -354,6 +363,16 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
   const same = (a: string[], b: string[]) => a.length === b.length && at(a, b, 0);
   /** Not "Enter your", not a number. A "type" that is left is a kind of thing (`folded`). */
   const meaning = (all: string[]) => all.filter((word) => !empty(word) || word === 'type');
+  /** The phrases of `weak` by their words with a meaning. */
+  const weakMeaning = weak.flatMap(({ list }) => list.map(meaning));
+  /**
+   * The words that a phrase of these lists begins with. They have hundreds of phrases, and most
+   * labels have none of these words, so none of the phrases either.
+   */
+  const firsts = (list: string[][]) => new Set(list.map((phrase) => phrase[0]));
+  const strongFirst = firsts(strong.flatMap(({ list }) => list));
+  const weakFirst = firsts([...weak.flatMap(({ list }) => list), ...weakMeaning]);
+  const meets = (all: string[], first: Set<string>) => all.some((word) => first.has(word));
   const apart = (text: string) =>
     String(text || '')
       .slice(0, LONGEST)
@@ -565,7 +584,7 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
       }
       return out.hit !== null;
     };
-    for (const { kind, list } of strong) {
+    for (const { kind, list } of meets(all, strongFirst) ? strong : []) {
       for (const phrase of list) {
         for (let i = find(all, phrase); i >= 0; i = find(all, phrase, i + 1))
           if (wants(kind, i, i + phrase.length)) return out;
@@ -741,7 +760,7 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
   };
   /** "Could you share your PIN with me?": a word that counts alone counts where it is asked for. */
   const handedWeak = (all: string[]): Kind | null => {
-    for (const { kind, list } of weak)
+    for (const { kind, list } of meets(all, weakFirst) ? weak : [])
       for (const phrase of list) {
         const i = find(all, phrase);
         if (i < 1) continue;
@@ -776,7 +795,7 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     if (asks) return { kind: asks, weight: 'weak' };
     const forms = wholeForms(text);
     const rest = forms[1];
-    for (const { kind, list } of weak) {
+    for (const { kind, list } of meets(forms[0], weakFirst) ? weak : []) {
       // "Enter your clave de acceso": its own "de" is a word without meaning too.
       if (isOneOf(forms, list) || (rest.length > 0 && list.some((it) => same(rest, meaning(it)))))
         return { kind, weight: 'weak' };
@@ -1109,7 +1128,7 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     const all = meaning(tokens(text.split('\n')[0].replace(/[([（].*?[)\]）]/g, ' ')));
     if (label(text) || all.some((word) => elsewhereNot.has(word))) return false;
     // "Recovery code for this month" and "Date and recovery code" ask for the code.
-    if (weak.some(({ list }) => has(all, list.map(meaning)))) return false;
+    if (has(all, weakMeaning)) return false;
     if (all.some((word) => elsewhereSure.has(word))) return true;
     return (
       all.some((word) => elsewhereWords.has(word)) &&
@@ -1433,5 +1452,13 @@ export function protectedWordRule(words: ProtectedWords): WordRule {
     nameless,
     form: (text) => form(text),
     drawn: (text) => form(text, true),
+    scanning: (scan) => {
+      read = new Map();
+      try {
+        return scan();
+      } finally {
+        read = null;
+      }
+    },
   };
 }
