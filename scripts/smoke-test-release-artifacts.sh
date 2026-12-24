@@ -238,26 +238,26 @@ LINUX_DESKTOP_SMOKE="$ROOT/scripts/smoke-linux-desktop.sh"
 #   (`dpkg -L`, `rpm -ql`), on macOS the whole app bundle;
 # * a size ceiling for `biorouter` and `biorouterd`, which finds a speech model compiled
 #   into a binary with `include_bytes!`. A scan of the binaries cannot: the loader itself
-#   holds the magic. The smallest speech model is 264 MB, so any of them blows the
-#   ceiling. The 885,098 B voice detector does not, and is left to the source test
+#   holds the magic. The smallest speech model is 264 MB, so any of them is far over the
+#   ceiling. The 885,098 B voice detector is not, and is left to the source test
 #   `no_model_is_embedded` in crates/biorouter-dictation, which finds it by its path.
 #
-# Measured for 1.96.1 at 160dc5e27 on 2026-12-22. Linux uses the x64 release
-# binaries from Actions run 50933279286. The Mac baselines are copies of both
-# release builds signed with the packaging entitlements and timestamp. The
-# smoke checks below still measure the actual installed files and signed apps.
-# These sizes include the agent changes, chart worker and SVG rendering and
-# text shaping libraries. Allow 1 MiB for build and signing variation on each
-# target. When other code grows, measure again and document the cause here.
+# Each ceiling is a size measured on 2026-12-23 at commit
+# 54d706721a3612a6d063f31db298328bda844938 (1.96.1) plus 32 MiB. The Mac sizes come from
+# the signed and notarized apps, the Linux ones from the deb and rpm packages GitHub built.
+# The slack is for ordinary growth of the code. A model of 264 MB is still far over every
+# ceiling with it, and a slack of 1 MiB stopped several finished builds, 1.96.1 the latest,
+# only because the code had grown. If a build without a model is larger than a ceiling,
+# measure all six again and write the new commit and date here.
 dictation_size_ceiling() { # <platform> <binary>
-  local slack=1048576
+  local slack=$((32 << 20))
   case "$1/$2" in
-    linux-x64/biorouter) echo $((237862968 + slack)) ;;
-    linux-x64/biorouterd) echo $((229714392 + slack)) ;;
-    darwin-arm64/biorouter) echo $((213813472 + slack)) ;;
-    darwin-arm64/biorouterd) echo $((206170848 + slack)) ;;
-    darwin-x64/biorouter) echo $((225309968 + slack)) ;;
-    darwin-x64/biorouterd) echo $((217371072 + slack)) ;;
+    linux-x64/biorouter) echo $((241754008 + slack)) ;;
+    linux-x64/biorouterd) echo $((232388984 + slack)) ;;
+    darwin-arm64/biorouter) echo $((217074960 + slack)) ;;
+    darwin-arm64/biorouterd) echo $((208182912 + slack)) ;;
+    darwin-x64/biorouter) echo $((228482128 + slack)) ;;
+    darwin-x64/biorouterd) echo $((219587104 + slack)) ;;
     *) die "no dictation size ceiling for $1/$2" ;;
   esac
 }

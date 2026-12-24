@@ -48,8 +48,8 @@ directly. Sessions are persisted in the **data** directory, not the config one:
 ### Capabilities and extensions
 
 Capabilities are the tools compiled into Biorouter. **Developer**, **Biorouter Copilot**, **Biorouter Browser** (desktop app only), **Web & Documents**, **A2UI**, **Code Execution**, **Extension Manager**,
-**Skills**, **Todo**, **Memory**, **Knowledge**, **Workspace Control**, and
-**Application Drafter** are enabled by default. **Chat Recall** is disabled by default.
+**Skills**, **Todo**, **Memory**, **Knowledge**, **Workspace Control**, **Chat Recall**, and
+**Application Drafter** are enabled by default. Saved settings can keep any of them off.
 For new chats, open **Settings → Advanced → New chats start with**. Follow the links there for capabilities controlled on their own pages. For example, use **New chats** on the **Crew** page to set the Crew default. Changing the default leaves existing access grants in place.
 
 User-installed extensions are MCP servers added through `stdio` (external

@@ -386,27 +386,33 @@ impl Provider for OpenRouterProvider {
         let response = match self.api_client.response_get("api/v1/models").await {
             Ok(response) => response,
             Err(e) => {
-                tracing::warn!("Failed to fetch models from OpenRouter API: {}, falling back to manual model entry", e);
+                tracing::warn!(
+                    "Failed to fetch models from OpenRouter API: {}, falling back to manual model entry",
+                    crate::logging::error_kind(&e)
+                );
                 return Ok(None);
             }
         };
 
         // Handle JSON parsing failures gracefully
+        let status = response.status().as_u16();
         let json: serde_json::Value = match response.json().await {
             Ok(json) => json,
             Err(e) => {
-                tracing::warn!("Failed to parse OpenRouter API response as JSON: {}, falling back to manual model entry", e);
+                tracing::warn!(
+                    "Failed to parse OpenRouter API response as JSON: {}, falling back to manual model entry",
+                    crate::logging::request_error(&e)
+                );
                 return Ok(None);
             }
         };
 
         // Check for error in response
-        if let Some(err_obj) = json.get("error") {
-            let msg = err_obj
-                .get("message")
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown error");
-            tracing::warn!("OpenRouter API returned an error: {}", msg);
+        if json.get("error").is_some() {
+            tracing::warn!(
+                "OpenRouter API returned an error: {}",
+                crate::logging::refusal(status, &json)
+            );
             return Ok(None);
         }
 
@@ -655,6 +661,19 @@ mod hosted_refresh_wire_tests {
             model: ModelConfig::new_or_fail(model).with_temperature(Some(0.0)),
             supports_streaming: true,
             name: "openrouter".into(),
+        }
+    }
+
+    #[test]
+    fn a_refused_model_list_is_logged_by_its_status_and_code() {
+        let text = crate::test_tracing::logged_when_the_model_list_is_refused(|host| {
+            provider(host, OPENROUTER_DEFAULT_MODEL)
+        });
+        for line in [
+            "OpenRouter API returned an error: HTTP 403 (code no_access)\n",
+            "Failed to parse OpenRouter API response as JSON: the reply could not be read,",
+        ] {
+            assert!(text.contains(line), "no {line:?} in:\n{text}");
         }
     }
 

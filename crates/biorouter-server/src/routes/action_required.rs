@@ -171,7 +171,8 @@ pub async fn confirm_tool_action(
         "always_allow" => Permission::AlwaysAllow,
         "allow_once" => Permission::AllowOnce,
         "deny" => Permission::DenyOnce,
-        _ => Permission::DenyOnce,
+        // An answer this door does not know refuses the call, and is no person's no.
+        _ => Permission::DenyUnanswered,
     };
 
     // BR-71 Task 36b: two surfaces, ONE pending ask. The escalation card in the

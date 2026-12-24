@@ -54,6 +54,8 @@ export interface Ask {
   server?: string;
   fields: AskField[];
   kind: 'question' | 'form';
+  /** It cannot be sent, only skipped: it needs something Biorouter does not ask for. */
+  skipOnly?: boolean;
 }
 
 /**

@@ -4,6 +4,7 @@ import {
   scanWorkflow as apiScanWorkflow,
 } from '../api';
 import type { WorkflowParameter } from '../api';
+import { errorKind } from '../utils/logText';
 
 // Re-export OpenAPI types with frontend-specific additions
 export type Parameter = WorkflowParameter;
@@ -32,14 +33,12 @@ export async function encodeWorkflow(workflow: Workflow): Promise<string> {
 
     return response.data.deeplink;
   } catch (error) {
-    console.error('Failed to encode workflow:', error);
+    console.error('Failed to encode workflow:', errorKind(error));
     throw error;
   }
 }
 
 export async function decodeWorkflow(deeplink: string): Promise<Workflow> {
-  console.log('Decoding workflow from deeplink:', deeplink);
-
   try {
     const response = await apiDecodeWorkflow({
       body: { deeplink },
@@ -50,13 +49,13 @@ export async function decodeWorkflow(deeplink: string): Promise<Workflow> {
     }
 
     if (!response.data.workflow) {
-      console.error('Decoded workflow is null:', response.data);
+      console.error('Decoded workflow is null');
       throw new Error('Decoded workflow is null');
     }
 
     return response.data.workflow as Workflow;
   } catch (error) {
-    console.error('Failed to decode deeplink:', error);
+    console.error('Failed to decode deeplink:', errorKind(error));
     throw error;
   }
 }
@@ -75,7 +74,7 @@ export async function scanWorkflow(
 
     return response.data;
   } catch (error) {
-    console.error('Failed to scan workflow:', error);
+    console.error('Failed to scan workflow:', errorKind(error));
     throw error;
   }
 }

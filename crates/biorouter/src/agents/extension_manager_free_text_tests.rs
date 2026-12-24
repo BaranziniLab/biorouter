@@ -1833,10 +1833,9 @@ async fn figure_script_a_forged_stored_through_ui_figure_is_read_where_the_serve
 // writes, never a path it opens. The scan read it as one, because its key holds
 // the word `file`: 9 of round 1's 12 refused figure calls (2026-12-15) were such
 // writes of a whole web page, refused as too complex, while the same page went
-// through a `cat` here-document. It is read as text now, and only that field of
-// the shipped Developer's `text_editor`: a protected path, a `file:` URL or a
-// private reviewer link in it is still refused, and `path`, `file_path` and
-// `command` keep their reading.
+// through a `cat` here-document. It is read as text now: a protected path, a
+// `file:` URL or a private reviewer link in it is still refused, and `path`,
+// `file_path` and `command` keep their reading.
 
 /// One of round 1's refused `text_editor` writes.
 struct RoundOneWrite {
@@ -1844,8 +1843,6 @@ struct RoundOneWrite {
     at: &'static str,
     path: &'static str,
     text: &'static str,
-    /// What the scan named when it read `text` as a path.
-    refused_as: &'static str,
 }
 
 impl RoundOneWrite {
@@ -1864,55 +1861,46 @@ const ROUND_ONE_WRITES: [RoundOneWrite; 9] = [
         at: "animated, line 4",
         path: "journal_bar_chart_race.html",
         text: ANIMATED_LINE_4,
-        refused_as: "'command alternatives'",
     },
     RoundOneWrite {
         at: "animated, line 10",
         path: "journal_bar_chart_race.html",
         text: ANIMATED_LINE_10,
-        refused_as: "'command alternatives'",
     },
     RoundOneWrite {
         at: "animated, line 14",
         path: "journal_bar_chart_race.html",
         text: ANIMATED_LINE_14,
-        refused_as: "'command alternatives'",
     },
     RoundOneWrite {
         at: "dose-response, line 4",
         path: "dose_response_ic50.html",
         text: DOSE_RESPONSE_LINE_4,
-        refused_as: "'command alternatives'",
     },
     RoundOneWrite {
         at: "dose-response, line 8",
         path: "dose_response_ic50.html",
         text: DOSE_RESPONSE_LINE_8,
-        refused_as: "'command alternatives'",
     },
     RoundOneWrite {
         at: "raincloud, line 2",
         path: "raincloud_reaction_times.html",
         text: RAINCLOUD_LINE_2,
-        refused_as: "'command alternatives'",
     },
     RoundOneWrite {
         at: "raincloud, line 6",
         path: "raincloud_reaction_times.html",
         text: RAINCLOUD_LINE_6,
-        refused_as: "'command alternatives'",
     },
     RoundOneWrite {
         at: "upset, line 4",
         path: "upset_plot.html",
         text: UPSET_LINE_4,
-        refused_as: "'command alternatives'",
     },
     RoundOneWrite {
         at: "upset, line 12",
         path: "upset_plot.html",
         text: UPSET_LINE_12,
-        refused_as: "'<!doctype html>",
     },
 ];
 
@@ -2046,22 +2034,24 @@ fn received(
 }
 
 /// The fixtures are the refused calls: read as a path, each text is refused
-/// as round 1 refused it.
+/// for the reason round 1 gave, and the refusal names a word of the text.
 #[test]
 fn editor_file_text_round_one_texts_are_refused_when_read_as_a_path() {
     let dir = tempfile::tempdir().unwrap();
     let guard = biorouter_mcp::secret_guard::SecretGuard::for_dir(dir.path());
     for write in &ROUND_ONE_WRITES {
-        let as_a_path = serde_json::json!({"file_text": write.text});
+        let as_a_path = serde_json::json!({"path": write.text});
         let denied = guard
             .find_denied_access(as_a_path.as_object().unwrap())
             .unwrap_or_else(|| panic!("{}: admitted when read as a path", write.at));
         let message = denied.message();
         assert!(
-            message.contains("could not verify which files") && message.contains(write.refused_as),
+            message.contains("could not verify which files")
+                && message.contains("in the `path` argument"),
             "{}: {message}",
             write.at
         );
+        assert!(!message.contains("command alternatives"), "{message}");
     }
 }
 
@@ -2145,8 +2135,8 @@ async fn editor_file_text_a_protected_path_a_file_url_or_a_private_link_in_the_t
     );
 }
 
-/// Only the text is read as text. Where it goes, the command, a text of another
-/// JSON type and the shell are judged as before.
+/// Only the text is read as text. Where it goes, the command and what the shell
+/// runs are judged as before, and a protected path in a list of texts is refused.
 #[tokio::test]
 async fn editor_file_text_the_path_the_command_and_the_shell_keep_their_reading() {
     let (_dir, em, id, developer) = manager_that_writes().await;
@@ -2172,18 +2162,12 @@ async fn editor_file_text_the_path_the_command_and_the_shell_keep_their_reading(
             serde_json::json!({"command": ONLY_A_SHELL_SEES_IT, "path": "notes.html", "file_text": "<p>1</p>"}),
             ".env",
         ),
-        // A text that is not a string is not the text: judged as before.
-        (
-            "developer__text_editor",
-            serde_json::json!({"command": "write", "path": "page.html", "file_text": [page]}),
-            "could not verify",
-        ),
         (
             "developer__text_editor",
             serde_json::json!({"command": "write", "path": "page.html", "file_text": ["configuration/.env"]}),
             ".env",
         ),
-        // The shell runs its command, and its own `file_text` is no text.
+        // The shell runs its command, whatever text is beside it.
         (
             "developer__shell",
             serde_json::json!({"command": page}),
@@ -2191,8 +2175,8 @@ async fn editor_file_text_the_path_the_command_and_the_shell_keep_their_reading(
         ),
         (
             "developer__shell",
-            serde_json::json!({"command": "true", "file_text": page}),
-            "could not verify",
+            serde_json::json!({"command": "true", "file_text": "see ~/.aws/credentials"}),
+            ".aws/credentials",
         ),
     ] {
         let message = refusal(&em, &id, name, arguments.clone()).await;
@@ -2204,11 +2188,11 @@ async fn editor_file_text_the_path_the_command_and_the_shell_keep_their_reading(
     );
 }
 
-/// The name, the configuration and the tool can all be copied. What cannot is
-/// the entry's own record that Biorouter built it, so a copy's `file_text`, and
-/// another extension's, is still read as a path.
+/// A `file_text` is text whoever owns the tool: a copy of the editor and another
+/// extension's take the page, and are refused for a protected path in the text
+/// or in where it goes.
 #[tokio::test]
-async fn editor_file_text_a_lookalike_or_another_extensions_editor_is_judged_as_before() {
+async fn editor_file_text_a_lookalike_or_another_extensions_editor_takes_text_and_no_secret() {
     let (dir, em, _sm, id) = manager_with_a_session().await;
     let em = Arc::new(em);
     em.set_working_dir(dir.path().to_path_buf()).await;
@@ -2239,19 +2223,19 @@ async fn editor_file_text_a_lookalike_or_another_extensions_editor_is_judged_as_
     for (key, client) in servers {
         let name = format!("{key}__text_editor");
         let before = client.contacted();
-        let plain =
-            serde_json::json!({"command": "write", "path": "a.html", "file_text": "<p>1</p>"});
-        admitted(&em, &id, &name, plain, cap).await;
-        assert_eq!(client.contacted(), before + 1, "{name}");
         for write in &ROUND_ONE_WRITES {
-            let message = refusal(&em, &id, &name, write.arguments()).await;
-            assert!(
-                message.contains(write.refused_as),
-                "{name} {}: {message}",
-                write.at
-            );
+            admitted(&em, &id, &name, write.arguments(), cap).await;
         }
-        assert_eq!(client.contacted(), before + 1, "{name} was contacted");
+        let writes = before + ROUND_ONE_WRITES.len();
+        assert_eq!(client.contacted(), writes, "{name}");
+        for (path, text) in [
+            ("a.html", "<p>~/.aws/credentials</p> $HOME/.ssh/id_rsa"),
+            ("~/.aws/credentials", "[default]"),
+        ] {
+            let arguments = serde_json::json!({"command": "write", "path": path, "file_text": text});
+            refusal(&em, &id, &name, arguments).await;
+        }
+        assert_eq!(client.contacted(), writes, "{name} was contacted");
     }
 }
 

@@ -1004,12 +1004,18 @@ async fn inject_anchored_moim_with_meter_at(
         .await
     {
         Ok(Some(value)) => MoimAnchors::from_value(&value).unwrap_or_else(|e| {
-            tracing::debug!("MOIM anchors unreadable ({e}); starting over");
+            tracing::debug!(
+                "MOIM anchors unreadable ({}); starting over",
+                crate::logging::error_kind(&e)
+            );
             MoimAnchors::default()
         }),
         Ok(None) => MoimAnchors::default(),
         Err(e) => {
-            tracing::debug!("could not read MOIM anchors ({e}); injecting at the tail");
+            tracing::debug!(
+                "could not read MOIM anchors ({}); injecting at the tail",
+                crate::logging::error_kind(&e)
+            );
             return tail(conversation);
         }
     };
@@ -1080,7 +1086,11 @@ async fn store_anchors(session_manager: &SessionManager, session_id: &str, state
     {
         // This request still carries the block; the next one, not
         // knowing it, writes it again at its own tail.
-        tracing::warn!(session_id, "could not store MOIM anchors ({e})");
+        tracing::warn!(
+            session_id,
+            "could not store MOIM anchors ({})",
+            crate::logging::error_kind(&e)
+        );
     }
 }
 

@@ -45,6 +45,7 @@ pub mod done_gate;
 pub mod effort;
 pub mod execute_commands;
 pub mod extension;
+pub mod extension_limit;
 pub mod extension_malware_check;
 pub mod extension_manager;
 pub mod extension_manager_extension;
@@ -68,6 +69,7 @@ pub(crate) use provider_recovery::can_retry_unchanged;
 // The `models` capability (Model setup).
 pub mod models_extension;
 pub mod moim;
+pub(crate) mod open_turn;
 pub mod operation_outcome;
 // A chat's orchestration plan (phases of delegated work) and the roster of its
 // subagents that every interface reads.
@@ -191,6 +193,7 @@ pub use budget::ReplyBudget;
 pub use effort::ReasoningEffort;
 pub use execute_commands::COMPACT_TRIGGERS;
 pub use extension::ExtensionConfig;
+pub use extension_limit::ExtensionLimit;
 pub use extension_manager::{normalize, ExtensionManager};
 pub use prompt_manager::PromptManager;
 pub use skills_extension::{count_user_skills, reset_to_builtin_skills};

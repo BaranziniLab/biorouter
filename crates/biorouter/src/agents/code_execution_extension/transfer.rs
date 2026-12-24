@@ -14,7 +14,7 @@ use crate::agents::operation_outcome::{
     OperationError, OperationOutcome, OperationStatus, OPERATION_META_KEY,
 };
 use crate::permission::tool_risk::{grade_annotations, ToolRisk};
-use crate::privacy::CallCapability;
+use crate::privacy::{CallCapability, ProviderTier};
 use crate::tool_monitor::jobs::{self, LocalKind};
 use biorouter_mcp::active_work::JobOutcome;
 use rmcp::model::{CallToolRequestParams, CallToolResult, Content, JsonObject, Meta};
@@ -343,6 +343,7 @@ impl Progress {
         session: &str,
         incarnation: i64,
         id: Uuid,
+        started_on: ProviderTier,
         creating: CancellationToken,
     ) -> CallToolResult {
         let job_id = id.to_string();
@@ -352,8 +353,8 @@ impl Progress {
                 session,
                 &job_id,
                 incarnation,
-                LocalKind::Transfer,
-                "CSV transfer",
+                (LocalKind::Transfer, "CSV transfer"),
+                started_on,
                 creating,
                 &mut result,
             )
@@ -1132,7 +1133,7 @@ impl CodeExecutionClient {
                     Ok(Some(prior)) if prior.binding == binding => {
                         prior
                             .progress
-                            .start_result(session, incarnation, id, turn)
+                            .start_result(session, incarnation, id, cap.tier(), turn)
                             .await
                     }
                     _ => rejected(),
@@ -1195,7 +1196,9 @@ impl CodeExecutionClient {
             stop.cancel();
             finish_transfer(&mut record, result, &sessions, incarnation, reservation).await;
         });
-        initial.start_result(session, incarnation, id, turn).await
+        initial
+            .start_result(session, incarnation, id, cap.tier(), turn)
+            .await
     }
 }
 
@@ -1637,7 +1640,13 @@ mod tests {
             receipt: None,
         };
         let result = progress
-            .start_result("fixture-transfer-session", 1, id, CancellationToken::new())
+            .start_result(
+                "fixture-transfer-session",
+                1,
+                id,
+                ProviderTier::Public,
+                CancellationToken::new(),
+            )
             .await;
         assert_eq!(
             result.structured_content,
@@ -1824,7 +1833,17 @@ mod tests {
         assert_eq!(terminal.progress.status, OperationStatus::Cancelled);
         assert_eq!(terminal.binding.operation_id, id);
         assert!(terminal.retained_slot.is_none());
-        assert!(reserve_partial(&sessions, other, Some(slot)).is_ok());
+        // A process another test starts can hold a copy of the lock for a moment, so
+        // the slot is asked for until it is free.
+        let mut released = false;
+        for _ in 0..200 {
+            released = reserve_partial(&sessions, other, Some(slot)).is_ok();
+            if released {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(released);
         crate::folder_access::FolderAccessManager::global().end_session(&session.id);
     }
 

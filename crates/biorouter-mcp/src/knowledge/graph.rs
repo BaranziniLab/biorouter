@@ -1031,8 +1031,9 @@ pub fn read_cache(kb_root: &Path) -> Result<Option<Graph>> {
         Ok(revision) => revision,
         Err(error) => {
             tracing::warn!(
-                "knowledge: cannot establish the durable revision for cache {}: {error:#}",
-                path.display()
+                "knowledge: cannot establish the durable revision for cache {}: {}",
+                path.display(),
+                crate::log_text::error_kind(&error)
             );
             return Ok(None);
         }
@@ -1066,8 +1067,9 @@ pub fn read_cache(kb_root: &Path) -> Result<Option<Graph>> {
             // Includes every cache written before the envelope existed: those
             // files are a bare `Graph` object with no `version` key.
             tracing::info!(
-                "knowledge: graph cache at {} is not in a shape this build reads, re-deriving: {e}",
-                path.display()
+                "knowledge: graph cache at {} is not in a shape this build reads, re-deriving: {}",
+                path.display(),
+                crate::log_text::json_error(&e)
             );
             Ok(None)
         }
@@ -3098,5 +3100,14 @@ A platform trial.
         assert!(!find_edge(&g, "molecules:tocilizumab", "concepts:covid-19")
             .quantitative
             .is_empty());
+    }
+
+    #[test]
+    fn a_cache_of_another_shape_stays_out_of_the_log() {
+        let (_d, kb) = build_sample();
+        overwrite_cache_file(&kb, "\"zebraword\"");
+        crate::test_tracing::unmarked(&["is not in a shape this build reads"], || {
+            assert!(read_cache(&kb).unwrap().is_none());
+        });
     }
 }

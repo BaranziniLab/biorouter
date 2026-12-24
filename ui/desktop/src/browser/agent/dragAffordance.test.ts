@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { markDragAffordances, textOf, type DragDomNode } from './dragAffordance';
+import { markDragAffordances, shortMark, textOf, type DragDomNode } from './dragAffordance';
 
 /**
  * AD-17: which elements the snapshot gives drag references to. The trees are built the way the
@@ -53,6 +53,23 @@ const li = (text: string, extra: Partial<Spec> = {}): Spec => ({
 });
 
 describe('markDragAffordances', () => {
+  it('keeps the words of an item and of the row of a grip whole until they are shown', () => {
+    // A value the page repeats in them is taken out first, and is found only as a whole.
+    const words = 'Copied for the night shift, '.repeat(6).trim();
+    const page = tree({
+      tag: 'body',
+      children: [
+        li(words, { attributes: { draggable: 'true' } }),
+        { tag: 'div', children: [{ tag: 'i', attributes: { draggable: 'true' } }, words] },
+      ],
+    });
+    const [item, grip] = [...page.marks().values()];
+    expect(item).toEqual({ text: words });
+    expect(grip).toEqual({ text: '', context: words });
+    expect(shortMark(item)).toEqual({ text: `${words.slice(0, 79)}…` });
+    expect(shortMark(grip)).toEqual({ text: '', context: `${words.slice(0, 39)}…` });
+  });
+
   it('takes the items of a list whose cursor is inherited, not the list or their insides', () => {
     const page = tree({
       tag: 'body',

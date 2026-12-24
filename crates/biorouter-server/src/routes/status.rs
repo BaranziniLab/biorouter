@@ -3,9 +3,12 @@ use axum::extract::State;
 use axum::http::HeaderValue;
 use axum::response::{IntoResponse, Response};
 use axum::{extract::Path, http::StatusCode, routing::get, Json, Router};
-use biorouter::session::{generate_diagnostics, get_system_info, SystemInfo};
+use biorouter::privacy::ProviderTier;
+use biorouter::session::session_manager::{ExportDecision, SessionManager, CREW_EXPORT_REFUSAL};
+use biorouter::session::{generate_diagnostics, get_system_info, DiagnosticsScope, SystemInfo};
 use std::sync::Arc;
 
+use crate::auth::is_user_action;
 use crate::state::AppState;
 
 #[utoipa::path(get, path = "/status",
@@ -63,7 +66,13 @@ async fn diagnostics(
         // see `refusal_body`.
         return (refusal.status, refusal_body(refusal, &session_id)).into_response();
     }
-    match generate_diagnostics(state.session_manager(), &session_id).await {
+    let scope = bundle_scope(
+        state.session_manager(),
+        &session_id,
+        is_user_action(&headers),
+    )
+    .await;
+    match generate_diagnostics(state.session_manager(), &session_id, scope).await {
         Ok(zip_data) => {
             let filename = format!("attachment; filename=\"diagnostics_{}.zip\"", session_id);
             let Ok(disposition) = HeaderValue::from_str(&filename) else {
@@ -96,7 +105,8 @@ async fn diagnostics(
         Err(error) => {
             tracing::error!(
                 session_id = %session_id,
-                "failed to generate the diagnostics bundle: {error:#}"
+                "failed to generate the diagnostics bundle: {}",
+                biorouter::logging::error_kind(&error)
             );
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -106,6 +116,53 @@ async fn diagnostics(
         }
     }
 }
+
+/// How much of the chat's own text the bundle holds for this caller.
+///
+/// The person at the desktop app gets all of it: `proven` is their proof, the
+/// one the app sends with this request.
+///
+/// `session_reach` also admits a caller that states a private model, which is
+/// the right answer for reading a private chat and not for writing one to a
+/// file. `biorouter session diagnostics` asks this computer's sign-in for that,
+/// and this route cannot raise one for a caller it cannot tell from a program.
+/// So such a caller gets [`SessionManager::authorize_export`]'s answer for
+/// someone who has not signed in: a public chat in full, and for a private one
+/// a report without the chat.
+async fn bundle_scope(
+    session_manager: &SessionManager,
+    session_id: &str,
+    proven: bool,
+) -> DiagnosticsScope {
+    if proven {
+        return DiagnosticsScope::Everything;
+    }
+    let decision = session_manager
+        .authorize_export(session_id, ProviderTier::Private, None)
+        .await;
+    match decision {
+        Ok(ExportDecision::Unrestricted | ExportDecision::Authorized) => DiagnosticsScope::TheChat,
+        Ok(ExportDecision::CrewContext) => {
+            DiagnosticsScope::WithoutTheChat(CREW_EXPORT_REFUSAL.to_string())
+        }
+        Ok(
+            ExportDecision::CapabilityRequired
+            | ExportDecision::SystemAuthenticationRequired
+            | ExportDecision::SessionNotFound,
+        ) => DiagnosticsScope::WithoutTheChat(format!(
+            "The chat was left out because it is private; to include it, use Diagnostics in the \
+             Biorouter desktop app, or run `biorouter session diagnostics --session-id {}` with \
+             a private model and approve this computer's sign-in.",
+            quoted_session_id(session_id)
+        )),
+        Err(error) => DiagnosticsScope::WithoutTheChat(format!(
+            "The chat was left out because Biorouter could not check whether it is private \
+             ({}).",
+            biorouter::logging::error_kind(&error)
+        )),
+    }
+}
+
 /// The refusal this route sends, which is the shared constant plus — on the
 /// keyless arm only — the command that actually works where the reader is.
 ///
@@ -120,9 +177,11 @@ async fn diagnostics(
 ///
 /// There is a path, and it needs neither the daemon nor a key:
 /// `biorouter session diagnostics --session-id <id>` calls the same
-/// `generate_diagnostics` this handler does, against the session store on disk,
-/// with no reach gate in front of it. Naming it turns a dead end into a
-/// one-line instruction.
+/// `generate_diagnostics` this handler does, against the session store on disk.
+/// It always writes a report. A private chat is in it only when the terminal
+/// runs a private model and the person approves this computer's sign-in, which
+/// is a way to tell a person that a keyless daemon does not have. Naming the
+/// command turns a dead end into a one-line instruction.
 ///
 /// ## ⚠ OPERATOR DECISION OUTSTANDING — who is actually reading this
 ///
@@ -148,10 +207,10 @@ async fn diagnostics(
 /// are read by models. A refusal that hands the reader a working command is the
 /// opposite move on the adjacent arm.
 ///
-/// Under this project's own model the capability is unchanged: the CLI path is
-/// ungated by design, the session store is an ordinary directory, and privacy
-/// here is a barrier against *mistakes*, not against a determined path. So this
-/// converts a stop sign into a signpost without moving the wall. Two mitigations
+/// Under this project's own model the capability is unchanged: the command asks
+/// the export gate for itself, and privacy here is a barrier against
+/// *mistakes*, not against a determined path. So this converts a stop sign into
+/// a signpost without moving the wall. Two mitigations
 /// are in place and a third question is open:
 ///
 /// 1. The sentence is addressed to the human and asks the reader to *ask* them,
@@ -207,10 +266,10 @@ fn refusal_body(
     format!(
         "{}\n\nFor this bundle there is a way that does not need the desktop app. Ask the person \
          at the keyboard to run this in a terminal on the machine running this daemon:\n\n    \
-         biorouter session diagnostics --session-id {}\n\nIt reads the session store on disk \
-         directly — no daemon, no user-action key — so it works for a private chat and writes \
-         the same zip this route would have returned. Do not retry this request as you are; it \
-         will be refused again.",
+         biorouter session diagnostics --session-id {}\n\nIt reads the session store on disk and \
+         needs no daemon. If the chat is private, the report includes it only with a private \
+         model and this computer's sign-in, and leaves it out otherwise. Do not retry this \
+         request as you are; it will be refused again.",
         refusal.message,
         quoted_session_id(session_id),
     )

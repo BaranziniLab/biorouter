@@ -70,6 +70,12 @@ const MODE_DOORS: &[Site] = &[
         why: "an approval mode the settings capability applied moves the calling chat at once \
               (decision O-4); other open chats keep theirs",
     },
+    Site {
+        file: "crates/biorouter-acp/src/server.rs",
+        function: "agent_for_turn",
+        why: "an idle ACP chat closed its agent; the one its next turn builds takes the mode \
+              the chat had, before it runs anything",
+    },
 ];
 
 /// Every shipped construction of a judge of an agent's calls outside the reply

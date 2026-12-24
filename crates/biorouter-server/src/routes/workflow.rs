@@ -302,7 +302,10 @@ async fn workflow_from_session(
             {
                 Ok(enrichment) => enrichment,
                 Err(err) => {
-                    tracing::error!("Failed to enrich the generated workflow: {}", err);
+                    tracing::error!(
+                        "Failed to enrich the generated workflow: {}",
+                        biorouter::logging::error_kind(&err)
+                    );
                     return Err(StatusCode::INTERNAL_SERVER_ERROR);
                 }
             };
@@ -314,7 +317,10 @@ async fn workflow_from_session(
             }))
         }
         Err(e) => {
-            tracing::error!("Error details: {:?}", e);
+            tracing::error!(
+                "Failed to create a workflow: {}",
+                biorouter::logging::error_kind(&e)
+            );
             let error_response = CreateWorkflowResponse {
                 workflow: None,
                 error: Some(format!("Failed to create workflow: {}", e)),
@@ -340,7 +346,10 @@ async fn encode_workflow(
     match workflow_deeplink::encode(&request.workflow) {
         Ok(encoded) => Ok(Json(EncodeWorkflowResponse { deeplink: encoded })),
         Err(err) => {
-            tracing::error!("Failed to encode workflow: {}", err);
+            tracing::error!(
+                "Failed to encode workflow: {}",
+                biorouter::logging::json_error(&err)
+            );
             Err(StatusCode::BAD_REQUEST)
         }
     }
@@ -364,8 +373,9 @@ async fn decode_workflow(
             Ok(_) => Ok(Json(DecodeWorkflowResponse { workflow })),
             Err(WorkflowValidationError { status, .. }) => Err(status),
         },
-        Err(err) => {
-            tracing::error!("Failed to decode deeplink: {}", err);
+        Err(_) => {
+            // Its text can quote the workflow in the link.
+            tracing::error!("Failed to decode a workflow deeplink");
             Err(StatusCode::BAD_REQUEST)
         }
     }
@@ -444,7 +454,11 @@ async fn delete_workflow(
     use axum::response::IntoResponse;
 
     let delete_error = |err: anyhow::Error| {
-        tracing::error!("Failed to delete workflow {}: {}", request.id, err);
+        tracing::error!(
+            "Failed to delete workflow {}: {}",
+            request.id,
+            biorouter::logging::error_kind(&err)
+        );
         if err.to_string().contains("not found") {
             StatusCode::NOT_FOUND.into_response()
         } else {
@@ -524,6 +538,7 @@ async fn schedule_workflow(
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         });
     let admission = crate::routes::session_reach::schedule_reach(
         state.session_manager(),
@@ -576,7 +591,10 @@ async fn set_workflow_slash_command(
             {
                 StatusCode::BAD_REQUEST
             } else {
-                tracing::error!("Failed to set slash command: {}", e);
+                tracing::error!(
+                    "Failed to set slash command: {}",
+                    biorouter::logging::error_kind(&e)
+                );
                 StatusCode::INTERNAL_SERVER_ERROR
             };
             Err((status, e.to_string()))
@@ -771,6 +789,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }
     }
 
@@ -1023,5 +1042,28 @@ mod tests {
             "{}",
             refusal.message
         );
+    }
+
+    /// The refusal of a link, or of a workflow, can quote what the workflow says.
+    #[test]
+    fn a_refused_workflow_stays_out_of_the_log() {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use biorouter_mcp::test_tracing::{unmarked, unmarked_after};
+
+        let deeplink = URL_SAFE_NO_PAD.encode(r#"{"title": "t", "settings": "zebraword"}"#);
+        let decoded = decode_workflow(Json(DecodeWorkflowRequest { deeplink }));
+        let refused = unmarked_after(&["Failed to decode a workflow deeplink"], decoded);
+        assert_eq!(refused.err(), Some(StatusCode::BAD_REQUEST));
+
+        let workflow = Workflow::from_content(
+            "title: t\ndescription: d\nprompt: p\nparameters:\n  - key: zebraword\n    \
+             input_type: string\n    requirement: required\n    description: d\n",
+        )
+        .unwrap();
+        let refused = unmarked(&["Workflow validation failed"], || {
+            validate_workflow(&workflow)
+        });
+        let message = refused.err().unwrap().message;
+        assert!(message.contains("zebraword"), "{message}");
     }
 }

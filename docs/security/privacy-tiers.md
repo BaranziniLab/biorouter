@@ -133,8 +133,34 @@ this section is the ledger.
     private model. Independent QA measured the gap each closes: with only the secret, re-time a
     schedule made from a public chat, delete that chat, and the next tick started a private chat
     on the default model; and, against the first repair, the same with the re-time left out.
+    The other direction is held too (2026-12-22), for a schedule made in a chat. A run of one that
+    belongs to private work never starts on a public model by itself: the chat it was made from is
+    private, or that chat is gone and the last standing recorded is `Some(true)`, or one of its
+    earlier runs is a private chat, or the store cannot say (`scheduler::private_work_refusal`). A
+    schedule no chat made is not held to this, whatever its earlier runs were
+    (`scheduler::belongs_to_private_work`): it runs on the default model, as before. The run is
+    refused before a provider is built, and again of the built one before a chat exists. The person
+    decides otherwise on the Scheduler page, by pausing the schedule and resuming it, or by saving it
+    with **Edit** where that dialog can show its time. The resume and the save, on the user-action
+    proof alone, record `ScheduledJob::accepted_public_model`, and only when the last run was refused
+    for this and the next one would be refused for it too (`scheduler::waits_for_the_person`). Before
+    that refusal nothing has told the person that private work would use a public model, so a resume
+    or a new time then records nothing. Nor does one after either of the two refusals above, which
+    are about a private model: it clears that refusal and records the standing. If the schedule
+    belongs to private work and its next run would use a public model, that run is refused for this,
+    and the resume or save after that decides, so two are enough. Run now, `/schedule resume`, an
+    approval card and a stated private capability record nothing. A `/schedule run` that is refused
+    leaves the reason on the schedule as a refused run does, so the press answers that one too. A
+    row without the field, from an older file or an older program, decides nothing, so its runs are
+    refused. A public schedule whose chat is gone keeps running, unless a person or a private chat
+    last set it going while that chat was there: the record is then `Some(true)`, nothing left says
+    that the chat was public, and its runs wait for the same decision. Set going after the chat is
+    gone, a schedule that runs on a public model gets no such record, so the resume does not stop it
+    (`Scheduler::reach_to_record`). The exception is a provider that ships private and is set to a
+    public model, such as an Ollama cloud model: the first refusal goes by the provider's name, so
+    the record is written, the next run is refused for this, and a second resume or save lets it go.
     ⚠ The daemon follows `schedule.json`, which a chat's shell can write, so the file remains a way
-    around these routes, the recorded standing included.
+    around these routes, the recorded standing and that decision included.
   - **The `/schedule` and `/loop` commands** answer to the same definition, with the chat they are
     typed into as the caller (2026-09-14). `Agent::reply` runs a slash command before any model
     call, and a public chat accepts a message from anything holding the secret, so the commands
@@ -145,7 +171,12 @@ this section is the ledger.
     what `schedule_reach` now asks, so the two doors cannot drift. `/loop stop all` leaves the rest
     and says how many; `/schedule sessions` lists only the runs that chat could list. A refused
     tick no longer counts toward a `/loop`'s run limit, and `/schedule run` says a run was refused
-    rather than that it started.
+    rather than that it started. Since 1.96.1 a chat that is not on a private model is not told about
+    private schedules either. Its `/schedule` and `/loop` lists and `manage_schedule`'s `list` leave
+    out every schedule whose work is not public and always end by saying so, and `inspect` answers
+    such a schedule as an unknown id. Its agent can still ask to run, pause, resume, stop or delete
+    one by id, and a person still approves that on a card, but the answer does not say what came of
+    it (`schedule_tool::outcome_withheld`). The Scheduler page shows it.
   - **Restoring a chat that records no model** onto the configured default (`POST /agent/restart`,
     `POST /agent/update_working_dir`, a workspace turn injected into a cold chat) is a first bind,
     and follows `POST /agent/start`'s rule (2026-09-14): a private default needs the user-action
@@ -643,6 +674,36 @@ this section is the ledger.
   thing it watches is refactored out of that file, and it cannot tell that case from the
   regression it was written to catch. Whoever finishes that refactor owes the scan a new anchor.
 
+  **WRITE also asks what the target would run with (1.96.1).** The stored mark is raised by a
+  private model's first turn, not when the model is chosen, so a chat can be marked public while
+  its next turn would have private capability. For a caller that can reach only public work,
+  `refuse_unless_writable` also asks `privacy::next_turn::next_turn_is_public` and refuses such a
+  chat in the same sentence, before anything starts or is stored: the live binding counts, else the
+  model the row records, else the configured default, and no answer is a refusal. A chat a
+  confirmed decision model made public (DR-33) and a public chat's own subagent stay in reach,
+  because their turns run with public capability. `WorkspaceServices::start_detached_turn` takes
+  the caller's reach as a required argument and the daemon asks again with the turn lock held; the
+  limit then travels with the turn to Gate B, which ends it if the model has become private.
+  `workspace_send_prompt` with `wait` asks both questions about the target again before it returns
+  an answer, and `workspace_watch` asks about the stored mark again before it reports. A private
+  caller, and any caller with tiers off, is unchanged.
+
+  **Two more doors that start a turn ask the same question (1.96.1).** `POST /reply` asks
+  `routes::session_reach::new_turn_reach` of every new turn, before it writes, queues or locks anything:
+  a caller with neither the user-action proof nor a private capability gets a private chat's answer
+  when the turn would run on a private model, and a turn it may start carries the same limit to
+  Gate B. A turn's stream asks `session_reach` again before it hands anything over, to the request
+  that started the turn and to one that follows it, as `GET /sessions/{id}/events` does. A chat's
+  own finished job or job watch wakes it on the tier of the call that started that work
+  (`DetachedTurnReach::OwnChat(tier)`, `WatchHost::may_wake`), recorded with the job and in the
+  saved watch. A record with no tier reads as public. Work that may not wake the chat starts no
+  turn, steers none and adds nothing the model reads, and the person gets one notice
+  ([waiting on jobs](../agent-loop/waiting-on-jobs.md#get-a-finish-note)).
+
+  Unchanged by this: the HTTP routes that change a chat's model, tools or folder, or restart it,
+  without starting a turn. They judge the stored mark, and some share their gate with Stop on a
+  daemon that holds no key (SD-11), so they are a decision of their own.
+
   **Still open:**
 
   1. ~~**§7's WRITE row is implemented nowhere, so every wired write enforces VIS only.**~~
@@ -655,23 +716,21 @@ this section is the ledger.
      and never had). Widening the write rule is what settled the operator decision that had been
      outstanding against it: the public targets a private caller can reach are no longer only the
      ones it spawned itself, so the disclosure went from nice-to-have to load-bearing.
-  2. **`workspace_open { new: … }` implements none of §8.2's spawn matrix, and `new.prompt`
-     is now the sharpest edge of it.** A new session is minted PUBLIC (the schema default), so
-     a private-capability caller passing `new: { prompt: … }` puts private-origin text in front
-     of a public model with no first-crossing approval — the disclosure covers
-     `workspace_send_prompt` and `workspace_set_tools`, both of which name an existing
-     `session_id`, and a session that does not exist yet has no (caller, target) pair to key on.
-     `workspace_open` is not in the delegation tier's injected tool list, so this needs the
-     explicit Workspace Control opt-in.
+  2. **`workspace_open { new: … }` answers §8.2's spawn matrix for the prompt it carries, and not
+     for a chat opened without one.** Both directions of a seeded new chat are now asked about.
+     A private caller passing `new: { prompt: … }` raises the first-crossing approval showing the
+     text: `workspace_inspector`'s crossing check treats the call as a crossing outright, because
+     its target does not exist yet, and `record_new_session_crossing` records the pair once the
+     turn has started. Since 1.96.1 a public caller's `new.prompt` is refused, before the chat is
+     made, when the configured default model is private. The extensions it names are gated too
+     (above).
 
-     The older half of this item stands unchanged. §7's last row defers that form to §8.2. The extension dimension is now gated (above), but the **model** dimension
-     is not: `open_new_session` creates the session through `WorkspaceServices::start_session`,
-     which takes no capability and binds the machine default provider, and then optionally seeds it
-     with a detached turn carrying prompt text the model wrote. §8.2's hard refusal (public parent,
-     private child) and its approval (private parent, public child) live in `subagent_tool.rs` and
-     are reached only by the `subagent` tool. This is the exact route DR-19's own refusal names —
-     *"they can start a new chat on it and give it the task directly"* — with the model, rather than
-     the user, taking it.
+     What stays open is the form with **no prompt**: `open_new_session` creates the chat through
+     `WorkspaceServices::start_session`, which takes no capability and binds the machine default, so
+     a public caller can still open an empty chat on a private default. It can start no turn in that
+     chat, change it or steer it, because each of those is judged as above. The model a new chat
+     gets is the configured default whatever the caller's own model is; only the `subagent` tool
+     chooses a child's model, under §8.2's refusal and approval in `subagent_tool.rs`.
   3. **DR-16's upward capability raise was HTTP-only. Both model-facing halves are now closed —
      as refusals, not as proof checks.** ⚠ **This item asserted the opposite until 2026-09-12 and
      was, by then, wrong twice over**; it is kept rather than deleted because the *shape* of the
@@ -1560,6 +1619,21 @@ private-leader/public-worker arrangement R2 names. But the prompt text *is* priv
 crossing into a public model, so the first `workspace_send_prompt` / `workspace_set_tools` from a
 given caller into a given public target raises an approval showing the exact payload.
 
+Until Biorouter restarts, later writes from that caller into that target are not shown, except into
+a subagent the caller started while it was public, where every write asks
+(`crossing::needs_disclosure_to`).
+
+The message does not say which private chat sent it. A chat's title is written from its contents, so
+a private sender's title and id stay out of a message to a chat that is not private: out of its
+text, its stored provenance and the notice on the target's tab
+(`WorkspaceClient::caller_provenance`). The notices that another agent changed the target's tools,
+cancelled its turn or stopped it leave the id out by the same rule. The sender is private by its
+stored mark or by the model of this call, and a sender that cannot be read counts as private.
+
+This holds for what is sent from 1.96.1 on. Stored messages are not rewritten: a message that a
+private chat sent into a public one before that version still names the private chat, and the public
+chat's model still receives it with the rest of the chat.
+
 **The matrix.** `✓` allowed · `✓!` allowed, first crossing requires approval showing the payload ·
 `✗` refused with a teaching message · `∅` omitted from results entirely. Nine columns became four:
 with lineage gone, A and B collapse, as do D and E, and F and G — and the collapse is exactly where
@@ -1806,8 +1880,9 @@ is visible on the very next dispatch with zero new plumbing and no TOCTOU window
 **Returning `ErrorData` directly, not routing through an inspector, is deliberate.**
 `handle_denied_tools` (`agent.rs:1961-2000`) matches on `inspector_name`, and only the hook
 inspector, `"security"` and the repetition inspector get their real reason through — everything
-else falls to `DECLINED_RESPONSE` ("The user has declined to run this tool"), which the code itself
-calls "actively misleading". Gate C sidesteps that: the message reaches the model verbatim.
+else falls to `DECLINED_RESPONSE`, a general refusal that does not say why (until 2026-12-23 it said
+"The user has declined to run this tool"). Gate C sidesteps that: the message reaches the model
+verbatim.
 
 **Read off the resolved `Extension` record, never off the tool-name string.** `get_client_for_tool`
 (`:1033-1040`) routes by `prefixed_name.starts_with(*key)` over a `HashMap` in nondeterministic

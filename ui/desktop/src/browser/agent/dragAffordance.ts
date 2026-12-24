@@ -44,7 +44,7 @@ export type DragDomNode = {
 };
 
 export type DragMark = {
-  /** The item's own text, collapsed and cut, or empty. */
+  /** The item's own text on one line, or empty. `shortMark` cuts it. */
   text: string;
   /** For an item with no words of its own (a grip handle): the text of the row it sits in. */
   context?: string;
@@ -54,8 +54,9 @@ export type DragMark = {
 
 export const DRAG_MARKS_MAX = 100;
 export const DROP_MARKS_MAX = 50;
-const TEXT_MAX = 80;
-const CONTEXT_MAX = 40;
+/** How much of them a snapshot shows. */
+export const TEXT_MAX = 80;
+export const CONTEXT_MAX = 40;
 
 const LIBRARY_CLASSES = new Set([
   'ui-draggable',
@@ -115,7 +116,17 @@ export function collapse(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
-/** An element's text, in document order, to a few levels and a few dozen characters. */
+/** The mark as a snapshot shows it: after the values of protected fields are out of its words. */
+export function shortMark(mark: DragMark): DragMark {
+  const short: DragMark = { ...mark, text: collapse(mark.text, TEXT_MAX) };
+  if (mark.context) short.context = collapse(mark.context, CONTEXT_MAX);
+  return short;
+}
+
+/**
+ * An element's text, in document order, to a few levels and about twice what is shown of it. No
+ * piece of it is cut: it may be the value of a protected field, which is found only as a whole.
+ */
 export function textOf(nodes: Map<number, DragDomNode>, id: number, max = TEXT_MAX): string {
   let out = '';
   const walk = (current: number, depth: number) => {
@@ -128,7 +139,7 @@ export function textOf(nodes: Map<number, DragDomNode>, id: number, max = TEXT_M
     }
   };
   walk(id, 0);
-  return collapse(out, max);
+  return collapse(out, Infinity);
 }
 
 /** Words, as opposed to a grip glyph such as ⋮⋮ or ☰. */

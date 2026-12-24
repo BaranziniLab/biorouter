@@ -33,7 +33,10 @@
 > it wrote; see "Free text" and "Here-documents" below. Since 2026-12-18 (wave 1e) a command or
 > script that captures the screen, reads which app or window is in front or fakes clicks or key
 > presses is refused in every chat, whether or not Biorouter Copilot is offered; see "Screen, front
-> app and fake input" below.
+> app and fake input" below. Since 2026-12-22 the rule for the fields only a person fills in is
+> described and measured here; see "Fields only a person fills in" below. Since 2026-12-23 an
+> argument that holds text is known by every word of its name and read word by word as written,
+> whichever tool takes it, and a refusal names the argument and the word; see "Free text" below.
 > **Audience:** developers working on tool dispatch, the Developer and Biorouter Copilot
 > extensions or the guardrails, and anyone reviewing what BioRouter promises about secrets.
 
@@ -421,7 +424,7 @@ slash is anchored, so reopening a store at any depth takes `**/`: `!**/.kube/con
 file reopens every kubeconfig, for the agent and for Crew, and leaves the rest of the floor
 standing (`q4_56_a_negation_reopens_one_store`).
 
-Under `BIOROUTER_PATH_ROOT` there are two global files, layered in this order: the root's own `config/.biorouterignore`, which the workspace map reads too, then the person's platform file, so a run under a root adds its own rules and never drops the person's (`global_ignore_files`, `crates/biorouter-mcp/src/secret_guard.rs:1494`). With no root, or a blank one, there is one global file, as before.
+Under `BIOROUTER_PATH_ROOT` there are two global files, layered in this order: the root's own `config/.biorouterignore`, which the workspace map reads too, then the person's platform file, so a run under a root adds its own rules and never drops the person's (`global_ignore_files`, `crates/biorouter-mcp/src/secret_guard.rs:1629`). With no root, or a blank one, there is one global file, as before.
 
 ### Screen, front app and fake input
 
@@ -460,7 +463,7 @@ Two rules decide it:
   (`qdbus`, `gdbus`, `dbus-send`, `busctl`) naming a screenshot, a screencast, remote desktop or
   the active window, `hyprctl activewindow`, `clients` or `dispatch`, and `swaymsg -t get_tree` or
   `seat`. The program is found the way the secret readers find theirs (`refuse_reading`,
-  `resolve.rs:1211`, which asks `refuse_desktop_at`, `resolve.rs:1263`): behind wrappers, through
+  `resolve.rs:1221`, which asks `refuse_desktop_at`, `resolve.rs:1273`): behind wrappers, through
   variables and globs, in `sh -c` and `eval`, in a here-document a shell runs, and in what
   `xargs` and `find -exec` start. The command line a launcher starts is read too (`cmd /c`,
   `start`, `Start-Process`; `launched`, `desktop.rs:358`).
@@ -485,23 +488,23 @@ Two rules decide it:
   "System events per hour", "the frontmost window" and `print('Grim reading')` are not refused.
   Code text is read in:
   - an interpreter's inline code (`python3 -c`, `node -e`; `interpreter_code`,
-    `resolve.rs:5423`), every word after `osascript`, `osacompile`, `swift`, `pwsh`,
+    `resolve.rs:5440`), every word after `osascript`, `osacompile`, `swift`, `pwsh`,
     `powershell`, `cscript` or `wscript` (`JUDGE_ARGUMENTS`, `desktop.rs:167`), and
-    `python -m MODULE`, read as `import MODULE` (`resolve.rs:1311`);
-  - every here-document body that is not data (`resolve.rs:835`), and a here-string or printed
+    `python -m MODULE`, read as `import MODULE` (`resolve.rs:1321`);
+  - every here-document body that is not data (`resolve.rs:848`), and a here-string or printed
     text (`echo`, `printf`, `print`) that a program reading code takes: `python3 <<< …`,
-    `echo … | osascript` (`resolve.rs:694`, `resolve.rs:821`);
+    `echo … | osascript` (`resolve.rs:695`, `resolve.rs:822`);
   - a command line that looks like PowerShell, which the Windows Developer shell runs
-    (`looks_like_powershell`, `desktop.rs:1163`, asked at `resolve.rs:581`);
+    (`looks_like_powershell`, `desktop.rs:1163`, asked at `resolve.rs:582`);
   - a tool argument whose name ends in the word `code` or `script` (`is_code_key`,
-    `desktop.rs:1176`, asked by the dispatch scan at `crates/biorouter-mcp/src/secret_guard.rs:987`):
+    `desktop.rs:1176`, asked by the dispatch scan at `crates/biorouter-mcp/src/secret_guard.rs:1006`):
     `code`, `python_code`, `script`, `apple_script`, `appleScript`, so Compute's `code` and a
     third party's AppleScript or Python tool, but not `transcript` or `barcode`. Biorouter's own
     figure scripts are read as text, see "Free text";
   - a tool argument under any other name (`source`, `applescript`, `python`, `code_snippet`,
     `payload`, `pre`, at any depth inside objects and arrays), judged by what it says
-    (`read_value`, `desktop.rs:1090`, asked through `scan_desktop_value`, `resolve.rs:1416`, at
-    `secret_guard.rs:992`). Its lines are read in order, blank lines and comments skipped. A `#!`
+    (`read_value`, `desktop.rs:1090`, asked through `scan_desktop_value`, `resolve.rs:1426`, at
+    `secret_guard.rs:1011`). Its lines are read in order, blank lines and comments skipped. A `#!`
     first line decides: a shell's makes the text a shell script, any other interpreter's makes it
     code. Otherwise a line that starts a statement makes it code (`CODE_START`, `desktop.rs:702`:
     a whole import such as `import pyautogui`, `import os, mss`, `import java.awt.Robot;` or
@@ -556,7 +559,7 @@ Two rules decide it:
       rules included: `#!/bin/bash` then `scrot a.png`, `set -e` then `scrot a.png`,
       `cd /tmp && scrot a.png`. Installing and searching stay allowed there, as in any command.
       On a Windows host every script is read two ways, as any command is there, by every rule
-      (`scan_desktop_value`, `resolve.rs:1416`): with `\` as an escape, so a line ending in `\`
+      (`scan_desktop_value`, `resolve.rs:1426`): with `\` as an escape, so a line ending in `\`
       is joined to the next, and with `\` as a path separator, so it is not. The script is
       refused if either reading refuses, whatever its first line says. A `#!` line does not say
       which shell runs the rest: cmd fails on that line and goes on to the next, and PowerShell
@@ -575,8 +578,8 @@ Two rules decide it:
       allowed on every host; under `command` it is read as a command, both ways on Windows, and
       refused there like the setup script.
     - A string that holds an object or a list as JSON text (`{"params": "{\"code\": …}"}`) is
-      read field by field the same way (`desktop_in_json`, `secret_guard.rs:1429`, asked at
-      `secret_guard.rs:973`): a field named as a command as the command it is, a field for text a
+      read field by field the same way (`desktop_in_json`, `secret_guard.rs:1552`, asked at
+      `secret_guard.rs:992`): a field named as a command as the command it is, a field for text a
       tool writes not at all, and every other field, a code field's included, by what it says.
       Only a field named as a command gets the other secret rules inside; for the rest they read
       JSON text as the string it is, as before, so a figure's script inside a stringified payload
@@ -584,7 +587,7 @@ Two rules decide it:
       and line breaks escaped (`"\"import pyautogui\\npyautogui.screenshot()\""`), is decoded
       and read by what it says under the name it came under (`encoded_json`).
     - A program an argument names and the arguments beside it are read as one command line, the
-      secret rules included (`command_lines`, `secret_guard.rs:1372`, asked for every object of
+      secret rules included (`command_lines`, `secret_guard.rs:1495`, asked for every object of
       the call and of JSON text): a field naming a program (`program`, `executable`, `exe`,
       `binary` as a word of its name, `bin`, `prog`) is read as the command it starts, and with
       an `args`, `argv` or `arguments` field beside it as that command with those words
@@ -599,20 +602,20 @@ Two rules decide it:
     `content`, `new_str`, `old_str`, and the `text` and `value` Copilot types or sets. No
     argument of the shipped Biorouter Copilot is judged: dispatch moves each of its strings
     under `text` first (`FreeTextFields::CopilotArguments`,
-    `crates/biorouter/src/agents/extension_manager.rs:1576`), where the secret scan still
+    `crates/biorouter/src/agents/extension_manager.rs:1832`), where the secret scan still
     reads it;
   - a script file a program that reads code runs (`python3 shot.py`, `bash shot.sh`,
-    `./shot.sh`, `uv run shot.py`; `refuse_desktop_scripts`, `resolve.rs:1449`, and
+    `./shot.sh`, `uv run shot.py`; `refuse_desktop_scripts`, `resolve.rs:1459`, and
     `judge_script`, `desktop.rs:1260`): a regular file with a script's extension or a `#!` line,
     its first MiB, at most 16 files in one scan (`desktop.rs:219`, `desktop.rs:222`). A compiled
     AppleScript cannot be read, so one that `osascript` runs is refused. The same command may
     write the script before it runs it (`echo … > x.py && python3 x.py`, `… | tee x.py`,
     `Set-Content x.py …`), so the file on disk is not what runs: when the command names the
     script's file anywhere but in the word that runs it, the command's own text is judged as the
-    script too, with `\n` read as a line break as `printf` writes it (`resolve.rs:1489`);
+    script too, with `\n` read as a line break as `printf` writes it (`resolve.rs:1499`);
   - a package runner's words, and the package it fetches as an import (`npx`, `bunx`, `pnpx`,
     `uvx`, `npm exec`, `pnpm dlx`, `yarn dlx`, `bun x`, `pipx run`, `uv tool run`;
-    `package_runner`, `desktop.rs:1212`, asked by `refuse_desktop_package`, `resolve.rs:1325`),
+    `package_runner`, `desktop.rs:1212`, asked by `refuse_desktop_package`, `resolve.rs:1335`),
     so `npx screenshot-desktop`, `npx -y robotjs` and `uvx mss@9.0.1` are refused; installing one
     (`npm install robotjs`, `pip install pyautogui`) is not.
 
@@ -626,7 +629,7 @@ a named app's own Apple Events (`tell application "Music" to pause`), sounds, th
 backquoted name in it, and `python3 -m pytest`. Selenium's and Playwright's `send_keys`,
 `sendKeys` and `page.screenshot` drive the tool's own browser and stay allowed.
 
-**The refusal** (`crates/biorouter-mcp/src/secret_guard.rs:1160`) reads: "The command is
+**The refusal** (`crates/biorouter-mcp/src/secret_guard.rs:1242`) reads: "The command is
 blocked: it names {words}, which captures the screen, reads which app or window is in front or
 lists other apps' windows, or fakes clicks or key presses, and Biorouter never does that from a
 shell or a script in any chat; if the task needs it, tell the person, who can run it themselves
@@ -634,7 +637,7 @@ in a terminal." `{words}` are the words it was refused for, as the command wrote
 script file's name when the words were found in one. A word found in a here-document body gets
 the note every refusal there gets (see "Here-documents"). The refusal names no tool or
 capability, so a chat where Copilot is not offered learns nothing about it
-(`desktop_refusal_names_no_capability`, `secret_guard.rs:5011`), and no `.biorouterignore` line reopens it, because it
+(`desktop_refusal_names_no_capability`, `secret_guard.rs:5145`), and no `.biorouterignore` line reopens it, because it
 names no path for a negation to match. Biorouter Copilot's engine is started by Copilot's own
 tools directly (`spawn`, `crates/biorouter-mcp/src/computer_use/runner.rs:427`), never through a
 shell, so the rule does not touch it.
@@ -642,22 +645,22 @@ shell, so the rule does not touch it.
 **Where it holds.** Nothing changed at a call site; each door already asks the resolver:
 
 - `developer__shell`, checked before anything runs
-  (`crates/biorouter-mcp/src/developer/rmcp_developer.rs:1798`), so a background job
-  (`rmcp_developer.rs:1825`) is refused the same as a foreground command;
+  (`crates/biorouter-mcp/src/developer/rmcp_developer.rs:1949`), so a background job
+  (`rmcp_developer.rs:1975`) is refused the same as a foreground command;
 - every tool call of every extension, at dispatch (`secret_guard_denial`,
-  `crates/biorouter/src/agents/extension_manager.rs:5040`, called at `extension_manager.rs:6099`):
+  `crates/biorouter/src/agents/extension_manager.rs:5483`, called at `extension_manager.rs:6634`):
   an argument whose name says `command`, `cmd`, `script` or `shell` is read as a command
-  (`key_kind`, `crates/biorouter-mcp/src/secret_guard.rs:1264`), as is one naming a program,
+  (`key_kind`, `crates/biorouter-mcp/src/secret_guard.rs:1365`), as is one naming a program,
   alone or with its arguments beside it, one whose name ends in the word `code` or `script` as
   code, and one under any other name as code when it reads as code and as a command when it
   reads as a shell script,
   so Compute's `compute_run` and `compute_python` and a third party's tool are refused too;
 - a Code Execution script: its source is left out of the dispatch scan, but each tool call it
   makes, a nested `shell()` included, comes back through dispatch and the Developer shell's own
-  check (`extension_manager.rs:1383`);
+  check (`FreeTextFields`, `extension_manager.rs:1639`);
 - Crew: a Crew tool call passes the dispatch scan like any other, and a full-access request is
   read again against the server account before it is sent (`refuse_remote_secrets`,
-  `crates/biorouter/src/crew/mod.rs:5794`), as a `remote.shell` command and as a
+  `crates/biorouter/src/crew/mod.rs:5971`), as a `remote.shell` command and as a
   `remote.execute` argument list.
 
 Like the rest of the guard, the rule prevents accidents by a cooperative model: it reads what a
@@ -836,9 +839,44 @@ proves expensive.
 
 ### Free text
 
-The scan cannot tell which tool a key belongs to, so a slash path in prose (`text`, `content`,
-`message`, `code`, any key it does not know) is judged as a possible file access. That has to
-hold for `code`: under Compute or an external runner it is a program that can open the path.
+An argument holds text when every word of its name says so (`key_names_text` in
+`secret_guard.rs`): `text`, `content` or `string`, alone or after `file`, `new` or `old`, as in
+`file_text`, `new_str` and `fileContents`. `description` is not one of them: it holds the letters of
+`script`, so it is read as a command, as before. A text is read word by word as written
+(`find_denied_in_text`), with the quotes around a word taken off, and is refused when it holds:
+
+- a word that spells a protected file together with its folder (`config/.env`,
+  `/srv/app/server.pem`);
+- a protected file reached through a hidden folder or file directly inside a home folder
+  (`~/.aws/credentials`, `$HOME/.ssh/id_rsa`, `/home/x/.config/biorouter/secrets.yaml`,
+  `C:\Users\x\.aws\credentials`), which is found inside code and punctuation too, as in
+  `open("/home/x/.aws/credentials")`. One deeper down is not, as in `open("~/work/.env")`, nor is
+  one in a home folder whose name has a space in it or that is written `~name`;
+- one line that is such a path when all of it is taken as one path, whose name may then hold a
+  space (`~/Library/Application Support/Google/Chrome/Default/Login Data`). The guard cannot tell
+  that from a sentence, so a one-line text that has a slash in it and ends as a pattern such as
+  `*.pem` asks (`Rename TLS/SSL settings file to server.pem`) is refused too, as it was before. The
+  same sentence with a name that has to match whole, such as `.env` or `id_rsa`, passes;
+- a `file:` address that names one, judged as in every other argument: decoded, and with its links
+  followed. A private reviewer link is refused too.
+
+Nothing else in it is expanded or looked up on the disk, so a link that a plain path names is not
+followed. A path is not tidied first either, so `~/.aws//credentials` passes. A bare name or a
+pattern (`.env`, `./.env`, `**/.env`, `certs/*.pem`) is allowed, so a `.gitignore`, a README or a
+test can be written. A project's or a system's file is refused when it is a word of its own, with or
+without quotes (`x = "config/.env"`). With punctuation or other code against it, it usually passes
+(`config/.env,` and `load_dotenv("../.env")`), but not for every name on the list
+(`open("config/.env.local")` is refused).
+
+The desktop rule never took `contents`, `new_string` and the other names it does not list
+(`is_text_key` in `desktop.rs`) for text. It still judges those by what they say: a text that
+reads as a shell script and the commands in a JSON text are read as commands there, with every rule
+for a command. Much program source reads as one, so it can still be refused under those names, as
+before. `text`, `file_text`, `content`, `new_str` and `old_str` are not judged by that rule.
+
+The scan cannot tell which tool any other key belongs to, so a slash path in prose (`message`,
+`code`, any key it does not know) is judged as a possible file access. That has to hold for `code`:
+under Compute or an external runner it is a program that can open the path.
 
 The dispatch boundary does know the tool, and since issue #522 it treats the free text of a few
 shipped extensions, and of the Application Drafter's own `appcontrol`, on its own terms
@@ -868,7 +906,8 @@ shipped extensions, and of the Application Drafter's own `appcontrol`, on its ow
   file. It is not left out: the scan reads it as text, the way it reads a figure's script (see
   "What is judged inside a figure's script" below). Before, its key holds the word `file`, so the
   whole body was read as one path whose braces the guard expands, and an ordinary page or script
-  was refused with "could not verify which files", most often for its 'command alternatives'.
+  was refused with "could not verify which files". Since 2026-12-23 the scan reads `file_text` as
+  text under any tool, so this entry changes nothing by itself.
   The tool writes the text and never opens it as a path or runs it. Where the text goes is
   judged as before: `path`, `file_path` and `command` keep their reading, so a write to `.env`
   or to `~/.aws/credentials` is still refused.
@@ -879,8 +918,7 @@ JSON type, a client injected under the same name instead of built by the shipped
 `appcontrol`, a server of any other type), a nested key such as `todo__x`, and every other
 extension, Compute included, is scanned as before. So a `command` beside a figure's script, the
 `script` of any other tool, and an outside server with a tool called `render_figure` are judged
-as commands, and a `text_editor` of any other extension, or one not built by the shipped
-registry under the key `developer`, still reads `file_text` as a path.
+as commands.
 
 #### Which string is a figure's script
 
@@ -939,21 +977,25 @@ inside a string the scan reads text already.
 #### What is judged inside a figure's script
 
 Read as text, a script is not judged word by word as a command is. A `text_editor` write's
-`file_text` is read the same way. Only three things in it are judged:
+`file_text` is read the same way. Only these things in it are judged:
 
-- a word with a path separator (`/` or `\`), as a path against the deny list. A word is what
-  whitespace separates, with quotes at its two ends taken off;
+- a word with a path separator (`/` or `\`) that spells a file with its folder, as a path against
+  the deny list. A word is what whitespace separates, with quotes at its two ends taken off. A
+  protected file reached through a hidden folder or file directly inside a home folder is also
+  found with code around it;
+- a text of one line, which is also taken whole as one path (see "Free text" above);
 - a `file:` address anywhere in it, decoded and resolved as the path it names;
 - a private reviewer or embargo link anywhere in it.
 
-Nothing else in the script is judged: not a command (`cat`, `rm`), not a bare file name with no
-separator (`'.env'`), not a path the script puts together (`"configuration/" + ".env"`), and not
-a path joined to other code with no space. Measured on 2026-12-15: `const a = 'configuration/.env';`,
-`load("configuration/.env")` and `x = '~/.ssh/id_rsa';` are admitted, while
-`fetch('file:///srv/project/.env')` and `// from configuration/.env` are refused. That is the
-text reading the `html` and `css` of a figure always had. It is enough here because the script
-runs only in a sandboxed page with no file access and no network: a path written in it opens
-nothing.
+Nothing else in the script is judged: not a command (`cat`, `rm`), not a path the script puts
+together (`"configuration/" + ".env"`), and usually not another path joined to other code with no
+space. In a text of more than one line, a bare file name with no separator (`'.env'`) is not judged
+either. Measured on 2026-12-23:
+`const a = 'configuration/.env';` and `load("configuration/.env")` are admitted, while
+`x = '~/.ssh/id_rsa';`, `fetch('file:///srv/project/.env')` and `// from configuration/.env` are
+refused. That is enough here because the script runs only in a sandboxed page with no file access and
+no network: a path written in it opens nothing. The `html` and `css` beside it are judged as prose
+under a name the scan does not know.
 
 For a `text_editor` write the reason is that the tool only writes the text. A file it writes can
 be run later, which is beyond the check (see "Known gaps"), so a protected path written out in
@@ -1089,7 +1131,9 @@ tool's write command is the better way to write a file, and which form is read a
 (`g2_the_script_reading_refusal_names_the_data_form`). A data body adds that the guard still
 reads a body written to a file, because the file can be run later. Without it, a model that wrote
 the body as text looked for the refused word among its commands and found nothing. When bodies
-nest, the outermost one is named, because that is the one the caller wrote.
+nest, the outermost one is named, because that is the one the caller wrote. A body with a word that
+stands for more names than the guard can check (`{1..100}`) names that word and says to write the
+file with the text_editor tool's write command instead.
 
 A data body is still read as a script one level deeper, so one with more brace alternatives
 than the guard expands is still refused as too complex
@@ -1108,8 +1152,8 @@ levels of nested shells, and 2,048 path literals pulled out of code.
 
 Each word a command uses as a path spends one of the 512 symlink resolutions and records where its
 folder really is. Once they are spent, a word is still judged when it can be placed without one: a
-file that is not a link, in a folder already recorded (or reached from one through folders that
-are not links), where every name added on the way is one the disk cannot spell another way, which
+file that is not a link, in a folder already recorded (or any number of folders below one, none of
+them a link), where every name added on the way is one the disk cannot spell another way, which
 means printable ASCII, no `~`, `:` or other character Windows reserves, and no trailing `.` or
 space, because a case-insensitive or short-name filesystem opens the same file under such a
 spelling and only `realpath` reports the real one. Any other certain path past the budget is
@@ -1122,6 +1166,17 @@ keeps the verdict its spelling alone gives.
 
 `h1_scan_cost_stays_bounded` holds a 2,000-command line, a 2,000-line here-document and a
 10,000-token content field to a few seconds in a debug build.
+
+A long path of plain names is read to its end, even one longer than any system can open, in time
+that follows its length. The real folder nearest to it is found by asking about its 32 nearest
+parents in turn and then by halves, and its names are joined to that folder in one step. Until
+2026-12-23 they were joined one by one, which on Windows takes the square of the length: in a debug
+build a path of 8,000 folders took up to 20 seconds.
+`an_argument_is_read_in_time_that_follows_its_length` checks plain words and paths on every system.
+
+Some shapes still take longer than their length, about 10 to 20 times as long for four times the
+text, or worse: a path or a command of many `(`, `[` or `{`, of many variables (`$X/`) or of many
+`**/`, and a command that runs many programs by path, one on each line (`a/`) or in backquotes.
 
 ## Output redaction
 
@@ -1155,7 +1210,18 @@ recognises credential material in a tool result and replaces the value with a ma
   JSON shape is, and `PGPASSWORD`, `MYSQL_PWD`, `REDISCLI_AUTH`, `SSHPASS` and
   `RCLONE_CONFIG_PASS` count as secret names beside the suffix rule;
 - provider tokens with unambiguous prefixes (`sk-ant-`, `sk-proj-`, `AIza`, `ghp_`,
-  `github_pat_`, `xox?-`, `hf_`);
+  `github_pat_`, `xox?-`, `hf_`, and since 2026-12-22 `glpat-`, `gsk_`, `xai-`, `sk_live_` and
+  `rk_live_`), and a signed web token (JWT);
+- since 2026-12-22, the same secret names assigned in R (`API_KEY <- "…"`), and a REDCap API token:
+  32 or 64 upper-case hex digits under a name that ends in `token`;
+- since 2026-12-22, a value that looks generated under a name that ends in `password`, `passwd`,
+  `passphrase`, `api key` or `private key`, in any case and spelling (`Password:`, `db_password`,
+  `x-api-key:`, `apiKey`), and under `Pwd` in a connection string (`;Pwd=…`). Generated means 8 to
+  200 characters with a letter and a digit. A value without quotes also has to mix three kinds of
+  characters or be 20 letters and digits;
+- since 2026-12-22, a value of 20 or more characters that mixes capitals, small letters and digits
+  under a name that ends in `client_secret`, `access_token`, `refresh_token` or `id_token` (`accessToken`
+  too);
 - since 2026-11-28, the password in a URL's user information (`https://user:token@host`,
   `postgres://app:pass@db`, and with its slashes JSON-escaped, `https:\/\/user:token@host`),
   keeping the user name and host, unless it is a placeholder (`password`, `${TOKEN}`, `<pass>`);
@@ -1168,6 +1234,19 @@ recognises credential material in a tool result and replaces the value with a ma
   -n` and `grep -rno` write it). A hex `key` beside other fields on one line, as in a cache entry,
   is left alone.
 
+Study data can have the shape of a credential, and a value withheld by mistake is a wrong answer
+nobody can see. Since 2026-12-22 these pass: a peptide that begins with the letters of an AWS key
+id (on a line that does not speak of AWS, a key or a credential), degrees under `CREDENTIALS`
+(`"MD, PhD"`, from a fixed list), and a subject number under a name that is only a study word and
+`TOKEN`, when it is written as that word or one letter and a number (`SUBJECT_TOKEN=SUBJ-0042`).
+Anything else under such a name is withheld. Quoted text under a name that is exactly `TOKEN` passes
+when it is a word, a phrase, a term such as `interleukin-6`, a date or a dose, because tables of
+clinical text name a column so. A `password` in lower or title case keeps a value that is a word, a
+reference, a placeholder, a file name or a sentence. The paired tests are
+`study_data_and_code_pass_untouched` and `secrets_in_the_shapes_research_code_uses_are_withheld`; the
+strings of a structured result are read by the same names
+(`a_structured_result_loses_the_same_values`).
+
 It runs inside the future `dispatch_tool_call` returns, so the agent loop, the Claude Code and
 Codex tool bridge (whose results never pass the agent loop's own output guardrail),
 `POST /agent/call_tool` and code execution's sub-calls all receive the redacted result. The served
@@ -1179,12 +1258,159 @@ result carries `_meta.biorouterSecretRedaction` (`{count, kinds}`); the agent lo
 a `[BIOROUTER GUARDRAIL]` line above the untrusted-data frame, and the daemon logs a warning that
 names the tool and the kinds — never a value. There is no switch.
 
+A result that was JSON is still JSON after its secrets are withheld. The quotes around a value stay in
+place, whatever the case of the name (`{"DB_PASSWORD":"[REDACTED:secret-value]"}`), and so do an
+escaped quote and the escaped line ends of a private key. The test is `every_json_result_still_parses`.
+
+## Fields only a person fills in
+
+The other half of keeping secrets from a model is not letting it type into, read or picture a field
+that holds one. One rule decides this for the [Biorouter Browser](../desktop-ui/built-in-browser.md#protected-fields-one-rule),
+for [Biorouter Copilot](../extensions/built-in/computer-controller.md#protected-fields) and for the
+questions Biorouter draws in a chat ([Asking](../a2ui/asking.md)). It looks at the kind of form first:
+
+- **Any form.** A password input, a masked field, a field marked for a card, a one time code or the
+  current password, and a field with its own show or hide button are protected.
+- **A sign-in, sign-up or password form, a verification step and a payment form** fail closed. Every
+  one-line box is protected unless it is plainly something else, such as a user name or an amount.
+- **Every other form** is for data entry. A field is protected only when its visible name as a whole
+  asks for a secret. A form that orders laboratory tests, registers a sample or records a two-factor
+  design is one of these.
+
+A desktop app tells the system which of its boxes is the password box. So when Copilot reads a window
+that has one, the kind of window alone does not protect another box whose name says that it is for
+something else: "Service name", "Type" and "Project code" beside "Password" can be filled in, in a sign-in
+window too. A box without a name of its own, or with one that does not say what it is for ("Code", "Again",
+"Enter the number"), is still judged by the kind of window. So is every box of a window that reports no
+password box, because the password may be shown there as text. Every other reason holds as before: a name
+that asks for a secret ("New password" shown as text), card details beside a card number, a show or hide
+button, and a password that is shown as text now. The browser does not read a page this way.
+
+A question drawn in a chat has no form around it to go by, and its answer is kept in the chat, so the
+words are stricter there. "Study PIN" and "Participant PIN" are ordinary fields of a page, where they are
+study numbers, and are refused in a drawn question. So is asking for a secret in a longer sentence ("Can I
+have your password so I can sign in?"), which counts on a page too. A question about habits ("How often
+do you change your password?") is ordinary on a page and refused in a chat. The list of English words
+that decided there until 1.96.1 still holds, with no exceptions, so harmless study questions such as "Pin
+site infection" and "Password policy" stay refused in a chat. The refusal names the question, so the agent
+can word it differently or ask the rest.
+
+### How the protected field rule was measured
+
+Until 1.96.1 the browser went by the marks on a field alone: a password input, or `autocomplete` with
+a password, a one time code or a card in it. REDCap writes `autocomplete="new-password"` on every text
+box, so every text box of such a form was refused. On 2026-12-22 the rule of commit `ad443c440` and the
+rule now were asked the same questions on the same pages in headless Chromium. The questions and pages
+are invented.
+
+| Asked | Set | Before | Now |
+|---|---|---|---|
+| Study questions refused, with REDCap's attributes, in forms of 1, 2, 3, 8 and 40 boxes | Kept, 562 questions (553 different ones) | 17,984 of 17,984 | 0 of 17,984 |
+| | Second, 200 questions | 6,400 of 6,400 | 32 of 6,400 |
+| Text boxes that ask for a secret and were missed, without a mark | Kept, 486 labels in 66 kinds of page | 486 | 0 |
+| | Second, 140 labels in 30 kinds of page | 140 | 1 |
+| The same boxes, marked `new-password` | Kept | 0 | 0 |
+| | Second | 0 | 1 |
+
+How to read it:
+
+- **Neither set is a clean test.** The rule was corrected with both, and the kept set has almost all of
+  the second in it. On its first run over the second set the rule refused 388 of 6,400 and missed 16 of
+  140 labels. Expect something between those figures and the ones above on pages nobody has tried.
+- **The boxes without a mark are plain text boxes on purpose.** The old rule knew no words, so it could
+  not find one of them. Password inputs were never missed, before or now.
+- **All 32 refusals are one question**, "Recovery phrase of the breathing test", under each program
+  name.
+- **The one label missed is "Publishable key"**, a key made to be public.
+- **The marks the old rule went by were checked one by one.** On every page of both sets, a password
+  input, `current-password`, `one-time-code` and each card mark give the same answer as before. One
+  case outside the sets differs by design: a user name box that a page marks `current-password` beside
+  its password box is no longer protected.
+- **A third set holds pages that only look like one of the three forms**, and pages that are one without
+  the usual words: a laboratory order under **Place order**, a two-factor design, a sample to register, a
+  long sign-in. The rule was written with it. Of 926 boxes in the first kind, 920 were judged wrongly
+  before and none is now. Of 259 boxes in the second, 37 were before and none is now.
+
+The sets hold wordings somebody thought of. So the names of 24 secrets were also put together with 23
+beginnings and 85 endings, 46,920 labels for each kind of form, all marked `new-password` and so all
+protected before. Most of them are odd, and many only speak of a secret, so these counts are no rate of
+errors. They show where the new rule lets go:
+
+| Form | Left alone now | What they are |
+|---|---|---|
+| Sign-in form, code step | 72 | "Time to enter your password or email" and the like |
+| Payment form | 64 | The same |
+| Data entry form | 14,658 | More than half begin with "Last time", "Duration" and other words for when or how long. The rest are two things in one label ("PIN and date"), "history", "count" or "hours" after the name, "CVC" (a catheter), and a PIN, a code or a card number with words the rule does not know as a note ("PIN last 4 digits") |
+| Question drawn in a chat | 0 of the 35,190 refused before | Nothing. Another 8,463 are refused only now |
+
+This is how "Password (change it after login)" and "PIN sent to your phone" were found, which both sets
+had missed.
+
+The words were also put to the questions Biorouter draws as they are written in the sets and in
+`cases.json`, last on 2026-12-23. Of 543 labels that ask for a secret, 300 were refused before and 490
+are now. Of the 702 other labels, study questions and names that the rule for a page leaves alone, 134
+were refused before and 141 are now: the same 134, and seven questions about habits in Spanish, French,
+German and Portuguese, which the old list could not read. `cases.json` holds many of them on purpose. Of
+the 553 different study questions of the kept set, 54 were refused before and 61 are now.
+
+One test in TypeScript and one in Rust check that every question the old list refuses is refused, with no
+exceptions. Each holds the list as it was in a copy of its own, and asks it of the words in `corpus.json`
+and `cases.json` and of over 100,000 put together from the list.
+
+The kept set is `corpus.json` in `crates/biorouter-mcp/src/protected_fields/`, without the breathing test
+and "Publishable key". Beside it, `cases.json` has the answers for single labels, forms and pages. The
+tests ask them of different readers:
+
+| Data | Asked of |
+|---|---|
+| Study questions of `corpus.json` | The browser's rule in Node and in headless Chromium, and the Rust rule Copilot uses |
+| Pages of `corpus.json` that ask for a secret | The browser's rule in headless Chromium only |
+| Words and forms of `cases.json` | The TypeScript rule and the Rust rule |
+| Pages of `cases.json` | The TypeScript rule only |
+
 ## Known gaps
 
 This is a safety net against mistakes and against a cooperative model being steered, not a
 boundary against a determined adversary — the same ruling that governs
 [privacy tiers](privacy-tiers.md).
 
+- **A `client_secret`, `access_token`, `refresh_token` or `id_token` in lower or mixed case** is
+  still shown when its value is under 20 characters, or has no capital, no small letter or no digit,
+  as a key of only hex digits has. In JSON the three tokens are withheld from 40 characters whatever
+  they are made of. What such OAuth fields show was decided on its own
+  (`oauth_shaped_values_main_shows_pass_untouched`).
+- **A password, passphrase, API key or private key in lower or title case that does not look
+  generated** is still shown, because code and prose say it in the same shape: one under 8
+  characters (`password: hunter2`), without a digit (`Password: correct horse`), with a space, with a
+  word such as "test", "key" or "pass" in it, or without quotes and made of only two kinds of
+  characters (`password: zebra-41` has three, `password: zebra4141` two).
+- **Other names** are not read: `auth`, and `pwd` outside a connection string, in any case; and
+  `secret`, `passcode`, `credentials` and `token` in lower or title case, unless a `token` is a
+  REDCap one in capitals.
+- **A secret told in a sentence** ("the password is …") is not read in a tool result. A bug report
+  leaves it out ([Reporting a bug](../agent-loop/bug-reporting.md)).
+- **A protected field** can still be missed. A field marked `new-password` whose visible name Biorouter
+  does not know as a secret is taken for an ordinary one in a data entry form, because that is how
+  REDCap marks every box. A form with an email box and **Sign in** but no password box that asks more
+  than three things the rule cannot place is judged as data entry. In a longer form with one password box,
+  the other boxes are judged by their own names. A text area is protected only when its own name asks for
+  a secret, in a sign-in form too. In a desktop window with a hidden password box, Copilot takes a second
+  password or a one time code shown as text for an ordinary box when its name does not say so in words the
+  rule knows ("Duo code").
+  In a data entry form, a question of five words or more that names a secret only as its subject ("Which
+  password did you use for the portal last year?") is ordinary, also when the study asks it to check who
+  somebody is. In a chat,
+  vague labels such as "Code", "Card" and "Enter the 6-digit code" are drawn as questions, as before. The
+  other way round, "Recovery phrase of the breathing test" is refused, and so is a surgical pin written in
+  capitals ("Tibial PIN"), because a name that ends in "PIN" is read as asking for one. "Pin type 1 or 2"
+  and "Pin type No. 2" are refused too, though "Pin type 2" is an ordinary field of a page. A page headed
+  "New participant PIN" or "NEW PIN SITE" can be taken for a password form when it asks only a few things.
+  Up to three boxes whose names the rule cannot place are then protected, also when the name is clear to a
+  person ("Pain score", "Quality"). A chat cannot draw a survey about passwords or PINs as a form: "How
+  often do you change your password?" is refused there, and so is a question that only sounds like it ("Is
+  there a family secret you never told?") or names a surgical pin or a study card ("Pin site infection",
+  "Study card number"). The agent can ask such a question in words. The browser's own limits are listed in
+  [Protected fields, one rule](../desktop-ui/built-in-browser.md#protected-fields-one-rule).
 - **An array assignment** (`A=(~/.aws/cred*)`, then `cat "$A"`) is not read as one. Its
   parentheses are read as a zsh glob qualifier and dropped, so the elements are never judged,
   though bash and zsh glob them and `$A` names the first. Found by reading on 2026-12-03, not yet
@@ -1193,10 +1419,11 @@ boundary against a determined adversary — the same ruling that governs
   `"credentials"`, base64, a script written a turn earlier — is invisible to a text scan. Only
   the output redaction stands behind it, and only for the formats above.
 - **A path inside a custom figure's script** is judged only as a word with a separator, so one
-  joined to other code with no space (`load("configuration/.env")`) is not seen. The script runs
-  in a sandboxed page with no file access, so such a path opens nothing; see "What is judged
-  inside a figure's script" above. The text of a `text_editor` write is read the same way, and
-  the file it writes can be run later.
+  joined to other code with no space (`load("configuration/.env")`) is usually not seen, unless it
+  goes through a hidden folder or file directly inside a home folder. The script runs in a sandboxed
+  page with no file access, so such a path opens nothing; see "What is judged inside a figure's
+  script" above. Every text argument is read the same way, and a file written from one can be run
+  later. A protected name with a space in it (`Login Data`) is not seen inside a longer text.
 - **Recursive readers of the home folder or above, or of a store this list does not name**
   (`grep -r … ~`, `tar c ~`, `cp -r ~ /backup`, a project's `.env` under `grep -r . .`, a folder
   with only a `*.pem`) are not refused by the argument scan; refusing every recursive command in
@@ -1331,6 +1558,8 @@ boundary against a determined adversary — the same ruling that governs
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard h1_ bb_23_ extension
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --test developer_guard_execution
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- secret_output extension_manager guardrails::tool_output
+BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- protected_fields a2ui computer_use
+(cd ui/desktop && npx vitest run src/browser/agent src/a2ui)
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- op_p0_03_
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter-mcp --lib -- secret_guard::declared brief1_
 BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- marketplace_declarations
@@ -1347,7 +1576,7 @@ BIOROUTER_DISABLE_KEYRING=true cargo test -p biorouter --lib -- desktop_rule_hol
 ```
 
 The desktop tables (`desktop_refused_commands` and `desktop_ordinary_commands` in `h1_fixtures`,
-`crates/biorouter-mcp/src/secret_guard.rs:3445` and `:3707`) run every row through the dispatch
+`crates/biorouter-mcp/src/secret_guard.rs:3584` and `:3846`) run every row through the dispatch
 scan, the Developer shell's own check, and the resolver as a unix host and as a Windows host. A row
 in POSIX syntax that PowerShell and cmd do not run (`sh -c '…'`, a here-document) is asserted on a
 unix host and its Windows verdict is recorded; a program written as a Windows path with `\` is
@@ -1355,7 +1584,7 @@ asserted on a Windows host. The door tests reach the refusal through the `shell`
 foreground and as a background job, through the dispatch scan for `compute_run`, `compute_python`
 and `developer__shell`, through a script's nested `shell()`, and through a Crew request
 (`desktop_developer_shell_refuses_and_allows`,
-`crates/biorouter-mcp/src/developer/rmcp_developer.rs:3898`; `desktop_rule_holds_at_dispatch`,
+`crates/biorouter-mcp/src/developer/rmcp_developer.rs:4159`; `desktop_rule_holds_at_dispatch`,
 `crates/biorouter/src/agents/extension_manager_free_text_tests.rs:460`;
 `the_secret_guard_refuses_desktop_control_in_a_crew_request`,
 `crates/biorouter/src/crew/server_access_tests.rs:681`). No test runs a desktop command: the guard
@@ -1364,9 +1593,9 @@ installed.
 
 Two of the tests on tool arguments under other names judge every row through the dispatch scan as
 a unix host and as a Windows host on any machine (`find_denied_access_as_host`,
-`crates/biorouter-mcp/src/secret_guard.rs:782`), so an answer only `test (windows-latest)` would
-give shows on a Mac too: `desktop_rule_judges_values_the_second_review_found` (`:4713`) and
-`desktop_rule_reads_a_script_both_ways_on_a_windows_host` (`:4824`). The second holds the Windows
+`crates/biorouter-mcp/src/secret_guard.rs:792`), so an answer only `test (windows-latest)` would
+give shows on a Mac too: `desktop_rule_judges_values_the_second_review_found` (`:4847`) and
+`desktop_rule_reads_a_script_both_ways_on_a_windows_host` (`:4958`). The second holds the Windows
 reading of a script. A `#!` line naming a shell, then `cd \`, then `scrot a.png`,
 `nircmd.exe savescreenshot a.png` or `xdotool key a` (a review's bypass of a version that took
 the `#!` line at its word on Windows) is refused on a Windows host and allowed on a unix host,
@@ -1393,9 +1622,11 @@ refusal naming the data form. The `editor_file_text_` tests (in
 `extension_manager_free_text_tests.rs`) send round 1's nine refused `text_editor` writes
 directly and from `execute_code` and see them reach the tool unchanged, show the same texts
 refused when read as a path, keep a protected path, a `file:` URL or a reviewer link in the text
-refused, keep `path`, `file_path`, `command`, a `file_text` that is not a string and the shell
-judged as before, and keep every lookalike or other extension's `text_editor` reading `file_text`
-as a path. The `issue522` tests hold the
+refused, keep `path`, `file_path`, `command` and what the shell runs judged as before, and hold
+every lookalike or other extension's `text_editor` to the same answers.
+The `text_argument_tests` in `secret_guard.rs` write one real file of each common kind under every
+text name, refuse each once a protected path is put in it, and hold the argument names, the
+refusal's wording and the time a long argument takes. The `issue522` tests hold the
 templates open through both guard constructors, the resolver and the real Developer tools, keep
 their symlinked, globbed and differently named neighbours refused, and, at the dispatch boundary,
 admit the Todo and `execute_code` free text while every other field, lookalike client and

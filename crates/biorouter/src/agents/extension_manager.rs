@@ -23,7 +23,7 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 use tokio_stream::wrappers::ReceiverStream;
 use tokio_util::sync::CancellationToken;
-use tracing::{error, warn};
+use tracing::{error, warn, Instrument};
 
 use super::extension::{
     ExtensionClassification, ExtensionConfig, ExtensionError, ExtensionInfo, ExtensionResult,
@@ -34,6 +34,7 @@ use super::tool_errors::InnerRefusal;
 use super::tool_execution::ToolCallResult;
 use super::types::SharedProvider;
 use crate::agents::extension::{Envs, ProcessExit};
+use crate::agents::extension_limit::ExtensionLimit;
 use crate::agents::extension_malware_check;
 use crate::agents::mcp_client::{AskingServer, McpClient, McpClientBox, McpClientTrait, McpMeta};
 use crate::agents::mcp_pool::{PooledEntry, SharedMcpPool};
@@ -627,6 +628,8 @@ struct ExtensionReach {
     /// NAMES them (never their tools or prose) so the model can tell the person
     /// why they are missing (WP-22). Nothing decides reach from this list.
     withheld: Vec<String>,
+    /// The caller's own tier is private.
+    private_model: bool,
     /// The sampled capability was public because a decision model lowered a
     /// private chat (DR-33). Picks the withheld note's remedy; decides nothing.
     lowered_by_decision: bool,
@@ -643,10 +646,19 @@ pub struct ExtensionsPromptView {
     pub(super) first_use_guide_keys: std::collections::BTreeSet<String>,
     pub infos: Vec<ExtensionInfo>,
     pub withheld_for_privacy: Option<String>,
+    /// The chat's model is private, on the same sample that chose `infos`. It words one prompt
+    /// sentence and decides nothing.
+    pub private_model: bool,
 }
 
 pub struct ExtensionManager {
     client_extensions_only: bool,
+    /// The only extensions this manager may load, or `None` for no limit.
+    limit: Option<Arc<ExtensionLimit>>,
+    /// This chat's extensions that are not loaded now: switched off in the
+    /// profile, outside the limit, or failed to start. A roster write keeps
+    /// them, so reopening the chat elsewhere still finds its own choices.
+    held_back: Mutex<Vec<ExtensionConfig>>,
     pub computer_use: Arc<crate::security::computer_use::ComputerUseConsent>,
     /// BB-17: the Biorouter Browser's two grants for this chat.
     pub browser_use: Arc<crate::security::browser_use::BrowserUseConsent>,
@@ -1499,6 +1511,7 @@ async fn call_paced_tool(
             incarnation,
             prefixed_name,
             arguments.as_ref(),
+            cap.tier(),
             &cancellation_token,
             &mut result,
         )
@@ -2637,7 +2650,6 @@ async fn merge_environments(
                     warn!(
                         key = %key,
                         ext_name = %ext_name,
-                        value_type = %value.get("type").and_then(|t| t.as_str()).unwrap_or("unknown"),
                         "Secret value is not a string; skipping."
                     );
                 }
@@ -2646,12 +2658,14 @@ async fn merge_environments(
                 error!(
                     key = %key,
                     ext_name = %ext_name,
-                    error = %e,
+                    error = %e.for_log(),
                     "Failed to fetch secret from config."
                 );
+                // Whoever starts the extension logs this one too.
                 return Err(ExtensionError::ConfigError(format!(
                     "Failed to fetch secret '{}' from config: {}",
-                    key, e
+                    key,
+                    e.for_log()
                 )));
             }
         }
@@ -2774,6 +2788,8 @@ impl ExtensionManager {
     ) -> Self {
         Self {
             client_extensions_only: false,
+            limit: None,
+            held_back: Mutex::default(),
             extensions: Mutex::new(HashMap::new()),
             context: PlatformExtensionContext {
                 extension_manager: None,
@@ -2811,6 +2827,40 @@ impl ExtensionManager {
     pub(super) fn with_client_extensions_only(mut self) -> Self {
         self.client_extensions_only = true;
         self
+    }
+
+    pub(super) fn with_extension_limit(mut self, limit: Option<Arc<ExtensionLimit>>) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    /// Refuse an extension the limit does not name. Every add from the profile, the chat
+    /// or the model asks it. A client's own servers and an app's in-process ones do not.
+    pub(super) fn within_limit(&self, config: &ExtensionConfig) -> Result<(), String> {
+        match &self.limit {
+            Some(limit) if !limit.allows(config) => Err(ExtensionLimit::refusal(&config.name())),
+            _ => Ok(()),
+        }
+    }
+
+    /// Remember `configs` as this chat's, though they are not loaded.
+    pub async fn hold_back(&self, configs: Vec<ExtensionConfig>) {
+        *self.held_back.lock().await = configs;
+    }
+
+    /// The roster to save for this chat: what is loaded, and what is its own but held back.
+    pub(super) async fn roster_to_save(&self) -> Vec<ExtensionConfig> {
+        let mut roster = self.get_extension_configs().await;
+        let loaded: HashSet<String> = roster.iter().map(ExtensionConfig::key).collect();
+        roster.extend(
+            self.held_back
+                .lock()
+                .await
+                .iter()
+                .filter(|config| !loaded.contains(&config.key()))
+                .cloned(),
+        );
+        roster
     }
 
     /// The chat's pinned install archives and allowed retries.
@@ -3315,6 +3365,8 @@ impl ExtensionManager {
                 "Only client MCP servers are allowed".into(),
             ));
         }
+        self.within_limit(&config)
+            .map_err(ExtensionError::ConfigError)?;
         let incoming = config.key();
         // A worklist, not recursion: an add can evict entries of a renamed
         // extension that were loaded through the projection, and each is
@@ -3579,8 +3631,15 @@ impl ExtensionManager {
                     } => {
                         let all_envs = merge_environments(envs, env_keys, &sanitized_name).await?;
 
-                        // Check for malicious packages before launching the process
-                        extension_malware_check::deny_if_malicious_cmd_args(cmd, args).await?;
+                        // Check for malicious packages before launching the process. The span
+                        // names the extension in the check's log lines, which leave its arguments
+                        // out.
+                        extension_malware_check::deny_if_malicious_cmd_args(cmd, args)
+                            .instrument(tracing::error_span!(
+                                "malware_check",
+                                extension = %sanitized_name
+                            ))
+                            .await?;
 
                         // OP-P0-11: an installed bundle starts as `uv run --frozen`,
                         // so a start never resolves packages, and one whose folder
@@ -3959,7 +4018,7 @@ impl ExtensionManager {
         // J-P03: asked under the lock the insert takes, so a seal set while
         // this call waited cannot be passed.
         let mut extensions = self.extensions.lock().await;
-        if self.client_extensions_only {
+        if self.client_extensions_only || self.within_limit(&config).is_err() {
             return;
         }
         if self.is_sealed() {
@@ -4153,6 +4212,7 @@ impl ExtensionManager {
             allowed,
             mut withheld,
             lowered_by_decision,
+            private_model,
             ..
         } = self.extension_reach(admitted).await;
         // E-3: a builtin that cannot work here has no section; one waiting for the person to
@@ -4212,6 +4272,7 @@ impl ExtensionManager {
         ExtensionsPromptView {
             first_use_guide_keys,
             infos,
+            private_model,
             withheld_for_privacy: crate::privacy::refusal::withheld_extensions_note(
                 &withheld,
                 lowered_by_decision,
@@ -4234,6 +4295,10 @@ impl ExtensionManager {
         }
         extensions.remove(&sanitized_name);
         drop(extensions);
+        self.held_back
+            .lock()
+            .await
+            .retain(|config| normalize(&config.key()) != sanitized_name);
         self.invalidate_tools_cache_and_bump_version().await;
         Ok(())
     }
@@ -4521,6 +4586,7 @@ impl ExtensionManager {
         let enforce = cap.enforced();
         let mut reach = ExtensionReach {
             lowered_by_decision: cap.lowered_by_decision(),
+            private_model: caller == crate::privacy::ProviderTier::Private,
             ..ExtensionReach::default()
         };
         let mut visible = Vec::new();
@@ -5444,11 +5510,17 @@ impl ExtensionManager {
         let guard = biorouter_mcp::secret_guard::SecretGuard::cached_for_dir(&cwd);
         drop(secret_guard_phase);
         let _scan_phase = crate::agents::phase_timing::Phase::start("mcp.secret_guard_scan");
-        let denied = guard.find_denied_access(args)?;
+        let message = guard.find_denied_access(args)?.message();
+        // The arguments are well formed: what refuses them is a rule, and repeating the call
+        // another way is not the answer.
+        let refused = crate::agents::tool_errors::ToolError::new(
+            crate::agents::tool_errors::ToolErrorKind::PermissionDenied,
+            message.clone(),
+        );
         Some(ErrorData::new(
             ErrorCode::INVALID_PARAMS,
-            denied.message(),
-            None,
+            message,
+            Some(refused.to_envelope()),
         ))
     }
 
@@ -7762,9 +7834,10 @@ mod tests {
             &self,
             session_id: &str,
             message: crate::conversation::message::Message,
+            reach: crate::workspace_services::DetachedTurnReach,
         ) -> Result<String, String> {
             crate::workspace_services::NullServices
-                .start_detached_turn(session_id, message)
+                .start_detached_turn(session_id, message, reach)
                 .await
         }
         async fn start_session(
@@ -8443,6 +8516,43 @@ mod tests {
             em.list_extensions().await.unwrap(),
             vec!["gptr".to_string()]
         );
+    }
+
+    /// The malware check leaves an extension's arguments out of the log, the package among them, so
+    /// its lines name the extension.
+    #[test]
+    fn the_malware_check_names_the_extension_and_keeps_its_arguments_out_of_the_log() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let temp_dir = tempfile::tempdir().unwrap();
+        let captured = crate::test_tracing::Captured::default();
+
+        tracing::subscriber::with_default(captured.subscriber(), || {
+            runtime.block_on(async {
+                let em = Arc::new(ExtensionManager::new_without_provider(
+                    temp_dir.path().to_path_buf(),
+                ));
+                // No such program, so nothing is looked up and nothing starts.
+                let config = ExtensionConfig::stdio(
+                    "logfixture",
+                    "/nonexistent/biorouter-log-fixture",
+                    "fixture",
+                    30_u64,
+                )
+                .with_args(["--token", "zebraword"]);
+                assert!(em.add_extension(config).await.is_err());
+            });
+        });
+
+        let text = captured.text();
+        let line = text
+            .lines()
+            .find(|line| line.contains("skipping OSV check"))
+            .unwrap_or_else(|| panic!("no line from the malware check in:\n{text}"));
+        assert!(line.contains("extension=logfixture"), "{line}");
+        assert!(!text.contains("zebraword"), "{text}");
     }
 
     /// OP-P0-11. An installed bundle starts as `uv run --frozen`, so a start
@@ -12467,8 +12577,19 @@ mod tests {
             .await
         {
             Ok(_) => panic!("BR-23 must block an argument naming an existing .env"),
-            Err(e) => e.to_string(),
+            Err(e) => e,
         };
+        // A rule refused it. The arguments themselves are fine.
+        let kind = denied
+            .downcast_ref::<ErrorData>()
+            .and_then(|error| error.data.as_ref())
+            .map(|data| data["error"]["kind"].clone());
+        assert_eq!(
+            kind,
+            Some(serde_json::json!("permission_denied")),
+            "{denied:?}"
+        );
+        let denied = denied.to_string();
         assert!(
             denied.contains("secret/credential deny pattern"),
             "{denied}"
@@ -13319,6 +13440,7 @@ mod tests {
     async fn a_public_chat_is_told_which_enabled_private_extensions_were_withheld() {
         let (_dir, em) = a_manager_with_a_private_a_public_and_a_capability().await;
         let view = em.extensions_prompt_view(Some(a_public_caller())).await;
+        assert!(!view.private_model);
 
         let listed: Vec<&str> = view.infos.iter().map(|i| i.name.as_str()).collect();
         assert!(
@@ -13351,6 +13473,7 @@ mod tests {
     async fn a_private_chat_gets_no_withheld_note() {
         let (_dir, em) = a_manager_with_a_private_a_public_and_a_capability().await;
         let view = em.extensions_prompt_view(Some(a_private_caller())).await;
+        assert!(view.private_model);
         assert_eq!(view.withheld_for_privacy, None);
         let listed: Vec<&str> = view.infos.iter().map(|i| i.name.as_str()).collect();
         assert!(listed.contains(&"ucsfomopagent"), "{listed:?}");

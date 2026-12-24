@@ -919,7 +919,7 @@ fn read_base_store(path: &Path) -> Store {
             Err(e) => {
                 tracing::warn!(
                     path = %path.display(),
-                    error = %e,
+                    error = crate::logging::json_error(&e),
                     "extension provenance store is unreadable; falling back to the config-name join"
                 );
                 Store::default()
@@ -1974,6 +1974,16 @@ mod tests {
             store.extensions.get("example-private-none"),
             Some(&permits_none)
         );
+    }
+
+    #[test]
+    fn a_store_that_does_not_parse_stays_out_of_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("provenance.json");
+        std::fs::write(&path, "\"zebraword\"").unwrap();
+        crate::test_tracing::unmarked(&["extension provenance store is unreadable"], || {
+            read_base_store(&path)
+        });
     }
 }
 

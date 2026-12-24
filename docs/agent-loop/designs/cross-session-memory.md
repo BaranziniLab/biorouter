@@ -68,8 +68,9 @@ Cross-session memory today is **three disjoint stores with no shared index and n
    (`crates/biorouter/src/session/session_manager.rs:777-788`) from the
    `chatrecall` platform tool
    (`crates/biorouter/src/agents/chatrecall_extension.rs:190-245`).
-   `chatrecall` is also **off by default** (`default_enabled: false`,
-   `crates/biorouter/src/agents/extension.rs:57-68`).
+   `chatrecall` was also off by default when this was written. Since v1.96.1 it is on by
+   default in new chats (`default_enabled: true` in
+   `crates/biorouter/src/agents/extension.rs`).
 
 2. **Knowledge bases / Soul are opt-in per query, never auto-injected.** The
    git-backed markdown wiki is the closest thing to durable memory, and a

@@ -507,7 +507,10 @@ pub async fn check_progress_in_session(
             message.as_concat_text()
         }
         Ok(Err(e)) => {
-            debug!("stall check: provider error, assuming progress: {e}");
+            debug!(
+                "stall check: {}, assuming progress",
+                crate::logging::provider_error(&e)
+            );
             return None;
         }
         Err(_) => {
@@ -524,8 +527,8 @@ pub async fn check_progress_in_session(
         Some(_) => None,
         None => {
             debug!(
-                "stall check: unparseable verdict, assuming progress: {}",
-                response.chars().take(200).collect::<String>()
+                response_chars = response.chars().count(),
+                "stall check: unparseable verdict, assuming progress"
             );
             None
         }
@@ -1007,5 +1010,12 @@ mod tests {
         assert!(check_progress(stub(Err(())), "work", 30, None)
             .await
             .is_none());
+    }
+
+    #[test]
+    fn a_refused_check_is_logged_by_its_class() {
+        let provider = Arc::new(crate::test_tracing::Refusing);
+        let checked = check_progress(provider, "tail", 12, None);
+        crate::test_tracing::unmarked_after(&["stall check: a provider error ("], checked);
     }
 }

@@ -112,11 +112,12 @@ change. Built-in capabilities are managed separately in Settings → Advanced �
 
 ## Malware scanning when an extension is enabled
 
-Enabling an extension that launches a package runner triggers a security check before the extension starts. BioRouter infers the ecosystem from the command — a command ending in `npx` is treated as npm, one ending in `uvx` as PyPI — parses the first package argument, and queries the OSV vulnerability database for `MAL-*` advisories. If the package is flagged as malicious, enabling it is denied.
+Enabling an extension that launches a package runner triggers a security check before the extension starts. BioRouter infers the ecosystem from the command: one ending in `npx` is treated as npm, one ending in `uvx` or `pipx` as PyPI. It then finds the packages among the arguments and queries the OSV vulnerability database for `MAL-*` advisories. The packages are the one that runs and those installed beside it with `--with`, or with more than one `--package` for `npx`. If any of them is flagged as malicious, enabling the extension is denied.
 
-Two consequences are worth knowing:
+Three consequences are worth knowing:
 
 - Commands from other ecosystems are not recognized, and the check **fails open** — it is skipped rather than blocking the extension.
+- A package given only by an address, a repository or a folder is in no registry, so it is not looked up. OSV is sent what BioRouter reads as a package's name and version, and no other argument.
 - The endpoint can be overridden with the `OSV_ENDPOINT` environment variable.
 
 ## Example usage

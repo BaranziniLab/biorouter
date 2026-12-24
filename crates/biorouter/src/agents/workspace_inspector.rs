@@ -313,7 +313,7 @@ fn open_confirmation_reason_with(
 /// [`WorkspaceMutationInspector`]'s `name()`. Shared with the agent loop's
 /// denied-call arm, which hands a `Deny` reason from this inspector to the model
 /// verbatim — it is Biorouter's refusal of an impossible change, and the stock
-/// "the user has declined to run this tool" would be false.
+/// "nobody allowed this tool call" would not say what to change.
 pub(crate) const WORKSPACE_MUTATION_INSPECTOR_NAME: &str = "workspace_mutation";
 
 pub struct WorkspaceMutationInspector {
@@ -1009,6 +1009,7 @@ mod tests {
         }
         let target = rows.pop().unwrap();
         let caller = rows.pop().unwrap();
+        crate::agents::workspace_extension::tests::on_a_public_model(&sm, &target.id).await;
         (sm, caller, target)
     }
 
@@ -1214,6 +1215,7 @@ mod tests {
             )
             .await
             .unwrap();
+        crate::agents::workspace_extension::tests::on_a_public_model(&sm, &target.id).await;
         // A skill grant, not `add_extensions: ["developer"]`: every mode must
         // confirm it just the same, and unlike an extension it resolves on
         // every machine — `developer`'s entry comes from the real config, where

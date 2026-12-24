@@ -1,12 +1,15 @@
 use crate::config::base::Config;
 use crate::config::extensions::get_enabled_extensions;
 use crate::config::paths::Paths;
+use crate::logging::has_current_format;
 use crate::providers::utils::LOGS_TO_KEEP;
+use crate::scheduler::{belongs_to_private_work, ScheduledJob};
 use crate::session::session_manager::{
     crew_restricts, ModelUsageRow, UsageTotals, CREW_EXPORT_REFUSAL,
 };
 use crate::session::SessionManager;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Cursor;
 use std::io::Write;
@@ -384,6 +387,15 @@ type ZipOut<'a> = ZipWriter<Cursor<&'a mut Vec<u8>>>;
 /// failure being reported is, and a report nobody can open helps nobody.
 const COMPONENT_LOG_BUDGET_BYTES: usize = 256 * 1024;
 
+/// How many of a component's newest log files the bundle looks through for warnings, and how many it
+/// ships. More than one, because every command and every ACP client writes a file of its own, and the
+/// newest is often the very command that makes the bundle, which has nothing to say.
+const COMPONENT_LOG_FILES_READ: usize = 40;
+const COMPONENT_LOG_FILES_SHIPPED: usize = 5;
+
+/// How much of the end of one log file is read. A file can be five times this.
+const COMPONENT_LOG_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+
 /// Which component log directories are swept, and what each is called in the
 /// bundle. `debug/` is deliberately absent: it is written only under an
 /// explicit debug flag and carries whole payloads.
@@ -400,26 +412,72 @@ struct RequestLogSweep {
     /// read identically whether the machine had never made a request or whether
     /// every log on it was unattributable — and the second was the normal case.
     excluded: usize,
-    /// The sweep never ran, because a Crew grant restricts the chat (or that
-    /// could not be ruled out). See [`crew_withholding`].
+    /// The sweep never ran, because the chat's own text is left out. See
+    /// [`why_the_chat_is_left_out`].
     withheld: bool,
 }
 
-/// Why this chat's own content stays out of the bundle, or `None` when it ships.
+/// What [`push_component_logs`] did with the logs it found.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct ComponentLogSweep {
+    /// Files written into the bundle.
+    shipped: usize,
+    /// Files an earlier version of Biorouter wrote, which are not read past their first line.
+    older: usize,
+}
+
+/// The files of a bundle that hold a chat's own text.
+const WITHHELD: &str = "session.json and this chat's request logs (logs/*.jsonl): withheld";
+
+/// What a bundle may hold of what was said in the chats on this computer.
+///
+/// The caller decides it before the bundle is made. For a private chat that
+/// decision is [`SessionManager::authorize_export`]'s and nobody else's: a
+/// bundle holds the transcript, so making one is an export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiagnosticsScope {
+    /// The chat, and every schedule on this computer. For a request that
+    /// carries the person's proof from the desktop app.
+    Everything,
+    /// The chat, and every schedule except those another private chat made.
+    TheChat,
+    /// A report without the chat's own text. The sentence says why, and it goes
+    /// into `collection-notes.txt` as it is. The schedules a private chat made
+    /// stay out as well, this chat's included: each holds the prompt it was
+    /// given.
+    WithoutTheChat(String),
+}
+
+/// Why this chat's own text stays out of the bundle, or `None` when it ships.
+///
+/// Crew's answer first. It holds for every caller, so it is the reason a reader
+/// needs even when the caller had one of its own.
+fn why_the_chat_is_left_out(
+    scope: &DiagnosticsScope,
+    session_id: &str,
+    crew_restricts: anyhow::Result<bool>,
+) -> Option<String> {
+    crew_withholding(session_id, crew_restricts).or_else(|| match scope {
+        DiagnosticsScope::WithoutTheChat(why) => Some(format!("{WITHHELD}. {why}")),
+        DiagnosticsScope::Everything | DiagnosticsScope::TheChat => None,
+    })
+}
+
+/// Why a Crew grant keeps this chat's own content out of the bundle, or `None`
+/// when no grant does.
 ///
 /// A diagnostics bundle is an export: `session.json` is the transcript, and the
-/// chat's `llm_request.*.jsonl` files are its full request payloads under
+/// chat's `llm_request.*.jsonl` files would be its full request payloads under
 /// `PayloadPolicy::Full`, which for a Crew chat means the agent-only
-/// `<crew_context>` message and every `crew__` result. So a chat a Crew grant
-/// restricts gets neither, the same answer every export door gives, and the
-/// note says so, so whoever reads the report does not conclude the chat was
-/// empty.
+/// `<crew_context>` message and every `crew__` result. No provider writes that
+/// form today, and the answer here is the same if one does: a chat a Crew grant
+/// restricts gets neither, as at every export door, and the note says so, so
+/// whoever reads the report does not conclude the chat was empty.
 ///
 /// ⚠ Fails closed. A registry that cannot be read withholds exactly what a
 /// grant would: "could not check" is never "no grant". The rest of the bundle
 /// still ships, because a bug report without the transcript is still a report.
 fn crew_withholding(session_id: &str, restricts: anyhow::Result<bool>) -> Option<String> {
-    const WITHHELD: &str = "session.json and this chat's request logs (logs/*.jsonl): withheld";
     match restricts {
         Ok(false) => None,
         Ok(true) => Some(format!(
@@ -515,15 +573,81 @@ fn push_session_logs(
 /// large reduction in exposure, not a redactor. The bundle is saved to disk by
 /// a native dialog and attached by the user deliberately; the *issue body* the
 /// bug-report tool posts is scrubbed separately and never carries these lines.
-fn is_diagnostic_level_line(line: &str) -> bool {
-    // `2026-09-05T17:34:53.579160Z  WARN biorouter::…: message`
-    let Some(rest) = line.split_once('Z').map(|(_, rest)| rest.trim_start()) else {
-        return false;
-    };
-    rest.starts_with("WARN") || rest.starts_with("ERROR")
+///
+/// The answer is the line as it ships, in one shape for both kinds of log:
+///
+/// ```text
+/// 2026-09-05T17:34:53.579160Z  WARN biorouter::…: message          the daemon's text
+/// {"timestamp":"…","level":"WARN","fields":{…},"target":"…",…}     the CLI's and ACP's JSON
+/// ```
+///
+/// ⚠ The spans a line was written inside never ship: a span carries the arguments of the function it
+/// is on. Nor does a library warning that quotes a tool's error, which a log holds when `RUST_LOG`
+/// asked for it (see [`crate::logging::LIBRARY_DIRECTIVES`]).
+fn diagnostic_line(line: &str) -> Option<String> {
+    shipped_form(line).filter(|line| !line.contains(" WARN rmcp::service: "))
 }
 
-/// The tail of the newest `cli/` and `server/` log, filtered to WARN/ERROR.
+fn shipped_form(line: &str) -> Option<String> {
+    if line.starts_with('{') {
+        return diagnostic_json_line(line);
+    }
+    let (time, rest) = line.split_once('Z')?;
+    let rest = rest.trim_start();
+    let level = ["WARN", "ERROR"]
+        .into_iter()
+        .find(|level| rest.starts_with(level))?;
+    let event = rest.get(level.len()..)?.trim_start();
+    // `span{field=value}:inner{…}: target: message`. The target of a line outside any span comes
+    // before its first brace, and is followed by a colon and a space.
+    let in_a_span = event
+        .split_once('{')
+        .is_some_and(|(before, _)| !before.contains(": "));
+    let event = if in_a_span {
+        // The last place a span can end. A message that holds the same characters loses its start,
+        // which is the side to err on.
+        event
+            .rsplit_once("}: ")
+            .map_or("(not shown)", |(_, event)| event)
+    } else {
+        event
+    };
+    Some(format!("{time}Z {level:>5} {event}"))
+}
+
+/// [`shipped_form`] for a line of the JSON log the command line and ACP write.
+fn diagnostic_json_line(line: &str) -> Option<String> {
+    // Asked of the text first: most lines are DEBUG, and one can be long.
+    if !line.contains("\"WARN\"") && !line.contains("\"ERROR\"") {
+        return None;
+    }
+    let event: serde_json::Value = serde_json::from_str(line).ok()?;
+    let text = |key: &str| event.get(key).and_then(serde_json::Value::as_str);
+    let level = text("level").filter(|level| matches!(*level, "WARN" | "ERROR"))?;
+    let mut out = format!(
+        "{} {level:>5} {}:",
+        text("timestamp").unwrap_or("-"),
+        text("target").unwrap_or("-")
+    );
+    let fields = event.get("fields").and_then(serde_json::Value::as_object);
+    // The message first, as the daemon's text has it. It stays on one line.
+    if let Some(message) = fields.and_then(|fields| fields.get("message")?.as_str()) {
+        out.push_str(&format!(" {}", message.replace('\n', "\\n")));
+    }
+    for (name, value) in fields.into_iter().flatten() {
+        if name != "message" {
+            out.push_str(&format!(" {name}={value}"));
+        }
+    }
+    Some(out)
+}
+
+/// The tail of the newest `cli/` and `server/` logs, filtered to WARN/ERROR.
+///
+/// `cli/` holds what `biorouter` writes, ACP's log included (`…-acp.log`).
+///
+/// A log an earlier version wrote stays out whole, because a warning in it can quote a chat, a file
+/// or a setting. Logs are kept for two weeks, so such a log can still be there after an update.
 ///
 /// ⚠ **These were absent from every bundle ever produced**, and not by policy:
 /// the sweep above walks the ROOT of `logs/` for `*.jsonl` only, so
@@ -536,41 +660,83 @@ fn push_component_logs(
     options: FileOptions,
     logs_dir: &std::path::Path,
     notes: &mut Vec<String>,
-) -> anyhow::Result<usize> {
-    let mut shipped = 0usize;
+) -> anyhow::Result<ComponentLogSweep> {
+    let mut sweep = ComponentLogSweep::default();
     for component in COMPONENT_LOG_DIRS {
-        let Some(path) = newest_component_log(&logs_dir.join(component)) else {
-            continue;
+        let mut budget = COMPONENT_LOG_BUDGET_BYTES;
+        let mut from_here = 0usize;
+        let mut unreadable = |path: &std::path::Path, error| {
+            notes.push(format!(
+                "logs/{component}: could not read {}: {error}",
+                path.display()
+            ));
         };
-        let raw = match fs::read_to_string(&path) {
-            Ok(raw) => raw,
+        let mut newest = newest_component_logs(&logs_dir.join(component));
+        newest.retain(|path| match has_current_format(path) {
+            Ok(current) => {
+                sweep.older += usize::from(!current);
+                current
+            }
             Err(error) => {
-                notes.push(format!(
-                    "logs/{component}: could not read {}: {error}",
-                    path.display()
-                ));
+                unreadable(path, error);
+                false
+            }
+        });
+        for path in newest.iter().take(COMPONENT_LOG_FILES_READ) {
+            if from_here == COMPONENT_LOG_FILES_SHIPPED || budget == 0 {
+                break;
+            }
+            let raw = match read_tail(path, COMPONENT_LOG_TAIL_BYTES) {
+                Ok(raw) => raw,
+                Err(error) => {
+                    unreadable(path, error);
+                    continue;
+                }
+            };
+            let filtered = tail_diagnostic_lines(&raw, budget);
+            if filtered.is_empty() {
                 continue;
             }
-        };
-        let filtered = tail_diagnostic_lines(&raw, COMPONENT_LOG_BUDGET_BYTES);
-        if filtered.is_empty() {
-            continue;
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| format!("{component}.log"));
+            zip.start_file(format!("logs/{component}/{name}"), options)?;
+            zip.write_all(filtered.as_bytes())?;
+            budget = budget.saturating_sub(filtered.len());
+            from_here += 1;
         }
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("{component}.log"));
-        zip.start_file(format!("logs/{component}/{name}"), options)?;
-        zip.write_all(filtered.as_bytes())?;
-        shipped += 1;
+        sweep.shipped += from_here;
     }
-    Ok(shipped)
+    Ok(sweep)
 }
 
-/// The most recently modified `*.log` under `<component>/<date>/`.
-fn newest_component_log(component_dir: &std::path::Path) -> Option<std::path::PathBuf> {
-    let mut newest: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
-    for day in fs::read_dir(component_dir).ok()?.filter_map(Result::ok) {
+/// The last `limit` bytes of a file, from the start of a line.
+fn read_tail(path: &std::path::Path, limit: u64) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = fs::File::open(path)?;
+    let skipped = file.metadata()?.len().saturating_sub(limit);
+    file.seek(SeekFrom::Start(skipped))?;
+    let mut bytes = Vec::new();
+    file.take(limit).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    if skipped == 0 {
+        return Ok(text);
+    }
+    // Cut inside a line, which is not shipped in part.
+    Ok(text
+        .split_once('\n')
+        .map(|(_, rest)| rest.to_owned())
+        .unwrap_or_default())
+}
+
+/// The `*.log` files under `<component>/<date>/`, the most recently modified first.
+fn newest_component_logs(component_dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut logs: Vec<(std::time::SystemTime, std::path::PathBuf)> = Vec::new();
+    let Ok(days) = fs::read_dir(component_dir) else {
+        return Vec::new();
+    };
+    for day in days.filter_map(Result::ok) {
         let day_path = day.path();
         if !day_path.is_dir() {
             continue;
@@ -586,13 +752,12 @@ fn newest_component_log(component_dir: &std::path::Path) -> Option<std::path::Pa
                     .ok()
                     .and_then(|meta| meta.modified().ok())
                     .unwrap_or(std::time::UNIX_EPOCH);
-                if newest.as_ref().is_none_or(|(best, _)| modified > *best) {
-                    newest = Some((modified, path));
-                }
+                logs.push((modified, path));
             }
         }
     }
-    newest.map(|(_, path)| path)
+    logs.sort_by(|a, b| b.cmp(a));
+    logs.into_iter().map(|(_, path)| path).collect()
 }
 
 /// The WARN/ERROR lines of `raw`, newest last, within `budget` bytes.
@@ -601,12 +766,12 @@ fn newest_component_log(component_dir: &std::path::Path) -> Option<std::path::Pa
 /// so because the daemon ran for a long time, and the failure being reported
 /// happened at the end of it.
 fn tail_diagnostic_lines(raw: &str, budget: usize) -> String {
-    let mut kept: Vec<&str> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
     let mut size = 0usize;
     for line in raw.lines().rev() {
-        if !is_diagnostic_level_line(line) {
+        let Some(line) = diagnostic_line(line) else {
             continue;
-        }
+        };
         size += line.len() + 1;
         if size > budget {
             break;
@@ -618,7 +783,7 @@ fn tail_diagnostic_lines(raw: &str, budget: usize) -> String {
         return String::new();
     }
     format!(
-        "# Only WARN and ERROR lines are included; INFO/DEBUG carry other chats' content.\n\
+        "# Only WARN and ERROR lines are included: this log is shared by every chat.\n\
          # Newest last, tail-limited to {budget} bytes.\n{}\n",
         kept.join("\n")
     )
@@ -627,7 +792,7 @@ fn tail_diagnostic_lines(raw: &str, budget: usize) -> String {
 /// What the log sweep found, in a sentence a person can act on.
 ///
 /// Pure, so the wording is testable without building a zip.
-fn log_summary(sweep: &RequestLogSweep, component_logs: usize) -> String {
+fn log_summary(sweep: &RequestLogSweep, component_logs: ComponentLogSweep) -> String {
     let mut out = String::from("Log files in this bundle\n========================\n\n");
     if sweep.withheld {
         // Not "0": a zero reads as "this chat made no requests", and the
@@ -659,26 +824,164 @@ fn log_summary(sweep: &RequestLogSweep, component_logs: usize) -> String {
         }
     }
     out.push_str(&format!(
-        "\nComponent logs (logs/cli/, logs/server/): {component_logs}\n"
+        "\nComponent logs (logs/cli/, logs/server/): {}\n",
+        component_logs.shipped
     ));
-    if component_logs > 0 {
+    if component_logs.older > 0 {
+        out.push_str(&format!(
+            "Component logs left out because an earlier version of Biorouter wrote them: {}\n\
+             \x20 Such a log can hold what a chat said.\n",
+            component_logs.older
+        ));
+    }
+    if component_logs.shipped > 0 {
         out.push_str(
             "  Filtered to WARN and ERROR lines only, newest last. INFO and DEBUG lines are \n\
-             \x20 excluded because they carry content from every chat on this machine, not just \n\
-             \x20 the one being reported.\n",
+             \x20 excluded because these logs are shared by every chat on this machine, not just \n\
+             \x20 the one being reported.\n\
+             \x20 logs/cli/ holds the command line's logs and, as *-acp.log, those of ACP clients.\n",
         );
     }
-    if !sweep.withheld && sweep.shipped == 0 && sweep.excluded == 0 && component_logs == 0 {
+    let nothing_found =
+        sweep.shipped == 0 && sweep.excluded == 0 && component_logs == ComponentLogSweep::default();
+    if !sweep.withheld && nothing_found {
         out.push_str("\nNo log files were found on this machine at all.\n");
     }
     out
 }
 
-/// Every file under `scheduled_workflows/`, each read best-effort.
+/// The schedules a bundle may hold, once those of private chats are out.
+struct SchedulesToShip {
+    /// `schedule.json`, byte for byte as it is on disk when nothing was left out.
+    list: Vec<u8>,
+    /// The schedules in it. A workflow file is named after its schedule's id.
+    ids: HashSet<String>,
+    left_out: usize,
+}
+
+/// Take the schedules private chats made out of `list`, the bytes of
+/// `schedule.json`.
+///
+/// `/loop` and `/schedule` keep the prompt they were given in the schedule's
+/// workflow, and a failed run keeps its error on the schedule, so a schedule a
+/// private chat made holds that chat's text. [`belongs_to_private_work`] is the
+/// scheduler's own answer to where a schedule came from. `shipped_chat` is the
+/// chat whose text this bundle holds, and its own schedules stay with it.
+///
+/// `Err` is a list that does not parse, as a sentence that does not quote it.
+async fn schedules_to_ship(
+    list: Vec<u8>,
+    session_manager: &SessionManager,
+    shipped_chat: Option<&str>,
+) -> Result<SchedulesToShip, String> {
+    let does_not_parse = |error: &serde_json::Error| {
+        format!(
+            "the list does not parse ({}), so where each schedule came from is not known",
+            crate::logging::json_error(error)
+        )
+    };
+    let rows: Vec<serde_json::Value> = if list.trim_ascii().is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_slice(&list).map_err(|error| does_not_parse(&error))?
+    };
+    let mut kept = Vec::with_capacity(rows.len());
+    let mut ids = HashSet::new();
+    let mut left_out = 0;
+    for row in rows {
+        let job = ScheduledJob::deserialize(&row).map_err(|error| does_not_parse(&error))?;
+        let of_the_shipped_chat =
+            shipped_chat.is_some() && job.creator_session_id.as_deref() == shipped_chat;
+        if of_the_shipped_chat || !belongs_to_private_work(&job, session_manager).await {
+            ids.insert(job.id);
+            kept.push(row);
+        } else {
+            left_out += 1;
+        }
+    }
+    let list = if left_out == 0 {
+        list
+    } else {
+        serde_json::to_vec_pretty(&kept).map_err(|error| does_not_parse(&error))?
+    };
+    Ok(SchedulesToShip {
+        list,
+        ids,
+        left_out,
+    })
+}
+
+/// `schedule.json` and the workflows its schedules run, each read best-effort.
+///
+/// `every_schedule` ships what is on disk. Without it the schedules private
+/// chats made stay out ([`schedules_to_ship`]), and the note says how many.
+async fn push_schedules(
+    zip: &mut ZipOut<'_>,
+    options: FileOptions,
+    sources: &DiagnosticsSources,
+    session_manager: &SessionManager,
+    every_schedule: bool,
+    shipped_chat: Option<&str>,
+    notes: &mut Vec<String>,
+) -> anyhow::Result<()> {
+    let schedule_json = sources.schedule_json();
+    let mut list = None;
+    if schedule_json.exists() {
+        match fs::read(&schedule_json) {
+            Ok(bytes) => list = Some(bytes),
+            Err(error) => notes.push(format!(
+                "schedule.json: could not read {}: {error}",
+                schedule_json.display()
+            )),
+        }
+    }
+
+    // `None`: every workflow file ships.
+    let mut only: Option<HashSet<String>> = None;
+    if !every_schedule {
+        let read = list.take();
+        let had_a_list = read.is_some();
+        match schedules_to_ship(read.unwrap_or_default(), session_manager, shipped_chat).await {
+            Ok(schedules) => {
+                if schedules.left_out > 0 {
+                    notes.push(format!(
+                        "schedule.json and scheduled_workflows: {} left out, because a private \
+                         chat made them and they hold its text.",
+                        schedules.left_out
+                    ));
+                }
+                list = had_a_list.then_some(schedules.list);
+                only = Some(schedules.ids);
+            }
+            Err(why) => {
+                notes.push(format!(
+                    "schedule.json and scheduled_workflows: left out, because {why}."
+                ));
+                only = Some(HashSet::new());
+            }
+        }
+    }
+
+    if let Some(bytes) = list {
+        zip.start_file("schedule.json", options)?;
+        zip.write_all(&bytes)?;
+    }
+    push_scheduled_workflows(
+        zip,
+        options,
+        &sources.scheduled_workflows_dir(),
+        only.as_ref(),
+        notes,
+    )
+}
+
+/// The files under `scheduled_workflows/`, each read best-effort: all of them,
+/// or those named after a schedule in `only`.
 fn push_scheduled_workflows(
     zip: &mut ZipOut<'_>,
     options: FileOptions,
     scheduled_workflows_dir: &std::path::Path,
+    only: Option<&HashSet<String>>,
     notes: &mut Vec<String>,
 ) -> anyhow::Result<()> {
     if scheduled_workflows_dir.exists() && scheduled_workflows_dir.is_dir() {
@@ -687,6 +990,12 @@ fn push_scheduled_workflows(
                 for entry in entries.filter_map(|entry| entry.ok()) {
                     let path = entry.path();
                     if !path.is_file() {
+                        continue;
+                    }
+                    let schedule = path.file_stem().map(|stem| stem.to_string_lossy());
+                    if only.is_some_and(|ids| {
+                        !schedule.is_some_and(|schedule| ids.contains(schedule.as_ref()))
+                    }) {
                         continue;
                     }
                     let name = path
@@ -762,16 +1071,24 @@ impl DiagnosticsSources {
     }
 }
 
+/// The support bundle for one chat, as a zip.
+///
+/// ⚠ `scope` is the caller's decision about private text, made before this runs
+/// ([`DiagnosticsScope`]). The one rule kept in here is Crew's, because it is the
+/// same for every caller.
 pub async fn generate_diagnostics(
     session_manager: &SessionManager,
     session_id: &str,
+    scope: DiagnosticsScope,
 ) -> anyhow::Result<Vec<u8>> {
-    generate_diagnostics_from(session_manager, session_id, &DiagnosticsSources::resolve()).await
+    let sources = DiagnosticsSources::resolve();
+    generate_diagnostics_from(session_manager, session_id, &scope, &sources).await
 }
 
 async fn generate_diagnostics_from(
     session_manager: &SessionManager,
     session_id: &str,
+    scope: &DiagnosticsScope,
     sources: &DiagnosticsSources,
 ) -> anyhow::Result<Vec<u8>> {
     let DiagnosticsSources {
@@ -782,7 +1099,7 @@ async fn generate_diagnostics_from(
 
     let system_info = SystemInfo::collect();
 
-    // What could not be collected, and why.
+    // What is not in the bundle, and why.
     //
     // ⚠ **Every optional source below is best-effort, and that is the whole
     // point of this function.** A diagnostics bundle exists so somebody can
@@ -804,13 +1121,16 @@ async fn generate_diagnostics_from(
     // conclude the chat was empty.
     let mut notes: Vec<String> = Vec::new();
 
-    // Crew first, before anything of this chat's own is read. Both of the
-    // doors that reach this function (`GET /diagnostics/{id}`, which the
-    // desktop drives with the person's proof, and `biorouter session
-    // diagnostics`) would otherwise carry a Crew chat's channel context out in
-    // the transcript AND in its request logs. `export_session` below refuses
-    // the transcript on its own, but nothing refused the logs.
-    let withheld = crew_withholding(session_id, crew_restricts(session_id).await);
+    // First, before anything of this chat's own is read. `GET /diagnostics/{id}`
+    // and `biorouter session diagnostics` both reach this function, and the
+    // transcript is not the only part of a bundle that holds a chat's text: its
+    // request logs do too. `export_session` below refuses a Crew chat's
+    // transcript on its own, but nothing refused the logs.
+    let withheld = why_the_chat_is_left_out(scope, session_id, crew_restricts(session_id).await);
+    // DR-15: with the privacy tiers off nothing is private, here as at the
+    // export gate.
+    let every_schedule =
+        *scope == DiagnosticsScope::Everything || !crate::privacy::privacy_tiers_enabled();
 
     let mut buffer = Vec::new();
     {
@@ -897,35 +1217,25 @@ async fn generate_diagnostics_from(
             zip.write_all(usage.to_text().as_bytes())?;
         }
 
-        let schedule_json = sources.schedule_json();
-        if schedule_json.exists() {
-            match fs::read(&schedule_json) {
-                Ok(bytes) => {
-                    zip.start_file("schedule.json", options)?;
-                    zip.write_all(&bytes)?;
-                }
-                Err(error) => notes.push(format!(
-                    "schedule.json: could not read {}: {error}",
-                    schedule_json.display()
-                )),
-            }
-        }
-
-        push_scheduled_workflows(
+        push_schedules(
             &mut zip,
             options,
-            &sources.scheduled_workflows_dir(),
+            sources,
+            session_manager,
+            every_schedule,
+            withheld.is_none().then_some(session_id),
             &mut notes,
-        )?;
+        )
+        .await?;
 
         // Last, so it can report on everything above it. Absent when nothing
-        // went wrong, so its presence is itself the signal.
+        // is missing, so its presence is itself the signal.
         if !notes.is_empty() {
             zip.start_file("collection-notes.txt", options)?;
             zip.write_all(
                 format!(
-                    "Some parts of this bundle could not be collected. The rest of it is \
-                     complete and still usable for a bug report.\n\n{}\n",
+                    "Some parts of this bundle were left out or could not be collected. The \
+                     rest of it is complete and still usable for a bug report.\n\n{}\n",
                     notes.join("\n")
                 )
                 .as_bytes(),
@@ -941,6 +1251,7 @@ async fn generate_diagnostics_from(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::logging::FORMAT_LINE;
     use crate::session::session_manager::{SessionType, UsageLedgerEntry};
     use tempfile::TempDir;
 
@@ -1044,9 +1355,10 @@ mod tests {
             .await
             .unwrap();
 
-        let bundle = generate_diagnostics_from(&sm, &session.id, &sources)
-            .await
-            .unwrap();
+        let bundle =
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
+                .await
+                .unwrap();
         let mut archive = zip::ZipArchive::new(Cursor::new(bundle)).unwrap();
 
         assert!(archive.by_name("session.json").is_ok());
@@ -1077,9 +1389,14 @@ mod tests {
         let sources = sources_in(&temp);
         let sm = SessionManager::new(temp.path().join("sessions"));
 
-        let bundle = generate_diagnostics_from(&sm, "no-such-session-20260820", &sources)
-            .await
-            .expect("an unreadable transcript must not lose the bundle");
+        let bundle = generate_diagnostics_from(
+            &sm,
+            "no-such-session-20260820",
+            &DiagnosticsScope::TheChat,
+            &sources,
+        )
+        .await
+        .expect("an unreadable transcript must not lose the bundle");
 
         let entries = bundle_entries(bundle);
         let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
@@ -1126,7 +1443,7 @@ mod tests {
             .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1166,7 +1483,7 @@ mod tests {
             .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1250,7 +1567,7 @@ mod tests {
         .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1304,7 +1621,7 @@ mod tests {
         .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1332,7 +1649,7 @@ mod tests {
     /// concluded the app had made no requests.
     #[test]
     fn the_log_summary_separates_absent_logs_from_unattributable_ones() {
-        let none = log_summary(&RequestLogSweep::default(), 0);
+        let none = log_summary(&RequestLogSweep::default(), ComponentLogSweep::default());
         assert!(
             none.contains("No log files were found on this machine at all"),
             "{none}"
@@ -1345,7 +1662,7 @@ mod tests {
                 excluded: 7,
                 withheld: false,
             },
-            0,
+            ComponentLogSweep::default(),
         );
         assert!(
             all_excluded.contains("names none at all: 7"),
@@ -1367,7 +1684,7 @@ mod tests {
                 withheld: true,
                 ..RequestLogSweep::default()
             },
-            0,
+            ComponentLogSweep::default(),
         );
         assert!(withheld.contains("this session: withheld"), "{withheld}");
         assert!(!withheld.contains("this session: 0"), "{withheld}");
@@ -1394,9 +1711,9 @@ mod tests {
     }
 
     /// A chat a Crew grant restricts ships neither its transcript nor its
-    /// request logs. Those logs are full request payloads for a public model
-    /// (`PayloadPolicy::Full`), so they carry the agent-only `<crew_context>`
-    /// message and every `crew__` result; the bundle used to refuse only
+    /// request logs. The logs here are full request payloads
+    /// (`PayloadPolicy::Full`, which no provider writes today), so they carry the
+    /// agent-only `<crew_context>` message; the bundle used to refuse only
     /// `session.json` (through `export_session`) and ship the logs beside it,
     /// to the desktop's Diagnostics button and to `biorouter session
     /// diagnostics` alike. The control: a chat no grant restricts still ships
@@ -1446,7 +1763,7 @@ mod tests {
         let _grant = crate::crew::install_test_scope(crew, None).await;
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, crew, &sources)
+            generate_diagnostics_from(&sm, crew, &DiagnosticsScope::Everything, &sources)
                 .await
                 .expect("a Crew chat still gets a bundle, without its own content"),
         );
@@ -1485,7 +1802,7 @@ mod tests {
 
         // Control: a chat no grant restricts ships its transcript and its log.
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, plain, &sources)
+            generate_diagnostics_from(&sm, plain, &DiagnosticsScope::Everything, &sources)
                 .await
                 .unwrap(),
         );
@@ -1508,6 +1825,261 @@ mod tests {
             !all.contains("BUDGET-FREEZE-0927"),
             "another chat's channel text reached the plain chat's bundle"
         );
+    }
+
+    /// Two private chats and a public one, each with a request log, a `/loop` it made and that
+    /// loop's last error. Every text names its chat, so a bundle can be searched for it. The
+    /// fourth schedule is a workflow the person scheduled, which no chat made.
+    async fn chats_with_schedules(temp: &TempDir, sources: &DiagnosticsSources) -> SessionManager {
+        use crate::conversation::message::Message;
+        use crate::privacy::SessionClassification;
+
+        let sm = SessionManager::new(temp.path().join("sessions"));
+        let workflows = sources.scheduled_workflows_dir();
+        fs::create_dir_all(&workflows).unwrap();
+        fs::create_dir_all(&sources.logs_dir).unwrap();
+
+        let mut jobs = Vec::new();
+        for (at, name) in ["first-private", "other-private", "public"]
+            .into_iter()
+            .enumerate()
+        {
+            let chat = sm
+                .create_session(temp.path().to_path_buf(), name.into(), SessionType::User)
+                .await
+                .unwrap();
+            sm.add_message(
+                &chat.id,
+                &Message::user().with_text(format!("{name}: said in the chat")),
+            )
+            .await
+            .unwrap();
+            if name != "public" {
+                sm.update(&chat.id)
+                    .raise_privacy(SessionClassification::Private, "turn:versa_azure")
+                    .apply()
+                    .await
+                    .unwrap();
+            }
+            fs::write(
+                sources.logs_dir.join(format!("llm_request.{at}.jsonl")),
+                format!(
+                    "{}\n{{\"data\":\"{name}: sent to the model\"}}\n",
+                    serde_json::json!({ "session_id": chat.id, "model_config": {} })
+                ),
+            )
+            .unwrap();
+            jobs.push((format!("loop-{name}"), name, Some(chat.id)));
+        }
+        jobs.push(("weekly".to_string(), "workflow", None));
+
+        let list: Vec<serde_json::Value> = jobs
+            .into_iter()
+            .map(|(id, name, creator)| {
+                let file = workflows.join(format!("{id}.yaml"));
+                fs::write(&file, format!("prompt: '{name}: asked every day'\n")).unwrap();
+                serde_json::json!({
+                    "id": id,
+                    "source": file,
+                    "cron": "0 0 9 * * *",
+                    "last_run": null,
+                    "creator_session_id": creator,
+                    "last_error": format!("{name}: the last run failed"),
+                    "a_later_field": 1,
+                })
+            })
+            .collect();
+        fs::write(sources.schedule_json(), serde_json::to_vec(&list).unwrap()).unwrap();
+        sm
+    }
+
+    async fn chat_named(sm: &SessionManager, name: &str) -> String {
+        sm.list_sessions()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|chat| chat.name == name)
+            .expect("the fixture made this chat")
+            .id
+    }
+
+    fn holds(entries: &[(String, Vec<u8>)], text: &str) -> Vec<String> {
+        entries
+            .iter()
+            .filter(|(_, bytes)| String::from_utf8_lossy(bytes).contains(text))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// A report without the chat has none of its text in any file: not the transcript, not the
+    /// request logs and not a schedule it made. The rest still ships, and the notes give the
+    /// caller's sentence.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_bundle_without_the_chat_holds_none_of_its_text() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        let sm = chats_with_schedules(&temp, &sources).await;
+        let id = chat_named(&sm, "first-private").await;
+
+        let why = "The chat was left out because of a test.";
+        let scope = DiagnosticsScope::WithoutTheChat(why.to_string());
+        let entries = bundle_entries(
+            generate_diagnostics_from(&sm, &id, &scope, &sources)
+                .await
+                .unwrap(),
+        );
+
+        assert_eq!(holds(&entries, "first-private"), Vec::<String>::new());
+        assert_eq!(holds(&entries, "other-private"), Vec::<String>::new());
+        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        for shipped in [
+            "system.txt",
+            "usage.txt",
+            "logs-summary.txt",
+            "schedule.json",
+            "scheduled_workflows/loop-public.yaml",
+            "scheduled_workflows/weekly.yaml",
+        ] {
+            assert!(names.contains(&shipped), "{shipped}: {names:?}");
+        }
+        assert_eq!(holds(&entries, why), ["collection-notes.txt"]);
+        assert_eq!(
+            holds(&entries, "scheduled_workflows: 2 left out"),
+            ["collection-notes.txt"]
+        );
+        assert_eq!(
+            holds(&entries, "this session: withheld"),
+            ["logs-summary.txt"]
+        );
+    }
+
+    /// The report about one chat has that chat's schedules and those of public work. A schedule
+    /// another private chat made is that chat's text, so it stays out, whichever chat the report
+    /// is about. What is left of the list is as it was, fields this version does not know included.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_bundle_about_one_chat_leaves_out_what_other_private_chats_scheduled() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        let sm = chats_with_schedules(&temp, &sources).await;
+
+        for (about, ships, stays_out) in [
+            (
+                "public",
+                vec!["loop-public", "weekly"],
+                vec!["first-private", "other-private"],
+            ),
+            (
+                "first-private",
+                vec!["loop-first-private", "loop-public", "weekly"],
+                vec!["other-private"],
+            ),
+        ] {
+            let id = chat_named(&sm, about).await;
+            let entries = bundle_entries(
+                generate_diagnostics_from(&sm, &id, &DiagnosticsScope::TheChat, &sources)
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(
+                holds(&entries, &format!("{about}: said in the chat")),
+                ["session.json"]
+            );
+            for chat in stays_out {
+                assert_eq!(holds(&entries, chat), Vec::<String>::new(), "{about}");
+            }
+            let list = entries
+                .iter()
+                .find(|(name, _)| name == "schedule.json")
+                .map(|(_, bytes)| serde_json::from_slice::<serde_json::Value>(bytes).unwrap())
+                .expect("the list still ships");
+            let ids: Vec<&str> = list
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|job| {
+                    assert_eq!(job["a_later_field"], 1);
+                    job["id"].as_str().unwrap()
+                })
+                .collect();
+            assert_eq!(ids, ships, "{about}");
+            for id in ships {
+                assert_eq!(
+                    holds(&entries, "asked every day")
+                        .iter()
+                        .filter(|name| **name == format!("scheduled_workflows/{id}.yaml"))
+                        .count(),
+                    1,
+                    "{about}: {id}"
+                );
+            }
+        }
+    }
+
+    /// The person at the desktop app gets every schedule, with the list byte for byte as it is.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_whole_bundle_ships_every_schedule_as_it_is() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        let sm = chats_with_schedules(&temp, &sources).await;
+        let id = chat_named(&sm, "first-private").await;
+
+        let entries = bundle_entries(
+            generate_diagnostics_from(&sm, &id, &DiagnosticsScope::Everything, &sources)
+                .await
+                .unwrap(),
+        );
+        let list = entries
+            .iter()
+            .find(|(name, _)| name == "schedule.json")
+            .map(|(_, bytes)| bytes.clone())
+            .unwrap();
+        assert_eq!(list, fs::read(sources.schedule_json()).unwrap());
+        assert_eq!(holds(&entries, "asked every day").len(), 4);
+        assert!(!entries
+            .iter()
+            .any(|(name, _)| name == "collection-notes.txt"));
+    }
+
+    /// A list that does not parse cannot say which chat made what, so none of it ships, and the
+    /// note does not quote it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_schedule_list_that_does_not_parse_is_left_out() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        let sm = chats_with_schedules(&temp, &sources).await;
+        let id = chat_named(&sm, "public").await;
+        fs::write(sources.schedule_json(), "[{\"id\": \"first-private\", ").unwrap();
+
+        let entries = bundle_entries(
+            generate_diagnostics_from(&sm, &id, &DiagnosticsScope::TheChat, &sources)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(holds(&entries, "first-private"), Vec::<String>::new());
+        assert_eq!(holds(&entries, "asked every day"), Vec::<String>::new());
+        assert!(!entries.iter().any(|(name, _)| name == "schedule.json"));
+        assert_eq!(
+            holds(&entries, "the list does not parse"),
+            ["collection-notes.txt"]
+        );
+    }
+
+    /// Crew's reason is the one a reader gets, because it holds whatever the caller had to say.
+    #[test]
+    fn a_crew_grant_answers_before_the_callers_reason() {
+        let scope = DiagnosticsScope::WithoutTheChat("the caller's reason".to_string());
+        let crew = why_the_chat_is_left_out(&scope, "chat-1", Ok(true)).unwrap();
+        assert!(crew.contains(CREW_EXPORT_REFUSAL), "{crew}");
+        assert!(!crew.contains("the caller's reason"), "{crew}");
+
+        let callers = why_the_chat_is_left_out(&scope, "chat-1", Ok(false)).unwrap();
+        assert!(callers.contains("session.json"), "{callers}");
+        assert!(callers.ends_with("the caller's reason"), "{callers}");
+
+        for whole in [DiagnosticsScope::Everything, DiagnosticsScope::TheChat] {
+            assert!(why_the_chat_is_left_out(&whole, "chat-1", Ok(true)).is_some());
+            assert_eq!(why_the_chat_is_left_out(&whole, "chat-1", Ok(false)), None);
+        }
     }
 
     /// Only WARN and ERROR survive the component-log filter.
@@ -1566,6 +2138,201 @@ mod tests {
         assert!(filtered.len() < 1024, "{}", filtered.len());
     }
 
+    /// The command line and ACP write JSON, one object a line. Their warnings ship in the shape of
+    /// the daemon's, and what the line was written inside does not ship.
+    #[test]
+    fn a_json_log_keeps_its_warnings_and_not_its_spans() {
+        let raw = concat!(
+            r#"{"timestamp":"2026-12-21T17:34:53.579160Z","level":"DEBUG","fields":{"message":"a \"WARN\" in the text"},"target":"biorouter::a"}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-21T17:34:54.000000Z","level":"WARN","fields":{"message":"first line\nsecond line","attempt":2,"extension":"files"},"target":"biorouter::b","span":{"session":"what the chat said","name":"reply"},"spans":[{"session":"what the chat said","name":"reply"}]}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-21T17:34:55.000000Z","level":"ERROR","fields":{"message":"the provider returned 429"},"target":"biorouter_acp::server"}"#,
+            "\n",
+            r#"{"timestamp":"2026-12-21T17:34:56.000000Z","level":"WARN","fields":{"message":"response error","error":"what a tool said"},"target":"rmcp::service"}"#,
+            "\n",
+            "{\"level\":\"WARN\", cut off\n",
+        );
+        let filtered = tail_diagnostic_lines(raw, 64 * 1024);
+        let lines: Vec<&str> = filtered.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(
+            lines,
+            [
+                "2026-12-21T17:34:54.000000Z  WARN biorouter::b: first line\\nsecond line \
+                 attempt=2 extension=\"files\"",
+                "2026-12-21T17:34:55.000000Z ERROR biorouter_acp::server: the provider returned 429",
+            ]
+        );
+    }
+
+    /// The daemon's text puts the spans before the target, with the arguments they were opened
+    /// with. Only what comes after them ships.
+    #[test]
+    fn a_text_log_keeps_its_warnings_and_not_its_spans() {
+        for (line, kept) in [
+            (
+                "2026-12-21T17:34:53.579160Z  WARN reply{said=\"a: b}: c\"}:call{id=1}: \
+                 biorouter::x: the tool is gone",
+                "2026-12-21T17:34:53.579160Z  WARN biorouter::x: the tool is gone",
+            ),
+            (
+                "2026-12-21T17:34:53.579160Z ERROR biorouter::x: bad answer {\"code\": 5}",
+                "2026-12-21T17:34:53.579160Z ERROR biorouter::x: bad answer {\"code\": 5}",
+            ),
+            // A span whose value runs over the end of the line.
+            (
+                "2026-12-21T17:34:53.579160Z  WARN reply{said=the first line",
+                "2026-12-21T17:34:53.579160Z  WARN (not shown)",
+            ),
+        ] {
+            assert_eq!(diagnostic_line(line).as_deref(), Some(kept));
+        }
+        let quoted = "2026-12-21T17:34:53.579160Z  WARN call{id=1}: rmcp::service: response error \
+                      error=ErrorData { message: \"what a tool said\" }";
+        assert_eq!(diagnostic_line(quoted), None);
+    }
+
+    /// The end of a large log is read, and the line the cut falls in is dropped.
+    #[test]
+    fn only_the_end_of_a_large_log_is_read() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("a.log");
+        fs::write(&path, "first line\nsecond line\nthird line\n").unwrap();
+        assert_eq!(read_tail(&path, 1024).unwrap().lines().count(), 3);
+        assert_eq!(read_tail(&path, 16).unwrap(), "third line\n");
+    }
+
+    /// Every command and every ACP client writes a log of its own, and the newest is often the
+    /// command that makes the bundle. The warnings are in one of the others.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_warnings_of_an_acp_log_reach_the_bundle() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        let day = sources.logs_dir.clone().join("cli").join("2026-12-21");
+        fs::create_dir_all(&day).unwrap();
+        let line = |level: &str, message: &str| {
+            format!(
+                "{{\"timestamp\":\"2026-12-21T09:00:00.000000Z\",\"level\":\"{level}\",\
+                 \"fields\":{{\"message\":\"{message}\"}},\"target\":\"biorouter::x\"}}\n"
+            )
+        };
+        let now = std::time::SystemTime::now();
+        let log = |lines: String| format!("{FORMAT_LINE}{lines}");
+        for (age, name, text) in [
+            (
+                300,
+                "20261221_085500-acp.log",
+                log(line("WARN", "the server went away")),
+            ),
+            (
+                200,
+                "20261221_085600.log",
+                log(line("ERROR", "no such model")),
+            ),
+            (
+                100,
+                "20261221_085700.log",
+                log(line("DEBUG", "nothing to report")),
+            ),
+            (0, "20261221_090000.log", log(String::new())),
+        ] {
+            fs::write(day.join(name), text).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(day.join(name))
+                .unwrap()
+                .set_modified(now - std::time::Duration::from_secs(age))
+                .unwrap();
+        }
+
+        let sm = SessionManager::new(temp.path().join("sessions"));
+        let session = sm
+            .create_session(
+                temp.path().to_path_buf(),
+                "diagnostics".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let entries = bundle_entries(
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
+                .await
+                .unwrap(),
+        );
+        let text = |name: &str| {
+            entries
+                .iter()
+                .find(|(entry, _)| entry == name)
+                .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+                .unwrap_or_else(|| panic!("{name} is not in the bundle"))
+        };
+        assert!(text("logs/cli/20261221_085500-acp.log").contains("the server went away"));
+        assert!(text("logs/cli/20261221_085600.log").contains("no such model"));
+        let logs = entries
+            .iter()
+            .filter(|(name, _)| name.starts_with("logs/cli/"))
+            .count();
+        assert_eq!(logs, 2, "a log with nothing to say is not shipped");
+        let summary = text("logs-summary.txt");
+        assert!(summary.contains("logs/server/): 2"), "{summary}");
+        assert!(!summary.contains("an earlier version"), "{summary}");
+    }
+
+    /// A log an earlier version wrote can hold what a chat said on a warning too, so none of it
+    /// ships, whichever program wrote it, and the summary says that it was left out.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_log_from_an_earlier_version_stays_out_of_the_bundle() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        for (component, name, line) in [
+            (
+                "cli",
+                "20261201_085500-acp.log",
+                r#"{"timestamp":"2026-12-01T08:55:00.000000Z","level":"WARN","fields":{"message":"Skipping malformed extension config entry","value":"zebraword"},"target":"biorouter::config::extensions"}"#,
+            ),
+            (
+                "server",
+                "20261201_085600-biorouterd.log",
+                "2026-12-01T08:56:00.000000Z  WARN biorouter::agents::retry: Success check \
+                 failed: zebraword",
+            ),
+        ] {
+            let day = sources.logs_dir.join(component).join("2026-12-01");
+            fs::create_dir_all(&day).unwrap();
+            fs::write(day.join(name), format!("{line}\n")).unwrap();
+        }
+
+        let sm = SessionManager::new(temp.path().join("sessions"));
+        let session = sm
+            .create_session(
+                temp.path().to_path_buf(),
+                "diagnostics".into(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        let entries = bundle_entries(
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
+                .await
+                .unwrap(),
+        );
+        for (name, bytes) in &entries {
+            let text = String::from_utf8_lossy(bytes);
+            assert!(!text.contains("zebraword"), "{name}: {text}");
+            assert!(!name.starts_with("logs/"), "{name} was shipped");
+        }
+        let summary = entries
+            .iter()
+            .find(|(name, _)| name == "logs-summary.txt")
+            .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap();
+        assert!(
+            summary.contains("left out because an earlier version of Biorouter wrote them: 2"),
+            "{summary}"
+        );
+        assert!(!summary.contains("No log files were found"), "{summary}");
+    }
+
     /// Every bundle carries the summary, whatever the sweep found.
     #[tokio::test(flavor = "current_thread")]
     async fn every_bundle_carries_a_log_summary() {
@@ -1582,7 +2349,7 @@ mod tests {
             .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1606,8 +2373,11 @@ mod tests {
         fs::create_dir_all(&day).unwrap();
         fs::write(
             day.join("20260905_103453-biorouterd.log"),
-            "2026-09-05T17:34:53.579160Z  INFO biorouterd::x: listening\n\
-             2026-09-05T17:34:55.000000Z ERROR biorouter::z: the extension did not load\n",
+            format!(
+                "{FORMAT_LINE}\
+                 2026-09-05T17:34:53.579160Z  INFO biorouterd::x: listening\n\
+                 2026-09-05T17:34:55.000000Z ERROR biorouter::z: the extension did not load\n"
+            ),
         )
         .unwrap();
 
@@ -1622,7 +2392,7 @@ mod tests {
             .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1826,9 +2596,10 @@ mod tests {
             .await
             .unwrap();
 
-        let bundle = generate_diagnostics_from(&sm, &session.id, &sources)
-            .await
-            .unwrap();
+        let bundle =
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
+                .await
+                .unwrap();
         let entries = bundle_entries(bundle);
         let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
         assert!(

@@ -69,7 +69,8 @@ took" below).
 | `BAAM shelf (browser)` | the marketplace shelf in a real browser | 5.5 (5.2 to 6.1) | 5.4 |
 | `Preview panel and dictation capture (Electron)` | the file preview panel, then audio capture through the built worklet, one job on macOS since 2026-12-21 | 1.8 (1.4 to 2.7) for the panel and 1.8 (1.4 to 2.5) for capture, each with its own setup and its own wait for a Mac | 1.6 |
 | `Console windows (Windows)` | no console window opens beside the desktop app | 1.4 (1.3 to 1.5) | 1.5 |
-| `Unit tests (vitest)` | requires all three Vitest shards and `Static checks` to pass | 0.1 | 0.1 |
+| `Jupyter AI package` | the Python tests of `integrations/jupyter-ai` against a stand-in for `biorouter acp`, with the versions in `tests/constraints.txt` (added 2026-12-21) | did not exist | not measured, about 2 *estimated* |
+| `Unit tests (vitest)` | requires all three Vitest shards, `Static checks` and `Jupyter AI package` to pass | 0.1 | 0.1 |
 | `no-ai-coauthor` | no commit names an AI co-author | 0.3 | 0.5 |
 
 Queue time, runner size and cache hits vary between runs. In #498 the Rust workflow took 29
@@ -108,7 +109,8 @@ and 12.2 in the other. Only about a minute is the tests, and moving `biorouter-c
 of the three larger crates there, would turn that round rather than close it.
 
 **How the integration shards are dealt.** `scripts/ci/deal-integration-shards.py` holds the
-recorded seconds of the 29 slowest binaries, all from run 51072592747. It takes the slowest first and
+recorded seconds of 31 binaries: the 29 slowest of run 51072592747, and `acp_told_to_end` and
+`cut_off_turn_daemon`, which came later, from run 51334695980. It takes the slowest first and
 gives each to the shard with the least work so far, counting what each shard spends on its other
 steps: 360 seconds in shard 1 (bin targets, Ollama, sandbox), 370 in shard 2 and 455 in shard 3 (both
 compile the workspace in the offline step, and shard 3 then builds and drives the served
@@ -598,8 +600,8 @@ reports leaves the pull request waiting forever.
 
 Two of the five are now gate jobs rather than test jobs. `test (ubuntu-latest)` fails unless
 `Changed paths`, `guards`, both cross jobs, every library job and every integration job passed;
-`Unit tests (vitest)` fails unless every vitest job and `Static checks` (which carries the
-registry generator checks) passed. Before, only the test jobs themselves were required, so a pull request with a
+`Unit tests (vitest)` fails unless every vitest job, `Static checks` (which carries the
+registry generator checks) and, since 2026-12-21, `Jupyter AI package` passed. Before, only the test jobs themselves were required, so a pull request with a
 red retired-name guard, a red cross check or a type error could merge as soon as auto-merge saw
 the five required names green. A gate uses `if: ${{ !cancelled() }}`, not `always()`, so a
 cancelled run does not leave it queued holding a concurrency group, and it counts as passing a

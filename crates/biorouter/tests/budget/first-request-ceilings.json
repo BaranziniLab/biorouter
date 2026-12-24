@@ -1469,8 +1469,8 @@
     },
     "desktop": {
       "macos": {
-        "total": 39151,
-        "system": 13095,
+        "total": 39215,
+        "system": 13159,
         "tools": 26056,
         "tool_count": 60,
         "blocks": {
@@ -1482,7 +1482,7 @@
           "capability agent_drafter": 75,
           "capability agent_drafter > Instructions": 415,
           "capability browser": 106,
-          "capability browser > Instructions": 546,
+          "capability browser > Instructions": 610,
           "capability chatrecall": 28,
           "capability chatrecall > Instructions": 98,
           "capability code_execution": 42,
@@ -1634,8 +1634,8 @@
         }
       },
       "linux": {
-        "total": 39150,
-        "system": 13094,
+        "total": 39214,
+        "system": 13158,
         "tools": 26056,
         "tool_count": 60,
         "blocks": {
@@ -1647,7 +1647,7 @@
           "capability agent_drafter": 75,
           "capability agent_drafter > Instructions": 415,
           "capability browser": 106,
-          "capability browser > Instructions": 546,
+          "capability browser > Instructions": 610,
           "capability chatrecall": 28,
           "capability chatrecall > Instructions": 98,
           "capability code_execution": 42,
@@ -1799,8 +1799,8 @@
         }
       },
       "windows": {
-        "total": 39104,
-        "system": 13048,
+        "total": 39168,
+        "system": 13112,
         "tools": 26056,
         "tool_count": 60,
         "blocks": {
@@ -1812,7 +1812,7 @@
           "capability agent_drafter": 75,
           "capability agent_drafter > Instructions": 415,
           "capability browser": 106,
-          "capability browser > Instructions": 546,
+          "capability browser > Instructions": 610,
           "capability chatrecall": 28,
           "capability chatrecall > Instructions": 98,
           "capability code_execution": 42,
@@ -1966,8 +1966,8 @@
     },
     "desktop-copilot-not-allowed": {
       "macos": {
-        "total": 35979,
-        "system": 12592,
+        "total": 36043,
+        "system": 12656,
         "tools": 23387,
         "tool_count": 47,
         "blocks": {
@@ -1979,7 +1979,7 @@
           "capability agent_drafter": 75,
           "capability agent_drafter > Instructions": 415,
           "capability browser": 106,
-          "capability browser > Instructions": 546,
+          "capability browser > Instructions": 610,
           "capability chatrecall": 28,
           "capability chatrecall > Instructions": 98,
           "capability code_execution": 42,
@@ -2117,8 +2117,8 @@
         }
       },
       "linux": {
-        "total": 35978,
-        "system": 12591,
+        "total": 36042,
+        "system": 12655,
         "tools": 23387,
         "tool_count": 47,
         "blocks": {
@@ -2130,7 +2130,7 @@
           "capability agent_drafter": 75,
           "capability agent_drafter > Instructions": 415,
           "capability browser": 106,
-          "capability browser > Instructions": 546,
+          "capability browser > Instructions": 610,
           "capability chatrecall": 28,
           "capability chatrecall > Instructions": 98,
           "capability code_execution": 42,
@@ -2268,8 +2268,8 @@
         }
       },
       "windows": {
-        "total": 35932,
-        "system": 12545,
+        "total": 35996,
+        "system": 12609,
         "tools": 23387,
         "tool_count": 47,
         "blocks": {
@@ -2281,7 +2281,7 @@
           "capability agent_drafter": 75,
           "capability agent_drafter > Instructions": 415,
           "capability browser": 106,
-          "capability browser > Instructions": 546,
+          "capability browser > Instructions": 610,
           "capability chatrecall": 28,
           "capability chatrecall > Instructions": 98,
           "capability code_execution": 42,

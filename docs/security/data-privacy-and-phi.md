@@ -63,7 +63,7 @@ smaller.
 > read **files on this computer**. Anything a chat on this model can reach, it can send there:
 > the contents of your working directory, and whatever a command you approve prints.
 >
-> Biorouter does stop three things: this model cannot read another chat's transcript, cannot read
+> Biorouter does stop three things: this model cannot read a private chat's transcript, cannot read
 > a knowledge base marked private, and cannot use an extension marked private or switch this chat
 > to a private model to reach one.
 >
@@ -74,7 +74,7 @@ smaller.
 The one-line form, which appears on the model chip and in `biorouter configure`:
 
 > Not HIPAA-compliant, not on-premise, not local. This model can read files on this computer.
-> Biorouter will not hand it another chat's transcript or a knowledge base marked private.
+> Biorouter will not hand it a private chat's transcript or a knowledge base marked private.
 
 > **Maintenance.** These are the exact words of `COPY_LONG` and `COPY_SHORT` in
 > [`crates/biorouter/src/privacy/disclosure.rs`](../../crates/biorouter/src/privacy/disclosure.rs),
@@ -108,10 +108,10 @@ What that means in practice:
   help. Starting a *new* chat on the commercial model is always available and is the intended way
   through — the boundary is the transcript, not the model.
 - **A public chat cannot reach private material through the tools it has by default.** It cannot
-  call the private data extensions, read a private chat's transcript through chat recall, read a
-  knowledge base marked private, or spawn a subagent on a private model to fetch any of it on its
-  behalf. ⚠ **Two paths are exceptions and are listed under *What it does not do* below** — read
-  them before relying on this bullet.
+  call the private data extensions, read a private chat's transcript through Chat Recall or
+  Workspace Control, read a knowledge base marked private, or spawn a subagent on a private model to
+  fetch any of it on its behalf. ⚠ **Its shell is not held to this.** Read *What it does not do*
+  below before relying on this bullet.
 - **Knowledge bases carry the same mark.** A base takes the tier of the most sensitive chat that has
   written into it, and a public chat may not read a private base. You can publicize or privatize a
   base deliberately; a publicize tells you how many pages and sources it is about to release.
@@ -152,15 +152,15 @@ private:
   This is the one the guardrails were explicitly not extended to cover, and it is why the
   [what a non-private model can reach](#what-a-non-private-model-can-reach) disclosure is shown
   whether or not privacy tiers are enabled.
-- **Workspace Control reads private transcripts.** If you have turned on the **Workspace Control**
-  extension (it is off by default, and you get the whole tool set when you enable it), a public chat
-  can read *any* other chat's transcript with `workspace_read_conversation` — including a private
-  one. That tool checks only whether a chat is hidden, not its privacy tier, so the door chat recall
-  closes is left open beside it. **"Chat recall refused it" does not mean the content is
-  unreachable.** If you use Workspace Control and you keep PHI in chats, treat every chat on the
-  machine as reachable by whichever model is driving.
-- **The chat list is not filtered.** Anything that can talk to the local Biorouter daemon can list
-  every chat on the machine — name, working directory and privacy mark, though not the contents.
+- **A chat that is not marked private can be read.** Workspace Control and Chat Recall are on by
+  default. With them a public chat can read any other public chat, and with Workspace Control steer
+  it, so patient data typed into a chat that was never marked is within reach of whichever model is
+  driving. A private chat is left out of their lists and results, and refused when it is named.
+- **The `biorouter` command does not know which chat runs it.** It goes by the model the terminal is
+  set to use. In a public chat's shell, `biorouter session list` prints the names of private chats
+  too. `biorouter session export` and `biorouter session diagnostics` write a private chat to a file
+  only on a private model and after this computer's sign-in. Without both, `session export` writes
+  nothing, and `session diagnostics` writes its report without the chat.
 
 That is why the guidance below still matters: **de-identify first, and pick the right provider
 first.** The enforcement is a backstop for a chat that drifts into sensitive territory, not a licence

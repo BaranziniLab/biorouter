@@ -698,7 +698,11 @@ async fn serve_index(
             None
         }
         Err(error) => {
-            warn!(app = %id, "the app's bundle check did not finish: {error}");
+            warn!(
+                app = %id,
+                "the app's bundle check did not finish: {}",
+                biorouter::logging::task_error(&error)
+            );
             None
         }
     };
@@ -711,9 +715,10 @@ async fn serve_index(
         if let Some(build) = check.build.as_ref().filter(|b| !b.ok && !check.remembered) {
             warn!(
                 app = %id,
-                "on-demand build failed ({}): {}",
+                "on-demand build failed ({}); the build wrote {} bytes, which the app's page \
+                 and `build_app` show",
                 check.stale_because.unwrap_or("stale"),
-                build.log
+                build.log.len()
             );
         }
         // An app that cannot run without a bundle and has none says why,
@@ -2551,6 +2556,16 @@ mod app_provider_bind {
         Failed(anyhow::Error),
     }
 
+    impl AppBindError {
+        /// What a log may say of it. The text of a failure can quote a setting or a reply.
+        pub(super) fn for_log(&self) -> String {
+            match self {
+                Self::TierFixed(refusal) => refusal.to_string(),
+                Self::Failed(e) => biorouter::logging::error_kind(e),
+            }
+        }
+    }
+
     impl std::fmt::Display for AppBindError {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             match self {
@@ -2798,12 +2813,16 @@ async fn configure_main_provider(
                                 );
                                 return Err(refusal);
                             }
-                            Err(e) => warn!(app = %manifest.id, "update_provider failed: {e}"),
+                            Err(e) => {
+                                warn!(app = %manifest.id, "update_provider failed: {}", e.for_log())
+                            }
                         }
                     }
-                    Err(e) => warn!(app = %manifest.id, "create provider {provider} failed: {e}"),
+                    Err(e) => {
+                        warn!(app = %manifest.id, "create provider {provider} failed: {}", biorouter::logging::error_kind(&e))
+                    }
                 },
-                Err(e) => warn!(app = %manifest.id, "bad model config {model}: {e}"),
+                Err(e) => warn!(app = %manifest.id, "bad model config {model}: {}", e.for_log()),
             }
         }
     }
@@ -2834,9 +2853,11 @@ async fn configure_main_provider(
                 );
                 return Err(refusal);
             }
-            Err(e) => warn!(app = %manifest.id, "fallback update_provider failed: {e}"),
+            Err(e) => warn!(app = %manifest.id, "fallback update_provider failed: {}", e.for_log()),
         },
-        Err(e) => warn!(app = %manifest.id, "fallback provider {provider} failed: {e}"),
+        Err(e) => {
+            warn!(app = %manifest.id, "fallback provider {provider} failed: {}", biorouter::logging::error_kind(&e))
+        }
     }
     Ok(())
 }
@@ -2858,7 +2879,7 @@ async fn warn_invalid_model_routes(manifest: &Manifest, cfg: &AgentConfig) {
             .unwrap_or_default();
         if let Ok(mc) = ModelConfig::new(&model) {
             if let Err(e) = app_provider_bind::app_provider(provider, mc).await {
-                warn!(app = %manifest.id, route = %name, "model route provider \"{provider}\" is unconfigured/invalid: {e}");
+                warn!(app = %manifest.id, route = %name, "model route provider \"{provider}\" is unconfigured/invalid: {}", biorouter::logging::error_kind(&e));
             }
         }
     }
@@ -3744,7 +3765,7 @@ async fn configure_agent_for_connection(
     // `warn!` while its tools stay armed.
     if let Some(kb) = report.granted_knowledge_base.clone() {
         if let Err(e) = grant_knowledge_base(&state.knowledge_service, session_id, &kb) {
-            warn!(app = %manifest.id, kb = %kb, "grant knowledge base failed: {e}");
+            warn!(app = %manifest.id, kb = %kb, "grant knowledge base failed: {}", biorouter::logging::error_kind(&e));
             report.granted_knowledge_base = None;
             report.missing_knowledge_base = Some(kb);
         }
@@ -4068,7 +4089,7 @@ async fn configure_worker_provider(
                                 return Err(refused(refusal))
                             }
                             Err(e) => {
-                                warn!(app = %manifest.id, profile = %profile_name, "worker update_provider failed: {e}")
+                                warn!(app = %manifest.id, profile = %profile_name, "worker update_provider failed: {}", e.for_log())
                             }
                         }
                     }
@@ -4086,7 +4107,7 @@ async fn configure_worker_provider(
                     return Err(refused(refusal))
                 }
                 Err(e) => {
-                    warn!(app = %manifest.id, profile = %profile_name, "worker could not inherit the app's provider: {e}")
+                    warn!(app = %manifest.id, profile = %profile_name, "worker could not inherit the app's provider: {}", e.for_log())
                 }
             }
         } else {
@@ -4116,7 +4137,7 @@ async fn configure_worker_provider(
                     return Err(refused(refusal))
                 }
                 Err(e) => {
-                    warn!(app = %manifest.id, profile = %profile_name, "worker fallback update_provider failed: {e}")
+                    warn!(app = %manifest.id, profile = %profile_name, "worker fallback update_provider failed: {}", e.for_log())
                 }
             }
         }
@@ -4345,7 +4366,7 @@ async fn configure_worker_agent(
 
     if let Some(kb) = granted_kb {
         if let Err(e) = grant_knowledge_base(&state.knowledge_service, session_id, kb) {
-            warn!(app = %manifest.id, profile = %profile_name, kb = %kb, "worker grant knowledge base failed: {e}");
+            warn!(app = %manifest.id, profile = %profile_name, kb = %kb, "worker grant knowledge base failed: {}", biorouter::logging::error_kind(&e));
         }
     }
 
@@ -4749,7 +4770,7 @@ impl Drop for ConsultRegistration {
 /// One terminal frame per turn, **always** — including when the turn's future is
 /// dropped instead of finishing.
 ///
-/// `run_consult` wraps the worker's turn in `tokio::time::timeout`, and expiry
+/// `run_consult` gives the worker's turn a deadline ([`run_until`]), and expiry
 /// DROPS that future rather than unwinding it: no code after the current await
 /// point runs, so `run_bounded_turn`'s closing publish was skipped while its
 /// `TurnStarted` had already gone out. An SSE observer on
@@ -4959,11 +4980,11 @@ async fn run_consult(context: ConsultContext<'_>) -> serde_json::Value {
     );
 
     let started = std::time::Instant::now();
-    match tokio::time::timeout(std::time::Duration::from_secs(deadline), turn).await {
-        Ok(Ok(text)) => json!({ "text": cap_text(&text) }),
-        Ok(Err(e)) => json!({ "error": e }),
-        Err(_) => {
-            worker_cancel.cancel();
+    let expiry = tokio::time::sleep(std::time::Duration::from_secs(deadline));
+    match run_until(expiry, turn, &worker_cancel).await {
+        Some(Ok(text)) => json!({ "text": cap_text(&text) }),
+        Some(Err(e)) => json!({ "error": e }),
+        None => {
             warn!(
                 app = %manifest.id,
                 profile = %req.agent,
@@ -4975,6 +4996,26 @@ async fn run_consult(context: ConsultContext<'_>) -> serde_json::Value {
                 "agent": req.agent,
                 "elapsed_s": started.elapsed().as_secs().max(deadline),
             })
+        }
+    }
+}
+
+/// Run `turn` until it ends or `expiry` does. `None` when `expiry` came first: the turn is
+/// cancelled and then dropped, in that order. A turn dropped with its token untouched reads as
+/// one that Biorouter's own end cut off, and the worker's next consult would be told so.
+async fn run_until<T>(
+    expiry: impl std::future::Future<Output = ()>,
+    turn: impl std::future::Future<Output = T>,
+    cancel: &CancellationToken,
+) -> Option<T> {
+    let mut turn = Box::pin(turn);
+    tokio::select! {
+        biased;
+        ended = &mut turn => Some(ended),
+        () = expiry => {
+            cancel.cancel();
+            drop(turn);
+            None
         }
     }
 }
@@ -5365,7 +5406,10 @@ async fn apply_route_for_turn(
                     None
                 }
                 Err(e) => {
-                    warn!("route {route_name}: update_provider failed: {e}");
+                    warn!(
+                        "route {route_name}: update_provider failed: {}",
+                        e.for_log()
+                    );
                     None
                 }
             }
@@ -6611,8 +6655,9 @@ async fn handle_signal(
         // narrowing `ui_subscribe`), queue it as context for the next turn rather
         // than throwing the user's gesture away. Only an *undeclared* signal — one
         // outside the contract entirely — is refused.
-        Err(msg) if ui_bridge.signal_decl(&name).is_some() => {
-            debug!(signal = %name, "declared but unsubscribed signal queued: {msg}");
+        Err(_) if ui_bridge.signal_decl(&name).is_some() => {
+            // Not the reason, which can quote the payload it checked.
+            debug!(signal = %name, "declared signal queued for the next turn");
             signals.push(name, payload);
             SignalHandled {
                 socket_ok: true,
@@ -7692,6 +7737,7 @@ async fn handle_agent_socket_inner(
                 let event = match woken {
                     TurnWake::Ui(cmd) => {
                         if !send_json(&mut socket_tx, cmd).await {
+                            cancel.cancel();
                             ui_bridge.detach(conn_token);
                             return;
                         }
@@ -7946,7 +7992,7 @@ async fn handle_agent_socket_inner(
                                 {
                                     debug!(
                                         app = %manifest.id,
-                                        notice = %notice.msg,
+                                        notice_chars = notice.msg.chars().count(),
                                         "daemon notice in an app turn"
                                     );
                                     turn_notices.push(notice.msg.clone());
@@ -7958,6 +8004,7 @@ async fn handle_agent_socket_inner(
                                 // Stamp worker-turn frames with the profile name (design
                                 // §3.8 wire contract); main frames pass through unchanged.
                                 if !send_json(&mut socket_tx, stamp_agent(f, stamp)).await {
+                                    cancel.cancel();
                                     ui_bridge.detach(conn_token);
                                     return;
                                 }
@@ -8474,7 +8521,8 @@ async fn resolve_app_decision(
                 id.to_string(),
                 PermissionConfirmation {
                     principal_type: PrincipalType::Tool,
-                    permission: Permission::DenyOnce,
+                    // The page said yes. No person said no.
+                    permission: Permission::DenyUnanswered,
                 },
                 biorouter::pending_user_action::DecisionAuthority::unproven(),
             )
@@ -8578,7 +8626,7 @@ impl AppApproval {
     fn permission(&self) -> Permission {
         match self {
             Self::Answered(p) => p.clone(),
-            Self::Disconnected | Self::TimedOut => Permission::DenyOnce,
+            Self::Disconnected | Self::TimedOut => Permission::DenyUnanswered,
         }
     }
 }
@@ -8629,7 +8677,8 @@ async fn await_app_approval(
                     }
                     Ok(ClientFrame::Cancel) => {
                         ui_bridge.cancel_all();
-                        break AppApproval::Answered(Permission::DenyOnce);
+                        // Stopping the run is no answer to this card.
+                        break AppApproval::Answered(Permission::DenyUnanswered);
                     }
                     // A `ui_ask` can be parked *behind* this approval (the agent
                     // asked, then a later tool needed consent). Answering it here
@@ -8860,16 +8909,16 @@ pub fn routes(state: Arc<AppState>) -> Router {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_pii_policy, decide_output, run_bounded_turn, ClientFrame, OutputDecision, PiiMode,
-        PiiOutcome,
+        apply_pii_policy, decide_output, run_bounded_turn, run_until, ClientFrame, OutputDecision,
+        PiiMode, PiiOutcome,
     };
     use serde_json::json;
 
-    // NOTE — the four `run_bounded_turn` tests below call `AppState::new()`,
+    // NOTE — the five `run_bounded_turn` tests below call `AppState::new()`,
     // which opens the ONE session DB this binary shares (via
     // `AgentManager::instance()` → `SessionManager::instance()`), exactly as the
     // `workspace::turn` tests warn. They create rows named "worker",
-    // "worker-text", "worker-abandoned" and "worker-cancelled". Keep the names
+    // "worker-text", "worker-abandoned", "worker-late" and "worker-cancelled". Keep the names
     // unique, never assert on row counts, and prefer running this filter under
     // `BIOROUTER_PATH_ROOT=<a temp dir>`. The `TempDir` is the session's WORKING
     // DIR, not a database.
@@ -9101,7 +9150,7 @@ mod tests {
     }
 
     /// The consult deadline **drops** the worker's future rather than unwinding
-    /// it (`run_consult` wraps it in `tokio::time::timeout`), and a dropped
+    /// it (`run_until`), and a dropped
     /// future runs no code after its current await point — so the terminal
     /// publish at the end of `run_bounded_turn` was skipped and an observer on
     /// `GET /sessions/{worker}/events` watched the turn start and never end.
@@ -9228,6 +9277,112 @@ mod tests {
             "an abandoned consult must still publish ONE terminal frame, or a \
              `workspace_open` observer on the worker session blocks forever otherwise"
         );
+    }
+
+    /// A worker whose turn passed its deadline was stopped on purpose, so its next consult is
+    /// not told that Biorouter stopped, and does not read as part of the old request either.
+    #[tokio::test]
+    async fn a_worker_that_ran_past_its_deadline_was_not_cut_off() {
+        use async_trait::async_trait;
+        use biorouter::conversation::message::Message;
+        use biorouter::model::ModelConfig;
+        use biorouter::providers::base::{Provider, ProviderMetadata, ProviderUsage, Usage};
+        use biorouter::providers::errors::ProviderError;
+        use rmcp::model::Tool;
+        use std::sync::{Arc, Mutex};
+        use tokio_util::sync::CancellationToken;
+
+        /// Never answers its first request, and answers every other one.
+        #[derive(Default)]
+        struct SlowOnce {
+            asked: tokio::sync::Notify,
+            seen: Mutex<Vec<Vec<Message>>>,
+        }
+
+        #[async_trait]
+        impl Provider for SlowOnce {
+            fn metadata() -> ProviderMetadata {
+                ProviderMetadata::empty()
+            }
+            fn get_name(&self) -> &str {
+                "slow-once"
+            }
+            fn get_model_config(&self) -> ModelConfig {
+                ModelConfig::new("test-model").unwrap()
+            }
+            async fn complete_with_model(
+                &self,
+                _model_config: &ModelConfig,
+                _system: &str,
+                messages: &[Message],
+                _tools: &[Tool],
+            ) -> anyhow::Result<(Message, ProviderUsage), ProviderError> {
+                let requests = {
+                    let mut seen = self.seen.lock().unwrap();
+                    seen.push(messages.to_vec());
+                    seen.len()
+                };
+                if requests == 1 {
+                    self.asked.notify_one();
+                    std::future::pending::<()>().await;
+                }
+                Ok((
+                    Message::assistant().with_text("answered"),
+                    ProviderUsage::new("slow-once".to_string(), Usage::default()),
+                ))
+            }
+        }
+
+        let state = crate::state::AppState::new().await.unwrap();
+        let temp = tempfile::TempDir::new().unwrap();
+        let worker = state
+            .session_manager()
+            .create_session(
+                temp.path().to_path_buf(),
+                "worker-late".to_string(),
+                biorouter::session::session_manager::SessionType::User,
+            )
+            .await
+            .unwrap();
+        let agent = state.get_agent(worker.id.clone()).await.unwrap();
+        let provider = Arc::new(SlowOnce::default());
+        agent
+            .update_provider(provider.clone(), &worker.id)
+            .await
+            .unwrap();
+
+        let consult = |prompt: &'static str, cancel: CancellationToken| {
+            let (state, agent, worker) = (state.clone(), agent.clone(), worker.id.clone());
+            async move { run_bounded_turn(state, &agent, &worker, prompt, 3, cancel).await }
+        };
+        let cancel = CancellationToken::new();
+        let late = run_until(
+            provider.asked.notified(),
+            consult("count the chairs", cancel.clone()),
+            &cancel,
+        )
+        .await;
+        assert_eq!(late, None, "premise: the deadline came first");
+
+        let answer = consult("name a colour", CancellationToken::new()).await;
+        assert_eq!(answer.as_deref(), Ok("answered"));
+        let request: Vec<String> = provider
+            .seen
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .iter()
+            .map(|message| message.as_concat_text())
+            .collect();
+        let at = |text: &str| request.iter().position(|said| said.contains(text));
+        assert_eq!(at("Biorouter stopped"), None, "{request:#?}");
+        let (old, note, new) = (
+            at("count the chairs").expect("the old request"),
+            at("this turn ended before it finished.").expect("a line between the two requests"),
+            at("name a colour").expect("the new request"),
+        );
+        assert!(old < note && note < new, "{request:#?}");
     }
 
     /// A cancelled worker turn is not an answer.
@@ -14579,8 +14734,12 @@ mod tests {
         /// turn always moves on rather than sitting on a dead confirmation.
         #[test]
         fn every_non_answer_denies() {
-            assert_eq!(AppApproval::TimedOut.permission(), Permission::DenyOnce);
-            assert_eq!(AppApproval::Disconnected.permission(), Permission::DenyOnce);
+            for unanswered in [AppApproval::TimedOut, AppApproval::Disconnected] {
+                let permission = unanswered.permission();
+                assert_eq!(permission, Permission::DenyUnanswered);
+                // The model must not be told that a person declined.
+                assert!(!permission.is_a_persons_no());
+            }
             assert_eq!(
                 AppApproval::Answered(Permission::AllowOnce).permission(),
                 Permission::AllowOnce
@@ -16162,10 +16321,13 @@ mod app_decision_tests {
         );
 
         // The parked tool call learns the answer now, not in nine minutes.
+        // The page said yes, so nobody may be told that a person declined.
         assert!(
             matches!(
                 parked.wait(std::time::Duration::from_secs(5), None).await,
-                UserActionOutcome::Denied { .. }
+                UserActionOutcome::Denied {
+                    permission: Permission::DenyUnanswered
+                }
             ),
             "the refusing door must follow up with a denial rather than leave the call parked"
         );

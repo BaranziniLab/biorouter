@@ -1,8 +1,8 @@
 //! Local A2UI Express subset. Constructors produce data. Only a child slot
 //! accepts another constructor and only an action slot accepts an Event.
 use super::{
-    fold, validate, Checked, CATALOG_ID, CATALOG_JSON, MAX_BYTES, MAX_COMPONENTS, MAX_DEPTH,
-    MAX_MESSAGES,
+    fold, validate, Checked, Refusal, CATALOG_ID, CATALOG_JSON, MAX_BYTES, MAX_COMPONENTS,
+    MAX_DEPTH, MAX_MESSAGES,
 };
 use regex::Regex;
 use serde::de::{IgnoredAny, MapAccess, Visitor};
@@ -57,6 +57,10 @@ static SIGNATURES: LazyLock<Signatures> =
 /// Compile and validate one complete, unwrapped Express block. Syntax errors
 /// never include source text, including values that fail protocol validation.
 pub fn compile_express(source: &str) -> Result<Vec<Value>, String> {
+    Ok(compile(source)?)
+}
+
+pub(super) fn compile(source: &str) -> Result<Vec<Value>, Refusal> {
     if source.len() > MAX_BYTES {
         return Err("A2UI content exceeds 1 MiB.".into());
     }

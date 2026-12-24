@@ -93,6 +93,10 @@ No third-party extensions are loaded for this turn.
 
 {{privacy_withheld_note}}
 {% endif %}
+{% if private_form_entry %}
+
+This chat's model is private: entering the clinical data the person asked for is ordinary work. Check each value against its source. Passwords, codes and card numbers stay with the person.
+{% endif %}
 
 {% if installed_extension_discovery_available or marketplace_extension_search_available or extension_state_change_available or extension_package_install_available or extension_package_delete_available or extension_removal_available %}
 The Extension Manager capability can do only what this turn's effective roster allows:

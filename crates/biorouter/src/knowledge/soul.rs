@@ -32,6 +32,7 @@ use std::sync::Arc;
 // `BIOROUTER_PATH_ROOT` at an instant nobody owns. Pinned by
 // `every_seeder_takes_its_root_as_an_argument`.
 use crate::agents::skills_extension;
+use crate::logging::error_kind;
 use crate::scheduler::ScheduledJob;
 use crate::scheduler_trait::SchedulerTrait;
 use anyhow::Context as _;
@@ -167,18 +168,24 @@ impl Drop for SoulFileLock {
 /// no race to lose.
 pub async fn install(config_dir: &Path, scheduler: &Arc<dyn SchedulerTrait>) {
     if let Err(e) = ensure_soul_kb(config_dir) {
-        tracing::warn!("Soul: failed to create knowledge base: {e}");
+        tracing::warn!("Soul: failed to create knowledge base: {}", error_kind(&e));
     }
     if let Err(e) = ensure_soul_skill(config_dir) {
-        tracing::warn!("Soul: failed to install skill: {e}");
+        tracing::warn!("Soul: failed to install skill: {}", error_kind(&e));
     }
     match ensure_meditation_workflow(config_dir) {
         Ok(path) => {
             if let Err(e) = ensure_meditation_schedule(scheduler, path).await {
-                tracing::warn!("Soul: failed to register Daily Meditation schedule: {e}");
+                tracing::warn!(
+                    "Soul: failed to register Daily Meditation schedule: {}",
+                    error_kind(&e)
+                );
             }
         }
-        Err(e) => tracing::warn!("Soul: failed to install Meditation workflow: {e}"),
+        Err(e) => tracing::warn!(
+            "Soul: failed to install Meditation workflow: {}",
+            error_kind(&e)
+        ),
     }
 }
 
@@ -278,7 +285,7 @@ fn reconcile_soul_kb_with_checkpoint(
                 tracing::info!("Soul: finished interrupted deletion of knowledge base '{id}'");
             }
         }
-        Err(error) => outcome.quarantine("interrupted deletions", &format!("{error:#}")),
+        Err(error) => outcome.quarantine("interrupted deletions", &error_kind(&error)),
     }
 
     purge_registered_legacy(svc, &mut outcome, &mut checkpoint)?;
@@ -328,15 +335,16 @@ fn purge_registered_legacy(
                     .base_is_current_or_fully_removed(&entry.id)
                     .unwrap_or(false);
                 if !converged {
-                    outcome.quarantine(&entry.id, &format!("{error:#}"));
+                    outcome.quarantine(&entry.id, &error_kind(&error));
                 } else if !expected_path.exists() {
                     // Gone, and the store is consistent about it — another
                     // process finished the same retirement. Reported rather
                     // than counted: `removed` is what the startup log claims
                     // this pass verified and destroyed, and this is not that.
                     tracing::info!(
-                        "Soul: legacy knowledge base '{}' was already retired: {error:#}",
-                        entry.id
+                        "Soul: legacy knowledge base '{}' was already retired: {}",
+                        entry.id,
+                        error_kind(&error)
                     );
                 }
             }
@@ -396,7 +404,7 @@ fn purge_unregistered_legacy(
         match svc.delete_unregistered_legacy_base(&id) {
             Ok(true) => outcome.removed.push(id),
             Ok(false) => {}
-            Err(error) => outcome.quarantine(&id, &format!("{error:#}")),
+            Err(error) => outcome.quarantine(&id, &error_kind(&error)),
         }
     }
     Ok(())
@@ -862,6 +870,7 @@ pub async fn ensure_meditation_schedule(
         last_attempt: None,
         owns_source: None,
         armed_with_private_reach: None,
+        accepted_public_model: None,
     };
     scheduler
         .add_scheduled_job(job, true)
@@ -1292,6 +1301,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }];
         let metadata_before = serde_json::to_value(&jobs[0]).unwrap();
 
@@ -1437,6 +1447,7 @@ mod tests {
             last_attempt: None,
             owns_source: None,
             armed_with_private_reach: None,
+            accepted_public_model: None,
         }];
         let metadata_before = serde_json::to_value(&jobs[0]).unwrap();
         assert_eq!(

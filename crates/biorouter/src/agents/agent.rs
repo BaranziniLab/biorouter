@@ -38,6 +38,7 @@ use crate::action_required_manager::ActionRequiredManager;
 use crate::agents::budget::{BudgetAction, BudgetTracker, ReplyBudget};
 use crate::agents::effort::ReasoningEffort;
 use crate::agents::extension::{ExtensionConfig, ExtensionResult, ToolInfo};
+use crate::agents::extension_limit::ExtensionLimit;
 use crate::agents::extension_manager::{
     get_parameter_names, normalize, resolve_bundled_extension, BundledExtensionTarget,
     ExtensionManager,
@@ -70,8 +71,7 @@ use crate::conversation::message::{
 };
 use crate::conversation::tool_result_serde::call_tool_result;
 use crate::conversation::{
-    debug_conversation_fix, fix_conversation, has_native_replay_content, has_signed_reasoning,
-    Conversation,
+    fix_conversation, has_native_replay_content, has_signed_reasoning, Conversation,
 };
 use crate::managed::ManagedPolicy;
 use crate::mcp_utils::ToolResult;
@@ -796,6 +796,10 @@ mod persisted_ordering {
         /// with the model-only rows the same turn wrote before its stream
         /// existed (a slash command's resolution, injected hook context).
         ClientPromptAndModelOnly,
+        /// The same batch, behind the notes that close the turn before it, which was cut
+        /// off. The client has drawn its prompt by now, so a frame would put the person's
+        /// note after it. The transcript shows it, in its place, the next time it is read.
+        ClientPromptAfterACutOffTurn,
     }
 
     /// Shape 1 — **yield, then name.** The `Message` frames for `yielded`,
@@ -3049,7 +3053,7 @@ pub(crate) enum BoundInstall {
     LowerOnly,
 }
 
-fn row_names_another_binding(row: &Session, bound: &dyn Provider) -> bool {
+pub(crate) fn row_names_another_binding(row: &Session, bound: &dyn Provider) -> bool {
     let Some(row_provider) = row.provider_name.as_deref() else {
         return false;
     };
@@ -3175,7 +3179,7 @@ async fn apply_sidecar_after_success(
     warn!(
         session_id,
         tool = tool_name,
-        "checklist update on a tool call was not applied in full: {e:#}"
+        "checklist update on a tool call was not applied in full"
     );
     // Every sidecar error already opens with "todo" and says what was and was
     // not applied.
@@ -3432,7 +3436,7 @@ fn configured_max_turns(raw: Option<serde_json::Value>) -> Option<u32> {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if last.as_deref() != Some(shown.as_str()) {
         tracing::warn!(
-            "BIOROUTER_MAX_TURNS is set to {shown}, which is not a whole non-negative number; \
+            "BIOROUTER_MAX_TURNS is not a whole non-negative number; \
              using the unlimited default"
         );
         *last = Some(shown);
@@ -3673,6 +3677,36 @@ fn inline_notice<S: Into<String>>(text: S) -> Message {
 /// [`inline_notice`], hidden from the model.
 fn inline_notice_user_only<S: Into<String>>(text: S) -> Message {
     inline_notice(text).user_only()
+}
+
+/// How a turn that may run only as a public one (`privacy::next_turn::public_only`)
+/// ends when the chat moved to a private model after Gate B let the turn start.
+/// `None` for every other turn, and while the model is public.
+///
+/// `model` is what the turn read from the chat and is about to use, so a switch that
+/// lands between the read and this question changes neither. It is the provider the
+/// chat holds, as every gate asks of (DR-33). A reasoning effort may run the turn on that
+/// model built again, and while privacy tiers are on only if it is judged as this one is
+/// ([`Agent::provider_with_effort`]).
+///
+/// `unanswered` is the turn's [`OpenTurn::failure`]. The turn has stored its message by
+/// now, and its stream ends as that of a finished turn does.
+///
+/// [`OpenTurn::failure`]: crate::agents::open_turn::OpenTurn::failure
+fn public_only_turn_ended(
+    public_only: bool,
+    model: &Arc<dyn Provider>,
+    unanswered: Option<&Arc<AtomicBool>>,
+) -> Option<AgentEvent> {
+    let ends = public_only && crate::privacy::privacy_tiers_enabled() && model.tier().is_private();
+    ends.then(|| {
+        if let Some(unanswered) = unanswered {
+            unanswered.store(true, Ordering::SeqCst);
+        }
+        AgentEvent::Message(
+            Message::assistant().with_text(crate::privacy::refusal::public_only_turn_refusal()),
+        )
+    })
 }
 
 /// Said when a turn ends with a `/goal` active and a usage limit holding the
@@ -3948,6 +3982,16 @@ fn model_only_user_text<S: Into<String>>(text: S) -> Message {
 /// [`model_only_user_text`] under a freshly minted message id.
 fn model_only_user_text_with_new_id<S: Into<String>>(text: S) -> Message {
     model_only_user_text(text).with_id(format!("msg_{}", Uuid::new_v4()))
+}
+
+/// Would a note stored now follow the agent's own text, and so open a new paragraph after it?
+/// The two rows reach the model as one reply
+/// ([`crate::agents::stopped_turn::turn_stopped_note`]).
+fn follows_the_agents_text(conversation: &Conversation) -> bool {
+    let rows = conversation.messages().iter();
+    crate::agents::stopped_turn::ends_on_the_agents_text(
+        rows.rev().find(|message| message.is_agent_visible()),
+    )
 }
 
 /// Whether the next completion goes on from the model's own text: the last
@@ -4320,7 +4364,8 @@ pub(crate) const STEER_RESTART_NOTE: &str =
 /// the chat is back where the request started and re-running it is the fix. The
 /// decoder's own message already says "Please retry"; Biorouter does that by
 /// itself first ([`after_cut_tool_call`]), and this is what is said when that
-/// did not help.
+/// did not help. It never says that nothing was changed: an earlier step of the
+/// same turn may have written a file.
 fn signed_stream_truncated_notice(retries: u32) -> String {
     let tried = match retries {
         0 => String::new(),
@@ -5372,6 +5417,9 @@ pub struct AgentConfig {
     /// — process-wide, for every other agent in the binary, and in one case
     /// without ever removing it. See `docs/testing/process-global-state.md`.
     pub allow_project_hooks: Option<bool>,
+    /// The only extensions this agent, and any subagent it starts, may hold.
+    /// `None` leaves the choice to the profile and the chat.
+    pub extension_limit: Option<Arc<ExtensionLimit>>,
 }
 
 impl AgentConfig {
@@ -5387,6 +5435,7 @@ impl AgentConfig {
             scheduler_service,
             biorouter_mode: ModeCell::new(biorouter_mode),
             allow_project_hooks: None,
+            extension_limit: None,
         }
     }
 
@@ -5395,6 +5444,13 @@ impl AgentConfig {
     #[must_use]
     pub fn with_project_hooks(mut self, allow: bool) -> Self {
         self.allow_project_hooks = Some(allow);
+        self
+    }
+
+    /// Allow only the extensions `limit` names.
+    #[must_use]
+    pub fn with_extension_limit(mut self, limit: ExtensionLimit) -> Self {
+        self.extension_limit = Some(Arc::new(limit));
         self
     }
 }
@@ -6098,6 +6154,19 @@ pub(super) struct TurnCeilings {
     next_token: AtomicU64,
 }
 
+/// The ceiling a turn opens with: the chat's model as the turn starts. For a turn that
+/// may run only as a public one it is also no more than the public sample that let the
+/// turn start, whatever the model has become since.
+fn opening_ceiling(
+    started_with: crate::privacy::CallCapability,
+    public_only: Option<crate::privacy::CallCapability>,
+) -> crate::privacy::CallCapability {
+    match public_only {
+        Some(public) => started_with.no_wider_than(public),
+        None => started_with,
+    }
+}
+
 /// One chat's running turn, in [`TurnCeilings`].
 struct RunningTurn {
     /// Which turn opened the entry.
@@ -6551,6 +6620,8 @@ pub struct Agent {
     pub(super) folds_decision_axes: AtomicBool,
     /// What the reply loop is awaiting right now. See [`crate::agents::loop_phase`].
     pub(super) loop_phase: crate::agents::loop_phase::LoopPhaseCell,
+    /// The marks of the turns that run. See [`crate::agents::open_turn`].
+    pub(super) open_turns: crate::agents::open_turn::OpenTurns,
     /// Whether this reply already warned about, or stopped at, a usage limit.
     /// See [`crate::agents::usage_limit`].
     pub(super) usage_limit_reply: crate::agents::usage_limit::ReplyLimitState,
@@ -6652,9 +6723,11 @@ pub enum AgentEvent {
     /// regex-matching English prose. `biorouter run` exited 0 on an auth failure
     /// and telemetry recorded it as a success.
     ///
-    /// The human-readable `Message` is still emitted first (the desktop UX shows
-    /// it); this event is the machine-checkable companion, and it is always
-    /// terminal. See [`crate::agents::turn_abort`].
+    /// Most failures still emit the human-readable `Message` first, and this event is
+    /// its machine-checkable companion. A reply cut off while signed
+    /// ([`TurnAbortCode::SignedStreamTruncated`]) emits no `Message`, so a surface shows
+    /// `message` unless the chat has those words already. Always terminal. See
+    /// [`crate::agents::turn_abort`].
     TurnAborted {
         code: TurnAbortCode,
         message: String,
@@ -7401,7 +7474,10 @@ async fn run_background_compaction(
         }
         Ok(_) => {}
         Err(e) => {
-            warn!("BR-12: eager compaction failed for session {session_id}: {e}");
+            warn!(
+                "BR-12: eager compaction failed for session {session_id}: {}",
+                crate::logging::error_kind(&e)
+            );
         }
     }
 }
@@ -7970,7 +8046,8 @@ impl Agent {
         // The store `WorkspaceMutationInspector`'s pre-flight resolves targets
         // in — this agent's own, which is the one its workspace handler reads.
         let inspector_sessions = Arc::clone(&config.session_manager);
-        let manager = ExtensionManager::new(provider.clone(), session_manager);
+        let manager = ExtensionManager::new(provider.clone(), session_manager)
+            .with_extension_limit(config.extension_limit.clone());
         let extension_manager = Arc::new(if client_extensions_only {
             manager.with_client_extensions_only()
         } else {
@@ -8029,6 +8106,7 @@ impl Agent {
             cached_classification: Default::default(),
             folds_decision_axes: AtomicBool::new(true),
             loop_phase: Default::default(),
+            open_turns: Default::default(),
             usage_limit_reply: Default::default(),
             live_acks: Default::default(),
             turn_exit: std::sync::Mutex::new(None),
@@ -8843,7 +8921,8 @@ impl Agent {
             }
             Ok(Err(error)) => {
                 warn!(
-                    "provider rejected live steering; deferring to the next loop boundary: {error}"
+                    "provider rejected live steering; deferring to the next loop boundary: {}",
+                    crate::logging::provider_error(&error)
                 );
                 self.revert_in_flight_steers();
                 Ok(LiveAckLanding::Disabled)
@@ -9581,19 +9660,10 @@ impl Agent {
         working_dir: &std::path::Path,
         provider: &Arc<dyn Provider>,
     ) -> Result<ReplyContext> {
-        // BR-56: the pre-fix copy exists only to render the debug diff, so only pay
-        // for it when that log line will actually be emitted. The `Conversation`
-        // clone itself is now a refcount bump.
-        let unfixed_messages =
-            tracing::enabled!(tracing::Level::DEBUG).then(|| unfixed_conversation.clone());
         let (conversation, issues) = self.normalizer.normalize(unfixed_conversation);
         if !issues.is_empty() {
-            if let Some(unfixed) = &unfixed_messages {
-                debug!(
-                    "Conversation issue fixed: {}",
-                    debug_conversation_fix(unfixed.messages(), conversation.messages(), &issues)
-                );
-            }
+            // The issues name what was wrong and where, never what a message said.
+            debug!(session_id, ?issues, "Conversation issue fixed");
         }
         // Cheap now that the transcript is Arc-shared: this is the pre-turn
         // snapshot the retry path restores from.
@@ -11015,8 +11085,9 @@ impl Agent {
                 Err(e) => {
                     self.record_failed_compaction_spend(session_id, &e).await;
                     warn!(
-                        "Retry summarization for session {session_id} failed ({e}); continuing \
-                         in memory with the first compaction"
+                        "Retry summarization for session {session_id} failed ({}); continuing \
+                         in memory with the first compaction",
+                        crate::logging::error_kind(&e)
                     );
                     return Ok(OverflowCompactionSwap::unpersisted(compacted, usages));
                 }
@@ -11835,8 +11906,13 @@ impl Agent {
     }
 
     /// The effort-stamped provider to run this turn's completions through, or
-    /// `None` when the turn should just use the session's provider as it always
+    /// `None` when the turn should just use `provider`, the session's, as it always
     /// has (the default effort, or a provider the effort can't be applied to).
+    ///
+    /// While privacy tiers are on, the model built again has the tier of the session's own
+    /// model, which every gate asked about. One that does not is never used. The
+    /// institution goes with the tier: a provider takes both from the same address. With
+    /// tiers off no gate asked, and the model built again is used wherever it is.
     ///
     /// `quick`/`deep` re-stamp the model config with the effort and rebuild the
     /// provider around it, once per reply — the streaming path reads its model
@@ -11849,12 +11925,12 @@ impl Agent {
     /// is the "degrade gracefully" the proposal asks for.
     async fn provider_with_effort(
         &self,
+        provider: &Arc<dyn Provider>,
         effort: ReasoningEffort,
     ) -> Result<Option<Arc<dyn Provider>>> {
         if effort.is_default() {
             return Ok(None);
         }
-        let provider = self.provider().await?;
         if provider.as_lead_worker().is_some() {
             return Ok(None);
         }
@@ -11873,6 +11949,22 @@ impl Agent {
         };
         match rebuilt {
             Ok(rebuilt) => {
+                // Issue #56: a provider that saves no address is built from the configured
+                // one, which can have moved since the chat was bound (Ollama on this
+                // computer or on another). That is not the model the gates asked about.
+                let judged = provider
+                    .decision_bound_inner()
+                    .unwrap_or_else(|| Arc::clone(provider));
+                if crate::privacy::privacy_tiers_enabled() && rebuilt.tier() != judged.tier() {
+                    warn!(
+                        "Reasoning effort '{}' not applied: provider '{}' is now configured at \
+                         an address with another privacy tier than this session's model; the \
+                         turn stays on that model",
+                        effort.as_str(),
+                        provider.get_name(),
+                    );
+                    return Ok(None);
+                }
                 // The effort changes the turn's sampling, not its model boundary, so a Crew
                 // grant made to the session's provider binds the rebuilt one too (PROVIDERS-2).
                 crate::crew::manager()?
@@ -11886,7 +11978,7 @@ impl Agent {
                      falling back to the session provider (exploration caps still apply)",
                     effort.as_str(),
                     provider.get_name(),
-                    e
+                    crate::logging::error_kind(&e)
                 );
                 Ok(None)
             }
@@ -12674,6 +12766,10 @@ impl Agent {
             Ok(call) => call,
             Err(error) => return (request_id, Err(error)),
         };
+        if collect_receipts {
+            let running = self.open_turns.calls_of(&session.id);
+            running.started(&request_id, &name);
+        }
         let started = super::background_tool_job::submit(
             Arc::clone(&self.config.session_manager),
             super::background_tool_job::JobRequest {
@@ -12956,7 +13052,8 @@ impl Agent {
     }
 
     /// [`Self::dispatch_tool_call`] once the checklist sidecar is off the call.
-    #[instrument(skip(self, tool_call, request_id), fields(input, output))]
+    // `skip_all`: a span writes every argument it does not skip into the debug log.
+    #[instrument(skip_all, fields(session_id = %session.id))]
     #[allow(clippy::too_many_lines)]
     async fn dispatch_tool_call_after_sidecar(
         &self,
@@ -12967,6 +13064,13 @@ impl Agent {
         capability: Option<crate::privacy::CallCapability>,
         collect_receipts: bool,
     ) -> (String, Result<ToolCallResult, ErrorData>) {
+        // Receipts are for the loop's own calls. The others are part of a call that is
+        // written down already, or of a job that has a record of its own.
+        let running = if collect_receipts {
+            self.open_turns.calls_of(&session.id)
+        } else {
+            Default::default()
+        };
         // J-P03: a preset child's fixed tools, asked before every branch below,
         // because the platform tools have no other roster check: a roster is
         // advice, and this is the boundary.
@@ -13030,6 +13134,7 @@ impl Agent {
         if platform_tools::is_platform_tool_name(&tool_call.name)
             && tool_call.name != PLATFORM_REPORT_BUG_TOOL_NAME
         {
+            running.started(&request_id, &tool_call.name);
             super::tool_progress::started(&session.id, &request_id);
         }
         if tool_call.name == PLATFORM_MANAGE_SCHEDULE_TOOL_NAME {
@@ -13174,6 +13279,7 @@ impl Agent {
                 .arguments
                 .map(Value::Object)
                 .unwrap_or(Value::Object(serde_json::Map::new()));
+            running.started(&request_id, &tool_call.name);
             super::tool_progress::started(&session.id, &request_id);
             let result = crate::agents::bug_report::handle_report_bug(
                 arguments,
@@ -13193,6 +13299,7 @@ impl Agent {
 
         if tool_call.name == FINAL_OUTPUT_TOOL_NAME {
             return if let Some(final_output_tool) = self.final_output_tool.lock().await.as_mut() {
+                running.started(&request_id, &tool_call.name);
                 super::tool_progress::started(&session.id, &request_id);
                 let result = final_output_tool.execute_tool_call(tool_call.clone()).await;
                 (request_id, Ok(result))
@@ -13526,6 +13633,7 @@ impl Agent {
                     // concurrency semaphore.
                     let exec_started = std::time::Instant::now();
                     if admitted {
+                        running.started(&exec_request_id, &exec_tool_name);
                         super::tool_progress::started(
                             &large_response_ctx.session_id,
                             &exec_request_id,
@@ -13577,12 +13685,13 @@ impl Agent {
                     // Single, always-on, structured record of every tool result:
                     // one info line per tool call keyed `target: "tool_result"`,
                     // carrying tool name, ok/error, and (on failure) the error
-                    // text. This is the one place every dispatched tool call's
-                    // outcome is inspectable regardless of extension, error
-                    // surface (a hard `Err(ErrorData)` OR an `Ok` result flagged
-                    // `is_error`), or interface (GUI/CLI). Kept cheap: the error
-                    // string is only materialised on the failure path. See
-                    // docs/agent-loop/tool-routing.md ("Tool-result logging").
+                    // code and how long its text is. The text itself is a tool
+                    // result, so it stays in the chat and out of the log. This
+                    // is the one place every dispatched tool call's outcome is
+                    // inspectable regardless of extension, error surface (a hard
+                    // `Err(ErrorData)` OR an `Ok` result flagged `is_error`), or
+                    // interface (GUI/CLI). See docs/agent-loop/tool-routing.md
+                    // ("Tool-result logging").
                     match &inner_result {
                         Err(e) => tracing::info!(
                             target: "tool_result",
@@ -13590,23 +13699,23 @@ impl Agent {
                             id = %exec_request_id,
                             ok = false,
                             dur_ms,
-                            error = %e.message,
+                            code = e.code.0,
+                            error_chars = e.message.chars().count(),
                             "tool call failed",
                         ),
                         Ok(r) if r.is_error == Some(true) => {
-                            let error_text = r
+                            let error_chars: usize = r
                                 .content
                                 .iter()
-                                .filter_map(|c| c.as_text().map(|t| t.text.as_str()))
-                                .collect::<Vec<_>>()
-                                .join(" ");
+                                .filter_map(|c| c.as_text().map(|t| t.text.chars().count()))
+                                .sum();
                             tracing::info!(
                                 target: "tool_result",
                                 tool = %exec_tool_name,
                                 id = %exec_request_id,
                                 ok = false,
                                 dur_ms,
-                                error = %error_text,
+                                error_chars,
                                 "tool call returned error result",
                             );
                         }
@@ -13829,6 +13938,9 @@ impl Agent {
                 crate::agents::subagent_presets::SEALED_REFUSAL.to_string(),
             ));
         }
+        self.extension_manager
+            .within_limit(&extension)
+            .map_err(crate::agents::extension::ExtensionError::ConfigError)?;
         match &extension {
             ExtensionConfig::Frontend {
                 tools,
@@ -13932,6 +14044,15 @@ impl Agent {
         // offered the generic `subagent` tool — see `subagent_tool_enabled`.
         if self.extension_manager.client_extensions_only()
             || !self.subagent_tool_enabled.load(Ordering::Relaxed)
+        {
+            return false;
+        }
+        // The spawn tool is Workspace Control's, so a list that leaves it out has none.
+        if self
+            .config
+            .extension_limit
+            .as_ref()
+            .is_some_and(|limit| !limit.allows_bundled(Self::SPAWN_EXTENSION))
         {
             return false;
         }
@@ -14676,9 +14797,11 @@ impl Agent {
                     // tool, and recording it as one would teach the permission
                     // store something the user never said.
                     Permission::Cancel => UserActionOutcome::Cancelled,
-                    Permission::DenyOnce | Permission::AlwaysDeny => UserActionOutcome::Denied {
-                        permission: confirmation.permission,
-                    },
+                    Permission::DenyOnce | Permission::AlwaysDeny | Permission::DenyUnanswered => {
+                        UserActionOutcome::Denied {
+                            permission: confirmation.permission,
+                        }
+                    }
                 };
                 let Some(session_id) = session_id else {
                     debug!(
@@ -14714,7 +14837,7 @@ impl Agent {
         }
     }
 
-    #[instrument(skip(self, user_message, session_config), fields(user_message))]
+    #[instrument(skip_all, fields(session_id = %session_config.id))]
     #[allow(clippy::too_many_lines)]
     pub async fn reply(
         &self,
@@ -14774,18 +14897,58 @@ impl Agent {
                 &session_config.id,
             )
         });
+        // Held until the stream ends or is dropped, so that the chat's next message can tell
+        // a turn that was cut off from one that finished or still runs.
+        let mut open_turn = (!answers_an_elicitation)
+            .then(|| {
+                crate::agents::open_turn::OpenTurn::take(
+                    self.config.session_manager.storage().session_dir(),
+                    &session_config.id,
+                    cancel_token.clone(),
+                )
+            })
+            .flatten();
+        if let Some(turn) = &open_turn {
+            self.open_turns.add(&session_config.id, turn);
+        }
         // Built off this frame ([`boxed_off_frame`]): the reply prologue's
         // future is most of this one's, and a turn runner holds this one.
-        let mut replies = boxed_off_frame(|| {
-            self.reply_with_computer_use_scope(user_message, session_config, cancel_token)
+        let started = boxed_off_frame(|| {
+            self.reply_with_computer_use_scope(
+                user_message,
+                session_config,
+                cancel_token,
+                &mut open_turn,
+            )
         })
-        .await?;
+        .await;
+        let mut replies = match started {
+            Ok(replies) => replies,
+            Err(error) => {
+                if let Some(turn) = open_turn.as_mut() {
+                    turn.ended_early();
+                }
+                return Err(error);
+            }
+        };
         Ok(Box::pin(async_stream::try_stream! {
             let _task = task;
             let _browser_task = browser_task;
             let _decision_turn = decision_turn;
+            let mut open_turn = open_turn;
             while let Some(event) = replies.next().await {
+                // Every client shows the person each of these.
+                if let Some(turn) = open_turn.as_mut() {
+                    if turn.failed()
+                        || matches!(event, Err(_) | Ok(AgentEvent::TurnAborted { .. }))
+                    {
+                        turn.ended_early();
+                    }
+                }
                 yield event?;
+            }
+            if let Some(turn) = open_turn {
+                turn.finish();
             }
         }))
     }
@@ -14796,6 +14959,7 @@ impl Agent {
         user_message: Message,
         session_config: SessionConfig,
         cancel_token: Option<CancellationToken>,
+        open_turn: &mut Option<crate::agents::open_turn::OpenTurn>,
     ) -> Result<BoxStream<'_, Result<AgentEvent>>> {
         crate::agents::subagent_handle::admit_child_turn(&session_config.id);
         self.loop_phase
@@ -14836,7 +15000,9 @@ impl Agent {
                 if let Some(invalid) =
                     e.downcast_ref::<crate::action_required_manager::InvalidElicitationAnswer>()
                 {
-                    tracing::info!("Elicitation response for {id} refused: {invalid}");
+                    tracing::info!(
+                        "Elicitation response for {id} refused: it does not fit the form"
+                    );
                     let notice = Message::assistant()
                         .with_system_notification(
                             SystemNotificationType::InlineMessage,
@@ -14904,6 +15070,9 @@ impl Agent {
         // pre-fix diverge and every legacy row all land here.
         let privacy_row = self.binding_row(&session_config.id).await;
         let mut privacy_refusal: Option<String> = None;
+        // Read here, because the scope covers this opening and not the stream below.
+        let public_only = crate::privacy::next_turn::is_public_only();
+        let mut public_only_ceiling: Option<crate::privacy::CallCapability> = None;
         // The turn's own account of what it ran on: the effective binding plus
         // the POST-ratchet classification, built once below and yielded near the
         // front of the stream.
@@ -15011,8 +15180,9 @@ impl Agent {
                         ),
                         Err(e) => warn!(
                             session_id = %session_config.id,
-                            "could not rebind to the provider the session row names ({e}); \
-                             keeping the live provider"
+                            "could not rebind to the provider the session row names ({}); \
+                             keeping the live provider",
+                            crate::logging::error_kind(&e)
                         ),
                     }
                 }
@@ -15054,6 +15224,25 @@ impl Agent {
                     // 3. Otherwise refuse THIS TURN. The row is untouched, so
                     //    the repair card can still offer the one-click fix.
                     _ => privacy_refusal = Some(crate::privacy::refusal::turn_refusal(row)),
+                }
+            }
+            // A turn another chat started on a reach that covers public work only
+            // ends here when the model is private: the model may have been switched
+            // since that caller was checked. Asked after the repair above, which can
+            // change the model, and before the ratchet, so nothing is marked. The
+            // sample that let the turn run also caps it, where its ceiling is opened
+            // below.
+            //
+            // The model the turn runs on is read again after this, so the question is
+            // asked again there (`public_only_turn_ended`): a switch that lands
+            // before the turn's first request ends the turn. One that lands after
+            // the loop pinned its model waits for the next turn.
+            if privacy_enforced && privacy_refusal.is_none() && public_only {
+                let sampled = crate::privacy::CallCapability::sample(&self.provider).await;
+                if sampled.tier().is_private() {
+                    privacy_refusal = Some(crate::privacy::refusal::public_only_turn_refusal());
+                } else {
+                    public_only_ceiling = Some(sampled);
                 }
             }
             // 1. The ratchet. It fires HERE and on a permitted private-extension
@@ -15185,9 +15374,10 @@ impl Agent {
         // to the slot it pins from, for that case). A raw sample and not
         // `call_capability`: a new turn's ceiling is never capped by a previous
         // turn's.
+        let started_with = crate::privacy::CallCapability::sample(&self.provider).await;
         let turn_ceiling_held = self.turn_ceilings.open(
             &session_config.id,
-            crate::privacy::CallCapability::sample(&self.provider).await,
+            opening_ceiling(started_with, public_only_ceiling),
         );
 
         // A daemon restart drops the in-memory goal registry and its Stop-hook
@@ -15292,6 +15482,24 @@ impl Agent {
 
         let command_result = self.execute_command(&message_text, &session_config).await;
 
+        // Only a message the model answers starts a turn, and only here is it certain to be
+        // stored: nothing above refused it.
+        let starts_a_turn = match &command_result {
+            Ok(Some(response)) => response.role != rmcp::model::Role::Assistant,
+            Ok(None) => true,
+            Err(_) => false,
+        };
+        let mut never_yielded = NeverYielded::ClientPromptAndModelOnly;
+        if let Some(turn) = open_turn.as_mut().filter(|_| starts_a_turn) {
+            let notes =
+                boxed_off_frame(|| self.start_turn(&session_config.id, turn, &mut user_message))
+                    .await?;
+            if !notes.is_empty() {
+                prestream_persisted.extend(notes);
+                never_yielded = NeverYielded::ClientPromptAfterACutOffTurn;
+            }
+        }
+
         match command_result {
             Err(e) => {
                 let error_message = Message::assistant()
@@ -15378,6 +15586,10 @@ impl Agent {
                 prestream_persisted.push(user_message.clone());
             }
         }
+        // The store names a message anew when its id is taken.
+        if let (Some(turn), Some(prompt)) = (open_turn.as_mut(), user_message.id.as_deref()) {
+            turn.start(prompt);
+        }
         // The prompt as the model would read it (a slash command's resolution
         // stands in for the command). A decision chat asks its question of it.
         let prompt_index = prestream_persisted.len().checked_sub(1);
@@ -15430,10 +15642,8 @@ impl Agent {
         // already holds, and the slash-command resolution and hook context are
         // model-only. So no id here can arrive ahead of its message — there is
         // no message frame for it to arrive ahead of.
-        let prestream_published = named_but_never_yielded(
-            prestream_persisted.iter(),
-            NeverYielded::ClientPromptAndModelOnly,
-        );
+        let prestream_published =
+            named_but_never_yielded(prestream_persisted.iter(), never_yielded);
 
         // A chat already at a usage limit: the message is stored above, the
         // durable notice names the limit, and no model request is made (no
@@ -15449,10 +15659,13 @@ impl Agent {
             }));
         }
 
+        let turn_failed = open_turn.as_ref().map(|turn| turn.failure());
+
         // A decision model bound as this chat's main model answers the prompt
         // itself: no LLM loop, no tools, no compaction. Gate B above has run
         // (the bind is Gate A's); Gate H runs inside the decision service.
         if let Some(provider) = self.bound_decision_chat_provider().await {
+            let ended = public_only_turn_ended(public_only, &provider, turn_failed.as_ref());
             let text = prompt_index
                 .and_then(|index| prestream_persisted.get(index))
                 .map(Message::as_concat_text)
@@ -15460,6 +15673,10 @@ impl Agent {
             return Ok(Box::pin(async_stream::try_stream! {
                 if let Some(published) = prestream_published {
                     yield published;
+                }
+                if let Some(ended) = ended {
+                    yield ended;
+                    return;
                 }
                 if let Some(pinned) = privacy_pinned {
                     yield pinned;
@@ -15635,9 +15852,16 @@ impl Agent {
             let final_conversation = if !needs_auto_compact {
                 stored_conversation
             } else {
+                // Read once, so the model that was asked about is the one that is sent
+                // the history.
+                let summarizer = self.provider().await?;
+                if let Some(ended) = public_only_turn_ended(public_only, &summarizer, turn_failed.as_ref()) {
+                    yield ended;
+                    return;
+                }
                 // Names whichever bound fired: the share of the window, or the
                 // token ceiling a large window compacts at first.
-                let inline_msg = auto_compaction_notice(self.provider().await?.as_ref(), auto_compact_threshold);
+                let inline_msg = auto_compaction_notice(summarizer.as_ref(), auto_compact_threshold);
 
                 yield AgentEvent::Message(
                     inline_notice(inline_msg,)
@@ -15656,7 +15880,7 @@ impl Agent {
                 );
                 let usage_event_key = crate::session::session_manager::compaction_event_key();
                 self.loop_phase.enter(crate::agents::loop_phase::LoopPhase::AutoCompaction);
-                match compact_messages(self.provider().await?.as_ref(), &conversation_to_compact, false).await {
+                match compact_messages(summarizer.as_ref(), &conversation_to_compact, false).await {
                     Ok((compacted_conversation, summarization_usage)) => {
                         let compacted_conversation = boxed_off_frame(|| self.with_saved_tool_outputs(
                             &session_config.id,
@@ -15743,6 +15967,11 @@ impl Agent {
                         // summary and its retry): record it without moving the
                         // context gauge, since the history did not change.
                         self.record_failed_compaction_spend(&session_config.id, &e).await;
+                        // The person's message was not answered, and the stream ends as
+                        // that of a finished turn does.
+                        if let Some(failed) = &turn_failed {
+                            failed.store(true, Ordering::SeqCst);
+                        }
                         yield AgentEvent::Message(
                             assistant_text(compaction_failure_text(&e))
                         );
@@ -15752,7 +15981,7 @@ impl Agent {
             };
 
             // Boxed: this generator's frame sits under the whole agent loop (`reply`'s note).
-            let mut reply_stream = Box::pin(self.reply_internal(final_conversation, rewrite_basis, session_config, session, cancel_token, planning_signal, dictionary_pending.take())).await?;
+            let mut reply_stream = Box::pin(self.reply_internal(final_conversation, rewrite_basis, session_config, session, cancel_token, planning_signal, dictionary_pending.take(), public_only, turn_failed)).await?;
             while let Some(event) = reply_stream.next().await {
                 yield event?;
             }
@@ -17139,14 +17368,18 @@ impl Agent {
     /// The cancel note a turn the person cancelled ends on
     /// ([`crate::agents::stopped_turn::TURN_STOPPED_NOTICE`], owner ruling
     /// 2026-11-17). Every door the person cancels a turn through calls this once,
-    /// and only for a turn the cancel cut short: the daemon's runner, ACP and the
-    /// terminal's two views.
+    /// and only for a turn the cancel cut short: the daemon's runner, ACP, the
+    /// terminal's two views and `biorouter web`.
     ///
     /// It is a record, not a guard. It is stored as the agent's own text
     /// ([`crate::agents::stopped_turn::turn_stopped_note`]), so the person reads
     /// it in the transcript and the model reads it on its next turn, and it tells
     /// the model nothing about what to do: the next message decides that. Storing
     /// it is a message like any other, so it stamps the chat's activity (R-30).
+    ///
+    /// A call that was running is not in the chat, so a row before it, for the
+    /// model alone, names that call
+    /// ([`crate::agents::stopped_turn::turn_stopped_notes`]).
     ///
     /// `None` when the write failed: a note the store does not hold must not be
     /// handed to a client as history, because a reload would not reproduce it.
@@ -17155,40 +17388,132 @@ impl Agent {
     /// out on its own after the Stop reaches here without
     /// [`Self::settle_interrupted_turn`].
     pub async fn record_turn_stopped(&self, session_id: &str) -> Option<Message> {
+        use crate::agents::stopped_turn;
+        // Rows that cannot be read cost the note its paragraph break and what it says about
+        // the calls, not the note.
+        let rows = self.read_unfinished_turn(session_id).await;
+        let rows = rows.unwrap_or_default();
+        let (left, _held) = self.left_by_the_last_turn(session_id);
+        let left = left
+            .filter(|left| stopped_turn::rows_to_close(rows.messages(), &left.prompt).is_some());
+        let notes = stopped_turn::turn_stopped_notes(left.as_ref(), follows_the_agents_text(&rows));
+        self.store_turn_notes(session_id, notes).await.ok()?.pop()
+    }
+
+    /// Open the turn that `prompt` starts, just before `prompt` is stored, and answer the
+    /// notes that close the turn before it, when that one was cut off.
+    ///
+    /// The prompt's id is written down first, so a process that is killed while it stores
+    /// the prompt leaves a mark for it. A mark for a prompt the chat does not hold means
+    /// nothing.
+    ///
+    /// `Err` when the store cannot be read or does not take the notes. The prompt must not be
+    /// stored then: the model would read it joined with the old one. The old mark is left as it
+    /// is, so the chat's next message tries again.
+    async fn start_turn(
+        &self,
+        session_id: &str,
+        turn: &mut crate::agents::open_turn::OpenTurn,
+        prompt: &mut Message,
+    ) -> Result<Vec<Message>> {
+        const NOT_SENT: &str = "This message was not sent, because Biorouter could not update \
+                                this chat. Send it again.";
+        let id = prompt
+            .id
+            .get_or_insert_with(crate::conversation::message::new_message_id);
+        let notes = match turn.left() {
+            // The same message again is a retry: its turn goes on.
+            Some(left) if left.prompt != *id => self
+                .close_cut_off_turn(session_id, left)
+                .await
+                .context(NOT_SENT)?,
+            _ => Vec::new(),
+        };
+        turn.start(id);
+        Ok(notes)
+    }
+
+    /// The notes for a turn that did not finish and could not say so itself, because its
+    /// process ended or its reply failed. Without them the model reads the old message and
+    /// the next one as a single request, and runs the old one again.
+    ///
+    /// A turn whose end the person knows about gets the one for the model alone
+    /// ([`crate::agents::stopped_turn::turn_ended_early_note`]), any other one for each
+    /// ([`crate::agents::stopped_turn::turn_cut_off_notes`]). None when no note is due: the
+    /// chat no longer holds the turn's prompt, a note closes the turn already, or nothing is
+    /// missing from it ([`crate::agents::stopped_turn::lacks_its_end`]).
+    async fn close_cut_off_turn(
+        &self,
+        session_id: &str,
+        left: &crate::agents::open_turn::Unfinished,
+    ) -> Result<Vec<Message>> {
+        use crate::agents::stopped_turn;
+        let conversation = self.read_unfinished_turn(session_id).await?;
+        let running = left.calls.as_deref();
+        let turn = stopped_turn::rows_to_close(conversation.messages(), &left.prompt);
+        let Some(turn) = turn.filter(|turn| stopped_turn::lacks_its_end(turn, running)) else {
+            return Ok(Vec::new());
+        };
+        let after_the_agents_text = follows_the_agents_text(&conversation);
+        let mut notes = if left.person_knows {
+            vec![stopped_turn::turn_ended_early_note(
+                running,
+                after_the_agents_text,
+            )]
+        } else {
+            stopped_turn::turn_cut_off_notes(running, after_the_agents_text)
+        };
+        // As old as the turn they close. An edit of the next message takes out every row
+        // from that message's time on, and these belong to the turn before.
+        for note in &mut notes {
+            note.created = turn.last().map_or(note.created, |last| last.created);
+        }
+        self.store_turn_notes(session_id, notes).await
+    }
+
+    /// What the mark of the chat's last turn says, when that turn did not finish
+    /// ([`crate::agents::open_turn::OpenTurns::left_in`]).
+    fn left_by_the_last_turn(
+        &self,
+        session_id: &str,
+    ) -> (
+        Option<crate::agents::open_turn::Unfinished>,
+        Option<crate::agents::open_turn::OpenTurn>,
+    ) {
+        let sessions = self.config.session_manager.storage().session_dir();
+        self.open_turns.left_in(sessions, session_id)
+    }
+
+    /// The chat as a note for its unfinished turn finds it, once a retry note that nothing
+    /// answered is retired ([`Self::retire_unanswered_retry_note`]).
+    async fn read_unfinished_turn(&self, session_id: &str) -> Result<Conversation> {
         self.retire_unanswered_retry_note(session_id).await;
-        // After the prose a stopped reply had streamed, the note opens a new
-        // paragraph: the two rows reach the model as one reply. A store that
-        // cannot be read here fails the write below too.
-        let after_the_agents_text = match self
+        let read = self
             .config
             .session_manager
             .get_session(session_id, true)
-            .await
-        {
-            Ok(session) => crate::agents::stopped_turn::ends_on_the_agents_text(
-                session.conversation.as_ref().and_then(|conversation| {
-                    conversation
-                        .messages()
-                        .iter()
-                        .rev()
-                        .find(|message| message.is_agent_visible())
-                }),
-            ),
-            Err(_) => false,
-        };
-        let mut note = crate::agents::stopped_turn::turn_stopped_note(after_the_agents_text);
-        match self
+            .await;
+        if let Err(e) = &read {
+            warn!("could not read the chat of a turn that did not finish: {e}");
+        }
+        Ok(read?.conversation.unwrap_or_default())
+    }
+
+    /// Store `notes` as the last rows of a turn that did not finish, together or not at all.
+    async fn store_turn_notes(
+        &self,
+        session_id: &str,
+        mut notes: Vec<Message>,
+    ) -> Result<Vec<Message>> {
+        let stored = self
             .config
             .session_manager
-            .add_message_adopting_uid(session_id, &mut note)
-            .await
-        {
-            Ok(()) => Some(note),
-            Err(e) => {
-                warn!("could not store the note that this turn was cancelled: {e}");
-                None
-            }
+            .add_new_messages(session_id, &mut notes)
+            .await;
+        if let Err(e) = &stored {
+            warn!("could not store the note that this turn did not finish: {e}");
         }
+        stored.map(|()| notes)
     }
 
     /// The short line a turn ends on when something other than the person
@@ -17213,8 +17538,9 @@ impl Agent {
     }
 
     /// The note `end` leaves: [`Self::record_turn_stopped`] for the person's
-    /// cancel, [`Self::record_turn_ended`] for any other cancel, and nothing for a
-    /// stream that failed.
+    /// cancel, [`Self::record_turn_ended`] for any other cancel, the cut-off notes
+    /// for a turn that ends because Biorouter does (unless its reply is stored
+    /// already; the person's one is answered), and nothing for a stream that failed.
     pub async fn record_turn_end(
         &self,
         session_id: &str,
@@ -17224,6 +17550,26 @@ impl Agent {
         match end {
             TurnEnd::CancelledByThePerson => self.record_turn_stopped(session_id).await,
             TurnEnd::CancelledOtherwise => self.record_turn_ended(session_id).await,
+            TurnEnd::CutOff => {
+                use crate::agents::stopped_turn;
+                let conversation = self.read_unfinished_turn(session_id).await.ok()?;
+                let (left, _held) = self.left_by_the_last_turn(session_id);
+                let running = left.as_ref().and_then(|left| left.calls.as_deref());
+                let turn = match &left {
+                    Some(left) => {
+                        stopped_turn::rows_to_close(conversation.messages(), &left.prompt)?
+                    }
+                    None => conversation.messages(),
+                };
+                if !stopped_turn::lacks_its_end(turn, running) {
+                    return None;
+                }
+                let notes = stopped_turn::turn_cut_off_notes(
+                    running,
+                    follows_the_agents_text(&conversation),
+                );
+                self.store_turn_notes(session_id, notes).await.ok()?.pop()
+            }
             TurnEnd::Failed => None,
         }
     }
@@ -17390,10 +17736,11 @@ impl Agent {
         working_dir: &std::path::Path,
         conversation: &Conversation,
         active_goal: Option<crate::agents::goal::GoalState>,
+        stopped: bool,
     ) -> TurnStop {
         let mut notices: Vec<Message> = Vec::new();
         if active_goal.is_none() {
-            match self.checklist_stop(session_id, conversation).await {
+            match self.checklist_stop(session_id, conversation, stopped).await {
                 crate::agents::planning_gate::ChecklistStop::Block { feedback, notice } => {
                     return TurnStop::KeepWorking {
                         feedback,
@@ -17541,7 +17888,10 @@ impl Agent {
         {
             Ok(needed) => needed,
             Err(e) => {
-                debug!("mid-turn compaction check failed ({e}); not compacting");
+                debug!(
+                    "mid-turn compaction check failed ({}); not compacting",
+                    crate::logging::error_kind(&e)
+                );
                 false
             }
         };
@@ -17592,7 +17942,10 @@ impl Agent {
         {
             Ok(swap) => swap,
             Err(e) => {
-                warn!("mid-turn compaction failed for session {session_id}: {e}");
+                warn!(
+                    "mid-turn compaction failed for session {session_id}: {}",
+                    crate::logging::error_kind(&e)
+                );
                 events.push(AgentEvent::Message(inline_notice(
                     "Compaction did not complete. Continuing with the full history.",
                 )));
@@ -17653,6 +18006,8 @@ impl Agent {
         cancel_token: Option<CancellationToken>,
         planning_signal: Option<crate::agents::planning_gate::MultiStep>,
         dictionary_pending: Option<(String, u64)>,
+        public_only: bool,
+        turn_failed: Option<Arc<AtomicBool>>,
     ) -> Result<BoxStream<'_, Result<AgentEvent>>> {
         let session_manager = self.config.session_manager.clone();
         let mut memory_scan_on_first_request = session.workflow.is_none()
@@ -17666,18 +18021,25 @@ impl Agent {
         // a tier, an affiliation or a decision model's cause off it, or off
         // `reply_provider` / `iteration_provider`, which may be it; every gate
         // reads the agent's slot (`the_turn_provider_never_decides_a_tier`).
-        let turn_provider = self.provider_with_effort(effort).await?;
+        //
+        // The slot is read once, so the model that is asked about below is the one
+        // this turn runs on, at any effort.
+        let bound = self.provider().await?;
+        if let Some(ended) = public_only_turn_ended(public_only, &bound, turn_failed.as_ref()) {
+            return Ok(Box::pin(futures::stream::iter([Ok(ended)])));
+        }
+        let turn_provider = self.provider_with_effort(&bound, effort).await?;
         let rebuilt_for_effort = turn_provider.is_some();
-        let reply_provider = match turn_provider {
-            Some(provider) => provider,
-            None => self.provider().await?,
-        };
+        let reply_provider = turn_provider.unwrap_or(bound);
+        if reply_provider.uses_tool_bridge() {
+            self.open_turns.calls_of(&session_config.id).not_all_known();
+        }
         // DD-57: the chat extractor stamps this turn's messages and steers with the
         // chat's reach as this turn starts, pinned once here so a later change of the
         // slot never restamps them. The slot is what the privacy gates read (DR-33
         // folds a chat's decision models into it); an effort rebuild of the model
         // (`provider_with_effort`) is the same model without that fold, and is never read
-        // here: the slot is bound whenever a turn reaches this line (both reads above go
+        // here: the slot is bound whenever a turn reaches this line (the read above goes
         // through `self.provider()`, which errors on an empty slot).
         let origin_provider = self
             .bound_provider_unchecked()
@@ -19174,6 +19536,10 @@ impl Agent {
                                 );
 
                                 for (idx, request) in frontend_requests.iter().enumerate() {
+                                    if let Ok(call) = &request.tool_call {
+                                        let running = self.open_turns.calls_of(&session.id);
+                                        running.started(&request.id, &call.name);
+                                    }
                                     let mut frontend_tool_stream = self.handle_frontend_tool_request(
                                         request,
                                         tool_response_messages[idx].clone(),
@@ -20033,7 +20399,10 @@ impl Agent {
                                     break;
                                 }
                                 Err(e) => {
-                                    error!("Compaction failed: {}", e);
+                                    error!(
+                                        "Compaction failed: {}",
+                                        crate::logging::error_kind(&e)
+                                    );
                                     break;
                                 }
                             }
@@ -20438,7 +20807,8 @@ impl Agent {
                                 }
                             }
                             Err(e) => {
-                                error!("Retry logic failed: {}", e);
+                                // The reason quotes the command and what it printed: for the chat.
+                                error!(session_id = %session_config.id, "Retry logic failed");
                                 yield AgentEvent::Message(
                                     assistant_text(format!("Retry logic encountered an error: {}", e))
                                 );
@@ -20456,6 +20826,7 @@ impl Agent {
                     &session_config.id,
                     messages_to_add,
                 ).await?;
+                self.open_turns.calls_of(&session_config.id).stored(&messages_to_add);
                 // #59: this iteration's rows are durable — publish the uids they
                 // actually took. This is the one site that closes the gaps a
                 // yielded copy structurally cannot: a re-mint on collision, the
@@ -20940,6 +21311,7 @@ impl Agent {
                         &session.working_dir,
                         &conversation,
                         active_goal,
+                        is_token_cancelled(&cancel_token),
                     ).await {
                         TurnStop::Finish { notices } => {
                             for notice in notices {
@@ -21152,7 +21524,10 @@ impl Agent {
             .maybe_update_name(session_id, Arc::clone(&provider))
             .await
         {
-            warn!("Failed to generate session description: {}", e);
+            warn!(
+                "Failed to generate session description: {}",
+                crate::logging::error_kind(&e)
+            );
         }
         if let Some(generation) = composite_generation {
             match self
@@ -21848,9 +22223,11 @@ impl Agent {
         let (result, usage) = workflow_provider
             .complete(&system_prompt, &provider_messages, &tools)
             .await
-            .map_err(|e| {
-                tracing::error!("Provider completion failed during workflow creation: {}", e);
-                e
+            .inspect_err(|e| {
+                tracing::error!(
+                    "Provider completion failed during workflow creation: {}",
+                    crate::logging::provider_error(e)
+                );
             })?;
         if let Some(session_id) = session_id {
             self.record_workflow_usage(session_id, workflow_provider.get_name(), &usage)
@@ -22036,8 +22413,12 @@ impl Agent {
             .and_then(|json| json.get("parameters"))
             .map(crate::workflow::parse_generated_parameters)
             .and_then(|(parameters, notes)| {
-                for note in notes {
-                    tracing::warn!("Generated workflow parameters: {note}");
+                if !notes.is_empty() {
+                    // Not the notes: one can quote the value the model wrote.
+                    tracing::warn!(
+                        parameters = notes.len(),
+                        "Generated workflow parameters were repaired or dropped"
+                    );
                 }
                 (!parameters.is_empty()).then_some(parameters)
             });
@@ -23089,6 +23470,8 @@ mod tests {
             let notice = signed_stream_truncated_notice(retries);
             assert!(!notice.contains("Start a new chat"), "{notice}");
             assert!(notice.contains("retry"), "{notice}");
+            // An earlier step of the turn may have written a file.
+            assert!(!notice.contains("Nothing was"), "{notice}");
             match tried {
                 Some(tried) => assert!(notice.contains(tried), "{notice}"),
                 None => assert!(!notice.contains("tried"), "{notice}"),
@@ -23893,7 +24276,7 @@ mod tests {
     /// `workspace_set_tools` that names a built-in capability for removal is
     /// DENIED by the inspection round — never queued for approval, in Fully
     /// Automatic or in Manual — and the model is handed the extension
-    /// manager's own sentence, not "the user has declined to run this tool".
+    /// manager's own sentence, not the general refusal.
     ///
     /// `workspace` is the removal that proves it on every machine: it is on the
     /// always-confirm inspector's compiled security-relevant list, so before F4
@@ -23916,6 +24299,7 @@ mod tests {
             );
         }
         let (caller, target) = (&rows[0], &rows[1]);
+        crate::agents::workspace_extension::tests::on_a_public_model(&sm, &target.id).await;
         let request = ToolRequest {
             id: "call-f4".to_string(),
             tool_call: Ok(CallToolRequestParams {
@@ -28855,11 +29239,15 @@ mod tests {
             )
             .await
             .expect("create a direct child");
+        // A child's row records the model it was started on, and a steer from a
+        // public chat asks what the child's next turn would run on.
         agent
             .config
             .session_manager
             .update(&child.id)
             .parent_session_id(Some(parent_id.clone()))
+            .provider_name("openai")
+            .model_config(crate::model::ModelConfig::new_or_fail("gpt-4o"))
             .apply()
             .await
             .expect("link the direct child");
@@ -29692,6 +30080,7 @@ mod tests {
             &self,
             _session_id: &str,
             _message: Message,
+            _reach: crate::workspace_services::DetachedTurnReach,
         ) -> std::result::Result<String, String> {
             Err("the test service starts no turns".into())
         }
@@ -33624,8 +34013,9 @@ mod gate_a_bind_tests {
                     let expected_route = route(&provider.restore_binding());
                     let expected_model = provider.get_model_config().model_name;
                     let (_dir, agent, _session) = agent_on(provider).await;
+                    let bound = agent.provider().await.unwrap();
                     let rebuilt = agent
-                        .provider_with_effort(crate::agents::effort::ReasoningEffort::Deep)
+                        .provider_with_effort(&bound, crate::agents::effort::ReasoningEffort::Deep)
                         .await
                         .unwrap()
                         .expect("specialized provider must accept the effort override");
@@ -34692,6 +35082,403 @@ mod gate_b_turn_tests {
             rendered(&events)
         );
         assert_eq!(agent.provider().await.unwrap().get_name(), "versa_azure");
+    }
+
+    /// A turn started by a caller that can reach only public work, in a chat whose
+    /// model became private after that was checked. It ends here: no request, no
+    /// stored message, and no mark on the chat.
+    #[tokio::test]
+    async fn a_public_only_turn_ends_when_the_chat_now_uses_a_private_model() {
+        let (provider, completions) = counted("versa_azure", "gpt-5.5", ProviderTier::Private);
+        let (_dir, agent, s) = agent_on(provider).await;
+        let sm = manager(&agent);
+
+        let stream = crate::privacy::next_turn::public_only(agent.reply(
+            Message::user().with_text("from another chat"),
+            cfg(&s),
+            None,
+        ))
+        .await
+        .unwrap();
+        let events = drain(stream).await;
+
+        assert_eq!(
+            completions.load(Ordering::SeqCst),
+            0,
+            "the turn reached the private model:\n{}",
+            rendered(&events)
+        );
+        assert!(
+            pinned(&events).is_empty(),
+            "a turn that did not run reported a model"
+        );
+        let row = sm.get_session(&s.id, true).await.unwrap();
+        assert_eq!(row.privacy_tier, SessionClassification::Public);
+        assert_eq!(row.conversation.unwrap().messages().len(), 0);
+        assert_eq!(events.len(), 1, "{}", rendered(&events));
+
+        // The limit ended with that turn: the person's own next turn runs.
+        drain(
+            agent
+                .reply(Message::user().with_text("mine"), cfg(&s), None)
+                .await
+                .unwrap(),
+        )
+        .await;
+        assert!(completions.load(Ordering::SeqCst) > 0);
+        assert_eq!(
+            reread(&sm, &s.id).await.privacy_tier,
+            SessionClassification::Private
+        );
+    }
+
+    /// Whatever the model has become since, a public-only turn opens with no more than
+    /// the public sample that let it start. Every other turn opens with its model's.
+    #[test]
+    fn a_public_only_turn_opens_with_no_more_than_the_sample_that_let_it_start() {
+        use crate::privacy::CallCapability;
+        let public = CallCapability::for_test_restricted();
+        let private = CallCapability::for_test(ProviderTier::Private, true);
+        for now in [public, private] {
+            assert_eq!(
+                opening_ceiling(now, Some(public)).tier(),
+                ProviderTier::Public
+            );
+            assert_eq!(opening_ceiling(now, None).tier(), now.tier());
+        }
+        let production = include_str!("agent.rs")
+            .split("mod gate_b_turn_tests")
+            .next()
+            .unwrap();
+        assert!(production.contains("opening_ceiling(started_with, public_only_ceiling)"));
+    }
+
+    /// The same limit on a chat that is still on a public model changes nothing.
+    #[tokio::test]
+    async fn a_public_only_turn_runs_on_a_public_model() {
+        let (provider, completions) = counted("anthropic", "claude-opus-4", ProviderTier::Public);
+        let (_dir, agent, s) = agent_on(provider).await;
+        let stream = crate::privacy::next_turn::public_only(agent.reply(
+            Message::user().with_text("from another chat"),
+            cfg(&s),
+            None,
+        ))
+        .await
+        .unwrap();
+        drain(stream).await;
+        assert!(completions.load(Ordering::SeqCst) > 0);
+        assert_eq!(
+            reread(&manager(&agent), &s.id).await.privacy_tier,
+            SessionClassification::Public
+        );
+    }
+
+    /// The words a public-only turn ends on, when its chat moved to a private model.
+    fn ended_as_public_only(events: &[Result<AgentEvent>]) -> bool {
+        matches!(
+            events.last(),
+            Some(Ok(AgentEvent::Message(message)))
+                if message.as_concat_text() == crate::privacy::refusal::public_only_turn_refusal()
+        )
+    }
+
+    /// Nothing of a turn that ended before its first request is left behind but the
+    /// message that started it: no reply, and no mark on the chat.
+    async fn assert_no_reply_and_no_mark(sm: &SessionManager, id: &str) {
+        let row = sm.get_session(id, true).await.unwrap();
+        assert_eq!(row.privacy_tier, SessionClassification::Public);
+        let stored = row.conversation.unwrap();
+        assert!(
+            stored
+                .messages()
+                .iter()
+                .all(|message| message.role == rmcp::model::Role::User),
+            "{stored:?}"
+        );
+    }
+
+    /// The turn stored its message and did not answer it, so it leaves the mark of a
+    /// turn that ended early and not that of one that finished.
+    fn assert_left_unanswered(agent: &Agent, id: &str) {
+        let left = agent.left_by_the_last_turn(id).0;
+        assert!(
+            left.as_ref().is_some_and(|left| left.person_knows),
+            "the turn counts as one that finished: {left:?}"
+        );
+    }
+
+    /// The chat's next message is not read as one request with the message a
+    /// public-only turn left unanswered: a note for the model stands between them.
+    async fn assert_a_note_before(sm: &SessionManager, id: &str, next: &str) {
+        let row = sm.get_session(id, true).await.unwrap();
+        let stored = row.conversation.unwrap();
+        let place = |text: &str| {
+            stored
+                .messages()
+                .iter()
+                .position(|message| message.as_concat_text() == text)
+                .unwrap_or_else(|| panic!("`{text}` is not stored: {stored:?}"))
+        };
+        let (left, next) = (place("from another chat"), place(next));
+        assert!(
+            stored.messages()[left..next]
+                .iter()
+                .any(crate::agents::stopped_turn::closes_a_turn),
+            "{stored:?}"
+        );
+    }
+
+    /// Make the chat's next turn on `model` start by compacting it: the model last
+    /// reported a full window, and the chat's own text is most of it.
+    async fn fill_the_window_of(model: &dyn Provider, sm: &SessionManager, id: &str) {
+        let window = model.get_model_config().context_limit();
+        sm.update(id)
+            .total_tokens(Some(i32::try_from(window).unwrap()))
+            .apply()
+            .await
+            .unwrap();
+    }
+
+    /// Whether the turn said that it was compacting the chat before it answered.
+    fn compacted_first(events: &[Result<AgentEvent>]) -> bool {
+        events.iter().any(|event| match event {
+            Ok(AgentEvent::Message(message)) => message.content.iter().any(|content| {
+                matches!(content, MessageContent::SystemNotification(notice)
+                    if notice.msg.contains("Performing auto-compaction"))
+            }),
+            _ => false,
+        })
+    }
+
+    /// The chat was moved to a private model after Gate B let a public-only turn
+    /// start and before its first request. The turn ends there. Once the turn has its
+    /// model, a switch waits for the next turn (`agent_mid_turn_switch_tests`).
+    #[tokio::test]
+    async fn a_public_only_turn_ends_when_the_model_becomes_private_before_its_first_request() {
+        for compaction_due in [false, true] {
+            let before = public_provider();
+            let (_dir, agent, s) = agent_on(Arc::clone(&before)).await;
+            let sm = manager(&agent);
+            if compaction_due {
+                let long = Message::user().with_text("1,2,3,4\n".repeat(32_000));
+                sm.add_message(&s.id, &long).await.unwrap();
+                fill_the_window_of(before.as_ref(), &sm, &s.id).await;
+            }
+            let stream = crate::privacy::next_turn::public_only(agent.reply(
+                Message::user().with_text("from another chat"),
+                cfg(&s),
+                None,
+            ))
+            .await
+            .unwrap();
+            let (private, completions) = counted("versa_azure", "gpt-5.5", ProviderTier::Private);
+            agent
+                .update_provider(Arc::clone(&private), &s.id)
+                .await
+                .unwrap();
+            let events = drain(stream).await;
+
+            assert_eq!(
+                completions.load(Ordering::SeqCst),
+                0,
+                "compaction due {compaction_due}: the turn reached the private model:\n{}",
+                rendered(&events)
+            );
+            assert!(
+                ended_as_public_only(&events),
+                "compaction due {compaction_due}:\n{}",
+                rendered(&events)
+            );
+            assert_no_reply_and_no_mark(&sm, &s.id).await;
+            assert_left_unanswered(&agent, &s.id);
+
+            // The person's own turn on the new model is not held to that limit. It
+            // compacts the same chat first exactly when that was due.
+            if compaction_due {
+                fill_the_window_of(private.as_ref(), &sm, &s.id).await;
+            }
+            let events = drain(
+                agent
+                    .reply(Message::user().with_text("mine"), cfg(&s), None)
+                    .await
+                    .unwrap(),
+            )
+            .await;
+            assert!(completions.load(Ordering::SeqCst) > 0);
+            assert_eq!(
+                compacted_first(&events),
+                compaction_due,
+                "{}",
+                rendered(&events)
+            );
+            if !compaction_due {
+                assert_a_note_before(&sm, &s.id, "mine").await;
+            }
+        }
+    }
+
+    /// A private model that is replaced by `next` in the chat's slot the moment
+    /// anything but the slot's own reader asks for its tier, which is as late as a
+    /// switch can come: the model has been read and has not been judged.
+    struct ReplacedOnceRead {
+        model: CountingProvider,
+        slot: SharedProvider,
+        next: Arc<dyn Provider>,
+    }
+
+    #[async_trait]
+    impl Provider for ReplacedOnceRead {
+        fn metadata() -> ProviderMetadata {
+            CountingProvider::metadata()
+        }
+
+        fn get_name(&self) -> &str {
+            self.model.get_name()
+        }
+
+        fn tier(&self) -> ProviderTier {
+            if let Ok(mut bound) = self.slot.try_lock() {
+                *bound = Some(Arc::clone(&self.next));
+            }
+            self.model.tier()
+        }
+
+        async fn complete_with_model(
+            &self,
+            model_config: &ModelConfig,
+            system: &str,
+            messages: &[Message],
+            tools: &[Tool],
+        ) -> Result<(Message, ProviderUsage), ProviderError> {
+            self.model
+                .complete_with_model(model_config, system, messages, tools)
+                .await
+        }
+
+        fn get_model_config(&self) -> ModelConfig {
+            self.model.get_model_config()
+        }
+    }
+
+    /// The model that is asked about is the one the turn would run on, whatever the
+    /// chat has been moved to since it was read.
+    #[tokio::test]
+    async fn a_public_only_turn_is_judged_by_the_model_it_would_run_on() {
+        for compaction_due in [false, true] {
+            let before = public_provider();
+            let (_dir, agent, s) = agent_on(Arc::clone(&before)).await;
+            let sm = manager(&agent);
+            if compaction_due {
+                let long = Message::user().with_text("1,2,3,4\n".repeat(32_000));
+                sm.add_message(&s.id, &long).await.unwrap();
+                fill_the_window_of(before.as_ref(), &sm, &s.id).await;
+            }
+            let stream = crate::privacy::next_turn::public_only(agent.reply(
+                Message::user().with_text("from another chat"),
+                cfg(&s),
+                None,
+            ))
+            .await
+            .unwrap();
+            let completions = Arc::new(AtomicUsize::new(0));
+            let read_then_replaced: Arc<dyn Provider> = Arc::new(ReplacedOnceRead {
+                model: CountingProvider {
+                    name: "versa_azure",
+                    model: "gpt-5.5",
+                    tier: ProviderTier::Private,
+                    completions: Arc::clone(&completions),
+                },
+                slot: Arc::clone(&agent.provider),
+                next: before,
+            });
+            *agent.provider.lock().await = Some(read_then_replaced);
+            let events = drain(stream).await;
+
+            assert_eq!(
+                completions.load(Ordering::SeqCst),
+                0,
+                "compaction due {compaction_due}: the turn reached the private model:\n{}",
+                rendered(&events)
+            );
+            assert!(
+                ended_as_public_only(&events),
+                "compaction due {compaction_due}:\n{}",
+                rendered(&events)
+            );
+            assert_no_reply_and_no_mark(&sm, &s.id).await;
+            assert_left_unanswered(&agent, &s.id);
+        }
+    }
+
+    /// The same when the model the chat moved to is a decision model, which answers
+    /// a prompt itself and never reaches the reply loop.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_public_only_turn_ends_when_the_chat_moves_to_a_private_decision_model() {
+        // A hook that holds the turn's opening after Gate B until the model has moved.
+        let work = TempDir::new().unwrap();
+        let (asked, go) = (work.path().join("asked"), work.path().join("go"));
+        std::fs::create_dir_all(work.path().join(".biorouter")).unwrap();
+        std::fs::write(
+            work.path().join(crate::hooks::config::PROJECT_HOOKS_FILE),
+            format!(
+                "hooks:\n  UserPromptSubmit:\n    - hooks:\n        - type: command\n          \
+                 command: \"touch '{}'; until [ -e '{}' ]; do sleep 0.05; done\"\n",
+                asked.display(),
+                go.display()
+            ),
+        )
+        .unwrap();
+        let mut config = AgentConfig::new(
+            Arc::new(SessionManager::new(work.path().join("store"))),
+            Arc::new(PermissionManager::new(work.path().join("store"))),
+            None,
+            BioRouterMode::Auto,
+        );
+        config.allow_project_hooks = Some(true);
+        let agent = Arc::new(Agent::with_config(config));
+        let sm = manager(&agent);
+        let s = sm
+            .create_session(
+                work.path().to_path_buf(),
+                "gate-b".to_string(),
+                SessionType::User,
+            )
+            .await
+            .unwrap();
+        agent
+            .update_provider(public_provider(), &s.id)
+            .await
+            .unwrap();
+
+        let (decision, completions) = counted(
+            crate::providers::decision::OLLAMA_DECISION_PROVIDER,
+            "clef-flash-9b",
+            ProviderTier::Private,
+        );
+        let opening = crate::privacy::next_turn::public_only(agent.reply(
+            Message::user().with_text("from another chat"),
+            cfg(&s),
+            None,
+        ));
+        let switch = async {
+            tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                while !asked.exists() {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .expect("the hook runs after Gate B");
+            agent.update_provider(decision, &s.id).await.unwrap();
+            std::fs::write(&go, "").unwrap();
+        };
+        let (stream, ()) = tokio::join!(opening, switch);
+        let events = drain(stream.unwrap()).await;
+
+        assert!(ended_as_public_only(&events), "{}", rendered(&events));
+        assert_eq!(completions.load(Ordering::SeqCst), 0);
+        assert_no_reply_and_no_mark(&sm, &s.id).await;
+        assert_left_unanswered(&agent, &s.id);
     }
 
     #[tokio::test]
@@ -36310,7 +37097,7 @@ mod gate_c_dispatch_tests {
                 "refusal did not reach the caller intact: {t}"
             );
             assert!(
-                !t.contains("The user has declined"),
+                !t.contains("The user has declined") && !t.contains("Nobody allowed"),
                 "laundered as a decline: {t}"
             );
         }
@@ -36934,6 +37721,13 @@ mod max_turns_setting_tests {
         );
         assert_eq!(configured_max_turns(Some(json!(true))), None);
         assert_eq!(configured_max_turns(Some(json!(3))), Some(3));
+    }
+
+    #[test]
+    fn a_limit_that_is_not_a_number_stays_out_of_the_log() {
+        crate::test_tracing::unmarked(&["BIOROUTER_MAX_TURNS is not a whole"], || {
+            assert_eq!(configured_max_turns(Some("zebraword".into())), None);
+        });
     }
 }
 

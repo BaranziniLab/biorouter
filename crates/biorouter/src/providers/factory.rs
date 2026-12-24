@@ -53,7 +53,10 @@ static REGISTRY: OnceCell<RwLock<ProviderRegistry>> = OnceCell::const_new();
 async fn init_registry() -> RwLock<ProviderRegistry> {
     let mut registry = ProviderRegistry::new().with_providers(register_builtin_providers);
     if let Err(e) = load_custom_providers_into_registry(&mut registry) {
-        tracing::warn!("Failed to load custom providers: {}", e);
+        tracing::warn!(
+            "Failed to load custom providers: {}",
+            crate::logging::error_kind(&e)
+        );
     }
     RwLock::new(registry)
 }
@@ -272,7 +275,10 @@ pub async fn refresh_custom_providers() -> Result<()> {
         }
         Err(e) => {
             drop(live);
-            tracing::warn!("Failed to refresh custom providers: {}", e);
+            tracing::warn!(
+                "Failed to refresh custom providers: {}",
+                crate::logging::error_kind(&e)
+            );
             Err(e)
         }
     }

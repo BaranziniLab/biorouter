@@ -4,6 +4,7 @@ use crate::conversation::message::{
     new_message_id, Message, MessageContent, MessageMetadata, TokenState,
 };
 use crate::conversation::Conversation;
+use crate::logging::Unreadable;
 use crate::model::ModelConfig;
 use crate::privacy::SessionClassification;
 use crate::providers::base::{Provider, MSG_COUNT_FOR_SESSION_NAME_GENERATION};
@@ -798,7 +799,8 @@ pub enum SessionOrigin {
     Acp,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+// `Debug` is written by hand below, so that no log line can print a conversation.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct Session {
     pub id: String,
     #[schema(value_type = String)]
@@ -2376,6 +2378,31 @@ impl SessionManager {
         self.storage.session_incarnation(id).await
     }
 
+    /// Where a schedule came from, as far as the store remembers it: the stored mark
+    /// of the chat that made it, `None` when that chat is gone, and whether any chat
+    /// one of its runs started is private. One read, so the two agree. A mark this
+    /// build cannot read is Private ([`SessionClassification::from_stored`]).
+    pub(crate) async fn schedule_origin(
+        &self,
+        creator_id: &str,
+        schedule_id: &str,
+    ) -> Result<ScheduleOrigin> {
+        let pool = self.storage.pool().await?;
+        let (creator, private_run): (Option<String>, bool) = sqlx::query_as(
+            "SELECT (SELECT IFNULL(privacy_tier, '') FROM sessions WHERE id = ?), \
+                    EXISTS(SELECT 1 FROM sessions \
+                           WHERE schedule_id = ? AND IFNULL(privacy_tier, '') <> 'public')",
+        )
+        .bind(creator_id)
+        .bind(schedule_id)
+        .fetch_one(pool)
+        .await?;
+        Ok(ScheduleOrigin {
+            creator: creator.as_deref().map(SessionClassification::from_stored),
+            private_run,
+        })
+    }
+
     /// The identity, tier and institutions of one stored row, from a single read.
     pub async fn dictation_session_facts(&self, id: &str) -> Result<Option<HistorySessionFacts>> {
         use sqlx::Row;
@@ -2996,6 +3023,21 @@ impl SessionManager {
         Ok(())
     }
 
+    /// Store new messages, in this order, all of them or none. Each gets an id of its own.
+    pub(crate) async fn add_new_messages(&self, id: &str, messages: &mut [Message]) -> Result<()> {
+        for message in &mut *messages {
+            message.id = Some(new_message_id());
+        }
+        let Some(deferral) = self.deferral(id) else {
+            return self.storage.add_new_messages(id, messages).await;
+        };
+        // A run whose store is full keeps what it could not store, so none is left out.
+        for message in messages {
+            deferral.add_message(&self.storage, message).await?;
+        }
+        Ok(())
+    }
+
     /// Settlement may race a completed write whose caller was cancelled before
     /// it removed the queued steer. Keep that row and mark it unanswered.
     pub(crate) async fn persist_unanswered_steer(
@@ -3590,8 +3632,8 @@ impl SessionManager {
     /// # Which doors call this, and which do not
     ///
     /// ⚠ **State this honestly rather than let a reader assume it is universal.**
-    /// Three things in this tree turn a stored session into a file, and only one
-    /// of them consults this today:
+    /// Three things in this tree turn a stored session into a file, and one of
+    /// them does not consult this:
     ///
     /// * `biorouter session export <id>` (`biorouter-cli`'s
     ///   `handle_session_export`) — **calls this**, before it reads the
@@ -3603,12 +3645,15 @@ impl SessionManager {
     ///   writes no ledger row and shows no copy. Wiring it is one call in that
     ///   handler; this function is deliberately a `SessionManager` method, and
     ///   not private to the CLI, so that call is available.
-    /// * `generate_diagnostics` (`session/diagnostics.rs`, driven by `biorouter
-    ///   session diagnostics` and by `GET /diagnostics/{id}`) — **does NOT call
-    ///   this**, and reaches [`Self::export_session`] directly. It asks
-    ///   [`crew_restricts`] itself first, because a bundle carries the chat's
-    ///   request logs as well as its transcript: for a Crew chat it ships
-    ///   neither, and says why in the bundle.
+    /// * `generate_diagnostics` (`session/diagnostics.rs`) — both of its doors
+    ///   **call this first** and hand it the answer as a `DiagnosticsScope`.
+    ///   `biorouter session diagnostics` asks exactly as `biorouter session
+    ///   export` does, sign-in included. `GET /diagnostics/{id}` asks for a
+    ///   caller without the person's proof, and never with an authorisation. A
+    ///   no costs the chat and not the report: the bundle is written without the
+    ///   transcript and the request logs, and says why. It asks
+    ///   [`crew_restricts`] itself as well, so a Crew chat stays out for every
+    ///   caller.
     ///
     /// [`Self::export_session`] itself is intentionally left ungated on the
     /// TIER: it is the storage read, and a tier refusal inside it would take
@@ -4160,7 +4205,11 @@ impl SessionManager {
                 None
             }
             Err(e) => {
-                warn!("Session name generation for {} failed ({})", id, e);
+                warn!(
+                    "Session name generation for {} failed ({})",
+                    id,
+                    crate::logging::provider_error(&e)
+                );
                 None
             }
         };
@@ -4256,6 +4305,18 @@ fn role_to_string(role: &Role) -> &'static str {
     match role {
         Role::User => "user",
         Role::Assistant => "assistant",
+    }
+}
+
+/// The chat by its id, its type and its size. A `Session` carries the whole conversation, its
+/// workflow values and its extensions' state, and a log line that names a chat must not write them.
+impl std::fmt::Debug for Session {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Session")
+            .field("id", &self.id)
+            .field("session_type", &self.session_type)
+            .field("message_count", &self.message_count)
+            .finish_non_exhaustive()
     }
 }
 
@@ -4539,6 +4600,12 @@ pub struct HistorySessionFacts {
         Result<std::collections::BTreeSet<crate::privacy::affiliation::InstitutionId>>,
 }
 
+/// A stored message's content. Its error is on many of the log's lines, and the parser's own would
+/// quote the message.
+fn stored_content(json: &str) -> Result<Vec<MessageContent>> {
+    serde_json::from_str(json).map_err(|e| Unreadable::json("a stored message", &e).into())
+}
+
 fn decode_session_affiliations(
     raw: Option<String>,
 ) -> Result<std::collections::BTreeSet<crate::privacy::affiliation::InstitutionId>> {
@@ -4567,6 +4634,13 @@ fn read_privacy_tier(row: &sqlx::sqlite::SqliteRow) -> SessionClassification {
             tracing::error!("privacy_tier missing from projection; reading Private");
             SessionClassification::Private
         })
+}
+
+/// What [`SessionManager::schedule_origin`] read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ScheduleOrigin {
+    pub creator: Option<SessionClassification>,
+    pub private_run: bool,
 }
 
 /// What the one-time backfill did, in the four buckets a support conversation
@@ -5385,7 +5459,10 @@ impl SessionStorage {
                 } else {
                     Self::create_schema(&self.pool).await?;
                     if let Err(e) = Self::import_legacy(&self.pool, &self.session_dir).await {
-                        warn!("Failed to import some legacy sessions: {}", e);
+                        warn!(
+                            "Failed to import some legacy sessions: {}",
+                            crate::logging::error_kind(&e)
+                        );
                     }
                     // ⚠ Issue #56 finding 10 — **the classification backfill must
                     // run HERE too, and this branch is the reason it is not
@@ -5642,12 +5719,20 @@ impl SessionStorage {
                     }
                     Err(e) => {
                         failed_count += 1;
-                        info!("  ✗ Failed to import {}: {}", session_name, e);
+                        info!(
+                            "  ✗ Failed to import {}: {}",
+                            session_name,
+                            crate::logging::error_kind(&e)
+                        );
                     }
                 },
                 Err(e) => {
                     failed_count += 1;
-                    info!("  ✗ Failed to load {}: {}", session_name, e);
+                    info!(
+                        "  ✗ Failed to load {}: {}",
+                        session_name,
+                        crate::logging::error_kind(&e)
+                    );
                 }
             }
         }
@@ -8087,7 +8172,7 @@ impl SessionStorage {
     /// extension's state; refusing to write is the only safe answer.
     fn parse_extension_data(raw: &str) -> Result<ExtensionData> {
         serde_json::from_str(raw)
-            .map_err(|e| anyhow::anyhow!("session extension_data is not a JSON object: {e}"))
+            .map_err(|e| Unreadable::json("the chat's session extension_data", &e).into())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -8413,7 +8498,7 @@ impl SessionStorage {
                 _ => continue,
             };
 
-            let mut content: Vec<MessageContent> = serde_json::from_str(&content_json)?;
+            let mut content = stored_content(&content_json)?;
             message_blobs::hydrate(&mut content, &blobs);
             let metadata = metadata_json
                 .and_then(|json| serde_json::from_str(&json).ok())
@@ -8596,7 +8681,7 @@ impl SessionStorage {
             return Ok(row_content == serde_json::to_string(&message.content)?);
         }
 
-        let mut stored: Vec<MessageContent> = serde_json::from_str(row_content)?;
+        let mut stored = stored_content(row_content)?;
         let mut candidate = message.content.clone();
         let mut uids = message_blobs::referenced_uids(&stored);
         uids.extend(message_blobs::referenced_uids(&candidate));
@@ -8622,9 +8707,32 @@ impl SessionStorage {
         msg_uid: &str,
         incarnation: Option<i64>,
     ) -> Result<bool> {
-        let pool = self.pool().await?;
-        let mut tx = pool.begin().await?;
+        let mut tx = self.pool().await?.begin().await?;
+        let inserted = Self::insert_row(&mut tx, session_id, message, msg_uid, incarnation).await?;
+        if inserted {
+            tx.commit().await?;
+        }
+        Ok(inserted)
+    }
 
+    async fn add_new_messages(&self, session_id: &str, messages: &[Message]) -> Result<()> {
+        let mut tx = self.pool().await?.begin().await?;
+        for message in messages {
+            let uid = message.id.as_deref().context("a new message has an id")?;
+            Self::insert_row(&mut tx, session_id, message, uid, None).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// What [`Self::insert_message`] does, inside the caller's transaction.
+    async fn insert_row(
+        tx: &mut sqlx::Transaction<'_, Sqlite>,
+        session_id: &str,
+        message: &Message,
+        msg_uid: &str,
+        incarnation: Option<i64>,
+    ) -> Result<bool> {
         let metadata_json = serde_json::to_string(&message.metadata)?;
 
         // BR-7: lift an oversized tool-result payload into the blob side table
@@ -8652,7 +8760,7 @@ impl SessionStorage {
         .bind(incarnation)
         .bind(session_id)
         .bind(incarnation)
-        .execute(&mut *tx)
+        .execute(&mut **tx)
         .await?;
         if insert.rows_affected() == 0 {
             return Ok(false);
@@ -8660,14 +8768,14 @@ impl SessionStorage {
 
         // Same transaction as the message row: a stub can never be persisted
         // without the payload it points at.
-        Self::insert_blobs(&mut tx, session_id, blobs).await?;
+        Self::insert_blobs(tx, session_id, blobs).await?;
 
         // Keep the FTS recall index in sync with the new row (BR-17). Indexed
         // from the *original* message: recall renders a tool response as a
         // placeholder, so externalization cannot change what is searchable.
-        let fts_available = Self::messages_fts_exists(&mut *tx).await;
+        let fts_available = Self::messages_fts_exists(&mut **tx).await;
         Self::index_message_fts(
-            &mut tx,
+            tx,
             session_id,
             insert.last_insert_rowid(),
             message,
@@ -8677,10 +8785,9 @@ impl SessionStorage {
 
         sqlx::query("UPDATE sessions SET updated_at = datetime('now') WHERE id = ?")
             .bind(session_id)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
 
-        tx.commit().await?;
         Ok(true)
     }
 
@@ -8980,7 +9087,7 @@ impl SessionStorage {
             if known_uids.contains(id.as_str()) {
                 continue;
             }
-            let content: Vec<MessageContent> = serde_json::from_str(&content_json)?;
+            let content = stored_content(&content_json)?;
             let metadata = metadata_json
                 .and_then(|json| serde_json::from_str(&json).ok())
                 .unwrap_or_default();
@@ -9679,6 +9786,7 @@ impl SessionStorage {
         };
 
         tx.commit().await?;
+        crate::agents::open_turn::forget(self.session_dir(), session_id);
         self.remove_checkpoint_repository(session_id).await;
         self.retire_crew_grants(vec![(session_id.to_string(), incarnation)])
             .await;
@@ -9832,7 +9940,10 @@ impl SessionStorage {
                 dir = %dir.display(),
                 "could not remove a deleted chat's checkpoint repository"
             ),
-            Err(error) => warn!(%error, "the checkpoint repository removal task failed"),
+            Err(error) => warn!(
+                error = crate::logging::task_error(&error),
+                "the checkpoint repository removal task failed"
+            ),
         }
     }
 
@@ -9910,6 +10021,7 @@ impl SessionStorage {
         // `neither_a_history_reset_nor_a_reopen_restarts_the_ids` is what fails
         // if it is ever added here.
         tx.commit().await?;
+        crate::agents::open_turn::forget_all(self.session_dir());
         self.retire_crew_grants(deleted).await;
         Ok(count as u64)
     }
@@ -11012,7 +11124,7 @@ impl SessionStorage {
                 if !message_blobs::content_json_has_stub(content_json) {
                     continue;
                 }
-                let content: Vec<MessageContent> = serde_json::from_str(content_json)?;
+                let content = stored_content(content_json)?;
                 live_blob_uids.extend(message_blobs::referenced_uids(&content));
             }
             Self::sweep_orphan_blobs(&mut tx, session_id, &live_blob_uids).await?;
@@ -26330,6 +26442,49 @@ mod issue549_storage_full_tests {
         drop(provider);
         drop(manager);
         dir.close().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod session_debug_tests {
+    use super::*;
+
+    /// A log line may print a chat, and must not print what is in it. Neither may anything that
+    /// holds one.
+    #[test]
+    fn a_chat_prints_its_id_and_not_what_was_said() {
+        let said = "zebra";
+        let session = Session {
+            id: "20261221_7".to_string(),
+            name: format!("a chat about a {said}"),
+            message_count: 1,
+            conversation: Some(Conversation::new_unvalidated(vec![
+                crate::conversation::message::Message::user().with_text(format!("the {said} said")),
+            ])),
+            user_workflow_values: Some(HashMap::from([("animal".to_string(), said.to_string())])),
+            ..Default::default()
+        };
+        for printed in [
+            format!("{session:?}"),
+            format!("{session:#?}"),
+            format!("{:?}", Some(&session)),
+        ] {
+            assert!(printed.contains("20261221_7"), "{printed}");
+            assert!(printed.contains("message_count: 1"), "{printed}");
+            assert!(!printed.contains(said), "{printed}");
+        }
+    }
+
+    /// Every reader of a chat can log the error of a row that does not parse.
+    #[test]
+    fn a_stored_row_that_does_not_parse_is_reported_by_its_place() {
+        let message = stored_content(r#"[{"type": "zebraword"}]"#).unwrap_err();
+        let extensions = SessionStorage::parse_extension_data("\"zebraword\"").unwrap_err();
+        for error in [message, extensions] {
+            let error = format!("{error:?}");
+            assert!(error.contains(" at line 1 column "), "{error}");
+            assert!(!error.contains("zebraword"), "{error}");
+        }
     }
 }
 

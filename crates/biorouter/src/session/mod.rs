@@ -13,7 +13,7 @@ pub use chat_history_search::SearchReach;
 /// For `providers::utils`'s test that a request log lands where a bundle reads.
 #[cfg(test)]
 pub(crate) use diagnostics::DiagnosticsSources;
-pub use diagnostics::{generate_diagnostics, get_system_info, SystemInfo};
+pub use diagnostics::{generate_diagnostics, get_system_info, DiagnosticsScope, SystemInfo};
 pub use extension_data::{
     EnabledExtensionsState, ExtensionData, ExtensionState, TodoItem, TodoState, TodoStatus,
 };

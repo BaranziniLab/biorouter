@@ -6,8 +6,11 @@ crates/biorouter-cli/src/session/markdown.rs::start_tag
 crates/biorouter-cli/src/session/tui/mod.rs::drive_response
 crates/biorouter-mcp/src/agent_drafter/control.rs::validate_widget
 crates/biorouter-mcp/src/agent_drafter/render.rs::serve_mjs
+crates/biorouter-mcp/src/protected_fields/forms.rs::form_of
 crates/biorouter-server/src/routes/reply.rs::reply
 crates/biorouter/src/context_mgmt/mod.rs::compact_messages_with_window
 crates/biorouter/src/context_mgmt/mod.rs::do_compact
+crates/biorouter/src/guardrails/pii.rs::scan
+crates/biorouter/src/guardrails/secret_output.rs::credential_spans
 crates/biorouter/src/session/session_manager.rs::create_schema
 crates/biorouter/src/system.rs::install_info

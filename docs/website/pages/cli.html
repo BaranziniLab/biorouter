@@ -79,7 +79,7 @@ biorouter transcribe memo.m4a</code></pre>
     <tr><td>No signed in <code>gh</code>, and the report is too long for a link</td><td>Saves the report as a Markdown file and opens the new issue page, for you to paste it. Nothing is posted.</td></tr>
   </tbody>
 </table></div>
-<p>In a chat connected to Crew, or where nobody can approve a report, such as a <code>biorouter serve</code> browser, <code>/bug</code> says it cannot file and gives the new issue link. To add the chat's diagnostics zip, make it with <code>biorouter session diagnostics</code> or the app's <strong>Report a problem</strong> dialog (<a href="#app-bug-report">Reporting a bug</a>), and read it first: it holds the whole conversation. Leave it off the issue for a private chat, because the issue is public. In that dialog, <strong>File a bug on GitHub</strong> always opens a page with your system details for you to fill in, and never uses <code>gh</code>.</p>
+<p>In a chat connected to Crew, or where nobody can approve a report, such as a <code>biorouter serve</code> browser, <code>/bug</code> says it cannot file and gives the new issue link. To add the chat's diagnostics zip, make it with <code>biorouter session diagnostics</code> or the app's <strong>Report a problem</strong> dialog (<a href="#app-bug-report">Reporting a bug</a>), and read it first: unless the chat was left out, it holds the whole conversation. Leave it off the issue for a private chat, because the issue is public. In that dialog, <strong>File a bug on GitHub</strong> always opens a page with your system details for you to fill in, and never uses <code>gh</code>.</p>
 
 <h3 id="cli-sessions">Sessions</h3>
 <p>Every chat is a session in one local store that the app and the command line share. The <code>session</code> commands come in two kinds. Four of them, <code>subagents</code>, <code>decisions</code>, <code>monitors</code> and <code>gates</code>, work either way: they read the running service when there is one, and the stored chat otherwise.</p>
@@ -209,7 +209,7 @@ biorouter doctor --fix uv</code></pre>
     <tr><td><code>rename</code></td><td><code>--new-name NAME</code>.</td></tr>
     <tr><td><code>diverge</code></td><td>Copy a chat into a new one and print the new ID. <code>--branch-name NAME</code>.</td></tr>
     <tr><td><code>remove</code></td><td>Delete chats for good. It asks first unless <code class="code-token">--yes</code>, which a script must pass. <code>-r REGEX</code> matches IDs; <code class="code-token">--subagents</code> and <code class="code-token">--include-empty</code> widen <code>-r</code> and the picker.</td></tr>
-    <tr><td><code>diagnostics</code></td><td>A zip of the chat, settings and recent logs for a bug report. Read it before you share it.</td></tr>
+    <tr><td><code>diagnostics</code></td><td>A zip of the chat, settings and recent logs for a bug report. Read it before you share it. A private chat is in it only when the terminal runs a private model and you approve your computer's own sign-in. Otherwise the zip is made without the chat and says so.</td></tr>
     <tr><td><code>declassify</code></td><td>Make a private chat public, after you confirm. See <a href="#privacy">Private and public</a>.</td></tr>
     <tr><td><code>watch</code></td><td>Print a live chat's events without changing it. <code class="code-token">--follow</code> keeps watching after the turn ends.</td></tr>
     <tr><td><code>send</code></td><td>Send a message and stream the turn. <code class="code-token">--no-wait</code> returns once the turn starts.</td></tr>

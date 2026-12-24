@@ -28,7 +28,7 @@ use super::tool_execution::ToolCallResult;
 use crate::conversation::message::{Message, SystemNotificationType};
 use crate::guardrails::secret_output::redact_call_tool_result;
 use crate::privacy::affiliation::{owners_compatible, ModelAffiliation};
-use crate::privacy::{bind_allowed, CallCapability};
+use crate::privacy::{bind_allowed, CallCapability, ProviderTier};
 use crate::session::session_manager::HistorySessionFacts;
 use crate::session::SessionManager;
 use crate::session_events::{publish, SessionBusEvent};
@@ -393,7 +393,7 @@ pub(crate) async fn submit_with_fingerprint_and_turn(
             session_id,
             incarnation,
             id,
-            tool_name,
+            (tool_name, capability.tier()),
             existing.state,
             creating,
         )
@@ -416,7 +416,7 @@ pub(crate) async fn submit_with_fingerprint_and_turn(
             session_id,
             incarnation,
             id,
-            tool_name,
+            (tool_name, capability.tier()),
             existing.state,
             creating,
         )
@@ -446,7 +446,7 @@ pub(crate) async fn submit_with_fingerprint_and_turn(
         session_id,
         incarnation,
         id,
-        tool_name,
+        (tool_name, capability.tier()),
         JobState::Queued,
         creating,
     )
@@ -563,7 +563,7 @@ impl Job {
             notification_stream,
         } = admitted;
         if self.stop.is_cancelled() {
-            return (JobState::Cancelled, None);
+            return (stopped_state(), None);
         }
         let result = AssertUnwindSafe(result).catch_unwind();
         tokio::pin!(result);
@@ -589,12 +589,12 @@ impl Job {
             outcome = &mut result => {
                 return match outcome {
                     Ok(Ok(call)) if call.is_error != Some(true) => completed(call),
-                    _ if self.stop.is_cancelled() => (JobState::Cancelled, None),
+                    _ if self.stop.is_cancelled() => (stopped_state(), None),
                     Ok(Ok(_)) => (JobState::Failed, None),
                     _ => (JobState::Interrupted, None),
                 };
             }
-            () = self.stop.cancelled() => JobState::Cancelled,
+            () = self.stop.cancelled() => stopped_state(),
             () = tokio::time::sleep(JOB_TIMEOUT) => JobState::TimedOut,
             // Stream closure must never end the admitted call.
             () = async {
@@ -607,6 +607,16 @@ impl Job {
             Ok(Ok(Ok(call))) if call.is_error != Some(true) => completed(call),
             _ => (state, None),
         }
+    }
+}
+
+/// How a job that was told to stop ends. Nobody cancelled one that the end of this process
+/// stopped: it ends as it would have, had the process died.
+fn stopped_state() -> JobState {
+    if super::stopped_turn::process_is_ending() {
+        JobState::Interrupted
+    } else {
+        JobState::Cancelled
     }
 }
 
@@ -789,7 +799,7 @@ async fn start_response(
     session_id: &str,
     incarnation: i64,
     id: Uuid,
-    tool_name: &str,
+    (tool_name, started_on): (&str, ProviderTier),
     state: JobState,
     creating: Option<CancellationToken>,
 ) -> CallToolResult {
@@ -802,8 +812,8 @@ async fn start_response(
             session_id,
             &id.to_string(),
             incarnation,
-            LocalKind::Tool,
-            tool_name,
+            (LocalKind::Tool, tool_name),
+            started_on,
             creating,
             &mut result,
         )

@@ -1005,7 +1005,10 @@ fn apply_workflow_knowledge_selection(
 ) -> Result<(), ErrorResponse> {
     biorouter::workflow::runtime::apply_knowledge_selection(svc, session_id, workflow).map_err(
         |err| {
-            error!("Failed to apply workflow knowledge bases: {}", err);
+            error!(
+                "Failed to apply workflow knowledge bases: {}",
+                biorouter::logging::error_kind(&err)
+            );
             ErrorResponse {
                 message: format!("Failed to apply workflow knowledge bases: {}", err),
                 status: StatusCode::BAD_REQUEST,
@@ -1287,7 +1290,8 @@ async fn start_new_chat(
         match workflow_deeplink::decode(&deeplink) {
             Ok(workflow) => Some(workflow),
             Err(err) => {
-                error!("Failed to decode workflow deeplink: {}", err);
+                // Its text can quote the workflow in the link.
+                error!("Failed to decode a workflow deeplink");
                 return Err(ErrorResponse {
                     message: err.to_string(),
                     status: StatusCode::BAD_REQUEST,
@@ -1662,7 +1666,7 @@ async fn start_new_chat(
             Err(e) => {
                 tracing::warn!(
                     "Failed to create agent for background extension loading: {}",
-                    e
+                    biorouter::logging::error_kind(&e)
                 );
                 vec![]
             }
@@ -1778,7 +1782,10 @@ fn start_save_refusal(
     {
         StatusCode::BAD_REQUEST
     } else {
-        tracing::warn!("a new chat's decision settings could not be saved: {error:#}");
+        tracing::warn!(
+            "a new chat's decision settings could not be saved: {}",
+            biorouter::logging::error_kind(&error)
+        );
         return ErrorResponse::internal("The new chat's decision settings could not be saved.");
     };
     ErrorResponse {
@@ -1833,7 +1840,7 @@ async fn restore_resumed_subagent_profile(
             tracing::error!(
                 "Failed to restore delegated runtime profile for session {}: {}",
                 session_id,
-                error
+                biorouter::logging::error_kind(&error)
             );
             (
                 None,
@@ -1889,7 +1896,7 @@ async fn load_resumed_agent_extensions(
         tracing::error!(
             "Failed to restore provider for session {}: {}",
             payload.session_id,
-            error
+            biorouter::logging::error_kind(&error)
         );
         return (
             None,
@@ -4043,7 +4050,10 @@ mod read_resource_route_tests {
 /// retry, and hand it raw store text. It keeps the 500 it had before this task.
 fn dispatch_failure_response(error: &anyhow::Error) -> Result<CallToolResponse, StatusCode> {
     let Some(data) = error.downcast_ref::<rmcp::model::ErrorData>() else {
-        tracing::error!(%error, "call_tool dispatch failed for a non-tool reason");
+        tracing::error!(
+            error = %biorouter::logging::error_kind(error),
+            "call_tool dispatch failed for a non-tool reason"
+        );
         return Err(StatusCode::INTERNAL_SERVER_ERROR);
     };
     Ok(CallToolResponse {

@@ -22,7 +22,10 @@ fn get_predefined_models() -> Vec<PredefinedModel> {
     static PREDEFINED_MODELS: Lazy<Vec<PredefinedModel>> =
         Lazy::new(|| match std::env::var("BIOROUTER_PREDEFINED_MODELS") {
             Ok(json_str) => serde_json::from_str(&json_str).unwrap_or_else(|e| {
-                tracing::warn!("Failed to parse BIOROUTER_PREDEFINED_MODELS: {}", e);
+                tracing::warn!(
+                    "Failed to parse BIOROUTER_PREDEFINED_MODELS: {}",
+                    crate::logging::json_error(&e)
+                );
                 Vec::new()
             }),
             Err(_) => Vec::new(),
@@ -44,6 +47,17 @@ pub enum ConfigError {
     InvalidValue(String, String, String),
     #[error("Value for '{0}' is out of valid range: {1}")]
     InvalidRange(String, String),
+}
+
+impl ConfigError {
+    /// What a log may say of it: which setting, and not its value.
+    pub fn for_log(&self) -> String {
+        match self {
+            Self::EnvVarMissing(setting) => format!("the setting {setting} is missing"),
+            Self::InvalidValue(setting, ..) => format!("the setting {setting} cannot be used"),
+            Self::InvalidRange(setting, _) => format!("the setting {setting} is out of range"),
+        }
+    }
 }
 
 /// Exact, per-model context windows — the single source of truth.
@@ -862,8 +876,8 @@ impl ModelConfig {
             // Unreadable, not invalid. Report it and carry on unset.
             Err(unavailable) => {
                 tracing::warn!(
-                    "could not read biorouter_max_tokens from the config layer ({unavailable}); \
-                     treating it as unset"
+                    "could not read biorouter_max_tokens from the config layer ({}); treating it as unset",
+                    unavailable.for_log()
                 );
                 Ok(None)
             }

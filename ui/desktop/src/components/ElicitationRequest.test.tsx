@@ -72,6 +72,28 @@ afterEach(() => {
 });
 
 describe('a question of another extension, while its call waits', () => {
+  it('draws no box for a password, says why, and can be skipped', async () => {
+    const user = userEvent.setup();
+    const login: Request = {
+      ...form,
+      message: 'Sign in to the archive.',
+      requested_schema: {
+        type: 'object',
+        properties: { password: { type: 'string', title: 'Password', format: 'password' } },
+        required: ['password'],
+      },
+    };
+    render(chat.inChat(<ElicitationRequest request={login} />, 'waiting'));
+    expect(screen.getByRole('group', { name: 'Sign in to the archive.' })).toBeVisible();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    expect(screen.getByText(/^Not asked here: Password\./)).toBeVisible();
+    await user.click(button('Skip'));
+    await waitFor(() =>
+      expect(chat.parts.answerWaiting).toHaveBeenCalledExactlyOnceWith('request-7', null)
+    );
+  });
+
   it('says who asks, and returns the typed values to that call alone', async () => {
     const user = userEvent.setup();
     render(chat.inChat(<ElicitationRequest request={form} />, 'waiting'));

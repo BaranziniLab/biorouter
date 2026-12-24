@@ -31,11 +31,23 @@ components and their limits are in the embedded catalog,
   (`more`). A field behind **More options** cannot be required.
 - In the desktop app a file field opens the system's file chooser. In a `biorouter serve` page you
   type the path (`FileField.tsx`).
-- No question asks for a secret. A question, label or note that names a password, a passcode, an
-  API key, a token, a PIN or a card or account number, text shaped like a provider key, and a
-  suggested path to a credentials file such as `~/.ssh` or `.env` are refused with "A2UI cannot
-  request credentials." (`neverAsked` in `catalog.json`, `input_label`, `no_key` and `file` in
-  [`validate.rs`](../../crates/biorouter-mcp/src/a2ui/validate.rs)).
+- No question asks for a secret. A question, label or note that asks for a password, a passcode, an
+  API key, a PIN, the number of a payment card or a bank account, or the credentials of a program,
+  text shaped like a provider key, and a suggested path to a credentials file such as `~/.ssh` or
+  `.env` are refused with "A2UI cannot request credentials". The refusal quotes the question it means,
+  so the agent can ask the rest. Two rules read the words, and what either refuses is not drawn:
+  - The words the [Biorouter Browser](../extensions/built-in/browser.md#protected-fields) goes by
+    (`protected_fields/words.json`), read more strictly, because a question in a chat has nothing but
+    its own words to go by. A PIN is refused whoever it belongs to, "Study PIN" too. The part named
+    `form` there adds words that count in this reading, such as "bank account" and "account no.", and
+    words that make a name ordinary again, as in "Hospital account no.".
+  - The list in `neverAsked` in `catalog.json`, which is older and has no exceptions. A harmless study
+    question that names something on it, such as "Pin site infection", "Password policy" or "Study card
+    number", is refused too, and the agent can word it differently or ask the rest.
+
+  Both are in [`secret_words.rs`](../../crates/biorouter-mcp/src/a2ui/secret_words.rs) and
+  `secretWords.ts`; the key shapes and the paths are `no_key` and `file` in
+  [`validate.rs`](../../crates/biorouter-mcp/src/a2ui/validate.rs).
 - An A2UI question can be answered when it is in the agent's own prose or in a result of
   `a2ui__present_surface`. One inside any other tool's result, such as a figure's, is shown as
   words only (`toolResource.ts`).
@@ -165,6 +177,11 @@ the extension has in your Biorouter configuration, never the name its server giv
 
 - Its fields come from the extension's schema: a list of values is a choice, and yes or no,
   numbers with bounds, text and dates draw as their own fields (`fromJsonSchema.ts`).
+- In the app, a field that asks for a password, a code, a card value, a key or an account or social
+  security number is left out, by the same two rules, and a note says so:
+  "Not asked here: Password. An answer is kept in this chat, so Biorouter takes no passwords, codes
+  or keys in one. Enter it in the extension's own settings." When that field is required, or is the
+  only one, the question can only be skipped. When it is optional, you can answer the rest.
 - It can be answered only while it waits, and its answers never stand above the message box.
 - Its **Skip** is MCP's `decline` too.
 

@@ -154,3 +154,28 @@ export function strokeForCharacter(char: string): KeyStroke {
     modifiers: upper ? MODIFIER_BITS.Shift : 0,
   };
 }
+
+const MOVE_KEYS: ReadonlySet<string> = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
+/**
+ * Whether a key only moves around a protected field (BB-13): it puts nothing in, takes nothing
+ * out and selects nothing. An arrow changes the value of a number box or a drop-down, and Enter
+ * writes a line in a text area, so those are refused there.
+ */
+export function onlyMoves(stroke: KeyStroke, field: { tag: string; type: string }): boolean {
+  if (stroke.key === 'Tab')
+    return stroke.modifiers === 0 || stroke.modifiers === MODIFIER_BITS.Shift;
+  if (stroke.modifiers !== 0) return false;
+  if (stroke.key === 'Escape') return true;
+  if (stroke.key === 'Enter') return field.tag === 'input';
+  return MOVE_KEYS.has(stroke.key) && field.tag !== 'select' && field.type !== 'number';
+}

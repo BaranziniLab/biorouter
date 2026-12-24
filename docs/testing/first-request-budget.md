@@ -67,12 +67,12 @@ The default request includes brief figure routing. The model can ask for a speci
 | `cli-code-execution-off` | macOS | 46,857 | 9,310 | 37,547 | 82 |
 | `cli-code-execution-off` | Linux | 46,856 | 9,309 | 37,547 | 82 |
 | `cli-code-execution-off` | Windows | 46,811 | 9,264 | 37,547 | 82 |
-| `desktop` | macOS | 39,151 | 13,095 | 26,056 | 60 |
-| `desktop` | Linux | 39,150 | 13,094 | 26,056 | 60 |
-| `desktop` | Windows | 39,104 | 13,048 | 26,056 | 60 |
-| `desktop-copilot-not-allowed` | macOS | 35,979 | 12,592 | 23,387 | 47 |
-| `desktop-copilot-not-allowed` | Linux | 35,978 | 12,591 | 23,387 | 47 |
-| `desktop-copilot-not-allowed` | Windows | 35,932 | 12,545 | 23,387 | 47 |
+| `desktop` | macOS | 39,215 | 13,159 | 26,056 | 60 |
+| `desktop` | Linux | 39,214 | 13,158 | 26,056 | 60 |
+| `desktop` | Windows | 39,168 | 13,112 | 26,056 | 60 |
+| `desktop-copilot-not-allowed` | macOS | 36,043 | 12,656 | 23,387 | 47 |
+| `desktop-copilot-not-allowed` | Linux | 36,042 | 12,655 | 23,387 | 47 |
+| `desktop-copilot-not-allowed` | Windows | 35,996 | 12,609 | 23,387 | 47 |
 | `subagent` | all three | 15,560 | 2,324 | 13,236 | 32 |
 
 The small-local variant intentionally omits the `context` tool. It keeps extra instructions for finding project guidance and handling large outputs. The CLI and the desktop without a Copilot grant carry the guidance for an unavailable Biorouter Copilot. On an authorized desktop, browser instructions depend on the effective tool list. Code Execution changes which tools are available directly. Tool families combine related operations after permission filtering.

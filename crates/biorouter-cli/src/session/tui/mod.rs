@@ -6558,6 +6558,12 @@ mod tests {
                 crate::session::output::PERSON_DECLINED,
             ),
             (
+                "Nobody allowed this tool call, so it was not run. DO NOT attempt to call this \
+                 tool again. If there are no alternative methods to proceed, clearly explain \
+                 the situation and STOP.",
+                crate::session::output::PERSON_NOT_ALLOWED,
+            ),
+            (
                 "The user cancelled this turn before deciding on this tool call, so the tool \
                  was NOT run.",
                 crate::session::output::PERSON_CANCELLED,

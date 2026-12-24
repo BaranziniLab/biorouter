@@ -831,7 +831,8 @@ fn record_from_row(row: &SqliteRow) -> anyhow::Result<DecisionRecord> {
     let decisions = match decisions_json.as_deref() {
         None | Some("") => Vec::new(),
         Some(json) => serde_json::from_str(json).unwrap_or_else(|error| {
-            tracing::warn!(%error, decision_id = %id, "a stored decision could not be read");
+            let error = crate::logging::json_error(&error);
+            tracing::warn!(error, decision_id = %id, "a stored decision could not be read");
             Vec::new()
         }),
     };
@@ -2995,5 +2996,19 @@ mod tests {
             Some(0.4)
         );
         assert_eq!(lowest_pass_probability(&[]), None);
+    }
+
+    #[test]
+    fn a_stored_decision_that_does_not_parse_stays_out_of_the_log() {
+        crate::test_tracing::unmarked_after(&["a stored decision could not be read"], async {
+            let (_dir, sm, id) = store().await;
+            write(&sm, log_entry(Some(&id), Entry::default())).await;
+            sqlx::query("UPDATE decisions SET decisions_json = '\"zebraword\"'")
+                .execute(sm.storage().pool().await.unwrap())
+                .await
+                .unwrap();
+            let page = list(&sm, &id, &DecisionQuery::default()).await.unwrap();
+            assert!(page.records[0].decisions.is_empty());
+        });
     }
 }

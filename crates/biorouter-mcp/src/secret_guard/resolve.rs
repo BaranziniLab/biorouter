@@ -38,7 +38,7 @@
 //! ancestor directory are the other known gap, for the same reason.
 
 use std::borrow::Cow;
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
@@ -57,6 +57,9 @@ use super::SecretGuard;
 const MAX_CWDS: usize = 16;
 const MAX_NESTING: u8 = 4;
 const MAX_CANONICALIZE: u32 = 512;
+/// How many parents of one path are looked up one after another before the search for
+/// the nearest real one halves what is left ([`nearest_real`]).
+const MAX_PARENTS_IN_TURN: usize = 32;
 const MAX_LISTINGS: u32 = 64;
 const MAX_LISTING_ENTRIES: usize = 4096;
 const MAX_GLOB_MATCHES: usize = 1024;
@@ -341,7 +344,8 @@ impl State {
 pub(crate) struct Resolver<'a> {
     guard: &'a SecretGuard,
     env: &'a ShellEnv,
-    expansion_incomplete: Cell<bool>,
+    /// The first word with more readings than the scan can hold, as the refusal it becomes.
+    unread: RefCell<Option<Finding>>,
     canonicalize_left: u32,
     listings_left: u32,
     listings: HashMap<PathBuf, Listing>,
@@ -410,7 +414,7 @@ impl<'a> Resolver<'a> {
         Self {
             guard,
             env,
-            expansion_incomplete: Cell::new(false),
+            unread: RefCell::new(None),
             canonicalize_left: MAX_CANONICALIZE,
             listings_left: MAX_LISTINGS,
             listings: HashMap::new(),
@@ -489,10 +493,10 @@ impl<'a> Resolver<'a> {
             // them for free.
             self.canonicalize_left = MAX_CANONICALIZE;
             self.listings_left = MAX_LISTINGS;
-            self.expansion_incomplete.set(false);
+            self.unread.take();
             result = scan(self);
-            if self.expansion_incomplete.get() {
-                return Err(self.finding("command alternatives", None, Reason::TooComplex));
+            if let Some(finding) = self.unread.take() {
+                return Err(finding);
             }
             if result.is_err() {
                 break;
@@ -822,30 +826,39 @@ impl<'a> Resolver<'a> {
                 }
             }
             if let Some(body) = &redirect.body {
-                let (read, reading) = if redirect.data {
-                    (self.read_data_body(body, state), BodyReading::Data)
-                } else {
-                    // A here-document is either data or a script (`bash
-                    // <<EOF`, `cat <<EOF | sh`, `ssh host <<EOF`). Read it as
-                    // both, and as code read from stdin (`python3 - <<EOF`).
-                    let read = self
-                        .nested(body, state)
-                        .and_then(|()| self.scan_code_in(body, state))
-                        .and_then(|()| self.scan_code_strings(body, state))
-                        .and_then(|()| self.refuse_desktop_code(body));
-                    (read, BodyReading::Script)
-                };
-                // The outermost body wins: it is the one the caller wrote.
-                read.map_err(|finding| Finding {
-                    heredoc: Some(reading),
-                    ..finding
-                })?;
+                self.here_document(body, redirect.data, state)?;
             }
         }
         if args.is_empty() {
             return Ok(());
         }
         self.program_semantics(args, state)
+    }
+
+    /// Judge a here-document body, as `data` or as a script, and say in a refusal which it was.
+    fn here_document(&mut self, body: &str, data: bool, state: &mut State) -> Scan {
+        let unread_before = self.unread.get_mut().is_some();
+        let (read, reading) = if data {
+            (self.read_data_body(body, state), BodyReading::Data)
+        } else {
+            // A here-document is either data or a script (`bash
+            // <<EOF`, `cat <<EOF | sh`, `ssh host <<EOF`). Read it as
+            // both, and as code read from stdin (`python3 - <<EOF`).
+            let read = self
+                .nested(body, state)
+                .and_then(|()| self.scan_code_in(body, state))
+                .and_then(|()| self.scan_code_strings(body, state))
+                .and_then(|()| self.refuse_desktop_code(body));
+            (read, BodyReading::Script)
+        };
+        // The outermost body wins: it is the one the caller wrote.
+        if let Some(finding) = self.unread.get_mut().as_mut().filter(|_| !unread_before) {
+            finding.heredoc = Some(reading);
+        }
+        read.map_err(|finding| Finding {
+            heredoc: Some(reading),
+            ..finding
+        })
     }
 
     /// A quoted here-document body written straight to a file (#546; which
@@ -2452,11 +2465,12 @@ impl<'a> Resolver<'a> {
         if out.len() >= MAX_GLOB_MATCHES {
             return;
         }
-        let mut cur = dir;
+        let mut names = PathBuf::new();
         for (k, comp) in comps.iter().enumerate() {
             match classify(comp) {
-                Kind::Literal(name) => push_component(&mut cur, &name),
+                Kind::Literal(name) => push_component(&mut names, &name),
                 Kind::Glob(tokens) => {
+                    let cur = joined(dir, &names);
                     if let Listing::Names(names) = self.list(&cur) {
                         for name in names.iter() {
                             if glob::matches(&tokens, name, !self.dotglob) {
@@ -2471,7 +2485,7 @@ impl<'a> Resolver<'a> {
                 Kind::Recursive | Kind::Hole => break,
             }
         }
-        out.push(cur);
+        out.push(joined(dir, &names));
     }
 
     /// The extension bundles, found on first use.
@@ -2922,17 +2936,19 @@ impl<'a> Resolver<'a> {
             },
         };
         let mut dirs = vec![start];
+        // The names every one of `dirs` still gets.
+        let mut names = PathBuf::new();
         for comp in &comps {
             let mut next = Vec::new();
             match classify(comp) {
                 Kind::Literal(name) => {
-                    for mut dir in dirs {
-                        push_component(&mut dir, &name);
-                        next.push(dir);
-                    }
+                    push_component(&mut names, &name);
+                    continue;
                 }
                 Kind::Glob(tokens) => {
+                    let below = std::mem::take(&mut names);
                     for dir in dirs {
+                        let dir = joined(dir, &below);
                         match self.list(&dir) {
                             Listing::Names(names) => {
                                 for name in names.iter() {
@@ -2954,7 +2970,7 @@ impl<'a> Resolver<'a> {
             dirs = next;
         }
         dirs.into_iter()
-            .map(|d| Base::Dir(lexical_normalize(&d)))
+            .map(|dir| Base::Dir(lexical_normalize(&joined(dir, &names))))
             .collect()
     }
 
@@ -3060,16 +3076,23 @@ impl<'a> Resolver<'a> {
         match expand::expand_word(word, &ctx, assignment, globbing) {
             Ok(templates) => templates,
             Err(_) => {
-                self.expansion_incomplete.set(true);
+                self.leave_unread(&word_text(word));
                 Vec::new()
             }
         }
     }
 
+    /// Refuse the scan for a word it could not read in full ([`Self::under_grammars`]).
+    fn leave_unread(&self, shown: &str) {
+        self.unread
+            .borrow_mut()
+            .get_or_insert_with(|| self.finding(shown, None, Reason::TooComplex));
+    }
+
     fn push_var(&self, state: &mut State, name: &str, value: Template) {
         let entry = state.vars.entry(name.to_string()).or_default();
         if expand::push_distinct(entry, value).is_err() {
-            self.expansion_incomplete.set(true);
+            self.leave_unread(&format!("${name}"));
         }
     }
 
@@ -3213,8 +3236,8 @@ impl<'a> Resolver<'a> {
 
     fn extend_readings(&self, out: &mut Vec<String>, readings: impl IntoIterator<Item = String>) {
         for reading in readings {
-            if expand::push_distinct(out, reading).is_err() {
-                self.expansion_incomplete.set(true);
+            if expand::push_distinct(out, reading.clone()).is_err() {
+                self.leave_unread(&reading);
                 return;
             }
         }
@@ -3237,7 +3260,7 @@ impl<'a> Resolver<'a> {
                     }
                     joined.push_str(reading);
                     if expand::push_distinct(&mut next, joined).is_err() {
-                        self.expansion_incomplete.set(true);
+                        self.leave_unread(&word_text(word));
                         return Vec::new();
                     }
                 }
@@ -3444,19 +3467,23 @@ impl<'a> Resolver<'a> {
     }
 
     fn eval_from(&mut self, dir: PathBuf, comps: &[Template], shown: &str) -> Scan {
-        let mut cur = dir;
+        let mut names = PathBuf::new();
         for (k, comp) in comps.iter().enumerate() {
+            let rest = &comps[k + 1..];
             match classify(comp) {
-                Kind::Literal(name) => push_component(&mut cur, &name),
-                Kind::Glob(tokens) => return self.eval_glob(cur, &tokens, &comps[k + 1..], shown),
-                // `**` only recurses when a `/` follows it; at the end it is `*`.
-                Kind::Recursive if k + 1 == comps.len() => {
-                    return self.eval_glob(cur, &[Tok::Star], &[], shown)
+                Kind::Literal(name) => push_component(&mut names, &name),
+                Kind::Glob(tokens) => {
+                    return self.eval_glob(joined(dir, &names), &tokens, rest, shown)
                 }
-                Kind::Recursive => return self.eval_recursive(cur, &comps[k + 1..], shown),
-                Kind::Hole => return self.eval_hole(cur, &comps[k..], shown),
+                // `**` only recurses when a `/` follows it; at the end it is `*`.
+                Kind::Recursive if rest.is_empty() => {
+                    return self.eval_glob(joined(dir, &names), &[Tok::Star], &[], shown)
+                }
+                Kind::Recursive => return self.eval_recursive(joined(dir, &names), rest, shown),
+                Kind::Hole => return self.eval_hole(joined(dir, &names), &comps[k..], shown),
             }
         }
+        let cur = joined(dir, &names);
         match self.denied_resolved(&cur) {
             Verdict::Clear => Ok(()),
             Verdict::Denied => Err(self.finding(shown, Some(cur), Reason::Pattern)),
@@ -3745,25 +3772,35 @@ impl<'a> Resolver<'a> {
             .insert(parent.to_path_buf(), folder.to_path_buf());
     }
 
-    /// `path` from a folder already resolved, past the budget. See
+    /// `path` from the nearest folder already resolved, past the budget. See
     /// [`Self::physical`].
-    fn composed(&mut self, path: &Path) -> Option<PathBuf> {
-        let (Some(name), Some(parent)) = (path.file_name(), path.parent()) else {
-            return None;
-        };
-        if parent.as_os_str().is_empty() || !is_stable_name(name) || is_link(path) {
+    ///
+    /// That folder is found by comparing paths and the walk goes down from it, so a
+    /// path of any depth is read in time that follows its length.
+    fn composed(&self, path: &Path) -> Option<PathBuf> {
+        let parent = path.parent()?;
+        let (known, real) = self.resolved_dirs.get_key_value(parent).or_else(|| {
+            self.resolved_dirs
+                .iter()
+                .filter(|(folder, _)| parent.starts_with(folder))
+                .max_by_key(|(folder, _)| folder.components().count())
+        })?;
+        let names = path.strip_prefix(known).ok()?;
+        if !names.iter().all(is_stable_name) {
             return None;
         }
-        let folder = match self.resolved_dirs.get(parent) {
-            Some(folder) => folder.clone(),
-            None => {
-                let folder = self.composed(parent)?;
-                self.resolved_dirs
-                    .insert(parent.to_path_buf(), folder.clone());
-                folder
+        let mut below = known.clone();
+        for name in names {
+            below.push(name);
+            match std::fs::symlink_metadata(&below) {
+                Ok(named) if named.file_type().is_symlink() => return None,
+                // Nothing is below a folder that is not there. One that only keeps its
+                // answer back may still hold a link.
+                Err(error) if error.kind() != std::io::ErrorKind::PermissionDenied => break,
+                _ => {}
             }
-        };
-        Some(folder.join(name))
+        }
+        Some(joined(real.clone(), names))
     }
 
     /// Does `dir` directly hold a protected file, or sit under a directory
@@ -6779,7 +6816,7 @@ static BACKSLASH_RUN: Lazy<Regex> =
 /// (`\\server\share\…`). A path is also read from a drive, `~` or `%NAME%` inside the run, for
 /// a verbatim prefix (`\\?\C:\…`) or a raw string's `r` the shell left on it once it took the
 /// quote away, and without a last one-letter part, for an escape after it (`…\credentials\n`).
-fn backslash_code_path_readings(literal: &str) -> Vec<String> {
+pub(super) fn backslash_code_path_readings(literal: &str) -> Vec<String> {
     static EMBEDDED_ROOT: Lazy<Regex> = Lazy::new(|| {
         Regex::new(r"[A-Za-z]:\\|~[A-Za-z0-9._-]*\\|%[A-Za-z_][A-Za-z0-9_]*%\\")
             .expect("static regex")
@@ -7010,54 +7047,90 @@ fn push_component(path: &mut PathBuf, name: &str) {
     }
 }
 
+/// `names` below `dir`, joined once.
+///
+/// A path that starts with `\\?\`, as every canonical path does on Windows, is read
+/// and written again in full by each `PathBuf::push`, so a path of many folders built name
+/// by name took the square of its length there. Every such loop gathers its names in a path
+/// of their own, where a push only adds, and joins them here. The result is the same.
+pub(super) fn joined(mut dir: PathBuf, names: &Path) -> PathBuf {
+    if !names.as_os_str().is_empty() {
+        dir.push(names);
+    }
+    dir
+}
+
 /// A path with every component taken literally (glob characters as written,
 /// holes as [`UNKNOWN`]).
 fn literalize(start: &Path, comps: &[Template]) -> PathBuf {
-    let mut path = start.to_path_buf();
+    let mut names = PathBuf::new();
     for comp in comps {
-        push_component(&mut path, &expand::render(comp));
+        push_component(&mut names, &expand::render(comp));
     }
-    path
+    joined(start.to_path_buf(), &names)
 }
 
 /// Fold `.` and `..` out of a path textually, the way `cd` does by default.
 pub(crate) fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
+    let mut root = PathBuf::new();
+    let mut names = PathBuf::new();
     for component in path.components() {
         match component {
+            Component::Prefix(_) | Component::RootDir => root.push(component),
             Component::CurDir => {}
             Component::ParentDir => {
-                if !out.pop() {
-                    out.push("..");
+                if !names.pop() {
+                    names.push("..");
                 }
             }
-            other => out.push(other.as_os_str()),
+            Component::Normal(name) => names.push(name),
         }
     }
-    out
+    joined(root, &names)
+}
+
+/// The first of `ancestors` (a path, then its parents in order) that exists: its place
+/// among them, and where it really is.
+///
+/// Each lookup hands the system the whole path, so asking about every parent in turn took
+/// the square of the path's length.
+/// Nothing exists below a folder that does not, so after the first
+/// [`MAX_PARENTS_IN_TURN`] the rest are searched by halves.
+pub(crate) fn nearest_real(ancestors: &[&Path]) -> Option<(usize, PathBuf)> {
+    let (near, far) = ancestors.split_at(ancestors.len().min(MAX_PARENTS_IN_TURN));
+    for (at, ancestor) in near.iter().enumerate() {
+        if let Ok(real) = std::fs::canonicalize(ancestor) {
+            return Some((at, real));
+        }
+    }
+    let at = far.partition_point(|ancestor| std::fs::canonicalize(ancestor).is_err());
+    let real = std::fs::canonicalize(far.get(at)?).ok()?;
+    Some((near.len() + at, real))
 }
 
 /// Canonicalize the deepest existing ancestor and re-append the rest, so a
 /// path that does not exist yet still gets its parent's real identity.
 pub(crate) fn canonical_prefix(path: &Path) -> PathBuf {
-    let mut tail = Vec::new();
-    let mut probe = path.to_path_buf();
-    loop {
-        if let Ok(canonical) = std::fs::canonicalize(&probe) {
-            let mut out = canonical;
-            for part in tail.iter().rev() {
-                out.push(part);
-            }
-            return out;
+    // Up to the first one whose own name cannot be taken off: a root, a folder spelled
+    // `..`, or the first name of a relative path.
+    let mut ancestors = vec![path];
+    let mut below = path;
+    while let (Some(_), Some(parent)) = (below.file_name(), below.parent()) {
+        if parent.as_os_str().is_empty() {
+            break;
         }
-        match (probe.file_name().map(|n| n.to_os_string()), probe.parent()) {
-            (Some(name), Some(parent)) if !parent.as_os_str().is_empty() => {
-                tail.push(name);
-                probe = parent.to_path_buf();
-            }
-            _ => return path.to_path_buf(),
-        }
+        ancestors.push(parent);
+        below = parent;
     }
+    let Some((at, real)) = nearest_real(&ancestors) else {
+        return path.to_path_buf();
+    };
+    let names: PathBuf = ancestors[..at]
+        .iter()
+        .rev()
+        .filter_map(|missing| missing.file_name())
+        .collect();
+    joined(real, &names)
 }
 
 fn shorten(text: &str) -> String {

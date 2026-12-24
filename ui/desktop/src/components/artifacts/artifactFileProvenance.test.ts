@@ -71,6 +71,24 @@ describe('file-link reliability: provenance boundaries', () => {
     }
   });
 
+  it("reads files from the chat's own messages, never from an unnamed agent's", () => {
+    const said = (kind?: 'agent_injection' | 'user_direct'): Message => ({
+      id: 'said',
+      role: 'assistant',
+      created: 1,
+      metadata: {
+        userVisible: true,
+        agentVisible: true,
+        ...(kind ? { provenance: { kind } } : {}),
+      },
+      content: [{ type: 'text', text: 'Created `/work/results/report.md`.' }],
+    });
+    const known = (message: Message) => filePathsBeforeMessage([message], 1, 'local', '/work');
+    expect(known(said())).toEqual(['/work/results/report.md']);
+    expect(known(said('user_direct'))).toEqual(['/work/results/report.md']);
+    expect(known(said('agent_injection'))).toEqual([]);
+  });
+
   it('uses the same source and literal-name parsing for prose provenance', () => {
     expect(referencedFilePaths('See /work/source.rs#L42. And /work/literal.rs%23L42.')).toEqual([
       '/work/source.rs',
@@ -104,6 +122,8 @@ describe('file-link reliability: provenance boundaries', () => {
     'hidden-request',
     'foreign-request',
     'foreign-result',
+    'unnamed-foreign-request',
+    'unnamed-foreign-result',
     'unexecuted-wrapper',
     'quoted-shell',
   ])('does not promote %s to a known written file', (scenario) => {
@@ -155,6 +175,13 @@ describe('file-link reliability: provenance boundaries', () => {
     }
     if (scenario === 'foreign-result') {
       response.metadata.provenance = { kind: 'agent_injection', fromSessionId: 'foreign' };
+    }
+    // Another agent's message that does not say which chat it came from.
+    if (scenario === 'unnamed-foreign-request') {
+      request.metadata.provenance = { kind: 'agent_injection' };
+    }
+    if (scenario === 'unnamed-foreign-result') {
+      response.metadata.provenance = { kind: 'agent_injection', fromSessionId: null };
     }
     if (scenario === 'unexecuted-wrapper' || scenario === 'quoted-shell') {
       request.content = [

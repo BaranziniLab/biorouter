@@ -208,7 +208,7 @@ pub fn migrate_on_start() {
         Ok(Some(done)) => tracing::info!("{}", done.summary()),
         Ok(None) => {}
         Err(error) => tracing::warn!(
-            %error,
+            error = error.for_log(),
             "could not carry the retired lead/worker settings across; they are ignored"
         ),
     }

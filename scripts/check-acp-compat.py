@@ -317,7 +317,9 @@ class Acp(unittest.TestCase):
 
     def statuses(self, label):
         sid = self.http.turns[label]["sid"]
-        return [update.get("status", "pending") for session, update in self.updates
+        # Only the first message of a call may leave the status out.
+        return [update.get("status", "pending" if update["sessionUpdate"] == "tool_call" else None)
+                for session, update in self.updates
                 if session == sid and update.get("toolCallId") == "call_" + label]
 
     def check_turn(self, request, label, source, model=DEFAULT, client_only=False):
@@ -470,11 +472,17 @@ class Acp(unittest.TestCase):
             initial = next(u for session, u in self.updates if session == sid and
                            u.get("sessionUpdate") == "tool_call" and u["toolCallId"] == "call_approved")
             self.assertEqual(initial["rawInput"]["label"], "approved")
-            self.assertEqual(self.statuses("approved"), ["pending", "in_progress", "completed"])
+            # Pending when announced, when the card shows the whole input and once it is answered.
+            self.assertEqual(self.statuses("approved"),
+                             ["pending", "pending", "pending", "in_progress", "completed"])
+            titles = [u.get("title") for session, u in self.updates if session == sid and
+                      u.get("toolCallId") == "call_approved"]
+            self.assertTrue(titles[1].startswith("Needs approval: "), titles)
+            self.assertEqual({titles[0]}, {titles[2], titles[3], titles[4]})
             denied = self.prompt(sid, "denied", permission="reject_once")
             self.assertEqual(self.finish(denied)["stopReason"], "end_turn")
             self.assertTrue(self.http.turns["denied"]["asked"])
-            self.assertEqual(self.statuses("denied"), ["pending", "failed"])
+            self.assertEqual(self.statuses("denied"), ["pending", "pending", "pending", "failed"])
             self.assertFalse((self.root / "entered-denied-B").exists())
 
     def test_title(self):

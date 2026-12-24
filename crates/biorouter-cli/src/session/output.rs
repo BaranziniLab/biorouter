@@ -697,6 +697,7 @@ fn failed_result_text(text: &str) -> std::borrow::Cow<'_, str> {
 /// holds them to the constants, so a reworded constant fails that test rather
 /// than reaching the transcript raw.
 const AGENT_DECLINED: &str = "The user has declined to run this tool.";
+const AGENT_NOT_ALLOWED: &str = "Nobody allowed this tool call, so it was not run.";
 const AGENT_CANCELLED: &str = "The user cancelled this turn before deciding on this tool call";
 const AGENT_CANCELLED_MID_RUN: &str =
     "The user cancelled this turn while the tool call was still running";
@@ -705,11 +706,13 @@ const AGENT_EXPIRED: &str =
 /// #543: a call that needed approval in a run with nobody to ask.
 const AGENT_UNATTENDED: &str =
     "This tool call was not run: it needs a person's approval, and nobody can be asked";
-/// What a hook's denial adds after [`AGENT_DECLINED`]'s text.
-const HOOK_FEEDBACK: &str = "Hook feedback:";
+/// What a hook's denial adds after [`AGENT_NOT_ALLOWED`]'s text, and after
+/// [`AGENT_DECLINED`]'s in a chat saved by an older version.
+const HOOK_FEEDBACK: &str = "\n\nHook feedback:";
 
 /// What the person reads for a call they declined.
 pub(crate) const PERSON_DECLINED: &str = "You declined this tool call, so it did not run.";
+pub(crate) const PERSON_NOT_ALLOWED: &str = "Nobody allowed this tool call, so it did not run.";
 /// What the person reads for a call they stopped the turn before deciding on.
 pub(crate) const PERSON_CANCELLED: &str =
     "You stopped the turn before deciding on this tool call, so it did not run.";
@@ -727,13 +730,15 @@ pub(crate) const PERSON_UNATTENDED: &str =
 fn agent_written_result_line(text: &str) -> Option<std::borrow::Cow<'static, str>> {
     use std::borrow::Cow;
     let text = text.trim();
-    if text.starts_with(AGENT_DECLINED) {
+    let by_a_person = text.starts_with(AGENT_DECLINED);
+    if by_a_person || text.starts_with(AGENT_NOT_ALLOWED) {
         return Some(match text.split_once(HOOK_FEEDBACK) {
             Some((_, reason)) if !reason.trim().is_empty() => Cow::Owned(format!(
                 "A hook declined this tool call, so it did not run: {}",
                 reason.trim()
             )),
-            _ => Cow::Borrowed(PERSON_DECLINED),
+            _ if by_a_person => Cow::Borrowed(PERSON_DECLINED),
+            _ => Cow::Borrowed(PERSON_NOT_ALLOWED),
         });
     }
     let line = if text.starts_with(AGENT_CANCELLED_MID_RUN) {
@@ -3590,16 +3595,17 @@ mod tests {
             &format!("call-{MAX_PENDING_CALLS}")
         ));
     }
-    /// A `pub const NAME: &str = "…";` from `agents/tool_execution.rs`, as the
+    /// A `const NAME: &str = "…";` from `agents/tool_execution.rs`, as the
     /// compiler reads it (a `\` at a line's end joins the next line). The
     /// module is private to the core crate, so this is how a test here holds
     /// the person lines to the real words.
     fn agent_constant(name: &str) -> String {
         let source = include_str!("../../../biorouter/src/agents/tool_execution.rs");
-        let start = format!("pub const {name}: &str = \"");
+        let start = format!(" const {name}: &str =");
         let body = source
             .split_once(start.as_str())
-            .and_then(|(_, rest)| rest.split_once("\";"))
+            .and_then(|(_, rest)| rest.trim_start().strip_prefix('"'))
+            .and_then(|rest| rest.split_once("\";"))
             .map(|(body, _)| body)
             .unwrap_or_else(|| panic!("{name} is not in tool_execution.rs"));
         let mut text = String::new();
@@ -3621,17 +3627,31 @@ mod tests {
     /// instead of reaching the transcript raw again.
     #[test]
     fn an_agent_written_tool_result_reads_as_a_person_line() {
-        let declined = agent_constant("DECLINED_RESPONSE");
-        assert!(declined.starts_with("The user has declined to run this tool."));
-        let shown = tool_result_display_text(&declined, true);
-        assert_eq!(shown, PERSON_DECLINED);
-        assert!(!shown.contains("DO NOT"), "{shown}");
+        let by_a_person = agent_constant("PERSON_DECLINED_START");
+        let by_a_person =
+            format!("{by_a_person} developer__shell with \"echo Hook feedback: x\". Do not do it.");
+        assert_eq!(
+            tool_result_display_text(&by_a_person, true),
+            PERSON_DECLINED
+        );
 
-        let hooked = format!("{declined}\n\nHook feedback: writes under /etc are blocked");
-        let shown = tool_result_display_text(&hooked, true);
-        assert!(shown.contains("writes under /etc are blocked"), "{shown}");
-        assert!(shown.starts_with("A hook"), "{shown}");
-        assert!(!shown.contains("DO NOT"), "{shown}");
+        let declined = agent_constant("DECLINED_RESPONSE");
+        assert_eq!(
+            tool_result_display_text(&declined, true),
+            PERSON_NOT_ALLOWED
+        );
+
+        // The second is what an older version wrote, in chats that are still opened.
+        let older = "The user has declined to run this tool. DO NOT attempt to call this tool \
+                     again.";
+        assert_eq!(tool_result_display_text(older, true), PERSON_DECLINED);
+        for declined in [declined.as_str(), older] {
+            let hooked = format!("{declined}\n\nHook feedback: writes under /etc are blocked");
+            let shown = tool_result_display_text(&hooked, true);
+            assert!(shown.contains("writes under /etc are blocked"), "{shown}");
+            assert!(shown.starts_with("A hook"), "{shown}");
+            assert!(!shown.contains("DO NOT"), "{shown}");
+        }
 
         for (name, line) in [
             ("CANCELLED_RESPONSE", PERSON_CANCELLED),

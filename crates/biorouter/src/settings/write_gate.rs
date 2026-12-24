@@ -529,7 +529,8 @@ async fn provider_name_refusal(key: &str, value: &Value) -> Option<String> {
         // log filter that named it still sees the line.
         tracing::warn!(
             target: "biorouter_server::routes::config_management",
-            "could not re-read custom providers: {error}"
+            "could not re-read custom providers: {}",
+            crate::logging::error_kind(&error)
         );
     }
     unknown_provider_refusal(key, value, &registered().await)

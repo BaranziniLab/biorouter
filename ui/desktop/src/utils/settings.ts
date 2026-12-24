@@ -1,6 +1,7 @@
 import { app } from 'electron';
 import fs from 'fs';
 import path from 'path';
+import { errorKind } from './logText';
 import type { WindowCanvasMode } from './windowCanvas';
 
 export interface EnvToggles {
@@ -92,7 +93,7 @@ export function loadSettings(): Settings {
         cachedSettings = defaultSettings;
       }
     } catch (error) {
-      console.error('Error loading settings:', error);
+      console.error('Error loading settings:', errorKind(error));
       cachedSettings = defaultSettings;
     }
   }
@@ -104,7 +105,7 @@ export function saveSettings(settings: Settings): void {
     fs.writeFileSync(getSettingsFile(), JSON.stringify(settings, null, 2));
     cachedSettings = structuredClone(settings);
   } catch (error) {
-    console.error('Error saving settings:', error);
+    console.error('Error saving settings:', errorKind(error));
   }
 }
 

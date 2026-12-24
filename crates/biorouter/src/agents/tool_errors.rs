@@ -646,7 +646,6 @@ const TEXT_KIND_PATTERNS: &[(ToolErrorKind, &[&str])] = &[
             "403",
             "401",
             "read-only file system",
-            "declined to run this tool",
             "did not run this tool",
         ],
     ),
@@ -726,6 +725,14 @@ const TEXT_KIND_PATTERNS: &[(ToolErrorKind, &[&str])] = &[
 /// [`ToolErrorKind::ToolFailure`] rather than being forced into a class.
 pub fn kind_from_text(text: &str) -> ToolErrorKind {
     let haystack = text.to_ascii_lowercase();
+    // A decline repeats the operation it is about, whose words say nothing about
+    // how the call ended: `writes to /etc/timeout.conf` did not time out.
+    // Neither do the words of a hook that refused it.
+    if haystack.contains("declined to run this tool")
+        || haystack.contains("nobody allowed this tool call")
+    {
+        return ToolErrorKind::PermissionDenied;
+    }
 
     for (kind, patterns) in TEXT_KIND_PATTERNS {
         if patterns.iter().any(|needle| haystack.contains(needle)) {
@@ -1104,6 +1111,23 @@ mod tests {
             is_error: Some(true),
             meta: None,
         })
+    }
+
+    /// The words of the operation, or of the hook that refused it, do not decide how the
+    /// call ended.
+    #[test]
+    fn a_refused_call_is_a_permission_error_whatever_else_it_says() {
+        use crate::agents::tool_execution::{person_declined_response, DECLINED_RESPONSE};
+
+        let person = person_declined_response("shell", None, "a", &[]);
+        for refusal in [person.as_str(), DECLINED_RESPONSE] {
+            let text = format!("{refusal}\n\nHook feedback: writes to /etc/timeout.conf");
+            assert_eq!(
+                kind_from_text(&text),
+                ToolErrorKind::PermissionDenied,
+                "{text}"
+            );
+        }
     }
 
     /// The annotator must not PROMOTE an assistant-only block into the user's

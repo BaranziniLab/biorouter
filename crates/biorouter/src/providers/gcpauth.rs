@@ -368,12 +368,18 @@ impl GcpAuth {
     /// Google.
     #[cfg(test)]
     pub(crate) fn for_test() -> Self {
+        Self::for_test_at("http://127.0.0.1:9")
+    }
+
+    /// The same, with a token service at `address`.
+    #[cfg(test)]
+    pub(crate) fn for_test_at(address: &str) -> Self {
         Self {
             credentials: AdcCredentials::AuthorizedUser(AuthorizedUserCredentials {
                 client_id: "test".to_string(),
                 client_secret: "test".to_string(),
                 refresh_token: "test".to_string(),
-                token_uri: "http://127.0.0.1:9/token".to_string(),
+                token_uri: format!("{address}/token"),
             }),
             client: reqwest::Client::new(),
             cached_token: Arc::new(RwLock::new(None)),

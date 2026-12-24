@@ -8472,6 +8472,22 @@ export type ScheduleWorkflowRequest = {
 
 export type ScheduledJob = {
     /**
+     * Issue #56. Did the person decide that this schedule, which belongs to
+     * private work, runs on a public model from now on?
+     *
+     * `Some(true)` comes from [`Scheduler::accept_public_model`] alone: the
+     * daemon's routes ask for it after a save or a resume that carried the
+     * person's own proof, and it records only when the last run was refused for
+     * this ([`SCHEDULED_RUN_PRIVATE_WORK`]) and the next one would be too. A timer,
+     * a Run now, a chat, an approval card and a caller that states a private model
+     * never record it.
+     *
+     * `None` decides nothing, and such a run is refused. It is what every row
+     * written before this field reads as, and every row an older program wrote
+     * again.
+     */
+    accepted_public_model?: boolean | null;
+    /**
      * Issue #56. Could whoever last ARMED this schedule — created it, re-timed
      * it, resumed it, or scheduled its workflow — reach private work? A run
      * reads it back ([`scheduled_run_refusal`]).
@@ -8487,6 +8503,9 @@ export type ScheduledJob = {
      * model).
      * * A person's proof-backed approval of `platform__manage_schedule`'s
      * `unpause` — `Some(true)`, exactly as the desktop's Resume button.
+     *
+     * A resume or a re-time leaves it alone where `Some(true)` would do nothing but
+     * stop the next run ([`Scheduler::reach_to_record`]).
      *
      * What each value lets a run do:
      * * `Some(true)` — the person at the keyboard, or a caller or chat on a
@@ -8545,7 +8564,9 @@ export type ScheduledJob = {
      * A cron tick that returns `Err` used to leave nothing behind but a log
      * line, and a scheduled run mints a fresh session each time, so there was
      * no surface anywhere that a repeating job had been failing since the day
-     * it was created. Cleared by the next successful run.
+     * it was created. Cleared by the next successful run, and by the person's
+     * save or resume when it is a refusal that asks for one
+     * ([`Scheduler::accept_public_model`]).
      */
     last_error?: string | null;
     last_run?: string | null;
@@ -19092,7 +19113,7 @@ export type ReplyErrors = {
      */
     400: unknown;
     /**
-     * Refused by a privacy boundary (issue #56 Task 58 / #47): the named chat is private (or absent, and an unproven caller is told the same thing for both) and the request carried no proof it came from the user (body = plain text). Or the request carried `conversation_so_far` for a chat whose Crew access has ended: nothing was written, and the body is the plain sentence the chat's next turn would be refused with
+     * Refused by a privacy boundary (issue #56 Task 58 / #47): the named chat is private (or absent, and an unproven caller is told the same thing for both) and the request carried no proof it came from the user (body = plain text). A chat not marked private is answered the same way when a new turn there would run on a private model. Or the request carried `conversation_so_far` for a chat whose Crew access has ended: nothing was written, and the body is the plain sentence the chat's next turn would be refused with
      */
     403: unknown;
     /**
@@ -19277,7 +19298,7 @@ export type ListSchedulesErrors = {
 
 export type ListSchedulesResponses = {
     /**
-     * A list of scheduled jobs. Every schedule is listed, including idle and paused ones — but `current_session_id` and `creator_session_id` are omitted from any row naming a chat this caller could not open, i.e. a private chat or one that cannot be read, for a caller carrying neither the user-action proof nor a private capability. Fields are redacted, ROWS are never dropped: a schedule is not a chat, and an idle one names none
+     * A list of scheduled jobs. Every schedule is listed, including idle and paused ones — but `current_session_id` and `creator_session_id` are omitted from any row naming a chat this caller could not open, i.e. a private chat or one that cannot be read, for a caller carrying neither the user-action proof nor a private capability. For that caller `accepted_public_model` is always omitted, and `last_attempt`, `last_error` and `armed_with_private_reach` are omitted when the schedule's work is private or `last_attempt` names a chat it could not open. Fields are redacted, ROWS are never dropped: a schedule is not a chat, and an idle one names none
      */
     200: ListSchedulesResponse;
 };
@@ -19317,7 +19338,7 @@ export type UpdateScheduleErrors = {
 
 export type UpdateScheduleResponses = {
     /**
-     * Scheduled job updated successfully. The job as `GET /schedule/list` shows it to this caller: `current_session_id` and `creator_session_id` are omitted when they name a chat the caller could not open
+     * Scheduled job updated successfully. The job as `GET /schedule/list` shows it to this caller: `current_session_id` and `creator_session_id` are omitted when they name a chat the caller could not open, and `last_attempt`, `last_error`, `armed_with_private_reach` and `accepted_public_model` when that listing omits them
      */
     200: ScheduledJob;
 };

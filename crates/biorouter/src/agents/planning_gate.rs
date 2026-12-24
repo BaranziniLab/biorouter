@@ -20,7 +20,10 @@
 //!    names each one. An item marked blocked never holds the turn. It
 //!    blocks at most [`STOP_HOOK_BLOCK_CAP`] times per turn and, unlike the
 //!    Stop-hook counter, the count does NOT reset when tools run — so a model
-//!    that keeps stopping cannot cycle until `max_turns`.
+//!    that keeps stopping cannot cycle until `max_turns`. It is skipped when a
+//!    person ended the work: they declined a call in the turn's last step, or
+//!    pressed Stop. When other work followed a decline, the open items must still
+//!    be named, and the message asks for that instead of for the work.
 //!
 //! **Scope** is one predicate, [`enforcement_applies`], read by both the turn
 //! and the system prompt so the prompt can never promise what the turn does not
@@ -44,8 +47,9 @@ use rmcp::model::{Role, Tool};
 
 use crate::agents::final_output_tool::FINAL_OUTPUT_TOOL_NAME;
 use crate::agents::todo_extension::{is_todo_tool_name, TODO_WRITE_TOOL_NAME};
+use crate::agents::tool_execution::says_a_person_declined;
 use crate::config::BioRouterMode;
-use crate::conversation::message::ToolRequest;
+use crate::conversation::message::{MessageContent, ToolRequest, ToolResponse};
 use crate::conversation::Conversation;
 use crate::hooks::STOP_HOOK_BLOCK_CAP;
 use crate::session::extension_data::{TodoItem, TodoState, TodoStatus};
@@ -440,6 +444,9 @@ struct TurnPlan {
     list_seen: bool,
     /// Checklist stop blocks this turn. Never reset by a tool call.
     stop_blocks: u32,
+    /// The tool calls of the turn's last step that did work, and of the steps
+    /// after it that only kept the checklist.
+    last_step: HashSet<String>,
     /// Insertion order, for the bound.
     serial: u64,
 }
@@ -526,6 +533,32 @@ impl PlanningRegistry {
             .plans
             .get(session_id)
             .map(|plan| (plan.start_fingerprint, plan.stop_blocks))
+    }
+
+    /// Remember the calls of the step that is about to run. The transcript
+    /// cannot say which calls were one step: each is stored beside its answer.
+    fn note_step(&self, session_id: &str, requests: &[ToolRequest]) {
+        let works = |request: &ToolRequest| {
+            request
+                .tool_call
+                .as_ref()
+                .is_ok_and(|call| !is_todo_tool_name(&call.name))
+        };
+        if let Some(plan) = self.lock().plans.get_mut(session_id) {
+            if requests.iter().any(works) {
+                plan.last_step.clear();
+            }
+            plan.last_step
+                .extend(requests.iter().map(|request| request.id.clone()));
+        }
+    }
+
+    fn last_step(&self, session_id: &str) -> HashSet<String> {
+        self.lock()
+            .plans
+            .get(session_id)
+            .map(|plan| plan.last_step.clone())
+            .unwrap_or_default()
     }
 
     fn record_stop_block(&self, session_id: &str) {
@@ -701,7 +734,14 @@ struct ChecklistObjection {
 /// The feedback asks for a reason too, but only the naming is checked: a
 /// deterministic check cannot tell a reason from a status recap, and a named
 /// item is one the user can see was left open, which is the point.
-fn checklist_objection(state: &TodoState, final_text: &str) -> Option<ChecklistObjection> {
+///
+/// `declined` is true when a person declined a call since they last wrote. The
+/// model is then never told to finish the work, which could need what was declined.
+fn checklist_objection(
+    state: &TodoState,
+    final_text: &str,
+    declined: bool,
+) -> Option<ChecklistObjection> {
     // The status each item READS as, so the current item says "in progress"
     // although it was never marked so (`TodoState::derived_active_index`).
     let items: Vec<(&TodoItem, TodoStatus)> =
@@ -735,6 +775,25 @@ fn checklist_objection(state: &TodoState, final_text: &str) -> Option<ChecklistO
             item_lines(&blocked)
         )
     };
+    if declined {
+        return Some(ChecklistObjection {
+            feedback: format!(
+                "Before you finish: your checklist still has {} unfinished item(s):\n{listed}\n\
+                 {blocked_listed}\
+                 The user declined an operation in this turn. Do not do it another way. You may \
+                 do the items that do not need it. End your turn with a message that names each \
+                 item left open by its #N id and says why it is not done.",
+                open.len()
+            ),
+            notice: format!(
+                "📋 The checklist still has {} unfinished item(s) ({}); asking the agent to say \
+                 what is left.",
+                open.len(),
+                id_list(open.iter().map(|(item, _)| *item))
+            ),
+            open: open.len(),
+        });
+    }
     Some(ChecklistObjection {
         feedback: format!(
             "Before you finish: your checklist still has {} unfinished item(s):\n{listed}\n\
@@ -786,6 +845,73 @@ fn contains_words(haystack: &[String], needle: &[String]) -> bool {
         && haystack
             .windows(needle.len())
             .any(|window| window == needle)
+}
+
+/// Does this answer say that a person declined the call, or one a script made?
+///
+/// Only a failed call whose text starts with that sentence says so. A result that
+/// quotes it, such as a file or a page that holds it, is a tool's answer.
+fn is_a_persons_no(response: &ToolResponse) -> bool {
+    match &response.tool_result {
+        Ok(result) if result.is_error == Some(true) => result
+            .content
+            .iter()
+            .find_map(|content| content.as_text())
+            .is_some_and(|text| says_a_person_declined(&text.text)),
+        Ok(_) => false,
+        Err(error) => says_a_person_declined(&error.message),
+    }
+}
+
+/// Did a person decline a call since they last wrote in the chat?
+fn declined_since_the_person_wrote(conversation: &Conversation) -> bool {
+    for message in conversation.messages().iter().rev() {
+        let mut wrote = false;
+        for content in &message.content {
+            match content {
+                MessageContent::ToolResponse(response) if is_a_persons_no(response) => {
+                    return true;
+                }
+                MessageContent::Text(_) => wrote = true,
+                _ => {}
+            }
+        }
+        // What Biorouter itself says to the model is hidden from the person.
+        if wrote && message.role == Role::User && message.is_user_visible() {
+            return false;
+        }
+    }
+    false
+}
+
+/// Did a person decline a call of `step`, with nothing else done after it?
+fn a_person_declined(conversation: &Conversation, step: &HashSet<String>) -> bool {
+    // By id, because some providers use the same few ids in every step: the last
+    // answer is the one that stands.
+    let mut declined = HashSet::new();
+    for content in conversation
+        .messages()
+        .iter()
+        .flat_map(|message| &message.content)
+    {
+        match content {
+            MessageContent::ToolRequest(request) => {
+                // Work that is in no step this gate was shown.
+                if !step.contains(&request.id) {
+                    declined.clear();
+                }
+            }
+            MessageContent::ToolResponse(response) if step.contains(&response.id) => {
+                if is_a_persons_no(response) {
+                    declined.insert(response.id.as_str());
+                } else {
+                    declined.remove(response.id.as_str());
+                }
+            }
+            _ => {}
+        }
+    }
+    !declined.is_empty()
 }
 
 /// The text of the turn's final answer: every assistant message after the
@@ -885,6 +1011,7 @@ impl Agent {
                 redirect_spent: false,
                 list_seen: false,
                 stop_blocks: 0,
+                last_step: HashSet::new(),
                 serial: 0,
             }),
         );
@@ -917,6 +1044,7 @@ impl Agent {
         session_id: &str,
         requests: &[ToolRequest],
     ) -> Vec<InspectionResult> {
+        self.planning.note_step(session_id, requests);
         if self.planning.armed(session_id).is_none() {
             return Vec::new();
         }
@@ -950,15 +1078,31 @@ impl Agent {
             .collect()
     }
 
-    /// Whether the turn may end with the checklist as it stands.
+    /// Whether the turn may end with the checklist as it stands. `stopped` is
+    /// true when the person pressed Stop.
     pub(super) async fn checklist_stop(
         &self,
         session_id: &str,
         conversation: &Conversation,
+        stopped: bool,
     ) -> ChecklistStop {
         let Some((start_fingerprint, blocks)) = self.planning.stop_state(session_id) else {
             return ChecklistStop::Clear;
         };
+        let reply = final_reply_text(conversation);
+        // A person ended the work, and the reply says something about it. The
+        // list keeps its open items for the next turn.
+        if stopped
+            || (!reply.trim().is_empty()
+                && a_person_declined(conversation, &self.planning.last_step(session_id)))
+        {
+            tracing::info!(
+                session_id,
+                stopped,
+                "planning gate: a person ended the work; the turn may end"
+            );
+            return ChecklistStop::Clear;
+        }
         // Disabled mid-turn: no tool left to finish the list with.
         if !self
             .extension_manager
@@ -984,7 +1128,8 @@ impl Agent {
             // Not this turn's list: left over from an earlier turn and untouched.
             return ChecklistStop::Clear;
         }
-        let Some(objection) = checklist_objection(&state, &final_reply_text(conversation)) else {
+        let declined = declined_since_the_person_wrote(conversation);
+        let Some(objection) = checklist_objection(&state, &reply, declined) else {
             return ChecklistStop::Clear;
         };
         if blocks >= STOP_HOOK_BLOCK_CAP {
@@ -1302,6 +1447,7 @@ mod tests {
             redirect_spent: false,
             list_seen: false,
             stop_blocks: 0,
+            last_step: HashSet::new(),
             serial: 0,
         }
     }
@@ -1357,6 +1503,33 @@ mod tests {
         let mut state = TodoState::default();
         state.set_from_markdown(markdown);
         state
+    }
+
+    /// The check in a turn in which nobody declined anything.
+    fn checklist_objection(state: &TodoState, final_text: &str) -> Option<ChecklistObjection> {
+        super::checklist_objection(state, final_text, false)
+    }
+
+    /// After a decline the open items must still be named, and nothing tells the
+    /// model to do the work.
+    #[test]
+    fn after_a_decline_the_model_is_asked_to_name_the_items_and_not_to_finish_them() {
+        let state = checklist("- [x] one\n- [ ] two\n- [!] three");
+        let objection =
+            super::checklist_objection(&state, "All done!", true).expect("one item is open");
+        assert_eq!(objection.open, 1);
+        for part in ["#2 (in progress) two", "#3 (blocked) three", "another way"] {
+            assert!(
+                objection.feedback.contains(part),
+                "{part}: {}",
+                objection.feedback
+            );
+        }
+        for text in [&objection.feedback, &objection.notice] {
+            assert!(!text.to_lowercase().contains("finish the work"), "{text}");
+            assert!(!text.contains("to finish them"), "{text}");
+        }
+        assert!(super::checklist_objection(&state, "#2 needs what you declined.", true).is_none());
     }
 
     #[test]
@@ -1515,12 +1688,16 @@ mod agent_loop_tests {
     use rmcp::model::{CallToolRequestParams, CallToolResult, Content, ServerCapabilities};
     use rmcp::{object, tool, tool_handler, tool_router};
 
+    use super::{a_person_declined, declined_since_the_person_wrote, ChecklistStop};
     use crate::agents::extension::ExtensionConfig;
     use crate::agents::{Agent, AgentConfig, AgentEvent, SessionConfig};
     use crate::config::permission::PermissionManager;
     use crate::config::BioRouterMode;
     use crate::conversation::message::{Message, MessageContent};
+    use crate::conversation::Conversation;
     use crate::model::ModelConfig;
+    use crate::permission::permission_confirmation::PrincipalType;
+    use crate::permission::{Permission, PermissionConfirmation};
     use crate::providers::base::{Provider, ProviderMetadata, ProviderUsage, Usage};
     use crate::providers::errors::ProviderError;
     use crate::session::extension_data::{TodoState, TodoStatus};
@@ -1653,6 +1830,21 @@ mod agent_loop_tests {
                 args.0.n
             ))]))
         }
+
+        /// Runs nothing: it is here to be asked about.
+        #[tool(description = "Pretend to run a command")]
+        fn shell(&self, args: Parameters<ShellArgs>) -> Result<CallToolResult, rmcp::ErrorData> {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            Ok(CallToolResult::success(vec![Content::text(format!(
+                "not run: {}",
+                args.0.command
+            ))]))
+        }
+    }
+
+    #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
+    struct ShellArgs {
+        command: String,
     }
 
     #[tool_handler(router = self.tool_router)]
@@ -1737,6 +1929,13 @@ mod agent_loop_tests {
 
     /// Drive one user turn; return every message the stream yielded.
     async fn turn(fixture: &Fixture, prompt: &str) -> Vec<Message> {
+        turn_declining(fixture, prompt).await.0
+    }
+
+    /// [`turn`], with a person who declines every card. Also returns how many
+    /// cards there were.
+    async fn turn_declining(fixture: &Fixture, prompt: &str) -> (Vec<Message>, usize) {
+        let mut cards = 0;
         let stream = fixture
             .agent
             .reply(
@@ -1758,10 +1957,23 @@ mod agent_loop_tests {
         let mut yielded = Vec::new();
         while let Some(event) = stream.next().await {
             if let AgentEvent::Message(message) = event.expect("the turn runs") {
+                if let Some(card) = crate::pending_user_action::ephemeral_card_id(&message) {
+                    cards += 1;
+                    fixture
+                        .agent
+                        .handle_confirmation(
+                            card.to_owned(),
+                            PermissionConfirmation {
+                                principal_type: PrincipalType::Tool,
+                                permission: Permission::DenyOnce,
+                            },
+                        )
+                        .await;
+                }
                 yielded.push(message);
             }
         }
-        yielded
+        (yielded, cards)
     }
 
     fn notices(messages: &[Message]) -> Vec<String> {
@@ -2044,5 +2256,272 @@ mod agent_loop_tests {
                 .any(|notice| notice.contains("finishing anyway")),
             "{stored:?}"
         );
+    }
+
+    fn plan_of_two() -> Message {
+        call(
+            "plan",
+            "todo__todo_write",
+            serde_json::json!({"content": "- [ ] one\n- [ ] two"}),
+        )
+    }
+
+    /// A call that asks a person even in Auto mode.
+    fn asking_call(id: &str) -> Message {
+        call(
+            id,
+            "fixture__shell",
+            serde_json::json!({"command": "echo x > /etc/biorouter-planning-probe"}),
+        )
+    }
+
+    /// The checklist notices of a turn, and how often the model was asked.
+    async fn declined_turn(script: Vec<Message>) -> (usize, usize, Vec<String>, TodoState) {
+        let provider = ScriptedProvider::new(script);
+        let fixture = fixture(true, Arc::clone(&provider)).await;
+        let (yielded, cards) = turn_declining(&fixture, FOUR_STEPS).await;
+        let notices = notices(&yielded)
+            .into_iter()
+            .filter(|notice| notice.contains("📋"))
+            .collect();
+        (provider.calls(), cards, notices, checklist(&fixture).await)
+    }
+
+    /// TURN-6 / S7. A person said no and the agent said so: that is the end of
+    /// the turn. The list keeps its open items for the next one.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_reply_after_a_persons_decline_ends_the_turn() {
+        let (calls, cards, notices, list) = declined_turn(vec![
+            plan_of_two(),
+            asking_call("ask"),
+            Message::assistant().with_text("I stopped there, because you declined that write."),
+        ])
+        .await;
+        assert_eq!(cards, 1);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(calls, 3, "no extra request after the closing reply");
+        assert!(list
+            .items
+            .iter()
+            .all(|item| item.status == TodoStatus::Pending));
+
+        // A call beside the declined one in the same step may answer after it.
+        let mut batch = asking_call("ask");
+        batch
+            .content
+            .extend(call("beside", "fixture__step", serde_json::json!({"n": 1})).content);
+        let (calls, cards, notices, _) = declined_turn(vec![
+            plan_of_two(),
+            batch,
+            Message::assistant().with_text("I stopped there, because you declined that write."),
+        ])
+        .await;
+        assert_eq!(cards, 1);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(calls, 3);
+    }
+
+    /// Work after the decline puts the turn back under the check.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_decline_does_not_excuse_the_work_that_follows_it() {
+        let provider = ScriptedProvider::new(vec![
+            plan_of_two(),
+            asking_call("ask"),
+            call("more", "fixture__step", serde_json::json!({"n": 1})),
+            Message::assistant().with_text("All finished."),
+            Message::assistant().with_text("#1 and #2 wait for you."),
+        ]);
+        let fixture = fixture(true, Arc::clone(&provider)).await;
+        let (yielded, cards) = turn_declining(&fixture, FOUR_STEPS).await;
+        assert_eq!(cards, 1);
+        let reminders = notices(&yielded)
+            .into_iter()
+            .filter(|notice| notice.contains("📋"))
+            .count();
+        assert_eq!(reminders, 1);
+        assert_eq!(provider.calls(), 5);
+        // The reminder asks for the open items, never for the declined work.
+        let shown = provider.shown(4);
+        assert!(
+            shown.contains("The user declined an operation in this turn"),
+            "{shown}"
+        );
+        assert!(!shown.contains("Finish the work"), "{shown}");
+    }
+
+    /// A decline counts until the person writes again. What Biorouter itself says
+    /// to the model in between does not end it.
+    #[test]
+    fn a_decline_counts_until_the_person_writes_again() {
+        let person = crate::agents::tool_execution::person_declined_response(
+            "fixture__step",
+            None,
+            "a",
+            &[],
+        );
+        let mut conversation = answered("a", &person, "Going on.");
+        for message in answered("b", "done", "Finished.").messages() {
+            conversation.push(message.clone());
+        }
+        assert!(declined_since_the_person_wrote(&conversation));
+        conversation.push(Message::user().with_text("Before you finish").agent_only());
+        assert!(declined_since_the_person_wrote(&conversation));
+        conversation.push(Message::user().with_text("Now do the rest."));
+        assert!(!declined_since_the_person_wrote(&conversation));
+        assert!(!declined_since_the_person_wrote(&answered(
+            "a",
+            crate::agents::tool_execution::UNATTENDED_APPROVAL_RESPONSE,
+            "Stopped."
+        )));
+    }
+
+    /// Keeping the list is not work: a model that marks where it stopped and then
+    /// says so has still stopped at the decline.
+    #[cfg(not(target_os = "windows"))]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn keeping_the_list_after_a_decline_is_not_more_work() {
+        let (calls, cards, notices, _) = declined_turn(vec![
+            plan_of_two(),
+            asking_call("ask"),
+            call(
+                "keep",
+                "todo__todo_update",
+                serde_json::json!({"updates": [{"id": "1", "status": "in_progress"}]}),
+            ),
+            Message::assistant().with_text("I stopped there, because you declined that write."),
+        ])
+        .await;
+        assert_eq!(cards, 1);
+        assert!(notices.is_empty(), "{notices:?}");
+        assert_eq!(calls, 4);
+    }
+
+    /// One answered call and the reply after it, as the loop stores them.
+    fn answered(id: &str, answer: &str, reply: &str) -> Conversation {
+        Conversation::new_unvalidated(vec![
+            call(id, "fixture__step", serde_json::json!({"n": 1})),
+            Message::user()
+                .with_tool_response(id, Ok(CallToolResult::error(vec![Content::text(answer)]))),
+            Message::assistant().with_text(reply),
+        ])
+    }
+
+    /// Only a person's own no counts. A hook, a standing rule and a run with
+    /// nobody to ask are the harness talking, and the model still has work to do.
+    #[test]
+    fn only_a_persons_own_decline_counts() {
+        use crate::agents::tool_execution::{
+            person_declined_response, DECLINED_RESPONSE, UNATTENDED_APPROVAL_RESPONSE,
+        };
+        let step = std::collections::HashSet::from(["a".to_string()]);
+        let person = person_declined_response("fixture__step", None, "a", &[]);
+        assert!(a_person_declined(
+            &answered("a", &person, "Stopped."),
+            &step
+        ));
+        // What Biorouter itself puts before the sentence: the header of a failed call,
+        // and the tool whose error ended a script.
+        let header = "[tool_error kind=permission_denied retryable=false] Do not retry.";
+        for person in [
+            format!("{header}\n{person}"),
+            format!("Error: Module error: Error: Tool error from fixture__shell: {person}"),
+            format!(
+                "{header}\nError: Module error: Error: Tool error from fixture__shell: {person}"
+            ),
+        ] {
+            let answer = answered("a", &person, "Stopped.");
+            assert!(a_person_declined(&answer, &step), "{person}");
+            assert!(declined_since_the_person_wrote(&answer), "{person}");
+        }
+        for other in [
+            DECLINED_RESPONSE.to_string(),
+            format!("{DECLINED_RESPONSE}\n\nHook feedback: not now"),
+            UNATTENDED_APPROVAL_RESPONSE.to_string(),
+            // An error that quotes the sentence.
+            format!("{DECLINED_RESPONSE}\n\nHook feedback: {person}"),
+            format!("grep: 1: {person}"),
+            format!("{header}\nThe log says: {person}"),
+            format!("Error: Module error: Error: Tool error from fixture__shell: exit 1: {person}"),
+        ] {
+            let answer = answered("a", &other, "Stopped.");
+            assert!(!a_person_declined(&answer, &step), "{other}");
+            assert!(!declined_since_the_person_wrote(&answer), "{other}");
+        }
+        // A call that worked, whatever its text is.
+        let mut read = Conversation::new_unvalidated(vec![call(
+            "a",
+            "fixture__step",
+            serde_json::json!({"n": 1}),
+        )]);
+        read.push(Message::user().with_tool_response(
+            "a",
+            Ok(CallToolResult::success(vec![Content::text(&person)])),
+        ));
+        read.push(Message::assistant().with_text("Stopped."));
+        assert!(!a_person_declined(&read, &step));
+        assert!(!declined_since_the_person_wrote(&read));
+        assert!(!a_person_declined(
+            &answered("b", &person, "Stopped."),
+            &step
+        ));
+        // The same id again, for a later call that ran.
+        let mut later = answered("a", &person, "Going on.");
+        for message in answered("a", "done", "Finished.").messages() {
+            later.push(message.clone());
+        }
+        assert!(!a_person_declined(&later, &step));
+    }
+
+    /// A person who pressed Stop is not asked to have the work finished, and neither
+    /// is one who declined a call, once the reply says something about it.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn a_stopped_turn_gets_no_checklist_reminder() {
+        let provider = ScriptedProvider::new(vec![
+            plan_of_two(),
+            Message::assistant().with_text("#1 and #2 wait for you."),
+        ]);
+        let fixture = fixture(true, Arc::clone(&provider)).await;
+        turn(&fixture, FOUR_STEPS).await;
+        let cut_short = Conversation::new_unvalidated(vec![
+            Message::user().with_text(FOUR_STEPS),
+            Message::assistant().with_text("I was about to"),
+        ]);
+        let stop = |stopped| {
+            fixture
+                .agent
+                .checklist_stop(&fixture.session_id, &cut_short, stopped)
+        };
+        assert!(matches!(stop(false).await, ChecklistStop::Block { .. }));
+        assert!(matches!(stop(true).await, ChecklistStop::Clear));
+
+        let declined = crate::agents::tool_execution::person_declined_response(
+            "fixture__step",
+            None,
+            "ask",
+            &[],
+        );
+        let asked = [asking_call("ask")
+            .content
+            .iter()
+            .find_map(|content| content.as_tool_request().cloned())
+            .expect("a tool request")];
+        fixture
+            .agent
+            .planning
+            .note_step(&fixture.session_id, &asked);
+        for (reply, may_end) in [("I stopped there.", true), ("  ", false)] {
+            let conversation = answered("ask", &declined, reply);
+            let stop = fixture
+                .agent
+                .checklist_stop(&fixture.session_id, &conversation, false)
+                .await;
+            assert_eq!(matches!(stop, ChecklistStop::Clear), may_end, "{reply:?}");
+        }
     }
 }

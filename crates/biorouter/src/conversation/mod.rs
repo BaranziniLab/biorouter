@@ -794,6 +794,9 @@ fn populate_if_empty(mut messages: Vec<Message>) -> (Vec<Message>, Vec<String>) 
     (messages, issues)
 }
 
+/// A repaired conversation beside the one it came from, message by message, for a failing test to
+/// print. Compiled into tests only: it is the whole conversation, so nothing may log it.
+#[cfg(test)]
 pub fn debug_conversation_fix(
     messages: &[Message],
     fixed: &[Message],

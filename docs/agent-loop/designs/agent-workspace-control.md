@@ -368,7 +368,8 @@ Inject a prompt into another conversation.
 **Provenance is mandatory.** Every injected message carries
 `metadata.provenance = { kind: "agent_injection", from_session_id, from_session_name }`
 (extending `MessageMetadata`, `message.rs:538-543`), rendered in the target transcript as
-a visible "injected by …" chip. Not optional, not suppressible.
+a visible "injected by …" chip. Not optional, not suppressible. A private sender writing to a
+chat that is not private leaves its id and name out (issue #56); the kind always stays.
 
 #### `workspace_set_tools`
 Change what another conversation is allowed to use.

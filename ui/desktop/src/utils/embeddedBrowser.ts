@@ -30,6 +30,7 @@ import {
 import { managedAppSession, type ManagedAppPreviewSession } from './managedAppPreviewSession';
 import { launchPrivateModel } from './appLaunchLink';
 import { panelBench } from './panelBench';
+import { WATCH_PROTECTED_FRAMES } from '../browser/agent/protectedField';
 import { attachPageContextMenu } from '../browser/pageContextMenu';
 import { PREVIEW_ACTIVITY_IDLE, PREVIEW_ACTIVITY_INSTALL } from './previewActivity';
 import {
@@ -1416,6 +1417,11 @@ function registerEntry(
   });
   contents.on('did-start-loading', () => pushState(entry));
   contents.on('dom-ready', () => {
+    // Which fields are password fields, from the start: a "show password" button can turn one into
+    // an ordinary text box long before an agent looks at the page (BB-13). Elements only, never a
+    // value, and in the isolated world, where the page cannot see or change the note. The frames
+    // of the same site are watched from here too; one of another site only once an agent looks.
+    void inDictationWorld(entry, WATCH_PROTECTED_FRAMES);
     const documentInput = loadingInput;
     void inDictationWorld(entry, INSTALL_DICTATION_FIELDS).then((installed) => {
       if (installed && documentInput === loadingInput && !documentInput.seen)

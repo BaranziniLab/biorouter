@@ -21,7 +21,7 @@ Context engineering is about building background knowledge, preferences, and wor
 
 ## Keeping the prompt cache warm while a chat waits
 
-On eligible providers, Biorouter can refresh the prompt cache while a turn waits or a chat has live background work. A refresh reuses the last request and asks for minimal output. It runs only while the same provider is active, cache use has been reported and the estimated refresh cost stays below a cache rewrite. Each refresh must pass Gate B′, the privacy check for sending chat context outside the main reply loop. Refresh usage is billed separately. Stop, a new request, a provider change, a usage limit or a refresh that fails to read the cache ends the refresh cycle.
+On your main Anthropic key, at Normal effort, Biorouter can refresh the prompt cache while a turn waits or a chat has live background work. [Keeping the prompt cache during long waits](../providers/anthropic-models.md#keeping-the-prompt-cache-during-long-waits) says which chats this leaves out. A refresh reuses the last request and asks for minimal output. It runs only while the same provider is active, cache use has been reported and the estimated refresh cost stays below a cache rewrite. Each refresh must pass Gate B′, the privacy check for sending chat context outside the main reply loop. Refresh usage is billed separately. Stop, a new request, a provider change, a usage limit or a refresh that fails to read the cache ends the refresh cycle.
 
 ## Related documentation
 

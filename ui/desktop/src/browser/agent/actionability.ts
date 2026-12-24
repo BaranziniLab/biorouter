@@ -1,3 +1,5 @@
+import { PROTECTED_FIELD_WORLD } from './protectedField';
+
 /**
  * The checks every agent action runs before it touches a page (BB-13), as pure decisions, and
  * the in-page functions that gather their inputs.
@@ -23,7 +25,6 @@ export type ElementFacts = {
   href: string | null;
   download: boolean;
   type: string;
-  autocomplete: string;
   editable: boolean;
   readOnly: boolean;
   role: string;
@@ -36,7 +37,7 @@ export type ElementFacts = {
  */
 export const ELEMENT_FACTS_FUNCTION = `function () {
   const el = this && this.nodeType === 1 ? this : this && this.parentElement;
-  if (!el) return { connected: false, tag: '', visibility: 'hidden', display: 'none', disabled: false, href: null, download: false, type: '', autocomplete: '', editable: false, readOnly: false, role: '', pageUrl: location.href };
+  if (!el) return { connected: false, tag: '', visibility: 'hidden', display: 'none', disabled: false, href: null, download: false, type: '', editable: false, readOnly: false, role: '', pageUrl: location.href };
   const style = getComputedStyle(el);
   const tag = el.tagName.toLowerCase();
   const formControl = /^(button|input|select|textarea|option|optgroup|fieldset)$/.test(tag);
@@ -52,7 +53,6 @@ export const ELEMENT_FACTS_FUNCTION = `function () {
     href: anchor ? anchor.href : null,
     download: anchor ? anchor.hasAttribute('download') : false,
     type: (el.getAttribute('type') || '').toLowerCase(),
-    autocomplete: (el.getAttribute('autocomplete') || '').toLowerCase(),
     editable: el.isContentEditable === true,
     readOnly: el.readOnly === true,
     role: (el.getAttribute('role') || '').toLowerCase(),
@@ -85,14 +85,57 @@ export const CONTAINS_FUNCTION = `function (hit) {
   return false;
 }`;
 
-/** A short description of what covers the target: `[dialog] "Cookie consent"`. */
+/**
+ * For the functions here that name a thing by its words. `wordsOf` is the text of an element, and
+ * nothing for a field, or inside a protected one: that text is what the field holds, not what it is
+ * called. `without` leaves what the protected fields hold out of texts, on one line each. It comes
+ * before a text is cut to its first words, because half a value is found by no rule.
+ */
+export const NAMING = `const isField = (el) => el.matches('input,textarea,select,[role="textbox"],[role="searchbox"],[role="spinbutton"]') || (el.isContentEditable === true && !(el.parentElement && el.parentElement.isContentEditable));
+  const wordsOf = (el) => isField(el) || ${PROTECTED_FIELD_WORLD}.check(el) ? '' : el.textContent;
+  const without = (texts, near, max) => ${PROTECTED_FIELD_WORLD}.hide(texts.map((text) => String(text || '').replace(/\\s+/g, ' ').trim()), near, max);`;
+
+/**
+ * A short description of what covers the target: `[dialog] "Alert" ("The value is out of range.")`.
+ * A dialog says its first sentence. When the cover is only the grey sheet a page draws behind a
+ * dialog, the open dialog is named instead, because that is what has to be answered.
+ */
 export const DESCRIBE_COVER_FUNCTION = `function () {
   const start = this && this.nodeType === 1 ? this : this && this.parentElement;
   if (!start) return 'something';
-  const named = start.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true],[role],button,a,[aria-label],[id]') || start;
-  const role = named.getAttribute('role') || (named.tagName === 'DIALOG' ? 'dialog' : named.tagName.toLowerCase());
-  const label = (named.getAttribute('aria-label') || named.getAttribute('title') || named.textContent || named.id || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
-  return label ? '[' + role + '] "' + label.replace(/"/g, "'") + '"' : '[' + role + ']';
+  ${NAMING}
+  const DIALOG = 'dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]';
+  const clean = (text, max) => text.replace(/"/g, "'").slice(0, max);
+  const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
+  const titleOf = (el) => {
+    const by = (el.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && el.ownerDocument.getElementById(id)).find(Boolean);
+    return el.getAttribute('aria-label') || (by && wordsOf(by)) || el.getAttribute('title');
+  };
+  const words = (el) => {
+    let out = '';
+    const visit = (node) => {
+      if (out.length > 400) return;
+      if (node.nodeType === 3) { out += ' ' + node.data; return; }
+      if (node.nodeType !== 1 || /^(SCRIPT|STYLE|BUTTON|SELECT|TEXTAREA|INPUT)$/.test(node.tagName) || node.isContentEditable) return;
+      for (const child of node.childNodes) visit(child);
+    };
+    visit(el);
+    return out;
+  };
+  let dialog = start.closest(DIALOG);
+  const named = dialog || start.closest('[role],button,a,[aria-label]');
+  if (!named) dialog = Array.from(document.querySelectorAll(DIALOG)).filter(shown).pop() || null;
+  if (dialog) {
+    let [title, said] = without([titleOf(dialog), words(dialog)]);
+    title = clean(title, 60);
+    if (title && said.replace(/"/g, "'").startsWith(title)) said = said.slice(title.length).trim();
+    const first = clean((said.match(/^.*?[.!?](?=\\s|$)/) || [said])[0], 160);
+    return '[dialog]' + (title ? ' "' + title + '"' : '') + (first ? ' ("' + first + '")' : '');
+  }
+  const cover = named || start.closest('[id]') || start;
+  const role = cover.getAttribute('role') || cover.tagName.toLowerCase();
+  const label = clean(without([cover.getAttribute('aria-label') || cover.getAttribute('title') || wordsOf(cover) || cover.id])[0], 60);
+  return label ? '[' + role + '] "' + label + '"' : '[' + role + ']';
 }`;
 
 export type ActionCheck = { ok: true } | { ok: false; reason: string };
@@ -227,24 +270,6 @@ export function isPlainLinkClick(
   return !sameDocument;
 }
 
-const PROTECTED_AUTOCOMPLETE =
-  /(^|\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(\s|$)/;
-
-/** A field the agent never types into (BB-13 step 2). */
-export function isProtectedInput(
-  facts: Pick<ElementFacts, 'tag' | 'type' | 'autocomplete'>
-): boolean {
-  if (facts.tag === 'input' && facts.type === 'password') return true;
-  return PROTECTED_AUTOCOMPLETE.test(facts.autocomplete);
-}
-
-export const PROTECTED_FIELD_REFUSAL =
-  'This is a password, verification code or card field. The Biorouter Browser never types into one: ask the person to enter it in the panel themselves.';
-
-/** A drop types the dragged text into a field, so a drag never starts or ends on one. */
-export const PROTECTED_DRAG_REFUSAL =
-  'That is a password, verification code or card field. The Biorouter Browser never drags into or out of one: ask the person to do it in the panel themselves.';
-
 /**
  * Finds the one visible element a `browser_drag` locator names (AD-17), in the main document
  * and the open shadow roots under it, never inside a frame. Runs in the isolated world through
@@ -334,14 +359,65 @@ export const LOCATE_FUNCTION = `function (kind, value, scope) {
   return report(shown.length ? 'several' : 'none', all, shown);
 }`;
 
-/** A short label for an element a locator found: `[listitem] "Item 1"`. */
+/**
+ * Whether the page shows a text: 'yes', 'no', or 'held' when it is found only where the page draws
+ * what a protected field holds. A model that could tell that from 'no' could ask for a password
+ * one character at a time. `loose` compares as a text locator does, without case.
+ *
+ * The page is read once as it is and once without what the fields hold, line breaks and capitals of
+ * a style sheet included. A text that only the first reading has is held. One that neither has is
+ * shown by something else, a list marker or a style, and is looked up in the browser's own text.
+ */
+export const PAGE_SHOWS_FUNCTION = `function (wanted, loose) {
+  const norm = (s) => { const line = String(s || '').replace(/\\s+/g, ' ').trim(); return loose ? line.toLowerCase() : line; };
+  const body = document.body;
+  const needle = norm(wanted);
+  const shown = (text) => norm(text).includes(needle);
+  if (!body || !(shown(body.innerText) || (loose && shown(body.textContent)))) return 'no';
+  const rule = ${PROTECTED_FIELD_WORLD};
+  const drawn = new Set(rule.drawn().nodes);
+  if (drawn.size === 0) return 'yes';
+  const hide = rule.hider();
+  const CASE = {
+    uppercase: (s) => s.toUpperCase(),
+    lowercase: (s) => s.toLowerCase(),
+    capitalize: (s) => s.replace(/(^|[^\\p{L}\\p{N}'\u2019])(\\p{L})/gu, (all, before, first) => before + first.toUpperCase()),
+  };
+  let asItIs = '';
+  let without = '';
+  const both = (text) => { asItIs += text; without += text; };
+  let last = null;
+  const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === 1) { if (node.localName === 'br') both(' '); continue; }
+    const parent = node.parentElement;
+    if (!parent || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(parent.tagName)) continue;
+    if (!loose && parent.checkVisibility && !parent.checkVisibility({ visibilityProperty: true })) continue;
+    let block = parent;
+    while (block !== body && getComputedStyle(block).display === 'inline') block = block.parentElement;
+    if (last && block !== last) both(' ');
+    last = block;
+    const cased = CASE[getComputedStyle(parent).textTransform] || ((s) => s);
+    asItIs += cased(node.data);
+    without += cased(drawn.has(node) ? hide(node.data, node) : node.data);
+  }
+  if (shown(without)) return 'yes';
+  return !shown(asItIs) && shown(rule.hide([body.innerText])[0]) ? 'yes' : 'held';
+}`;
+
+/**
+ * A short label for an element a locator found: `[listitem] "Item 1"`. The browser names a field
+ * better than its own markup does, so a field has no name here and the caller asks the browser.
+ */
 export const DESCRIBE_TARGET_FUNCTION = `function () {
   const el = this;
+  ${NAMING}
   const implicit = { li: 'listitem', a: el.hasAttribute('href') ? 'link' : 'a', button: 'button', img: 'img', tr: 'row', td: 'cell', th: 'columnheader', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading', input: 'textbox', textarea: 'textbox', select: 'combobox', ul: 'list', ol: 'list', table: 'table', section: 'region', article: 'article' };
   const tag = el.tagName.toLowerCase();
   const role = (el.getAttribute('role') || implicit[tag] || tag).toLowerCase().slice(0, 40);
-  const name = (el.getAttribute('aria-label') || el.getAttribute('alt') || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
-  return { role, name };
+  const field = isField(el);
+  const name = field ? '' : without([el.getAttribute('aria-label') || el.getAttribute('alt') || wordsOf(el)], [true], [80])[0];
+  return { role, name, field };
 }`;
 
 /** Inputs whose value is chosen, not typed: `browser_fill` sets them directly. */

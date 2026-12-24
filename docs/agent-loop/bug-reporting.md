@@ -271,6 +271,15 @@ Two defects surfaced once a suspected cause made quoted code likely:
   be followed by a second `:` (`=` and `: ` still may, so `password=:hunter2` stays
   redacted). A source location such as `token_counter.rs:100-200` is exempt too, when the
   key ends in a source file extension and the value is only a line, a range or a column.
+- **A word inside a word read as a credential.** `author: …`, `insulin_secretion: …` and
+  `tokenizer: …` lost their values, and so did a count such as `max_tokens: 128000`. The key now
+  has to name a credential after those ordinary words are taken out of it, so `author_token=…`
+  is still redacted.
+- **A password told in a sentence was kept.** `the password is …` now loses its value when the
+  value is quoted or holds a digit. "The password is required" stays as written.
+- **A token told in a sentence was kept.** `the REDCap token 0123… was sent` now loses the 32 or 64
+  hex digits that follow the word "token" or "API key". The same digits after other words, such as a
+  checksum, stay.
 
 ## What the user approves
 

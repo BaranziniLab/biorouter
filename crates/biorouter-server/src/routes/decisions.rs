@@ -1193,7 +1193,10 @@ fn save_error_response(error: anyhow::Error) -> Response {
     if let Some(invalid) = error.downcast_ref::<InvalidDecisionSettings>() {
         return plain(StatusCode::BAD_REQUEST, invalid.0.clone());
     }
-    tracing::warn!("a decision settings write failed: {error:#}");
+    tracing::warn!(
+        "a decision settings write failed: {}",
+        biorouter::logging::error_kind(&error)
+    );
     StatusCode::INTERNAL_SERVER_ERROR.into_response()
 }
 
@@ -1267,7 +1270,8 @@ async fn visible_plan(
         Err(error) => {
             tracing::warn!(
                 session_id,
-                "the plan after a phase-gate write could not be read: {error}"
+                "the plan after a phase-gate write could not be read: {}",
+                biorouter::logging::json_error(&error)
             );
             None
         }

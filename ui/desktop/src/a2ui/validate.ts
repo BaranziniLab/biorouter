@@ -2,6 +2,7 @@ import catalog from '../../../../crates/biorouter-mcp/src/a2ui/catalog.json';
 import { cellText, labelFor } from './ask/ask';
 import { check, owns, pointer, record, safeKey } from './data';
 import { plainText } from './plainText';
+import { labelAsksForSecret, nameAsksForSecret } from './secretWords';
 import { CATALOG_ID, VERSION, type Component, type Surface } from './protocol';
 
 // The local catalog uses a small, closed subset of JSON Schema. Interpret
@@ -152,27 +153,28 @@ function unique(values: unknown[]) {
   );
 }
 
-// What no question asks for or suggests, from the catalog the server reads too. An extra check for
-// what is plainly a secret. A model that asks in other words is why a key shape in an answer is held
-// back as well.
-const { labelParts, labelWords, keys, paths } = catalog.neverAsked;
+// What no question asks for (`secretWords.ts`) or suggests, from the catalog the server reads too. An
+// extra check for what is plainly a secret. A model that asks in other words is why a key shape in an
+// answer is held back as well.
+const { keys, paths } = catalog.neverAsked;
 const KEY = new RegExp(keys);
 const SECRET_PATH = new RegExp(paths, 'i');
 
-function checkInput(...labels: unknown[]) {
-  for (const label of labels) {
-    if (typeof label !== 'string') continue;
-    const words = plainText(label)
-      .toLowerCase()
-      .split(/[^a-z0-9]/);
-    const joined = words.join('');
-    check(
-      !labelParts.some((part) => joined.includes(part)) &&
-        !words.some((word) => labelWords.includes(word)),
-      'A2UI forms cannot collect credentials.'
-    );
-  }
+/** Quotes the words, so a person can tell the model which question of a long form to leave out. */
+function refuseSecret(words: unknown, isSecret: (words: string) => boolean) {
+  if (typeof words !== 'string' || !isSecret(words)) return;
+  const line = plainText(words).replace(/\s+/g, ' ').trim();
+  // One that holds a key itself is not repeated.
+  const quoted = KEY.test(line) ? '' : `: "${Array.from(line).slice(0, 80).join('')}"`;
+  check(false, `A2UI forms cannot collect credentials${quoted}.`);
 }
+
+/** Words a person reads: a label, a question, a note. */
+const checkInput = (...labels: unknown[]) =>
+  labels.forEach((label) => refuseSecret(label, labelAsksForSecret));
+
+/** The name a model gives a field, which can say more than its label. */
+const checkName = (name: unknown) => refuseSecret(name, nameAsksForSecret);
 
 /** No text of a question, its answers and suggested values included, holds a provider's key. */
 function checkNoKey(value: unknown) {
@@ -259,7 +261,8 @@ function checkTable(c: Record<string, unknown>) {
 function checkFields(c: Component) {
   const names = new Set<string>();
   for (const field of list(c.fields).filter(record)) {
-    checkInput(field.name, field.label, field.help);
+    checkInput(field.label, field.help);
+    checkName(field.name);
     check(shown(field.label), 'A field needs a label.');
     check(
       !record(field.when) || names.has(field.when.name as string),
@@ -354,7 +357,8 @@ export function validateContent(c: Component) {
       break;
     }
     case 'TextField':
-      checkInput(c.id, c.label);
+      checkInput(c.label);
+      checkName(c.id);
       break;
     case 'Question':
       checkInput(c.question, c.note);
@@ -426,7 +430,10 @@ export function validateContent(c: Component) {
       unique(fields.map((field) => field.name));
       for (const field of fields) {
         identifier(field.name);
-        if (field.type === 'text') checkInput(field.name, field.label);
+        if (field.type === 'text') {
+          checkInput(field.label);
+          checkName(field.name);
+        }
         if (field.options) {
           unique(field.options);
           check(

@@ -197,10 +197,11 @@ impl Agent {
         )
         .await;
 
-        if let Some(error) = outcome.error {
+        if outcome.error.is_some() {
             // Failure-open: a judge that erred or timed out does not get to hold
-            // the answer hostage.
-            tracing::debug!("self-critique judge did not return a usable verdict: {error}");
+            // the answer hostage. The error can quote the judge, which quotes the
+            // chat, so it is not logged.
+            tracing::debug!("self-critique judge did not return a usable verdict");
             return None;
         }
 

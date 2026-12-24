@@ -93,6 +93,21 @@ describe('successful artifact invalidation hints', () => {
     expect(artifactRefreshEvents(foreign, 'a')).toEqual([]);
     expect(artifactRefreshEvents([...exchange('w'), ...exchange('w')], 'a')).toHaveLength(1);
   });
+  it("ignores another agent's message that does not say which chat it came from", () => {
+    const foreign = exchange('w');
+    foreign[0].metadata.provenance = { kind: 'agent_injection' };
+    expect(artifactRefreshEvents(foreign, 'a')).toEqual([]);
+    // A chat's own message carries other stamps without an id, and still counts.
+    const own = exchange('w');
+    own[0].metadata.provenance = { kind: 'user_direct' };
+    expect(artifactRefreshEvents(own, 'a')).toHaveLength(1);
+    const native = exchange('native', 'computercontroller__press_key', {
+      app: 'TextEdit',
+      key: 'cmd+s',
+    });
+    native[0].metadata.provenance = { kind: 'agent_injection' };
+    expect(artifactRefreshEvents(native, 'a')).toEqual([]);
+  });
   it.each([
     ['code_execution__execute_code', { code: 'if (false) write_file("/tmp/never.txt")' }],
     ['computercontroller__press_key', { app: 'TextEdit', key: 'cmd+s' }],

@@ -350,7 +350,7 @@ Steps to resolve:
 2. **Optional verification**: Verify the source of the blocked extension or the package name/publisher.
 3. **Report false positives**: If you believe this is an error, please [open an issue][github-issues].
 
-This security check only applies to locally-executed external extensions that use PyPI (`uvx`) or NPM (`npx`). The check uses real-time data from the OSV database; if the security service is unavailable, extensions will still install normally.
+This security check only applies to locally-executed external extensions that use PyPI (`uvx` or `pipx run`) or NPM (`npx`). The check uses real-time data from the OSV database; if the security service is unavailable, extensions will still install normally.
 
 As a best practice, only install extensions from trusted, official sources.
 

@@ -107,6 +107,8 @@ htmd = "0.5"
 csv = "1.3"
 thiserror = "1.0"
 uuid = { version = "1.0", features = ["v4"] }
+# Accents and width forms in a field's name (protected_fields). Already locked.
+unicode-normalization = "0.1.25"
 pdf-writer = "0.15"
 bm25 = "2.3"
 dashmap = "6"
@@ -141,6 +143,8 @@ colored = "2"
 serial_test = { workspace = true }
 wiremock = { workspace = true }
 env-lock = { workspace = true }
+# The clock that `computer_use`'s tests stop and move. Not part of `full`, so no shipped build has it.
+tokio = { workspace = true, features = ["test-util"] }
 # `test_tracing`'s before-main registration in this crate's own test binary.
 ctor = "0.2"
 

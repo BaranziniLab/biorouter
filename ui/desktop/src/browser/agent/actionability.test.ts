@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  DESCRIBE_COVER_FUNCTION,
   DESCRIBE_TARGET_FUNCTION,
   LOCATE_FUNCTION,
   boxOfQuads,
@@ -7,7 +8,6 @@ import {
   clickPoint,
   dropPointIn,
   isPlainLinkClick,
-  isProtectedInput,
   isStable,
   type ElementFacts,
 } from './actionability';
@@ -21,7 +21,6 @@ const facts = (extra: Partial<ElementFacts> = {}): ElementFacts => ({
   href: null,
   download: false,
   type: '',
-  autocomplete: '',
   editable: false,
   readOnly: false,
   role: '',
@@ -136,20 +135,52 @@ describe('isPlainLinkClick (BB-17: the observe grant follows plain links only)',
   });
 });
 
-describe('isProtectedInput (BB-13 step 2)', () => {
-  it('protects passwords, one time codes and card fields', () => {
-    expect(isProtectedInput({ tag: 'input', type: 'password', autocomplete: '' })).toBe(true);
-    expect(isProtectedInput({ tag: 'input', type: 'text', autocomplete: 'one-time-code' })).toBe(
-      true
+describe('DESCRIBE_COVER_FUNCTION', () => {
+  const describeCover = new Function(`return (${DESCRIBE_COVER_FUNCTION})`)() as (
+    this: Element
+  ) => string;
+  const original = Element.prototype.getBoundingClientRect;
+  beforeEach(() => {
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const size = this.closest('[data-hidden]') ? 0 : 10;
+      return { width: size, height: size } as DOMRect;
+    };
+  });
+  afterEach(() => {
+    Element.prototype.getBoundingClientRect = original;
+  });
+
+  it('names the open dialog and its first sentence when only its grey sheet is in the way', () => {
+    document.body.innerHTML = `
+      <div data-hidden role="dialog"><p>An older one.</p></div>
+      <div role="dialog" aria-labelledby="t"><span id="t">Alert</span>
+        <div>The value you provided is outside the suggested range. Please verify.</div>
+        <button>Close</button></div>
+      <div class="ui-widget-overlay" id="sheet"></div>`;
+    expect(describeCover.call(document.getElementById('sheet')!)).toBe(
+      '[dialog] "Alert" ("The value you provided is outside the suggested range.")'
     );
-    expect(
-      isProtectedInput({ tag: 'input', type: 'text', autocomplete: 'section-pay cc-number' })
-    ).toBe(true);
-    expect(isProtectedInput({ tag: 'input', type: 'text', autocomplete: 'new-password' })).toBe(
-      true
+  });
+
+  it('names an ordinary cover by its role and words', () => {
+    document.body.innerHTML = '<nav role="banner">Lab  menu</nav><div id="shade"></div>';
+    expect(describeCover.call(document.querySelector('nav')!)).toBe('[banner] "Lab menu"');
+    expect(describeCover.call(document.getElementById('shade')!)).toBe('[div] "shade"');
+  });
+
+  it('says nothing of a protected value it would cut in the middle, quotes and all', () => {
+    const lead = 'Read out at the desk for the night shift, on paper: ';
+    document.body.innerHTML = `<label>Password <input type="password" value='zebra"41-plum'></label>
+      <div id="bar">${lead}zebra"41-plum</div><textarea id="box">zebra</textarea>`;
+    expect(describeCover.call(document.getElementById('bar')!)).toBe(`[div] "${lead}(hidden)"`);
+    expect(describeCover.call(document.getElementById('box')!)).toBe('[textarea] "box"');
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<div role="dialog" aria-label='${lead}zebra"41-plum'><p>${lead.repeat(3)}zebra"41-plum.</p></div>`
     );
-    expect(isProtectedInput({ tag: 'input', type: 'text', autocomplete: 'email' })).toBe(false);
-    expect(isProtectedInput({ tag: 'textarea', type: '', autocomplete: '' })).toBe(false);
+    expect(describeCover.call(document.querySelector('[role=dialog]')!)).toBe(
+      `[dialog] "${lead}(hidden)" ("${lead.repeat(3)}(hid")`
+    );
   });
 });
 
@@ -163,7 +194,7 @@ describe('LOCATE_FUNCTION (AD-17: a drag end named by a selector or words)', () 
   ) => Element | string;
   const describeTarget = new Function(`return (${DESCRIBE_TARGET_FUNCTION})`)() as (
     this: Element
-  ) => { role: string; name: string };
+  ) => { role: string; name: string; field: boolean };
   const original = Element.prototype.getBoundingClientRect;
   const hadCss = 'CSS' in globalThis;
   beforeEach(() => {
@@ -196,7 +227,23 @@ describe('LOCATE_FUNCTION (AD-17: a drag end named by a selector or words)', () 
   it('finds the one element a selector matches', () => {
     const found = locate('selector', '#second > .item:nth-child(2)', null);
     expect((found as Element).textContent).toBe('Item 10');
-    expect(describeTarget.call(found as Element)).toEqual({ role: 'div', name: 'Item 10' });
+    expect(describeTarget.call(found as Element)).toEqual({
+      role: 'div',
+      name: 'Item 10',
+      field: false,
+    });
+  });
+
+  it('names no field by what it holds, and nothing by half of that', () => {
+    const lead = 'Read out at the desk for the night shift, who wrote it down on paper too: ';
+    document.body.innerHTML = `<label>Password <input type="password" value="zebra-41-plum"></label>
+      <label>Notes <textarea>Password</textarea></label><div contenteditable="true" role="textbox">Password</div>
+      <p>${lead}\n zebra-41-plum</p><p>${lead}and nothing else is said</p>`;
+    for (const field of document.querySelectorAll('input,textarea,div'))
+      expect(describeTarget.call(field)).toEqual({ role: 'textbox', name: '', field: true });
+    const [repeats, long] = document.querySelectorAll('p');
+    expect(describeTarget.call(repeats).name).toBe(`${lead}(hidd…`);
+    expect(describeTarget.call(long).name).toBe(`${lead}and n…`);
   });
 
   it('finds the smallest element whose whole text is the words, ignoring case and spacing', () => {

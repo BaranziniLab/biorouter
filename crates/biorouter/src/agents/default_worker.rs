@@ -172,30 +172,47 @@ pub enum WorkerUnavailable {
 /// The reason a refused or failed default worker gives the parent, read off
 /// the error its spawn produced.
 pub fn fallback_reason(error: &anyhow::Error) -> String {
+    known_reason(error).unwrap_or_else(|| format!("it could not be started ({error})"))
+}
+
+/// The same reason for the log. The text of any other error can quote a setting or a reply.
+pub(crate) fn fallback_reason_for_log(error: &anyhow::Error) -> String {
+    known_reason(error).unwrap_or_else(|| {
+        let kind = crate::logging::error_kind(error);
+        format!("it could not be started ({kind})")
+    })
+}
+
+fn known_reason(error: &anyhow::Error) -> Option<String> {
     if let Some(refusal) = error.downcast_ref::<PrivacyRefusal>() {
         match refusal {
             PrivacyRefusal::PrivateChildOfPublicParent { .. } => {
-                return "that model is private and this chat is public, and a subagent always \
-                        runs at its chat's privacy tier"
-                    .to_string();
+                return Some(
+                    "that model is private and this chat is public, and a subagent always \
+                     runs at its chat's privacy tier"
+                        .to_string(),
+                );
             }
             PrivacyRefusal::PublicChildOfPrivateParent { .. } => {
-                return "that model is public and this chat is private, and a subagent always \
-                        runs at its chat's privacy tier"
-                    .to_string();
+                return Some(
+                    "that model is public and this chat is private, and a subagent always \
+                     runs at its chat's privacy tier"
+                        .to_string(),
+                );
             }
             PrivacyRefusal::SpawnCrossesAffiliation { .. } => {
-                return "that model is covered by a different institution's agreements than \
-                        this chat's model"
-                    .to_string();
+                return Some(
+                    "that model is covered by a different institution's agreements than \
+                     this chat's model"
+                        .to_string(),
+                );
             }
             _ => {}
         }
     }
-    if let Some(reason) = error.downcast_ref::<WorkerUnavailable>() {
-        return reason.to_string();
-    }
-    format!("it could not be started ({error})")
+    error
+        .downcast_ref::<WorkerUnavailable>()
+        .map(WorkerUnavailable::to_string)
 }
 
 /// What the parent reads when its subagent runs on the chat's model in place
@@ -362,6 +379,18 @@ mod tests {
         assert_eq!(
             fallback_reason(&other),
             "it could not be started (Unknown provider: nope)"
+        );
+    }
+
+    #[test]
+    fn why_the_default_worker_was_not_used_is_logged_without_an_error_of_another_kind() {
+        let known: anyhow::Error = WorkerUnavailable::DecisionModel.into();
+        assert_eq!(fallback_reason_for_log(&known), fallback_reason(&known));
+        let other = anyhow::anyhow!("zebraword");
+        assert!(fallback_reason(&other).contains("zebraword"));
+        assert_eq!(
+            fallback_reason_for_log(&other),
+            "it could not be started (unknown)"
         );
     }
 }

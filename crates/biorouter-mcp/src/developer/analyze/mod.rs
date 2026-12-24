@@ -89,13 +89,12 @@ impl CodeAnalyzer {
         path: PathBuf,
         traverser: &FileTraverser<'_>,
     ) -> Result<CallToolResult, ErrorData> {
-        tracing::info!("Starting analysis of {:?} with params {:?}", path, params);
-
         traverser.validate_path(&path)?;
 
         let mode = self.determine_mode(&params, traverser.bound(&path)?.is_file());
 
-        tracing::debug!("Using analysis mode: {:?}", mode);
+        // The path and the symbol are what the model asked for, so no line here names them.
+        tracing::debug!(?mode, max_depth = params.max_depth, "Starting analysis");
 
         let mut output = match mode {
             AnalysisMode::Focused => self.analyze_focused(&path, &params, traverser)?,
@@ -215,8 +214,6 @@ impl CodeAnalyzer {
         params: &AnalyzeParams,
         traverser: &FileTraverser<'_>,
     ) -> Result<AnalysisResult, ErrorData> {
-        tracing::debug!("Analyzing file {:?} in {:?} mode", path, mode);
-
         let bound = traverser.bound(path)?;
         let cache_key = bound
             .bound
@@ -224,7 +221,7 @@ impl CodeAnalyzer {
             .map_err(file_error)?
             .join(format!("language-{}", lang::get_language_identifier(path)));
         let metadata = bound.bound.metadata().map_err(|e| {
-            tracing::error!("Failed to get file metadata for {:?}: {}", path, e);
+            tracing::error!("Failed to get file metadata: {e}");
             ErrorData::new(
                 ErrorCode::INTERNAL_ERROR,
                 format!("Failed to get metadata for '{}': {}", path.display(), e),
@@ -302,8 +299,6 @@ impl CodeAnalyzer {
         traverser: &FileTraverser<'_>,
         mode: &AnalysisMode,
     ) -> Result<String, ErrorData> {
-        tracing::debug!("Analyzing directory {:?} in {:?} mode", path, mode);
-
         let mode = *mode;
 
         let results = traverser.collect_directory_results(path, params.max_depth, |file_path| {
@@ -331,8 +326,6 @@ impl CodeAnalyzer {
                 None,
             )
         })?;
-
-        tracing::info!("Running focused analysis for symbol '{}'", focus_symbol);
 
         let files_to_analyze = if traverser.bound(path)?.is_file() {
             vec![path.to_path_buf()]

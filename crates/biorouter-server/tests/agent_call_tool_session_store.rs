@@ -220,3 +220,42 @@ async fn ordinary_calls_and_near_misses_are_not_refused_as_store_reads() {
         );
     }
 }
+
+/// Biorouter's own logs cover every conversation too. The route refuses them in the same place, and
+/// names what does work: the person saves Diagnostics.
+#[tokio::test]
+#[serial_test::serial]
+async fn biorouters_logs_are_refused_over_the_route() {
+    let root = tempfile::tempdir().unwrap();
+    let logs = root.path().join("state").join("logs");
+    for (what, name, arguments) in [
+        (
+            "read a request log",
+            "developer__shell",
+            json!({ "command": format!("cat {}/llm_request.0.jsonl", logs.display()) }),
+        ),
+        (
+            "open the ACP log by path",
+            "developer__text_editor",
+            json!({
+                "command": "view",
+                "path": logs.join("cli/2026-12-21/20261221_090000-acp.log").display().to_string(),
+            }),
+        ),
+    ] {
+        let (status, body) = call_tool(
+            root.path(),
+            json!({
+                "session_id": "session-store-route-logs",
+                "name": name,
+                "arguments": arguments,
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{what}");
+        assert_eq!(body["is_error"], json!(true), "{what}: {body}");
+        let text = body_text(&body);
+        assert!(text.contains("log folder"), "{what}: {text}");
+        assert!(text.contains("Diagnostics"), "{what}: {text}");
+    }
+}

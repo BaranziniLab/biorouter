@@ -209,6 +209,14 @@ const REGISTRY: &[Guard] = &[
                        two hits alone would satisfy a census that only counted matches",
             },
             Site {
+                file: "crates/biorouter/src/agents/workspace_extension.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`handle_read_conversation`, on the row that was loaded with the \
+                       transcript: `refuse_unless_visible` read the row before that load, and a \
+                       turn can mark the chat private in between",
+            },
+            Site {
                 file: VISIBILITY,
                 counts: c(2, 0, 0),
                 kind: SiteKind::Guard,
@@ -292,10 +300,13 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter/src/agents/schedule_tool.rs",
-                counts: c(1, 0, 0),
+                counts: c(2, 0, 0),
                 kind: SiteKind::Guard,
                 what: "`platform__manage_schedule`'s `session_content` action, which returns \
-                       a named session's entire transcript",
+                       a named session's entire transcript; and, from 2026-12-22, \
+                       `Agent::may_tell_last_run`, asked of each chat the record of a \
+                       schedule's last run names before `list` shows that record to a chat that \
+                       is not on a private model",
             },
             Site {
                 file: "crates/biorouter/src/agents/workspace_extension.rs",
@@ -327,6 +338,46 @@ const REGISTRY: &[Guard] = &[
                 counts: c(1, 0, 0),
                 kind: SiteKind::Guard,
                 what: "the shared writable adapter used by send_prompt, set_tools and close",
+            },
+        ],
+    },
+    Guard {
+        ident: "next_turn_is_public",
+        defined_in: "crates/biorouter/src/privacy/next_turn.rs",
+        decides: "whether a chat's next turn runs with public capability, asked beside \
+                  `may_write` for a caller that can reach only public work: the stored mark is \
+                  raised by a private model's first turn, not when that model is chosen",
+        status: Status::Wired,
+        sites: &[
+            Site {
+                file: "crates/biorouter-server/src/workspace/services.rs",
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`refuse_a_private_turn`, asked by `start_detached_turn` with the turn \
+                       lock held, before and after the chat's model is restored, whatever the \
+                       caller checked first. Plus its import",
+            },
+            Site {
+                file: SESSION_REACH,
+                counts: c(1, 0, 1),
+                kind: SiteKind::Guard,
+                what: "`new_turn_reach`, asked by `POST /reply` of a new turn before anything is \
+                       written. Plus its import",
+            },
+            Site {
+                file: "crates/biorouter/src/agents/code_execution_extension/watch.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`LiveHost::may_wake`, asked before a finished job or a job watch steers, \
+                       starts a turn in or adds a note to its own chat, on the tier the work \
+                       was started on",
+            },
+            Site {
+                file: "crates/biorouter/src/agents/workspace_extension.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`refuse_unless_writable`, the one write gate of send_prompt (every \
+                       mode), set_tools, close and monitor",
             },
         ],
     },
@@ -386,8 +437,36 @@ const REGISTRY: &[Guard] = &[
             },
         ],
     },
+    Guard {
+        ident: "has_no_model",
+        defined_in: "crates/biorouter/src/privacy/next_turn.rs",
+        decides: "whether a chat has no model at all, so a turn there can only say that no \
+                  provider is set. It lets a caller past `next_turn_is_public`, and only where \
+                  the turn then runs under `public_only`, which Gate B holds",
+        status: Status::Wired,
+        sites: &[Site {
+            file: SESSION_REACH,
+            counts: c(1, 0, 1),
+            kind: SiteKind::Guard,
+            what: "`new_turn_reach`, whose `Ok(true)` is the public-only limit. Plus its import",
+        }],
+    },
     // ------------------------------------------------------- the HTTP reach
     // gate. `session_id` is a request parameter, not a credential.
+    Guard {
+        ident: "new_turn_reach",
+        defined_in: SESSION_REACH,
+        decides: "whether an HTTP caller may start a new turn in a chat it reaches: a chat not \
+                  marked private whose next turn runs on a private model takes what a private \
+                  chat takes",
+        status: Status::Wired,
+        sites: &[Site {
+            file: "crates/biorouter-server/src/routes/reply.rs",
+            counts: c(1, 0, 0),
+            kind: SiteKind::Guard,
+            what: "`POST /reply`, for a request that names no turn the daemon knows",
+        }],
+    },
     Guard {
         ident: "session_reach",
         defined_in: SESSION_REACH,
@@ -544,9 +623,10 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/reply.rs",
-                counts: c(3, 5, 0),
+                counts: c(4, 7, 0),
                 kind: SiteKind::Guard,
-                what: "Two additional module qualifiers name incarnation checks. \
+                what: "Three additional module qualifiers name the incarnation checks and \
+                       `new_turn_reach`, its own row. \
                        `POST /reply`, which runs an agent turn with tools inside the named \
                        session, plus the explicit continuation takeover and group-abandon \
                        recovery mutation. `/agent/cancel` and `/agent/continuation/abandon` reach \
@@ -557,7 +637,10 @@ const REGISTRY: &[Guard] = &[
                        Stop on `/agent/cancel` would also stop, on its OWN chat: the gate admitted \
                        the parent, and a child a mid-run raise made more private than its parent \
                        was stopped and named in `stopped_subagents` for a caller that could not \
-                       open it",
+                       open it. The fourth is `attach_response`, asked before the frames of a \
+                       turn are handed to the request that follows it, as `ObserverSender` asks \
+                       for `/sessions/{id}/events`: the turn can make the chat private after \
+                       the request was let in",
             },
             Site {
                 file: "crates/biorouter-server/src/routes/schedule.rs",
@@ -959,9 +1042,10 @@ const REGISTRY: &[Guard] = &[
         status: Status::WiredThrough("session_reach"),
         sites: &[Site {
             file: SESSION_REACH,
-            counts: c(8, 0, 0),
+            counts: c(9, 0, 0),
             kind: SiteKind::Guard,
-            what: "`session_reach` itself, which is this predicate plus the two lookups that \
+            what: "`new_turn_reach`, on the tier a new turn would run with; and \
+                   `session_reach` itself, which is this predicate plus the two lookups that \
                    feed it; and since QA's 2026-09-10 sweep `HttpCaller::admits` (a listing is \
                    the rows this decision admits, one at a time — the one spelling that both \
                    `lists_session` and, for running work, `lists_work` are) and \
@@ -1298,11 +1382,15 @@ const REGISTRY: &[Guard] = &[
             },
             Site {
                 file: "crates/biorouter-server/src/routes/schedule.rs",
-                counts: c(2, 0, 0),
+                counts: c(4, 0, 0),
                 kind: SiteKind::Guard,
-                what: "`redact_unreachable_chats`, twice: `GET /schedule/list` asks once for a \
-                       row's `current_session_id` and once for its `creator_session_id`, \
-                       because the two can name DIFFERENT chats. ⚠ Reusing this predicate \
+                what: "`redact_unreachable_chats`, four times: `GET /schedule/list` asks once for \
+                       a row's `current_session_id` and once for its `creator_session_id`, \
+                       because the two can name DIFFERENT chats. The other two, from 2026-12-22, \
+                       decide whether the row keeps the record of its last run (`last_attempt`, \
+                       `last_error`): once with no chat, which only a caller with private \
+                       standing is admitted to, and once for each chat that record names. \
+                       ⚠ Reusing this predicate \
                        rather than writing a `may_name_chat` beside it is the point — 'may this \
                        caller be told this chat exists' must have ONE spelling, and a second \
                        one is the drift this census exists to catch. What differs is only what \
@@ -1388,8 +1476,9 @@ const REGISTRY: &[Guard] = &[
         decides: "THE definition of a schedule's private work: a chat it names (creator, \
                   current run) is private or unreadable, or the model its runs bind — \
                   `scheduled_run_provider_name`'s declared tier — is private. Every door that \
-                  changes a schedule answers with this one function, so the HTTP routes and \
-                  the slash verbs cannot drift into two definitions",
+                  changes a schedule, and every list that describes one, answers with this one \
+                  function, so the HTTP routes, the slash commands and the schedule tool cannot \
+                  drift into two definitions",
         status: Status::Wired,
         sites: &[
             Site {
@@ -1398,6 +1487,15 @@ const REGISTRY: &[Guard] = &[
                 kind: SiteKind::Guard,
                 what: "`schedule_reach`, for an unproven public caller naming a schedule that \
                        exists — the six `/schedule/…` writes and `POST /workflows/schedule`",
+            },
+            Site {
+                file: "crates/biorouter-server/src/routes/schedule.rs",
+                counts: c(1, 0, 0),
+                kind: SiteKind::Guard,
+                what: "`redact_unreachable_chats`, for a caller without private standing: `GET \
+                       /schedule/list` and the answer of `PUT /schedule/{id}` keep every row, \
+                       and a row whose work is private loses the record of its last run (the \
+                       model, the chat and the error)",
             },
             Site {
                 file: "crates/biorouter/src/agents/recurring.rs",
@@ -1409,8 +1507,13 @@ const REGISTRY: &[Guard] = &[
                        2026-09-14: `Agent::reply` runs `execute_command` before any model \
                        call, and a public chat accepts `POST /reply` from any holder of the \
                        daemon secret, so the verbs paused, ran and removed a private chat's \
-                       schedule for a caller the HTTP routes refused. The import is the \
-                       module's `use` of it",
+                       schedule for a caller the HTTP routes refused. From 2026-12-22 the same \
+                       method decides what such a chat is TOLD: which schedules the `/loop` and \
+                       `/schedule` lists and `platform__manage_schedule`'s `list` name \
+                       (`Agent::listed_schedules`), what `inspect` answers, and whether the \
+                       tool reports the outcome of a change the person allowed. The tool asks \
+                       this method, not `schedule_work` itself, so it has no row of its own. \
+                       The import is the module's `use` of it",
             },
         ],
     },
@@ -2424,12 +2527,14 @@ const REGISTRY: &[Guard] = &[
         sites: &[
             Site {
                 file: "crates/biorouter/src/agents/agent.rs",
-                counts: c(0, 5, 0),
+                counts: c(0, 7, 0),
                 kind: SiteKind::Unrelated,
                 what: "a LOCAL VARIABLE named `privacy_refusal` in the turn barrier. The second \
                        standing proof that a name match is not a call site. The count went 4 -> 5 \
                        when Gate B began stating what every turn runs on: the frame is built only \
-                       for a turn that is not being refused, so the local is read once more. Still \
+                       for a turn that is not being refused, so the local is read once more; \
+                       and 5 -> 7 when it began ending a turn that may run only as a public one \
+                       on a chat whose model is now private (read once, set once). Still \
                        ZERO calls — the guard function itself gained no caller here",
             },
             Site {
@@ -2657,7 +2762,7 @@ const REGISTRY: &[Guard] = &[
         status: Status::Wired,
         sites: &[Site {
             file: "crates/biorouter/src/agents/agent.rs",
-            counts: c(2, 0, 0),
+            counts: c(3, 0, 0),
             kind: SiteKind::Guard,
             what: "`Agent::capped_to_turn`, which every call on a running turn is admitted \
                    through (`sample_turn_call`: the loop's tool calls, the schedule branch, the \
@@ -2665,6 +2770,8 @@ const REGISTRY: &[Guard] = &[
                    knowledge-ingest branches in `knowledge_tool.rs` and \
                    `knowledge_source_tool.rs`), and `TurnCeilings::lower`, \
                    which narrows a turn's ceiling to the slot as the loop pinned its provider. \
+                   And `reply`, where a turn that may run only as a public one opens its \
+                   ceiling no wider than the public sample that let it run. \
                    Losing either caller leaves every behavioural gate test green on a turn \
                    that never switches model, which is all of them but one",
         }],
@@ -2728,6 +2835,15 @@ const DECISION_AXES_SITES: &[(&str, &str, usize, &str)] = &[
         "explains, installs nothing: `GET /sessions/{id}`'s `privacyBasis`, the decision model \
          that made the chat public, from the stored row with the bound model's tier (design §5), \
          so no renderer recomputes the fold",
+    ),
+    (
+        "decision_axes::from_row(",
+        "crates/biorouter/src/privacy/next_turn.rs",
+        1,
+        "a prediction that installs nothing: `next_turn_is_public`, whether a chat's stored \
+         decision models or its subagent ceiling make its next turn public whatever its model, \
+         asked before a caller that can reach only public work writes to it or starts a turn in \
+         it. From the row, because a slot takes the row's decision models only as a turn starts",
     ),
 ];
 
@@ -3224,16 +3340,18 @@ const ATTACH_SITES: &[(&str, &str, usize, &str)] = &[
     (
         ".add_extension(",
         "crates/biorouter-acp/src/server.rs",
-        2,
-        "add_builtins loads --with-builtin names, which run_ws checks by capability identity \
-         before building the agent (DICTIONARY_DOORS). profile_agent loads the person's enabled \
-         extensions unchanged. The WebSocket server never loads the profile",
+        1,
+        "profile_agent loads --with-builtin names, which run_ws checks by capability identity \
+         before building the agent (DICTIONARY_DOORS), and then the person's enabled extensions \
+         as the configuration has them now. A saved chat's own list only leaves some of those or \
+         their tools out, and nothing is loaded from it. The WebSocket server never loads the \
+         profile",
     ),
     (
         ".add_client_extension(",
         "crates/biorouter-acp/src/server.rs",
         1,
-        "session_agent handles both new and load. It converts only external MCP transports \
+        "open_agent handles new, load and an idle chat's next turn. It converts only external MCP transports \
          and rejects name conflicts with the profile. WebSocket clients cannot launch stdio \
          servers. The manager refuses platform clients independently of their supplied name",
     ),
@@ -3486,14 +3604,14 @@ const TURN_PROVIDER_HOLDERS: &[TurnProviderHolder] = &[
     TurnProviderHolder {
         file: "crates/biorouter/src/agents/agent.rs",
         signature: "async fn reply_internal(",
+        // `reply_provider` is the effort-rebuilt provider when there is one, else the
+        // slot's own, read once as `bound`. `bound` is not one of these names: it is
+        // what the chat is bound to, so a turn held to public models is judged by it.
+        // While tiers are on, `provider_with_effort` hands back a model built again only
+        // when its tier is `bound`'s own, so that judgement holds for the one the turn
+        // runs on.
         names: &["turn_provider", "reply_provider", "iteration_provider"],
         hand_offs: &[
-            (
-                "match",
-                HandOff::Carry,
-                "binds `reply_provider`: the effort-rebuilt provider when there is one, else the \
-                 slot's own (`self.provider()`)",
-            ),
             (
                 "let iteration_provider",
                 HandOff::Carry,

@@ -169,6 +169,7 @@ import { NativeSaveFileGrants } from './utils/nativeSaveFileGrants';
 import { attachedDaemonKey } from './utils/attachedDaemonKey';
 import { findBrxtArgument, isBrxtFile } from './utils/launchArguments';
 import log, { logStartupFailure } from './utils/logger';
+import { errorKind, errorTrace, linkForLog } from './utils/logText';
 import { reportFatalStartupError } from './utils/fatalStartupError';
 import { ensureWinShims } from './utils/winShims';
 import { addRecentDir, loadRecentDirs } from './utils/recentDirs';
@@ -1001,11 +1002,17 @@ async function ensureTempDirExists(): Promise<string> {
           }
         } catch (fileError) {
           // If we can't stat the file, try to remove it anyway
-          console.warn(`[Main] Could not stat file ${filePath}, attempting to remove:`, fileError);
+          console.warn(
+            `[Main] Could not stat file ${filePath}, attempting to remove:`,
+            errorKind(fileError)
+          );
           try {
             await fs.unlink(filePath);
           } catch (unlinkError) {
-            console.error(`[Main] Failed to remove problematic file ${filePath}:`, unlinkError);
+            console.error(
+              `[Main] Failed to remove problematic file ${filePath}:`,
+              errorKind(unlinkError)
+            );
           }
         }
       }
@@ -1022,7 +1029,7 @@ async function ensureTempDirExists(): Promise<string> {
 
     console.log('[Main] Temporary directory for pasted images ensured:', biorouterTempDir);
   } catch (error) {
-    console.error('[Main] Failed to create temp directory:', biorouterTempDir, error);
+    console.error('[Main] Failed to create temp directory:', biorouterTempDir, errorKind(error));
     throw error; // Propagate error
   }
   return biorouterTempDir;
@@ -1089,14 +1096,14 @@ if (started) app.quit();
 // guarantees the next .ips will have actionable context.
 process.on('uncaughtException', (err, origin) => {
   try {
-    log.error(`[Main] uncaughtException (${origin}):`, err);
+    log.error(`[Main] uncaughtException (${origin}):`, errorTrace(err));
   } catch {
     /* logger itself may be torn down — swallow */
   }
 });
 process.on('unhandledRejection', (reason) => {
   try {
-    log.error('[Main] unhandledRejection:', reason);
+    log.error('[Main] unhandledRejection:', errorTrace(reason));
   } catch {
     /* logger itself may be torn down — swallow */
   }
@@ -1179,8 +1186,8 @@ if (
         let parsedUrl: URL;
         try {
           parsedUrl = new URL(protocolUrl);
-        } catch (error) {
-          log.error('[Main] Ignoring malformed deep link:', protocolUrl, error);
+        } catch {
+          log.error('[Main] Ignoring malformed deep link:', linkForLog(protocolUrl));
           return;
         }
         // Diverge: always open the branch in a fresh, focused window.
@@ -1241,8 +1248,8 @@ if (
       if (WINDOW_OWNING_DEEPLINK_HOSTS.includes(new URL(protocolUrl).hostname)) {
         openUrlHandledLaunch = true;
       }
-    } catch (error) {
-      log.error('[Main] Ignoring malformed deep link argument:', protocolUrl, error);
+    } catch {
+      log.error('[Main] Ignoring malformed deep link argument:', linkForLog(protocolUrl));
     }
     app.whenReady().then(() => {
       handleProtocolUrl(protocolUrl);
@@ -1281,8 +1288,8 @@ async function handleProtocolUrl(url: string) {
   let parsedUrl: URL;
   try {
     parsedUrl = new URL(url);
-  } catch (error) {
-    log.error('[Main] Ignoring malformed deep link:', url, error);
+  } catch {
+    log.error('[Main] Ignoring malformed deep link:', linkForLog(url));
     pendingDeepLink = null;
     await ensureWindowAfterDeepLink();
     return;
@@ -1296,7 +1303,7 @@ async function handleProtocolUrl(url: string) {
     try {
       await openDivergedWindow(parsedUrl);
     } catch (error) {
-      log.error('[Main] Failed to open diverge deep link:', error);
+      log.error('[Main] Failed to open diverge deep link:', errorTrace(error));
     }
     await ensureWindowAfterDeepLink(openDir);
     return;
@@ -1308,7 +1315,7 @@ async function handleProtocolUrl(url: string) {
     try {
       await processProtocolUrl(parsedUrl, null);
     } catch (error) {
-      log.error('[Main] Failed to open workflow deep link:', error);
+      log.error('[Main] Failed to open workflow deep link:', errorTrace(error));
     }
     await ensureWindowAfterDeepLink(openDir);
   } else {
@@ -1375,12 +1382,12 @@ app.on('open-url', async (_event, url) => {
     let parsedUrl: URL;
     try {
       parsedUrl = new URL(url);
-    } catch (error) {
-      log.error('[Main] Ignoring malformed deep link:', url, error);
+    } catch {
+      log.error('[Main] Ignoring malformed deep link:', linkForLog(url));
       return;
     }
 
-    log.info('[Main] Received open-url event:', url);
+    log.info('[Main] Received open-url event:', linkForLog(url));
 
     // On a cold launch macOS emits open-url before `ready`, so this handler and
     // appMain both wait on the same whenReady() promise — and appMain's
@@ -1403,7 +1410,7 @@ app.on('open-url', async (_event, url) => {
       try {
         await openDivergedWindow(parsedUrl);
       } catch (error) {
-        log.error('[Main] Failed to open diverge deep link:', error);
+        log.error('[Main] Failed to open diverge deep link:', errorTrace(error));
       }
       await ensureWindowAfterDeepLink(openDir);
       return;
@@ -1433,7 +1440,7 @@ app.on('open-url', async (_event, url) => {
           deeplinkData?.parameters
         );
       } catch (error) {
-        log.error('[Main] Failed to open workflow deep link:', error);
+        log.error('[Main] Failed to open workflow deep link:', errorTrace(error));
       } finally {
         windowDeeplinkURL = null;
       }
@@ -1443,7 +1450,7 @@ app.on('open-url', async (_event, url) => {
 
     // For extension/session URLs, store the deep link for processing after React is ready
     pendingDeepLink = url;
-    log.info('[Main] Stored pending deep link for processing after React ready:', url);
+    log.info('[Main] Stored pending deep link for processing after React ready:', linkForLog(url));
 
     const existingWindows = menuBarWindows(BrowserWindow.getAllWindows(), isChatWindow);
     if (existingWindows.length > 0) {
@@ -1527,7 +1534,7 @@ async function handleFileOpen(filePath: string) {
       newWindow.moveTop();
     }
   } catch (error) {
-    console.error('Failed to handle file open:', error);
+    console.error('Failed to handle file open:', errorTrace(error));
 
     // Show user-friendly error notification
     new Notification({
@@ -1696,7 +1703,9 @@ function runExtensionAndSkillUpdateCheck(): void {
       headers: { 'X-User-Action': target.proof },
       throwOnError: true,
     })
-    .catch((error: unknown) => log.warn('[SkillUpdates] the check from the menu failed:', error));
+    .catch((error: unknown) =>
+      log.warn('[SkillUpdates] the check from the menu failed:', errorKind(error))
+    );
 }
 
 // The initiating window selects the owner of both the inventory and every byte written.
@@ -1957,7 +1966,7 @@ const applyCrewAttentionBadge = (count: number) => {
   try {
     app.setBadgeCount(count);
   } catch (error) {
-    log.warn('[crew-attention] could not set the badge count:', error);
+    log.warn('[crew-attention] could not set the badge count:', errorKind(error));
   }
 };
 
@@ -2030,7 +2039,7 @@ async function noticeHiddenLegacyFolder(): Promise<void> {
       saveSettings(settings);
     }
   } catch (error) {
-    log.error('[Main] could not check for a hidden older Biorouter folder:', error);
+    log.error('[Main] could not check for a hidden older Biorouter folder:', errorKind(error));
   }
 }
 
@@ -2565,7 +2574,7 @@ const createChat = async (
   // file:// or data: navigation would keep the preload bridge and get no CSP.
   const blockOffOriginNavigation = (event: Electron.Event, url: string) => {
     if (isAppOrigin(url, rendererEntryUrl())) return;
-    log.warn('[Main] Blocked off-origin navigation to', url);
+    log.warn('[Main] Blocked off-origin navigation to', linkForLog(url));
     event.preventDefault();
     if (isExternallyOpenableUrl(url)) {
       void openExternalBrowserNavigation(mainWindow, url);
@@ -2580,7 +2589,7 @@ const createChat = async (
       return;
     }
     if (isArtifactPreviewFrame(event.frame) && !isAllowedArtifactFrameNavigation(event.url)) {
-      log.warn('[Main] Blocked artifact frame navigation to', event.url);
+      log.warn('[Main] Blocked artifact frame navigation to', linkForLog(event.url));
       event.preventDefault();
     }
   });
@@ -2650,7 +2659,8 @@ const createChat = async (
   // Biorouter's react app uses HashRouter, so the path + search params follow a #/
   url.hash = `${appPath}?${searchParams.toString()}`;
   let formattedUrl = formatUrl(url);
-  log.info('Opening URL: ', formattedUrl);
+  // The page only: the rest of the address can hold the chat's title.
+  log.info('Opening page:', appPath);
   mainWindow.loadURL(formattedUrl);
 
   // If we have an initial message, store it to send after React is ready
@@ -2743,7 +2753,7 @@ const createChat = async (
       } catch (error) {
         console.error(
           `[Main] Failed to stop power save blocker ${blockerId} for window ${windowId}:`,
-          error
+          errorKind(error)
         );
       }
       windowPowerSaveBlockers.delete(windowId);
@@ -2765,7 +2775,7 @@ const createChat = async (
 async function openDivergedWindow(parsedUrl: URL): Promise<void> {
   const sessionId = parsedUrl.searchParams.get('session_id') || undefined;
   if (!sessionId) {
-    log.error('[Main] diverge deeplink missing session_id:', parsedUrl.toString());
+    log.error('[Main] diverge deeplink missing session_id');
     return;
   }
   const recentDirs = loadRecentDirs();
@@ -2947,7 +2957,7 @@ async function createDragGhostWindow(
     await ghost.loadURL(ghostWindowDataUrl(ghostWindowHtml(spec, { transparent })));
     await painted;
   } catch (error) {
-    log.warn('[tab-drag] ghost window failed to load:', error);
+    log.warn('[tab-drag] ghost window failed to load:', errorKind(error));
     if (!ghost.isDestroyed()) ghost.destroy();
     return null;
   }
@@ -2978,7 +2988,7 @@ const dragGhostWindows = new DragGhostWindowController(
       } catch (error) {
         // A reloading or dying renderer. The controller falls back to defaults
         // rather than showing nothing.
-        log.warn('[tab-drag] ghost probe failed:', error);
+        log.warn('[tab-drag] ghost probe failed:', errorKind(error));
         return null;
       }
     },
@@ -2988,7 +2998,7 @@ const dragGhostWindows = new DragGhostWindowController(
       if (!win || win.isDestroyed()) return;
       win.webContents.send('tab-drag:ghost-window', { active });
     },
-    onError: (message, error) => log.warn(`[tab-drag] ${message}:`, error),
+    onError: (message, error) => log.warn(`[tab-drag] ${message}:`, errorKind(error)),
   },
   { inset: process.platform === 'darwin' ? GHOST_TRANSPARENT_INSET : GHOST_OPAQUE_INSET }
 );
@@ -3221,7 +3231,10 @@ const createTray = () => {
       });
     }
   } catch (error) {
-    console.error('[Main] Tray creation failed. App will continue without system tray.', error);
+    console.error(
+      '[Main] Tray creation failed. App will continue without system tray.',
+      errorKind(error)
+    );
     disableTray();
     tray = null;
   }
@@ -3273,19 +3286,21 @@ const openDirectoryDialog = async (): Promise<OpenDialogReturnValue> => {
               defaultPath = os.homedir();
             } else {
               console.warn(
-                `Unexpected filesystem error (${fsError.code}) for directory ${currentWorkingDir}:`,
-                fsError.message
+                `Unexpected filesystem error (${fsError.code}) for directory ${currentWorkingDir}`
               );
               defaultPath = os.homedir();
             }
           } else {
-            console.warn(`Unexpected error checking directory ${currentWorkingDir}:`, error);
+            console.warn(
+              `Unexpected error checking directory ${currentWorkingDir}:`,
+              errorKind(error)
+            );
             defaultPath = os.homedir();
           }
         }
       }
     } catch (error) {
-      console.warn('Failed to get current working directory from window:', error);
+      console.warn('Failed to get current working directory from window:', errorKind(error));
     }
   }
 
@@ -3349,21 +3364,13 @@ const handleFatalError = (error: Error) => {
   });
 };
 
-function sanitizeErrorForLogging(err: unknown): string {
-  const msg = err instanceof Error ? err.message + '\n' + (err.stack || '') : String(err);
-  return msg
-    .replace(/sk-[a-zA-Z0-9]{20,}/g, 'sk-***')
-    .replace(/[Aa]pi[_-]?[Kk]ey[=:]\s*\S+/g, 'api_key=***')
-    .replace(/[Bb]earer\s+\S+/g, 'Bearer ***');
-}
-
 process.on('uncaughtException', (error) => {
-  console.error('Uncaught Exception:', sanitizeErrorForLogging(error));
+  console.error('Uncaught Exception:', errorTrace(error));
   handleFatalError(error);
 });
 
 process.on('unhandledRejection', (error) => {
-  console.error('Unhandled Rejection:', sanitizeErrorForLogging(error));
+  console.error('Unhandled Rejection:', errorTrace(error));
   handleFatalError(error instanceof Error ? error : new Error(String(error)));
 });
 
@@ -3377,13 +3384,15 @@ ipcMain.on('react-ready', (event) => {
   // Send any pending initial message for this window
   if (windowId && pendingInitialMessages.has(windowId)) {
     const initialMessage = pendingInitialMessages.get(windowId)!;
-    log.info('Sending pending initial message to window:', initialMessage);
+    log.info(
+      `Sending pending initial message to window ${windowId} (${initialMessage.length} characters)`
+    );
     window.webContents.send('set-initial-message', initialMessage);
     pendingInitialMessages.delete(windowId);
   }
 
   if (pendingDeepLink && window) {
-    log.info('Processing pending deep link:', pendingDeepLink);
+    log.info('Processing pending deep link:', linkForLog(pendingDeepLink));
     try {
       const parsedUrl = new URL(pendingDeepLink);
       if (parsedUrl.hostname === 'extension') {
@@ -3395,7 +3404,7 @@ ipcMain.on('react-ready', (event) => {
       }
       pendingDeepLink = null;
     } catch (error) {
-      log.error('Error processing pending deep link:', error);
+      log.error('Error processing pending deep link:', errorKind(error));
       pendingDeepLink = null;
     }
   } else {
@@ -3695,7 +3704,7 @@ ipcMain.handle('open-external', async (event, url: string) => {
         await openAppForWindow(window, appId);
         return { ok: true };
       } catch (error) {
-        log.warn('[apps] could not open an app link in the browser:', error);
+        log.warn('[apps] could not open an app link in the browser:', errorKind(error));
         return {
           ok: false,
           message:
@@ -3707,7 +3716,7 @@ ipcMain.handle('open-external', async (event, url: string) => {
     }
     await openExternalBrowserNavigation(window, url);
   } catch (err) {
-    console.error('open-external blocked:', err);
+    console.error('open-external blocked:', errorKind(err));
   }
   return undefined;
 });
@@ -3776,7 +3785,7 @@ ipcMain.handle('get-settings', () => {
   try {
     return loadSettings();
   } catch (error) {
-    console.error('Error getting settings:', error);
+    console.error('Error getting settings:', errorKind(error));
     return null;
   }
 });
@@ -3790,7 +3799,7 @@ ipcMain.handle('save-settings', (_event, settings) => {
     saveSettings(settings);
     return true;
   } catch (error) {
-    console.error('Error saving settings:', error);
+    console.error('Error saving settings:', errorKind(error));
     return false;
   }
 });
@@ -3857,7 +3866,7 @@ function setMenuBarIconNow(show: boolean): boolean {
     }
     return true;
   } catch (error) {
-    console.error('Error setting menu bar icon:', error);
+    console.error('Error setting menu bar icon:', errorKind(error));
     return false;
   }
 }
@@ -3867,7 +3876,7 @@ ipcMain.handle('get-menu-bar-icon-state', () => {
     const settings = loadSettings();
     return settings.showMenuBarIcon ?? true;
   } catch (error) {
-    console.error('Error getting menu bar icon state:', error);
+    console.error('Error getting menu bar icon state:', errorKind(error));
     return true;
   }
 });
@@ -3905,7 +3914,7 @@ function setDockIconNow(show: boolean): boolean {
     }
     return true;
   } catch (error) {
-    console.error('Error setting dock icon:', error);
+    console.error('Error setting dock icon:', errorKind(error));
     return false;
   }
 }
@@ -3916,7 +3925,7 @@ ipcMain.handle('get-dock-icon-state', () => {
     const settings = loadSettings();
     return settings.showDockIcon ?? true;
   } catch (error) {
-    console.error('Error getting dock icon state:', error);
+    console.error('Error getting dock icon state:', errorKind(error));
     return true;
   }
 });
@@ -6235,13 +6244,13 @@ ipcMain.handle('dictation:show-models-folder', async (event, folder: unknown) =>
         isPlainDirectory,
         openPath: async (target) => {
           const error = await shell.openPath(target);
-          if (error) console.error('Error opening the speech model folder:', error);
+          if (error) console.error('The speech model folder did not open');
           return error;
         },
       }
     );
   } catch (error) {
-    console.error('Error opening the speech model folder:', error);
+    console.error('Error opening the speech model folder:', errorKind(error));
     return false;
   }
 });
@@ -6327,7 +6336,7 @@ ipcMain.handle('open-notifications-settings', async () => {
       return false;
     }
   } catch (error) {
-    console.error('Error opening notification settings:', error);
+    console.error('Error opening notification settings:', errorKind(error));
     return false;
   }
 });
@@ -6361,7 +6370,7 @@ function setWakelockNow(enable: boolean): boolean {
         } catch (error) {
           console.error(
             `[Main] Failed to stop power save blocker ${blockerId} for window ${windowId}:`,
-            error
+            errorKind(error)
           );
         }
       }
@@ -6370,7 +6379,7 @@ function setWakelockNow(enable: boolean): boolean {
 
     return true;
   } catch (error) {
-    console.error('Error setting wakelock:', error);
+    console.error('Error setting wakelock:', errorKind(error));
     return false;
   }
 }
@@ -6380,7 +6389,7 @@ ipcMain.handle('get-wakelock-state', () => {
     const settings = loadSettings();
     return settings.enableWakelock ?? false;
   } catch (error) {
-    console.error('Error getting wakelock state:', error);
+    console.error('Error getting wakelock state:', errorKind(error));
     return false;
   }
 });
@@ -6403,7 +6412,7 @@ function setSpellcheckNow(enable: boolean): boolean {
     saveSettings(settings);
     return true;
   } catch (error) {
-    console.error('Error setting spellcheck:', error);
+    console.error('Error setting spellcheck:', errorKind(error));
     return false;
   }
 }
@@ -6413,7 +6422,7 @@ ipcMain.handle('get-spellcheck-state', () => {
     const settings = loadSettings();
     return settings.spellcheckEnabled ?? true;
   } catch (error) {
-    console.error('Error getting spellcheck state:', error);
+    console.error('Error getting spellcheck state:', errorKind(error));
     return true;
   }
 });
@@ -6529,7 +6538,7 @@ ipcMain.handle('save-data-url-to-temp', async (_event, dataUrl: string, uniqueId
     console.log(`[Main] Saved image for ID ${uniqueId} to: ${filePath}`);
     return { id: uniqueId, filePath: filePath };
   } catch (error) {
-    console.error(`[Main] Failed to save image to temp for ID ${uniqueId}:`, error);
+    console.error(`[Main] Failed to save image to temp for ID ${uniqueId}:`, errorKind(error));
     return { id: uniqueId, error: error instanceof Error ? error.message : 'Failed to save image' };
   }
 });
@@ -6591,7 +6600,7 @@ ipcMain.on('delete-temp-file', async (_event, filePath: string) => {
       // If realpath fails, use the original path validation
       console.log(
         `[Main] realpath failed for ${filePath}, using original path validation:`,
-        realpathError instanceof Error ? realpathError.message : String(realpathError)
+        errorKind(realpathError)
       );
     }
 
@@ -6600,7 +6609,7 @@ ipcMain.on('delete-temp-file', async (_event, filePath: string) => {
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code !== 'ENOENT') {
       // ENOENT means file doesn't exist, which is fine
-      console.error(`[Main] Failed to delete temp file: ${filePath}`, error);
+      console.error(`[Main] Failed to delete temp file: ${filePath}`, errorKind(error));
     } else {
       console.log(`[Main] Temp file already deleted or not found: ${filePath}`);
     }
@@ -6685,7 +6694,6 @@ ipcMain.handle('check-ollama', async () => {
       const grep = spawn('grep', ['-iw', '[o]llama'], { windowsHide: true });
 
       let output = '';
-      let errorOutput = '';
 
       // Pipe ps output to grep
       ps.stdout.pipe(grep.stdin);
@@ -6694,32 +6702,25 @@ ipcMain.handle('check-ollama', async () => {
         output += data.toString();
       });
 
-      grep.stderr.on('data', (data) => {
-        errorOutput += data.toString();
-      });
-
       grep.on('close', (code) => {
         if (code !== null && code !== 0 && code !== 1) {
           // grep returns 1 when no matches found
-          console.error('Error executing grep command:', errorOutput);
+          console.error('Error executing grep command: exit code', code);
           return resolve(false);
         }
 
-        console.log('Raw stdout from ps|grep command:', output);
-        const trimmedOutput = output.trim();
-        console.log('Trimmed stdout:', trimmedOutput);
-
-        const isRunning = trimmedOutput.length > 0;
+        // Never logged: a line of `ps` holds the arguments a program was started with.
+        const isRunning = output.trim().length > 0;
         resolve(isRunning);
       });
 
       ps.on('error', (error) => {
-        console.error('Error executing ps command:', error);
+        console.error('Error executing ps command:', errorKind(error));
         resolve(false);
       });
 
       grep.on('error', (error) => {
-        console.error('Error executing grep command:', error);
+        console.error('Error executing grep command:', errorKind(error));
         resolve(false);
       });
 
@@ -6729,7 +6730,7 @@ ipcMain.handle('check-ollama', async () => {
       });
     });
   } catch (err) {
-    console.error('Error checking for Ollama:', err);
+    console.error('Error checking for Ollama:', errorKind(err));
     return false;
   }
 });
@@ -6750,7 +6751,7 @@ ipcMain.handle('read-file', async (event, filePath) => {
   } catch (error) {
     const fileError = error as { code?: string };
     if (fileError.code !== 'ENOENT') {
-      console.error('Error reading file:', error);
+      console.error('Error reading file:', errorKind(error));
     }
     return { file: '', filePath: expandedPath, error, found: false };
   }
@@ -6938,7 +6939,7 @@ ipcMain.handle('panel-files:open-default', async (event, requested: unknown) => 
     if (!(await confirmSystemHandlerOpen(event, resolvedPath))) return;
   }
   const error = await shell.openPath(resolvedPath);
-  if (error) console.error('Error opening a panel file in its default app:', error);
+  if (error) console.error('A panel file did not open in its default app');
 });
 
 ipcMain.handle('panel-files:watch', async (event, payload: unknown) => {
@@ -7783,7 +7784,7 @@ ipcMain.handle('write-file', async (event, filePath: unknown, content: unknown) 
     await writeFileWithinRoots(expandedPath, content, allowedFileRoots(workingDirForSender(event)));
     return true;
   } catch (error) {
-    console.error('Error writing to file:', error);
+    console.error('Error writing to file:', errorKind(error));
     return false;
   }
 });
@@ -7796,7 +7797,7 @@ ipcMain.handle('ensure-directory', async (_event, dirPath) => {
     await fs.mkdir(expandedPath, { recursive: true });
     return true;
   } catch (error) {
-    console.error('Error creating directory:', error);
+    console.error('Error creating directory:', errorKind(error));
     return false;
   }
 });
@@ -7819,7 +7820,7 @@ ipcMain.handle('list-files', async (_event, dirPath, extension) => {
     ) {
       return [];
     }
-    console.error('Error listing files:', error);
+    console.error('Error listing files:', errorKind(error));
     return [];
   }
 });
@@ -7838,7 +7839,7 @@ ipcMain.handle('delete-file', async (_event, filePath: string) => {
     await fs.unlink(resolvedPath);
     return true;
   } catch (error) {
-    console.error('Error deleting file:', error);
+    console.error('Error deleting file:', errorKind(error));
     return false;
   }
 });
@@ -7867,7 +7868,7 @@ ipcMain.handle('delete-directory', async (_event, dirPath: string) => {
     await fs.rm(resolvedPath, { recursive: true, force: true });
     return true;
   } catch (error) {
-    console.error('Error deleting directory:', error);
+    console.error('Error deleting directory:', errorKind(error));
     return false;
   }
 });
@@ -7931,7 +7932,7 @@ ipcMain.handle(
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Failed to save the diagnostics bundle.';
-      log.error('Failed to save diagnostics bundle:', error);
+      log.error('Failed to save diagnostics bundle:', errorKind(error));
       return { canceled: false, error: message };
     }
   }
@@ -8005,7 +8006,8 @@ ipcMain.handle('registry:fetch', () =>
   fetchRegistryWithLastGood({
     url: REGISTRY_URL,
     cachePath: registryCachePath(),
-    onWriteError: (err) => log.warn('Could not write the last-good registry cache:', err),
+    onWriteError: (err) =>
+      log.warn('Could not write the last-good registry cache:', errorKind(err)),
   })
 );
 
@@ -8343,7 +8345,7 @@ type TerminalSession = RegisteredTerminalSession & {
 };
 
 const terminalSessions = new TerminalSessionRegistry<TerminalSession>((error) =>
-  log.warn('[terminal] failed to dispose session:', error)
+  log.warn('[terminal] failed to dispose session:', errorKind(error))
 );
 let nodePtyModule: NodePtyModule | null | undefined;
 let nodePtyLoading: Promise<NodePtyModule | null> | undefined;
@@ -8484,7 +8486,7 @@ function ensureSpawnHelperExecutable(): void {
       fsSync.chmodSync(helper, (mode & 0o7777) | 0o755);
       log.warn(`[terminal] restored the executable bit on ${helper}`);
     } catch (error) {
-      log.error(`[terminal] could not make ${helper} executable:`, error);
+      log.error(`[terminal] could not make ${helper} executable:`, errorKind(error));
     }
   }
 }
@@ -8510,7 +8512,7 @@ async function loadNodePty(): Promise<NodePtyModule | null> {
       try {
         ensureSpawnHelperExecutable();
       } catch (error) {
-        log.warn('[terminal] could not check the node-pty spawn helper:', error);
+        log.warn('[terminal] could not check the node-pty spawn helper:', errorKind(error));
       }
       return module;
     }
@@ -8738,7 +8740,7 @@ function registerCliInstallHandlers() {
     try {
       bundled = getBiorouterCliBinaryPath(app);
     } catch (e) {
-      log.warn('[cli:status] bundled CLI not found:', (e as Error).message);
+      log.warn('[cli:status] bundled CLI not found:', errorKind(e));
       bundled = null;
     }
     const probe = await runProbe(process.platform === 'win32' ? 'where' : 'which', ['biorouter']);
@@ -9362,7 +9364,7 @@ function registerGlobalKey(id: CommandId, run: () => void) {
     }
     log.warn(`[Main] Another app has the key for ${id}: ${accelerator}`);
   } catch (error) {
-    log.warn(`[Main] Could not register the key for ${id}:`, error);
+    log.warn(`[Main] Could not register the key for ${id}:`, errorKind(error));
   }
 }
 
@@ -9383,7 +9385,7 @@ function ensureDeepLinkHandler() {
       `[Main] biorouter:// was claimed by another app; reclaim ${reclaimed ? 'ok' : 'failed'}`
     );
   } catch (error) {
-    log.warn('[Main] Could not verify biorouter:// handler registration:', error);
+    log.warn('[Main] Could not verify biorouter:// handler registration:', errorKind(error));
   }
 }
 
@@ -9746,7 +9748,7 @@ async function appMain() {
       try {
         setupAutoUpdater();
       } catch (error) {
-        log.error('Error setting up auto-updater:', error);
+        log.error('Error setting up auto-updater:', errorKind(error));
       }
     }
   }, STARTUP_UPDATER_SETUP_DELAY_MS);
@@ -9761,7 +9763,8 @@ async function appMain() {
     fetchRegistryWithLastGood({
       url: REGISTRY_URL,
       cachePath: registryCachePath(),
-      onWriteError: (err) => log.warn('Could not write the last-good registry cache:', err),
+      onWriteError: (err) =>
+        log.warn('Could not write the last-good registry cache:', errorKind(err)),
       signal,
     })
   );
@@ -10092,7 +10095,9 @@ async function appMain() {
       // Remove any HTML tags for security
       const sanitizeText = (text: string) => text.replace(/<[^>]*>/g, '');
 
-      console.log('NOTIFY', data);
+      console.log(
+        `Showing a notification (title ${data.title.length} characters, body ${data.body.length})`
+      );
       const notification = new Notification({
         title: sanitizeText(data.title),
         body: sanitizeText(data.body),
@@ -10112,7 +10117,7 @@ async function appMain() {
 
       notification.show();
     } catch (error) {
-      console.error('Error showing notification:', error);
+      console.error('Error showing notification:', errorKind(error));
     }
   });
 
@@ -10137,7 +10142,7 @@ async function appMain() {
       // Log the sanitized message
       log.info('from renderer:', logMessage);
     } catch (error) {
-      console.error('Error logging info:', error);
+      console.error('Error logging info:', errorKind(error));
     }
   });
 
@@ -10214,7 +10219,7 @@ async function appMain() {
 
       return text;
     } catch (error) {
-      console.error('Error fetching metadata:', error);
+      console.error('Error fetching metadata:', errorKind(error));
       throw error;
     }
   });
@@ -10226,7 +10231,7 @@ async function appMain() {
       const window = BrowserWindow.fromWebContents(event.sender);
       if (window) await openExternalBrowserNavigation(window, url);
     } catch (error) {
-      console.error('Error opening URL in browser:', error);
+      console.error('Error opening URL in browser:', errorKind(error));
     }
   });
 
@@ -10315,10 +10320,10 @@ async function appMain() {
 
       const err = await shell.openPath(expanded);
       // shell.openPath returns an empty string on success, error message on failure
-      if (err) console.error('Error opening directory in explorer:', err);
+      if (err) console.error('The folder did not open in the file manager');
       return !err;
     } catch (error) {
-      console.error('Error opening directory in explorer:', error);
+      console.error('Error opening directory in explorer:', errorKind(error));
       return false;
     }
   });
@@ -10391,7 +10396,7 @@ async function appMain() {
       await shell.openExternal(pathToFileURL(artifactFile).href);
       return { ok: true };
     } catch (error) {
-      console.error('Error opening artifact in browser:', error);
+      console.error('Error opening artifact in browser:', errorKind(error));
       return { ok: false };
     }
   };
@@ -10449,7 +10454,7 @@ async function getAllowList(): Promise<string[]> {
     console.log(`Fetched ${commands.length} allowed extension commands`);
     return commands;
   } else {
-    console.error('Invalid YAML structure:', parsedYaml);
+    console.error('The list of allowed extensions does not have the expected structure');
     return [];
   }
 }
@@ -10489,7 +10494,7 @@ app.on('will-quit', async () => {
     } catch (error) {
       console.error(
         `[Main] Failed to stop power save blocker ${blockerId} for window ${windowId}:`,
-        error
+        errorKind(error)
       );
     }
   }
@@ -10530,7 +10535,7 @@ app.on('will-quit', async () => {
         );
       }
     } catch (err) {
-      console.error('[Main] Error while cleaning up temp directory contents:', err);
+      console.error('[Main] Error while cleaning up temp directory contents:', errorKind(err));
     }
   } catch (error) {
     if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') {
@@ -10538,7 +10543,7 @@ app.on('will-quit', async () => {
     } else {
       console.error(
         '[Main] Failed to clean up pasted images temp directory during "will-quit":',
-        error
+        errorKind(error)
       );
     }
   }

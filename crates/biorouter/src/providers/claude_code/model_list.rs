@@ -189,10 +189,7 @@ impl ListingTarget {
                 }
             }
             Conversation::Refused { subtype, error } => {
-                tracing::info!(
-                    subtype = %subtype,
-                    "Claude Code answered neither model request: {error}"
-                );
+                tracing::info!(subtype = %subtype, "Claude Code answered neither model request");
                 ReaderOutcome::Failed(format!(
                     "the CLI answered both model requests with `{subtype}`: {error}"
                 ))
@@ -273,8 +270,8 @@ where
         None => return Conversation::Closed,
         Some(Answer::Success(Some(rows))) => return Conversation::Listed(rows),
         Some(Answer::Success(None)) => {}
-        Some(Answer::Error { subtype, error }) => {
-            tracing::debug!(subtype = %subtype, "Claude Code refused `initialize`: {error}");
+        Some(Answer::Error { subtype, .. }) => {
+            tracing::debug!(subtype = %subtype, "Claude Code refused `initialize`");
         }
     }
 
@@ -670,5 +667,31 @@ mod tests {
         };
         assert_eq!(catalog_rows(&rows).len(), 4);
         assert_eq!(cli.await.unwrap(), ["initialize", "list_models"]);
+    }
+
+    /// A refusal's text is the CLI's own and can name the account.
+    #[test]
+    fn a_refused_request_is_logged_by_its_subtype() {
+        crate::test_tracing::unmarked_after(&["Claude Code refused `initialize`"], async {
+            let (ours, theirs) = tokio::io::duplex(64 * 1024);
+            let cli = tokio::spawn(async move {
+                let (read, mut write) = tokio::io::split(theirs);
+                let mut requests = BufReader::new(read).lines();
+                for _ in 0..2 {
+                    let line = requests.next_line().await.unwrap().unwrap();
+                    let request: Value = serde_json::from_str(&line).unwrap();
+                    let id = &request["request_id"];
+                    let reply = format!(
+                        r#"{{"type":"control_response","response":{{"subtype":"error","request_id":{id},"error":"zebraword"}}}}"#
+                    );
+                    write.write_all(reply.as_bytes()).await.unwrap();
+                    write.write_all(b"\n").await.unwrap();
+                }
+            });
+            let (read, mut write) = tokio::io::split(ours);
+            let answer = converse(&mut write, &mut BufReader::new(read).lines()).await;
+            assert!(matches!(answer, Conversation::Refused { .. }));
+            cli.await.unwrap();
+        });
     }
 }

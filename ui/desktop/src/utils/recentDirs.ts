@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
+import { errorKind } from './logText';
 
 const MAX_RECENT_DIRS = 10;
 
@@ -49,7 +50,7 @@ export function loadRecentDirs(): string[] {
       return validDirs;
     }
   } catch (error) {
-    console.error('Error loading recent directories:', error);
+    console.error('Error loading recent directories:', errorKind(error));
   }
   return [];
 }
@@ -85,6 +86,6 @@ export function addRecentDir(dir: string): void {
 
     fs.writeFileSync(getRecentDirsFile(), JSON.stringify({ dirs }, null, 2));
   } catch (error) {
-    console.error('Error saving recent directory:', error);
+    console.error('Error saving recent directory:', errorKind(error));
   }
 }

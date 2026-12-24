@@ -41,6 +41,14 @@ function run(expression: string, frame: FakeFrame): unknown {
   return new Function('document', 'globalThis', `return ${expression};`)(frame.doc, frame.realm);
 }
 
+/** The globals an isolated world of the frame has. */
+const realmOf = (doc: Document): Record<string, unknown> => ({
+  document: doc,
+  MutationObserver,
+  getComputedStyle: window.getComputedStyle.bind(window),
+  setTimeout: window.setTimeout.bind(window),
+});
+
 class FakeCdp implements PictureCdp {
   readonly frameSessions = new Map<string, string>();
   readonly frames = new Map<string, FakeFrame>();
@@ -55,7 +63,7 @@ class FakeCdp implements PictureCdp {
   private next = 1;
 
   add(frame: Omit<FakeFrame, 'realm'>): FakeFrame {
-    const full = { ...frame, realm: {} };
+    const full = { ...frame, realm: realmOf(frame.doc) };
     this.frames.set(frame.id, full);
     if (frame.session) this.frameSessions.set(frame.id, frame.session);
     return full;
@@ -67,6 +75,24 @@ class FakeCdp implements PictureCdp {
     return {
       frame: { id: root.id, url: root.url },
       childFrames: children.map((child) => this.tree(child.id)),
+    };
+  }
+
+  /** The closed shadow roots of the page, which only the debugger sees. */
+  readonly closed = new Map<Element, ShadowRoot>();
+
+  private pierced(node: Node): unknown {
+    const id = this.next++;
+    if (node.nodeType === 1) this.nodes.set(id, node as Element);
+    const shut = this.closed.get(node as Element);
+    return {
+      backendNodeId: id,
+      nodeType: node.nodeType,
+      nodeName: node.nodeName,
+      children: [...node.childNodes].map((child) => this.pierced(child)),
+      shadowRoots: shut
+        ? [{ ...(this.pierced(shut) as object), shadowRootType: 'closed' }]
+        : undefined,
     };
   }
 
@@ -106,6 +132,13 @@ class FakeCdp implements PictureCdp {
         const frame = this.frames.get(this.worlds.get(Number(params.contextId))!)!;
         return answer({ result: { value: run(String(params.expression), frame) } });
       }
+      case 'DOM.getDocument': {
+        const root = [...this.frames.values()].find((frame) =>
+          session ? frame.session === session : !frame.parent
+        )!;
+        if (root.silent) return new Promise<T>(() => undefined);
+        return answer({ root: this.pierced(root.doc) });
+      }
       case 'DOM.getFrameOwner': {
         const frame = this.frames.get(String(params.frameId))!;
         const parent = this.frames.get(frame.parent!)!;
@@ -122,7 +155,14 @@ class FakeCdp implements PictureCdp {
       case 'Runtime.callFunctionOn': {
         const element = this.objects.get(String(params.objectId))!;
         const args = ((params.arguments as Array<{ value: unknown }>) ?? []).map((a) => a.value);
-        const fn = new Function(`return (${String(params.functionDeclaration)});`)();
+        const home = [...this.frames.values()].find(
+          (frame) => frame.doc === element.ownerDocument
+        )!;
+        const fn = new Function(
+          'document',
+          'globalThis',
+          `return (${String(params.functionDeclaration)});`
+        )(home.doc, home.realm);
         return answer({ result: { value: fn.apply(element, args) } });
       }
       case 'Page.captureScreenshot': {
@@ -222,6 +262,50 @@ describe('guardedPicture', () => {
       false
     );
     expect(cdp.frames.get('child')!.doc.querySelector('input')!.hasAttribute('style')).toBe(false);
+  });
+
+  it('shows ordinary fields a form guards with new-password, and hides a password shown as text', async () => {
+    const cdp = new FakeCdp();
+    const main = cdp.add({
+      id: 'main',
+      url: 'https://redcap.test/',
+      doc: documentWith(`
+        <label for="quality">Quality</label>
+        <input id="quality" autocomplete="new-password" value="7">
+        <label for="pw">Study word</label><input id="pw" type="password" value="invented-9">
+        <label for="pin">PIN</label><input id="pin" value="0000">
+        <div id="host"></div>
+      `),
+    });
+    // The first look remembers the password input; then a Show button turns it into text.
+    expect(run(HIDE_PROTECTED_FIELDS, main)).toBe(2);
+    run(RESTORE_PROTECTED_FIELDS, main);
+    main.doc.getElementById('pw')!.setAttribute('type', 'text');
+    const shut = main.doc.getElementById('host')!.attachShadow({ mode: 'closed' });
+    shut.innerHTML = '<input type="password" value="shut-in"><input id="grade" value="3">';
+    cdp.closed.set(main.doc.getElementById('host')!, shut);
+    let shutStyles: string[] = [];
+    const capture = cdp.send.bind(cdp);
+    cdp.send = async (method, params, session) => {
+      if (method === 'Page.captureScreenshot') {
+        shutStyles = [...shut.querySelectorAll('input')].map((el) => el.style.color);
+      }
+      return capture(method, params, session);
+    };
+    expect(await guardedPicture(cdp, open)).not.toBeNull();
+    expect(cdp.shots[0].visible.main).toBe('7');
+    expect(shutStyles).toEqual(['transparent', '']);
+    expect(shut.querySelector('input')!.hasAttribute('style')).toBe(false);
+  });
+
+  it('gives no picture when the page tree cannot be read', async () => {
+    const cdp = pageWithFields();
+    const send = cdp.send.bind(cdp);
+    cdp.send = async (method, params, session) => {
+      if (method === 'DOM.getDocument') throw new Error('no');
+      return send(method, params, session);
+    };
+    expect(await guardedPicture(cdp, open)).toBeNull();
   });
 
   it('hides a frame that does not answer, from its parent, and shows it again', async () => {

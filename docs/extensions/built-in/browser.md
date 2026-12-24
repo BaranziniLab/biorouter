@@ -54,7 +54,7 @@ Page: Request a sample  https://site-a.test/agent/form
 Tab t1, opened by Biorouter. References last until this page navigates.
 @e2 [textbox] "Full name"
 @e5 [combobox] "Country" value="Choose" options="Choose|Canada|Mexico|United States"
-@e15 [textbox] "Password" value="(hidden)"
+@e15 [textbox] "Password" [person fills this: password field, empty]
 @e17 [button] "Send request"
 ```
 
@@ -121,8 +121,9 @@ keyboard focus or raises the window.
 
 ### What the agent never does
 
-- It never types into a password, verification code or card number field, and their values
-  never appear in a snapshot or in `browser_read`. When a page needs a login, the agent asks the
+- It never types into a password, one time code, payment card or API key field, never sends keys to
+  one, and its value never appears in a snapshot, in `browser_read` or in a screenshot
+  ([how a field is judged](#protected-fields)). When a page needs a login, the agent asks the
   person to sign in in the panel. A drag never starts or ends on one either, since a drop types
   the dragged text into the field. The point where a drag presses and the point where it drops
   are checked as well, so a form named as the destination is refused when its drop point is its
@@ -131,6 +132,77 @@ keyboard focus or raises the window.
   into it.
 - It never types text that looks like a credential (a private key, a cloud key, a provider key).
 - It has no tool to run page JavaScript, read cookies or storage, or upload a file.
+
+### Protected fields
+
+A protected field is one only the person fills in. One rule decides it for typing, keys, drags,
+snapshots, page text and screenshots. It looks first at the kind of form, then at the words.
+
+1. **Signs that decide in any form.** The field is a password box now, or it was one earlier on this
+   page, so a password shown with a **Show password** button stays protected. The page masks what is
+   typed. The page marks the field for the current password, a one time code or a payment card
+   (`autocomplete`). A show or hide button belongs to it.
+2. **A sign-in, sign-up or password form, a verification step and a payment form.** Here every one-line
+   box is protected unless it is plainly something else: a user name, an email address, a name, an
+   address, a phone number, an amount, a coupon, a search or a note. So a code box is protected
+   whatever the page calls it, in a language Biorouter has no words for too. A larger text area is
+   protected only when its own name asks for a secret. A form whose heading or button sets, changes or
+   resets a PIN is a password form too, when the PIN is written in capitals or as "pin code" ("New PIN",
+   "Forgot your PIN?"). "Change pin" can be about a pin on a map or in a bone. A verification step
+   speaks of a code that was sent or that you read on your phone, asks for nothing but a code, or
+   speaks of two-factor or two-step verification, using your authenticator app or confirming who you
+   are, and it asks at most three things. A button such as **Place order** or
+   **Check out** makes a payment form only beside a price or a card. A form that asks more than three
+   things Biorouter cannot place is a data entry form, unless it has a password box with a user name or
+   a sign-in button, or takes a payment by card.
+3. **Every other form is for data entry, and is left alone.** A field is protected only when its
+   visible name as a whole asks for a password, a passcode, a person's or a device's PIN, a one time
+   code, a card number or its security code, an API key, a token or secret of a service, a private
+   key, a recovery phrase or a connection string. A note to you changes nothing: "PIN sent to your
+   phone" and "Password (type here)" ask for one, and so does "Can you share the password with me?". A
+   question about when, how often or whether does not: "Password last changed (date)". "Quality", "Pin
+   site infection", "Token number", "Participant PIN", "How often do you change your password?" and "Can
+   you share your thoughts on passwords?" are ordinary fields.
+
+The visible name is what a person or the browser reads: the label, a picture's text in it, a caption
+right after the box, or the header of its column. When only a star, "(required)" or a rule such as "At
+least 8 characters" stands beside the box, the text before that is its name. What the program calls the
+box (`pwd`, `pass1`) does not count while the box has a visible name that asks for something else.
+
+A field marked `autocomplete="new-password"` is not protected for that alone. REDCap and other
+research forms put that mark on ordinary text and number boxes to stop the browser from filling them
+in. Before 1.96.1 Biorouter took the mark as proof of a password and refused fields such as
+"Quality". Now it counts only on a box without a visible name that the page also calls a password, and,
+in a form with a password box or a card number box, on a box without a name or with one that only repeats
+("Again").
+
+A snapshot says what the person has to enter, and whether it is filled in, never the value or its
+length: `[person fills this: password field, filled]`. When the page shows the value somewhere else,
+in one piece, in groups or one character to a box, snapshots and page text show `(hidden)` there and a
+screenshot leaves it blank. A refusal calls the field by the browser's name for it, which is its label
+where it has one. For a field with no name it says "that field", or gives the point where a drag would
+have pressed or dropped. It says why, and blocks only that field; the agent fills in the rest of the
+form and lists what is left. When a page moves the text into a protected field while the
+agent types in another one, none of a filled in value lands there, and the refusal names that field.
+
+No setting, model, page or tool argument turns this off, and it is the same for private and public
+models. When the page cannot be asked about a field, the snapshot says `[value not read]` and typing
+and screenshots are refused.
+
+**What this cannot stop.**
+
+- A page that shows a secret as plain text from the start, under a name that says nothing about it and
+  outside the three kinds of form above. The same goes for a PIN, a code or a card number there whose
+  name has words Biorouter does not know as a note, such as "PIN last 4 digits", and for a question of
+  five words or more that only speaks of a secret, such as "Which password did you use for the portal
+  last year?".
+- A password in a frame from another site that was shown as text before the agent first looked.
+- A secret the page draws as a picture or from its style sheet.
+- A value of two or three characters that the page draws in pieces away from its field, or one of four or
+  five that it draws there in groups.
+- A page's own script that copies what was typed in an ordinary field.
+- A page that moves the text into a protected field in another frame while the agent types. The reply
+  says so, but only after the text is there.
 
 ## Permission
 

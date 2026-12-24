@@ -39,7 +39,8 @@ pub fn get_all_workflows_manifests() -> Result<Vec<WorkflowManifest>> {
 pub fn validate_workflow(workflow: &Workflow) -> Result<(), WorkflowValidationError> {
     service::validate(workflow).map_err(|err| {
         let message = err.to_string();
-        error!("Workflow validation failed: {}", message);
+        // The answer carries the reason, which can quote the workflow.
+        error!("Workflow validation failed");
         WorkflowValidationError {
             status: StatusCode::BAD_REQUEST,
             message,

@@ -182,6 +182,22 @@ static PATTERNS: Lazy<Vec<(&'static str, Regex)>> = Lazy::new(|| {
             "url credential",
             compile(r"(?i)\b([a-z][a-z0-9+.-]*://)[^\s/:@]+:[^\s/@]+@"),
         ),
+        // `the password is hunter2`. Only a value that is no ordinary word: "the password is
+        // required" is what a report says, and has to stay readable.
+        (
+            "credential in a sentence",
+            compile(
+                r#"(?i)\b((?:password|passcode|passphrase|pin)\s+(?:is|was)\s+["'`]?)([^\s"'`,;)]*[^\s"'`,;).!?])"#,
+            ),
+        ),
+        // `the REDCap token 0123… was sent`: 32 or 64 hex digits right after the word. Elsewhere
+        // such a value is a checksum or an id.
+        (
+            "token in a sentence",
+            compile(
+                r#"(?i)\b((?:token|(?:api|access|secret)\s+key)\s+(?:(?:is|was|of|value)\s+)?["'`(]?)(?:[0-9a-f]{64}|[0-9a-f]{32})\b"#,
+            ),
+        ),
         (
             "email address",
             compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"),
@@ -256,6 +272,99 @@ fn assignment_value_is_not_a_secret(key: &str, value: &str) -> bool {
         || (SOURCE_LOCATION_KEY.is_match(key) && LINE_REFERENCE.is_match(value))
 }
 
+/// Ordinary words that hold a credential word: author, secretion, tokenizer.
+static ORDINARY_WORD: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(
+        r"^(?:(?:co)?author(?:s|ed|ing|ship)?|[a-z]*secret(?:ions?|ory|ary|aries|ed|es|ing|omes?|agogues?)|[a-z]*tokeni[sz](?:ers?|ations?|ed?|es|ing)|passwordless)$",
+    )
+    .expect("ordinary word pattern is valid")
+});
+
+/// `insulinSecretion_rate` as insulin, secretion, rate.
+fn words_of(key: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut after_lower = false;
+    for c in key.chars() {
+        let apart = !c.is_alphanumeric();
+        if apart || (after_lower && c.is_uppercase()) {
+            words.push(String::new());
+        }
+        if !apart {
+            if let Some(word) = words.last_mut() {
+                word.extend(c.to_lowercase());
+            }
+        }
+        after_lower = c.is_lowercase();
+    }
+    words
+}
+
+/// Does this key still name a credential without the ordinary words in it? `author` and
+/// `insulin_secretion` do not; `author_token` does. `max_tokens: 4096` is a count.
+fn names_a_credential(key: &str, value: &str) -> bool {
+    const NEEDLES: &[&str] = &[
+        "secret",
+        "password",
+        "passwd",
+        "passcode",
+        "credential",
+        "auth",
+        "apikey",
+        "privatekey",
+        "accesskey",
+    ];
+    const COUNTS: &[&str] = &[
+        "tokens", "count", "counter", "limit", "budget", "usage", "max",
+    ];
+    let words = words_of(key);
+    let rest: String = words
+        .iter()
+        .filter(|word| !ORDINARY_WORD.is_match(word))
+        .map(String::as_str)
+        .collect();
+    let digits = value.trim_end_matches(['`', '.']);
+    let is_count = !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && words.iter().any(|word| COUNTS.contains(&word.as_str()));
+    NEEDLES.iter().any(|needle| rest.contains(needle)) || rest.contains("token") && !is_count
+}
+
+/// A value after "the password is" that is not a word of the sentence.
+fn is_told_secret(before: &str, value: &str) -> bool {
+    let quoted = before.ends_with(['"', '\'', '`']);
+    let length = value.chars().count();
+    !value.starts_with(SECRET_PLACEHOLDER.trim_end_matches(']'))
+        && length >= 4
+        && (quoted || value.bytes().any(|b| b.is_ascii_digit()))
+}
+
+/// Replace every match of the `credential assignment` pattern whose key names a credential and
+/// whose value is one. After a key that names none, the search goes on right behind that key, so
+/// `author:password=…` still loses its password.
+fn scrub_assignments(pattern: &Regex, text: &str) -> (String, usize) {
+    let mut out = String::with_capacity(text.len());
+    let (mut copied, mut at, mut count) = (0, 0, 0);
+    while let Some(caps) = pattern.captures_at(text, at) {
+        let (Some(whole), Some(key), Some(value)) = (caps.get(0), caps.get(1), caps.get(2)) else {
+            break;
+        };
+        if !names_a_credential(key.as_str(), value.as_str()) {
+            at = key.end();
+            continue;
+        }
+        at = whole.end();
+        if assignment_value_is_not_a_secret(key.as_str(), value.as_str()) {
+            continue;
+        }
+        out.push_str(text.get(copied..whole.start()).unwrap_or_default());
+        out.push_str(&format!("{}={SECRET_PLACEHOLDER}", key.as_str()));
+        copied = whole.end();
+        count += 1;
+    }
+    out.push_str(text.get(copied..).unwrap_or_default());
+    (out, count)
+}
+
 /// `/Users/<name>/…`, `/home/<name>/…`, `C:\Users\<name>\…`.
 ///
 /// Matched independently of whose home it is: another account's name on a
@@ -307,23 +416,30 @@ pub fn scrub(text: &str, home: Option<&Path>) -> Scrubbed {
     }
 
     for (kind, pattern) in PATTERNS.iter() {
+        // Keeps the KEY and drops the value: "GITHUB_TOKEN was empty" is the whole content of
+        // some bug reports, and a report that cannot name the setting it is about is useless.
+        if *kind == "credential assignment" {
+            let (text, count) = scrub_assignments(pattern, &out);
+            out = text;
+            if count > 0 {
+                findings.push(Finding { kind, count });
+            }
+            continue;
+        }
         let mut count = 0usize;
         out = pattern
             .replace_all(&out, |caps: &regex::Captures<'_>| {
                 // Left exactly as found, and NOT counted: a finding here would
                 // be a `disclosure` violation in `validate_issue`, which
                 // refuses the report.
-                if *kind == "credential assignment"
-                    && assignment_value_is_not_a_secret(&caps[1], &caps[2])
-                {
+                if *kind == "credential in a sentence" && !is_told_secret(&caps[1], &caps[2]) {
                     return caps[0].to_string();
                 }
                 count += 1;
                 match *kind {
-                    // Keep the KEY, drop the value: "GITHUB_TOKEN was empty" is
-                    // the whole content of some bug reports, and a report that
-                    // cannot name the setting it is about is useless.
-                    "credential assignment" => format!("{}={SECRET_PLACEHOLDER}", &caps[1]),
+                    "credential in a sentence" | "token in a sentence" => {
+                        format!("{}{SECRET_PLACEHOLDER}", &caps[1])
+                    }
                     "url credential" => format!("{}{SECRET_PLACEHOLDER}@", &caps[1]),
                     // Keep the header/flag, drop the value — same reason as
                     // `credential assignment`: a report that cannot say WHICH
@@ -499,6 +615,56 @@ mod tests {
         );
     }
 
+    /// Words that only hold a credential word are left alone, so a report about a figure, a gene
+    /// or a tokenizer reads as it was written. The other half of the table still loses its value.
+    #[test]
+    fn a_credential_word_counts_as_a_whole_part_of_a_name() {
+        for line in [
+            "author: Example-Person-2",
+            "authors: Example-Person-2",
+            "co_author=Example-Person-2",
+            "authorName: Example-Person-2",
+            "insulin_secretion: 12.5-uU",
+            "secretory_index=0.75-high",
+            "tokenizer: tiktoken-o200k",
+            "tokenization=whitespace",
+            "max_tokens: 128000",
+            "input_tokens=1204511",
+            "tokenCount: 1204511",
+            "insulinSecretion: 12.5-uU",
+            "HFTokenizer: tiktoken-o200k",
+            "the password is required",
+            "the password was rejected twice",
+            "The password is at least 8 characters",
+            "the PIN is optional",
+        ] {
+            let scrubbed = scrub(line, None);
+            assert_eq!(scrubbed.text, line, "{scrubbed:?}");
+            assert!(!scrubbed.changed(), "{scrubbed:?}");
+        }
+        for (line, secret) in [
+            ("author_token=Tr0ub4dor3xyz", "Tr0ub4dor3xyz"),
+            ("authorsecret=Tr0ub4dor3xyz", "Tr0ub4dor3xyz"),
+            ("secretEd25519Key=Tr0ub4dor3xyz", "Tr0ub4dor3xyz"),
+            ("token=48210573", "48210573"),
+            ("author:password=Tr0ub4dor3xyz", "Tr0ub4dor3xyz"),
+            ("tokenizer_api_key: Tr0ub4dor3xyz", "Tr0ub4dor3xyz"),
+            ("authorization=Tr0ub4dor3xyz", "Tr0ub4dor3xyz"),
+            ("PGPASSWORD=Tr0ub4dor3xyz", "Tr0ub4dor3xyz"),
+            ("authToken: Tr0ub4dor3xyz", "Tr0ub4dor3xyz"),
+            ("passcode: 123456", "123456"),
+            ("secretsFile: Tr0ub4dor3xyz", "Tr0ub4dor3xyz"),
+            ("the password is Tr0ub4dor3xyz.", "Tr0ub4dor3xyz"),
+            ("my PIN was 4821", "4821"),
+            ("the passphrase is \"swordfish\"", "swordfish"),
+        ] {
+            let once = scrub(line, None);
+            assert!(!once.text.contains(secret), "`{line}` survived: {once:?}");
+            let twice = scrub(&once.text, None);
+            assert!(!twice.changed(), "the second pass found more: {twice:?}");
+        }
+    }
+
     #[test]
     fn vendor_tokens_are_redacted_whole() {
         for secret in [
@@ -655,6 +821,8 @@ mod tests {
             "cloned https://wgu:hunter2@git.example.org/x",
             "mailed a@b.example.com",
             "failed to read /Users/jsmith/Desktop/cohort.csv and /home/klee/x",
+            "the REDCap token 0123456789ABCDEF0123456789ABCDEF was sent",
+            "the token is `0123456789abcdef0123456789abcdef`",
         ] {
             let once = scrub(input, home);
             assert!(once.changed(), "`{input}` should have been rewritten: {once:?}");
@@ -806,6 +974,33 @@ mod tests {
     }
 
     /// A degenerate home must not rewrite every path in the report.
+    #[test]
+    fn a_token_told_in_a_sentence_is_removed_and_a_checksum_is_not() {
+        let hex = "0123456789ABCDEF".repeat(2);
+        for (before, after) in [
+            ("the REDCap token ", " was sent"),
+            ("The token is ", "."),
+            ("my API key was \"", "\" then"),
+            ("rejected the token (", ")"),
+            ("token: ", " failed"),
+        ] {
+            for value in [hex.clone(), hex.to_lowercase(), hex.repeat(2)] {
+                let out = scrub(&format!("{before}{value}{after}"), None);
+                assert!(!out.text.contains("456789"), "{}", out.text);
+                assert!(!out.text.contains("89abcdef"), "{}", out.text);
+                assert!(out.text.contains("[redacted]"), "{}", out.text);
+                assert!(out.text.ends_with(after), "{}", out.text);
+            }
+        }
+        for text in [
+            format!("the md5 of the file is {hex}"),
+            format!("session {hex} stopped"),
+            "the token 0123456789 is too short".to_string(),
+        ] {
+            assert_eq!(scrub(&text, None).text, text);
+        }
+    }
+
     #[test]
     fn a_root_home_is_ignored() {
         let scrubbed = scrub("/etc/hosts is unreadable", Some(Path::new("/")));
