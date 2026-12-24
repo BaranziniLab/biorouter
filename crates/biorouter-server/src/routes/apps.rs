@@ -547,8 +547,8 @@ async fn app_models_are_private(cfg: &AgentConfig) -> Option<Vec<bool>> {
 ///
 /// The row's name says it only until the auto-namer titles the chat, and its
 /// external key holds the page's own client id, which a launch does not know.
-const APP_OWNER_KEY: &str = "brsdk_app";
-const APP_OWNER_VER: &str = "1";
+const APP_OWNER_KEY: &str = biorouter::privacy::next_turn::APPLICATION_MARK.0;
+const APP_OWNER_VER: &str = biorouter::privacy::next_turn::APPLICATION_MARK.1;
 
 /// Record on `session_id`'s row which application it belongs to, once.
 async fn record_app_owner(state: &AppState, session_id: &str, manifest: &Manifest) {
@@ -2522,21 +2522,15 @@ mod app_provider_bind {
         pub(super) fn tier(&self) -> ProviderTier {
             self.0.tier()
         }
-    }
 
-    /// The provider a routed turn displaced, on its way back.
-    ///
-    /// A distinct type, and not merely an [`AppProvider`], because
-    /// [`restore_bound_provider`] is the one bind that is **not** raise-checked.
-    /// Minting one is only possible through [`snapshot_for_route`], which reads
-    /// what the session is *already* running on — so a restore can never carry a
-    /// provider the session did not already have, and the exemption cannot be
-    /// borrowed by a new site to bind something else.
-    pub(super) struct RoutePrevious(AppProvider);
+        pub(super) fn model_name(&self) -> String {
+            self.0.get_model_config().model_name
+        }
 
-    impl RoutePrevious {
-        pub(super) fn name(&self) -> &str {
-            self.0.name()
+        /// Open one turn on this model. Nothing is bound: the chat keeps the
+        /// model its row names, and has it back when the turn's stream ends.
+        pub(super) async fn for_one_turn<F: std::future::Future>(&self, opening: F) -> F::Output {
+            biorouter::privacy::next_turn::on_model(self.0.clone(), opening).await
         }
     }
 
@@ -2557,6 +2551,14 @@ mod app_provider_bind {
     }
 
     impl AppBindError {
+        /// Whether the model was refused for its level, by DR-21 or by Gate A.
+        pub(super) fn is_for_the_level(&self) -> bool {
+            match self {
+                Self::TierFixed(_) => true,
+                Self::Failed(e) => e.downcast_ref::<PrivacyRefusal>().is_some(),
+            }
+        }
+
         /// What a log may say of it. The text of a failure can quote a setting or a reply.
         pub(super) fn for_log(&self) -> String {
             match self {
@@ -2584,21 +2586,19 @@ mod app_provider_bind {
         create(name, model).await.map(AppProvider)
     }
 
-    /// What this agent is running on right now, if anything.
-    pub(super) async fn currently_bound(agent: &Agent) -> Option<AppProvider> {
-        agent.provider().await.ok().map(AppProvider)
-    }
-
-    /// Snapshot the provider a routed turn is about to displace, so it can be
-    /// put back afterwards. The only way to mint a [`RoutePrevious`].
-    pub(super) async fn snapshot_for_route(agent: &Agent) -> Option<RoutePrevious> {
-        currently_bound(agent).await.map(RoutePrevious)
+    /// The model the row of this chat names, if any: what its turns run on
+    /// unless one is started on another. Never the one a route has lent to the
+    /// turn that runs right now.
+    pub(super) async fn own_model(agent: &Agent, session_id: &str) -> Option<AppProvider> {
+        let sessions = &agent.config.session_manager;
+        let row = sessions.get_session(session_id, false).await.ok()?;
+        agent.own_model(&row).await.ok().flatten().map(AppProvider)
     }
 
     /// Wrap a provider a test already holds.
     ///
     /// `#[cfg(test)]` on purpose: production code must reach [`AppProvider`]
-    /// through [`app_provider`] or [`currently_bound`], and a build-time
+    /// through [`app_provider`] or [`own_model`], and a build-time
     /// constructor taking any `Arc` would blunt the newtype into a formality.
     /// It is still not a bypass — the result can only be fed back into
     /// [`bind_app_provider`], which is the guard.
@@ -2609,8 +2609,7 @@ mod app_provider_bind {
 
     /// ⚠ PRIVATE ON PURPOSE, and the reason this module exists. This is the one
     /// place in `apps.rs` that names `Agent::update_provider`; naming it from
-    /// outside is an `E0603`. Reach it through [`bind_app_provider`] (guarded)
-    /// or [`restore_bound_provider`] (exempt, and it says why).
+    /// outside is an `E0603`. Reach it through [`bind_app_provider`].
     async fn raw_bind(
         agent: &Agent,
         provider: AppProvider,
@@ -2623,27 +2622,14 @@ mod app_provider_bind {
     /// none yet — which is the one moment DR-21 leaves open, because a session
     /// with no capability is being *created* rather than changed.
     ///
-    /// The live binding first, because it is the constructed instance and so
-    /// sees endpoint demotions a name cannot. The session ROW second, and it is
-    /// not optional: an app agent is dropped from the LRU and rebuilt with
-    /// nothing bound on every daemon restart, and `AgentManager::default_provider`
-    /// has no production setter — so after a restart this row read is the
-    /// *dominant* path, and reading only the live binding would make "wait for a
-    /// restart, then reconnect" a working escalation. That is DR-22's own
-    /// *"only on restart is not a control"* reasoning applied to this gate.
+    /// Read from the session ROW, asked of the instance it names. The row is what
+    /// every later turn runs on; the live agent may hold the model of a route
+    /// while its one turn runs, and holds nothing at all after a restart.
     ///
     /// A row that cannot be read at all reports `Some(Public)`, not `None`: the
     /// fail-safe direction is the one where an error refuses a raise rather than
     /// granting one.
     async fn established_capability(agent: &Agent, session_id: &str) -> Option<ProviderTier> {
-        // DR-33 (design §3.1): the bound MODEL's tier, unwrapped through the
-        // decision-bound wrapper. DR-21 asks whether a bind raises the
-        // provider axis; a chat the slot reads Public only because a decision
-        // model lowered it is still a chat on a private model, and reading the
-        // wrapper would make a private-to-private rebind look like a raise.
-        if let Some(bound) = agent.bound_model_provider().await {
-            return Some(bound.tier());
-        }
         let session = match agent
             .config
             .session_manager
@@ -2658,49 +2644,28 @@ mod app_provider_bind {
             .as_deref()
             .map(str::trim)
             .filter(|name| !name.is_empty())?;
-        Some(row_capability(name, session.model_config).await)
+        // DR-33 (design §3.1): the model itself, not the wrapper a decision model
+        // may have lowered. DR-21 asks whether a bind raises the provider axis; a
+        // chat that reads Public only because a decision model lowered it is
+        // still a chat on a private model.
+        if let Ok(Some(own)) = agent.own_model(&session).await {
+            return Some(own.tier());
+        }
+        Some(tier_by_name(name).await)
     }
 
-    /// The tier of the provider a session ROW names — asked of a **constructed
-    /// instance**, never of the name alone.
+    /// The tier of a provider that cannot be built, by its name alone.
     ///
-    /// The name is not good enough here, and the gap runs in the direction that
-    /// *grants* capability. `ollama`'s registry entry is
-    /// `.with_tier(ProviderTier::Private)` unconditionally while its instance
-    /// `tier()` reads the resolved base URL, so an app session created on a
-    /// **remote** ollama is genuinely Public-capable but its row reads Private
-    /// by name. `raise_needs_user_action(Private, Private)` is false, so a later
-    /// bind to a genuinely private model would have been admitted — a restart
-    /// plus a manifest edit, which is exactly the channel DR-21 closes. The row
-    /// stores `model_config` beside `provider_name` (they are written together
-    /// by the one `UPDATE` in `bind_provider_if_allowed`), so the instance can
-    /// simply be rebuilt and asked.
+    /// The name is wrong only for a provider whose tier depends on its endpoint:
+    /// `ollama`'s registry entry is Private while an instance on another machine
+    /// is Public. Those are the self-hosted ones that build without a credential,
+    /// so this is reached almost only where the name is the answer. Public for
+    /// all of them instead would strand an app on a credentialed private provider
+    /// (`versa_*`) the first time its credential cannot be read.
     ///
-    /// ⚠ Two fallbacks, in the order that keeps each one honest:
-    ///
-    ///  * If the row carries no model config, or the provider cannot be
-    ///    constructed, the name-keyed registry tier is all that is left. That is
-    ///    narrower than it sounds: the name is only wrong for providers whose
-    ///    tier is *endpoint-dependent*, and those are precisely the self-hosted
-    ///    ones that construct with no credential at all — so this fallback is
-    ///    reached almost only where the name is already the authoritative
-    ///    answer. Preferring a blanket Public here instead would strand an app
-    ///    created on a credentialed private provider (`versa_*`) the first time
-    ///    its credential is briefly unreadable.
-    ///  * An unregistered name gets `provider_is_private_for_app`'s own default,
-    ///    Public. Unknown must be the less privileged answer.
-    ///
-    /// The durable fix is to persist the bound provider's tier on the row, so
-    /// the capability a session was created with is a stored fact rather than a
-    /// re-derivation. That is a session-store schema change and squarely outside
-    /// this task; it is written down here so the next author does not have to
-    /// re-derive the reason.
-    async fn row_capability(name: &str, model: Option<ModelConfig>) -> ProviderTier {
-        if let Some(model) = model {
-            if let Ok(provider) = app_provider(name, model).await {
-                return provider.tier();
-            }
-        }
+    /// An unregistered name gets `provider_is_private_for_app`'s own default,
+    /// Public. Unknown must be the less privileged answer.
+    async fn tier_by_name(name: &str) -> ProviderTier {
         if provider_is_private_for_app(name).await {
             ProviderTier::Private
         } else {
@@ -2734,12 +2699,24 @@ mod app_provider_bind {
     /// through it is serialized upstream: an app session's binds all originate on
     /// that session's own socket loop, which handles one frame at a time, and
     /// `configure_agent` runs once before the loop starts. Closing it properly
-    /// means persisting the created-with tier on the row — the same session-store
-    /// schema change [`row_capability`] names, and outside this task.
+    /// means persisting the created-with tier on the row, a session-store schema
+    /// change outside this task.
     pub(super) async fn bind_app_provider(
         agent: &Agent,
         session_id: &str,
         provider: AppProvider,
+    ) -> Result<(), AppBindError> {
+        refuse_a_raise(agent, session_id, &provider).await?;
+        raw_bind(agent, provider, session_id)
+            .await
+            .map_err(AppBindError::Failed)
+    }
+
+    /// DR-21 on its own, for a model that is lent to one turn and never bound.
+    pub(super) async fn refuse_a_raise(
+        agent: &Agent,
+        session_id: &str,
+        provider: &AppProvider,
     ) -> Result<(), AppBindError> {
         if biorouter::privacy::privacy_tiers_enabled() {
             if let Some(current) = established_capability(agent, session_id).await {
@@ -2752,31 +2729,12 @@ mod app_provider_bind {
                 }
             }
         }
-        raw_bind(agent, provider, session_id)
-            .await
-            .map_err(AppBindError::Failed)
-    }
-
-    /// Put an app session back on the provider a routed turn displaced.
-    ///
-    /// NOT raise-checked, and that is not an escape hatch: a [`RoutePrevious`]
-    /// can only have come from [`snapshot_for_route`], i.e. from what this very
-    /// session was running on when the route was applied, so its tier IS the
-    /// session's established capability and restoring it cannot raise anything.
-    /// Refusing it instead would strand a private app session on a route's
-    /// public model for every later turn — the failure
-    /// [`restore_route_provider`] exists to prevent.
-    pub(super) async fn restore_bound_provider(
-        agent: &Agent,
-        session_id: &str,
-        previous: RoutePrevious,
-    ) -> anyhow::Result<()> {
-        raw_bind(agent, previous.0, session_id).await
+        Ok(())
     }
 }
 
-/// Configure the main agent's requested provider, falling back to the global
-/// provider so a missing app credential does not leave the agent unusable.
+/// Give the main agent its model: the one the manifest names, else the one the conversation
+/// already has when that is private, else the user's default.
 ///
 /// Issue #56, DR-21 — site (1) of three. `cfg.model` comes from the manifest,
 /// which `agent_drafter__declare_profiles` writes from tool arguments, so this
@@ -2784,50 +2742,63 @@ mod app_provider_bind {
 /// through [`app_provider_bind::bind_app_provider`], which refuses any bind that
 /// would raise a live app session's capability.
 ///
-/// ⚠ A DR-21 refusal returns immediately and does **not** fall through to the
-/// global default. A silent fallback to the public default passes every test
-/// that only checks "the private model did not bind", and is the failure mode
-/// this campaign has found four times: the caller must be able to tell a refusal
-/// from a bind that never happened.
+/// ⚠ A model refused for its level, by DR-21 or by Gate A, leaves the conversation the model it
+/// has. The default does not step in: a silent fallback to the public default passes every test
+/// that only checks "the private model did not bind", and a private default in the place of the
+/// private model a person chose is a change nobody asked for. DR-21's refusal is also returned,
+/// so that the caller can tell a refusal from a bind that never happened.
 async fn configure_main_provider(
     agent: &biorouter::agents::Agent,
     session_id: &str,
     manifest: &Manifest,
     cfg: &AgentConfig,
 ) -> Result<(), biorouter::privacy::refusal::PrivacyRefusal> {
-    let mut provider_set = false;
-    if let Some(sel) = cfg.model.as_ref() {
-        if let (Some(provider), Some(model)) = (sel.provider.as_ref(), sel.model.as_ref()) {
-            match ModelConfig::new(model) {
-                Ok(mc) => match app_provider_bind::app_provider(provider, mc).await {
-                    Ok(p) => {
-                        match app_provider_bind::bind_app_provider(agent, session_id, p).await {
-                            Ok(()) => provider_set = true,
-                            Err(app_provider_bind::AppBindError::TierFixed(refusal)) => {
-                                warn!(
-                                    event = "app_session_tier_fixed",
-                                    app = %manifest.id,
-                                    session = %session_id,
-                                    requested = %provider,
-                                    "{refusal}"
-                                );
-                                return Err(refusal);
-                            }
-                            Err(e) => {
-                                warn!(app = %manifest.id, "update_provider failed: {}", e.for_log())
-                            }
-                        }
+    use app_provider_bind::{app_provider, bind_app_provider, own_model, AppBindError};
+    let tier_fixed = |requested: &str, refusal: &biorouter::privacy::refusal::PrivacyRefusal| {
+        warn!(
+            event = "app_session_tier_fixed",
+            app = %manifest.id,
+            session = %session_id,
+            requested = %requested,
+            "{refusal}"
+        );
+    };
+    let own = own_model(agent, session_id).await;
+    let mut refused: Option<Option<biorouter::privacy::refusal::PrivacyRefusal>> = None;
+    if let Some((provider, model)) = named_model(cfg) {
+        match ModelConfig::new(model) {
+            Ok(mc) => match app_provider(provider, mc).await {
+                Ok(p) => match bind_app_provider(agent, session_id, p).await {
+                    Ok(()) => return Ok(()),
+                    Err(AppBindError::TierFixed(refusal)) => {
+                        tier_fixed(provider, &refusal);
+                        refused = Some(Some(refusal));
                     }
                     Err(e) => {
-                        warn!(app = %manifest.id, "create provider {provider} failed: {}", biorouter::logging::error_kind(&e))
+                        warn!(app = %manifest.id, "update_provider failed: {}", e.for_log());
+                        if e.is_for_the_level() {
+                            refused = Some(None);
+                        }
                     }
                 },
-                Err(e) => warn!(app = %manifest.id, "bad model config {model}: {}", e.for_log()),
-            }
+                Err(e) => {
+                    warn!(app = %manifest.id, "create provider {provider} failed: {}", biorouter::logging::error_kind(&e))
+                }
+            },
+            Err(e) => warn!(app = %manifest.id, "bad model config {model}: {}", e.for_log()),
         }
     }
-    if provider_set {
-        return Ok(());
+
+    // The conversation goes on with the model its row names. An agent built after a restart has
+    // none bound yet.
+    if let Some(own) = own.filter(|own| refused.is_some() || own.tier().is_private()) {
+        if let Err(e) = bind_app_provider(agent, session_id, own).await {
+            warn!(app = %manifest.id, "the conversation's own model was not bound: {}", e.for_log());
+        }
+        return refused.flatten().map_or(Ok(()), Err);
+    }
+    if let Some(Some(refusal)) = refused {
+        return Err(refusal);
     }
 
     let global = biorouter::config::Config::global();
@@ -2840,17 +2811,11 @@ async fn configure_main_provider(
     let Ok(mc) = ModelConfig::new(&model) else {
         return Ok(());
     };
-    match app_provider_bind::app_provider(&provider, mc).await {
-        Ok(p) => match app_provider_bind::bind_app_provider(agent, session_id, p).await {
+    match app_provider(&provider, mc).await {
+        Ok(p) => match bind_app_provider(agent, session_id, p).await {
             Ok(()) => info!(app = %manifest.id, "using global provider fallback ({provider})"),
-            Err(app_provider_bind::AppBindError::TierFixed(refusal)) => {
-                warn!(
-                    event = "app_session_tier_fixed",
-                    app = %manifest.id,
-                    session = %session_id,
-                    requested = %provider,
-                    "{refusal}"
-                );
+            Err(AppBindError::TierFixed(refusal)) => {
+                tier_fixed(&provider, &refusal);
                 return Err(refusal);
             }
             Err(e) => warn!(app = %manifest.id, "fallback update_provider failed: {}", e.for_log()),
@@ -2860,6 +2825,12 @@ async fn configure_main_provider(
         }
     }
     Ok(())
+}
+
+/// The provider and model an agent of the manifest names, when it names both.
+fn named_model(cfg: &AgentConfig) -> Option<(&str, &str)> {
+    let model = cfg.model.as_ref()?;
+    Some((model.provider.as_deref()?, model.model.as_deref()?))
 }
 
 async fn warn_invalid_model_routes(manifest: &Manifest, cfg: &AgentConfig) {
@@ -5219,7 +5190,7 @@ fn conflicting_args(
 /// a provider is constructed. It cannot see the endpoint-dependent demotions
 /// `Provider::tier()` applies to a live instance (a `versa_*` pointed off the
 /// gateway, an `ollama` pointed off this machine). Callers that hold a
-/// constructed provider must ask the instance instead — [`apply_route_for_turn`]
+/// constructed provider must ask the instance instead: [`model_of_route`]
 /// does, on the provider it just built.
 ///
 /// ⚠ The registry includes the user's own declarative providers, and
@@ -5320,206 +5291,88 @@ async fn route_start_warnings(cfg: &AgentConfig) -> Vec<(String, String)> {
     out
 }
 
-/// Switch the session provider to a named route for the *upcoming* turn, emitting
-/// a `model` frame (`ok:true`) so the UI shows which model answered — or a `model`
-/// error frame and no switch when the route is unknown / blocked / unavailable.
-/// Returns the PREVIOUS provider so the caller can restore it after the turn.
+/// The model of a named route, for the one turn that asked for it, or the reason the page is told
+/// when the route cannot answer. The turn then runs on the conversation's own model.
 ///
-/// Issue #56, DR-21. A route is a manifest pin, which the app's agent can write,
-/// so binding one could raise a LIVE app session's capability with nothing
-/// proving a human — the sequence the plan used to narrate as "Gate A allows the
-/// bind → Gate B ratchets" and never authorised. It binds through
-/// [`app_provider_bind::bind_app_provider`] like the three named sites: not
-/// because Task 41's table lists it, but because that module is now the only
-/// path to `Agent::update_provider` in this file, and carving out an unguarded
-/// exception for a manifest-authored pin would reopen the channel by hand.
-async fn apply_route_for_turn(
+/// Nothing is bound here. The model belongs to its one turn
+/// ([`app_provider_bind::AppProvider::for_one_turn`]), so there is nothing to put back when the
+/// turn ends, or when its page goes away in the middle.
+///
+/// Issue #56, DR-21. A route is a manifest pin, which the app's agent can write, so running a turn
+/// on one could raise a live app session's capability with nothing proving a human. It is refused
+/// as the three binds are.
+async fn model_of_route(
     agent: &biorouter::agents::Agent,
     session_id: &str,
     cfg: &AgentConfig,
     route_name: &str,
-    ui_bridge: &UiBridge,
-) -> Option<app_provider_bind::RoutePrevious> {
-    let (cur_provider, cur_model) = match agent.provider().await {
-        Ok(p) => (p.get_name().to_string(), p.get_model_config().model_name),
-        Err(_) => (String::new(), String::new()),
-    };
-    let (provider, model) = match resolve_route(cfg, route_name, &cur_provider, &cur_model).await {
-        Ok(pm) => pm,
-        Err(e) => {
-            ui_bridge.emit_frame(json!({"type":"model","ok":false,"route":route_name,"error":e}));
-            return None;
-        }
-    };
-    let mc = match ModelConfig::new(&model) {
-        Ok(mc) => mc,
-        Err(e) => {
-            ui_bridge.emit_frame(
-                json!({"type":"model","ok":false,"route":route_name,"error":format!("bad model \"{model}\": {e}")}),
-            );
-            return None;
-        }
-    };
-    // Snapshot the current provider to restore after the turn.
-    let prev = app_provider_bind::snapshot_for_route(agent).await;
-    match app_provider_bind::app_provider(&provider, mc).await {
-        Ok(p) => {
-            // Issue #56. `resolve_route` above asked the name-keyed registry
-            // tier, which is all it has. THIS is the constructed instance, and
-            // `Provider::tier()` on it is the authoritative answer: it sees the
-            // endpoint the provider actually resolved, so a `versa_*` or an
-            // `ollama` pointed off the gateway / off this machine reads Public
-            // here even though its registry entry says Private. Re-ask before
-            // binding, or §3.7 is enforced against a name rather than a
-            // destination.
-            if app_has_sensitive_source(cfg) && !p.tier().is_private() {
-                ui_bridge.emit_frame(json!({
-                    "type":"model","ok":false,"route":route_name,
-                    "error": format!(
-                        "route \"{route_name}\" resolves to \"{provider}\", which is not a private \
-                         model as configured; blocked because this app holds a sensitive data source"
-                    ),
-                }));
-                return None;
-            }
-            match app_provider_bind::bind_app_provider(agent, session_id, p).await {
-                Ok(()) => {
-                    ui_bridge.emit_frame(
-                        json!({"type":"model","ok":true,"route":route_name,"provider":provider,"model":model}),
-                    );
-                    prev
-                }
-                // DR-21: refused, and said out loud on the same frame a blocked
-                // route already uses — not swallowed into a `warn!` the page
-                // never sees, and not retried on another rung.
-                Err(app_provider_bind::AppBindError::TierFixed(refusal)) => {
-                    warn!(
-                        event = "app_session_tier_fixed",
-                        session = %session_id,
-                        route = %route_name,
-                        "{refusal}"
-                    );
-                    ui_bridge.emit_frame(json!({
-                        "type":"model","ok":false,"route":route_name,
-                        "error": refusal.to_string(),
-                    }));
-                    None
-                }
-                Err(e) => {
-                    warn!(
-                        "route {route_name}: update_provider failed: {}",
-                        e.for_log()
-                    );
-                    None
-                }
-            }
-        }
-        Err(e) => {
-            ui_bridge.emit_frame(
-                json!({"type":"model","ok":false,"route":route_name,"error":format!("provider \"{provider}\" unavailable: {e}")}),
-            );
-            None
-        }
+) -> Result<app_provider_bind::AppProvider, String> {
+    let own = app_provider_bind::own_model(agent, session_id).await;
+    let (own_provider, own_model) = own
+        .map(|own| (own.name().to_string(), own.model_name()))
+        .unwrap_or_default();
+    let (provider, model) = resolve_route(cfg, route_name, &own_provider, &own_model).await?;
+    let config = ModelConfig::new(&model).map_err(|e| format!("bad model \"{model}\": {e}"))?;
+    let lent = app_provider_bind::app_provider(&provider, config)
+        .await
+        .map_err(|e| format!("provider \"{provider}\" unavailable: {e}"))?;
+    // Issue #56. `resolve_route` above asked the name-keyed registry tier, which is all it has.
+    // THIS is the constructed instance, and `Provider::tier()` on it is the authoritative answer:
+    // it sees the endpoint the provider actually resolved, so a `versa_*` or an `ollama` pointed
+    // off the gateway / off this machine reads Public here even though its registry entry says
+    // Private.
+    if app_has_sensitive_source(cfg) && !lent.tier().is_private() {
+        return Err(format!(
+            "route \"{route_name}\" resolves to \"{provider}\", which is not a private model as \
+             configured; blocked because this app holds a sensitive data source"
+        ));
     }
-}
-
-/// Issue #56 (§9.3 H4). Put the session back on its pre-route provider after a
-/// routed turn — and say so when the barrier will not let it.
-///
-/// The restore used to be a bare `update_provider` call whose `Result` was
-/// thrown away with `let _ =`, and that discard became a trap the moment Gate B
-/// landed. A route pinned to a private model on a PUBLIC app session is a legal
-/// bind (Gate A only refuses the other direction), the turn then runs under a
-/// private provider, and Gate B's ratchet writes `privacy_tier = 'private'`.
-/// The restore of the public `prev` is now a public provider on a private row —
-/// exactly what Gate A exists to refuse. Discarded, that left the app session
-/// silently pinned to the route's provider for every later turn, with the user
-/// never told and no test that only checks the tier able to notice.
-///
-/// So: attempt it, and on a refusal LEAVE the route provider bound (the only
-/// safe outcome — the session's contents are private now), tell the page once,
-/// and log under a stable event name. Design §6.4 lists this transient switch as
-/// something that "does not raise" the classification; it is precisely what
-/// makes it ratchet, and this is the honest consequence rather than a pretence
-/// that it did not happen.
-///
-/// Issue #56, DR-21: this is the one bind in the app runtime that is **not**
-/// raise-checked, and [`app_provider_bind::restore_bound_provider`]'s doc says
-/// why — a [`app_provider_bind::RoutePrevious`] can only carry what this session
-/// was already running on, so putting it back cannot raise anything, while
-/// refusing it would strand the session on the route's model permanently.
-async fn restore_route_provider(
-    agent: &biorouter::agents::Agent,
-    session_id: &str,
-    prev: app_provider_bind::RoutePrevious,
-    ui_bridge: &UiBridge,
-) {
-    let previous = prev.name().to_string();
-    let Err(e) = app_provider_bind::restore_bound_provider(agent, session_id, prev).await else {
-        return;
-    };
-    if e.downcast_ref::<biorouter::privacy::refusal::PrivacyRefusal>()
-        .is_some()
-    {
+    if let Err(e) = app_provider_bind::refuse_a_raise(agent, session_id, &lent).await {
         warn!(
-            event = "app_route_restore_refused",
+            event = "app_session_tier_fixed",
             session = %session_id,
-            previous = %previous,
-            "this chat became private during a routed turn, so it stays on the route's model"
+            route = %route_name,
+            "{}", e.for_log()
         );
-        // `emit_frame` is the RAW send — unlike `UiBridge::emit` it stamps
-        // neither `type` nor `v`, so this envelope is built by hand. `v` is the
-        // shared `CATALOG_VERSION` rather than a literal `1`: the two agree
-        // today, and a literal would silently disagree the day the catalog
-        // bumps, leaving an SDK to feature-detect against a stale version.
-        //
-        // `timeoutMs: 0` is deliberate. `applyNotify` in `sdk.ts` defaults to
-        // 4000 ms, and a notice saying the chat is permanently on a different
-        // model is not something to show for four seconds — 0 is the SDK's
-        // sticky/click-to-dismiss shape.
-        ui_bridge.emit_frame(json!({
-            "type":"ui","cmd":"notify","level":"warn",
-            "message": format!(
-                "This chat is now private, so it cannot be switched back to \"{previous}\", \
-                 which is a public model. It stays on the route's private model."
-            ),
-            "timeoutMs": 0,
-            "v": CATALOG_VERSION,
-        }));
-        return;
+        return Err(e.to_string());
     }
-    warn!(
-        event = "app_route_restore_failed",
-        session = %session_id,
-        previous = %previous,
-        "restoring the pre-route model failed: {e}"
-    );
+    let row = agent
+        .config
+        .session_manager
+        .get_session(session_id, false)
+        .await
+        .map_err(|e| format!("the conversation cannot be read: {e}"))?;
+    if biorouter::privacy::privacy_tiers_enabled()
+        && row.privacy_tier.is_private()
+        && !lent.tier().is_private()
+    {
+        return Err(format!(
+            "This conversation holds private text, so its own model answered, not \"{route_name}\"."
+        ));
+    }
+    Ok(lent)
 }
 
-/// Build the `model_status` reply from the session's current provider/model.
+/// Build the `model_status` reply from the conversation's own model, which is not the one a route
+/// has lent to the turn that runs right now.
 /// Deep llamacpp status (download/context) is out of scope (design §3.4): `detail`
 /// is just the provider name so the shape is stable for the SDK.
-async fn model_status_frame(agent: &biorouter::agents::Agent) -> serde_json::Value {
-    match agent.provider().await {
-        Ok(p) => {
-            let provider = p.get_name().to_string();
-            let model = p.get_model_config().model_name;
-            json!({
-                "type":"model_status",
-                "provider": provider,
-                "model": model,
-                "ready": true,
-                "detail": provider,
-            })
-        }
-        Err(_) => json!({
-            "type":"model_status",
-            "provider":"",
-            "model":"",
-            "ready": false,
-            "detail":"no provider configured",
-        }),
-    }
+async fn model_status_frame(
+    agent: &biorouter::agents::Agent,
+    session_id: &str,
+) -> serde_json::Value {
+    let own = app_provider_bind::own_model(agent, session_id).await;
+    let ready = own.is_some();
+    let (provider, model) = own
+        .map(|own| (own.name().to_string(), own.model_name()))
+        .unwrap_or_default();
+    json!({
+        "type":"model_status",
+        "provider": provider,
+        "model": model,
+        "ready": ready,
+        "detail": if ready { provider.as_str() } else { "no provider configured" },
+    })
 }
 
 // ─────────────────────────────── br.kb ──────────────────────────────────────
@@ -7243,7 +7096,8 @@ async fn handle_agent_socket_inner(
                                     .await;
                                 }
                                 Ok(ClientFrame::ModelStatus) => {
-                                    ui_bridge.emit_frame(model_status_frame(&agent).await);
+                                    ui_bridge
+                                        .emit_frame(model_status_frame(&agent, &session_id).await);
                                 }
                                 Ok(f) => break f,
                                 Err(_) => {}
@@ -7265,10 +7119,8 @@ async fn handle_agent_socket_inner(
             }
         };
 
-        // A per-turn model route (design §3.4) may swap the provider for THIS
-        // turn only; the switch happens just before `reply` (after the PII gate)
-        // and the previous provider is restored afterwards.
-        let mut route_restore: Option<app_provider_bind::RoutePrevious> = None;
+        // A per-turn model route (design §3.4) lends its model to THIS turn only.
+        let mut lent_model: Option<app_provider_bind::AppProvider> = None;
         let mut selected_route: Option<String> = None;
         // Which worker profile (if any) this turn targets (design §3.8). Set by the
         // Prompt / Call arms; None ⇒ the main agent.
@@ -7458,9 +7310,8 @@ async fn handle_agent_socket_inner(
                         continue;
                     }
                 }
-                // Route selection (design §3.4): remember the route; the actual
-                // provider switch happens after the PII gate, just before `reply`,
-                // so no early-`continue` can leak a switched provider.
+                // Route selection (design §3.4): remember the route; its model is
+                // looked up after the PII gate, just before `reply`.
                 selected_route = route
                     .as_deref()
                     .map(str::trim)
@@ -7504,7 +7355,7 @@ async fn handle_agent_socket_inner(
                 continue;
             }
             ClientFrame::ModelStatus => {
-                ui_bridge.emit_frame(model_status_frame(&agent).await);
+                ui_bridge.emit_frame(model_status_frame(&agent, &session_id).await);
                 continue;
             }
             // Handled between turns (inner dispatch loop) / inline; stray here.
@@ -7544,14 +7395,14 @@ async fn handle_agent_socket_inner(
                     durable,
                     &ui_bridge,
                     // R5: the app's own model is what an unpinned profile
-                    // inherits. `Agent::provider` can refuse under Gate B', in
-                    // which case there is nothing to inherit and the global
-                    // fallback stands.
+                    // inherits, the one its row names.
                     //
                     // Read once, when this profile's worker is BUILT — the
                     // `worker_agents` guard above means a later `/model` switch
                     // does not reach a worker that already exists.
-                    app_provider_bind::currently_bound(&agent).await.as_ref(),
+                    app_provider_bind::own_model(&agent, &session_id)
+                        .await
+                        .as_ref(),
                 )
                 .await
                 {
@@ -7636,18 +7487,25 @@ async fn handle_agent_socket_inner(
             turn_message = turn_message.with_image(img.data, img.mime_type);
         }
 
-        // Apply the selected model route now (design §3.4) — past the PII gate, so
-        // the switch is never left dangling by an early `continue`. Restored after
-        // the reply loop. Per-turn routes are a MAIN-agent surface; a worker turn
-        // runs on its own configured provider and ignores `route`.
-        if agent_stamp.is_none() {
-            if let Some(route_name) = selected_route.as_deref() {
-                if let Some(cfg) = manifest.agent.as_ref() {
-                    route_restore =
-                        apply_route_for_turn(&agent, &session_id, cfg, route_name, &ui_bridge)
-                            .await;
-                }
-            }
+        // The model of the selected route (design §3.4), past the PII gate. Per-turn
+        // routes are a MAIN-agent surface; a worker turn runs on its own configured
+        // provider and ignores `route`.
+        if let (None, Some(route), Some(cfg)) =
+            (stamp, selected_route.as_deref(), manifest.agent.as_ref())
+        {
+            ui_bridge.emit_frame(
+                match model_of_route(&agent, &session_id, cfg, route).await {
+                    Ok(lent) => {
+                        let frame = json!({
+                            "type":"model","ok":true,"route":route,
+                            "provider":lent.name(),"model":lent.model_name(),
+                        });
+                        lent_model = Some(lent);
+                        frame
+                    }
+                    Err(why) => json!({"type":"model","ok":false,"route":route,"error":why}),
+                },
+            );
         }
 
         // Bound the agent's tool-calling loop (guardrail against runaway loops;
@@ -7694,10 +7552,13 @@ async fn handle_agent_socket_inner(
                 reasoning_effort: None,
             };
             let cancel = retired.child_token();
-            let mut stream = match turn_agent
-                .reply(turn_message.clone(), session_config, Some(cancel.clone()))
-                .await
-            {
+            let opening =
+                turn_agent.reply(turn_message.clone(), session_config, Some(cancel.clone()));
+            let opened = match lent_model.as_ref() {
+                Some(lent) => lent.for_one_turn(opening).await,
+                None => opening.await,
+            };
+            let mut stream = match opened {
                 Ok(stream) => stream,
                 Err(error) => {
                     let _ = send_json(
@@ -7770,7 +7631,10 @@ async fn handle_agent_socket_inner(
                                 // before it keeps the old one until the page
                                 // reloads. Re-binding live workers on a model
                                 // switch is a separate change.
-                                main_provider: app_provider_bind::currently_bound(&agent).await,
+                                main_provider: match lent_model.clone() {
+                                    Some(lent) => Some(lent),
+                                    None => app_provider_bind::own_model(&agent, &session_id).await,
+                                },
                                 client_id: client_id.as_deref(),
                                 durable,
                                 request: &req,
@@ -7879,7 +7743,7 @@ async fn handle_agent_socket_inner(
                                 .await;
                             }
                             Ok(ClientFrame::ModelStatus) => {
-                                ui_bridge.emit_frame(model_status_frame(&agent).await);
+                                ui_bridge.emit_frame(model_status_frame(&agent, &session_id).await);
                             }
                             _ => handle_midturn_frame(&t, &ui_bridge, &cancel, &mut queued),
                         }
@@ -8133,14 +7997,6 @@ async fn handle_agent_socket_inner(
                 stamp_agent(json!({"type":"output","valid":true,"value":value}), stamp),
             )
             .await;
-        }
-
-        // Restore the pre-route provider (design §3.4): a per-turn model route is
-        // scoped to THIS turn only, so the session returns to its default model —
-        // unless the turn just ratcheted the session private, in which case the
-        // refusal is surfaced rather than discarded (issue #56, §9.3 H4).
-        if let Some(prev) = route_restore.take() {
-            restore_route_provider(&agent, &session_id, prev, &ui_bridge).await;
         }
 
         // End-of-turn is a persistence boundary: capture any shared-state doc the
@@ -14759,17 +14615,13 @@ mod tests {
     /// process-global session store the `privacy_capability` module above has to
     /// serialise around.
     mod privacy_task24 {
-        use super::super::{
-            configure_worker_provider, provider_is_private_for_app, restore_route_provider,
-            CATALOG_VERSION,
-        };
+        use super::super::{configure_worker_provider, provider_is_private_for_app};
         use biorouter::agents::{Agent, AgentConfig as BrAgentConfig};
         use biorouter::config::permission::PermissionManager;
         use biorouter::config::BioRouterMode;
         use biorouter::privacy::{ProviderTier, SessionClassification};
         use biorouter::providers::base::Provider;
         use biorouter::session::SessionManager;
-        use biorouter_mcp::agent_drafter::control::UiBridge;
         use biorouter_mcp::agent_drafter::store::{AgentConfig, ArtifactKind, Manifest};
         use std::sync::Arc;
 
@@ -15037,95 +14889,6 @@ mod tests {
             out
         }
 
-        /// H4. A route pinned to a private model on a PUBLIC app session is a
-        /// legal bind; Gate B then ratchets the session private on that turn; and
-        /// the restore of the public `prev` is refused. That refusal used to be
-        /// discarded, leaving the session silently stuck on the route's provider
-        /// for every later turn.
-        #[tokio::test]
-        async fn a_route_that_ratchets_an_app_session_does_not_strand_it() {
-            let dir = tempfile::TempDir::new().unwrap();
-            let session_manager = Arc::new(SessionManager::new(dir.path().to_path_buf()));
-            let agent = agent_over(session_manager.clone(), dir.path());
-            let session = session_manager
-                .create_session(
-                    dir.path().to_path_buf(),
-                    "app".to_string(),
-                    biorouter::session::session_manager::SessionType::User,
-                )
-                .await
-                .unwrap();
-
-            // The app session's own model: public.
-            agent
-                .update_provider(tiered("anthropic", ProviderTier::Public), &session.id)
-                .await
-                .unwrap();
-            // Snapshotted the way `apply_route_for_turn` snapshots it. DR-21
-            // (Task 41) made this the ONLY way to mint a `RoutePrevious`, which
-            // is what keeps the un-raise-checked restore below from being an
-            // escape hatch: it can only carry what the session was already on.
-            let prev = super::super::app_provider_bind::snapshot_for_route(&agent)
-                .await
-                .expect("the pre-route provider is bound");
-
-            // The route, applied for one turn. Bound directly rather than through
-            // `apply_route_for_turn`, because this test is about the RESTORE: the
-            // sequence it pins is "session ratcheted private mid-turn, public
-            // `prev` can no longer come back", and that is Gate A's refusal, not
-            // DR-21's.
-            agent
-                .update_provider(tiered("versa_azure", ProviderTier::Private), &session.id)
-                .await
-                .unwrap();
-            // ...and the turn that ran under it ratcheted the session.
-            session_manager
-                .update(&session.id)
-                .raise_privacy(SessionClassification::Private, "turn:versa_azure")
-                .apply()
-                .await
-                .unwrap();
-
-            let bridge = UiBridge::new();
-            let (mut rx, _token) = bridge.attach();
-            restore_route_provider(&agent, &session.id, prev, &bridge).await;
-
-            let row = session_manager
-                .get_session(&session.id, false)
-                .await
-                .unwrap();
-            assert_eq!(row.privacy_tier, SessionClassification::Private);
-            assert_eq!(
-                row.provider_name.as_deref(),
-                Some("versa_azure"),
-                "restore was refused, so the route provider must remain, deliberately and not silently"
-            );
-            let frames = drain(&mut rx);
-            let notice = frames
-                .iter()
-                .find(|f| f["cmd"] == "notify")
-                .unwrap_or_else(|| panic!("the user is told: {frames:?}"));
-            assert!(
-                notice["message"]
-                    .as_str()
-                    .is_some_and(|m| m.contains("private")),
-                "the notice says why: {notice}"
-            );
-            // `emit_frame` stamps nothing, so the envelope is asserted here.
-            assert_eq!(notice["type"], "ui", "{notice}");
-            assert_eq!(
-                notice["v"],
-                serde_json::json!(CATALOG_VERSION),
-                "the notice carries the shared catalog version, not a literal: {notice}"
-            );
-            // Sticky. `applyNotify` in `sdk.ts` defaults to 4000 ms, and a
-            // notice about a permanent model change must not auto-dismiss.
-            assert_eq!(
-                notice["timeoutMs"], 0,
-                "the notice must be click-to-dismiss, not a 4-second toast: {notice}"
-            );
-        }
-
         /// Open question 26's requirement, now that DR-21 has answered it — and
         /// no longer `#[ignore]`d.
         ///
@@ -15134,7 +14897,7 @@ mod tests {
         /// something a public model can write — `configure_main_provider` and
         /// `configure_worker_provider` (the manifest's `model`, which
         /// `agent_drafter__declare_profiles` writes from tool arguments),
-        /// `apply_route_for_turn` (a manifest route pin), and
+        /// `model_of_route` (a manifest route pin), and
         /// `ClientFrame::ModelSelect` (a frame from a page whose TypeScript the
         /// model itself authored, on a route `is_public_app_get` exempts from
         /// secret-key auth entirely).
@@ -15402,8 +15165,8 @@ mod tests {
     mod privacy_dr21 {
         use super::super::app_provider_bind;
         use super::super::{
-            apply_route_for_turn, configure_agent, configure_main_provider, configure_worker_agent,
-            configure_worker_provider,
+            configure_agent, configure_main_provider, configure_worker_agent,
+            configure_worker_provider, model_of_route,
         };
         use super::privacy_capability::{lock_env_for, PRIVATE_HOST, PUBLIC_HOST};
         use super::privacy_task24::{agent_over, code_only, drain, tiered};
@@ -16224,42 +15987,69 @@ mod tests {
                     ..Default::default()
                 };
 
-                let bridge = UiBridge::new();
-                let (mut rx, _token) = bridge.attach();
-                let prev = apply_route_for_turn(&agent, &session, &cfg, "deep", &bridge).await;
-                let frames = drain(&mut rx);
+                let route = model_of_route(&agent, &session, &cfg, "deep").await;
                 let row = session_manager.get_session(&session, false).await.unwrap();
-
-                if refused {
-                    assert!(
-                        prev.is_none(),
-                        "a route that never bound has nothing to restore, and a `prev` here would \
-                         make the caller restore a provider the turn never displaced"
-                    );
-                    let frame = refusal_frame(&frames);
-                    assert_eq!(frame["route"].as_str(), Some("deep"), "{frame}");
-                    assert_eq!(
-                        agent
-                            .provider()
-                            .await
-                            .map(|p| p.get_name().to_string())
-                            .ok(),
-                        Some("anthropic".to_string())
-                    );
-                    assert_eq!(row.provider_name.as_deref(), Some("anthropic"));
-                    assert_eq!(row.privacy_tier, SessionClassification::Public);
-                } else {
-                    assert!(
-                        prev.is_some(),
-                        "a route that DID bind must hand back what it displaced, or the session \
-                         never comes off the route"
-                    );
-                    let frame = model_frame(&frames)
-                        .unwrap_or_else(|| panic!("a bound route reports itself: {frames:?}"));
-                    assert_eq!(frame["ok"].as_bool(), Some(true), "{frame}");
-                    assert_eq!(row.provider_name.as_deref(), Some("ollama"));
+                match route {
+                    Err(why) => {
+                        assert!(refused, "{why}");
+                        assert!(why.contains("private"), "{why}");
+                    }
+                    Ok(lent) => {
+                        assert!(!refused, "the route raised a live public conversation");
+                        assert_eq!(lent.model_name(), "qwen3.5:4b");
+                    }
                 }
+                // Lent or refused, the conversation keeps its own model, in its row and in
+                // the agent: there is nothing to put back after the turn.
+                assert_eq!(row.provider_name.as_deref(), Some("anthropic"));
+                assert_eq!(row.privacy_tier, SessionClassification::Public);
+                assert_eq!(agent.provider().await.unwrap().get_name(), "anthropic");
             }
+        }
+
+        /// The other direction. A conversation on a private model may lend a turn to a public
+        /// route until it holds something private; then its own model answers, and the page is
+        /// told why.
+        #[tokio::test]
+        #[serial_test::serial]
+        async fn a_public_route_is_lent_only_to_a_public_conversation() {
+            if !crate::test_sandbox::in_a_process_of_its_own() {
+                return;
+            }
+            let _warm = crate::state::AppState::new().await.unwrap();
+            let dir = tempfile::TempDir::new().unwrap();
+            let _env = lock_env_for(dir.path(), PUBLIC_HOST);
+            let session_manager = Arc::new(SessionManager::new(dir.path().to_path_buf()));
+            let agent = agent_over(session_manager.clone(), dir.path());
+            let session = session_over(&session_manager, dir.path(), "public-route").await;
+            agent
+                .update_provider(tiered("versa_azure", ProviderTier::Private), &session)
+                .await
+                .unwrap();
+            let route = ModelRoute {
+                provider: Some("ollama".to_string()),
+                model: Some("qwen3.5:4b".to_string()),
+            };
+            let cfg = AgentConfig {
+                orchestration: Orchestration {
+                    routes: [("fast".to_string(), route)].into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            assert!(model_of_route(&agent, &session, &cfg, "fast").await.is_ok());
+
+            session_manager
+                .update(&session)
+                .raise_privacy(SessionClassification::Private, "turn:versa_azure")
+                .apply()
+                .await
+                .unwrap();
+            let why = match model_of_route(&agent, &session, &cfg, "fast").await {
+                Ok(lent) => panic!("a public {} was lent", lent.model_name()),
+                Err(why) => why,
+            };
+            assert!(why.contains("holds private text"), "{why}");
         }
     }
 }

@@ -3051,6 +3051,9 @@ pub(crate) enum BoundInstall {
     Refresh,
     /// After an admitted lowering: re-fold, but never raise.
     LowerOnly,
+    /// Gate B, for a turn that was started on a model of its own and holds the
+    /// slot: this provider, until the turn ends.
+    ForTheTurn(Arc<dyn Provider>),
 }
 
 pub(crate) fn row_names_another_binding(row: &Session, bound: &dyn Provider) -> bool {
@@ -6453,6 +6456,8 @@ struct FixedProvider {
 /// The main biorouter Agent
 pub struct Agent {
     pub(super) provider: SharedProvider,
+    /// Which turns hold what is in `provider`, and what comes after them.
+    held_model: crate::agents::held_model::HeldModel,
     fixed_provider: std::sync::OnceLock<FixedProvider>,
     pub config: AgentConfig,
 
@@ -8059,6 +8064,7 @@ impl Agent {
         let turn_ceilings = Arc::clone(extension_manager.turn_ceilings());
         Self {
             provider: provider.clone(),
+            held_model: Default::default(),
             fixed_provider: std::sync::OnceLock::new(),
             config,
             extension_manager,
@@ -11565,7 +11571,33 @@ impl Agent {
     /// [`CachedClassification`] for the enumeration and which of them are
     /// asserted.
     pub(super) async fn bound_provider_unchecked(&self) -> Option<Arc<dyn Provider>> {
-        self.provider.lock().await.clone()
+        let mut slot = self.provider.lock().await;
+        self.held_model.settle(&mut slot);
+        slot.clone()
+    }
+
+    /// The model the chat's row names, unwrapped: the one its next turn runs on
+    /// unless that turn is started on another. The slot is not the place to ask
+    /// while a turn runs on a model of its own
+    /// ([`crate::privacy::next_turn::on_model`]).
+    ///
+    /// The live instance when it is the one the row names, so that a coding
+    /// agent keeps its session; else one built from the row. `Ok(None)` when the
+    /// row names none and none is bound.
+    pub async fn own_model(&self, row: &Session) -> Result<Option<Arc<dyn Provider>>> {
+        let live = {
+            let mut slot = self.provider.lock().await;
+            self.held_model.settle(&mut slot);
+            self.held_model.of_the_chat(&slot)
+        };
+        if let Some(live) = live.map(crate::providers::decision_bound::unwrap_decision_bound) {
+            if !self.credentials_refused.load(Ordering::SeqCst)
+                && !row_names_another_binding(row, live.as_ref())
+            {
+                return Ok(Some(live));
+            }
+        }
+        self.model_from_row(row).await
     }
 
     /// Issue #56 Gate B, the repair arm: re-bind the provider the session ROW
@@ -11607,8 +11639,22 @@ impl Agent {
         if self.fixed_provider.get().is_some() {
             return Ok(false);
         }
-        let Some(provider_name) = row.provider_name.clone() else {
+        let Some(provider) = self.model_from_row(row).await? else {
             return Ok(false);
+        };
+
+        if privacy_enforced && !crate::privacy::bind_allowed(provider.tier(), row.privacy_tier) {
+            return Ok(false);
+        }
+        self.install_bound_provider(Some(row), BoundInstall::Bind(provider))
+            .await;
+        Ok(true)
+    }
+
+    /// Build the provider `row` records. `Ok(None)` when it records none.
+    async fn model_from_row(&self, row: &Session) -> Result<Option<Arc<dyn Provider>>> {
+        let Some(provider_name) = row.provider_name.clone() else {
+            return Ok(None);
         };
         // A row with a `provider_name` but no `model_config` is a legacy row:
         // `update_provider` has always written both in one statement. Fall back
@@ -11636,13 +11682,7 @@ impl Agent {
         #[cfg(not(test))]
         let provider =
             crate::providers::create_from_persisted(&provider_name, model_config).await?;
-
-        if privacy_enforced && !crate::privacy::bind_allowed(provider.tier(), row.privacy_tier) {
-            return Ok(false);
-        }
-        self.install_bound_provider(Some(row), BoundInstall::Bind(provider))
-            .await;
-        Ok(true)
+        Ok(Some(provider))
     }
 
     /// DR-33: THE one production writer of the provider slot (design §2.2,
@@ -11665,6 +11705,13 @@ impl Agent {
     /// * [`BoundInstall::LowerOnly`] — after an admitted lowering save
     ///   ([`Self::lower_decision_axes`]): installs only when the result is not
     ///   more private than what is installed. Never raises.
+    /// * [`BoundInstall::ForTheTurn`]: Gate B, for a turn started on a model of
+    ///   its own: what is in the slot comes back when the turn ends, unless the
+    ///   model is the one the row names.
+    ///
+    /// While a turn holds the slot ([`crate::agents::held_model`]) a bind waits
+    /// for the end of that turn. The caller wrote the row, which every later turn
+    /// reads.
     ///
     /// Returns whether the slot changed.
     pub(crate) async fn install_bound_provider(
@@ -11676,7 +11723,10 @@ impl Agent {
             install_is_current, unwrap_decision_bound, DecisionBoundProvider,
         };
         let lower_only = matches!(install, BoundInstall::LowerOnly);
+        let binds = matches!(install, BoundInstall::Bind(_));
+        let for_the_turn = matches!(install, BoundInstall::ForTheTurn(_));
         let mut slot = self.provider.lock().await;
+        self.held_model.settle(&mut slot);
         // Lower-only re-reads the row UNDER the slot lock, so a lowering cannot
         // install axes folded from a row Gate B has since ratcheted: Gate B's
         // post-ratchet refresh takes this same lock after the raise commits, so
@@ -11705,6 +11755,13 @@ impl Agent {
         };
         let (inner, changes) = match install {
             BoundInstall::Bind(provider) => (unwrap_decision_bound(provider), true),
+            BoundInstall::ForTheTurn(provider) => {
+                let inner = unwrap_decision_bound(provider);
+                let is_there = slot
+                    .as_ref()
+                    .is_some_and(|current| install_is_current(current, &inner, &axes));
+                (inner, !is_there)
+            }
             BoundInstall::Refresh | BoundInstall::LowerOnly => {
                 let Some(current) = slot.as_ref() else {
                     return false;
@@ -11725,6 +11782,14 @@ impl Agent {
             return false;
         }
         let installed = DecisionBoundProvider::bind(inner, axes);
+        if for_the_turn {
+            // The row's own model, built again for this turn, is there to stay.
+            if row.is_none_or(|row| row_names_another_binding(row, installed.as_ref())) {
+                self.held_model.comes_back(&slot);
+            }
+        } else if binds && self.held_model.waits(&installed) {
+            return false;
+        }
         let installed_public = !installed.tier().is_private();
         self.extension_manager.computer_use.revoke();
         self.extension_manager.browser_use.revoke();
@@ -15072,6 +15137,10 @@ impl Agent {
         let mut privacy_refusal: Option<String> = None;
         // Read here, because the scope covers this opening and not the stream below.
         let public_only = crate::privacy::next_turn::is_public_only();
+        // A model this turn was started on, whatever the row names. Taken here, so a
+        // turn that is opened inside this opening does not run on it too.
+        let turn_model = crate::privacy::next_turn::take_turn_model();
+        let mut model_hold: Option<crate::agents::held_model::ModelHold> = None;
         let mut public_only_ceiling: Option<crate::privacy::CallCapability> = None;
         // The turn's own account of what it ran on: the effective binding plus
         // the POST-ratchet classification, built once below and yielded near the
@@ -15114,7 +15183,22 @@ impl Agent {
             other => other,
         };
         self.check_fixed_provider(privacy_row.as_ref())?;
+        anyhow::ensure!(
+            turn_model.is_none() || (privacy_row.is_some() && self.fixed_provider.get().is_none()),
+            "This turn cannot run on another model"
+        );
         if let Some(row) = privacy_row.as_ref() {
+            // The caller judged this model for this one turn. It is in the slot before
+            // the barrier and the ratchet below read the tier, and neither the row's
+            // model nor a repair takes its place.
+            if let Some(model) = turn_model.clone() {
+                model_hold = Some(self.held_model.hold(&self.provider).await);
+                if !row_names_another_binding(row, model.as_ref()) {
+                    self.credentials_refused.store(false, Ordering::SeqCst);
+                }
+                self.install_bound_provider(Some(row), BoundInstall::ForTheTurn(model))
+                    .await;
+            }
             // M4. The row is the standing record of what this chat runs on, and
             // until now only the PRIVACY arm below could make a turn honour it —
             // so a row rewritten by anything outside this agent's process
@@ -15150,7 +15234,11 @@ impl Agent {
             // chat runs on. The tier check that DOES belong to the switch lives
             // inside `rebind_from_row`, which is why the flag is threaded into it
             // rather than re-read there.
-            if let Some(bound) = self.bound_provider_unchecked().await {
+            let bound = match turn_model {
+                Some(_) => None,
+                None => self.bound_provider_unchecked().await,
+            };
+            if let Some(bound) = bound {
                 // T3-SH-4: or the last call was refused for its credentials, in
                 // which case the row's own binding is rebuilt so it reads the key
                 // as it is now. Same provider, same model, same tier check.
@@ -15204,7 +15292,11 @@ impl Agent {
                 .map(|provider| provider.tier())
                 .unwrap_or(ProviderTier::Public);
             if privacy_enforced && !crate::privacy::bind_allowed(bound_tier, row.privacy_tier) {
-                match self.rebind_from_row(row, privacy_enforced).await {
+                let repaired = match turn_model {
+                    Some(_) => Ok(false),
+                    None => self.rebind_from_row(row, privacy_enforced).await,
+                };
+                match repaired {
                     // 2. The row still names a provider whose tier satisfies
                     //    the classification: rebind and continue.
                     //
@@ -15225,6 +15317,11 @@ impl Agent {
                     //    the repair card can still offer the one-click fix.
                     _ => privacy_refusal = Some(crate::privacy::refusal::turn_refusal(row)),
                 }
+            }
+            // A turn of an application's chat keeps the model it starts on, whoever
+            // started it: its page and its other chats were judged by that model.
+            if model_hold.is_none() && crate::privacy::next_turn::is_of_an_application(row) {
+                model_hold = Some(self.held_model.hold(&self.provider).await);
             }
             // A turn another chat started on a reach that covers public work only
             // ends here when the model is private: the model may have been switched
@@ -15828,6 +15925,7 @@ impl Agent {
         Ok(Box::pin(async_stream::try_stream! {
             // Issue #56: the turn's ceiling lives exactly as long as this stream.
             let _turn_ceiling_held = turn_ceiling_held;
+            let _model_hold = model_hold;
             if let Some(published) = prestream_published {
                 yield published;
             }
@@ -21734,13 +21832,15 @@ impl Agent {
         // axes never lower anything.
         let row = self.binding_row(session_id).await;
         self.check_fixed_provider(row.as_ref())?;
-        self.install_bound_provider(row.as_ref(), BoundInstall::Bind(provider))
+        let installed = self
+            .install_bound_provider(row.as_ref(), BoundInstall::Bind(provider))
             .await;
         // The successful-public-bind observation above, for a private model the
         // chat's decision models lowered: the axes fold only on a row read as
         // Public (the inert rule), so an installed Public tier over a private
-        // model is itself an observation that the row is Public.
-        if tier.is_private() && crate::privacy::privacy_tiers_enabled() {
+        // model is itself an observation that the row is Public. A bind that waits
+        // for the end of a turn installed nothing, so there is nothing to observe.
+        if installed && tier.is_private() && crate::privacy::privacy_tiers_enabled() {
             if let Some(installed) = self.bound_provider_unchecked().await {
                 if !installed.tier().is_private() {
                     self.cached_classification
@@ -38891,7 +38991,7 @@ mod decision_axes_agent_tests {
     }
 
     /// The person's accepted lowering, through the one writer.
-    async fn lower(sm: &SessionManager, id: &str) {
+    pub(super) async fn lower(sm: &SessionManager, id: &str) {
         let basis = PublicBasis::new(id, BasisAuthor::Person, "test", vec![]);
         let outcome = sm
             .write_public_basis(id, BasisWrite::Set(basis), |data| {
@@ -39153,14 +39253,18 @@ mod decision_axes_agent_tests {
         let src = include_str!("agent.rs");
         let locks = src.matches(&format!("{}.provider.lock()", "self")).count();
         assert_eq!(
-            locks, 2,
-            "the slot lock is taken in exactly two places: the reader \
-             `bound_provider_unchecked` and the writer `install_bound_provider`"
+            locks, 3,
+            "the slot lock is taken in exactly three places: the readers \
+             `bound_provider_unchecked` and `own_model` and the writer `install_bound_provider`"
         );
+        // What waited for the end of a turn goes in by one more door, and it went through
+        // `install_bound_provider` before it waited.
+        let held = include_str!("held_model.rs");
+        assert_eq!(held.matches("*slot = ").count(), 1);
         assert_eq!(
             src.matches(&format!("*{} = Some(", "slot")).count(),
             1,
-            "the slot is assigned once, in `install_bound_provider`"
+            "`agent.rs` assigns the slot once, in `install_bound_provider`"
         );
         assert_eq!(
             src.matches(&format!("*{}_provider = ", "current")).count(),

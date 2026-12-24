@@ -1574,9 +1574,11 @@ deliberately no builder setter that accepts `Public`.
 - A private MCP call from a public-capability session — Gate C refuses, so there is no "it
   happened, now ratchet" path.
 - Reading a public session into a private one. Upward flow is safe.
-- Application Drafter's transient per-turn switch-and-restore in `apply_route_for_turn`: it writes
-  `provider_name` twice per turn, but the ratchet keys on the tier of the provider a turn *runs
-  under*, not on the column changing.
+- An application's model route (`br.call({route})`). Its model is lent to one turn
+  (`privacy::next_turn::on_model`) and never written to the row: the row keeps the model the
+  conversation has, and the agent has it back when the turn's stream ends, however it ends. The
+  ratchet keys on the tier of the provider the turn *runs under*, and a route that would raise the
+  conversation's tier is refused (DR-21), so a public conversation stays public.
 
 ---
 

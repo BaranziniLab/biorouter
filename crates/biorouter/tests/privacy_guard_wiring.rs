@@ -3485,10 +3485,17 @@ fn save_checks_and_raise_comparators_read_the_bound_model_tier() {
             Some("async fn bind_chat_provider("),
             "bound_model_tier()",
         ),
+        // DR-21 asks the model the chat's row names, not the one a turn runs on. It is the
+        // language model without its wrapper, which the entry after this one holds.
         (
             "crates/biorouter-server/src/routes/apps.rs",
             Some("async fn established_capability("),
-            "bound_model_provider()",
+            "own_model(&session)",
+        ),
+        (
+            "crates/biorouter/src/agents/agent.rs",
+            Some("pub async fn own_model("),
+            "unwrap_decision_bound",
         ),
         (
             "crates/biorouter/src/agents/workspace_extension.rs",

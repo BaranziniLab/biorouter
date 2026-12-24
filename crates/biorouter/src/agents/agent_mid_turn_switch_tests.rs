@@ -56,6 +56,8 @@ struct Scripted {
     offered: StdMutex<Vec<bool>>,
     /// Per call: the newest tool result the model was shown, as text.
     seen: StdMutex<Vec<String>>,
+    /// Per call: the model in the agent's slot, read after any switch.
+    in_the_slot: StdMutex<Vec<String>>,
 }
 
 impl Scripted {
@@ -69,6 +71,7 @@ impl Scripted {
             switch: StdMutex::new(None),
             offered: StdMutex::new(Vec::new()),
             seen: StdMutex::new(Vec::new()),
+            in_the_slot: StdMutex::new(Vec::new()),
         })
     }
 
@@ -165,6 +168,9 @@ impl Provider for Scripted {
                 .iter()
                 .any(|tool| tool.name.as_ref() == PRIVATE_TOOL);
             self.offered.lock().unwrap().push(offered);
+            let slot = agent.bound_provider_unchecked().await;
+            let slot = slot.unwrap().get_name().to_string();
+            self.in_the_slot.lock().unwrap().push(slot);
         }
         self.seen.lock().unwrap().push(newest_tool_result(messages));
         let reply = self
@@ -782,4 +788,184 @@ async fn knowledge_ingest_names_no_private_base_after_a_mid_turn_switch() {
             "with no turn running, the private model is named its own bases: {named}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// A turn that holds its model (`super::held_model`)
+// ---------------------------------------------------------------------------
+
+impl Scripted {
+    fn slot(&self) -> Vec<String> {
+        self.in_the_slot.lock().unwrap().clone()
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+fn model(name: &'static str, tier: ProviderTier) -> Arc<Scripted> {
+    let hello = Message::assistant().with_text("hello");
+    Scripted::new(name, tier, vec![hello; 4])
+}
+
+impl Fixture {
+    async fn row(&self) -> Session {
+        let sessions = &self.agent.config.session_manager;
+        sessions.get_session(&self.session_id, false).await.unwrap()
+    }
+
+    async fn slot(&self) -> String {
+        let slot = self.agent.bound_provider_unchecked().await;
+        slot.unwrap().get_name().to_string()
+    }
+
+    async fn is_an_applications(&self) {
+        let (key, version) = crate::privacy::next_turn::APPLICATION_MARK;
+        let sessions = &self.agent.config.session_manager;
+        let mark = serde_json::json!("cohort-desk");
+        sessions
+            .update_extension_state(&self.session_id, key, version, |_| Ok(mark))
+            .await
+            .unwrap();
+    }
+
+    /// One turn started on `model`, the way an application starts its turns.
+    async fn turn_on(&self, model: Arc<dyn Provider>) -> Vec<String> {
+        let turn = turn_collecting_errors(self, "a question");
+        crate::privacy::next_turn::on_model(model, turn).await
+    }
+}
+
+/// The rest of an application was judged by the model its turn started on, so a switch in either
+/// direction is written to the row and reaches the agent when the turn has ended. A chat that
+/// belongs to no application is switched at once, as before.
+#[tokio::test]
+async fn a_turn_of_an_application_keeps_its_model_to_the_end() {
+    for (from, to) in [
+        (ProviderTier::Public, ProviderTier::Private),
+        (ProviderTier::Public, ProviderTier::Public),
+    ] {
+        let next = model("mid_turn_next", to);
+        for (of_an_application, during) in [(false, "mid_turn_next"), (true, "mid_turn_first")] {
+            let first = model("mid_turn_first", from);
+            let fx = fixture(first.clone()).await;
+            if of_an_application {
+                fx.is_an_applications().await;
+            }
+            first.serve(&fx.agent, &fx.session_id);
+            first.switch_on_first_call(Switch::Bind(next.clone()));
+            turn(&fx, "a question").await;
+            assert_eq!(first.slot(), [during]);
+            assert_eq!(fx.row().await.provider_name.unwrap(), "mid_turn_next");
+            assert_eq!(fx.slot().await, "mid_turn_next");
+        }
+    }
+}
+
+/// A turn on a model of its own: the slot has that model while the turn runs, the row never does,
+/// and the next turn runs on the chat's model again.
+#[tokio::test]
+async fn a_lent_model_leaves_with_its_turn() {
+    let own = model("mid_turn_own", ProviderTier::Private);
+    let lent = model("mid_turn_lent", ProviderTier::Public);
+    let fx = fixture(own.clone()).await;
+    lent.serve(&fx.agent, &fx.session_id);
+    assert_eq!(fx.turn_on(lent.clone()).await, Vec::<String>::new());
+    assert_eq!((lent.calls(), own.calls()), (1, 0));
+    assert_eq!(lent.slot(), ["mid_turn_lent"]);
+    let row = fx.row().await;
+    assert_eq!(row.provider_name.as_deref(), Some("mid_turn_own"));
+    assert_eq!(row.privacy_tier, SessionClassification::Public);
+    assert_eq!(fx.slot().await, "mid_turn_own");
+    turn(&fx, "another question").await;
+    assert_eq!((lent.calls(), own.calls()), (1, 1));
+}
+
+/// While a lent model answers, the chat's own model is still the one its row names, and a switch
+/// is what the chat has afterwards.
+#[tokio::test]
+async fn a_switch_during_a_lent_turn_is_what_comes_after() {
+    let own = model("mid_turn_own", ProviderTier::Private);
+    let lent = model("mid_turn_lent", ProviderTier::Private);
+    let next = model("mid_turn_next", ProviderTier::Private);
+    let fx = fixture(own.clone()).await;
+    lent.serve(&fx.agent, &fx.session_id);
+
+    let held = fx.agent.held_model.hold(&fx.agent.provider).await;
+    let row = fx.row().await;
+    let on_loan = BoundInstall::ForTheTurn(lent.clone());
+    fx.agent.install_bound_provider(Some(&row), on_loan).await;
+    assert_eq!(fx.slot().await, "mid_turn_lent");
+    let of_the_chat = fx.agent.own_model(&row).await.unwrap().unwrap();
+    assert_eq!(of_the_chat.get_name(), "mid_turn_own");
+    drop(held);
+    assert_eq!(fx.slot().await, "mid_turn_own");
+
+    lent.switch_on_first_call(Switch::Bind(next.clone()));
+    fx.turn_on(lent.clone()).await;
+    assert_eq!(lent.slot(), ["mid_turn_lent"]);
+    assert_eq!(fx.row().await.provider_name.unwrap(), "mid_turn_next");
+    assert_eq!(fx.slot().await, "mid_turn_next");
+}
+
+/// A page that goes away drops the turn in the middle. The chat has its model back.
+#[tokio::test]
+async fn a_dropped_turn_gives_the_model_back() {
+    let own = model("mid_turn_own", ProviderTier::Private);
+    let lent = model("mid_turn_lent", ProviderTier::Public);
+    let fx = fixture(own.clone()).await;
+    let config = SessionConfig {
+        id: fx.session_id.clone(),
+        schedule_id: None,
+        max_turns: Some(2),
+        max_tool_calls: None,
+        budget: None,
+        retry_config: None,
+        reasoning_effort: None,
+    };
+    let question = Message::user().with_text("a question");
+    let opening = fx.agent.reply(question, config, None);
+    let mut stream = crate::privacy::next_turn::on_model(lent.clone(), opening)
+        .await
+        .unwrap();
+    stream.next().await.unwrap().unwrap();
+    assert_eq!(fx.slot().await, "mid_turn_lent");
+    drop(stream);
+    assert_eq!(fx.slot().await, "mid_turn_own");
+}
+
+/// A private chat does not take a public model for a turn, and no other model answers in its
+/// place: the caller chose the model and is the one to choose again.
+#[tokio::test]
+async fn a_private_chat_refuses_a_turn_on_a_public_model() {
+    let own = model("mid_turn_own", ProviderTier::Private);
+    let lent = model("mid_turn_lent", ProviderTier::Public);
+    let fx = fixture(own.clone()).await;
+    turn(&fx, "a private question").await;
+    assert!(fx.row().await.privacy_tier.is_private());
+    fx.turn_on(lent.clone()).await;
+    assert_eq!((lent.calls(), own.calls()), (0, 1));
+    assert_eq!(fx.slot().await, "mid_turn_own");
+}
+
+/// A decision model on a public service lowers a turn's own model exactly as it lowers the
+/// chat's, so that turn does not make the chat private either.
+#[tokio::test]
+async fn a_lent_model_is_lowered_by_the_chats_decision_models() {
+    let own = model("mid_turn_own", ProviderTier::Private);
+    let lent = model("mid_turn_lent", ProviderTier::Private);
+    let fx = fixture(own.clone()).await;
+    let sessions = &fx.agent.config.session_manager;
+    super::decision_axes_agent_tests::lower(sessions, &fx.session_id).await;
+    lent.serve(&fx.agent, &fx.session_id);
+    assert_eq!(fx.turn_on(lent.clone()).await, Vec::<String>::new());
+    assert_eq!(lent.calls(), 1);
+    assert_eq!(
+        lent.offered(),
+        [false],
+        "a lowered chat has no private tools"
+    );
+    assert!(!fx.row().await.privacy_tier.is_private());
+    assert_eq!(fx.slot().await, "mid_turn_own");
 }

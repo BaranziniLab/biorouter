@@ -10,10 +10,13 @@
 //! It is a prediction, so it fails closed: no answer is "not public". The turn
 //! asks once more as it samples its model ([`public_only`]).
 
+use std::cell::RefCell;
 use std::future::Future;
+use std::sync::Arc;
 
 use super::{decision_axes, ProviderTier};
 use crate::agents::agent::{row_names_another_binding, Agent};
+use crate::providers::base::Provider;
 use crate::session::Session;
 
 /// Whether the next turn of the chat `row` describes would run with public
@@ -102,6 +105,7 @@ async fn recorded_model_is_public(provider: Option<&str>, model: Option<&str>) -
 
 tokio::task_local! {
     static PUBLIC_ONLY: ();
+    static TURN_MODEL: RefCell<Option<Arc<dyn Provider>>>;
 }
 
 /// Open a turn that may run only as a public one: `opening` is the
@@ -117,4 +121,38 @@ pub async fn public_only<F: Future>(opening: F) -> F::Output {
 /// Whether the turn being opened here may run only as a public one.
 pub(crate) fn is_public_only() -> bool {
     PUBLIC_ONLY.try_with(|()| ()).is_ok()
+}
+
+/// Open a turn that runs on `model` and on nothing else, whatever the chat's row
+/// names: `opening` is the `Agent::reply` call. The model is the turn's alone.
+/// The row keeps the one it names, and the agent has it back when the turn's
+/// stream is dropped.
+///
+/// The caller judged `model` for this turn. Gate B refuses the turn when the
+/// chat's own mark does not admit it, and puts no other model in its place.
+pub async fn on_model<F: Future>(model: Arc<dyn Provider>, opening: F) -> F::Output {
+    TURN_MODEL.scope(RefCell::new(Some(model)), opening).await
+}
+
+/// The model the turn being opened here was started on, for the one that asks
+/// first. A turn that opens another one inside its own opening does not pass it on.
+pub(crate) fn take_turn_model() -> Option<Arc<dyn Provider>> {
+    TURN_MODEL
+        .try_with(|model| model.borrow_mut().take())
+        .ok()
+        .flatten()
+}
+
+/// The mark the daemon writes on every chat of an application, in its
+/// `extension_data`: the key and the version.
+pub const APPLICATION_MARK: (&str, &str) = ("brsdk_app", "1");
+
+/// Whether `row` is a chat of an application. The model of its turn holds until
+/// the turn ends, because the page and the other chats of the application were
+/// judged by it.
+pub(crate) fn is_of_an_application(row: &Session) -> bool {
+    let (key, version) = APPLICATION_MARK;
+    row.extension_data
+        .get_extension_state(key, version)
+        .is_some()
 }
