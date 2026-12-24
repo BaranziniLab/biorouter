@@ -125,7 +125,7 @@
         <p>To install a <code>.brxt</code> file from BAAM, open Extensions, then Add or Add extension, and choose Install from file (.brxt). You can also install it in a terminal, which hides each secret as you type.</p>
 <pre><code>biorouter extension install ./my-extension.brxt
 biorouter extension configure my-extension</code></pre>
-        <p>The agent can do it for you too. When a task needs a tool you do not have, the Extension Manager finds it on BAAM and asks you to approve that exact package before anything downloads. In Autonomous mode, <a href="docs.html#vaulting-direct-request">one plain request</a> such as <code>Install biorouter-biomcp from BAAM</code> can stand in for that approval.</p>
+        <p>The agent can do it for you too. When a task needs a tool you do not have, the Extension Manager finds it on BAAM and asks you to approve that exact package before anything downloads. In Autonomous mode, <a href="docs.html#vaulting-direct-request">one plain request</a> such as <code>Install biorouter-biomcp from BAAM</code> can stand in for that approval. This works only from the desktop message box, for the first install of a public extension whose BAAM listing matches the one shipped with Biorouter, and the extension starts turned off.</p>
 
         <h2 id="custom">Add your own MCP server</h2>
         <p>Any MCP server that runs as a command on your computer (stdio) or over streamable HTTP can be added; the older SSE transport is not supported.</p>
