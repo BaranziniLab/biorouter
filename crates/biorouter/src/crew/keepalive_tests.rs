@@ -149,10 +149,10 @@ fn signed_hello(node: &str, v2: bool, capabilities: &[&str]) -> Value {
 /// `hang-before-auth` never says a word, and `hang-after-auth` only that the sign-in was taken;
 /// both leave their pid in `hung-<spawn>` ([`hung`]). `closed-early` ends as a server that closes
 /// the connection before the sign-in does, and `quota` as a bridge the workspace has no place left
-/// for. `freeze-after-N` answers N requests and then none, though it still runs. `slow-hello-N`
-/// takes N seconds to answer each `hello`. Every bridge leaves its pid in `pid-<spawn>`
-/// ([`pid_of`]). `account-<role>` knows which account asks: it offers
-/// `account_identity_v1` and answers `account.status` with that role.
+/// for. `freeze-after-N` answers N requests and then none, though it still runs, and
+/// `wait-after-N` answers N and the next ones only once a test has put `go-on` under the root.
+/// Every bridge leaves its pid in `pid-<spawn>` ([`pid_of`]). `account-<role>` knows which account
+/// asks: it offers `account_identity_v1` and answers `account.status` with that role.
 ///
 /// With `-M` the script is a sign-in's master, known by the name of its control socket, which
 /// `-O check` finds and `-O exit` ends; masters are not counted as spawns. With
@@ -310,6 +310,9 @@ while IFS= read -r line; do
     drop-at-post) case "$line" in *'"method":"run.project"'*) exit 0 ;; esac ;;
     *drop-after-*) [ "$answered" -ge "${{plan##*drop-after-}}" ] && exit 0 ;;
     freeze-after-*) [ "$answered" -ge "${{plan##*freeze-after-}}" ] && exec sleep 600 ;;
+    wait-after-*)
+      while [ "$answered" -ge "${{plan##*wait-after-}}" ] && [ -d "$root" ] && [ ! -e "$root/go-on" ]
+      do sleep 0.1; done ;;
     broker-lost-after-*)
       if [ "$answered" -ge "${{plan##*broker-lost-after-}}" ]; then
         printf '%s\n' 'Error: broker_unavailable: the workspace server closed the connection; reconnect to continue' >&2
@@ -319,7 +322,6 @@ while IFS= read -r line; do
   answered=$((answered+1))
   id=$(printf '%s\n' "$line" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
   if printf '%s\n' "$line" | grep -q '"method":"hello"'; then
-    case "$plan" in slow-hello-*) sleep "${{plan##*slow-hello-}}" ;; esac
     body='{hello}'
     case "$plan" in
       v2-then-v1) [ "$answered" -eq 1 ] && body='{hello_v2}' ;;
@@ -5905,13 +5907,15 @@ async fn a_slow_bridge_survives_a_wake() {
         tick: Duration::from_millis(200),
         ..request_finds(Duration::from_millis(300))
     };
-    let plan = ["slow-hello-4", "hang-before-auth"];
+    let plan = ["wait-after-1", "hang-before-auth"];
     let f = fixture("slow-bridge", &plan, timing).await;
     let clock = sleepy_clock(&f);
     f.manager.connect(CONNECTION_ID).await.unwrap();
     clock.sleep(Duration::from_secs(300));
     let beside = hung(&f.root, 2).await;
     assert_eq!(link_state(&f.manager), LinkState::Reconnecting);
+    // It answers now, and not after some seconds: a busy computer may need longer to dial.
+    fs::write(f.root.join("go-on"), "").unwrap();
     until(async || link_state(&f.manager) == LinkState::Connected).await;
     until(async || !runs(beside)).await;
     assert!(runs(pid_of(&f.root, 1)));
