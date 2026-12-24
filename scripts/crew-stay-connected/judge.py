@@ -440,9 +440,14 @@ def _idle(record, against):
 
 def _offline(record, _):
     checks = Checks()
+    # A service that tries nothing costs nothing. The gaps make 4 tries for each server in 10 minutes.
+    dials = record["dials"]
+    checks.add("it kept trying the 10 servers", len(dials) >= 30, f"{len(dials)} dials", "at least 30")
     checks.add("processor time", record["core_percent"] < 0.3, f"{record['core_percent']} % of a core", "under 0.3 %")
     checks.add("ssh at any moment", record["most_ssh"] <= 12, record["most_ssh"], "at most 12")
-    checks.add("ssh younger than 10 s", record["most_young_ssh"] <= 4, record["most_young_ssh"], "at most 4")
+    # By the time each ssh wrote down when it began. A busy computer may write that a little late.
+    young = max((sum(1 for one in dials if when - 9.5 < one <= when) for when in dials), default=0)
+    checks.add("ssh younger than 10 s", young <= 4, young, "at most 4")
     return checks
 
 

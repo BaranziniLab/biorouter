@@ -324,9 +324,10 @@ SPEED = {
         (more(["read_s"], 4.6), "longest wait"), (put(["read_s"], []), "longest wait")]),
     "idle": (lambda: speed("idle", up=["connected"] * 5, bytes_per_s=300.0, core_percent=0.1), [
         (put(["up", 2], "disconnected"), "stayed connected"), (put(["bytes_per_s"], 2000.0), "traffic")]),
-    "offline": (lambda: speed("offline", core_percent=0.1, most_ssh=12, most_young_ssh=4), [
+    "offline": (lambda: speed("offline", core_percent=0.1, most_ssh=12, dials=[T + n // 4 * 10 + n % 4 / 2 for n in range(40)]), [
+        (put(["dials"], []), "kept trying"),
         (put(["core_percent"], 0.3), "processor time"), (put(["most_ssh"], 13), "any moment"),
-        (put(["most_young_ssh"], 5), "younger")]),
+        (more(["dials"], T + 31), "younger")]),
 }
 
 

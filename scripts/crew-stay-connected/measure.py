@@ -65,6 +65,15 @@ class Bench:
                 "institution_id": "ucsf", "preparation_id": prepared["preparation_id"]}))
             service.crew("connections", "save", str(saved))
 
+    def connected_before(self, service):
+        """As if each saved workspace had been connected once: only those are tried after a start. The
+        service must be stopped. No address answers, so what the workspace is pinned to does not matter."""
+        registry = service.root / "config/crew/connections.json"
+        saved = json.loads(registry.read_text())
+        for one in saved["connections"]:
+            one["node_id"] = token_hex(32)
+        registry.write_text(json.dumps(saved))
+
     def press_connect(self, service):
         """Connect pressed on every workspace at once. The dials hang until ssh gives up, 30 s later."""
         def press(one):
@@ -127,6 +136,7 @@ def service_start(bench):
     for press in bench.press_connect(ten):
         press.join()
     ten.stop()
+    bench.connected_before(ten)
     first_answer_ms(none), first_answer_ms(ten)  # the first of each reads cold files
     none_ms, ten_ms = [], []
     for number in range(bench.runs):  # in turn, so that a busy minute falls on both
@@ -261,24 +271,22 @@ def frozen_read(bench):
 
 
 def _follow(service, seconds, every=0.25):
-    """Processor time of the service and its ssh, and how many ssh ran, by age."""
-    seen, most, most_young, counted, ages = {}, 0, 0, {}, {}
+    """Processor time of the service and its ssh, and how many ssh ran."""
+    seen, most, counted = {}, 0, {}
     start_cpu, began = cpu_seconds(service.pid), time.time()
     while time.time() - began < seconds:
         now = time.time()
         alive = [pid for pid, name in children_of(service.pid) if name == "ssh"]
         for pid in alive:
-            ages.setdefault(pid, now)
             if int(now) != seen.get(pid):  # an ssh's own time, read once a second while it lives
                 seen[pid], counted[pid] = int(now), cpu_seconds(pid)
         most = max(most, len(alive))
-        most_young = max(most_young, sum(1 for pid in alive if now - ages[pid] < 10))
         time.sleep(max(0, every - (time.time() - now)))
     spent = time.time() - began
     used = cpu_seconds(service.pid) - start_cpu
     return {"seconds": round(spent, 1), "service_cpu_s": round(used, 3), "ssh_cpu_s": round(sum(counted.values()), 3),
             "core_percent": round((used + sum(counted.values())) / spent * 100, 3), "most_ssh": most,
-            "most_young_ssh": most_young, "ssh_seen": len(ages)}
+            "ssh_seen": len(counted)}
 
 
 def idle(bench):
@@ -302,10 +310,11 @@ def offline(bench):
     for press in bench.press_connect(service):
         press.join()
     service.stop()
+    bench.connected_before(service)
     service.start()
     began = len(service.dials())
     seen = _follow(service, 600 * bench.scale)
-    bench.record.update(seen, dials=sum(1 for one in service.dials()[began:] if one[2] == "bridge"))
+    bench.record.update(seen, dials=[one[0] for one in service.dials()[began:] if one[2] == "bridge"])
 
 
 MEASURES = {"service-start": service_start, "requests": requests, "frozen-read": frozen_read, "idle": idle,
