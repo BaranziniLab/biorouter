@@ -18,10 +18,18 @@ if [ -f "$dir/block-$cmd" ]; then
   # `wait` returns at once for a trapped signal; a bare `sleep 1` holds the trap until it ends.
   while :; do sleep 1 & wait $!; done
 fi
-# How long a read takes, and which one when it is not every one.
-if [ "$cmd" = is ] && [ -f "$dir/slow" ]; then
-  read -r time only < "$dir/slow" || :
-  [ "${only:-$last}" = "$last" ] && sleep "$time"
+# Time passes on the clock of the test, by as many seconds as this says (`move_clock`).
+pass() {
+  echo "$1" > "$dir/passed.new"
+  mv "$dir/passed.new" "$dir/passed"
+  while [ -f "$dir/passed" ]; do sleep 0.01; done
+}
+if [ "$cmd" = is ] && [ -f "$dir/hangs" ] && grep -qxF -- "$last" "$dir/hangs"; then
+  while :; do pass 1; done
+fi
+if [ "$cmd" = is ] && [ -f "$dir/takes" ]; then
+  read -r seconds < "$dir/takes" || :
+  pass "$seconds"
 fi
 if [ "$cmd" = is ] && [ -f "$dir/unread" ] && grep -qxF -- "$last" "$dir/unread"; then
   echo '{"version":"2.6","ok":false,"command":"is","error":{"code":"STALE_REF","message":"gone"}}'
@@ -56,6 +64,23 @@ struct Fixture {
     dir: tempfile::TempDir,
     probe: Arc<Stub>,
     runtime: SessionRuntime,
+    /// How long the last call took on the clock of the test.
+    took: Duration,
+}
+
+/// Moves the stopped clock by the time that the stand-in engine says has passed.
+async fn move_clock(engine: &Path) -> ! {
+    let passed = engine.join("passed");
+    loop {
+        if let Ok(seconds) = std::fs::read_to_string(&passed) {
+            let seconds = seconds.trim().parse().unwrap();
+            tokio::time::advance(Duration::from_secs(seconds)).await;
+            std::fs::remove_file(&passed).unwrap();
+        }
+        // While a blocking task runs, tokio does not move a stopped clock by itself.
+        let pause = || std::thread::sleep(Duration::from_millis(5));
+        tokio::task::spawn_blocking(pause).await.unwrap();
+    }
 }
 
 fn envelope(command: &str, data: Value) -> String {
@@ -162,6 +187,7 @@ impl Fixture {
             dir,
             probe,
             runtime,
+            took: Duration::ZERO,
         }
     }
 
@@ -198,6 +224,8 @@ impl Fixture {
         self.call_in("chat", "task-1", tool, arguments, grant).await
     }
 
+    /// The clock stands still during a call, but for the time that the stand-in engine says has
+    /// passed: no limit runs out because the computer is busy.
     async fn call_in(
         &mut self,
         chat: &str,
@@ -206,16 +234,17 @@ impl Fixture {
         arguments: Value,
         grant: Grant,
     ) -> Result<CallToolResult, ErrorData> {
-        self.runtime
-            .call(
-                chat,
-                generation,
-                tool,
-                arguments,
-                grant,
-                CancellationToken::new(),
-            )
-            .await
+        let engine = self.engine();
+        let cancel = CancellationToken::new();
+        tokio::time::pause();
+        let start = Instant::now();
+        let done = tokio::select! {
+            done = self.runtime.call(chat, generation, tool, arguments, grant, cancel) => done,
+            never = move_clock(&engine) => never,
+        };
+        self.took = start.elapsed();
+        tokio::time::resume();
+        done
     }
 
     async fn observe(&mut self, app: &str) {
@@ -1425,6 +1454,16 @@ async fn every_reference_that_was_asked_about_before_a_key_still_is() {
     }
 }
 
+/// An app with a password box at each of `passwords`, seen once, where every read takes 16 seconds:
+/// two of them take longer than the time limit of a key.
+async fn slow_app(platform: Platform, passwords: &[usize]) -> Fixture {
+    let mut fx = Fixture::new(platform);
+    fx.set("snapshot", &boxes("s1", "w1", passwords, &[], "Ready"));
+    fx.observe("TextEdit").await;
+    fx.engine_file("takes", "16");
+    fx
+}
+
 /// All the questions before one key have one time limit. When it is over before every reference that
 /// has to be asked about was, no key goes. After that the key goes without the other questions.
 #[tokio::test]
@@ -1432,44 +1471,43 @@ async fn a_key_waits_a_limited_time_and_is_not_sent_unchecked() {
     let nobody = "@s9:e999";
     let slow = Some(guard::SLOW_CHECK_REFUSAL);
     for platform in [Platform::MacOs, Platform::Windows] {
-        let mut fx = Fixture::new(platform);
-        fx.set("snapshot", &boxes("s1", "w1", &[4], &[], "Ready"));
-        fx.observe("TextEdit").await;
-        fx.runtime.key_check = Duration::ZERO;
-        let (refusal, asked, _) = press(&mut fx, "@s1:e4").await;
-        assert_eq!(refusal.as_deref(), slow, "{platform:?}");
-        assert!(asked.is_empty(), "{asked:?}");
+        // There is no time left to ask about the third box.
+        let mut fx = slow_app(platform, &[4, 5, 6]).await;
+        for focused in [nobody, "@s1:e6"] {
+            let (refusal, asked, _) = press(&mut fx, focused).await;
+            assert_eq!(refusal.as_deref(), slow, "{platform:?}");
+            assert_eq!(asked, ["@s1:e4", "@s1:e5"]);
+        }
 
-        // Every read takes longer than the limit. One without an answer may have been cut off.
-        fx.runtime.key_check = Duration::from_millis(500);
-        fx.engine_file("slow", "0.6");
-        fx.engine_file("unread", "@s1:e4");
+        // The second read is the last one needed. Without an answer it may have been cut off.
+        let mut fx = slow_app(platform, &[4, 5]).await;
+        fx.engine_file("unread", "@s1:e5");
         let (refusal, asked, _) = press(&mut fx, nobody).await;
         assert_eq!(refusal.as_deref(), slow, "{platform:?}");
-        assert_eq!(asked, ["@s1:e4"]);
+        assert_eq!(asked, ["@s1:e4", "@s1:e5"]);
         // An answer counts, however late it comes.
         fx.engine_file("unread", "");
-        let (refusal, ..) = press(&mut fx, "@s1:e4").await;
+        let (refusal, ..) = press(&mut fx, "@s1:e5").await;
         assert_eq!(refusal.as_deref(), HELD, "{platform:?}");
         let (_, asked, went) = press(&mut fx, nobody).await;
         assert!(went, "{platform:?}");
-        assert_eq!(asked, ["@s1:e4"]);
+        assert_eq!(asked, ["@s1:e4", "@s1:e5"]);
 
         // A second look, in which the window reads differently. macOS has to ask about the newest
         // one, and the others about both.
-        record(&mut fx, &boxes("s2", "w1", &[4], &[1], "Saved"));
+        record(&mut fx, &boxes("s2", "w1", &[4, 5], &[1], "Saved"));
         let (refusal, asked, went) = press(&mut fx, nobody).await;
         if platform == Platform::MacOs {
             assert!(went);
-            assert_eq!(asked, ["@s2:e4"]);
+            assert_eq!(asked, ["@s2:e4", "@s2:e5"]);
         } else {
             assert_eq!(refusal.as_deref(), slow);
-            assert_eq!(asked, ["@s1:e4"]);
+            assert_eq!(asked, ["@s1:e4", "@s1:e5"]);
         }
-        fx.runtime.key_check = KEY_CHECK;
+        fx.engine_file("takes", "0");
         let (_, asked, went) = press(&mut fx, nobody).await;
         assert!(went);
-        assert_eq!(asked.len(), 3, "{asked:?}");
+        assert_eq!(asked.len(), 5, "{asked:?}");
     }
 }
 
@@ -1477,14 +1515,9 @@ async fn a_key_waits_a_limited_time_and_is_not_sent_unchecked() {
 /// takes the rest of the time.
 #[tokio::test]
 async fn a_key_goes_when_the_last_question_it_needs_takes_the_time() {
-    let mut fx = Fixture::new(Platform::Windows);
-    for look in ["s1", "s0"] {
-        fx.set("snapshot", &boxes(look, "w1", &[4], &[], "Ready"));
-        fx.observe("TextEdit").await;
-    }
+    let mut fx = slow_app(Platform::Windows, &[4]).await;
+    record(&mut fx, &boxes("s0", "w1", &[4], &[], "Ready"));
     fx.engine_file("unread", "@s0:e4");
-    fx.engine_file("slow", "2.5 @s1:e4");
-    fx.runtime.key_check = Duration::from_secs(2);
     let (_, asked, went) = press(&mut fx, "@s9:e999").await;
     assert!(went);
     assert_eq!(asked, ["@s0:e4", "@s1:e4"]);
@@ -1493,15 +1526,18 @@ async fn a_key_goes_when_the_last_question_it_needs_takes_the_time() {
 /// A read that never ends is cut off by the time limit of the key, not by its own, which is longer.
 #[tokio::test]
 async fn a_read_that_hangs_does_not_hold_up_a_key() {
-    let mut fx = Fixture::new(Platform::Windows);
-    fx.observe("TextEdit").await;
-    fx.engine_file("block-is", "");
-    fx.runtime.key_check = Duration::from_millis(500);
-    let start = Instant::now();
-    let (refusal, asked, _) = press(&mut fx, "@s1:e2").await;
+    let mut fx = slow_app(Platform::Windows, &[4, 5, 6]).await;
+    fx.engine_file("takes", "14");
+    fx.engine_file("hangs", "@s1:e6");
+    let (refusal, asked, _) = press(&mut fx, "@s1:e6").await;
     assert_eq!(refusal.as_deref(), Some(guard::SLOW_CHECK_REFUSAL));
-    assert_eq!(asked, ["@s1:e2"]);
-    assert!(start.elapsed() < plan::OBSERVE, "{:?}", start.elapsed());
+    assert_eq!(asked, ["@s1:e4", "@s1:e5", "@s1:e6"]);
+    // The first two leave it 2 seconds, and the runner gives every command 5 more.
+    assert!(
+        fx.took < KEY_CHECK + 2 * runner::OUTER_GRACE,
+        "{:?}",
+        fx.took
+    );
 }
 
 /// A password box inside another protected field is not listed, but it can hold the keyboard.
@@ -1965,7 +2001,7 @@ async fn stop_ends_the_running_command_and_deletes_the_task_folder() {
                 .await
         })
     };
-    for _ in 0..500 {
+    for _ in 0..6000 {
         if engine.join("blocked.pid").exists() {
             break;
         }

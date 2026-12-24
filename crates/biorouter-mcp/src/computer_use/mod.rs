@@ -26,7 +26,9 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// The clock that the runner's limits read as well. Only a test can stop or move it (`test-util`).
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 /// Said when a call needs control and the person allowed looking only (AD-10). No second card
@@ -324,8 +326,6 @@ pub struct SessionRuntime {
     platform: Platform,
     executable: Option<PathBuf>,
     runs_root: Option<PathBuf>,
-    /// [`KEY_CHECK`], which a test makes shorter.
-    key_check: Duration,
 }
 
 impl Default for SessionRuntime {
@@ -337,7 +337,6 @@ impl Default for SessionRuntime {
             platform: Platform::current(),
             executable: None,
             runs_root: None,
-            key_check: KEY_CHECK,
         }
     }
 }
@@ -571,7 +570,6 @@ impl SessionRuntime {
             platform,
             executable: Some(executable),
             runs_root: Some(runs_root),
-            key_check: KEY_CHECK,
         }
     }
 
@@ -833,7 +831,7 @@ impl SessionRuntime {
             return Err(refuse_protected(guard::TOO_MANY_PASSWORDS_REFUSAL));
         }
         let (others, _) = by_box(others);
-        let until = Instant::now() + self.key_check;
+        let until = Instant::now() + KEY_CHECK;
         let mut read = HashMap::new();
         // Of each list: how many are asked about at most, and how many before any key goes.
         for (refs, limit, needed) in [
