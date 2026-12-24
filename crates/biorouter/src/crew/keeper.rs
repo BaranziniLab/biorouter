@@ -708,10 +708,11 @@ impl Record {
 
 /// At `at`, the person needed nothing but their key at `stops`. So what was refused before says
 /// nothing about their logins now, and [`allows`] says for how long it still counts for a server.
+/// A refusal since then stays: this may be written late, and another service writes too.
 fn key_worked(saved: &mut Saved, stops: &[Stop], at: u64) {
     for stop in stops {
         if let Some(login) = saved.logins.get_mut(&stop.login) {
-            login.refused_at.clear();
+            login.refused_at.retain(|refused| *refused > at);
         }
         if let Some(server) = saved.servers.get_mut(&stop.server) {
             server.key_worked_at = Some(at);

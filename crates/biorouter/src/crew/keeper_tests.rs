@@ -783,6 +783,22 @@ async fn four_refused_sign_ins_hold_a_server_until_a_key_works_there() {
     }
 }
 
+/// Another service may have written a refusal by the time this is. What the server refused after
+/// the key worked still counts.
+#[test]
+fn a_refusal_after_the_key_worked_still_counts() {
+    let mut saved = Saved::default();
+    let login = saved.logins.entry("me@lab".into()).or_default();
+    login.refused_at = vec![100, 200, 300];
+    let record = Record {
+        marks: Vec::new(),
+        at: 0,
+        fact: Fact::KeyWorked(stops(&["me@lab"]), 200),
+    };
+    record.apply(&mut saved);
+    assert_eq!(saved.logins["me@lab"].refused_at, [300]);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_dial_cut_by_a_crash_counts_as_a_silence() {
     let dir = tempfile::tempdir().unwrap();
