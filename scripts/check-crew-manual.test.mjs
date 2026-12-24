@@ -1632,6 +1632,16 @@ test('reconnect-timing: the slow gaps of a server that closes the connection are
     'reconnect-timing',
     /does not say Crew tries again "every 45 minutes"/
   );
+  assertCaught(
+    {
+      'crates/biorouter/src/crew/keeper.rs': swap(
+        'closed_delays: [Duration::from_secs(30), 2 * MINUTE,',
+        'closed_delays: [Duration::from_secs(20), 4 * MINUTE,'
+      ),
+    },
+    'reconnect-timing',
+    /does not say Crew tries again "After 20 seconds, then 4 minutes and 8 minutes later"/
+  );
 });
 
 test('source-line: the agents page quotes the source line for a work-folder file as the daemon writes it (T3-DOC-5)', () => {

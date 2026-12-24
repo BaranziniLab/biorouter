@@ -493,11 +493,12 @@ async fn closed_connections_stay_under_three_in_ten_minutes() {
     let workspaces = ["a", "b", "c", "d", "e"].map(|id| (id, &["me@lab"][..]));
     let bench = Bench::new(&workspaces);
     bench.world.set("lab", Host::Closes);
-    // By itself: 2, 4, 8, then 10 minutes, and 30 after two hours, without end.
+    // By itself: half a minute, 2, 8, then 10 minutes, and 30 after two hours, without end.
     tokio::time::sleep(DAY).await;
     let dials = bench.world.dials();
-    for (gap, wanted) in gaps(&dials).iter().zip([2, 4, 8, 10, 10]) {
-        assert!(about(*gap, wanted * MINUTE), "{gap:?}");
+    let first = [30, 120, 480, 600, 600];
+    for (gap, wanted) in gaps(&dials).iter().zip(first) {
+        assert!(about(*gap, wanted * SECOND), "{gap:?}");
     }
     let late: Vec<_> = dials.into_iter().filter(|d| d.began > 3 * HOUR).collect();
     assert!((30..60).contains(&late.len()), "{}", late.len());
@@ -512,6 +513,35 @@ async fn closed_connections_stay_under_three_in_ten_minutes() {
     }
     let closed: Vec<Duration> = bench.world.dials().iter().map(|d| d.ended).collect();
     assert_eq!(most_in(&closed, 10 * MINUTE), 3);
+}
+
+/// A server that goes down closes the connection that reaches it at that moment. The workspaces
+/// on it still come back soon after it, and none of them waits for minutes.
+#[tokio::test(start_paused = true)]
+async fn a_connection_closed_while_a_server_restarts_costs_no_long_wait() {
+    let ids = ["a", "b", "c"];
+    for seed in 0..20 {
+        let memory: Arc<dyn Store> = Bench::new(&ids.map(|id| (id, &["me@lab"][..]))).store;
+        let bench = Bench::on(memory, &ids.map(|id| (id, &["me@lab"][..])), seed);
+        minutes(5).await;
+        bench.world.set("lab", Host::Closes);
+        for id in ids {
+            bench.keeper.dropped(id);
+        }
+        bench.world.next_failure().await;
+        // It takes sign-ins again, and a little later its workspaces are started.
+        bench.world.set("lab", Host::NoBroker);
+        tokio::time::sleep(45 * SECOND).await;
+        bench.world.set("lab", Host::Works);
+        tokio::time::sleep(45 * SECOND).await;
+        for id in ids {
+            assert_eq!(
+                bench.state_of(id),
+                LinkState::Connected,
+                "seed {seed}: {id}"
+            );
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]

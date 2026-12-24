@@ -2318,13 +2318,20 @@ export function checkCrewManual(tree = repoTree()) {
     const closed = ['closed_every', 'closed_late_every'].map((field) =>
       Number(new RegExp(`\\b${field}:\\s*(\\d+) \\* MINUTE\\b`).exec(pace)?.[1] ?? 0)
     );
-    if (closed.includes(0)) {
+    const firstGaps =
+      /\bclosed_delays:\s*\[Duration::from_secs\((\d+)\), (\d+) \* MINUTE, (\d+) \* MINUTE\]/.exec(
+        pace
+      );
+    if (closed.includes(0) || !firstGaps) {
       fail('reconnect-timing', `found no Pace defaults in ${KEEPER_RS}; update this reader`);
     } else {
-      tellsEach(
-        `${KEEPER_RS}'s Pace`,
-        closed.map((minutes) => [TROUBLESHOOTING, `every ${spoken(minutes * 60)}`])
-      );
+      const [first, second, third] = firstGaps
+        .slice(1)
+        .map((figure, at) => spoken(Number(figure) * (at ? 60 : 1)));
+      tellsEach(`${KEEPER_RS}'s Pace`, [
+        [TROUBLESHOOTING, `After ${first}, then ${second} and ${third} later`],
+        ...closed.map((minutes) => [TROUBLESHOOTING, `every ${spoken(minutes * 60)}`]),
+      ]);
     }
   }
   // Crew tries for as long as the person wants the workspace connected. Every page once said that

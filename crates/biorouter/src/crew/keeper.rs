@@ -51,7 +51,8 @@ pub(super) struct Pace {
     pub(super) broker_down_every: Duration,
     pub(super) broker_down_for: Duration,
     /// The gaps after a connection the server closed before the sign-in: the first ones, the
-    /// next ones until `closed_for` is over, and the gap from then on.
+    /// next ones until `closed_for` is over, and the gap from then on. The first is short,
+    /// because a server that goes down or comes up closes connections for a moment.
     pub(super) closed_delays: [Duration; 3],
     pub(super) closed_every: Duration,
     pub(super) closed_for: Duration,
@@ -116,7 +117,7 @@ impl Default for Pace {
             late_retry_every: timing.late_retry_every,
             broker_down_every: timing.broker_down_every,
             broker_down_for: 10 * MINUTE,
-            closed_delays: [2 * MINUTE, 4 * MINUTE, 8 * MINUTE],
+            closed_delays: [Duration::from_secs(30), 2 * MINUTE, 8 * MINUTE],
             closed_every: 10 * MINUTE,
             closed_for: 2 * HOUR,
             closed_late_every: 30 * MINUTE,

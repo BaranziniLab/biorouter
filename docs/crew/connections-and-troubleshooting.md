@@ -65,7 +65,7 @@ It tries at once when your computer wakes up, when its network changes, when you
 |---|---|
 | The connection dropped, or the server cannot be reached | At once, then after 20 seconds, then 1 minute and 3 minutes later, then every 5 minutes. |
 | The workspace is stopped on the server | It tries every 30 seconds for 10 minutes, then every 5 minutes. |
-| The server closes the connection before you are signed in, Crew does not start in your server account, or your account already has as many connections to the workspace as it allows | After 2, 4 and 8 minutes, then every 10 minutes for 2 hours, then every 30 minutes. Trying more often could make the server block you. |
+| The server closes the connection before you are signed in, Crew does not start in your server account, or your account already has as many connections to the workspace as it allows | After 30 seconds, then 2 minutes and 8 minutes later, then every 10 minutes for 2 hours, then every 30 minutes. Trying more often could make the server block you. |
 
 Each wait is a little shorter or longer than that, so that a lab's computers do not all try at the same moment. These tries have no end.
 
