@@ -297,6 +297,8 @@ def upgrade(ctx):
     member.start()
     member.crew("setup", "--server", "crew-sc-server")
     ctx.record["opened"] = member.crew("open", "ws1", "--server", "crew-sc-server")
+    # What a person does next, in the app or the terminal: look at it.
+    member.signed_read(member.connections()[0]["id"])
     member.stop()
     if ctx.broken != "still-member":
         host.crew("enroll", "revoke", "@bob", "--confirm", "@bob")
