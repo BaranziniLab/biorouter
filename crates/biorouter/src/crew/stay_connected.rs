@@ -95,6 +95,9 @@ pub(super) struct Server {
     /// Refused sign-ins of every login there. A server that counts them counts by address, so a
     /// login that was edited and starts clean must not start this count again.
     pub(super) refused_at: Vec<u64>,
+    /// When a key alone was last enough there, with the person at the computer. What was refused
+    /// before that is no reason to wait for them any more.
+    pub(super) key_worked_at: Option<u64>,
     /// The address its last sign-in was answered from.
     pub(super) address: Option<IpAddr>,
 }
@@ -186,7 +189,12 @@ impl Saved {
             }
         }
         for server in self.servers.values_mut() {
-            for at in server.closed_at.iter_mut().chain(&mut server.refused_at) {
+            for at in server
+                .closed_at
+                .iter_mut()
+                .chain(&mut server.refused_at)
+                .chain(&mut server.key_worked_at)
+            {
                 *at = now.min(*at);
             }
         }

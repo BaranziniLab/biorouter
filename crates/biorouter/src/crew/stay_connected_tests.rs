@@ -415,11 +415,15 @@ fn a_mark_and_a_time_ahead_of_the_clock_are_brought_up_to_now() {
     let login = saved.logins.get_mut("lab").unwrap();
     login.refused_at = vec![8_000, 100];
     login.silent_at = Some(8_500);
-    saved.servers.entry("host".into()).or_default().closed_at = vec![8_000];
+    let server = saved.servers.entry("host".into()).or_default();
+    server.closed_at = vec![8_000];
+    server.key_worked_at = Some(8_000);
     saved.catch_up(500);
     let login = &saved.logins["lab"];
     assert_eq!(login.refused_at, vec![500, 100]);
     assert_eq!(login.silent_at, Some(500));
     assert_eq!(login.dialing, Some(500));
-    assert_eq!(saved.servers["host"].closed_at, vec![500]);
+    let server = &saved.servers["host"];
+    assert_eq!(server.closed_at, vec![500]);
+    assert_eq!(server.key_worked_at, Some(500));
 }

@@ -2095,7 +2095,7 @@ pub async fn prepare_setup_sign_in(
             "This setup isn't waiting for you to sign in.",
         ));
     }
-    let (plan, logins) = job.sign_in_plan().await?;
+    let (plan, stops) = job.sign_in_plan().await?;
     authentication::prepare_setup(
         &job.manager,
         &job.key,
@@ -2103,7 +2103,7 @@ pub async fn prepare_setup_sign_in(
         job.route.digest(),
         &job.route.ssh_target,
         plan,
-        logins,
+        stops,
         request_id,
         controller_id,
         cols,
@@ -2456,8 +2456,8 @@ impl Job {
         args
     }
     /// The sign-in for this job's server: a master at its control path, as a connection's own
-    /// sign-in is (`sign_in_args`), checked by the same preflight. With the logins it signs in to.
-    async fn sign_in_plan(&self) -> Result<(AuthenticationPlan, Vec<String>)> {
+    /// sign-in is (`sign_in_args`), checked by the same preflight. With the hosts it signs in to.
+    async fn sign_in_plan(&self) -> Result<(AuthenticationPlan, Vec<super::keeper::Stop>)> {
         let mut args = transport::login_args(
             self.route.port,
             self.route.identity_file.as_deref(),
@@ -2480,7 +2480,7 @@ impl Job {
             connection_id: self.key.clone(),
             authentication_id: uuid::Uuid::new_v4().to_string(),
         };
-        Ok((plan, hops.iter().map(ssh_policy::Hop::login).collect()))
+        Ok((plan, super::dial::stops_of(&hops)))
     }
     async fn run(
         &self,

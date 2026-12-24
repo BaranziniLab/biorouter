@@ -82,14 +82,19 @@ impl Way {
     }
 }
 
+pub(super) fn stops_of(hops: &[Hop]) -> Vec<Stop> {
+    hops.iter()
+        .map(|hop| Stop {
+            host: hop.hostname.clone(),
+            server: hop.server(),
+            login: hop.login(),
+        })
+        .collect()
+}
+
 fn route_over(hops: &[Hop], needs_sign_in: bool, over_sign_in: bool, verified: bool) -> Route {
-    let stops = hops.iter().map(|hop| Stop {
-        host: hop.hostname.clone(),
-        server: hop.server(),
-        login: hop.login(),
-    });
     Route {
-        stops: stops.collect(),
+        stops: stops_of(hops),
         needs_sign_in,
         over_sign_in,
         verified,
@@ -310,11 +315,11 @@ impl CrewManager {
         }
     }
 
-    /// The person opened a sign-in to `logins` for `id`, or typed in it: nothing is dialled over
-    /// them for this long, unless [`Self::sign_in_over`] says so sooner.
-    pub(super) fn sign_in_open(&self, id: &str, logins: &[String], for_long: Duration) {
+    /// The person opened a sign-in to `stops` for `id`, or typed in it: nothing is dialled over
+    /// their logins for this long, unless [`Self::sign_in_over`] says so sooner.
+    pub(super) fn sign_in_open(&self, id: &str, stops: &[Stop], for_long: Duration) {
         if let Some(keeper) = self.keeper.get() {
-            keeper.signing_in(id, logins.to_vec(), since_1970() + for_long);
+            keeper.signing_in(id, stops, since_1970() + for_long);
         }
     }
 
@@ -325,10 +330,10 @@ impl CrewManager {
         }
     }
 
-    /// The person signed in to `logins` with their key alone.
-    pub(super) fn key_worked(&self, logins: &[String]) {
+    /// The person signed in to `stops` with their key alone.
+    pub(super) fn key_worked(&self, stops: &[Stop]) {
         if let Some(keeper) = self.keeper.get() {
-            keeper.key_worked(logins);
+            keeper.key_worked(stops);
         }
     }
 

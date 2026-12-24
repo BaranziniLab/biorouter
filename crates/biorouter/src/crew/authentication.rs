@@ -27,6 +27,7 @@
 //! Nothing the broker returns can change the code this computer shows: a process in the bridge
 //! path can relay, drop or fake every answer here, which can only mislead this screen. To have
 //! its own key bound it would need a key whose 80-bit code equals the one shown here.
+use super::keeper::Stop;
 use super::server_label::{own_alias_for_login, OwnAlias};
 use super::{
     hex, institution, manager, refusal, safe_atom, transport, unhex, AuthenticationPlan,
@@ -208,8 +209,8 @@ struct AuthSession {
     binding: Mutex<Vec<u8>>,
     adopted: Arc<AtomicBool>,
     plan: AuthenticationPlan,
-    /// The logins on the way there, which nothing else is dialled over meanwhile.
-    logins: Vec<String>,
+    /// The way there. Nothing else is dialled over its logins meanwhile.
+    stops: Vec<Stop>,
     created: Instant,
     /// When it was opened, or last typed in.
     used: Mutex<SystemTime>,
@@ -305,7 +306,7 @@ pub async fn prepare(
     let manager = manager()?;
     let _turn = manager.take_over(connection);
     let _lifecycle = manager.connection_guard(connection).await?;
-    let (plan, logins) = manager.sign_in_plan(connection).await?;
+    let (plan, stops) = manager.sign_in_plan(connection).await?;
     let plan = foreground_plan(plan);
     let binding = binding(connection).await?;
     // A finished sign-in that ended, or that does not carry this connection any more, is of no
@@ -330,7 +331,7 @@ pub async fn prepare(
                     && *session.binding.lock().unwrap() == binding,
                 "Authentication request changed; use a fresh request ID"
             );
-            manager.sign_in_open(connection, &session.logins, ATTACH_WITHIN);
+            manager.sign_in_open(connection, &session.stops, ATTACH_WITHIN);
             return Ok(session.info.clone());
         }
         ensure!(session.info.connection_id != connection, "This connection already has an authentication controller; close it before opening another");
@@ -353,7 +354,7 @@ pub async fn prepare(
             binding: Mutex::new(binding),
             adopted: Arc::new(AtomicBool::new(false)),
             plan,
-            logins: logins.clone(),
+            stops: stops.clone(),
             created: Instant::now(),
             used: Mutex::new(SystemTime::now()),
             typed: AtomicBool::new(false),
@@ -363,7 +364,7 @@ pub async fn prepare(
             purpose: Purpose::Connection,
         }),
     );
-    manager.sign_in_open(connection, &logins, ATTACH_WITHIN);
+    manager.sign_in_open(connection, &stops, ATTACH_WITHIN);
     Ok(info)
 }
 /// Prepare the terminal sign-in a setup job waits for (design OW-9), under the same rules as a
@@ -383,7 +384,7 @@ pub(super) async fn prepare_setup(
     route: Vec<u8>,
     target: &str,
     plan: AuthenticationPlan,
-    logins: Vec<String>,
+    stops: Vec<Stop>,
     request: &str,
     controller: &str,
     cols: u16,
@@ -429,7 +430,7 @@ pub(super) async fn prepare_setup(
                     && matches!(&session.purpose, Purpose::Setup { job_id: job, route: bound, .. } if job == job_id && *bound == route),
                 "Authentication request changed; use a fresh request ID"
             );
-            manager.sign_in_open(key, &session.logins, ATTACH_WITHIN);
+            manager.sign_in_open(key, &session.stops, ATTACH_WITHIN);
             return Ok(session.info.clone());
         }
         ensure!(
@@ -455,7 +456,7 @@ pub(super) async fn prepare_setup(
             binding: Mutex::new(route.clone()),
             adopted: Arc::new(AtomicBool::new(false)),
             plan,
-            logins: logins.clone(),
+            stops: stops.clone(),
             created: Instant::now(),
             used: Mutex::new(SystemTime::now()),
             typed: AtomicBool::new(false),
@@ -469,7 +470,7 @@ pub(super) async fn prepare_setup(
             },
         }),
     );
-    manager.sign_in_open(key, &logins, ATTACH_WITHIN);
+    manager.sign_in_open(key, &stops, ATTACH_WITHIN);
     Ok(info)
 }
 /// End the setup masters adopted at `key` whose job signed in to another route than
@@ -638,7 +639,7 @@ pub async fn attach(id: &str, controller: &str) -> Result<mpsc::Receiver<Termina
     *session.runtime.lock().unwrap() = Some(runtime);
     *started = true;
     *session.used.lock().unwrap() = SystemTime::now();
-    manager.sign_in_open(&connection, &session.logins, LEFT_OPEN_AFTER);
+    manager.sign_in_open(&connection, &session.stops, LEFT_OPEN_AFTER);
     Ok(output)
 }
 fn command(plan: &AuthenticationPlan) -> CommandBuilder {
@@ -926,7 +927,7 @@ pub fn input(id: &str, controller: &str, data: &str) -> Result<()> {
     *session.used.lock().unwrap() = SystemTime::now();
     if !session.adopted.load(Ordering::Acquire) {
         let (key, manager) = (&session.info.connection_id, session_manager(&session)?);
-        manager.sign_in_open(key, &session.logins, LEFT_OPEN_AFTER);
+        manager.sign_in_open(key, &session.stops, LEFT_OPEN_AFTER);
         // It may have ended meanwhile.
         let_go_of_logins(&manager, key);
     }
@@ -1181,7 +1182,7 @@ async fn handoff_locked(id: &str, controller: &str) -> Result<bool> {
 /// The servers took this sign-in. Where the person had nothing to type, their key was enough.
 fn note_key_worked(manager: &CrewManager, session: &AuthSession) {
     if !session.typed.load(Ordering::Acquire) {
-        manager.key_worked(&session.logins);
+        manager.key_worked(&session.stops);
     }
 }
 async fn master_ready(control: &str, target: &str, pid: u32) -> Result<bool> {
@@ -4751,7 +4752,7 @@ mod admission_tests {
                 connection_id: connection_id.clone(),
                 authentication_id: auth_id.clone(),
             },
-            logins: Vec::new(),
+            stops: Vec::new(),
             created: Instant::now(),
             used: Mutex::new(SystemTime::now()),
             typed: AtomicBool::new(false),

@@ -181,20 +181,22 @@ impl World {
     }
 }
 
+fn stops(route: &[impl AsRef<str>]) -> Vec<Stop> {
+    let stop = |login: &str| Stop {
+        host: host_of(login).into(),
+        server: host_of(login).into(),
+        login: login.into(),
+    };
+    route.iter().map(|login| stop(login.as_ref())).collect()
+}
+
 #[async_trait]
 impl Dialler for World {
     async fn route(&self, id: &str) -> Result<Route, Kind> {
         tokio::time::sleep(Duration::from_millis(20)).await;
         let route = self.routes.lock().unwrap()[id].clone();
         Ok(Route {
-            stops: route
-                .iter()
-                .map(|login| Stop {
-                    host: host_of(login).into(),
-                    server: host_of(login).into(),
-                    login: login.clone(),
-                })
-                .collect(),
+            stops: stops(&route),
             needs_sign_in: false,
             over_sign_in: false,
             verified: self.verified.load(Ordering::SeqCst),
@@ -377,14 +379,7 @@ impl Bench {
     fn person_connects(&self, id: &str, tried: &Tried) {
         let route = self.world.routes.lock().unwrap()[id].clone();
         let route = Route {
-            stops: route
-                .iter()
-                .map(|login| Stop {
-                    host: host_of(login).into(),
-                    server: host_of(login).into(),
-                    login: login.clone(),
-                })
-                .collect(),
+            stops: stops(&route),
             needs_sign_in: false,
             over_sign_in: false,
             verified: self.world.verified.load(Ordering::SeqCst),
@@ -661,6 +656,89 @@ async fn the_refused_budget_survives_a_restart() {
     let dials = bench.world.dials();
     assert_eq!(dials.len(), 3, "{dials:?}");
     assert!(dials[2].began - dials[0].ended >= DAY);
+}
+
+/// A home folder that is not always there: the server refuses the key now and then, and takes it
+/// again when the person connects. What it refused before that does not hold the workspace for the
+/// rest of the day, and the server still never sees many refusals close together.
+#[tokio::test(start_paused = true)]
+async fn a_key_that_works_again_is_tried_however_often_it_was_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut bench = Bench::on(on_disk(&dir, &["a"]), &[("a", &["me@lab"])], 1);
+    minutes(1).await;
+    let refuse_once = async |bench: &Bench| {
+        let before = bench.world.count();
+        bench.world.set("lab", Host::Refuses);
+        bench.keeper.dropped("a");
+        bench.world.until(|dials| dials.len() > before).await;
+        minutes(1).await;
+        assert_eq!(bench.world.count(), before + 1);
+        assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+        // The person connects, and the key is enough.
+        bench.world.set("lab", Host::Works);
+        bench.person_connects("a", &Tried::worked());
+        minutes(1).await;
+    };
+    for _ in 0..4 {
+        refuse_once(&bench).await;
+    }
+
+    // The next drop waits until the server can have forgotten the first of them, and nobody is
+    // told to sign in meanwhile.
+    let before = bench.world.count();
+    bench.keeper.dropped("a");
+    tokio::time::sleep(5 * SECOND).await;
+    let view = bench.keeper.view("a");
+    assert_eq!(bench.world.count(), before);
+    assert_eq!(view.state, LinkState::Reconnecting);
+    assert_ne!(view.reason, Some(LinkReason::SignInNeeded));
+    assert!(view.next_try.is_some());
+    minutes(10).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+
+    // The next start, and a fifth time the same day, need no wait.
+    bench.restart(false).await;
+    minutes(1).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+    refuse_once(&bench).await;
+    bench.keeper.dropped("a");
+    minutes(1).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+}
+
+/// Without that, the limit of the day stands for every login there, also for one that the
+/// server has refused nothing yet.
+#[tokio::test(start_paused = true)]
+async fn four_refused_sign_ins_hold_a_server_until_a_key_works_there() {
+    let workspaces: [(&str, &[&str]); 3] = [
+        ("a", &["me@lab"]),
+        ("b", &["other@lab"]),
+        ("c", &["third@lab"]),
+    ];
+    let bench = Bench::new(&workspaces);
+    bench.world.set("lab", Host::Refuses);
+    bench.choose("c", false);
+    for _ in 0..12 {
+        bench.keeper.event(By::App, About::Everything);
+        minutes(10).await;
+    }
+    assert_eq!(bench.world.count(), 4, "{:?}", bench.world.dials());
+    bench.world.set("lab", Host::Works);
+    bench.choose("c", true);
+    minutes(120).await;
+    assert_eq!(bench.world.count(), 4);
+    assert_eq!(bench.state_of("c"), LinkState::NeedsYou);
+
+    bench.person_connects("c", &Tried::worked());
+    minutes(5).await;
+    bench.keeper.dropped("c");
+    minutes(1).await;
+    assert_eq!(bench.state_of("c"), LinkState::Connected);
+    // The other two were refused twice each, and nobody has signed in to them since.
+    assert_eq!(bench.world.count(), 5);
+    for id in ["a", "b"] {
+        assert_eq!(bench.state_of(id), LinkState::NeedsYou, "{id}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -1222,8 +1300,9 @@ async fn an_open_sign_in_keeps_its_logins_free() {
     }
     minutes(30).await;
     let now = bench.keeper.state().1;
-    let lab = || vec!["me@lab".to_owned()];
-    bench.keeper.signing_in("a", lab(), now + 15 * MINUTE);
+    bench
+        .keeper
+        .signing_in("a", &stops(&["me@lab"]), now + 15 * MINUTE);
     let before = bench.world.dials();
     minutes(14).await;
     let ids: HashSet<String> = bench.world.dials()[before.len()..]
@@ -1247,8 +1326,9 @@ async fn a_sign_in_for_an_unknown_workspace_keeps_its_logins_free() {
     }
     minutes(30).await;
     let now = bench.keeper.state().1;
-    let lab = vec!["me@lab".to_owned()];
-    bench.keeper.signing_in("new", lab, now + 15 * MINUTE);
+    bench
+        .keeper
+        .signing_in("new", &stops(&["me@lab"]), now + 15 * MINUTE);
     let before = bench.world.count();
     minutes(14).await;
     let since: HashSet<String> = bench.world.dials()[before..]
@@ -1553,8 +1633,16 @@ fn check(seed: u64, dials: &[Dialled], person: &[(String, Duration)]) {
         let closed = most_in(&ended(Kind::ClosedEarly), 10 * MINUTE);
         assert!(closed <= 3, "seed {seed}: {closed} closed by {host}");
         let refused = ended(Kind::KeyRefused);
-        let most = most_in(&refused, DAY);
-        assert!(most <= 4, "seed {seed}: {most} refused by {host}");
+        let most = most_in(&refused, 10 * MINUTE);
+        assert!(most <= 4, "seed {seed}: {most} refused by {host} at once");
+        // The person signed in there in between: what was refused before counts no longer.
+        let signed_in = person.iter().filter(|(who, _)| host_of(who) == host);
+        let mut signed_in: Vec<Duration> = signed_in.map(|(_, when)| *when).collect();
+        signed_in.sort();
+        for since in refused.chunk_by(|a, b| !signed_in.iter().any(|at| a < at && at <= b)) {
+            let most = most_in(since, DAY);
+            assert!(most <= 4, "seed {seed}: {most} refused by {host}");
+        }
         for dial in dials.iter().filter(through) {
             let rested = refused
                 .iter()

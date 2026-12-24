@@ -6174,8 +6174,9 @@ fn refused(f: &Fixture) -> Vec<usize> {
     saved.logins.values().map(|l| l.refused_at.len()).collect()
 }
 
-/// The server refused the key once, and the person then signs in without a question: it takes
-/// the key again. What drops next comes back by itself, also after the shared sign-in ended.
+/// The server refused the key, the fourth time today, and the person then signs in without a
+/// question: it takes the key again. What drops next comes back by itself, also after the shared
+/// sign-in ended.
 #[tokio::test]
 async fn a_sign_in_that_asked_nothing_shows_that_the_key_works() {
     if !crate::test_sandbox::in_a_process_of_its_own() {
@@ -6192,9 +6193,12 @@ async fn a_sign_in_that_asked_nothing_shows_that_the_key_works() {
     f.manager
         .choices
         .change(|saved| {
-            let logins = saved.logins.values_mut().map(|l| &mut l.refused_at);
-            let servers = saved.servers.values_mut().map(|s| &mut s.refused_at);
-            logins.chain(servers).flatten().for_each(|at| *at -= 120);
+            let logins = saved.logins.values_mut();
+            logins.for_each(|login| login.refused_at[0] -= 120);
+            for server in saved.servers.values_mut() {
+                let last = server.refused_at[0] - 120;
+                server.refused_at = [3, 2, 1, 0].map(|hours| last - hours * 3600).into();
+            }
         })
         .unwrap();
 
@@ -6210,7 +6214,7 @@ async fn a_sign_in_that_asked_nothing_shows_that_the_key_works() {
     assert_eq!(went_over(&f.root, spawns(&f.root)), None);
     let servers = &f.manager.choices.read().servers;
     let counted: Vec<usize> = servers.values().map(|s| s.refused_at.len()).collect();
-    assert_eq!(counted, [1], "the server's own count stays");
+    assert_eq!(counted, [4], "the server may still count them");
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
 }
 

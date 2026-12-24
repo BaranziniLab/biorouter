@@ -83,6 +83,9 @@ pub(super) struct Pace {
     pub(super) refused_per_login: usize,
     pub(super) refused_per_server: usize,
     pub(super) refused_window: Duration,
+    /// For how long a server may hold a refusal against this address. That long it counts for the
+    /// server also when the person has shown since that a key is enough there.
+    pub(super) refused_lingers: Duration,
     /// The least time between two of them, and how long the server is left alone after one.
     pub(super) refused_apart: Duration,
     pub(super) refused_rest: Duration,
@@ -132,6 +135,7 @@ impl Default for Pace {
             refused_per_login: 2,
             refused_per_server: 4,
             refused_window: 24 * HOUR,
+            refused_lingers: 10 * MINUTE,
             refused_apart: 20 * MINUTE,
             refused_rest: MINUTE,
             closed_most: 3,
@@ -613,7 +617,7 @@ enum Fact {
     Nothing,
     Worked {
         id: String,
-        logins: Vec<String>,
+        stops: Vec<Stop>,
         /// The person was there, so it says nothing about how a login answers without them.
         by_person: bool,
         /// Each host accepted a new sign-in just now.
@@ -625,8 +629,8 @@ enum Fact {
     Refused(Vec<(String, String)>, u64),
     Silent(String, u64),
     Closed(String, u64),
-    /// The person signed in to these logins with their key alone.
-    KeyWorked(Vec<String>),
+    /// The person signed in there with their key alone.
+    KeyWorked(Vec<Stop>, u64),
     Ended(String, Ended),
 }
 
@@ -637,7 +641,7 @@ impl Record {
             Fact::Nothing => {}
             Fact::Worked {
                 id,
-                logins,
+                stops,
                 by_person,
                 afresh,
                 address,
@@ -646,8 +650,11 @@ impl Record {
                 if let Some(choice) = saved.connections.get_mut(id) {
                     choice.up_at = Some(*at);
                 }
-                for login in logins {
-                    let Some(login) = saved.logins.get_mut(login) else {
+                if *by_person && *afresh {
+                    key_worked(saved, stops, *at);
+                }
+                for stop in stops {
+                    let Some(login) = saved.logins.get_mut(&stop.login) else {
                         continue;
                     };
                     if *by_person {
@@ -655,10 +662,6 @@ impl Record {
                         // each time then asks once, and one that was only stuck is normal again.
                         login.silent = login.silent.min(1);
                         login.silent_at = None;
-                        if *afresh {
-                            // The key works, so what was refused before says nothing now.
-                            login.refused_at.clear();
-                        }
                     } else if *afresh {
                         login.silent = 0;
                         login.silent_at = None;
@@ -684,18 +687,25 @@ impl Record {
                 let server = saved.servers.entry(server.clone()).or_default();
                 server.closed_at.push(*at);
             }
-            Fact::KeyWorked(logins) => {
-                for login in logins {
-                    if let Some(login) = saved.logins.get_mut(login) {
-                        login.refused_at.clear();
-                    }
-                }
-            }
+            Fact::KeyWorked(stops, at) => key_worked(saved, stops, *at),
             Fact::Ended(id, ended) => {
                 if let Some(choice) = saved.connections.get_mut(id) {
                     choice.end(*ended);
                 }
             }
+        }
+    }
+}
+
+/// At `at`, the person needed nothing but their key at `stops`. So what was refused before says
+/// nothing about their logins now, and [`allows`] says for how long it still counts for a server.
+fn key_worked(saved: &mut Saved, stops: &[Stop], at: u64) {
+    for stop in stops {
+        if let Some(login) = saved.logins.get_mut(&stop.login) {
+            login.refused_at.clear();
+        }
+        if let Some(server) = saved.servers.get_mut(&stop.server) {
+            server.key_worked_at = Some(at);
         }
     }
 }
@@ -770,11 +780,15 @@ fn allows(
             return Err(spent(this_login(), Kind::SignInNeeded, None, until));
         }
         let refused = &server.refused_at;
-        if let Some(until) = full_until(refused, pace.refused_per_server, pace.refused_window, now)
-        {
+        let most = pace.refused_per_server;
+        // Only what came after a key was last enough there is a reason to wait for the person.
+        let known = refused.partition_point(|at| Some(*at) < server.key_worked_at);
+        if let Some(until) = full_until(&refused[known..], most, pace.refused_window, now) {
             return Err(spent(this_server(), Kind::SignInNeeded, None, until));
         }
-        busy = busy.max(full_until(refused, 1, pace.refused_rest, now));
+        busy = busy
+            .max(full_until(refused, 1, pace.refused_rest, now))
+            .max(full_until(refused, most, pace.refused_lingers, now));
         let closed = &server.closed_at;
         if let Some(until) = full_until(closed, pace.closed_most, pace.closed_window, now) {
             return Err(spent(this_server(), Kind::ClosedEarly, Some(until), until));
@@ -1104,9 +1118,10 @@ impl Keeper {
         self.wake.notify_one();
     }
 
-    /// The person is signing in to `logins` for `id`: nothing else is dialled over them until
-    /// `until`.
-    pub(super) fn signing_in(&self, id: &str, logins: Vec<String>, until: Duration) {
+    /// The person is signing in to `stops` for `id`: nothing else is dialled over their logins
+    /// until `until`.
+    pub(super) fn signing_in(&self, id: &str, stops: &[Stop], until: Duration) {
+        let logins = stops.iter().map(|stop| stop.login.clone()).collect();
         let sign_in = SigningIn { logins, until };
         self.state().0.signing_in.insert(id.into(), sign_in);
     }
@@ -1124,14 +1139,15 @@ impl Keeper {
         self.wake.notify_one();
     }
 
-    /// The person signed in to `logins` with their key alone, so what was refused there before
-    /// says nothing now.
-    pub(super) fn key_worked(&self, logins: &[String]) {
-        self.state().0.unwritten.push(Record {
+    /// The person signed in to `stops` with their key alone.
+    pub(super) fn key_worked(&self, stops: &[Stop]) {
+        let (mut state, now) = self.state();
+        state.unwritten.push(Record {
             marks: Vec::new(),
             at: 0,
-            fact: Fact::KeyWorked(logins.to_vec()),
+            fact: Fact::KeyWorked(stops.to_vec(), now.as_secs()),
         });
+        drop(state);
         self.wake.notify_one();
     }
 
@@ -2126,7 +2142,7 @@ impl State {
                 link.failures = link.short_lives;
                 record.fact = Fact::Worked {
                     id: id.into(),
-                    logins: link.logins(),
+                    stops: stops.clone(),
                     by_person,
                     afresh: !over_sign_in,
                     address: stops
