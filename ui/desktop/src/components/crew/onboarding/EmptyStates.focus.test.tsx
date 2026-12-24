@@ -6,6 +6,7 @@ import {
   channelReady,
   connection,
   currentCrew,
+  ids,
   installDaemon,
   mocked,
   renderCrew,
@@ -230,6 +231,15 @@ describe('the message box, once the channel is back', () => {
     expect(await comesBack()).not.toHaveFocus();
     expect(document.getSelection()!.toString()).toBe('a login name');
     text.remove();
+  });
+
+  it('does not take it for another channel, chosen while the workspace was away', async () => {
+    await typeThenDrop();
+    act(() => currentCrew().selectChannel(ids.methods));
+    saved = linked('connected');
+    tellOfLinkChange(connection.id);
+    expect(await channelReady('methods')).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
   });
 
   it('does not take it when it did not have it', async () => {
