@@ -48,6 +48,8 @@ pub enum CrewLinkReason {
     BridgeEnded,
     SignInNeeded,
     KeyRefused,
+    /// The server refused sign-ins earlier, so none is tried. What it wants now is not known.
+    RefusedEarlier,
     HostKeyUnknown,
     HostKeyChanged,
     /// What answered is not the workspace this computer knows.
@@ -75,6 +77,7 @@ impl From<Kind> for LinkReason {
             Kind::BridgeMissing => Self::BridgeMissing,
             Kind::SignInNeeded => Self::SignInNeeded,
             Kind::KeyRefused => Self::KeyRefused,
+            Kind::RefusedEarlier => Self::RefusedEarlier,
             Kind::HostKeyUnknown => Self::HostKeyUnknown,
             Kind::HostKeyChanged => Self::HostKeyChanged,
             Kind::IdentityMismatch => Self::IdentityMismatch,

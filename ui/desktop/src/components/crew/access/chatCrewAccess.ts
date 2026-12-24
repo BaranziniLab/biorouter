@@ -89,7 +89,7 @@ export interface ChatCrewAccess {
   /**
    * Why an `offline` chat's connection is down: `network` when the network failed, `reconnecting`
    * when Crew is connecting it again by itself for any other reason. The rest wait for the person:
-   * `sign-in` for a password or a code, else `other` ({@link offlineCauseOf}). `null` unless
+   * `sign-in` where a sign-in settles it, else `other` ({@link offlineCauseOf}). `null` unless
    * `state` is `offline`.
    */
   offlineCause: ChatOfflineCause | null;
@@ -275,8 +275,8 @@ function isDisconnected(connections: readonly SavedConnection[], connectionId: s
  *
  * The daemon's `link` decides when there is one: `network` once its first tries failed for the
  * network, `reconnecting` while it goes on for any other reason, `sign-in` where the server wants
- * a password or a code, and `other` where it waits for the person otherwise, so the bar keeps
- * "until you connect".
+ * a password or a code or refused sign-ins earlier, and `other` where it waits for the person
+ * otherwise, so the bar keeps "until you connect".
  *
  * Without a `link`, `network` only when something says the network failed: the daemon's last answer
  * classifies as unreachable (`classifyConnectFailure`, the Crew view's own reading), or this
@@ -294,7 +294,8 @@ export function offlineCauseOf(
 ): ChatOfflineCause {
   if (connection?.link) {
     const { state, reason } = connection.link;
-    if (state === 'needs_you' && reason === 'sign_in_needed') return 'sign-in';
+    if (state === 'needs_you' && (reason === 'sign_in_needed' || reason === 'refused_earlier'))
+      return 'sign-in';
     if (!comesBackByItself(connection)) return 'other';
     return state === 'retrying' && reason === 'network' ? 'network' : 'reconnecting';
   }

@@ -1115,6 +1115,8 @@ export const emptyCopy = {
   connectionSettings: 'Connection settings…',
   signInTitle: (host: string) => `Sign in to ${host}`,
   signInBody: 'The server needs your password or a verification code.',
+  /** Where Crew does not know that: the terminal and the manual say the same sentence. */
+  refusedEarlierBody: 'The server refused a sign-in earlier, so Crew waits for you.',
   signInAction: 'Sign in',
   memberTitle: (workspace: string) => `You’re in ${workspace}`,
   memberBody: (host: string) => `Ask ${host} to add you to a team.`,

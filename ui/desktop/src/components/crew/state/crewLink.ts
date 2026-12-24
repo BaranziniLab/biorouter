@@ -20,6 +20,7 @@ const REASON_KINDS: Readonly<Partial<Record<CrewLinkReason, ConnectFailureKind>>
   broker_stopped: 'broker_not_running',
   bridge_missing: 'bridge_missing',
   sign_in_needed: 'auth_required',
+  refused_earlier: 'auth_required',
   key_refused: 'ssh_key_refused',
   host_key_unknown: 'host_key_unknown',
   host_key_changed: 'host_key_changed',
@@ -38,6 +39,14 @@ export function comesBackByItself(connection: LinkedConnection | null | undefine
  */
 export function waitsForApproval(connection: LinkedConnection | null | undefined): boolean {
   return connection?.link?.state === 'needs_you' && connection.link.reason === 'stalled';
+}
+
+/**
+ * The server refused as many sign-ins as Crew lets it, of this login or of others there, so Crew
+ * waits for the person and does not know what the server wants of this one.
+ */
+export function refusedEarlier(connection: LinkedConnection | null | undefined): boolean {
+  return connection?.link?.state === 'needs_you' && connection.link.reason === 'refused_earlier';
 }
 
 /**

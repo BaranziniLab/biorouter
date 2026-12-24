@@ -169,6 +169,14 @@ describe('the whole view, from the saved record’s link', () => {
       action: emptyCopy.signInAction,
     },
     {
+      row: 'the server refused sign-ins earlier, and what it wants is not known',
+      record: linked('needs_you', 'refused_earlier'),
+      word: crewStatusCopy.signInNeeded,
+      title: emptyCopy.signInTitle(SERVER),
+      body: 'The server refused a sign-in earlier, so Crew waits for you.',
+      action: emptyCopy.signInAction,
+    },
+    {
       row: 'the server’s key changed',
       record: linked('needs_you', 'host_key_changed'),
       word: crewStatusCopy.cantVerify,
@@ -261,6 +269,19 @@ describe('beside what the person did', () => {
       `Couldn’t reach ${SERVER}. ${emptyCopy.keepsTrying}`
     );
     await waitFor(() => expect(bar()).toHaveTextContent(connectionBarCopy.unreachable(SERVER)));
+  });
+
+  it('says what the server wants once their own Connect found out', async () => {
+    saved = linked('needs_you', 'refused_earlier');
+    renderCrew();
+    await screen.findByText(emptyCopy.refusedEarlierBody);
+    connectFails = new CrewHttpError('Sign in first.', 400, 'crew_ssh_auth_required');
+    await act(async () => {
+      await currentCrew().connect({ userInitiated: true });
+    });
+    act(() => currentCrew().closeSignIn());
+    expect(await screen.findByText(emptyCopy.signInBody)).toBeInTheDocument();
+    expect(screen.queryByText(emptyCopy.refusedEarlierBody)).toBeNull();
   });
 
   it('shows which key changed once the person connects, a jump host’s here', async () => {

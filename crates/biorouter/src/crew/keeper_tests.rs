@@ -403,6 +403,12 @@ impl Bench {
     fn state_of(&self, id: &str) -> LinkState {
         self.keeper.view(id).state
     }
+
+    /// Why `id` waits for the person, if it does.
+    fn waits_for(&self, id: &str) -> Option<LinkReason> {
+        let view = self.keeper.view(id);
+        view.reason.filter(|_| view.state == LinkState::NeedsYou)
+    }
 }
 
 fn service(store: &Arc<dyn Store>, world: &Arc<World>, seed: u64) -> Arc<Keeper> {
@@ -650,12 +656,14 @@ async fn the_refused_budget_survives_a_restart() {
     let dials = bench.world.dials();
     assert_eq!(dials.len(), 2, "{dials:?}");
     assert!(gaps(&dials)[0] >= 20 * MINUTE);
-    assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+    // The file does not say what the server wanted, so nothing is said about that.
+    assert_eq!(bench.waits_for("a"), Some(LinkReason::RefusedEarlier));
     // The next day there is room for one more, and the last start still waits for it.
     tokio::time::sleep(DAY).await;
     let dials = bench.world.dials();
     assert_eq!(dials.len(), 3, "{dials:?}");
     assert!(dials[2].began - dials[0].ended >= DAY);
+    assert_eq!(bench.waits_for("a"), Some(LinkReason::KeyRefused));
 }
 
 /// A home folder that is not always there: the server refuses the key now and then, and takes it
@@ -727,7 +735,11 @@ async fn four_refused_sign_ins_hold_a_server_until_a_key_works_there() {
     bench.choose("c", true);
     minutes(120).await;
     assert_eq!(bench.world.count(), 4);
-    assert_eq!(bench.state_of("c"), LinkState::NeedsYou);
+    // The server was never asked about this login. What it said about the others is known.
+    assert_eq!(bench.waits_for("c"), Some(LinkReason::RefusedEarlier));
+    for id in ["a", "b"] {
+        assert_eq!(bench.waits_for(id), Some(LinkReason::KeyRefused), "{id}");
+    }
 
     bench.person_connects("c", &Tried::worked());
     minutes(5).await;
@@ -1576,7 +1588,12 @@ async fn random_days(seed: u64) {
         let expected = match view.state {
             LinkState::NeedsYou => matches!(
                 view.reason,
-                Some(LinkReason::SignInNeeded | LinkReason::KeyRefused | LinkReason::Stalled)
+                Some(
+                    LinkReason::SignInNeeded
+                        | LinkReason::KeyRefused
+                        | LinkReason::RefusedEarlier
+                        | LinkReason::Stalled
+                )
             ),
             LinkState::Connected => true,
             LinkState::Off => !wanted,

@@ -2003,7 +2003,7 @@ export type CrewLink = {
 /**
  * Why a connection is not up.
  */
-export type CrewLinkReason = 'network' | 'broker_stopped' | 'closed_early' | 'account_full' | 'stalled' | 'local_fault' | 'bridge_missing' | 'bridge_ended' | 'sign_in_needed' | 'key_refused' | 'host_key_unknown' | 'host_key_changed' | 'identity_mismatch' | 'policy_refused' | 'person' | 'deleted' | 'membership_ended';
+export type CrewLinkReason = 'network' | 'broker_stopped' | 'closed_early' | 'account_full' | 'stalled' | 'local_fault' | 'bridge_missing' | 'bridge_ended' | 'sign_in_needed' | 'key_refused' | 'refused_earlier' | 'host_key_unknown' | 'host_key_changed' | 'identity_mismatch' | 'policy_refused' | 'person' | 'deleted' | 'membership_ended';
 
 export type CrewLinkState = 'connected' | 'reconnecting' | 'retrying' | 'needs_you' | 'off' | 'ended';
 

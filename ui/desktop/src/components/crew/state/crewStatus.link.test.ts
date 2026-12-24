@@ -80,12 +80,12 @@ describe('a connection Biorouter keeps connected by itself', () => {
     });
   });
 
-  it('asks for a sign-in when only the person can give one', () => {
-    expect(shown('needs_you', 'sign_in_needed')).toEqual({
-      status: 'sign-in-needed',
-      screen: 'sign-in',
-    });
-  });
+  it.each(['sign_in_needed', 'refused_earlier'] as const)(
+    'asks for a sign-in when only the person can give one (%s)',
+    (reason) => {
+      expect(shown('needs_you', reason)).toEqual({ status: 'sign-in-needed', screen: 'sign-in' });
+    }
+  );
 
   it('says a refused key like a refused key', () => {
     expect(shown('needs_you', 'key_refused')).toEqual({

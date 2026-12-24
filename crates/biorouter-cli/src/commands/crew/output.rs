@@ -4444,7 +4444,7 @@ fn connection_status(connection: &Value) -> Option<String> {
             "Crew isn't running on the server. Crew keeps trying."
         }
         (Some("retrying"), _) => "Can't connect. Crew keeps trying.",
-        (Some("needs_you"), Some("sign_in_needed")) => "Sign-in needed",
+        (Some("needs_you"), Some("sign_in_needed" | "refused_earlier")) => "Sign-in needed",
         (Some("needs_you"), Some("stalled")) => "Waiting for you to connect",
         _ => return str_field(connection, "status").map(sentence_case),
     };
@@ -4530,6 +4530,10 @@ fn last_error_lines(connection: &Value) -> Vec<String> {
     }
 }
 
+/// The server refused as many sign-ins as Crew lets it, of this login or of others there, and what
+/// it wants of this one is not known. The app and the manual say the same first sentence.
+const REFUSED_EARLIER: &str = "The server refused a sign-in earlier, so Crew waits for you. Run biorouter crew auth to sign in.";
+
 /// What a connection that Crew does not try by itself waits for, in `advice`'s words. Its
 /// `link` keeps the reason across a restart of the daemon, which clears `last_error`.
 fn waits_for(connection: &Value, advice: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -4541,6 +4545,7 @@ fn waits_for(connection: &Value, advice: impl Fn(&str) -> Option<String>) -> Opt
             "host_key_changed" => "crew_ssh_host_key_changed",
             "identity_mismatch" => "crew_workspace_identity_mismatch",
             "bridge_missing" => "crew_bridge_missing",
+            "refused_earlier" => return Some(REFUSED_EARLIER.to_owned()),
             _ => return None,
         },
         (Some("ended"), Some("membership_ended")) => {
@@ -5919,6 +5924,7 @@ mod tests {
             ),
             ("retrying", None, "Can't connect. Crew keeps trying."),
             ("needs_you", Some("sign_in_needed"), "Sign-in needed"),
+            ("needs_you", Some("refused_earlier"), "Sign-in needed"),
             ("needs_you", Some("stalled"), "Waiting for you to connect"),
             ("needs_you", Some("key_refused"), "Disconnected"),
             ("off", Some("person"), "Disconnected"),
@@ -5971,6 +5977,11 @@ mod tests {
                 "needs_you",
                 "sign_in_needed",
                 "The server wants your password or a verification code. Run biorouter crew auth to sign in.",
+            ),
+            (
+                "needs_you",
+                "refused_earlier",
+                "The server refused a sign-in earlier, so Crew waits for you. Run biorouter crew auth to sign in.",
             ),
             ("needs_you", "key_refused", "The server refused this computer's SSH key."),
             ("needs_you", "host_key_unknown", "Crew can't verify the server yet"),

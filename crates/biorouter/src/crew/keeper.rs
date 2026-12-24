@@ -339,6 +339,9 @@ pub(super) enum Kind {
     BridgeMissing,
     SignInNeeded,
     KeyRefused,
+    /// The server has refused as many unattended sign-ins as it may, this login's or others'. What
+    /// it wants of this login is not known here.
+    RefusedEarlier,
     HostKeyUnknown,
     HostKeyChanged,
     IdentityMismatch,
@@ -410,13 +413,18 @@ impl Kind {
             Self::NoPath | Self::ClosedEarly | Self::HostKeyUnknown | Self::HostKeyChanged => {
                 Holds::Server
             }
-            Self::Silent | Self::SignInNeeded | Self::KeyRefused => Holds::Login,
+            Self::Silent | Self::SignInNeeded | Self::KeyRefused | Self::RefusedEarlier => {
+                Holds::Login
+            }
             _ => Holds::Link,
         }
     }
 
     fn refused(self) -> bool {
-        matches!(self, Self::SignInNeeded | Self::KeyRefused)
+        matches!(
+            self,
+            Self::SignInNeeded | Self::KeyRefused | Self::RefusedEarlier
+        )
     }
 
     /// The gap after `failures` in a row, the first of them `since` ago. `None` waits for the
@@ -447,7 +455,7 @@ impl Kind {
     fn woken_by(self, by: By) -> bool {
         match self {
             Self::Silent | Self::Ended(_) => false,
-            Self::SignInNeeded | Self::KeyRefused => {
+            Self::SignInNeeded | Self::KeyRefused | Self::RefusedEarlier => {
                 matches!(by, By::Start | By::Network | By::App | By::Crew)
             }
             // `ssh` checks the host key before it offers a key, and a hotel's sign-in page is a
@@ -777,14 +785,14 @@ fn allows(
         let until = full_until(refused, pace.refused_per_login, pace.refused_window, now)
             .max(full_until(refused, 1, pace.refused_apart, now));
         if let Some(until) = until {
-            return Err(spent(this_login(), Kind::SignInNeeded, None, until));
+            return Err(spent(this_login(), Kind::RefusedEarlier, None, until));
         }
         let refused = &server.refused_at;
         let most = pace.refused_per_server;
         // Only what came after a key was last enough there is a reason to wait for the person.
         let known = refused.partition_point(|at| Some(*at) < server.key_worked_at);
         if let Some(until) = full_until(&refused[known..], most, pace.refused_window, now) {
-            return Err(spent(this_server(), Kind::SignInNeeded, None, until));
+            return Err(spent(this_server(), Kind::RefusedEarlier, None, until));
         }
         busy = busy
             .max(full_until(refused, 1, pace.refused_rest, now))
@@ -2273,10 +2281,12 @@ impl State {
             let (state, reason) = at_rest(saved, id);
             return (state, reason, None);
         };
-        // What waits for the person says more than what will be tried again anyway.
-        let worst = self
-            .holds_of(id)
-            .max_by_key(|hold| (hold.due.is_none(), hold.last_at));
+        // What waits for the person says more than what will be tried again anyway, and what the
+        // server said more than a limit that was reached.
+        let worst = self.holds_of(id).max_by_key(|hold| {
+            let said = hold.kind != Kind::RefusedEarlier;
+            (hold.due.is_none(), said, hold.last_at)
+        });
         let silent = |check: &Check| check.silent.is_some();
         let reason = match worst {
             Some(hold) => Some(hold.kind.into()),

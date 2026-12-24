@@ -18,7 +18,7 @@ import { serverLabel } from '../sidebar/sidebarView';
 import { isTrustFailure, savedFailureKind, type ConnectFailureKind } from '../state/connectFailure';
 import { crewObservationCopy } from '../state/copy';
 import { useCrew } from '../state/CrewControllerContext';
-import { comesBackByItself, waitsForApproval } from '../state/crewLink';
+import { comesBackByItself, refusedEarlier, waitsForApproval } from '../state/crewLink';
 import { canFocus, FOCUS_HOLD, focusIsLost, restoreFocusSoon } from '../state/focusReturn';
 import type { CrewController } from '../state/types';
 import { emptyCopy } from './copy';
@@ -390,14 +390,16 @@ export function WorkspaceDeletedState() {
 }
 
 export function SignInNeededState() {
-  const { openSignIn, signIn } = useCrew();
+  const { connection, lastConnectFailure, openSignIn, signIn } = useCrew();
   const server = useServer();
+  // The person's own Connect found out what the server wants.
+  const unknown = lastConnectFailure?.background === true && refusedEarlier(connection);
   return (
     <SetupScreen>
       <EmptyState
         icon={KeyRound}
         title={emptyCopy.signInTitle(server)}
-        description={emptyCopy.signInBody}
+        description={unknown ? emptyCopy.refusedEarlierBody : emptyCopy.signInBody}
         actions={
           <Button type="button" disabled={signIn.open} onClick={openSignIn}>
             {emptyCopy.signInAction}

@@ -19715,6 +19715,7 @@
           "bridge_ended",
           "sign_in_needed",
           "key_refused",
+          "refused_earlier",
           "host_key_unknown",
           "host_key_changed",
           "identity_mismatch",
