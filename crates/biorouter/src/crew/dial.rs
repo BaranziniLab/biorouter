@@ -19,7 +19,9 @@
 use super::authentication::{AccountRole, AccountStatus};
 use super::changes::{self, ChangeIds};
 use super::keepalive::MembershipOver;
-use super::keeper::{About, By, Dialler, Keeper, Kind, Pace, Parts, Route, Stop, Tried, WallClock};
+use super::keeper::{
+    About, By, Dialler, Keeper, Kind, Pace, Parts, Route, SignIn, Stop, Tried, WallClock,
+};
 use super::link_state::LinkState;
 use super::ssh_policy::{Hop, Unattended};
 use super::stay_connected::{Change, Ended};
@@ -67,35 +69,17 @@ enum Published {
     NotNow,
 }
 
-/// A sign-in the person made, as [`CrewManager::sign_in_for`] finds it.
-enum SignIn {
-    /// The control socket of a live one.
-    Live(PathBuf),
-    /// The connection's own did not answer in time whether it is there.
-    OwnDidNotSay,
-    None,
-}
-
-impl SignIn {
-    fn live(&self) -> Option<&Path> {
-        match self {
-            Self::Live(control) => Some(control),
-            Self::OwnDidNotSay | Self::None => None,
-        }
-    }
-}
-
 /// What a person's dial learnt about the way there.
 #[derive(Default)]
 struct Way {
     hops: Vec<Hop>,
-    over_sign_in: bool,
+    sign_in: SignIn,
     verified: bool,
 }
 
 impl Way {
     fn route(&self) -> Option<Route> {
-        let route = route_over(&self.hops, false, self.over_sign_in, self.verified);
+        let route = route_over(&self.hops, false, self.sign_in, self.verified);
         (!self.hops.is_empty()).then_some(route)
     }
 }
@@ -110,11 +94,11 @@ pub(super) fn stops_of(hops: &[Hop]) -> Vec<Stop> {
         .collect()
 }
 
-fn route_over(hops: &[Hop], needs_sign_in: bool, over_sign_in: bool, verified: bool) -> Route {
+fn route_over(hops: &[Hop], needs_sign_in: bool, sign_in: SignIn, verified: bool) -> Route {
     Route {
         stops: stops_of(hops),
         needs_sign_in,
-        over_sign_in,
+        sign_in,
         verified,
     }
 }
@@ -477,33 +461,31 @@ impl CrewManager {
 
     /// The live sign-in the person made that a dial of `c` over `hops` can go over: its own,
     /// else that of another workspace behind the same hosts, accounts and keys. The bridge over
-    /// it still proves which workspace it is.
-    async fn sign_in_for(&self, c: &Connection, hops: &[Hop]) -> Result<SignIn> {
+    /// it still proves which workspace it is. With the control socket for `ssh`, which is its
+    /// own where none is live.
+    async fn sign_in_for(&self, c: &Connection, hops: &[Hop]) -> Result<(SignIn, PathBuf)> {
         let logins: Vec<String> = hops.iter().map(Hop::login).collect();
         let own = self.control_path(&c.id)?;
-        let mut own_may_be_there = false;
+        let mut found = SignIn::None;
         match self.is_signed_in(c, &own).await {
             Some(true) => {
                 self.sign_ins().entry(c.id.clone()).or_insert(logins);
-                return Ok(SignIn::Live(own));
+                return Ok((SignIn::Live, own));
             }
             Some(false) => drop(self.sign_ins().remove(&c.id)),
             // It may be there for the next dial, and has to be ended with the last workspace.
-            None => own_may_be_there = true,
+            None => found = SignIn::OwnDidNotSay,
         }
         for other in self.sign_ins_through(&logins) {
             let control = self.control_path(&other)?;
             match self.is_signed_in(c, &control).await {
-                Some(true) => return Ok(SignIn::Live(control)),
+                Some(true) => return Ok((SignIn::Live, control)),
                 Some(false) => drop(self.sign_ins().remove(&other)),
+                None if found == SignIn::None => found = SignIn::OtherDidNotSay,
                 None => {}
             }
         }
-        Ok(if own_may_be_there {
-            SignIn::OwnDidNotSay
-        } else {
-            SignIn::None
-        })
+        Ok((found, own))
     }
 
     fn sign_ins(&self) -> MutexGuard<'_, HashMap<String, Vec<String>>> {
@@ -614,15 +596,12 @@ impl CrewManager {
         let own = self.control_path(id)?;
         way.verified = c.node_id.is_some();
         way.hops = Transport::route(&c, &own).await?;
-        let over = self.sign_in_for(&c, &way.hops).await?;
-        way.over_sign_in = over.live().is_some();
-        let mut transport = Transport::connect_over(&c, over.live().unwrap_or(&own))?;
+        let (sign_in, control) = self.sign_in_for(&c, &way.hops).await?;
+        way.sign_in = sign_in;
+        let mut transport = Transport::connect_over(&c, &control)?;
         let Greeting { verified, bridge } = self.greet(id, &c, &mut transport).await?;
         let connected = self.adopt_verified_hello(id, &c, verified).await?;
         way.verified = true;
-        // `ssh` goes over its own sign-in also when that one was too slow to say that it is
-        // there. So nothing shows that the key alone was enough.
-        way.over_sign_in |= matches!(over, SignIn::OwnDidNotSay);
         self.remember_bridge(id, bridge);
         let transport = Arc::new(Mutex::new(transport));
         let replaced = self
@@ -929,23 +908,19 @@ impl Dialler for Dials {
         let read = async {
             let own = manager.control_path(id)?;
             let mut way = Transport::unattended_route(&c, &own, &manager.root).await?;
-            let over = manager.sign_in_for(&c, &way.hops).await?;
+            let (mut sign_in, control) = manager.sign_in_for(&c, &way.hops).await?;
             let alone = !way.needs_sign_in && lock(&self.not_carried).contains(id);
-            match over.live() {
-                Some(control) if !alone => way.go_over(control),
-                Some(_) => way.go_alone(),
-                None => {}
+            if alone {
+                way.go_alone();
+                sign_in = SignIn::None;
+            } else if sign_in == SignIn::Live {
+                way.go_over(&control);
             }
-            anyhow::Ok((way, over.live().is_some() && !alone))
+            anyhow::Ok((way, sign_in))
         };
         match read.await {
-            Ok((way, over_sign_in)) => {
-                let route = route_over(
-                    &way.hops,
-                    way.needs_sign_in,
-                    over_sign_in,
-                    c.node_id.is_some(),
-                );
+            Ok((way, sign_in)) => {
+                let route = route_over(&way.hops, way.needs_sign_in, sign_in, c.node_id.is_some());
                 lock(&self.ways).insert(id.to_owned(), way);
                 Ok(route)
             }
@@ -965,7 +940,7 @@ impl Dialler for Dials {
             return Tried::worked();
         }
         let tried = manager
-            .dial_unattended(id, &way, route.over_sign_in, generation)
+            .dial_unattended(id, &way, route.is_over_sign_in(), generation)
             .await;
         // One that only said nothing may be waiting for the network to come back.
         let turned_away = tried.lost_its_sign_in() && tried.result != Err(Kind::Silent);

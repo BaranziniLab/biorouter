@@ -103,8 +103,11 @@ pub(super) struct Pace {
     /// How long a bridge that is asked after a sleep may say nothing before another is dialled
     /// beside it.
     pub(super) silent_for: Duration,
-    /// How often the clock and the network are looked at while something is wanted.
+    /// How often the clock and the network are looked at while something is wanted, and a
+    /// sign-in that did not say in time that it is there.
     pub(super) tick: Duration,
+    /// How many times in a row such a sign-in is asked again before it is as good as gone.
+    pub(super) sign_in_asks: u32,
     /// A wall clock this far ahead of a tick means that the computer slept.
     pub(super) slept: Duration,
 }
@@ -146,6 +149,7 @@ impl Default for Pace {
             person_for: 2 * MINUTE,
             silent_for: Duration::from_secs(10),
             tick: Duration::from_secs(15),
+            sign_in_asks: 3,
             slept: MINUTE,
         }
     }
@@ -227,6 +231,32 @@ pub(super) struct Stop {
     pub(super) login: String,
 }
 
+/// What is known, just before a dial, of the sign-ins the person made that it can go over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SignIn {
+    /// None is there, so `ssh` signs in afresh.
+    #[default]
+    None,
+    /// One is there, so no host on the route is asked for another.
+    Live,
+    /// The workspace's own did not say in time. `ssh` goes over it if it is there.
+    OwnDidNotSay,
+    /// That of another workspace did not say in time. `ssh` signs in afresh.
+    OtherDidNotSay,
+}
+
+impl SignIn {
+    /// Whether the next look may still find one there.
+    fn may_be_there(self) -> bool {
+        matches!(self, Self::OwnDidNotSay | Self::OtherDidNotSay)
+    }
+
+    /// Whether a dial that worked shows that `ssh` signed in with nobody there.
+    fn was_afresh(self) -> bool {
+        matches!(self, Self::None | Self::OtherDidNotSay)
+    }
+}
+
 /// How a workspace is reached, as the person's settings say now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Route {
@@ -234,13 +264,16 @@ pub(super) struct Route {
     pub(super) stops: Vec<Stop>,
     /// This route can only be dialled over a sign-in the person already made.
     pub(super) needs_sign_in: bool,
-    /// Such a sign-in is there, so no host on the route is asked for another.
-    pub(super) over_sign_in: bool,
+    pub(super) sign_in: SignIn,
     /// This computer has verified the workspace before.
     pub(super) verified: bool,
 }
 
 impl Route {
+    pub(super) fn is_over_sign_in(&self) -> bool {
+        self.sign_in == SignIn::Live
+    }
+
     fn servers(&self) -> impl Iterator<Item = &str> {
         self.stops.iter().map(|stop| stop.server.as_str())
     }
@@ -541,6 +574,8 @@ struct Link {
     route: Option<Route>,
     /// Read the route again before a hold on it counts: the person may have changed it.
     look_again: bool,
+    /// How many times in a row its sign-in was asked again.
+    sign_in_asks: u32,
     /// Failed dials and short lives in a row.
     failures: u32,
     /// The short lives alone, since it was last up for longer. A dial that never got through
@@ -608,7 +643,7 @@ struct Try {
     since: Duration,
     /// Set once it dials: the time of its marks in the file.
     mark: Option<u64>,
-    over_sign_in: bool,
+    sign_in: SignIn,
     local: Option<IpAddr>,
 }
 
@@ -780,7 +815,7 @@ fn allows(
         if login.is_dialling(now.as_secs()) {
             busy = busy.max(Some(now + pace.tick));
         }
-        if route.over_sign_in {
+        if route.is_over_sign_in() {
             continue;
         }
         let refused = &login.refused_at;
@@ -1328,7 +1363,7 @@ impl Keeper {
                 task: task.abort_handle(),
                 since: now,
                 mark: None,
-                over_sign_in: false,
+                sign_in: SignIn::None,
                 local: None,
             });
         }
@@ -1386,17 +1421,25 @@ impl Keeper {
             return None;
         };
         self.wake.notify_one();
-        if route.needs_sign_in && !route.over_sign_in {
-            state.hold(Scope::Link(id.into()), Kind::SignInNeeded, now);
+        if route.needs_sign_in && !route.is_over_sign_in() {
+            if !state.ask_sign_in_again(id, route.sign_in, now) {
+                state.hold(Scope::Link(id.into()), Kind::SignInNeeded, now);
+            }
             return None;
         }
-        let (at, by, early) = state.due(id, now)?;
-        if at > now || !state.may_start(id, now) {
+        let ready = |due: &(Duration, By, bool)| due.0 <= now;
+        let Some((_, by, early)) = state.due(id, now).filter(ready) else {
+            if state.due_over(id, now, true).is_some_and(|due| ready(&due)) {
+                state.ask_sign_in_again(id, route.sign_in, now);
+            }
+            return None;
+        };
+        if !state.may_start(id, now) {
             return None;
         }
         this.since = now;
         this.mark = Some(now.as_secs());
-        this.over_sign_in = route.over_sign_in;
+        this.sign_in = route.sign_in;
         this.local = local;
         state.link(id).stage = Stage::Trying(this);
         Some((by, early))
@@ -1433,6 +1476,7 @@ impl Keeper {
         match (written, allowed) {
             (Ok(()), Ok(())) => {
                 link.last_dial = Some(now);
+                link.sign_in_asks = 0;
                 if early {
                     for server in route.servers() {
                         state
@@ -1455,6 +1499,9 @@ impl Keeper {
                 match refusal {
                     Refusal::Unwanted => link.wanted = false,
                     Refusal::Busy(until) => link.not_before = until,
+                    Refusal::Spent { kind, .. }
+                        if kind != Kind::Silent
+                            && state.ask_sign_in_again(id, route.sign_in, now) => {}
                     Refusal::Spent {
                         scope,
                         kind,
@@ -1533,6 +1580,7 @@ impl Link {
             stage: Stage::Rest,
             route: None,
             look_again: false,
+            sign_in_asks: 0,
             failures: 0,
             short_lives: 0,
             last_dial: None,
@@ -1629,7 +1677,7 @@ impl State {
             hold.is_some_and(|hold| hold.kind == Kind::NoPath)
         });
         (pace.place_for..=pace.dial_limit + pace.slept).contains(&ran)
-            && !this.over_sign_in
+            && this.sign_in != SignIn::Live
             && !unreachable
     }
 
@@ -1908,9 +1956,36 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// A sign-in of `id` did not say in time whether it is there, and what is in the way does
+    /// not matter to one that is. So look again soon. False when that is not so, or when it was
+    /// asked often enough: one that never says is as good as gone.
+    fn ask_sign_in_again(&mut self, id: &str, sign_in: SignIn, now: Duration) -> bool {
+        let (soon, most) = (now + self.pace.tick, self.pace.sign_in_asks);
+        let link = self.link(id);
+        if !sign_in.may_be_there() || link.sign_in_asks >= most {
+            link.sign_in_asks = 0;
+            return false;
+        }
+        link.sign_in_asks += 1;
+        link.look_again = true;
+        link.not_before = soon;
+        true
+    }
+
     /// When `id` may be dialled, what that is due to, and whether an event beat a wait for it.
     /// `None` waits for an event or the person.
     fn due(&self, id: &str, now: Duration) -> Option<(Duration, By, bool)> {
+        let route = self.links.get(id)?.route.as_ref();
+        self.due_over(id, now, route.is_some_and(Route::is_over_sign_in))
+    }
+
+    /// [`Self::due`], with a live sign-in there or not.
+    fn due_over(
+        &self,
+        id: &str,
+        now: Duration,
+        over_sign_in: bool,
+    ) -> Option<(Duration, By, bool)> {
         let link = self.links.get(id)?;
         let route = link.route.as_ref();
         if route.is_some_and(|route| !route.verified) {
@@ -1932,8 +2007,7 @@ impl State {
             };
             // A live sign-in passes what a server refused, and a route read again may not go
             // that way at all.
-            let passes = link.look_again
-                || route.is_some_and(|route| route.over_sign_in) && hold.kind != Kind::Silent;
+            let passes = link.look_again || over_sign_in && hold.kind != Kind::Silent;
             if passes && !matches!(scope, Scope::Link(_)) {
                 continue;
             }
@@ -2129,9 +2203,12 @@ impl State {
             fact: Fact::Nothing,
         };
         let mut disturbed = false;
-        let mut over_sign_in = link.route.as_ref().is_some_and(|route| route.over_sign_in);
+        let mut sign_in = link
+            .route
+            .as_ref()
+            .map_or(SignIn::None, |route| route.sign_in);
         if let Stage::Trying(this) = &ended {
-            over_sign_in = this.over_sign_in;
+            sign_in = this.sign_in;
             if let Some(mark) = this.mark {
                 record.marks = link.logins();
                 record.at = mark;
@@ -2154,7 +2231,7 @@ impl State {
                     id: id.into(),
                     stops: stops.clone(),
                     by_person,
-                    afresh: !over_sign_in,
+                    afresh: sign_in.was_afresh(),
                     address: stops
                         .first()
                         .and_then(|first| Some((first.server.clone(), tried.address?))),

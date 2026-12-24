@@ -6250,15 +6250,11 @@ async fn a_sign_in_the_person_answered_leaves_what_was_refused() {
     assert_eq!(refused(&f), [1]);
 }
 
-/// The server wants a password. The person typed it, and their next Connect goes over that
-/// sign-in though it was too slow to say that it is there. The key alone is still not enough.
-#[tokio::test]
-async fn a_connect_over_a_slow_sign_in_shows_nothing_about_the_key() {
-    if !crate::test_sandbox::in_a_process_of_its_own() {
-        return;
-    }
+/// The server refused the key while nobody was there. The person then typed a password in the
+/// sign-in window, and the workspace is up over that sign-in.
+async fn after_a_typed_sign_in(label: &str) -> Fixture {
     let timing = fast(Duration::from_millis(60));
-    let f = sign_in_fixture("slow-to-say", &[], timing).await;
+    let f = sign_in_fixture(label, &[], timing).await;
     f.manager.connect(CONNECTION_ID).await.unwrap();
     needs_a_sign_in(&f.root);
     end_bridge(&f.root, 1);
@@ -6269,22 +6265,88 @@ async fn a_connect_over_a_slow_sign_in_shows_nothing_about_the_key() {
     sign_in_typing(CONNECTION_ID, "123456\r").await.unwrap();
     a_while().await;
     assert_eq!(refused(&f), [1], "after the typed sign-in");
+    f
+}
 
-    // It is asked twice, once as the workspace's own and once as one on the same login.
+/// The sign-in is too slow to say that it is there at the next look at it. It is asked twice,
+/// once as the workspace's own and once as one on the same login.
+async fn at_a_slow_look<T>(f: &Fixture, looks: impl std::future::Future<Output = T>) -> T {
     let silent = f.root.join("silent-once");
     fs::write(&silent, "").unwrap();
     let again = async {
         until(async || !silent.exists()).await;
         fs::write(&silent, "").unwrap();
+        until(async || !silent.exists()).await;
     };
-    let (connected, ()) = tokio::join!(f.manager.connect(CONNECTION_ID), again);
-    connected.unwrap();
-    assert!(
-        !silent.exists(),
-        "both questions were left without an answer"
-    );
+    tokio::join!(looks, again).0
+}
+
+/// Their next Connect goes over that sign-in though it did not say that it is there. The key
+/// alone is still not enough.
+#[tokio::test]
+async fn a_connect_over_a_slow_sign_in_shows_nothing_about_the_key() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = after_a_typed_sign_in("slow-to-say").await;
+    at_a_slow_look(&f, f.manager.connect(CONNECTION_ID))
+        .await
+        .unwrap();
     a_while().await;
     assert_eq!(refused(&f), [1], "after a Connect over that sign-in");
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
+}
+
+/// Nor does the keeper's own dial over it. The login did not answer once, perhaps because it
+/// waits for a phone, and it may ask only once more.
+#[tokio::test]
+async fn a_dial_over_a_slow_sign_in_shows_nothing_about_the_login() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = after_a_typed_sign_in("slow-dial").await;
+    let forget_refusals = |saved: &mut stay_connected::Saved| {
+        for login in saved.logins.values_mut() {
+            login.refused_at.clear();
+            login.silent = 1;
+        }
+        let servers = saved.servers.values_mut();
+        servers.for_each(|server| server.refused_at.clear());
+    };
+    f.manager.choices.change(forget_refusals).unwrap();
+    let before = spawns(&f.root);
+    end_bridge(&f.root, before);
+    at_a_slow_look(&f, async {}).await;
+    let is_back = async || spawns(&f.root) > before && is_up(&f.manager, CONNECTION_ID).await;
+    until_within(Duration::from_secs(30), "it is back", is_back).await;
+    let own = Some(socket_of(&f, CONNECTION_ID));
+    assert_eq!(went_over(&f.root, spawns(&f.root)), own);
+    a_while().await;
+    let saved = f.manager.choices.read();
+    let silent: Vec<u32> = saved.logins.values().map(|login| login.silent).collect();
+    assert_eq!(silent, [1]);
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
+}
+
+/// What the server refused before does not matter to a sign-in that is there. When it is too
+/// slow to say so, Crew asks it again and does not wait for the person.
+#[tokio::test]
+async fn a_slow_sign_in_is_asked_again_before_the_person_is() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let f = after_a_typed_sign_in("slow-limits").await;
+    let before = spawns(&f.root);
+    end_bridge(&f.root, before);
+    at_a_slow_look(&f, async {}).await;
+    let is_back = async || {
+        assert_ne!(link_state(&f.manager), LinkState::NeedsYou);
+        spawns(&f.root) > before && is_up(&f.manager, CONNECTION_ID).await
+    };
+    until_within(Duration::from_secs(30), "it is back", is_back).await;
+    assert_eq!(spawns(&f.root), before + 1);
+    let own = Some(socket_of(&f, CONNECTION_ID));
+    assert_eq!(went_over(&f.root, before + 1), own);
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
 }
 

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::crew::stay_connected::{Change, Choice};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use tokio::time::Instant;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -118,6 +118,10 @@ struct World {
     /// Links that were said to read differently.
     shown: Mutex<Vec<String>>,
     verified: AtomicBool,
+    /// What a look at the sign-ins finds, and whether nobody is dialled without one.
+    sign_in: Mutex<SignIn>,
+    looks: AtomicUsize,
+    needs_sign_in: AtomicBool,
     sign_in_ended: AtomicBool,
 }
 
@@ -194,11 +198,12 @@ fn stops(route: &[impl AsRef<str>]) -> Vec<Stop> {
 impl Dialler for World {
     async fn route(&self, id: &str) -> Result<Route, Kind> {
         tokio::time::sleep(Duration::from_millis(20)).await;
+        self.looks.fetch_add(1, Ordering::SeqCst);
         let route = self.routes.lock().unwrap()[id].clone();
         Ok(Route {
             stops: stops(&route),
-            needs_sign_in: false,
-            over_sign_in: false,
+            needs_sign_in: self.needs_sign_in.load(Ordering::SeqCst),
+            sign_in: *self.sign_in.lock().unwrap(),
             verified: self.verified.load(Ordering::SeqCst),
         })
     }
@@ -324,6 +329,9 @@ impl Bench {
             checks: Mutex::default(),
             shown: Mutex::default(),
             verified: AtomicBool::new(true),
+            sign_in: Mutex::default(),
+            looks: AtomicUsize::new(0),
+            needs_sign_in: AtomicBool::new(false),
             sign_in_ended: AtomicBool::new(false),
         });
         let keeper = service(&store, &world, seed);
@@ -381,7 +389,7 @@ impl Bench {
         let route = Route {
             stops: stops(&route),
             needs_sign_in: false,
-            over_sign_in: false,
+            sign_in: SignIn::None,
             verified: self.world.verified.load(Ordering::SeqCst),
         };
         self.choose(id, true);
@@ -396,6 +404,16 @@ impl Bench {
             let choice = saved.connections.entry(id.into()).or_default();
             choice.wanted = wanted;
             choice.ended = None;
+        };
+        self.store.change(edit).unwrap();
+    }
+
+    /// The server refused `login` a second ago, as another service or an earlier run noted.
+    fn refused_just_now(&self, login: &str) {
+        let at = self.clock.now().as_secs() - 1;
+        let edit = &mut |saved: &mut Saved| {
+            let login = saved.logins.entry(login.into()).or_default();
+            login.refused_at.push(at);
         };
         self.store.change(edit).unwrap();
     }
@@ -803,24 +821,116 @@ async fn a_key_that_works_by_itself_does_not_start_the_limits_anew() {
     assert_eq!(dials.iter().filter(refused).count(), 2, "{dials:?}");
 }
 
-/// The jump host had refused the key. The person then signed in through it with nothing typed,
-/// which says the same about each login on the way, not only about the last one.
+/// A host on the way had refused the key. The person then signed in through it with nothing typed,
+/// which says the same about each login on the way, the jump host's and the last one.
 #[tokio::test(start_paused = true)]
 async fn a_key_that_works_again_on_a_jump_host_is_tried_there_again() {
-    let bench = Bench::new(&[("a", &["me@gate", "me@inner"])]);
-    minutes(1).await;
-    bench.world.set("gate", Host::Refuses);
+    for host in ["gate", "inner"] {
+        let bench = Bench::new(&[("a", &["me@gate", "me@inner"])]);
+        minutes(1).await;
+        bench.world.set(host, Host::Refuses);
+        bench.keeper.dropped("a");
+        minutes(1).await;
+        assert_eq!(bench.state_of("a"), LinkState::NeedsYou, "{host}");
+        bench.world.set(host, Host::Works);
+        let mut tried = Tried::worked();
+        tried.passed = 2;
+        bench.person_connects("a", &tried);
+        minutes(2).await;
+        bench.keeper.dropped("a");
+        minutes(1).await;
+        assert_eq!(bench.state_of("a"), LinkState::Connected, "{host}");
+    }
+}
+
+/// A sign-in the person made passes what the server refused before. One that is too slow to say
+/// that it is there is asked again before Crew waits for the person.
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_too_slow_to_say_is_asked_again() {
+    for needs_sign_in in [false, true] {
+        for slow in [SignIn::OwnDidNotSay, SignIn::OtherDidNotSay] {
+            let bench = Bench::new(&[("a", &["me@lab"])]);
+            minutes(3).await;
+            bench.refused_just_now("me@lab");
+            let needs = &bench.world.needs_sign_in;
+            needs.store(needs_sign_in, Ordering::SeqCst);
+            *bench.world.sign_in.lock().unwrap() = slow;
+            bench.keeper.dropped("a");
+            tokio::time::sleep(20 * SECOND).await;
+            assert_eq!(bench.state_of("a"), LinkState::Reconnecting, "{slow:?}");
+            assert_eq!(bench.world.count(), 1, "{slow:?}");
+
+            *bench.world.sign_in.lock().unwrap() = SignIn::Live;
+            tokio::time::sleep(20 * SECOND).await;
+            assert_eq!(bench.state_of("a"), LinkState::Connected, "{slow:?}");
+        }
+    }
+}
+
+/// One that never says is as good as gone, and is not asked without end.
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_that_never_says_leaves_it_to_the_person() {
+    for needs_sign_in in [false, true] {
+        let bench = Bench::new(&[("a", &["me@lab"])]);
+        minutes(3).await;
+        bench.refused_just_now("me@lab");
+        let needs = &bench.world.needs_sign_in;
+        needs.store(needs_sign_in, Ordering::SeqCst);
+        *bench.world.sign_in.lock().unwrap() = SignIn::OwnDidNotSay;
+        let looks = || bench.world.looks.load(Ordering::SeqCst);
+        let before = looks();
+        bench.keeper.dropped("a");
+        minutes(2).await;
+        assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+        assert_eq!(looks() - before, 4);
+        tokio::time::sleep(DAY).await;
+        assert_eq!(looks() - before, 4);
+        assert_eq!(bench.world.count(), 1);
+    }
+}
+
+/// What holds the login already may be passed too, once something happened here.
+#[tokio::test(start_paused = true)]
+async fn an_event_waits_for_a_sign_in_too_slow_to_say() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    minutes(3).await;
+    bench.world.set("lab", Host::Refuses);
     bench.keeper.dropped("a");
-    minutes(1).await;
-    assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
-    bench.world.set("gate", Host::Works);
-    let mut tried = Tried::worked();
-    tried.passed = 2;
-    bench.person_connects("a", &tried);
-    minutes(2).await;
-    bench.keeper.dropped("a");
-    minutes(1).await;
+    minutes(3).await;
+    assert_eq!(bench.waits_for("a"), Some(LinkReason::KeyRefused));
+    *bench.world.sign_in.lock().unwrap() = SignIn::OwnDidNotSay;
+    bench.keeper.event(By::App, About::Everything);
+    tokio::time::sleep(5 * SECOND).await;
+    bench.world.set("lab", Host::Works);
+    *bench.world.sign_in.lock().unwrap() = SignIn::Live;
+    tokio::time::sleep(20 * SECOND).await;
     assert_eq!(bench.state_of("a"), LinkState::Connected);
+}
+
+/// Nor does one that is there wait for the gap after connections that the server closed.
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_too_slow_to_say_does_not_wait_for_a_gap() {
+    let bench = Bench::new(&[("a", &["me@lab"]), ("b", &["me@lab"])]);
+    let sign_in = |found| *bench.world.sign_in.lock().unwrap() = found;
+    minutes(3).await;
+    sign_in(SignIn::Live);
+    bench.keeper.dropped("b");
+    minutes(1).await;
+    assert_eq!(bench.state_of("b"), LinkState::Connected);
+
+    sign_in(SignIn::None);
+    bench.world.set("lab", Host::Closes);
+    bench.keeper.dropped("a");
+    minutes(4).await;
+    bench.world.set("lab", Host::Works);
+    let before = bench.world.count();
+    sign_in(SignIn::OwnDidNotSay);
+    bench.keeper.dropped("b");
+    tokio::time::sleep(5 * SECOND).await;
+    assert_eq!(bench.world.count(), before);
+    sign_in(SignIn::Live);
+    tokio::time::sleep(20 * SECOND).await;
+    assert_eq!(bench.state_of("b"), LinkState::Connected);
 }
 
 /// Another service may have written a refusal by the time this is. What the server refused after
@@ -1657,6 +1767,8 @@ async fn random_days(seed: u64) {
             }
             _ => {}
         }
+        let slow = [SignIn::None, SignIn::OwnDidNotSay, SignIn::OtherDidNotSay];
+        *bench.world.sign_in.lock().unwrap() = slow[rng.gen_range(0..slow.len())];
         let wait = 10f64.powf(rng.gen_range(-1.0..3.2));
         tokio::time::sleep(Duration::from_secs_f64(wait)).await;
     }
@@ -1664,6 +1776,7 @@ async fn random_days(seed: u64) {
 
     // And no server that answers is left behind.
     memory.broken.store(false, Ordering::SeqCst);
+    *bench.world.sign_in.lock().unwrap() = SignIn::None;
     for host in hosts {
         bench.world.set(host, Host::Works);
     }
