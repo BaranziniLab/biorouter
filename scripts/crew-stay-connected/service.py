@@ -24,6 +24,15 @@ HERE = Path(__file__).resolve().parent
 APP_BIN = Path("/Applications/Biorouter.app/Contents/Resources/bin")
 
 
+def programs(bin_dir, broker_dir=None):
+    """The SHA-256 of each program a run uses, for its record: a folder's name does not say which
+    build was in it."""
+    bin_dir = Path(bin_dir)
+    broker_dir = Path(broker_dir) if broker_dir else bin_dir / "crew-broker/linux-x86_64"
+    files = [bin_dir / "biorouter", bin_dir / "biorouterd", broker_dir / "biorouter-crew"]
+    return {file.name: hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else None for file in files}
+
+
 class ApiError(RuntimeError):
     def __init__(self, status, body):
         self.status = status

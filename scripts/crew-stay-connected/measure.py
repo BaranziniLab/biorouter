@@ -19,7 +19,7 @@ from uuid import uuid4
 
 import stub_model
 from lab import BRIDGE, HARDENING, Lab, free_port, make_profile
-from service import ApiError, children_of, cpu_seconds
+from service import ApiError, children_of, cpu_seconds, programs
 
 #: Addresses that are reserved for examples (RFC 5737): nothing answers there, so each dial hangs.
 DEAD = "192.0.2.{}"
@@ -36,7 +36,8 @@ class Bench:
         self.scale = options.scale
         self.record = {"run": name, "image": options.image, "scale": self.scale, "label": options.label,
                        "started_at": round(time.time(), 3), "broken": None, "error": None, "notes": [],
-                       "load": [round(one, 1) for one in os.getloadavg()]}
+                       "load": [round(one, 1) for one in os.getloadavg()],
+                       "programs": programs(options.bin, options.broker)}
         self.services, self.lab = [], None
 
     def profile(self, name, env=None):

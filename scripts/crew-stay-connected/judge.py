@@ -13,7 +13,7 @@ change, `dials` [[time, kind, workspace], ...], `server` and `jump` {logins, ban
 from statistics import median
 
 LIMITS = {"drop": 60, "drop-cut": 60, "long-outage": 360, "frozen-server": 60, "frozen-workspace": 360,
-          "jump-key": 60, "sleep": 20, "server-restart": 45, "service-restart": 10, "one-sign-in": 30,
+          "jump-key": 60, "sleep": 20, "server-restart": 45, "server-closing": 45, "service-restart": 10, "one-sign-in": 30,
           "back-to-normal": 60}
 TEN_MINUTES, TWENTY_MINUTES = 600, 1200
 #: A clock or a log line may be this much off from what the service meant.
@@ -200,6 +200,14 @@ def _long_outage(record):
     return checks
 
 
+def _server_closing(record):
+    checks = _comes_back("server-closing")(record)
+    saw = {str(state) for one in record["states"].values() for _, state in one}
+    checks.add("a connection was closed before the sign-in", any(one.endswith("/closed_early") for one in saw),
+               ", ".join(sorted(saw)), "closed_early among them")
+    return checks
+
+
 def _frozen_server(record):
     checks = _comes_back("frozen-server")(record)
     list_is_quick(checks, record)
@@ -376,6 +384,7 @@ RULES = {
     "upgrade": _upgrade,
     "sleep": _comes_back("sleep"),
     "server-restart": _comes_back("server-restart"),
+    "server-closing": _server_closing,
     "service-restart": _comes_back("service-restart"),
     "disconnected": _disconnected,
     "sign-in-needed": _sign_in_needed,

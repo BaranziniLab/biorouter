@@ -8,9 +8,11 @@ import copy
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import judge
 import lab
@@ -144,6 +146,13 @@ def good_soak():
     return record
 
 
+def good_closing():
+    record = returns("server-closing", T + 20, 25)
+    for one in record["states"].values():
+        one[1] = [T + 11, "reconnecting/closed_early"]
+    return record
+
+
 GOOD = {
     "drop": lambda: returns("drop", T + 40, 20), "drop-cut": lambda: returns("drop-cut", T + 40, 20),
     "long-outage": good_long_outage, "frozen-server": lambda: returns("frozen-server", T + 190, 20),
@@ -151,6 +160,7 @@ GOOD = {
     "silent-login": good_silent, "jump-key": lambda: returns("jump-key", T + 40, 20),
     "jump-password": good_jump_password, "upgrade": good_upgrade,
     "sleep": lambda: returns("sleep", T + 310, 8), "server-restart": lambda: returns("server-restart", T + 60, 30),
+    "server-closing": good_closing,
     "service-restart": lambda: returns("service-restart", T + 12, 4), "disconnected": good_disconnected,
     "sign-in-needed": good_sign_in, "agent-listed": lambda: good_agent("agent-listed"),
     "agent-other": lambda: good_agent("agent-other"), "one-sign-in": good_one_sign_in,
@@ -235,6 +245,8 @@ AWAY = [case for case in COMES_BACK if case[0] is not fault_missed] + [
 SPOILED = {
     "drop": AWAY, "drop-cut": COMES_BACK, "jump-key": COMES_BACK, "sleep": COMES_BACK,
     "server-restart": COMES_BACK, "service-restart": COMES_BACK, "frozen-workspace": ONE_BACK,
+    "server-closing": COMES_BACK + [
+        (lambda r: [one[1].__setitem__(1, "reconnecting/network") for one in r["states"].values()], "closed before")],
     "long-outage": COMES_BACK + [
         (lambda r: r.update(dials=r["dials"][:9]), "no gap over 6 minutes"),
         (lambda r: r.update(dials=[]), "no gap over 6 minutes"),
@@ -396,6 +408,16 @@ class Judge(unittest.TestCase):
         self.assertEqual(watch.now("a"), "connected")
         watch.note([{"id": "a", "link": {"state": "connected"}}], time.time() - 5)
         self.assertIsNone(watch.now("a"))
+
+    def test_a_record_names_the_programs_that_ran(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "biorouterd").write_bytes(b"one build")
+            options = SimpleNamespace(scale=1.0, broken=None, image="debian13", label="now", samples=None,
+                                      bin=Path(folder), broker=None)
+            for record in (runs.Context("drop", folder, options).record, measure.Bench("idle", folder, options).record):
+                self.assertEqual(record["programs"], {
+                    "biorouter": None, "biorouter-crew": None,
+                    "biorouterd": "35b5c9836731bd31e75d30f3186350b17b62adf380da9d852d822b741f05922a"})
 
     def test_a_run_started_in_the_background_can_be_stopped(self):
         """A shell lets what it starts with `&` ignore an interrupt."""

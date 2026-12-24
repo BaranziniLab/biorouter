@@ -14,7 +14,7 @@ from pathlib import Path
 
 import judge
 from lab import WORKSPACES, Lab, make_profile
-from service import HERE, Watch
+from service import HERE, Watch, programs
 
 MINUTE = 60
 WHYS = ("woke", "unlocked", "network", "app", "crew")
@@ -29,6 +29,7 @@ class Context:
         self.owned = []  # services and processes this run started, stopped in `close`
         self.record = {"run": run, "image": options.image, "scale": self.scale, "broken": self.broken,
                        "label": options.label, "started_at": round(time.time(), 3), "marks": {},
+                       "programs": programs(options.bin, options.broker),
                        "events_sent": [], "events_known": None, "restarts": 0, "second_service": False,
                        "places": [], "killed": 0, "probes": [], "error": None, "notes": []}
 
@@ -126,6 +127,11 @@ class Context:
 
     def all_up(self, ids=None):
         return all(judge.is_up(self.watch.now(one)) for one in ids or self.ids())
+
+    def come_back(self):
+        """Wait until each link is up and stays up. Longer than the limit of the run, so that a miss
+        says when the link was back, and not "never"."""
+        return self.until(self.all_up, 60 if self.broken else 4 * MINUTE, settle=10)
 
     # ---- faults and events ----------------------------------------------------------------------------
 
@@ -302,6 +308,7 @@ def upgrade(ctx):
     host = ctx.service
     host.crew("enroll", "invite", "@bob")
     member = ctx.profile("b", bin_dir=ctx.options.old_bin)
+    ctx.record["old_programs"] = programs(ctx.options.old_bin)
     ctx.lab.write_ssh(member, user="bob")
     member.start()
     member.crew("setup", "--server", "crew-sc-server")
@@ -330,7 +337,7 @@ def asleep(ctx):
     ctx.service.thaw()
     ctx.mark("back")
     ctx.wait(1)
-    ctx.until(ctx.all_up, 60, settle=10)
+    ctx.come_back()
     ctx.finish()
 
 
@@ -343,7 +350,23 @@ def server_restart(ctx):
     if ctx.broken != "stays-down":
         ctx.lab.start_brokers()
     ctx.mark("back")
-    ctx.until(ctx.all_up, 60, settle=10)
+    ctx.come_back()
+    ctx.finish()
+
+
+def server_closing(ctx):
+    """The first redial comes at once, and meets a server that closes it before the sign-in. A
+    restart does that too, but only when the redial lands within its first second or so."""
+    ctx.begin()
+    ctx.lab.closes(True)
+    ctx.mark("down")
+    ctx.cut()
+    ctx.wait(10)
+    if ctx.broken != "stays-down":
+        ctx.lab.closes(False)
+    ctx.mark("back")
+    ctx.come_back()
+    ctx.lab.closes(False)
     ctx.finish()
 
 
@@ -657,6 +680,7 @@ RUNS = {
     "upgrade": upgrade,
     "sleep": asleep,
     "server-restart": server_restart,
+    "server-closing": server_closing,
     "service-restart": service_restart,
     "disconnected": disconnected,
     "sign-in-needed": sign_in_needed,
@@ -674,6 +698,7 @@ BREAKS = {
     "jump-key": ("stays-down", "connected again"), "jump-password": ("extra-dial", "refused sign-ins"),
     "upgrade": ("still-member", "ended membership"), "sleep": ("stays-down", "connected again"),
     "server-restart": ("stays-down", "connected again"), "service-restart": ("stays-down", "connected again"),
+    "server-closing": ("stays-down", "connected again"),
     "disconnected": ("extra-dial", "after Disconnect"), "sign-in-needed": ("extra-dial", "refused sign-ins"),
     "agent-listed": ("extra-dial", "never asked"), "agent-other": ("extra-dial", "is asked"),
     "one-sign-in": ("extra-dial", "logins in"), "flapping": ("extra-dial", "dials in"),

@@ -241,6 +241,11 @@ class Lab:
         docker("exec", "-i", box, "sh", "-c",
                "cat > /etc/ssh/sshd_config.d/00-mode.conf && pkill -HUP -o -x sshd", stdin=text)
 
+    def closes(self, on, box=None):
+        """Whether sshd closes each new connection before the sign-in, as a server does for a moment
+        while it goes down or comes up. Sign-ins that are there stay."""
+        docker("exec", "-i", box or self.srv, "sh", "-c", "cat > /etc/hosts.deny", stdin="sshd: ALL\n" if on else "")
+
     # ---- what the server saw -------------------------------------------------------------------------
 
     def logins(self, box=None, since=0.0):

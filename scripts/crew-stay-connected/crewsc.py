@@ -34,7 +34,7 @@ DEFAULT_OUT = Path(os.environ.get("CREW_SC_OUT", Path.home() / "crew-sc"))
 LENGTH = {"drop": "2 min", "drop-cut": "1 to 2 min", "long-outage": "90 to 97 min", "frozen-server": "4 min",
           "frozen-workspace": "30 to 37 min", "silent-login": "31 min", "jump-key": "1 min",
           "jump-password": "11 min", "upgrade": "4 min", "sleep": "6 min", "server-restart": "2 min",
-          "service-restart": "1 min", "disconnected": "3 min", "sign-in-needed": "46 min",
+          "server-closing": "1 min", "service-restart": "1 min", "disconnected": "3 min", "sign-in-needed": "46 min",
           "agent-listed": "26 min", "agent-other": "26 min", "one-sign-in": "1 min", "flapping": "11 min",
           "soak": "8 h"}
 
