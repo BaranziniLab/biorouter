@@ -179,9 +179,10 @@ in a form with a password box or a card number box, on a box without a name or w
 A snapshot says what the person has to enter, and whether it is filled in, never the value or its
 length: `[person fills this: password field, filled]`. When the page shows the value somewhere else,
 in one piece, in groups or one character to a box, snapshots and page text show `(hidden)` there and a
-screenshot leaves it blank. A refusal names the field by its label, or says "that field" when the page
-gives the box no label of its own. It says why, and blocks only that field; the agent fills in the
-rest of the form and lists what is left. When a page moves the text into a protected field while the
+screenshot leaves it blank. A refusal calls the field by the browser's name for it, which is its label
+where it has one. For a field with no name it says "that field", or gives the point where a drag would
+have pressed or dropped. It says why, and blocks only that field; the agent fills in the rest of the
+form and lists what is left. When a page moves the text into a protected field while the
 agent types in another one, none of a filled in value lands there, and the refusal names that field.
 
 No setting, model, page or tool argument turns this off, and it is the same for private and public

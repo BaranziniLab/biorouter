@@ -86,6 +86,16 @@ export const CONTAINS_FUNCTION = `function (hit) {
 }`;
 
 /**
+ * For the functions here that name a thing by its words. `wordsOf` is the text of an element, and
+ * nothing for a field, or inside a protected one: that text is what the field holds, not what it is
+ * called. `without` leaves what the protected fields hold out of texts, on one line each. It comes
+ * before a text is cut to its first words, because half a value is found by no rule.
+ */
+export const NAMING = `const isField = (el) => el.matches('input,textarea,select,[role="textbox"],[role="searchbox"],[role="spinbutton"]') || (el.isContentEditable === true && !(el.parentElement && el.parentElement.isContentEditable));
+  const wordsOf = (el) => isField(el) || ${PROTECTED_FIELD_WORLD}.check(el) ? '' : el.textContent;
+  const without = (texts, near, max) => ${PROTECTED_FIELD_WORLD}.hide(texts.map((text) => String(text || '').replace(/\\s+/g, ' ').trim()), near, max);`;
+
+/**
  * A short description of what covers the target: `[dialog] "Alert" ("The value is out of range.")`.
  * A dialog says its first sentence. When the cover is only the grey sheet a page draws behind a
  * dialog, the open dialog is named instead, because that is what has to be answered.
@@ -93,12 +103,13 @@ export const CONTAINS_FUNCTION = `function (hit) {
 export const DESCRIBE_COVER_FUNCTION = `function () {
   const start = this && this.nodeType === 1 ? this : this && this.parentElement;
   if (!start) return 'something';
+  ${NAMING}
   const DIALOG = 'dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]';
-  const clean = (text, max) => String(text || '').replace(/\\s+/g, ' ').trim().replace(/"/g, "'").slice(0, max);
+  const clean = (text, max) => text.replace(/"/g, "'").slice(0, max);
   const shown = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden'; };
   const titleOf = (el) => {
     const by = (el.getAttribute('aria-labelledby') || '').split(/\\s+/).map((id) => id && el.ownerDocument.getElementById(id)).find(Boolean);
-    return clean(el.getAttribute('aria-label') || (by && by.textContent) || el.getAttribute('title'), 60);
+    return el.getAttribute('aria-label') || (by && wordsOf(by)) || el.getAttribute('title');
   };
   const words = (el) => {
     let out = '';
@@ -109,21 +120,21 @@ export const DESCRIBE_COVER_FUNCTION = `function () {
       for (const child of node.childNodes) visit(child);
     };
     visit(el);
-    return out.replace(/\\s+/g, ' ').trim();
+    return out;
   };
   let dialog = start.closest(DIALOG);
   const named = dialog || start.closest('[role],button,a,[aria-label]');
   if (!named) dialog = Array.from(document.querySelectorAll(DIALOG)).filter(shown).pop() || null;
   if (dialog) {
-    const title = titleOf(dialog);
-    let said = words(dialog);
+    let [title, said] = without([titleOf(dialog), words(dialog)]);
+    title = clean(title, 60);
     if (title && said.replace(/"/g, "'").startsWith(title)) said = said.slice(title.length).trim();
     const first = clean((said.match(/^.*?[.!?](?=\\s|$)/) || [said])[0], 160);
     return '[dialog]' + (title ? ' "' + title + '"' : '') + (first ? ' ("' + first + '")' : '');
   }
   const cover = named || start.closest('[id]') || start;
   const role = cover.getAttribute('role') || cover.tagName.toLowerCase();
-  const label = clean(cover.getAttribute('aria-label') || cover.getAttribute('title') || cover.textContent || cover.id, 60);
+  const label = clean(without([cover.getAttribute('aria-label') || cover.getAttribute('title') || wordsOf(cover) || cover.id])[0], 60);
   return label ? '[' + role + '] "' + label + '"' : '[' + role + ']';
 }`;
 
@@ -394,14 +405,19 @@ export const PAGE_SHOWS_FUNCTION = `function (wanted, loose) {
   return !shown(asItIs) && shown(rule.hide([body.innerText])[0]) ? 'yes' : 'held';
 }`;
 
-/** A short label for an element a locator found: `[listitem] "Item 1"`. */
+/**
+ * A short label for an element a locator found: `[listitem] "Item 1"`. The browser names a field
+ * better than its own markup does, so a field has no name here and the caller asks the browser.
+ */
 export const DESCRIBE_TARGET_FUNCTION = `function () {
   const el = this;
+  ${NAMING}
   const implicit = { li: 'listitem', a: el.hasAttribute('href') ? 'link' : 'a', button: 'button', img: 'img', tr: 'row', td: 'cell', th: 'columnheader', h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading', input: 'textbox', textarea: 'textbox', select: 'combobox', ul: 'list', ol: 'list', table: 'table', section: 'region', article: 'article' };
   const tag = el.tagName.toLowerCase();
   const role = (el.getAttribute('role') || implicit[tag] || tag).toLowerCase().slice(0, 40);
-  const name = (el.getAttribute('aria-label') || el.getAttribute('alt') || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
-  return { role, name };
+  const field = isField(el);
+  const name = field ? '' : without([el.getAttribute('aria-label') || el.getAttribute('alt') || wordsOf(el)], [true], [80])[0];
+  return { role, name, field };
 }`;
 
 /** Inputs whose value is chosen, not typed: `browser_fill` sets them directly. */

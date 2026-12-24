@@ -446,6 +446,26 @@ describe('remembering a password field', () => {
       expect(world.hide(['7', 'Grade 7'])).toEqual(['7', 'Grade 7']);
     });
 
+    it('is out of a text before it is cut, wherever the cut falls', () => {
+      const key = `sk-live-${'Abc123'.repeat(20)}`;
+      document.body.innerHTML = `<label>API key <textarea>${key}</textarea></label>${page('4821')}`;
+      const world = open();
+      const lead = 'Read out at the desk: ';
+      expect(world.hide([`${lead}${key}`, key, `${lead}${key}`], [], [30, 30, null])).toEqual([
+        `${lead}(hidden)`,
+        '(hidden)',
+        `${lead}(hidden)`,
+      ]);
+      for (let max = 10; max < 40; max += 1) {
+        const [text] = world.hide([`${lead}${key} and more words`], [], [max]);
+        expect(text.length).toBe(max);
+        expect(text).not.toMatch(/sk-|live|Abc/);
+      }
+      // A line too long to be read for what it asks is read once it is short.
+      const long = `Your PIN is 4821. ${'More words follow. '.repeat(20)}`;
+      expect(world.hide([long], [], [30])).toEqual(['Your PIN is (hidden). More wo…']);
+    });
+
     it('changes nothing on a page with no such field, or with an empty one', () => {
       document.body.innerHTML = '<label>Quality <input value="zebra-41"></label>';
       expect(open().hide(['Quality zebra-41'], [true])).toEqual(['Quality zebra-41']);
@@ -453,6 +473,18 @@ describe('remembering a password field', () => {
       document.body.innerHTML = page('');
       expect(open().hide(['Password and Quality'], [true])).toEqual(['Password and Quality']);
     });
+  });
+
+  it('takes no words inside an editable box for the name of the box', () => {
+    document.body.innerHTML =
+      '<div id="notes" contenteditable="true" aria-label="Notes"><h2>Password</h2><p>Text</p></div>';
+    const world = open();
+    const notes = document.getElementById('notes');
+    expect(world.check(notes!.querySelector('h2'), 'Password')).toBeNull();
+    expect(world.check(notes, 'Notes')).toBeNull();
+    // The browser's own name for the box still counts, for what is inside it too.
+    expect(world.check(notes, 'Password')?.kind).toBe('password');
+    expect(world.check(notes!.querySelector('h2'), 'Text')?.kind).toBe('password');
   });
 
   it('leaves nothing the page can read, and stores no value', () => {

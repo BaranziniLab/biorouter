@@ -1,4 +1,4 @@
-import type { DragMark } from './dragAffordance';
+import { shortMark, type DragMark } from './dragAffordance';
 import { protectedMark, type FieldAnswer } from './protectedRefusal';
 
 /**
@@ -381,7 +381,7 @@ export function buildSnapshot(
       const drag =
         facts?.drag &&
         !(node.ignoredReasons ?? []).some((reason) => HIDDEN_REASONS.has(reason.name))
-          ? facts.drag
+          ? shortMark(facts.drag)
           : undefined;
       let printed = false;
       const field = ignored ? null : fieldOf(node);
@@ -437,9 +437,9 @@ export function buildSnapshot(
           const parentName = parent ? str(parent.name).replace(/\s+/g, ' ').trim() : '';
           const parentDrag =
             parent?.backendDOMNodeId !== undefined
-              ? frame.dom.get(parent.backendDOMNodeId)?.drag?.text
+              ? frame.dom.get(parent.backendDOMNodeId)?.drag
               : undefined;
-          if (text && text !== parentName && text !== parentDrag)
+          if (text && text !== parentName && text !== (parentDrag && shortMark(parentDrag).text))
             items.push({ kind: 'text', depth: level, text });
         } else if (name || node.backendDOMNodeId !== undefined) {
           items.push({

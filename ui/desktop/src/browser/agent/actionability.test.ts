@@ -167,6 +167,21 @@ describe('DESCRIBE_COVER_FUNCTION', () => {
     expect(describeCover.call(document.querySelector('nav')!)).toBe('[banner] "Lab menu"');
     expect(describeCover.call(document.getElementById('shade')!)).toBe('[div] "shade"');
   });
+
+  it('says nothing of a protected value it would cut in the middle, quotes and all', () => {
+    const lead = 'Read out at the desk for the night shift, on paper: ';
+    document.body.innerHTML = `<label>Password <input type="password" value='zebra"41-plum'></label>
+      <div id="bar">${lead}zebra"41-plum</div><textarea id="box">zebra</textarea>`;
+    expect(describeCover.call(document.getElementById('bar')!)).toBe(`[div] "${lead}(hidden)"`);
+    expect(describeCover.call(document.getElementById('box')!)).toBe('[textarea] "box"');
+    document.body.insertAdjacentHTML(
+      'beforeend',
+      `<div role="dialog" aria-label='${lead}zebra"41-plum'><p>${lead.repeat(3)}zebra"41-plum.</p></div>`
+    );
+    expect(describeCover.call(document.querySelector('[role=dialog]')!)).toBe(
+      `[dialog] "${lead}(hidden)" ("${lead.repeat(3)}(hid")`
+    );
+  });
 });
 
 describe('LOCATE_FUNCTION (AD-17: a drag end named by a selector or words)', () => {
@@ -179,7 +194,7 @@ describe('LOCATE_FUNCTION (AD-17: a drag end named by a selector or words)', () 
   ) => Element | string;
   const describeTarget = new Function(`return (${DESCRIBE_TARGET_FUNCTION})`)() as (
     this: Element
-  ) => { role: string; name: string };
+  ) => { role: string; name: string; field: boolean };
   const original = Element.prototype.getBoundingClientRect;
   const hadCss = 'CSS' in globalThis;
   beforeEach(() => {
@@ -212,7 +227,23 @@ describe('LOCATE_FUNCTION (AD-17: a drag end named by a selector or words)', () 
   it('finds the one element a selector matches', () => {
     const found = locate('selector', '#second > .item:nth-child(2)', null);
     expect((found as Element).textContent).toBe('Item 10');
-    expect(describeTarget.call(found as Element)).toEqual({ role: 'div', name: 'Item 10' });
+    expect(describeTarget.call(found as Element)).toEqual({
+      role: 'div',
+      name: 'Item 10',
+      field: false,
+    });
+  });
+
+  it('names no field by what it holds, and nothing by half of that', () => {
+    const lead = 'Read out at the desk for the night shift, who wrote it down on paper too: ';
+    document.body.innerHTML = `<label>Password <input type="password" value="zebra-41-plum"></label>
+      <label>Notes <textarea>Password</textarea></label><div contenteditable="true" role="textbox">Password</div>
+      <p>${lead}\n zebra-41-plum</p><p>${lead}and nothing else is said</p>`;
+    for (const field of document.querySelectorAll('input,textarea,div'))
+      expect(describeTarget.call(field)).toEqual({ role: 'textbox', name: '', field: true });
+    const [repeats, long] = document.querySelectorAll('p');
+    expect(describeTarget.call(repeats).name).toBe(`${lead}(hidd…`);
+    expect(describeTarget.call(long).name).toBe(`${lead}and n…`);
   });
 
   it('finds the smallest element whose whole text is the words, ignoring case and spacing', () => {

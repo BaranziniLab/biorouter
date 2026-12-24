@@ -279,6 +279,7 @@ const COMPUTED = `<!doctype html><title>Computed</title><style>#css::before { co
 <label for="generated" id="css"></label><input id="generated" type="text" value="invented-8">
 <label><img alt="Password" width="1" height="1"><input id="pictured" type="text" value="invented-9"></label>
 <form><label>Quality <input id="quality" type="text" value="28"></label></form>
+<p id="words" draggable="true">Words to drag</p>
 <script>
   const root = document.getElementById('slotted').attachShadow({ mode: 'open' });
   root.innerHTML = '<label for="t"><slot name="label"></slot></label><input id="t" type="text" value="4000000000000000">';
@@ -290,6 +291,29 @@ const MOVERS = `<!doctype html><title>Movers</title>
 <form><label>Ward <input id="ward" onbeforeinput="pw.focus(); event.preventDefault(); document.execCommand('insertText', false, event.data)"></label></form>
 <form><label>Unit <input id="unit" onbeforeinput="next.focus()"></label><label>Bed <input id="next"></label></form>
 <label>Portal credential <input id="pw" type="password"></label>`;
+
+/**
+ * Values the page repeats where a name Biorouter writes for a thing is cut: after 80 characters for
+ * an item, 60 for a cover and 40 for the row of a grip. One is longer than all of them.
+ */
+const LONG_KEY = `sk-live-${'Abc123Def456Ghi789'.repeat(6)}`;
+const upTo = (length: number) =>
+  `${'Read out at the desk for the night shift, who wrote it down on paper: '.repeat(2).slice(0, length - 7)} zebra"41-plum`;
+const LONG = `<!doctype html><title>Long</title><style>.bar{position:fixed;left:0;right:0;height:50px;background:#eee}</style>
+<form><label for="key">API key</label><textarea id="key">${LONG_KEY}</textarea>
+<label for="pw">Password</label><input id="pw" type="password" value='zebra"41-plum'>
+<label>Reader comments <textarea id="comments">Password</textarea></label></form>
+<input id="bare" type="password">
+<p id="words" draggable="true">Words to drag</p>
+<ul><li id="row">${upTo(60)}</li><li id="copy" draggable="true">${LONG_KEY}</li>
+<li id="item" draggable="true">${upTo(80)}</li>
+<li id="end" ondragover="event.preventDefault()" ondrop="event.preventDefault(); row.after(item)">End</li></ul>
+<div class="dropzone">${upTo(80)}</div>
+<form><div contenteditable aria-label="Report"><h3 id="part">Visit plan</h3><p>None.</p></div></form>
+<div contenteditable aria-label="Passphrase"><p id="phrase">plum tree by the river</p></div>
+<div><span draggable="true">::</span> ${upTo(40)}</div>
+<button style="position:fixed;left:10px;bottom:10px">Under words</button><div class="bar" style="bottom:0">${upTo(60)}</div>
+<button style="position:fixed;left:10px;bottom:70px">Under a box</button><div class="bar" style="bottom:60px" contenteditable aria-describedby="d">${LONG_KEY}</div><p id="d">API key</p>`;
 
 let browser: Browser | null = null;
 let server: Server;
@@ -334,6 +358,7 @@ beforeAll(async () => {
       '/preview': PREVIEW,
       '/computed': COMPUTED,
       '/movers': MOVERS,
+      '/long': LONG,
       '/portal': HIDDEN_AWAY('src="/peek"'),
       '/portal-elsewhere': HIDDEN_AWAY(`src="http://localhost:${port}/peek"`),
     };
@@ -1006,6 +1031,58 @@ describe('what a protected field holds, in the names of other things', () => {
     );
     await tab.close();
   });
+
+  test('is hidden under that name before a snapshot named anything', async () => {
+    const tab = await openTab('/computed');
+    for (const [selector, name] of [
+      ['#generated', '"Password"'],
+      ['#by', '"Verification code"'],
+    ]) {
+      const dropped = await tab.op('drag', { from: { selector: '#words' }, to: { selector } });
+      expect(dropped.data?.error_kind, `${selector}: ${dropped.detail}`).toBe('protected_field');
+      expect(dropped.detail).toContain(`Did not drop on ${name}: `);
+    }
+    await tab.close();
+  });
+
+  test('is in no name that is cut in the middle of it', async () => {
+    const tab = await openTab('/long');
+    const drag = (from: string, to: string) =>
+      tab.op('drag', { from: { selector: from }, to: { selector: to } });
+    // Found by a selector before any snapshot: a field has its label for a name, not its text.
+    const said = [
+      await drag('#words', '#key'),
+      await drag('#words', '#bare'),
+      await drag('#words', '#comments'),
+      await drag('#item', '#end'),
+      await drag('#copy', '#end'),
+      await drag('#words', '#part'),
+      await drag('#words', '#phrase'),
+    ].map((result) => String(result.detail));
+    expect(said[0]).toContain('Did not drop on "API key": ');
+    expect(said[1]).toContain('Did not drop on that field: ');
+    expect(said[2]).toContain('to [textbox] "Reader comments" with');
+    expect(said[3]).toMatch(
+      /^dragged \[listitem\] "Read out .*; the page moved it after \[listitem\] "Read/
+    );
+    expect(said[4]).toContain('dragged [listitem] "(hidden)" to');
+    // Words in a box a person writes in are a name for themselves, and none for the box.
+    expect(said[5]).toContain('to [heading] "Visit plan" with');
+    expect(said[6]).toContain('Did not drop on that field: ');
+    const box = (await tab.page.locator('#bare').boundingBox())!;
+    const point = { x: Math.round(box.x + 20), y: Math.round(box.y + 8) };
+    const dropped = await tab.op('drag', { from: { selector: '#words' }, to: null, point });
+    expect(dropped.detail).toContain(`Did not drop on "(${point.x}, ${point.y})": `);
+    for (const words of ['"Under words"', '"Under a box"'])
+      said.push(String((await tab.op('click', { ref: await tab.ref(words) })).detail));
+    expect(said[7]).toContain('covered by [div] "Read out at');
+    expect(said[8]).toContain('is covered by [div]');
+    said.push(await tab.snapshot());
+    expect(said[9]).toMatch(/\[dropzone\] "Read out at/);
+    expect(said[9]).toMatch(/\[draggable\] in:":: Read out at/);
+    for (const text of said) expect(text).not.toMatch(/zebra|plum|sk-live|Abc123/);
+    await tab.close();
+  }, 120_000);
 
   test('is confirmed by no wait and no selector', async () => {
     const tab = await openTab('/secrets');

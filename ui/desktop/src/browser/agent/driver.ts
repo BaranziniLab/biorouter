@@ -34,6 +34,7 @@ import {
   DESCRIBE_TARGET_FUNCTION,
   ELEMENT_FACTS_FUNCTION,
   LOCATE_FUNCTION,
+  NAMING,
   PAGE_SHOWS_FUNCTION,
   SET_VALUE_INPUT_TYPES,
   STABLE_BOX_FUNCTION,
@@ -67,7 +68,13 @@ import { READ_AS_MARKDOWN_FUNCTION } from './readPage';
 import { RefStore, fallbackMatch, type RefTarget } from './refs';
 import { buildSnapshot, type AXNode, type DomFacts, type SnapshotFrame } from './snapshot';
 import { performDrag, type Point } from './drag';
-import { DRAG_CURSORS, markDragAffordances, type DragDomNode } from './dragAffordance';
+import {
+  CONTEXT_MAX,
+  DRAG_CURSORS,
+  TEXT_MAX,
+  markDragAffordances,
+  type DragDomNode,
+} from './dragAffordance';
 import {
   BROWSER_AGENT_OPS,
   type BrowserAgentRequest,
@@ -633,14 +640,16 @@ async function resolveNodeObject(
 
 /**
  * Page text on its way to the model, without what a protected field of that frame holds: a name
- * can carry the value of the field inside it. `near` marks what stands around such a field. Null
- * when the page did not answer.
+ * can carry the value of the field inside it. `near` marks what stands around such a field, and
+ * `max` is how long each text may be: it is cut there, after the value is out of it. Null when the
+ * page did not answer.
  */
 async function hideHeld(
   ctx: Context,
   frameKey: string,
   texts: string[],
-  near: boolean[] = []
+  near: boolean[] = [],
+  max: Array<number | null> = []
 ): Promise<string[] | null> {
   if (texts.every((text) => text === '')) return texts;
   try {
@@ -649,7 +658,7 @@ async function hideHeld(
       {
         functionDeclaration: HIDE_PROTECTED_FUNCTION,
         executionContextId: await worldFor(ctx, frameKey),
-        arguments: [{ value: texts }, { value: near }],
+        arguments: [{ value: texts }, { value: near }, { value: max }],
         returnByValue: true,
       },
       sessionForFrame(ctx, frameKey)
@@ -700,11 +709,13 @@ async function hideHeldInTree(
   }
   const texts: string[] = [];
   const near: boolean[] = [];
+  const max: Array<number | null> = [];
   const put: Array<(text: string) => void> = [];
-  const add = (text: unknown, close: boolean, set: (text: string) => void) => {
+  const add = (text: unknown, close: boolean, set: (text: string) => void, long?: number) => {
     if (typeof text !== 'string' || text === '') return;
     texts.push(text);
     near.push(close);
+    max.push(long ?? null);
     put.push(set);
   };
   /** Around a field, in the label that holds one, or named by other elements of the page. */
@@ -759,12 +770,12 @@ async function hideHeldInTree(
     add(facts.iconHint, close, (text) => (facts.iconHint = text));
     add(facts.imgAlt, close, (text) => (facts.imgAlt = text));
     if (drag) {
-      add(drag.text, close, (text) => (drag.text = text));
-      add(drag.context, close, (text) => (drag.context = text));
+      add(drag.text, close, (text) => (drag.text = text), TEXT_MAX);
+      add(drag.context, close, (text) => (drag.context = text), CONTEXT_MAX);
     }
     options?.forEach((option, i) => add(option, close, (text) => (options[i] = text)));
   }
-  const hidden = fields === null ? null : await hideHeld(ctx, frameKey, texts, near);
+  const hidden = fields === null ? null : await hideHeld(ctx, frameKey, texts, near, max);
   put.forEach((set, i) => {
     if (hidden) set(hidden[i]);
     else if (near[i]) set('');
@@ -921,13 +932,16 @@ async function resolveLocator(
     { objectId }
   );
   const backendNodeId = described.node.backendNodeId;
-  const label = await callOn<{ role: string; name: string }>(
+  const label = await callOn<{ role: string; name: string; field: boolean }>(
     ctx,
     objectId,
     undefined,
     DESCRIBE_TARGET_FUNCTION
-  ).catch(() => ({ role: 'element', name: '' }));
-  const name = await hideHeldIn(ctx, 'main', label.name, true);
+  ).catch(() => ({ role: 'element', name: '', field: true }));
+  // The rule judges a field by the browser's name for it, and a refusal calls it by that name.
+  const name = label.field
+    ? await nameOf(ctx, { objectId, sessionId: undefined, frameKey: 'main' })
+    : label.name;
   const existing = ctx.state.refs.find('main', backendNodeId);
   const target =
     existing ??
@@ -1154,7 +1168,7 @@ async function focusedElement(ctx: Context): Promise<FocusedElement | 'unknown' 
   }
 }
 
-/** The accessible name of an element, for a refusal about a field no reference named. */
+/** The browser's name for an element, as a snapshot has it, for a field no reference named. */
 async function nameOf(
   ctx: Context,
   element: { objectId: string; sessionId: string | undefined; frameKey: string }
@@ -1168,7 +1182,8 @@ async function nameOf(
       element.sessionId
     )
     .catch(() => ({ nodes: [] as AXNode[] }));
-  return hideHeldIn(ctx, element.frameKey, String(tree.nodes[0]?.name?.value ?? ''), true);
+  const name = String(tree.nodes[0]?.name?.value ?? '');
+  return hideHeldIn(ctx, element.frameKey, name.replace(/\s+/g, ' ').trim(), true);
 }
 
 /** Nothing more is sent to the page once the operation was stopped or ran out of time. */
@@ -3040,12 +3055,13 @@ const PLACE_NOW_FUNCTION = `function () {
   if (!was) return null;
   if (!this.isConnected) return { state: 'gone' };
   if (this.parentNode === was.parent && this.previousElementSibling === was.prev && this.nextElementSibling === was.next) return { state: 'same' };
+  ${NAMING}
   const label = (el) => {
     if (!el) return null;
     const implicit = { li: 'listitem', ul: 'list', ol: 'list', tr: 'row', td: 'cell', section: 'region' };
     const tag = el.tagName.toLowerCase();
     const role = (el.getAttribute('role') || implicit[tag] || tag).slice(0, 40);
-    const name = (el.getAttribute('aria-label') || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
+    const name = without([el.getAttribute('aria-label') || wordsOf(el)])[0].slice(0, 60);
     return name ? '[' + role + '] "' + name.replace(/"/g, "'") + '"' : '[' + role + ']';
   };
   return { state: 'moved', after: label(this.previousElementSibling), into: this.parentNode === was.parent ? null : label(this.parentElement) };

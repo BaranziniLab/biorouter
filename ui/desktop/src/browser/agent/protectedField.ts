@@ -84,8 +84,11 @@ export type ProtectedFieldWorld = {
    * The same texts without what a protected field of this document holds: a tree row, a link or a
    * heading around a field carries its value in its own name. `near` says which texts belong to
    * something around such a field. The values themselves never leave this function.
+   *
+   * `max` is how long each may be. A text to be cut comes here whole: the rule finds a value, not
+   * the first half of one.
    */
-  hide(texts: string[], near?: boolean[]): string[];
+  hide(texts: string[], near?: boolean[], max?: Array<number | null>): string[];
   /**
    * The same for text read piece by piece: `at` is the element it comes from, so that what stands
    * in the form of such a field is read as beside it.
@@ -1284,7 +1287,8 @@ export function protectedFieldWorld(
       }
       if (!el) return null;
       roots();
-      if (name.trim()) {
+      // The name of a heading in an editable box is part of what the box holds, not its label.
+      if (name.trim() && el === elementOf(target)) {
         named.delete(el);
         named.set(el, { name, words: wordsOf(el, newLook()).visible.join('\n') });
       }
@@ -1334,9 +1338,16 @@ export function protectedFieldWorld(
       }
       return elements;
     },
-    hide(texts, near = []) {
+    hide(texts, near = [], max = []) {
       const hide = hiding();
-      return texts.map((text, i) => hide(text, near[i]));
+      return texts.map((given, i) => {
+        const most = max[i] ?? Infinity;
+        const cut = (text: string) => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
+        const text = hide(given, near[i]);
+        const short = cut(text);
+        // A long line is not read for what it asks, so what is left of it is read again.
+        return short === text ? text : cut(hide(short, near[i]));
+      });
     },
     hider() {
       const hide = hiding();
@@ -1452,5 +1463,8 @@ export const CHECK_PROTECTED_FUNCTION = `function (name) { return ${PROTECTED_FI
 /** `this` is an element that is or was a password input, found where script cannot look. */
 export const MARK_PROTECTED_FUNCTION = `function () { return ${PROTECTED_FIELD_WORLD}.mark(this); }`;
 
-/** The arguments are texts of the page and, for each, whether it stands around a field. */
-export const HIDE_PROTECTED_FUNCTION = `function (texts, near) { return ${PROTECTED_FIELD_WORLD}.hide(texts, near); }`;
+/**
+ * The arguments are texts of the page and, for each, whether it stands around a field and how long
+ * it may be.
+ */
+export const HIDE_PROTECTED_FUNCTION = `function (texts, near, max) { return ${PROTECTED_FIELD_WORLD}.hide(texts, near, max); }`;
