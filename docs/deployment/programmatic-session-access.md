@@ -179,7 +179,7 @@ one of them resolves the target's tier **before** it touches the session, so a r
 | `GET /sessions/{id}` | The transcript. |
 | `GET /sessions/{id}/export` | The same transcript, as a download. |
 | `GET /sessions/{id}/events` | The same transcript plus a live tail (SSE). |
-| `GET /diagnostics/{id}` | The same transcript in a zip, with this session's logs. |
+| `GET /diagnostics/{id}` | A zip with this session's logs and, for a public chat, the same transcript. For a private chat the header gets you the zip without the transcript and the request logs, and `collection-notes.txt` in it says so. The desktop app, which sends the person's proof, gets all of it, and so does [`biorouter session diagnostics`](../cli/command-reference.md#session-diagnostics-options) on a private model and after the computer's sign-in. |
 | `POST /reply` | Runs an agent turn, with tools, in the named session. A new turn is judged by the model it would run on as well as by the chat's mark. Attaching to a turn that is already known is a read and is judged by the mark alone. The rule is asked again as the turn is streamed, as `GET /sessions/{id}/events` asks it, so the stream ends if the chat becomes one the caller cannot open. |
 | `POST /agent/continuation/recover` | Resumes a parked continuation. |
 | `POST /agent/resume` · `restart` · `stop` | Lifecycle control of the session's agent. |

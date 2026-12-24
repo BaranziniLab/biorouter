@@ -915,6 +915,8 @@ With no `--session-id`, `--name` or `--path`, `export`, `diagnostics`, `rename` 
 - **`yaml`**: Complete session backup in YAML format
 - **`markdown`**: Default format that creates a formatted, readable version of the conversation for documentation and sharing
 
+A private chat is exported only when the terminal runs a private model and you approve your computer's own sign-in. A chat that a Crew grant restricts is never exported.
+
 **Usage:**
 
 ```bash
@@ -1431,9 +1433,11 @@ An ID or name that names no chat is refused with exit status `1`, and nothing is
 **What's included:**
 
 - **System Information**: App version, operating system, architecture, the chat's own provider and model, the configured default provider and model, and timestamp
-- **Session Data**: Complete conversation messages and history for the specified session
+- **Session Data**: Complete conversation messages and history for the specified session, unless the chat is left out (see below)
 - **Configuration Files**: Your [configuration files](../configuration/config-file-reference.md) (if they exist)
 - **Log Files**: Recent application logs for debugging
+
+**A private chat:** the command asks the same question as [`session export`](#session-export-options). It includes a private chat only when the terminal runs a private model and you approve your computer's own sign-in. Otherwise the ZIP file is still written, without the chat's messages and request logs, and the command says that the chat was left out, why, and how to include it. The same sentence is in `collection-notes.txt` inside the file. A chat that a Crew grant restricts is always left out. Schedules that other private chats made are left out too.
 
 **Usage:**
 
@@ -1451,7 +1455,7 @@ biorouter session diagnostics --session-id 20251108_5 -o /path/to/my-diagnostics
 biorouter session diagnostics
 ```
 
-> **Warning.** Diagnostics bundles contain your session messages and system information. If your session includes sensitive data (API keys, personal information, proprietary code), review the contents before sharing publicly.
+> **Warning.** Unless the chat was left out, a diagnostics bundle contains your session messages as well as system information. If your session includes sensitive data (API keys, personal information, proprietary code), review the contents before sharing publicly.
 
 > **Tip.** Generate diagnostics before reporting bugs to provide technical details that help with faster resolution. The ZIP file can be attached to GitHub issues or shared with support.
 

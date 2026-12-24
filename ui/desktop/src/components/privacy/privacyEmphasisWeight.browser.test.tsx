@@ -97,7 +97,7 @@ const stubPlugin: Plugin = {
 /** `COPY_LONG` from `crates/biorouter/src/privacy/disclosure.rs`, as the daemon serves it. */
 const COPY_LONG = [
   'It is not HIPAA-compliant, is not hosted on-premise, and does not run on this machine. It can read **files on this computer**. Anything a chat on this model can reach, it can send there: the contents of your working directory, and whatever a command you approve prints.',
-  "Biorouter does stop three things: this model cannot read another chat's transcript, cannot read a knowledge base marked private, and cannot use an extension marked private or switch this chat to a private model to reach one.",
+  "Biorouter does stop three things: this model cannot read a private chat's transcript, cannot read a knowledge base marked private, and cannot use an extension marked private or switch this chat to a private model to reach one.",
   "It **does not** stop it reading ordinary files on this computer through the shell, including files an earlier private chat wrote outside Biorouter's own storage. If the work involves patient data, use a local model or an institutional one.",
 ].join('\n\n');
 

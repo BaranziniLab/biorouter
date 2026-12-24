@@ -3,11 +3,13 @@ use crate::config::extensions::get_enabled_extensions;
 use crate::config::paths::Paths;
 use crate::logging::has_current_format;
 use crate::providers::utils::LOGS_TO_KEEP;
+use crate::scheduler::{belongs_to_private_work, ScheduledJob};
 use crate::session::session_manager::{
     crew_restricts, ModelUsageRow, UsageTotals, CREW_EXPORT_REFUSAL,
 };
 use crate::session::SessionManager;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Cursor;
 use std::io::Write;
@@ -410,8 +412,8 @@ struct RequestLogSweep {
     /// read identically whether the machine had never made a request or whether
     /// every log on it was unattributable — and the second was the normal case.
     excluded: usize,
-    /// The sweep never ran, because a Crew grant restricts the chat (or that
-    /// could not be ruled out). See [`crew_withholding`].
+    /// The sweep never ran, because the chat's own text is left out. See
+    /// [`why_the_chat_is_left_out`].
     withheld: bool,
 }
 
@@ -424,7 +426,45 @@ struct ComponentLogSweep {
     older: usize,
 }
 
-/// Why this chat's own content stays out of the bundle, or `None` when it ships.
+/// The files of a bundle that hold a chat's own text.
+const WITHHELD: &str = "session.json and this chat's request logs (logs/*.jsonl): withheld";
+
+/// What a bundle may hold of what was said in the chats on this computer.
+///
+/// The caller decides it before the bundle is made. For a private chat that
+/// decision is [`SessionManager::authorize_export`]'s and nobody else's: a
+/// bundle holds the transcript, so making one is an export.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiagnosticsScope {
+    /// The chat, and every schedule on this computer. For a request that
+    /// carries the person's proof from the desktop app.
+    Everything,
+    /// The chat, and every schedule except those another private chat made.
+    TheChat,
+    /// A report without the chat's own text. The sentence says why, and it goes
+    /// into `collection-notes.txt` as it is. The schedules a private chat made
+    /// stay out as well, this chat's included: each holds the prompt it was
+    /// given.
+    WithoutTheChat(String),
+}
+
+/// Why this chat's own text stays out of the bundle, or `None` when it ships.
+///
+/// Crew's answer first. It holds for every caller, so it is the reason a reader
+/// needs even when the caller had one of its own.
+fn why_the_chat_is_left_out(
+    scope: &DiagnosticsScope,
+    session_id: &str,
+    crew_restricts: anyhow::Result<bool>,
+) -> Option<String> {
+    crew_withholding(session_id, crew_restricts).or_else(|| match scope {
+        DiagnosticsScope::WithoutTheChat(why) => Some(format!("{WITHHELD}. {why}")),
+        DiagnosticsScope::Everything | DiagnosticsScope::TheChat => None,
+    })
+}
+
+/// Why a Crew grant keeps this chat's own content out of the bundle, or `None`
+/// when no grant does.
 ///
 /// A diagnostics bundle is an export: `session.json` is the transcript, and the
 /// chat's `llm_request.*.jsonl` files would be its full request payloads under
@@ -438,7 +478,6 @@ struct ComponentLogSweep {
 /// grant would: "could not check" is never "no grant". The rest of the bundle
 /// still ships, because a bug report without the transcript is still a report.
 fn crew_withholding(session_id: &str, restricts: anyhow::Result<bool>) -> Option<String> {
-    const WITHHELD: &str = "session.json and this chat's request logs (logs/*.jsonl): withheld";
     match restricts {
         Ok(false) => None,
         Ok(true) => Some(format!(
@@ -811,11 +850,138 @@ fn log_summary(sweep: &RequestLogSweep, component_logs: ComponentLogSweep) -> St
     out
 }
 
-/// Every file under `scheduled_workflows/`, each read best-effort.
+/// The schedules a bundle may hold, once those of private chats are out.
+struct SchedulesToShip {
+    /// `schedule.json`, byte for byte as it is on disk when nothing was left out.
+    list: Vec<u8>,
+    /// The schedules in it. A workflow file is named after its schedule's id.
+    ids: HashSet<String>,
+    left_out: usize,
+}
+
+/// Take the schedules private chats made out of `list`, the bytes of
+/// `schedule.json`.
+///
+/// `/loop` and `/schedule` keep the prompt they were given in the schedule's
+/// workflow, and a failed run keeps its error on the schedule, so a schedule a
+/// private chat made holds that chat's text. [`belongs_to_private_work`] is the
+/// scheduler's own answer to where a schedule came from. `shipped_chat` is the
+/// chat whose text this bundle holds, and its own schedules stay with it.
+///
+/// `Err` is a list that does not parse, as a sentence that does not quote it.
+async fn schedules_to_ship(
+    list: Vec<u8>,
+    session_manager: &SessionManager,
+    shipped_chat: Option<&str>,
+) -> Result<SchedulesToShip, String> {
+    let does_not_parse = |error: &serde_json::Error| {
+        format!(
+            "the list does not parse ({}), so where each schedule came from is not known",
+            crate::logging::json_error(error)
+        )
+    };
+    let rows: Vec<serde_json::Value> = if list.trim_ascii().is_empty() {
+        Vec::new()
+    } else {
+        serde_json::from_slice(&list).map_err(|error| does_not_parse(&error))?
+    };
+    let mut kept = Vec::with_capacity(rows.len());
+    let mut ids = HashSet::new();
+    let mut left_out = 0;
+    for row in rows {
+        let job = ScheduledJob::deserialize(&row).map_err(|error| does_not_parse(&error))?;
+        let of_the_shipped_chat =
+            shipped_chat.is_some() && job.creator_session_id.as_deref() == shipped_chat;
+        if of_the_shipped_chat || !belongs_to_private_work(&job, session_manager).await {
+            ids.insert(job.id);
+            kept.push(row);
+        } else {
+            left_out += 1;
+        }
+    }
+    let list = if left_out == 0 {
+        list
+    } else {
+        serde_json::to_vec_pretty(&kept).map_err(|error| does_not_parse(&error))?
+    };
+    Ok(SchedulesToShip {
+        list,
+        ids,
+        left_out,
+    })
+}
+
+/// `schedule.json` and the workflows its schedules run, each read best-effort.
+///
+/// `every_schedule` ships what is on disk. Without it the schedules private
+/// chats made stay out ([`schedules_to_ship`]), and the note says how many.
+async fn push_schedules(
+    zip: &mut ZipOut<'_>,
+    options: FileOptions,
+    sources: &DiagnosticsSources,
+    session_manager: &SessionManager,
+    every_schedule: bool,
+    shipped_chat: Option<&str>,
+    notes: &mut Vec<String>,
+) -> anyhow::Result<()> {
+    let schedule_json = sources.schedule_json();
+    let mut list = None;
+    if schedule_json.exists() {
+        match fs::read(&schedule_json) {
+            Ok(bytes) => list = Some(bytes),
+            Err(error) => notes.push(format!(
+                "schedule.json: could not read {}: {error}",
+                schedule_json.display()
+            )),
+        }
+    }
+
+    // `None`: every workflow file ships.
+    let mut only: Option<HashSet<String>> = None;
+    if !every_schedule {
+        let read = list.take();
+        let had_a_list = read.is_some();
+        match schedules_to_ship(read.unwrap_or_default(), session_manager, shipped_chat).await {
+            Ok(schedules) => {
+                if schedules.left_out > 0 {
+                    notes.push(format!(
+                        "schedule.json and scheduled_workflows: {} left out, because a private \
+                         chat made them and they hold its text.",
+                        schedules.left_out
+                    ));
+                }
+                list = had_a_list.then_some(schedules.list);
+                only = Some(schedules.ids);
+            }
+            Err(why) => {
+                notes.push(format!(
+                    "schedule.json and scheduled_workflows: left out, because {why}."
+                ));
+                only = Some(HashSet::new());
+            }
+        }
+    }
+
+    if let Some(bytes) = list {
+        zip.start_file("schedule.json", options)?;
+        zip.write_all(&bytes)?;
+    }
+    push_scheduled_workflows(
+        zip,
+        options,
+        &sources.scheduled_workflows_dir(),
+        only.as_ref(),
+        notes,
+    )
+}
+
+/// The files under `scheduled_workflows/`, each read best-effort: all of them,
+/// or those named after a schedule in `only`.
 fn push_scheduled_workflows(
     zip: &mut ZipOut<'_>,
     options: FileOptions,
     scheduled_workflows_dir: &std::path::Path,
+    only: Option<&HashSet<String>>,
     notes: &mut Vec<String>,
 ) -> anyhow::Result<()> {
     if scheduled_workflows_dir.exists() && scheduled_workflows_dir.is_dir() {
@@ -824,6 +990,12 @@ fn push_scheduled_workflows(
                 for entry in entries.filter_map(|entry| entry.ok()) {
                     let path = entry.path();
                     if !path.is_file() {
+                        continue;
+                    }
+                    let schedule = path.file_stem().map(|stem| stem.to_string_lossy());
+                    if only.is_some_and(|ids| {
+                        !schedule.is_some_and(|schedule| ids.contains(schedule.as_ref()))
+                    }) {
                         continue;
                     }
                     let name = path
@@ -899,16 +1071,24 @@ impl DiagnosticsSources {
     }
 }
 
+/// The support bundle for one chat, as a zip.
+///
+/// ⚠ `scope` is the caller's decision about private text, made before this runs
+/// ([`DiagnosticsScope`]). The one rule kept in here is Crew's, because it is the
+/// same for every caller.
 pub async fn generate_diagnostics(
     session_manager: &SessionManager,
     session_id: &str,
+    scope: DiagnosticsScope,
 ) -> anyhow::Result<Vec<u8>> {
-    generate_diagnostics_from(session_manager, session_id, &DiagnosticsSources::resolve()).await
+    let sources = DiagnosticsSources::resolve();
+    generate_diagnostics_from(session_manager, session_id, &scope, &sources).await
 }
 
 async fn generate_diagnostics_from(
     session_manager: &SessionManager,
     session_id: &str,
+    scope: &DiagnosticsScope,
     sources: &DiagnosticsSources,
 ) -> anyhow::Result<Vec<u8>> {
     let DiagnosticsSources {
@@ -919,7 +1099,7 @@ async fn generate_diagnostics_from(
 
     let system_info = SystemInfo::collect();
 
-    // What could not be collected, and why.
+    // What is not in the bundle, and why.
     //
     // ⚠ **Every optional source below is best-effort, and that is the whole
     // point of this function.** A diagnostics bundle exists so somebody can
@@ -941,13 +1121,16 @@ async fn generate_diagnostics_from(
     // conclude the chat was empty.
     let mut notes: Vec<String> = Vec::new();
 
-    // Crew first, before anything of this chat's own is read. Both of the
-    // doors that reach this function (`GET /diagnostics/{id}`, which the
-    // desktop drives with the person's proof, and `biorouter session
-    // diagnostics`) would otherwise carry a Crew chat's channel context out in
-    // the transcript AND in its request logs. `export_session` below refuses
-    // the transcript on its own, but nothing refused the logs.
-    let withheld = crew_withholding(session_id, crew_restricts(session_id).await);
+    // First, before anything of this chat's own is read. `GET /diagnostics/{id}`
+    // and `biorouter session diagnostics` both reach this function, and the
+    // transcript is not the only part of a bundle that holds a chat's text: its
+    // request logs do too. `export_session` below refuses a Crew chat's
+    // transcript on its own, but nothing refused the logs.
+    let withheld = why_the_chat_is_left_out(scope, session_id, crew_restricts(session_id).await);
+    // DR-15: with the privacy tiers off nothing is private, here as at the
+    // export gate.
+    let every_schedule =
+        *scope == DiagnosticsScope::Everything || !crate::privacy::privacy_tiers_enabled();
 
     let mut buffer = Vec::new();
     {
@@ -1034,35 +1217,25 @@ async fn generate_diagnostics_from(
             zip.write_all(usage.to_text().as_bytes())?;
         }
 
-        let schedule_json = sources.schedule_json();
-        if schedule_json.exists() {
-            match fs::read(&schedule_json) {
-                Ok(bytes) => {
-                    zip.start_file("schedule.json", options)?;
-                    zip.write_all(&bytes)?;
-                }
-                Err(error) => notes.push(format!(
-                    "schedule.json: could not read {}: {error}",
-                    schedule_json.display()
-                )),
-            }
-        }
-
-        push_scheduled_workflows(
+        push_schedules(
             &mut zip,
             options,
-            &sources.scheduled_workflows_dir(),
+            sources,
+            session_manager,
+            every_schedule,
+            withheld.is_none().then_some(session_id),
             &mut notes,
-        )?;
+        )
+        .await?;
 
         // Last, so it can report on everything above it. Absent when nothing
-        // went wrong, so its presence is itself the signal.
+        // is missing, so its presence is itself the signal.
         if !notes.is_empty() {
             zip.start_file("collection-notes.txt", options)?;
             zip.write_all(
                 format!(
-                    "Some parts of this bundle could not be collected. The rest of it is \
-                     complete and still usable for a bug report.\n\n{}\n",
+                    "Some parts of this bundle were left out or could not be collected. The \
+                     rest of it is complete and still usable for a bug report.\n\n{}\n",
                     notes.join("\n")
                 )
                 .as_bytes(),
@@ -1182,9 +1355,10 @@ mod tests {
             .await
             .unwrap();
 
-        let bundle = generate_diagnostics_from(&sm, &session.id, &sources)
-            .await
-            .unwrap();
+        let bundle =
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
+                .await
+                .unwrap();
         let mut archive = zip::ZipArchive::new(Cursor::new(bundle)).unwrap();
 
         assert!(archive.by_name("session.json").is_ok());
@@ -1215,9 +1389,14 @@ mod tests {
         let sources = sources_in(&temp);
         let sm = SessionManager::new(temp.path().join("sessions"));
 
-        let bundle = generate_diagnostics_from(&sm, "no-such-session-20260820", &sources)
-            .await
-            .expect("an unreadable transcript must not lose the bundle");
+        let bundle = generate_diagnostics_from(
+            &sm,
+            "no-such-session-20260820",
+            &DiagnosticsScope::TheChat,
+            &sources,
+        )
+        .await
+        .expect("an unreadable transcript must not lose the bundle");
 
         let entries = bundle_entries(bundle);
         let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
@@ -1264,7 +1443,7 @@ mod tests {
             .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1304,7 +1483,7 @@ mod tests {
             .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1388,7 +1567,7 @@ mod tests {
         .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1442,7 +1621,7 @@ mod tests {
         .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1584,7 +1763,7 @@ mod tests {
         let _grant = crate::crew::install_test_scope(crew, None).await;
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, crew, &sources)
+            generate_diagnostics_from(&sm, crew, &DiagnosticsScope::Everything, &sources)
                 .await
                 .expect("a Crew chat still gets a bundle, without its own content"),
         );
@@ -1623,7 +1802,7 @@ mod tests {
 
         // Control: a chat no grant restricts ships its transcript and its log.
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, plain, &sources)
+            generate_diagnostics_from(&sm, plain, &DiagnosticsScope::Everything, &sources)
                 .await
                 .unwrap(),
         );
@@ -1646,6 +1825,261 @@ mod tests {
             !all.contains("BUDGET-FREEZE-0927"),
             "another chat's channel text reached the plain chat's bundle"
         );
+    }
+
+    /// Two private chats and a public one, each with a request log, a `/loop` it made and that
+    /// loop's last error. Every text names its chat, so a bundle can be searched for it. The
+    /// fourth schedule is a workflow the person scheduled, which no chat made.
+    async fn chats_with_schedules(temp: &TempDir, sources: &DiagnosticsSources) -> SessionManager {
+        use crate::conversation::message::Message;
+        use crate::privacy::SessionClassification;
+
+        let sm = SessionManager::new(temp.path().join("sessions"));
+        let workflows = sources.scheduled_workflows_dir();
+        fs::create_dir_all(&workflows).unwrap();
+        fs::create_dir_all(&sources.logs_dir).unwrap();
+
+        let mut jobs = Vec::new();
+        for (at, name) in ["first-private", "other-private", "public"]
+            .into_iter()
+            .enumerate()
+        {
+            let chat = sm
+                .create_session(temp.path().to_path_buf(), name.into(), SessionType::User)
+                .await
+                .unwrap();
+            sm.add_message(
+                &chat.id,
+                &Message::user().with_text(format!("{name}: said in the chat")),
+            )
+            .await
+            .unwrap();
+            if name != "public" {
+                sm.update(&chat.id)
+                    .raise_privacy(SessionClassification::Private, "turn:versa_azure")
+                    .apply()
+                    .await
+                    .unwrap();
+            }
+            fs::write(
+                sources.logs_dir.join(format!("llm_request.{at}.jsonl")),
+                format!(
+                    "{}\n{{\"data\":\"{name}: sent to the model\"}}\n",
+                    serde_json::json!({ "session_id": chat.id, "model_config": {} })
+                ),
+            )
+            .unwrap();
+            jobs.push((format!("loop-{name}"), name, Some(chat.id)));
+        }
+        jobs.push(("weekly".to_string(), "workflow", None));
+
+        let list: Vec<serde_json::Value> = jobs
+            .into_iter()
+            .map(|(id, name, creator)| {
+                let file = workflows.join(format!("{id}.yaml"));
+                fs::write(&file, format!("prompt: '{name}: asked every day'\n")).unwrap();
+                serde_json::json!({
+                    "id": id,
+                    "source": file,
+                    "cron": "0 0 9 * * *",
+                    "last_run": null,
+                    "creator_session_id": creator,
+                    "last_error": format!("{name}: the last run failed"),
+                    "a_later_field": 1,
+                })
+            })
+            .collect();
+        fs::write(sources.schedule_json(), serde_json::to_vec(&list).unwrap()).unwrap();
+        sm
+    }
+
+    async fn chat_named(sm: &SessionManager, name: &str) -> String {
+        sm.list_sessions()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|chat| chat.name == name)
+            .expect("the fixture made this chat")
+            .id
+    }
+
+    fn holds(entries: &[(String, Vec<u8>)], text: &str) -> Vec<String> {
+        entries
+            .iter()
+            .filter(|(_, bytes)| String::from_utf8_lossy(bytes).contains(text))
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// A report without the chat has none of its text in any file: not the transcript, not the
+    /// request logs and not a schedule it made. The rest still ships, and the notes give the
+    /// caller's sentence.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_bundle_without_the_chat_holds_none_of_its_text() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        let sm = chats_with_schedules(&temp, &sources).await;
+        let id = chat_named(&sm, "first-private").await;
+
+        let why = "The chat was left out because of a test.";
+        let scope = DiagnosticsScope::WithoutTheChat(why.to_string());
+        let entries = bundle_entries(
+            generate_diagnostics_from(&sm, &id, &scope, &sources)
+                .await
+                .unwrap(),
+        );
+
+        assert_eq!(holds(&entries, "first-private"), Vec::<String>::new());
+        assert_eq!(holds(&entries, "other-private"), Vec::<String>::new());
+        let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
+        for shipped in [
+            "system.txt",
+            "usage.txt",
+            "logs-summary.txt",
+            "schedule.json",
+            "scheduled_workflows/loop-public.yaml",
+            "scheduled_workflows/weekly.yaml",
+        ] {
+            assert!(names.contains(&shipped), "{shipped}: {names:?}");
+        }
+        assert_eq!(holds(&entries, why), ["collection-notes.txt"]);
+        assert_eq!(
+            holds(&entries, "scheduled_workflows: 2 left out"),
+            ["collection-notes.txt"]
+        );
+        assert_eq!(
+            holds(&entries, "this session: withheld"),
+            ["logs-summary.txt"]
+        );
+    }
+
+    /// The report about one chat has that chat's schedules and those of public work. A schedule
+    /// another private chat made is that chat's text, so it stays out, whichever chat the report
+    /// is about. What is left of the list is as it was, fields this version does not know included.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_bundle_about_one_chat_leaves_out_what_other_private_chats_scheduled() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        let sm = chats_with_schedules(&temp, &sources).await;
+
+        for (about, ships, stays_out) in [
+            (
+                "public",
+                vec!["loop-public", "weekly"],
+                vec!["first-private", "other-private"],
+            ),
+            (
+                "first-private",
+                vec!["loop-first-private", "loop-public", "weekly"],
+                vec!["other-private"],
+            ),
+        ] {
+            let id = chat_named(&sm, about).await;
+            let entries = bundle_entries(
+                generate_diagnostics_from(&sm, &id, &DiagnosticsScope::TheChat, &sources)
+                    .await
+                    .unwrap(),
+            );
+            assert_eq!(
+                holds(&entries, &format!("{about}: said in the chat")),
+                ["session.json"]
+            );
+            for chat in stays_out {
+                assert_eq!(holds(&entries, chat), Vec::<String>::new(), "{about}");
+            }
+            let list = entries
+                .iter()
+                .find(|(name, _)| name == "schedule.json")
+                .map(|(_, bytes)| serde_json::from_slice::<serde_json::Value>(bytes).unwrap())
+                .expect("the list still ships");
+            let ids: Vec<&str> = list
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|job| {
+                    assert_eq!(job["a_later_field"], 1);
+                    job["id"].as_str().unwrap()
+                })
+                .collect();
+            assert_eq!(ids, ships, "{about}");
+            for id in ships {
+                assert_eq!(
+                    holds(&entries, "asked every day")
+                        .iter()
+                        .filter(|name| **name == format!("scheduled_workflows/{id}.yaml"))
+                        .count(),
+                    1,
+                    "{about}: {id}"
+                );
+            }
+        }
+    }
+
+    /// The person at the desktop app gets every schedule, with the list byte for byte as it is.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_whole_bundle_ships_every_schedule_as_it_is() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        let sm = chats_with_schedules(&temp, &sources).await;
+        let id = chat_named(&sm, "first-private").await;
+
+        let entries = bundle_entries(
+            generate_diagnostics_from(&sm, &id, &DiagnosticsScope::Everything, &sources)
+                .await
+                .unwrap(),
+        );
+        let list = entries
+            .iter()
+            .find(|(name, _)| name == "schedule.json")
+            .map(|(_, bytes)| bytes.clone())
+            .unwrap();
+        assert_eq!(list, fs::read(sources.schedule_json()).unwrap());
+        assert_eq!(holds(&entries, "asked every day").len(), 4);
+        assert!(!entries
+            .iter()
+            .any(|(name, _)| name == "collection-notes.txt"));
+    }
+
+    /// A list that does not parse cannot say which chat made what, so none of it ships, and the
+    /// note does not quote it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_schedule_list_that_does_not_parse_is_left_out() {
+        let temp = TempDir::new().unwrap();
+        let sources = sources_in(&temp);
+        let sm = chats_with_schedules(&temp, &sources).await;
+        let id = chat_named(&sm, "public").await;
+        fs::write(sources.schedule_json(), "[{\"id\": \"first-private\", ").unwrap();
+
+        let entries = bundle_entries(
+            generate_diagnostics_from(&sm, &id, &DiagnosticsScope::TheChat, &sources)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(holds(&entries, "first-private"), Vec::<String>::new());
+        assert_eq!(holds(&entries, "asked every day"), Vec::<String>::new());
+        assert!(!entries.iter().any(|(name, _)| name == "schedule.json"));
+        assert_eq!(
+            holds(&entries, "the list does not parse"),
+            ["collection-notes.txt"]
+        );
+    }
+
+    /// Crew's reason is the one a reader gets, because it holds whatever the caller had to say.
+    #[test]
+    fn a_crew_grant_answers_before_the_callers_reason() {
+        let scope = DiagnosticsScope::WithoutTheChat("the caller's reason".to_string());
+        let crew = why_the_chat_is_left_out(&scope, "chat-1", Ok(true)).unwrap();
+        assert!(crew.contains(CREW_EXPORT_REFUSAL), "{crew}");
+        assert!(!crew.contains("the caller's reason"), "{crew}");
+
+        let callers = why_the_chat_is_left_out(&scope, "chat-1", Ok(false)).unwrap();
+        assert!(callers.contains("session.json"), "{callers}");
+        assert!(callers.ends_with("the caller's reason"), "{callers}");
+
+        for whole in [DiagnosticsScope::Everything, DiagnosticsScope::TheChat] {
+            assert!(why_the_chat_is_left_out(&whole, "chat-1", Ok(true)).is_some());
+            assert_eq!(why_the_chat_is_left_out(&whole, "chat-1", Ok(false)), None);
+        }
     }
 
     /// Only WARN and ERROR survive the component-log filter.
@@ -1821,7 +2255,7 @@ mod tests {
             .await
             .unwrap();
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1878,7 +2312,7 @@ mod tests {
             .await
             .unwrap();
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1915,7 +2349,7 @@ mod tests {
             .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -1958,7 +2392,7 @@ mod tests {
             .unwrap();
 
         let entries = bundle_entries(
-            generate_diagnostics_from(&sm, &session.id, &sources)
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
                 .await
                 .unwrap(),
         );
@@ -2162,9 +2596,10 @@ mod tests {
             .await
             .unwrap();
 
-        let bundle = generate_diagnostics_from(&sm, &session.id, &sources)
-            .await
-            .unwrap();
+        let bundle =
+            generate_diagnostics_from(&sm, &session.id, &DiagnosticsScope::TheChat, &sources)
+                .await
+                .unwrap();
         let entries = bundle_entries(bundle);
         let names: Vec<&str> = entries.iter().map(|(name, _)| name.as_str()).collect();
         assert!(

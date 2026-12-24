@@ -63,7 +63,7 @@ smaller.
 > read **files on this computer**. Anything a chat on this model can reach, it can send there:
 > the contents of your working directory, and whatever a command you approve prints.
 >
-> Biorouter does stop three things: this model cannot read another chat's transcript, cannot read
+> Biorouter does stop three things: this model cannot read a private chat's transcript, cannot read
 > a knowledge base marked private, and cannot use an extension marked private or switch this chat
 > to a private model to reach one.
 >
@@ -74,7 +74,7 @@ smaller.
 The one-line form, which appears on the model chip and in `biorouter configure`:
 
 > Not HIPAA-compliant, not on-premise, not local. This model can read files on this computer.
-> Biorouter will not hand it another chat's transcript or a knowledge base marked private.
+> Biorouter will not hand it a private chat's transcript or a knowledge base marked private.
 
 > **Maintenance.** These are the exact words of `COPY_LONG` and `COPY_SHORT` in
 > [`crates/biorouter/src/privacy/disclosure.rs`](../../crates/biorouter/src/privacy/disclosure.rs),
@@ -156,9 +156,11 @@ private:
   default. With them a public chat can read any other public chat, and with Workspace Control steer
   it, so patient data typed into a chat that was never marked is within reach of whichever model is
   driving. A private chat is left out of their lists and results, and refused when it is named.
-- **The `biorouter` command does not know which chat runs it.** In a public chat's shell,
-  `biorouter session list` prints the names of private chats too, and `biorouter session diagnostics`
-  can write a private chat's transcript to a file, which the shell can then read.
+- **The `biorouter` command does not know which chat runs it.** It goes by the model the terminal is
+  set to use. In a public chat's shell, `biorouter session list` prints the names of private chats
+  too. `biorouter session export` and `biorouter session diagnostics` write a private chat to a file
+  only on a private model and after this computer's sign-in. Without both, `session export` writes
+  nothing, and `session diagnostics` writes its report without the chat.
 
 That is why the guidance below still matters: **de-identify first, and pick the right provider
 first.** The enforcement is a backstop for a chat that drifts into sensitive territory, not a licence

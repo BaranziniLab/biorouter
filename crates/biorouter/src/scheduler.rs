@@ -2874,7 +2874,10 @@ async fn scheduled_run_model(
 /// `armed_with_private_reach` is read off the JOB, never off the request that
 /// started this run: a person pressing Run now says nothing about where the
 /// schedule came from.
-async fn belongs_to_private_work(job: &ScheduledJob, session_manager: &SessionManager) -> bool {
+pub(crate) async fn belongs_to_private_work(
+    job: &ScheduledJob,
+    session_manager: &SessionManager,
+) -> bool {
     let Some(creator_id) = job.creator_session_id.as_deref() else {
         return false;
     };

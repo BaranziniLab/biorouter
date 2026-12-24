@@ -216,7 +216,7 @@
 //! | `GET /sessions/{session_id}` | Returns the transcript. |
 //! | `GET /sessions/{session_id}/export` | The **same** transcript: `SessionManager::export_session` is `get_session(id, true)` then `to_string_pretty`. Added by the wiring sweep — an unguarded sibling of the row above, reachable from the generated TS client as `exportSession`. |
 //! | `GET /sessions/{session_id}/events` | The same transcript **plus a live tail**: the stream opens with an `UpdateConversation` snapshot of the whole stored conversation. Added by the wiring sweep; it is the route `biorouter session watch <id>` drives. |
-//! | `GET /diagnostics/{session_id}` | The same transcript **in a zip**: `generate_diagnostics` writes `session.json` straight from `SessionManager::export_session`, and ships this session's log files — which carry its prompts — beside it. Added by the second wiring sweep; it is the third route on this list whose entire payload is `get_session(id, true)` under a different name. |
+//! | `GET /diagnostics/{session_id}` | The same transcript **in a zip**: `generate_diagnostics` writes `session.json` straight from `SessionManager::export_session`, and ships this session's request logs beside it. Added by the second wiring sweep; it is the third route on this list whose entire payload is `get_session(id, true)` under a different name. A caller admitted on a stated private model, without the person's proof, gets the zip without a private chat in it (`routes::status::bundle_scope`), because the terminal asks for the computer's sign-in there. |
 //! | `POST /agent/update_working_dir` | Repoints the session at a directory of the caller's choosing and restarts its agent. |
 //! | `POST /agent/add_extension` | Attaches tools to the session. |
 //! | `GET|POST /knowledge/active` | Reads or repoints the session's knowledge bases and write target. |
@@ -3938,12 +3938,22 @@ mod bypass_tests {
         session_id: &str,
         user_action: Option<&str>,
     ) -> (StatusCode, Vec<u8>) {
+        let proof = user_action.map(|key| ("X-User-Action", key));
+        get_diagnostics_sending(state, session_id, proof).await
+    }
+
+    /// The same, sending one header of the caller's choosing.
+    async fn get_diagnostics_sending(
+        state: Arc<AppState>,
+        session_id: &str,
+        header: Option<(&str, &str)>,
+    ) -> (StatusCode, Vec<u8>) {
         let app = crate::routes::status::routes(state);
         let mut builder = Request::builder()
             .method("GET")
             .uri(format!("/diagnostics/{session_id}"));
-        if let Some(key) = user_action {
-            builder = builder.header("X-User-Action", key);
+        if let Some((name, value)) = header {
+            builder = builder.header(name, value);
         }
         let res = app
             .oneshot(builder.body(Body::empty()).unwrap())
@@ -4596,6 +4606,62 @@ mod bypass_tests {
             "the user's own bundle came back without the conversation, so the refusal above \
              is not evidence that the gate withholds a transcript"
         );
+    }
+
+    /// A caller that states a private model reads a private chat through the other routes, and a
+    /// bundle is a file, for which `biorouter session diagnostics` also asks the computer's
+    /// sign-in. Without the person's proof this route has nobody to ask, so the bundle comes
+    /// without the chat and says how to get one with it. A public chat still comes whole.
+    #[tokio::test(flavor = "multi_thread")]
+    #[serial]
+    async fn a_stated_private_model_gets_a_bundle_without_the_private_chat() {
+        use std::io::Read;
+
+        install_test_user_action_key();
+        let state = AppState::new().await.unwrap();
+        let private = seed_private_chat(&state, "Diagnostics without a person (fixture)").await;
+        let public = seed_chat(
+            &state,
+            "Diagnostics of a public chat (fixture)",
+            SessionClassification::Public,
+        )
+        .await;
+
+        let stated = Some((CALLER_PROVIDER_HEADER, "versa_azure"));
+        let (status, bytes) = get_diagnostics_sending(state.clone(), private.id(), stated).await;
+        assert_eq!(status, StatusCode::OK);
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut notes = String::new();
+        for at in 0..archive.len() {
+            let mut file = archive.by_index(at).unwrap();
+            let mut contents = Vec::new();
+            file.read_to_end(&mut contents).unwrap();
+            let contents = String::from_utf8_lossy(&contents).into_owned();
+            assert_ne!(file.name(), "session.json");
+            assert!(
+                !contents.contains(MARKER_IN_THE_TRANSCRIPT),
+                "{} holds what the chat said",
+                file.name()
+            );
+            if file.name() == "collection-notes.txt" {
+                notes = contents;
+            }
+        }
+        assert!(
+            notes.contains("The chat was left out because it is private"),
+            "{notes}"
+        );
+        assert!(
+            notes.contains(&format!(
+                "`biorouter session diagnostics --session-id {}`",
+                private.id()
+            )),
+            "{notes}"
+        );
+
+        let (status, bytes) = get_diagnostics_sending(state.clone(), public.id(), stated).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(session_json_in(&bytes).contains(MARKER_IN_THE_TRANSCRIPT));
     }
 
     /// Issue #56 Task 58, Step 4.3, over HTTP: the refusal is not an oracle.

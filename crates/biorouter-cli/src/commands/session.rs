@@ -7,7 +7,9 @@ use crate::commands::session_grouping::{
     group_by_parent, listed_session_types, liveness_label, render_child, Liveness, SessionRow,
 };
 use biorouter::privacy::declassify::DeclassifyOutcome;
-use biorouter::session::{generate_diagnostics, Session, SessionManager};
+use biorouter::privacy::system_auth::{AuthOutcome, SystemAuthRefusal};
+use biorouter::privacy::ProviderTier;
+use biorouter::session::{generate_diagnostics, DiagnosticsScope, Session, SessionManager};
 use biorouter::utils::safe_truncate;
 use cliclack::{confirm, multiselect, select};
 use regex::Regex;
@@ -580,13 +582,71 @@ async fn authorize_export_at_terminal(
     session_manager: &SessionManager,
     session_id: &str,
 ) -> Result<bool> {
-    use biorouter::privacy::system_auth::AuthOutcome;
-    use biorouter::session::session_manager::{
-        authenticate_export, CrewContextRefusal, ExportDecision, CREW_EXPORT_REFUSAL,
-        EXPORT_NOT_PROTECTED,
-    };
+    use biorouter::session::session_manager::{CrewContextRefusal, CREW_EXPORT_REFUSAL};
 
     let capability = crate::session::privacy::caller_capability().await;
+    match ask_to_export(session_manager, session_id, capability).await? {
+        TerminalExport::Allowed => Ok(true),
+        TerminalExport::Crew => Err(CrewContextRefusal(CREW_EXPORT_REFUSAL).into()),
+        TerminalExport::NotFound => Err(anyhow::anyhow!("Session '{session_id}' not found.")),
+        TerminalExport::PublicModel => {
+            let models = crate::session::privacy::available_private_models().await;
+            println!(
+                "{}",
+                crate::session::privacy::export_capability_refusal(session_id, &models)
+            );
+            Ok(false)
+        }
+        // "This machine cannot raise the prompt" is not the user's answer, and
+        // reporting it as one would tell a Linux user with no polkit that they
+        // declined something they were never shown. It carries the platform's
+        // own advice, so it surfaces as an error rather than as a refusal.
+        TerminalExport::NotSignedIn(refusal) if refusal.outcome == AuthOutcome::Unavailable => {
+            Err(anyhow::anyhow!("{refusal}"))
+        }
+        TerminalExport::NotSignedIn(refusal) => {
+            println!("{refusal} Nothing was exported.");
+            Ok(false)
+        }
+        TerminalExport::NotCovered => {
+            println!("The system authentication did not cover this chat, so nothing was exported.");
+            Ok(false)
+        }
+    }
+}
+
+/// What the export gate and this computer's sign-in came to at this terminal.
+///
+/// Each command says it in its own words, because a no costs them different
+/// things: `session export` writes nothing, and `session diagnostics` writes its
+/// report without the chat.
+enum TerminalExport {
+    Allowed,
+    /// A Crew grant restricts the chat, whatever its tier.
+    Crew,
+    NotFound,
+    /// A private chat, and this terminal runs a public model.
+    PublicModel,
+    /// A private chat, and the sign-in was refused, or could not be shown.
+    NotSignedIn(SystemAuthRefusal),
+    /// The sign-in did not name this chat.
+    NotCovered,
+}
+
+/// Ask whether this terminal may write `session_id` to a file, raising the
+/// computer's sign-in when the gate wants a person.
+///
+/// The one place in this file that does, so every command that writes a chat
+/// out gets the same decision.
+async fn ask_to_export(
+    session_manager: &SessionManager,
+    session_id: &str,
+    capability: ProviderTier,
+) -> Result<TerminalExport> {
+    use biorouter::session::session_manager::{
+        authenticate_export, ExportDecision, EXPORT_NOT_PROTECTED,
+    };
+
     // Owned, and outside the loop: `authenticate_export` takes a slice, and a
     // `&[session_id.to_string()]` built inside the `match` scrutinee is a
     // temporary held across an `.await`.
@@ -602,21 +662,12 @@ async fn authorize_export_at_terminal(
             .authorize_export(session_id, capability, authorization.as_ref())
             .await?
         {
-            ExportDecision::Unrestricted | ExportDecision::Authorized => return Ok(true),
-            ExportDecision::CrewContext => {
-                return Err(CrewContextRefusal(CREW_EXPORT_REFUSAL).into())
+            ExportDecision::Unrestricted | ExportDecision::Authorized => {
+                return Ok(TerminalExport::Allowed)
             }
-            ExportDecision::SessionNotFound => {
-                return Err(anyhow::anyhow!("Session '{session_id}' not found."))
-            }
-            ExportDecision::CapabilityRequired => {
-                let models = crate::session::privacy::available_private_models().await;
-                println!(
-                    "{}",
-                    crate::session::privacy::export_capability_refusal(session_id, &models)
-                );
-                return Ok(false);
-            }
+            ExportDecision::CrewContext => return Ok(TerminalExport::Crew),
+            ExportDecision::SessionNotFound => return Ok(TerminalExport::NotFound),
+            ExportDecision::CapabilityRequired => return Ok(TerminalExport::PublicModel),
             ExportDecision::SystemAuthenticationRequired if authorization.is_none() => {
                 // The copy comes BEFORE the password dialog: a user must know
                 // what they are authorising before they authorise it, and "the
@@ -624,29 +675,13 @@ async fn authorize_export_at_terminal(
                 println!("{EXPORT_NOT_PROTECTED}");
                 match authenticate_export(&named).await {
                     Ok(granted) => authorization = Some(granted),
-                    // "This machine cannot raise the prompt" is not the user's
-                    // answer, and reporting it as one would tell a Linux user
-                    // with no polkit that they declined something they were
-                    // never shown. It carries the platform's own advice, so it
-                    // surfaces as an error rather than as a refusal.
-                    Err(refusal) if refusal.outcome == AuthOutcome::Unavailable => {
-                        return Err(anyhow::anyhow!("{refusal}"))
-                    }
-                    Err(refusal) => {
-                        println!("{refusal} Nothing was exported.");
-                        return Ok(false);
-                    }
+                    Err(refusal) => return Ok(TerminalExport::NotSignedIn(refusal)),
                 }
             }
-            ExportDecision::SystemAuthenticationRequired => {
-                println!(
-                    "The system authentication did not cover this chat, so nothing was exported."
-                );
-                return Ok(false);
-            }
+            ExportDecision::SystemAuthenticationRequired => return Ok(TerminalExport::NotCovered),
         }
     }
-    Ok(false)
+    Ok(TerminalExport::NotCovered)
 }
 
 pub async fn handle_session_export(
@@ -1018,14 +1053,56 @@ pub(crate) fn render_declassify_outcome(session_id: &str, outcome: DeclassifyOut
 }
 
 pub async fn handle_diagnostics(session_id: &str, output_path: Option<PathBuf>) -> Result<()> {
-    diagnostics_in(&SessionManager::instance(), session_id, output_path).await
+    let capability = crate::session::privacy::caller_capability().await;
+    diagnostics_in(
+        &SessionManager::instance(),
+        session_id,
+        capability,
+        output_path,
+    )
+    .await
 }
 
-/// [`handle_diagnostics`] over an explicit store, so its rules are testable against a
-/// throwaway database.
+/// Whether the bundle holds the chat, decided as `session export` decides it.
+///
+/// A no never costs the report. The bundle is what somebody sends when
+/// something is wrong, so it is written without the chat and says so. Only a
+/// chat that does not exist is an error.
+async fn diagnostics_scope(
+    session_manager: &SessionManager,
+    session_id: &str,
+    capability: ProviderTier,
+) -> Result<DiagnosticsScope> {
+    use biorouter::session::session_manager::CREW_EXPORT_REFUSAL;
+
+    let why = match ask_to_export(session_manager, session_id, capability).await {
+        Ok(TerminalExport::Allowed) => return Ok(DiagnosticsScope::TheChat),
+        Ok(TerminalExport::NotFound) => {
+            return Err(anyhow::anyhow!("Session '{session_id}' not found."))
+        }
+        Ok(TerminalExport::Crew) => CREW_EXPORT_REFUSAL.to_string(),
+        Ok(TerminalExport::PublicModel) => {
+            let models = crate::session::privacy::available_private_models().await;
+            crate::session::privacy::diagnostics_without_the_chat(session_id, models.first())
+        }
+        Ok(TerminalExport::NotSignedIn(_) | TerminalExport::NotCovered) => {
+            crate::session::privacy::diagnostics_without_a_sign_in(session_id)
+        }
+        // "Could not check" is never a yes.
+        Err(error) => format!(
+            "The chat was left out because Biorouter could not check whether it is private: \
+             {error:#}."
+        ),
+    };
+    Ok(DiagnosticsScope::WithoutTheChat(why))
+}
+
+/// [`handle_diagnostics`] over an explicit store and capability, so its rules are testable
+/// against a throwaway database.
 async fn diagnostics_in(
     session_manager: &SessionManager,
     session_id: &str,
+    capability: ProviderTier,
     output_path: Option<PathBuf>,
 ) -> Result<()> {
     // Before anything is written (W1-30): a bundle for an id that names no chat used to be
@@ -1036,7 +1113,13 @@ async fn diagnostics_in(
         session_id
     );
 
-    let diagnostics_data = generate_diagnostics(session_manager, session_id)
+    let scope = diagnostics_scope(session_manager, session_id, capability).await?;
+    let left_out = match &scope {
+        DiagnosticsScope::WithoutTheChat(why) => Some(why.clone()),
+        DiagnosticsScope::Everything | DiagnosticsScope::TheChat => None,
+    };
+
+    let diagnostics_data = generate_diagnostics(session_manager, session_id, scope)
         .await
         .with_context(|| {
             format!(
@@ -1060,6 +1143,9 @@ async fn diagnostics_in(
         .context("Failed to write diagnostics data")?;
 
     println!("Diagnostics bundle saved to: {}", output_file.display());
+    if let Some(why) = left_out {
+        println!("{why}");
+    }
 
     Ok(())
 }
@@ -2062,27 +2148,51 @@ mod tests {
         // …and the terminal presenter really reaches the SHARED decision, not a
         // second copy of the policy written here. `authorize_export` lives on
         // `SessionManager` so the desktop's export route can call the same code.
-        let presenter = src
-            .split_once("async fn authorize_export_at_terminal(")
-            .expect("the terminal presenter is gone")
-            .1;
-        let presenter = presenter.split_once("\n}\n").map_or(presenter, |(b, _)| b);
+        let body_of = |start: &str| {
+            let body = src
+                .split_once(start)
+                .unwrap_or_else(|| panic!("`{start}` is gone"))
+                .1;
+            body.split_once("\n}\n").map_or(body, |(b, _)| b)
+        };
+        let asks = body_of("async fn ask_to_export(");
         assert!(
-            presenter.contains(".authorize_export("),
+            asks.contains(".authorize_export("),
             "the terminal decides for itself instead of calling the shared gate"
         );
         assert!(
-            presenter.contains("authenticate_export("),
+            asks.contains("authenticate_export("),
             "the terminal never raises the system-authentication prompt"
         );
         assert!(
-            presenter.contains("EXPORT_NOT_PROTECTED"),
+            asks.contains("EXPORT_NOT_PROTECTED"),
             "the terminal never tells the user the file will not be protected"
         );
+        let presenter = body_of("async fn authorize_export_at_terminal(");
         assert!(
             presenter.contains("export_capability_refusal("),
             "the terminal does not offer the repair for a public-model export"
         );
+        // Both commands that write a chat out ask through that one function, and
+        // it is the only place in this file that asks the gate or the person.
+        for (command, body) in [
+            ("session export", presenter),
+            (
+                "session diagnostics",
+                body_of("async fn diagnostics_scope("),
+            ),
+        ] {
+            assert!(
+                body.contains("ask_to_export("),
+                "`{command}` does not ask the shared question"
+            );
+        }
+        let code = src
+            .split_once("\nmod tests {")
+            .expect("the tests are gone")
+            .0;
+        assert_eq!(code.matches(".authorize_export(").count(), 1);
+        assert_eq!(code.matches("authenticate_export(&").count(), 1);
     }
 
     /// `biorouter session export` refuses a chat a Crew grant restricts, with
@@ -2874,9 +2984,14 @@ mod tests {
         let out = TempDir::new().unwrap();
 
         let missing = out.path().join("missing.zip");
-        let err = diagnostics_in(&sm, "20990101_1", Some(missing.clone()))
-            .await
-            .expect_err("no such chat");
+        let err = diagnostics_in(
+            &sm,
+            "20990101_1",
+            ProviderTier::Private,
+            Some(missing.clone()),
+        )
+        .await
+        .expect_err("no such chat");
         let text = err.to_string();
         assert!(text.contains("20990101_1"), "{text}");
         assert!(text.contains("not found"), "{text}");
@@ -2884,46 +2999,210 @@ mod tests {
 
         // The positive control: a chat that exists still gets its bundle.
         let saved = out.path().join("chat.zip");
-        diagnostics_in(&sm, &chat, Some(saved.clone()))
+        diagnostics_in(&sm, &chat, ProviderTier::Public, Some(saved.clone()))
             .await
             .expect("a bundle for a chat that exists");
         assert!(saved.exists());
     }
 
-    /// `session diagnostics` asks nothing about a chat's privacy, so in a public chat's shell it
-    /// writes a private chat's transcript to a file. The page on patient data says so. If this
-    /// command gets a gate, this test fails, and that page changes with it.
+    /// Every file in a bundle, as text.
+    fn files_in(bundle: &std::path::Path) -> std::collections::BTreeMap<String, String> {
+        let mut bundle = zip::ZipArchive::new(fs::File::open(bundle).unwrap()).unwrap();
+        (0..bundle.len())
+            .map(|at| {
+                let mut file = bundle.by_index(at).unwrap();
+                let mut bytes = Vec::new();
+                std::io::Read::read_to_end(&mut file, &mut bytes).unwrap();
+                (
+                    file.name().to_string(),
+                    String::from_utf8_lossy(&bytes).into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// `session diagnostics` asks what `session export` asks. Without a private model, or without
+    /// the computer's sign-in, the report is written and the private chat is not in it: not its
+    /// transcript, and not its words in any other file. With both, it is.
     #[tokio::test]
-    async fn the_patient_data_page_says_diagnostics_writes_a_private_transcript() {
+    #[serial_test::serial(privacy_test_auth_seam)]
+    async fn diagnostics_holds_a_private_chat_only_after_the_sign_in() {
+        use biorouter::privacy::system_auth_seam;
+
         let dir = TempDir::new().unwrap();
         let sm = SessionManager::new(dir.path().to_path_buf());
         let id = private_session_of_type(&sm, &dir, SessionType::User, "turn:versa_azure").await;
+        let command = format!("biorouter session diagnostics --session-id {id}`");
+
+        for (at, (capability, answer, asked, how)) in [
+            // A public model is told no before anybody is asked to sign in.
+            (
+                ProviderTier::Public,
+                AuthOutcome::Approved,
+                false,
+                "`BIOROUTER_PROVIDER=",
+            ),
+            (
+                ProviderTier::Private,
+                AuthOutcome::Denied,
+                true,
+                "sign-in was not approved",
+            ),
+            (
+                ProviderTier::Private,
+                AuthOutcome::Unavailable,
+                true,
+                "sign-in was not approved",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let saved = dir.path().join(format!("without-{at}.zip"));
+            system_auth_seam::reset();
+            system_auth_seam::answer_next_prompt(answer);
+            diagnostics_in(&sm, &id, capability, Some(saved.clone()))
+                .await
+                .unwrap_or_else(|error| panic!("{capability:?} {answer:?}: {error:#}"));
+            assert_eq!(
+                system_auth_seam::last_request().is_some(),
+                asked,
+                "{capability:?} {answer:?}"
+            );
+
+            let files = files_in(&saved);
+            assert!(!files.contains_key("session.json"), "{:?}", files.keys());
+            for (name, text) in &files {
+                assert!(
+                    !text.contains("MRN 12345"),
+                    "{name} holds what the chat said"
+                );
+            }
+            assert!(files.contains_key("system.txt"), "{:?}", files.keys());
+            assert!(files.contains_key("logs-summary.txt"));
+            let notes = &files["collection-notes.txt"];
+            assert!(
+                notes.contains("The chat was left out because it is private"),
+                "{notes}"
+            );
+            assert!(notes.contains(how), "{notes}");
+            assert!(notes.contains(&command), "{notes}");
+        }
+
+        let saved = dir.path().join("with.zip");
+        approve_the_next_system_prompt();
+        diagnostics_in(&sm, &id, ProviderTier::Private, Some(saved.clone()))
+            .await
+            .unwrap();
+        let request = system_auth_seam::last_request().expect("the person was asked");
+        assert_eq!(request.session_ids, [id.as_str()]);
+        assert!(files_in(&saved)["session.json"].contains("patient MRN 12345"));
+        system_auth_seam::reset();
+
+        // Saving a report changes nothing about the chat.
         assert_eq!(
             sm.get_session(&id, false).await.unwrap().privacy_tier,
             biorouter::privacy::SessionClassification::Private
         );
+    }
 
-        let saved = dir.path().join("private.zip");
-        diagnostics_in(&sm, &id, Some(saved.clone())).await.unwrap();
-        let mut bundle = zip::ZipArchive::new(fs::File::open(&saved).unwrap()).unwrap();
-        let mut transcript = String::new();
-        std::io::Read::read_to_string(
-            &mut bundle.by_name("session.json").unwrap(),
-            &mut transcript,
-        )
-        .unwrap();
-        assert!(transcript.contains("patient MRN 12345"), "{transcript}");
+    /// A public chat's report is whole on any model, and nobody is asked to sign in for it.
+    #[tokio::test]
+    #[serial_test::serial(privacy_test_auth_seam)]
+    async fn diagnostics_holds_a_public_chat_without_asking() {
+        use biorouter::privacy::system_auth_seam;
 
-        let page = include_str!("../../../../docs/security/data-privacy-and-phi.md")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(
-            page.contains(
-                "`biorouter session diagnostics` can write a private chat's transcript to a file"
+        let dir = TempDir::new().unwrap();
+        let sm = SessionManager::new(dir.path().to_path_buf());
+        let chat = sm
+            .create_session(dir.path().to_path_buf(), "plain".into(), SessionType::User)
+            .await
+            .unwrap();
+        sm.add_message(&chat.id, &Message::user().with_text("What changed?"))
+            .await
+            .unwrap();
+        for capability in [ProviderTier::Public, ProviderTier::Private] {
+            system_auth_seam::reset();
+            let saved = dir.path().join(format!("{capability:?}.zip"));
+            diagnostics_in(&sm, &chat.id, capability, Some(saved.clone()))
+                .await
+                .unwrap();
+            assert!(system_auth_seam::last_request().is_none(), "{capability:?}");
+            assert!(files_in(&saved)["session.json"].contains("What changed?"));
+        }
+    }
+
+    /// A chat a Crew grant restricts stays out on every model, with Crew's own reason, and nobody
+    /// is asked to sign in for it.
+    ///
+    /// In a process of its own: the Crew registry is read once per process.
+    #[tokio::test]
+    async fn diagnostics_leaves_a_crew_chat_out() {
+        use biorouter::privacy::system_auth_seam;
+        use biorouter::session::session_manager::CREW_EXPORT_REFUSAL;
+
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let sm = SessionManager::instance();
+        let dir = TempDir::new().unwrap();
+        let public = sm
+            .create_session(dir.path().to_path_buf(), "crew".into(), SessionType::User)
+            .await
+            .unwrap()
+            .id;
+        sm.add_message(&public, &Message::user().with_text("patient MRN 12345"))
+            .await
+            .unwrap();
+        let private =
+            private_session_of_type(&sm, &dir, SessionType::User, "turn:versa_azure").await;
+        restrict_by_crew_grant(&[&public, &private]);
+
+        for id in [&public, &private] {
+            let saved = dir.path().join(format!("{id}.zip"));
+            approve_the_next_system_prompt();
+            diagnostics_in(&sm, id, ProviderTier::Private, Some(saved.clone()))
+                .await
+                .unwrap();
+            assert!(system_auth_seam::last_request().is_none());
+            let files = files_in(&saved);
+            assert!(!files.contains_key("session.json"), "{:?}", files.keys());
+            assert!(files.values().all(|text| !text.contains("MRN 12345")));
+            assert!(files["collection-notes.txt"].contains(CREW_EXPORT_REFUSAL));
+        }
+    }
+
+    /// The pages that send a reader to this command for a private chat name both things it asks
+    /// for, a private model and the computer's sign-in, and the tests above hold the command to
+    /// them.
+    #[test]
+    fn the_pages_say_when_diagnostics_holds_a_private_chat() {
+        for (page, text, said) in [
+            (
+                "docs/security/data-privacy-and-phi.md",
+                include_str!("../../../../docs/security/data-privacy-and-phi.md"),
+                "`biorouter session export` and `biorouter session diagnostics` write a private \
+                 chat to a file only on a private model and after this computer's sign-in",
             ),
-            "the page no longer says what `session diagnostics` gives a public chat's shell"
-        );
+            (
+                "docs/deployment/browser-access.md",
+                include_str!("../../../../docs/deployment/browser-access.md"),
+                "with a private model on the machine running `biorouter serve`, and approve that \
+                 machine's own sign-in. Without both, that file leaves them out too.",
+            ),
+            (
+                "docs/deployment/programmatic-session-access.md",
+                include_str!("../../../../docs/deployment/programmatic-session-access.md"),
+                "(../cli/command-reference.md#session-diagnostics-options) on a private model and \
+                 after the computer's sign-in.",
+            ),
+        ] {
+            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                text.contains(said),
+                "{page} no longer says when the command writes a private chat"
+            );
+        }
     }
 
     /// W1-30 (c): `--regex` that matches nothing fails, as a `--name` that matches nothing
