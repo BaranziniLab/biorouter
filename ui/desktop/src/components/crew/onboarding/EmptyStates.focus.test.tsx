@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CrewLink } from '../../../api';
 import { CrewHttpError } from '../crewApi';
@@ -231,6 +232,48 @@ describe('the message box, once the channel is back', () => {
     expect(await comesBack()).not.toHaveFocus();
     expect(document.getSelection()!.toString()).toBe('a login name');
     text.remove();
+  });
+
+  it('does not take the rest of a message whose middle went nowhere', async () => {
+    const user = userEvent.setup();
+    renderCrew();
+    const composer = await channelReady();
+    act(() => composer.focus());
+    await user.keyboard('We should ');
+    drop(linked('reconnecting', 'network'));
+    await screen.findByRole('button', { name: 'Connect now' });
+    await user.keyboard('not ');
+    const back = await comesBack();
+    await user.keyboard('delete the old samples{Enter}');
+    expect(back).toHaveValue('We should ');
+    expect(document.body).toHaveFocus();
+    expect(mocked.crewRequest.mock.calls.flat()).not.toContain('message.post');
+  });
+
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Backspace', '{Backspace}'],
+    ['a paste', '{Meta>}v{/Meta}'],
+  ])('does not take it after %s went nowhere', async (_, keys) => {
+    const user = userEvent.setup();
+    await typeThenDrop();
+    await user.keyboard(keys);
+    expect(await comesBack()).not.toHaveFocus();
+  });
+
+  it('gets it back after a key that types nothing by itself', async () => {
+    const user = userEvent.setup();
+    await typeThenDrop();
+    await user.keyboard('{Meta}{Shift}{Control}{Alt}');
+    expect(await comesBack()).toHaveFocus();
+  });
+
+  it.each(['inert', 'aria-hidden'])('does not take it under something %s', async (hidden) => {
+    const { view } = await typeThenDrop();
+    view.container.setAttribute(hidden, 'true');
+    saved = linked('connected');
+    tellOfLinkChange(connection.id);
+    expect(await screen.findByLabelText('Message #general')).not.toHaveFocus();
   });
 
   it('does not take it for another channel, chosen while the workspace was away', async () => {

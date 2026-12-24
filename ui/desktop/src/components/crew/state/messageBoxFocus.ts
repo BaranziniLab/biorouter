@@ -7,9 +7,13 @@ import { canFocus, focusIsLost, FOCUS_HOLD } from './focusReturn';
  * back to their draft with the keyboard on nothing.
  *
  * Only the box that had the keyboard when it left gets it back, on the same channel, and only when
- * the person put it nowhere else meanwhile.
+ * the person put it nowhere else and pressed no key meanwhile. A key they pressed went nowhere, so
+ * the draft lacks it, and what they typed next would make another message of it.
  */
 let waiting: { destination: string; stop(): void } | null = null;
+
+/** Keys that do nothing by themselves. */
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn']);
 
 function wait(destination: string) {
   const onFocus = (event: FocusEvent) => {
@@ -17,10 +21,17 @@ function wait(destination: string) {
     if (event.target instanceof Element && event.target.hasAttribute(FOCUS_HOLD)) return;
     forget();
   };
+  const onKey = (event: KeyboardEvent) => {
+    if (!MODIFIERS.has(event.key)) forget();
+  };
   document.addEventListener('focusin', onFocus, true);
+  document.addEventListener('keydown', onKey, true);
   waiting = {
     destination,
-    stop: () => document.removeEventListener('focusin', onFocus, true),
+    stop: () => {
+      document.removeEventListener('focusin', onFocus, true);
+      document.removeEventListener('keydown', onKey, true);
+    },
   };
 }
 
