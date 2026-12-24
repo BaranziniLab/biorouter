@@ -94,7 +94,7 @@ Some things only you can do. Crew then stops its regular tries and waits for you
 - **You were removed from the workspace, or its host deleted it.** Crew does not try again.
 - **The background service is stopped.** Open Biorouter. See [When you reopen Biorouter](#when-you-reopen-biorouter).
 
-A chat with Crew access says "Crew is reconnecting by itself." or "Crew is offline.", with **Connect now** or **Connect in Crew**. Both open Crew and connect. See [When Crew goes offline](agents-and-chat-access.md#when-crew-goes-offline).
+A chat with Crew access says "Crew is reconnecting by itself.", "Crew needs you to sign in." or "Crew is offline.", with **Connect now** or **Connect in Crew**. Both open Crew and connect. See [When Crew goes offline](agents-and-chat-access.md#when-crew-goes-offline).
 
 ## Sign in to the server
 

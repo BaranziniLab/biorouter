@@ -272,6 +272,9 @@ export const accessCopy = {
   /** An active grant whose Crew connection is down (Q2-08). */
   chatOffline: (destination: string) =>
     `Crew is offline. This chat can’t read or post in ${destination} until you connect.`,
+  /** The same, when the server wants a password or a code, which only the person can give. */
+  chatOfflineSignIn: (destination: string) =>
+    `Crew needs you to sign in. This chat can’t read or post in ${destination} until you do.`,
   /**
    * The same, when the server cannot be reached: the daemon goes on dialling it by itself (Q4-01),
    * so the person need not act (live QA round 4, Q4-06). The computer's own network may be fine.

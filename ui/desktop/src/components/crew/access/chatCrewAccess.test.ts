@@ -30,8 +30,9 @@ describe('offlineCauseOf, for a connection Biorouter keeps connected by itself',
 
   it('waits for the person when only they can go on, whatever the last error was', () => {
     const drop = { lastError: 'Can’t reach it.', lastErrorCode: 'crew_ssh_unreachable' };
-    for (const reason of ['sign_in_needed', 'host_key_changed', 'stalled'] as const)
+    for (const reason of ['key_refused', 'host_key_changed', 'stalled'] as const)
       expect(cause('needs_you', reason, drop), reason).toBe('other');
+    expect(cause('needs_you', 'sign_in_needed', drop)).toBe('sign-in');
     expect(cause('off', 'person', drop)).toBe('other');
     expect(cause('ended', 'membership_ended', drop)).toBe('other');
   });

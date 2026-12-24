@@ -67,7 +67,7 @@ export interface ChatPersonRead {
 }
 
 /** Why a chat's workspace is down, as far as what the person can expect goes. */
-export type ChatOfflineCause = 'network' | 'reconnecting' | 'other';
+export type ChatOfflineCause = 'network' | 'reconnecting' | 'sign-in' | 'other';
 
 /** How long after the card is answered the daemon has recorded the consent it gave. */
 export const READ_CONSENT_SETTLE_MS = 400;
@@ -88,8 +88,9 @@ export interface ChatCrewAccess {
   workspace?: string | null;
   /**
    * Why an `offline` chat's connection is down: `network` when the network failed, `reconnecting`
-   * when Crew is connecting it again by itself for any other reason, else `other`, which waits
-   * for the person ({@link offlineCauseOf}). `null` unless `state` is `offline`.
+   * when Crew is connecting it again by itself for any other reason. The rest wait for the person:
+   * `sign-in` for a password or a code, else `other` ({@link offlineCauseOf}). `null` unless
+   * `state` is `offline`.
    */
   offlineCause: ChatOfflineCause | null;
   /**
@@ -273,8 +274,9 @@ function isDisconnected(connections: readonly SavedConnection[], connectionId: s
  * Why a disconnected connection is down, for the chat's offline bar (live QA round 4, Q4-06).
  *
  * The daemon's `link` decides when there is one: `network` once its first tries failed for the
- * network, `reconnecting` while it goes on for any other reason, and `other` where it waits for
- * the person, so the bar keeps "until you connect".
+ * network, `reconnecting` while it goes on for any other reason, `sign-in` where the server wants
+ * a password or a code, and `other` where it waits for the person otherwise, so the bar keeps
+ * "until you connect".
  *
  * Without a `link`, `network` only when something says the network failed: the daemon's last answer
  * classifies as unreachable (`classifyConnectFailure`, the Crew view's own reading), or this
@@ -291,8 +293,9 @@ export function offlineCauseOf(
   online: boolean
 ): ChatOfflineCause {
   if (connection?.link) {
-    if (!comesBackByItself(connection)) return 'other';
     const { state, reason } = connection.link;
+    if (state === 'needs_you' && reason === 'sign_in_needed') return 'sign-in';
+    if (!comesBackByItself(connection)) return 'other';
     return state === 'retrying' && reason === 'network' ? 'network' : 'reconnecting';
   }
   if (!connection?.lastError) return 'other';

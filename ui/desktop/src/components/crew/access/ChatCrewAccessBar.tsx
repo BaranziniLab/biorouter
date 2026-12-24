@@ -121,7 +121,8 @@ export interface ChatCrewAccessBarProps {
  *   is held. The chat notices the outage while it is
  *   watched: `useChatCrewAccess` re-reads the connections while it holds a grant (Q3-04). When the
  *   server cannot be reached, which the daemon retries by itself, it says Crew will reconnect when
- *   it can, with **Connect now** (Q4-06).
+ *   it can, with **Connect now** (Q4-06). When the server wants a password or a code, it says that
+ *   Crew needs the person to sign in.
  * - **Revoked or expired:** a calm notice, "Crew access to #general was removed, so this chat
  *   can't continue. …", with **Start a new chat** and **Grant access again**, which opens this
  *   chat's consent in Crew in one hop. The chat holds its composer (`access.blocksComposer`) so the
@@ -380,8 +381,9 @@ export function ChatCrewAccessBar({ access, chatTitle, className }: ChatCrewAcce
 
   if (access.state === 'offline') {
     // What the daemon connects again by itself (Q4-01) is said so, and the button is an offer, not
-    // a requirement (Q4-06). Where it waits for the person (sign-in, a host key, a Disconnect, a
-    // membership that ended) the bar keeps "until you connect".
+    // a requirement (Q4-06). Where the server wants a password or a code, the bar says so. Where it
+    // waits for the person otherwise (a host key, a Disconnect, a membership that ended) it keeps
+    // "until you connect".
     //
     // Revoke stays here while offline (final polish, observation (a)): it needs no connection.
     // The daemon stops the grant on this device at once (a 503, "Stopped on this device") and
@@ -409,7 +411,9 @@ export function ChatCrewAccessBar({ access, chatTitle, className }: ChatCrewAcce
             ? accessCopy.chatOfflineNetwork
             : cause === 'reconnecting'
               ? accessCopy.chatOfflineReconnecting
-              : accessCopy.chatOffline(destination)}
+              : cause === 'sign-in'
+                ? accessCopy.chatOfflineSignIn(destination)
+                : accessCopy.chatOffline(destination)}
         </Note>
         {confirming ? revokeQuestion : null}
       </div>

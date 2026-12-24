@@ -673,7 +673,7 @@ describe('a chat whose Crew connection is offline', () => {
     });
     await waitFor(() =>
       expect(screen.getByTestId('crew-chat-access-offline')).toHaveTextContent(
-        accessCopy.chatOffline('#general')
+        'Crew needs you to sign in. This chat can’t read or post in #general until you do.'
       )
     );
     expect(screen.getByRole('button', { name: 'Connect in Crew' })).toBeVisible();
