@@ -139,6 +139,17 @@ make the agent's operational choices explicit:
   when allowed, and expose behavior/skill/extension choices as normal
   controls that are folded into the prompt or workflow.
 
+PRIVATE AND PUBLIC MODELS. One conversation of an application has one
+privacy level. When a private model answers in it, or it reads a private
+knowledge base, it becomes private and stays so: a main agent, worker
+profile (`orchestration.agents`) or route on a public model no longer
+answers there, and `consult` reaches only profiles of the same level. So
+give the agents of one application models of one level, or leave a
+profile without a model to use the main agent's. When the user wants both
+levels, tell them that the public ones stop after the first private
+answer. Conversations share `workspace/` until a private one writes a
+file; then public ones work on a copy of their own.
+
 Typical workflow:
 1. `create_app` (title, description, `archetype`, optional html/files,
   system_prompt,

@@ -612,6 +612,65 @@ this section is the ledger.
     row in `privacy_capability.rs`, and `the_extracted_bind_measures_the_raise_before_the_standing`
     in `routes/agent.rs`. `privacy_ar15_is_retired.rs` follows the gate into the extracted body.
 
+### Applications: one conversation is one place
+
+Built 2026-12-24, after this ledger was written. The code is `place.rs` in
+`crates/biorouter-server/src/routes/apps/`, `next_turn.rs` and `application_files.rs` in
+`crates/biorouter/src/privacy/`, and `folders.rs` in `crates/biorouter-mcp/src/agent_drafter/`. It
+decides by level, private or public. It does not ask which institution a text belongs to; DR-26's
+questions are where they were.
+
+A person reads an answer in the page of an application, and the page's own code can put it into the
+next prompt for any agent of the application. So one conversation of an application is one
+**place** with one level: its main chat, the chats of its worker profiles, its open pages and its
+shared state.
+
+- **The level is stored.** A place is private when its own private mark says so, or the row of one
+  of its chats does. The mark is written before private text is shown to a page or an agent, and
+  nothing takes it off. Making a chat public frees that chat's words, not the page.
+- **One turn at a time.** Every turn of the main agent, a route or a profile takes the turn lock of
+  the main chat, the one `/reply` takes, over all windows. A second turn of a page waits up to two
+  minutes. A message from the desktop is refused with a sentence and stays in its box.
+- **A turn keeps the model it was judged on** (`next_turn::on_model`). A bind from elsewhere that
+  arrives while a turn of such a chat runs writes the row and is used from the next turn. The model
+  of a route belongs to its one turn. The main agent's own model is the one its row names.
+- **A turn on a public model starts only in a public place**, and until it ends private text is
+  refused to the place: a private base through `br.kb`, and a `ui_*` tool called on a private
+  model. The text is refused and the turn goes on.
+- **A profile is consulted only on the level of the turn that asks**, both ways, inside that turn.
+- **Routes and `modelselect`.** In a private place a public route is not used, and a private route
+  is not used where the main agent's own model is public: that model answers, and the page says so.
+  `modelselect` is refused in the same two cases.
+- **A save from a private place makes the base private**, also when the main agent is public.
+- **One load of a page has one conversation.** The socket token of a page carries a value for that
+  load. A later connection of the load gets the same chat, whatever client id it sends.
+- **Files.** All conversations of an application work in `workspace` until the first private call
+  that can write there: `files_write`, `compute`, or a file that a private chat adds with
+  `create_app` or `update_app`. The application then gets `.workspace-public`, a copy without
+  `.vault`. From then on `workspace` belongs to private calls, and public calls of the file, data
+  and compute tools and of `read_app` and `update_app` use the copy. If a private chat of the
+  application held such a call before this version, the copy begins empty. A call that states no
+  level is refused, and an export leaves the copy out.
+- **An older conversation is judged when it is opened next**, before its saved state is sent to the
+  page: it is private when one of its rows is, or when it has a saved state and the main agent's
+  own model is private.
+- **With the master switch off** only the turn lock and the rule that a turn keeps its model remain.
+
+What this does not cover:
+
+- A build chat on a private model writes the application's prompt, manifest and page, and the
+  public models of the application read them. A build can also put a file of `workspace` that the
+  page's source imports into the page.
+- What the page's code keeps in the browser or hands to another open page, and what a person types.
+- A shell, and `compute` with `"sandbox": "local"`: both reach every file the user can read.
+- Files a private chat wrote before this version when that chat has been deleted since, and bases
+  that were recorded as public although they hold private text.
+- Two Biorouter services on one store. The turn lock is held in memory.
+
+Tests: `cargo test -p biorouter-server --test app_one_place` drives applications over the real
+socket and reads what each model was sent. `a_turn_and_a_read_go_through_the_place` (a
+unit test) keeps `agent.reply(` and `run_kb_read(` in `apps.rs` behind the place.
+
 ### Did not ship
 
 - **§9.5's general filesystem read-deny — both of DR-14's layers.** Descoped by
@@ -1574,11 +1633,11 @@ deliberately no builder setter that accepts `Public`.
 - A private MCP call from a public-capability session — Gate C refuses, so there is no "it
   happened, now ratchet" path.
 - Reading a public session into a private one. Upward flow is safe.
-- An application's model route (`br.call({route})`). Its model is lent to one turn
-  (`privacy::next_turn::on_model`) and never written to the row: the row keeps the model the
-  conversation has, and the agent has it back when the turn's stream ends, however it ends. The
-  ratchet keys on the tier of the provider the turn *runs under*, and a route that would raise the
-  conversation's tier is refused (DR-21), so a public conversation stays public.
+- An application's public model route (`br.call({route})`). Its model is lent to one turn
+  (`privacy::next_turn::on_model`) and never written to the row, and the ratchet keys on the tier of
+  the provider the turn *runs under*. A private route raises the conversation as any private turn
+  does, and it is not used where the main agent's own model is public
+  ([Applications](#applications-one-conversation-is-one-place)).
 
 ---
 
