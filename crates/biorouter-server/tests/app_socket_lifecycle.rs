@@ -48,12 +48,10 @@ async fn served_page_token_for(addr: std::net::SocketAddr, app: &str) -> String 
         .unwrap();
     assert_eq!(page.status(), 200);
     let html = page.text().await.unwrap();
-    let start = html
-        .find("\"wsToken\":\"")
-        .expect("the page carries its socket token")
-        + "\"wsToken\":\"".len();
-    html[start..]
-        .split_once('"')
+    let (_, rest) = html
+        .split_once("\"wsToken\":\"")
+        .expect("the page carries its socket token");
+    rest.split_once('"')
         .expect("the socket token ends")
         .0
         .to_string()

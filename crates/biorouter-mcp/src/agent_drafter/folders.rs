@@ -254,12 +254,15 @@ fn copy_files(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Makes the server for one folder.
+type Open<S> = Box<dyn Fn(&Path) -> Option<S> + Send + Sync>;
+
 /// A server of an application's files. Each call runs in the folder of its level.
 pub struct ByLevel<S> {
     folders: Folders,
     /// What the model is shown. No call reaches it.
     shown: S,
-    open: Box<dyn Fn(&Path) -> Option<S> + Send + Sync>,
+    open: Open<S>,
     writes: fn(&str) -> bool,
 }
 
