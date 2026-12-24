@@ -54,7 +54,9 @@ class Context:
                           "--agent-access", "off", "--yes")
 
     def profile(self, name, bin_dir=None, env=None):
-        service = make_profile(self.folder / name, bin_dir or self.options.bin, self.options.broker, env)
+        # Another version installs the server program that came with it: the one beside its own files.
+        broker = None if bin_dir else self.options.broker
+        service = make_profile(self.folder / name, bin_dir or self.options.bin, broker, env)
         self.owned.append(service)
         return service
 
@@ -287,11 +289,10 @@ def jump_password(ctx):
 
 def upgrade(ctx):
     """A profile of an older Biorouter, whose person was removed while it was not running."""
-    old = ctx.options.old_bin or ctx.options.bin
     ctx.begin(workspaces=1)
     host = ctx.service
     host.crew("enroll", "invite", "@bob")
-    member = ctx.profile("b", bin_dir=old)
+    member = ctx.profile("b", bin_dir=ctx.options.old_bin)
     ctx.lab.write_ssh(member, user="bob")
     member.start()
     member.crew("setup", "--server", "crew-sc-server")
@@ -299,7 +300,7 @@ def upgrade(ctx):
     member.stop()
     if ctx.broken != "still-member":
         host.crew("enroll", "revoke", "@bob", "--confirm", "@bob")
-    member.bin = Path(ctx.options.bin)
+    member.bin, member.broker_dir = Path(ctx.options.bin), ctx.options.broker
     member.start()
     ctx.mark("back")
     ctx.follow(member)
