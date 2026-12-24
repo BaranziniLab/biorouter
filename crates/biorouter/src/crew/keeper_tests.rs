@@ -783,6 +783,46 @@ async fn four_refused_sign_ins_hold_a_server_until_a_key_works_there() {
     }
 }
 
+/// A key that the server takes only now and then. That it was enough with nobody there gives no
+/// new tries: the server refuses two in a day, however often the key works in between.
+#[tokio::test(start_paused = true)]
+async fn a_key_that_works_by_itself_does_not_start_the_limits_anew() {
+    let bench = Bench::new(&[("a", &["me@lab"])]);
+    minutes(1).await;
+    for _ in 0..30 {
+        bench.world.set("lab", Host::Refuses);
+        bench.keeper.dropped("a");
+        minutes(1).await;
+        bench.world.set("lab", Host::Works);
+        minutes(25).await;
+        bench.keeper.event(By::App, About::Everything);
+        minutes(1).await;
+    }
+    let dials = bench.world.dials();
+    let refused = |dial: &&Dialled| dial.ending == Ending::Got(Err(Kind::KeyRefused));
+    assert_eq!(dials.iter().filter(refused).count(), 2, "{dials:?}");
+}
+
+/// The jump host had refused the key. The person then signed in through it with nothing typed,
+/// which says the same about each login on the way, not only about the last one.
+#[tokio::test(start_paused = true)]
+async fn a_key_that_works_again_on_a_jump_host_is_tried_there_again() {
+    let bench = Bench::new(&[("a", &["me@gate", "me@inner"])]);
+    minutes(1).await;
+    bench.world.set("gate", Host::Refuses);
+    bench.keeper.dropped("a");
+    minutes(1).await;
+    assert_eq!(bench.state_of("a"), LinkState::NeedsYou);
+    bench.world.set("gate", Host::Works);
+    let mut tried = Tried::worked();
+    tried.passed = 2;
+    bench.person_connects("a", &tried);
+    minutes(2).await;
+    bench.keeper.dropped("a");
+    minutes(1).await;
+    assert_eq!(bench.state_of("a"), LinkState::Connected);
+}
+
 /// Another service may have written a refusal by the time this is. What the server refused after
 /// the key worked still counts.
 #[test]

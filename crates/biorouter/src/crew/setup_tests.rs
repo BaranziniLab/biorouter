@@ -1786,6 +1786,11 @@ async fn a_sign_in_with_no_crew_behind_it_keeps_its_master() {
 /// (the scripted `ssh -M` stands in for typing the password) until the job adopts the master.
 /// Answers the sign-in's ID and controller.
 async fn sign_in(job_id: &str) -> (String, String) {
+    sign_in_typing(job_id, "").await
+}
+
+/// [`sign_in`], where the person types `answer` in its terminal.
+async fn sign_in_typing(job_id: &str, answer: &str) -> (String, String) {
     for _ in 0..500 {
         let status = setup_status(job_id).expect("the job is known");
         if status.state == SetupState::NeedsSignIn {
@@ -1802,6 +1807,9 @@ async fn sign_in(job_id: &str) -> (String, String) {
     let _output = authentication::attach(&session.authentication_id, &controller)
         .await
         .unwrap();
+    if !answer.is_empty() {
+        authentication::input(&session.authentication_id, &controller, answer).unwrap();
+    }
     for _ in 0..200 {
         if authentication::handoff(&session.authentication_id, &controller)
             .await
@@ -2206,6 +2214,65 @@ async fn a_setup_master_serves_only_the_route_it_signed_in_to() {
         ended(signed_in).await,
         "a connection saved with another login ended the master"
     );
+}
+
+/// A sign-in of Set up Crew says as much about the key as any other. With nothing to type, the
+/// key is enough again, and what the server refused before holds that login no longer. After a
+/// typed answer it still does.
+#[tokio::test]
+async fn a_setup_sign_in_with_nothing_typed_shows_that_the_key_works() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let server = server().await;
+    let prepared = server.manager.prepare_device().await.unwrap();
+    let key = prepared.preparation_id.clone();
+    server.flag("need-auth");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let earlier = now.unwrap().as_secs() - 120;
+    for answer in ["123456\r", ""] {
+        let started = server
+            .manager
+            .start_setup(pending(&key, SetupIntent::Install))
+            .await
+            .unwrap();
+        let asks = asked_or_settled(&started.job_id).await;
+        assert_eq!(asks.state, SetupState::NeedsSignIn, "{answer:?}");
+        let plan = job(&started.job_id).unwrap().sign_in_plan().await;
+        let stop = plan.unwrap().1.remove(0);
+        let refuse = |saved: &mut super::super::stay_connected::Saved| {
+            let login = saved.logins.entry(stop.login.clone()).or_default();
+            login.refused_at = vec![earlier];
+            let there = saved.servers.entry(stop.server.clone()).or_default();
+            there.refused_at = vec![earlier];
+        };
+        server.manager.choices.change(refuse).unwrap();
+
+        sign_in_typing(&started.job_id, answer).await;
+        assert_eq!(settled(&started.job_id).await.state, SetupState::Finished);
+        let read = || {
+            let saved = server.manager.choices.read();
+            let login = saved.logins.get(&stop.login);
+            let refused = login.map_or(0, |login| login.refused_at.len());
+            (refused, saved.servers[&stop.server].key_worked_at.is_some())
+        };
+        // Written a moment later, and never after a typed answer.
+        for _ in 0..50 {
+            if read() == (0, true) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let expected = if answer.is_empty() {
+            (0, true)
+        } else {
+            (1, false)
+        };
+        assert_eq!(read(), expected, "{answer:?}");
+        let (signed_in, _) = master(&server);
+        authentication::cancel_connection(&key);
+        assert!(ended(signed_in).await);
+    }
 }
 
 /// G2: a sign-in a setup job opened and nobody finished ends with the job, so the next job for
