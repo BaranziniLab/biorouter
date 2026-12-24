@@ -189,8 +189,12 @@ def _long_outage(record):
     checks.add("the server could not be reached", all(one.endswith("/network") for one in saw),
                ", ".join(sorted(saw)), "network, for each")
     tried = bridge_dials(record, start, back)
-    # ssh itself needs up to 2 minutes to see that a silent link is gone, and one dial takes 30 s.
-    stretches = gaps([start + 150, *[when for when in tried if when > start + 150], back])
+    # ssh itself needs up to 2 minutes to see that a silent link is gone. A try to a silent server
+    # takes 30 s, and the quiet begins when its ssh is gone; one that hangs hides no gap.
+    began = [when for when in tried if when > start + 150]
+    gone = [at for at, running in record["ssh_counts"] if not running]
+    ended = [next((at for at in gone if when < at <= when + 46), when) for when in began]
+    stretches = [later - earlier for earlier, later in zip([start + 150, *ended], [*began, back])]
     checks.add("no gap over 6 minutes", tried and max(stretches) <= 360 + SLACK,
                f"{len(tried)} dials, longest gap {round(max(stretches))} s", "at most 360 s")
     return checks

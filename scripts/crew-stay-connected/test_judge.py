@@ -63,7 +63,10 @@ def waiting(record, when, reason="needs_you/sign_in"):
 
 def good_long_outage():
     record = returns("long-outage", T + 5410, 200)
-    record["dials"] = [bridge(T + 10 + 150 + 300 * n) for n in range(18)]
+    # The longest wait the design allows, 6 minutes, after a try of 30 s that nobody answered.
+    record["dials"] = [bridge(T + 10 + 151 + 388 * n) for n in range(14)]
+    record["ssh_counts"] = [[T, 3], [T + 100, 0]] + [
+        change for when, _, _ in record["dials"] for change in ([when, 1], [when + 30, 0])]
     for one in record["states"].values():
         one[1][1] = "reconnecting/network"
     return record
@@ -235,6 +238,8 @@ SPOILED = {
     "long-outage": COMES_BACK + [
         (lambda r: r.update(dials=r["dials"][:9]), "no gap over 6 minutes"),
         (lambda r: r.update(dials=[]), "no gap over 6 minutes"),
+        (lambda r: r.update(ssh_counts=[[T, 3], [T + 100, 0]]), "no gap over 6 minutes"),
+        (lambda r: r.update(dials=r["dials"][:1], ssh_counts=[[T, 3], [T + 5409, 0]]), "no gap over 6 minutes"),
         (lambda r: r["states"]["b"][1].__setitem__(1, "retrying/closed_early"), "could not be reached")],
     "frozen-server": AWAY + [
         (slow_list, "under 50 ms"), (busy_computer, "under 50 ms"),
