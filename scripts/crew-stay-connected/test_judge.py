@@ -8,6 +8,7 @@ import copy
 import signal
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,7 @@ import judge
 import lab
 import measure
 import runs
+import service
 
 IDS = ("a", "b", "c")
 T = 1000.0
@@ -376,6 +378,15 @@ class Judge(unittest.TestCase):
         self.assertFalse(judge.waits_for_person("reconnecting/crew_ssh_auth_required"))
         self.assertFalse(judge.waits_for_person("disconnected"))
         self.assertTrue(judge.is_ended("disconnected/crew_membership_ended"))
+
+    def test_what_was_seen_a_while_ago_is_not_what_is_now(self):
+        """On a very busy computer the watch can hang for 20 s, and a run must not end meanwhile."""
+        watch = service.Watch(None)
+        self.assertIsNone(watch.now("a"))
+        watch.note([{"id": "a", "link": {"state": "connected"}}], time.time() - 1)
+        self.assertEqual(watch.now("a"), "connected")
+        watch.note([{"id": "a", "link": {"state": "connected"}}], time.time() - 5)
+        self.assertIsNone(watch.now("a"))
 
     def test_a_run_started_in_the_background_can_be_stopped(self):
         """A shell lets what it starts with `&` ignore an interrupt."""

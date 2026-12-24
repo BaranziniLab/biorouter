@@ -354,6 +354,7 @@ class Watch(threading.Thread):
         self.list_ms, self.control_ms = [], []
         self.ssh_counts = []  # [time, how many] at each change
         self.missed = 0
+        self.looked_at = 0.0  # when it last had an answer
         self._halt = threading.Event()
 
     def run(self):
@@ -373,8 +374,7 @@ class Watch(threading.Thread):
                 controls = [took for took in (before, after) if took is not None]
                 if controls:
                     self.control_ms.append([round(began, 3), round(max(controls), 2)])
-                for one in listed:
-                    self._note(one["id"], began, state_of(one))
+                self.note(listed, began)
             except (OSError, ValueError, KeyError, http.client.HTTPException, ApiError):
                 self.missed += 1
                 if client:
@@ -386,14 +386,17 @@ class Watch(threading.Thread):
                     self.ssh_counts.append([round(began, 3), count])
             self._halt.wait(max(0.0, self.every - (time.time() - began)))
 
-    def _note(self, connection, when, state):
-        seen = self.states.setdefault(connection, [])
-        if not seen or seen[-1][1] != state:
-            seen.append([round(when, 3), state])
+    def note(self, listed, when):
+        for one in listed:
+            seen, state = self.states.setdefault(one["id"], []), state_of(one)
+            if not seen or seen[-1][1] != state:
+                seen.append([round(when, 3), state])
+        self.looked_at = when
 
     def now(self, connection):
+        """Its state, or None when nobody has looked for a while: a busy computer can hang the watch."""
         seen = self.states.get(connection)
-        return seen[-1][1] if seen else None
+        return seen[-1][1] if seen and time.time() - self.looked_at < 3 else None
 
     def stop(self):
         self._halt.set()
