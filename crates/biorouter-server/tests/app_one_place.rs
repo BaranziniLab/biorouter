@@ -1,4 +1,8 @@
-//! What model answers in an application, over the daemon's real router and socket. The tests
+//! One conversation of an application is one place, over the daemon's real router and socket.
+//!
+//! The main chat, the chats of the profiles, the open pages and the shared state of one
+//! conversation have one privacy level, and one turn runs in it at a time, on the model it was
+//! started on. `docs/security/privacy-tiers.md` ("Applications") says it in full. The tests here
 //! drive an application the way its page does and read what each model was sent.
 //!
 //! The models are real `ollama` providers that talk to a stand-in server in this process, so a
@@ -21,6 +25,8 @@ use tokio_tungstenite::tungstenite::Error as WsError;
 use tokio_tungstenite::tungstenite::Message as ClientMessage;
 
 const SECRET: &str = "app-one-place-secret";
+/// What the desktop sends with a click of the person. The daemon holds its digest.
+const PERSON: &str = "app-one-place-person";
 /// A public model: Ollama passes a cloud tag on to its own service.
 const CLOUD: &str = "made:20b-cloud";
 /// A private model, on this computer.
@@ -38,6 +44,7 @@ const PATIENCE: Duration = Duration::from_secs(120);
 #[derive(Clone)]
 enum Step {
     Say(String),
+    Call(&'static str, Value),
 }
 
 /// The model of one agent of one application, found by a mark in the agent's own instructions.
@@ -49,6 +56,11 @@ struct Script {
 }
 
 impl Script {
+    fn then(&self, step: Step) -> &Self {
+        self.steps.lock().unwrap().push_back((false, step));
+        self
+    }
+
     /// The same, but the answer waits for [`Script::goes_on`].
     fn held(&self, step: Step) -> &Self {
         self.steps.lock().unwrap().push_back((true, step));
@@ -134,6 +146,10 @@ async fn chat(body: String) -> axum::response::Response {
             }
             match step {
                 Step::Say(text) => json!({"role": "assistant", "content": text}),
+                Step::Call(name, arguments) => json!({
+                    "role": "assistant", "content": "",
+                    "tool_calls": [{"function": {"name": name, "arguments": arguments}}],
+                }),
             }
         }
     };
@@ -215,6 +231,8 @@ fn with_the_daemon<F: std::future::Future<Output = ()>>(body: impl FnOnce(&'stat
     runtime.block_on(async {
         let daemon = DAEMON
             .get_or_init(|| async {
+                let digest = <sha2::Sha256 as sha2::Digest>::digest(PERSON.as_bytes());
+                biorouter_server::auth::install_user_action_digest(Some(digest.into()));
                 let state = AppState::new().await.unwrap();
                 let routes = biorouter_server::routes::configure(state.clone(), SECRET.to_string())
                     .layer(axum::middleware::from_fn_with_state(
@@ -296,6 +314,12 @@ impl Window {
 
     async fn says(&mut self, text: &str) -> Vec<Value> {
         self.sends(json!({"type": "prompt", "text": text})).await;
+        self.turn().await
+    }
+
+    async fn asks(&mut self, profile: &str, text: &str) -> Vec<Value> {
+        self.sends(json!({"type": "prompt", "text": text, "agent": profile}))
+            .await;
         self.turn().await
     }
 
@@ -418,6 +442,21 @@ impl App {
             model.unwrap_or_default(),
             row.privacy_tier == biorouter::privacy::SessionClassification::Private,
         )
+    }
+
+    /// A person makes the chat public in the desktop.
+    async fn is_made_public(&self, chat: &str) {
+        let addr = self.daemon.addr;
+        let answer = client()
+            .post(format!("http://{addr}/sessions/{chat}/declassify"))
+            .header("X-Secret-Key", SECRET)
+            .header("X-User-Action", PERSON)
+            .json(&json!({"confirmation": null}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), 200);
+        assert!(!self.row(chat).await.1);
     }
 
     /// A person gives the chat another model in the desktop.
@@ -557,3 +596,554 @@ fn a_private_model_of_the_persons_choice_survives_the_next_load() {
         assert_eq!(app.row(&main).await.0, HOME);
     });
 }
+
+/// A profile that names no model runs on the main agent's own, also when the first one to ask it
+/// was a turn of a route.
+#[test]
+fn a_profile_without_a_model_does_not_keep_the_one_of_a_route() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-profile-model",
+            json!({
+                "model": ollama(HOME),
+                "orchestration": {
+                    "routes": {"fast": ollama(CLOUD)},
+                    "agents": {"critic": {}},
+                },
+            }),
+        );
+        let model = app.model("main");
+        let mut page = app.opens().await;
+        model.then(Step::Call(
+            "appcontrol__consult",
+            json!({"agent": "critic", "prompt": "is this right"}),
+        ));
+        page.starts_a_call("asks-the-critic", "fast").await;
+        let frames = page.turn().await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        page.asks("critic", "bed six, for the critic").await;
+        let models = models_sent("bed six, for the critic");
+        assert_eq!(models.first().map(String::as_str), Some(HOME), "{models:?}");
+        no_public_model_was_sent("bed six, for the critic");
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// One turn at a time, on one level
+// ---------------------------------------------------------------------------------------------
+
+/// `appcontrol__ui_state` with something to keep.
+fn paints(finding: &str) -> Step {
+    Step::Call("appcontrol__ui_state", json!({"set": {"finding": finding}}))
+}
+
+fn reads_the_page() -> Step {
+    Step::Call("appcontrol__ui_state", json!({}))
+}
+
+/// The page is told why nothing came: an `error` frame that ends the turn.
+fn refusal(frames: &[Value]) -> &str {
+    let error = frames.iter().find(|frame| frame["type"] == "error");
+    let error = error.unwrap_or_else(|| panic!("nothing was refused: {frames:?}"));
+    error["message"].as_str().unwrap()
+}
+
+impl App {
+    /// A message of the desktop into `chat`. The answer comes when the turn has ended.
+    async fn is_told(&self, chat: &str, text: &str) -> (reqwest::StatusCode, String) {
+        let message = biorouter::conversation::message::Message::user().with_text(text);
+        let answer = client()
+            .post(format!("http://{}/reply", self.daemon.addr))
+            .header("X-Secret-Key", SECRET)
+            .header("X-User-Action", PERSON)
+            .json(&json!({"session_id": chat, "user_message": message}))
+            .send()
+            .await
+            .unwrap();
+        (answer.status(), answer.text().await.unwrap())
+    }
+
+    /// A knowledge base with one page, `knowledge/note.md`.
+    fn has_a_base(&self, base: &str, private: bool, note: &str) {
+        let knowledge = &self.daemon.state.knowledge_service;
+        knowledge.create_base(base, base, None).unwrap();
+        if private {
+            biorouter_mcp::knowledge::tier::raise_unlocked(knowledge.root(), base, true).unwrap();
+        }
+        let page = knowledge.root().join(base).join("knowledge/note.md");
+        std::fs::create_dir_all(page.parent().unwrap()).unwrap();
+        std::fs::write(page, note).unwrap();
+    }
+}
+
+impl Window {
+    /// `br.kb.page("knowledge/note.md")`.
+    async fn reads_the_note(&mut self) -> Value {
+        self.sends(json!({"type": "kb", "op": "page", "reqId": "note",
+            "params": {"path": "knowledge/note.md"}}))
+            .await;
+        let mut frames = self
+            .until("the base answers", |frame| frame["type"] == "kb_result")
+            .await;
+        frames.pop().unwrap()
+    }
+}
+
+/// Two windows of one conversation. A public model answers in the first one while the second one
+/// asks a private profile to draw. The profile starts when the first answer is done, and from
+/// then on no public model answers in the conversation.
+#[test]
+fn a_public_answer_and_a_private_drawing_do_not_overlap() {
+    with_the_daemon(|daemon| async move {
+        const FINDING: &str = "the cohort has 412 people";
+        let app = App::new(
+            daemon,
+            "one-place-two-windows",
+            json!({
+                "model": ollama(CLOUD),
+                "orchestration": {"agents": {"renderer": {
+                    "model": ollama(HOME), "capabilities": {"ui": {"worker_ui": true}},
+                }}},
+            }),
+        );
+        let mut first = app.opens().await;
+        let mut second = app.opens().await;
+        assert_eq!(first.main(), second.main());
+
+        app.model("main").held(reads_the_page());
+        app.model("renderer").then(paints(FINDING));
+        first
+            .sends(json!({"type": "prompt", "text": "what is on the page"}))
+            .await;
+        app.model("main").is_asked().await;
+        second
+            .sends(json!({"type": "prompt", "text": "draw the cohort", "agent": "renderer"}))
+            .await;
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let asked = models_sent("draw the cohort");
+        app.model("main").goes_on();
+        let answered = first.turn().await;
+        let drawn = second.turn().await;
+        assert!(asked.is_empty(), "the profile did not wait: {asked:?}");
+        assert_eq!(kinds(&answered).last(), Some(&"done"), "{answered:?}");
+        assert_eq!(kinds(&drawn).last(), Some(&"done"), "{drawn:?}");
+
+        app.model("main").then(reads_the_page());
+        let frames = second.says("and what does it show now").await;
+        let why = refusal(&frames);
+        assert!(why.contains("holds private text"), "{why}");
+        assert_eq!(models_sent("and what does it show now").len(), 0);
+        no_public_model_was_sent(FINDING);
+    });
+}
+
+/// The desktop and a page of the application are two windows of one conversation as well.
+#[test]
+fn the_desktop_and_the_page_take_turns() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(daemon, "one-place-desktop", json!({"model": ollama(CLOUD)}));
+        let mut page = app.opens().await;
+        let main = page.main();
+        let model = app.model("main");
+
+        model.held(says("from the page"));
+        page.sends(json!({"type": "prompt", "text": "from the page"}))
+            .await;
+        model.is_asked().await;
+        let (status, body) = app.is_told(&main, "from the desktop, too early").await;
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(models_sent("from the desktop, too early").len(), 0);
+        model.goes_on();
+        page.turn().await;
+
+        model.held(says("from the desktop"));
+        let app = &app;
+        let (answered, ()) = tokio::join!(app.is_told(&main, "from the desktop"), async {
+            model.is_asked().await;
+            page.sends(json!({"type": "prompt", "text": "from the page, once more"}))
+                .await;
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            let asked = models_sent("from the page, once more");
+            model.goes_on();
+            page.turn().await;
+            assert!(asked.is_empty(), "the page did not wait: {asked:?}");
+        });
+        assert_eq!(answered.0, 200, "{}", answered.1);
+        assert_eq!(
+            models_sent("from the page, once more").first().unwrap(),
+            CLOUD
+        );
+    });
+}
+
+/// `consult` stays on one level, in both directions: neither the question of a private agent nor
+/// the answer of a private profile reaches a public model.
+#[test]
+fn agents_of_different_levels_do_not_consult_each_other() {
+    with_the_daemon(|daemon| async move {
+        for (id, main, profile) in [
+            ("one-place-consult-down", HOME, CLOUD),
+            ("one-place-consult-up", CLOUD, HOME),
+        ] {
+            let app = App::new(
+                daemon,
+                id,
+                json!({
+                    "model": ollama(main),
+                    "orchestration": {"agents": {"loader": {"model": ollama(profile)}}},
+                }),
+            );
+            let mut page = app.opens().await;
+            app.model("loader")
+                .then(says(&format!("{id} has 412 rows")));
+            let question = format!("{id}: how many rows");
+            app.model("main").then(Step::Call(
+                "appcontrol__consult",
+                json!({"agent": "loader", "prompt": question}),
+            ));
+            let frames = page.says("count them").await;
+            assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+            let asked = models_sent(&question);
+            assert!(!asked.iter().any(|model| model == profile), "{asked:?}");
+            assert_eq!(models_sent(&format!("{id} has 412 rows")).len(), 0);
+        }
+    });
+}
+
+/// Once the main agent answered on a private model, no public one gets into the conversation: not
+/// a profile, not a route, not `br.model.select`.
+#[test]
+fn a_private_conversation_stays_on_private_models() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-stays",
+            json!({
+                "model": ollama(HOME),
+                "orchestration": {
+                    "agents": {"critic": {"model": ollama(CLOUD)}},
+                    "routes": {"fast": ollama(CLOUD)},
+                },
+            }),
+        );
+        let mut page = app.opens().await;
+        // Nothing private happened yet, so the public ones may answer.
+        let frames = page.asks("critic", "a public question").await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        assert_eq!(models_sent("a public question").first().unwrap(), CLOUD);
+
+        page.says("bed seven").await;
+        let frames = page.asks("critic", "what do you say about bed seven").await;
+        let why = refusal(&frames);
+        assert!(why.contains("critic"), "{why}");
+
+        page.starts_a_call("bed-seven-again", "fast").await;
+        let frames = page.turn().await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        let route = frames.iter().find(|frame| frame["type"] == "model");
+        let route = route.unwrap_or_else(|| panic!("the page is not told: {frames:?}"));
+        assert_eq!(route["ok"], false, "{route}");
+        let models = models_sent("bed-seven-again");
+        assert_eq!(models.first().map(String::as_str), Some(HOME), "{models:?}");
+
+        page.sends(json!({"type": "modelselect", "provider": "ollama", "model": CLOUD}))
+            .await;
+        let frames = page
+            .until("the choice", |frame| frame["type"] == "model")
+            .await;
+        assert_eq!(frames.last().unwrap()["ok"], false, "{frames:?}");
+        no_public_model_was_sent("bed seven");
+        no_public_model_was_sent("bed-seven-again");
+    });
+}
+
+fn with_a_base(base: &str) -> Value {
+    json!({"data": {"sources": [
+        {"name": "kb", "kind": "knowledge", "ids": [base], "read_only": true},
+    ]}})
+}
+
+/// The page of a private agent reads a private base before anybody said a word. The conversation
+/// is private from then on, so a public route does not get what the page read.
+#[test]
+fn a_private_base_on_the_page_makes_the_conversation_private() {
+    with_the_daemon(|daemon| async move {
+        const NOTE: &str = "patient seven came back in May";
+        let app = App::new(
+            daemon,
+            "one-place-base",
+            json!({
+                "model": ollama(HOME),
+                "knowledge_base": "one-place-base",
+                "capabilities": with_a_base("one-place-base"),
+                "orchestration": {"routes": {"fast": ollama(CLOUD)}},
+            }),
+        );
+        app.has_a_base("one-place-base", true, NOTE);
+        let mut page = app.opens().await;
+        let read = page.reads_the_note().await;
+        assert_eq!(read["result"]["body"], NOTE, "{read}");
+        // What the page does with it: it puts it into its next call.
+        page.sends(json!({
+            "type": "call", "callId": "1", "name": "sum up", "args": {"note": NOTE},
+            "route": "fast",
+        }))
+        .await;
+        let frames = page.turn().await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        assert_eq!(models_sent(NOTE).first().unwrap(), HOME);
+        no_public_model_was_sent(NOTE);
+    });
+}
+
+/// While a public model answers, the page of a private agent waits with its private base: the
+/// text would be on the page that the running turn can still read. A public base is not affected.
+#[test]
+fn a_private_base_is_not_read_while_a_public_model_answers() {
+    with_the_daemon(|daemon| async move {
+        const NOTE: &str = "patient eight came back in June";
+        let app = App::new(
+            daemon,
+            "one-place-base-later",
+            json!({
+                "model": ollama(HOME),
+                "knowledge_base": "one-place-base-later",
+                "capabilities": with_a_base("one-place-base-later"),
+                "orchestration": {"routes": {"fast": ollama(CLOUD)}},
+            }),
+        );
+        app.has_a_base("one-place-base-later", true, NOTE);
+        let mut first = app.opens().await;
+        let mut second = app.opens().await;
+        let model = app.model("main");
+        model.held(says("quick"));
+        first.starts_a_call("quick-one", "fast").await;
+        model.is_asked().await;
+        let read = second.reads_the_note().await;
+        assert!(read["result"].is_null(), "{read}");
+        let why = read["error"].as_str().unwrap();
+        assert!(why.contains("A public model is answering"), "{why}");
+        model.goes_on();
+        first.turn().await;
+        let read = second.reads_the_note().await;
+        assert_eq!(read["result"]["body"], NOTE, "{read}");
+    });
+}
+
+/// A person makes the main chat public. That frees the words of that chat, not the page: what a
+/// private model wrote on it stays away from public models, whichever way they come.
+#[test]
+fn a_chat_made_public_does_not_free_the_page() {
+    with_the_daemon(|daemon| async move {
+        const FINDING: &str = "the cohort has 97 people";
+        let app = App::new(
+            daemon,
+            "one-place-made-public",
+            json!({
+                "model": ollama(HOME),
+                "orchestration": {"routes": {"fast": ollama(CLOUD)}},
+            }),
+        );
+        let model = app.model("main");
+        let mut page = app.opens().await;
+        let main = page.main();
+        model.then(paints(FINDING));
+        page.says("draw the small cohort").await;
+        assert!(app.row(&main).await.1);
+        app.is_made_public(&main).await;
+
+        // The call takes the shared state along.
+        page.starts_a_call("with-the-page", "fast").await;
+        page.turn().await;
+        assert_eq!(models_sent("with-the-page").first().unwrap(), HOME);
+        app.is_made_public(&main).await;
+
+        page.sends(json!({"type": "modelselect", "provider": "ollama", "model": CLOUD}))
+            .await;
+        let frames = page
+            .until("the choice", |frame| frame["type"] == "model")
+            .await;
+        assert_eq!(frames.last().unwrap()["ok"], false, "{frames:?}");
+
+        // In the desktop the chat may go on with a public model, which is told the chat's own
+        // words. The page's tools stay shut: what else is on the page is not among those words.
+        const ON_THE_PAGE: &str = "bed four is free";
+        page.sends(json!({"type": "state_write", "set": {"path": "/bed", "value": ON_THE_PAGE}}))
+            .await;
+        page.until("the write", |frame| frame["cmd"] == "state")
+            .await;
+        app.is_given(&main, CLOUD).await.unwrap();
+        model.then(reads_the_page());
+        let (status, body) = app.is_told(&main, "what is on the page").await;
+        assert_eq!(status, 200, "{body}");
+        let frames = page.says("and here").await;
+        let why = refusal(&frames);
+        assert!(why.contains("holds private text"), "{why}");
+        let sent = SENT.lock().unwrap().clone();
+        let with = |text: &str| {
+            sent.iter()
+                .any(|(model, body)| model.ends_with("cloud") && body.contains(text))
+        };
+        assert!(with("this model is public, so the page was not used"));
+        assert!(!with(ON_THE_PAGE));
+        assert_eq!(models_sent("and here").len(), 0);
+    });
+}
+
+/// A page that connects twice is one page, whatever browser it says it is.
+#[test]
+fn one_load_of_a_page_belongs_to_one_conversation() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(daemon, "one-place-load", json!({"model": ollama(HOME)}));
+        let token = app.loads().await;
+        let first = app.connects(&token, "one-browser").await.unwrap();
+        let second = app.connects(&token, "another-name").await.unwrap();
+        assert_eq!(first.main(), second.main());
+        let other = app.loads().await;
+        let other = app.connects(&other, "another-name").await.unwrap();
+        assert_ne!(first.main(), other.main());
+        // One the daemon never served.
+        let (key, _) = token.split_once('-').unwrap();
+        let made_up = format!("{key}-{}", "0".repeat(32));
+        assert!(app.connects(&made_up, "one-browser").await.is_err());
+    });
+}
+
+/// The page is told that it waits. A stop ends the wait and not the turn it waited for, and the
+/// one that did not start left nothing behind.
+#[test]
+fn a_turn_that_waits_can_be_stopped() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(daemon, "one-place-wait", json!({"model": ollama(HOME)}));
+        let mut first = app.opens().await;
+        let mut second = app.opens().await;
+        let model = app.model("main");
+        model.held(says("the long answer"));
+        first
+            .sends(json!({"type": "prompt", "text": "a long one"}))
+            .await;
+        model.is_asked().await;
+        second
+            .sends(json!({"type": "prompt", "text": "never sent"}))
+            .await;
+        let told = second
+            .until("the notice", |frame| frame["cmd"] == "notify")
+            .await;
+        let told = told.last().unwrap()["message"].as_str().unwrap();
+        assert!(
+            told.starts_with("Another answer is still being written"),
+            "{told}"
+        );
+        second.sends(json!({"type": "cancel"})).await;
+        let ended = second.turn().await;
+        assert_eq!(kinds(&ended).last(), Some(&"done"), "{ended:?}");
+        model.goes_on();
+        let answered = first.turn().await;
+        assert!(
+            answered.iter().any(|f| f["delta"] == "the long answer"),
+            "{answered:?}"
+        );
+        let frames = second.says("and now").await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        assert_eq!(models_sent("never sent").len(), 0);
+        assert_eq!(models_sent("and now").first().unwrap(), HOME);
+    });
+}
+
+/// The form of a turn appears in the window that was opened last. The person answers it there,
+/// while the turn runs in the other one.
+#[test]
+fn a_form_is_answered_in_the_other_window() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(daemon, "one-place-form", json!({"model": ollama(HOME)}));
+        let mut first = app.opens().await;
+        let mut second = app.opens().await;
+        app.model("main").then(Step::Call(
+            "appcontrol__ui_ask",
+            json!({"prompt": "Which ward?", "fields": [{"name": "ward"}]}),
+        ));
+        first
+            .sends(json!({"type": "prompt", "text": "book it"}))
+            .await;
+        let form = second
+            .until("the form", |frame| frame["cmd"] == "ask")
+            .await;
+        let request = form.last().unwrap()["requestId"].clone();
+        second
+            .sends(
+                json!({"type": "ui_reply", "requestId": request, "payload": {"ward": "ward nine"}}),
+            )
+            .await;
+        let frames = first.turn().await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        assert_eq!(models_sent("ward nine").first().unwrap(), HOME);
+    });
+}
+
+/// The page goes away while a profile answers a question of the main agent. Both turns end with
+/// it, and the next window finds the conversation free.
+#[test]
+fn a_reload_ends_the_turn_and_the_question_in_it() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-reload",
+            json!({
+                "model": ollama(HOME),
+                "orchestration": {"agents": {"loader": {"model": ollama(HOME)}}},
+            }),
+        );
+        let mut page = app.opens().await;
+        app.model("main").then(Step::Call(
+            "appcontrol__consult",
+            json!({"agent": "loader", "prompt": "how many beds"}),
+        ));
+        let loader = app.model("loader");
+        loader.held(says("twelve beds"));
+        page.sends(json!({"type": "prompt", "text": "count the beds"}))
+            .await;
+        loader.is_asked().await;
+        drop(page);
+        let mut page = app.opens().await;
+        let frames = page.asks("loader", "and the chairs").await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        loader.goes_on();
+        assert_eq!(models_sent("twelve beds").len(), 0);
+    });
+}
+
+/// `/agent/cancel` is the stop of the desktop, for a turn that runs in a page.
+#[test]
+fn the_stop_of_the_desktop_reaches_the_page() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(daemon, "one-place-stop", json!({"model": ollama(HOME)}));
+        let mut page = app.opens().await;
+        let model = app.model("main");
+        model.held(says("too late"));
+        page.sends(json!({"type": "prompt", "text": "a slow one"}))
+            .await;
+        model.is_asked().await;
+        let answer = client()
+            .post(format!("http://{}/agent/cancel", daemon.addr))
+            .header("X-Secret-Key", SECRET)
+            .header("X-User-Action", PERSON)
+            .json(&json!({"session_id": page.main()}))
+            .send()
+            .await
+            .unwrap();
+        assert!(answer.status().is_success(), "{}", answer.status());
+        let frames = page.turn().await;
+        assert!(
+            !frames.iter().any(|f| f["delta"] == "too late"),
+            "{frames:?}"
+        );
+        model.goes_on();
+        let frames = page.says("the next one").await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Files
+// ---------------------------------------------------------------------------------------------

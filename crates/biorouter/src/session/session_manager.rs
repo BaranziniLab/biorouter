@@ -2711,6 +2711,11 @@ impl SessionManager {
             .await
     }
 
+    /// Whether a chat whose external key begins with `prefix` is not classified public.
+    pub async fn has_private_chat_with_key_prefix(&self, prefix: &str) -> Result<bool> {
+        self.storage.has_private_chat_with_key_prefix(prefix).await
+    }
+
     /// Fetch only the session's token counters, without the `COUNT(*)` over the
     /// messages table or deserializing the heavy metadata columns that
     /// `get_session` parses. Used on the per-streamed-event hot path where the
@@ -4165,6 +4170,19 @@ impl SessionManager {
                 }
             }
             None => None,
+        };
+
+        // The level is read again, after the messages: a chat that has become private in between
+        // is named without a model that may not read it.
+        let provider = match provider {
+            Some(provider)
+                if !provider.tier().is_private()
+                    && crate::privacy::privacy_tiers_enabled()
+                    && self.get_session(id, false).await?.privacy_tier.is_private() =>
+            {
+                None
+            }
+            provider => provider,
         };
 
         // Without a model only the placeholder is replaced: a title an earlier
@@ -7631,6 +7649,17 @@ impl SessionStorage {
 
         tx.commit().await?;
         Ok(session)
+    }
+
+    /// See [`SessionManager::has_private_chat_with_key_prefix`].
+    async fn has_private_chat_with_key_prefix(&self, prefix: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM sessions \
+             WHERE substr(external_key, 1, length(?1)) = ?1 AND privacy_tier <> 'public')",
+        )
+        .bind(prefix)
+        .fetch_one(self.pool().await?)
+        .await?)
     }
 
     /// Resume the session bound to `external_key`, or create a fresh one and bind
@@ -25068,6 +25097,38 @@ mod naming_at_a_limit_tests {
             sm.get_session(roomy, false).await.unwrap().name,
             "Generated title"
         );
+    }
+
+    /// The model that names a chat is the one its last turn ran on. When the chat has become
+    /// private since, a public model is not asked: the title is cut from the first message.
+    #[tokio::test]
+    async fn a_chat_that_became_private_is_not_named_by_a_public_model() {
+        let temp = tempfile::tempdir().unwrap();
+        let sm = SessionManager::new(temp.path().to_path_buf());
+        let asked = Arc::new(AtomicUsize::new(0));
+        for (private, title) in [(false, "Generated title"), (true, "Who is in bed four?")] {
+            let dir = temp.path().to_path_buf();
+            let name = crate::session::DEFAULT_SESSION_NAME.to_string();
+            let chat = sm
+                .create_session(dir, name, SessionType::User)
+                .await
+                .unwrap()
+                .id;
+            let question = Message::user().with_text("Who is in bed four?");
+            sm.add_message(&chat, &question).await.unwrap();
+            if private {
+                sm.update(&chat)
+                    .raise_privacy(SessionClassification::Private, "turn:ollama")
+                    .apply()
+                    .await
+                    .unwrap();
+            }
+            sm.maybe_update_name(&chat, Arc::new(CountingNamer(asked.clone())))
+                .await
+                .unwrap();
+            assert_eq!(sm.get_session(&chat, false).await.unwrap().name, title);
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 }
 

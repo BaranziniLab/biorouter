@@ -286,6 +286,7 @@ struct AdmittedToolCall {
     client_config: ExtensionConfig,
     extension_origin: ExtensionOrigin,
     trusted_bundled: bool,
+    inprocess: bool,
     tool_name: String,
     computer_use: bool,
     computer_permit: Option<crate::security::computer_use::ComputerUsePermit>,
@@ -315,6 +316,7 @@ impl AdmittedToolCall {
             &self.client_name,
             progress_token,
             self.extension_origin,
+            self.inprocess,
         );
         let own_shell = self.tool_name == "shell"
             && is_foreground_shell(tool_call)
@@ -1219,6 +1221,7 @@ fn dispatch_meta(
     client_name: &str,
     progress_token: Option<String>,
     extension_origin: ExtensionOrigin,
+    inprocess: bool,
 ) -> McpMeta {
     // An auto-injected supervision grant reads, closes and watches only the
     // caller's direct children.
@@ -1229,7 +1232,9 @@ fn dispatch_meta(
     if let Some(token) = progress_token {
         meta = meta.with_progress_token(token);
     }
-    if biorouter_mcp::BUILTIN_EXTENSIONS.contains_key(client_name) {
+    // The servers of an application's page and files run in this process as well, under names
+    // another extension could have. They count by how they were added.
+    if inprocess || biorouter_mcp::BUILTIN_EXTENSIONS.contains_key(client_name) {
         meta = meta.with_capability_private(cap.tier().is_private());
         // Issue #56 DR-26 / Task 50 Step 0. The same built-ins-only disclosure,
         // on the same terms and for the same reason: an affiliation on
@@ -5408,6 +5413,7 @@ impl ExtensionManager {
         ExtensionOrigin,
         Option<FreeTextFields>,
         bool,
+        bool,
     )> {
         // Issue #56 Task 16: the SAME resolver Gate E filters with. A `find` over
         // a `HashMap` returned whichever of two overlapping keys the
@@ -5465,6 +5471,7 @@ impl ExtensionManager {
                 prefixed_name,
             ),
             extension.trusted_bundled,
+            extension.inprocess,
         ))
     }
 
@@ -6239,7 +6246,7 @@ impl ExtensionManager {
     }
 
     pub(super) async fn shell_tool_door_owner(&self) -> Option<McpClientBox> {
-        let (_, client, config, _, _, _, trusted) =
+        let (_, client, config, _, _, _, trusted, _) =
             self.get_client_for_tool("developer__shell").await?;
         (is_bundled_developer(&config, trusted) && config.is_tool_available("shell"))
             .then_some(client)
@@ -6445,6 +6452,7 @@ impl ExtensionManager {
             extension_origin,
             free_text,
             trusted_bundled,
+            inprocess,
         ) = self
             .get_client_for_tool(&prefixed_name)
             .await
@@ -6510,6 +6518,7 @@ impl ExtensionManager {
             client_config,
             extension_origin,
             trusted_bundled,
+            inprocess,
             tool_name,
             computer_use,
             computer_permit,
@@ -9702,7 +9711,7 @@ mod tests {
             )
             .await;
 
-        let (name, _client, config, class, _origin, _free_text, _) = extension_manager
+        let (name, _client, config, class, _origin, _free_text, _, _) = extension_manager
             .get_client_for_tool("guarded__forbidden")
             .await
             .expect("the extension resolves");

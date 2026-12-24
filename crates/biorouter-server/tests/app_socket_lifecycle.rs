@@ -52,8 +52,10 @@ async fn served_page_token_for(addr: std::net::SocketAddr, app: &str) -> String 
         .find("\"wsToken\":\"")
         .expect("the page carries its socket token")
         + "\"wsToken\":\"".len();
-    html.get(start..start + 32)
-        .expect("the socket token is 32 ASCII hex characters")
+    html[start..]
+        .split_once('"')
+        .expect("the socket token ends")
+        .0
         .to_string()
 }
 

@@ -1,0 +1,1098 @@
+//! One conversation of an application is one place.
+//!
+//! Its main chat, the chats of its profiles, the pages that show it and the state they share have
+//! one level, public or private. The place is private when its own mark says so, or the row of one
+//! of its chats. The mark is stored before private text is shown to a page or an agent, and it
+//! stays: a person who makes a chat public frees that chat's words, and not the page, which other
+//! chats have written on.
+//!
+//! Private text comes in only under one lock, the turn lock of the main chat, and a turn of the
+//! page on a public model needs that lock and a public place ([`Place::start`]). So the two never
+//! meet, and nobody has to list the ways text can take from a page into a turn. A turn from
+//! elsewhere (`/reply` in the desktop) holds the same lock and reaches the page only through its
+//! tools, which ask the place at every call ([`Place::gate`]).
+//!
+//! Nothing here remembers a level. Every door reads the store. With the privacy levels switched
+//! off, what is left is the lock and the model a turn is held on.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::{Arc, LazyLock, Mutex};
+
+use anyhow::{anyhow, Context, Result};
+use biorouter::agents::{Agent, AgentEvent, SessionConfig};
+use biorouter::conversation::message::Message;
+use biorouter::privacy::{next_turn, privacy_tiers_enabled, SessionClassification};
+use biorouter::session::{Session, SessionManager};
+use biorouter_mcp::agent_drafter::control::{ConsultRequest, PageCall, PageGate, UiBridge};
+use biorouter_mcp::agent_drafter::store::Manifest;
+use biorouter_mcp::knowledge::{caller::KbCaller, service::KnowledgeService, tier};
+use futures::stream::BoxStream;
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc::UnboundedReceiver;
+use tokio_util::sync::CancellationToken;
+use tracing::warn;
+
+use super::app_provider_bind::AppProvider;
+use crate::state::{AppState, TurnGuard};
+
+const PLACE_KEY: &str = "brsdk_place";
+const PLACE_VER: &str = "1";
+
+pub(super) const BUSY: &str = "This conversation is busy in another window, so nothing was sent. \
+     Finish there, then try again.";
+pub(super) const WAITING: &str =
+    "Another answer is still being written. This one starts when it is done.";
+const NOT_STORED: &str = "Biorouter could not save the privacy level, so nothing was sent.";
+const MAIN_IS_PUBLIC: &str = "This conversation holds private text and the main agent uses a \
+     public model, so it no longer answers here. Start a new conversation, or open this one in \
+     Biorouter and choose a private model.";
+const BASE_WHILE_PUBLIC: &str = "A public model is answering, so the private base was not read. \
+     Try again later.";
+const BASE_WHILE_BUSY: &str =
+    "This conversation is busy, so the private base was not read. Try again later.";
+pub(super) const MODEL_STAYS_PRIVATE: &str = "This conversation holds private text, so its model \
+     was not changed to a public one. Start a new conversation to use that model.";
+const PAGE_IS_PRIVATE: &str = "The page of this application holds private text and this model is \
+     public, so the page was not used.";
+const NOT_OF_THIS_PAGE: &str =
+    "Only an agent that is answering this page can use it, so nothing was changed.";
+
+fn profile_is_public(profile: &str) -> String {
+    format!(
+        "This conversation holds private text and \"{profile}\" uses a public model, so nothing \
+         was sent. To use it, give it a private model and start a new conversation."
+    )
+}
+
+fn cannot_answer_without_a_model(profile: Option<&str>) -> String {
+    let who = profile.map_or_else(
+        || "The main agent".to_string(),
+        |profile| format!("\"{profile}\""),
+    );
+    format!(
+        "{who} has no model that Biorouter can use, so nothing was sent. Choose a model in \
+         Biorouter, then try again."
+    )
+}
+
+fn not_on_one_level(profile: &str, asker_is_private: bool) -> String {
+    let (its, this) = if asker_is_private {
+        ("public", "private")
+    } else {
+        ("private", "public")
+    };
+    format!(
+        "\"{profile}\" is on a {its} model and this answer on a {this} one, so it was not asked."
+    )
+}
+
+/// What a chat of an application records about its place.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct Record {
+    /// The main chat of the place.
+    main: String,
+    /// The chat this was written on. A copy of a chat has the record of the original, and is in
+    /// no place.
+    chat: String,
+    /// The private mark. Only the main chat's counts.
+    #[serde(default)]
+    private: bool,
+    /// The chat of each profile, on the main chat only.
+    #[serde(default)]
+    profiles: BTreeMap<String, String>,
+    /// Whether the level of a conversation from before the mark was asked ([`Place::open`]).
+    #[serde(default)]
+    opened: bool,
+}
+
+impl Record {
+    fn parse(stored: Option<&serde_json::Value>, chat: &str) -> Option<Self> {
+        stored
+            .and_then(|stored| serde_json::from_value::<Self>(stored.clone()).ok())
+            .filter(|record| record.chat == chat)
+    }
+
+    fn of(row: &Session) -> Option<Self> {
+        Self::parse(
+            row.extension_data.get_extension_state(PLACE_KEY, PLACE_VER),
+            &row.id,
+        )
+    }
+}
+
+/// Whether the row of a main chat carries the private mark of its place.
+pub(super) fn is_marked(row: &Session) -> bool {
+    Record::of(row).is_some_and(|record| record.private)
+}
+
+/// Whether the page of the application's main agent holds private text, by what its row records.
+pub(super) async fn keeps_private_text(agent: &Agent, main: &str) -> bool {
+    let row = agent.config.session_manager.get_session(main, false).await;
+    privacy_tiers_enabled() && row.is_ok_and(|row| is_marked(&row))
+}
+
+async fn change_record(
+    sessions: &SessionManager,
+    chat: &str,
+    change: impl FnOnce(&mut Record) + Send,
+) -> Result<()> {
+    let id = chat.to_string();
+    sessions
+        .update_extension_state(chat, PLACE_KEY, PLACE_VER, move |stored| {
+            let mut record = Record::parse(stored, &id).unwrap_or_else(|| Record {
+                main: id.clone(),
+                chat: id.clone(),
+                ..Record::default()
+            });
+            change(&mut record);
+            Ok(serde_json::to_value(record)?)
+        })
+        .await?
+        .map(|_| ())
+        .ok_or_else(|| anyhow!("the conversation is gone"))
+}
+
+/// The conversation of an application whose main chat is `main`.
+#[derive(Clone)]
+pub(super) struct Place {
+    state: Arc<AppState>,
+    main: Arc<str>,
+}
+
+/// The turn lock of the main chat, and of the profile's chat when a profile answers.
+pub(super) struct Locks {
+    _main: TurnGuard,
+    profile: Option<TurnGuard>,
+}
+
+impl Place {
+    pub(super) fn new(state: &Arc<AppState>, main: &str) -> Self {
+        Self {
+            state: Arc::clone(state),
+            main: main.into(),
+        }
+    }
+
+    fn sessions(&self) -> &SessionManager {
+        self.state.session_manager()
+    }
+
+    /// Whether the place is private now. A row that says so is remembered in the mark, so that
+    /// making the chat public later does not free the page.
+    pub(super) async fn is_private(&self) -> Result<bool> {
+        if !privacy_tiers_enabled() {
+            return Ok(false);
+        }
+        let row = self.sessions().get_session(&self.main, false).await?;
+        let record = Record::of(&row).unwrap_or_default();
+        if record.private {
+            return Ok(true);
+        }
+        let mut private = row.privacy_tier.is_private();
+        for chat in record.profiles.values() {
+            if private {
+                break;
+            }
+            // A deleted chat has no level any more. One that cannot be read is an error.
+            if self.sessions().session_incarnation(chat).await?.is_some() {
+                let row = self.sessions().get_session(chat, false).await?;
+                private = row.privacy_tier.is_private()
+                    && Record::of(&row).is_some_and(|record| *record.main == *self.main);
+            }
+        }
+        if private {
+            self.mark().await?;
+        }
+        Ok(private)
+    }
+
+    async fn mark(&self) -> Result<()> {
+        change_record(self.sessions(), &self.main, |record| record.private = true).await
+    }
+
+    /// Classify `chat` private, unless it is.
+    async fn raise(&self, chat: &str, reason: &str) -> Result<()> {
+        let row = self.sessions().get_session(chat, false).await?;
+        if row.privacy_tier.is_private() {
+            return Ok(());
+        }
+        self.sessions()
+            .update(chat)
+            .raise_privacy(SessionClassification::Private, reason)
+            .apply()
+            .await
+    }
+
+    /// The chat `profile` has in this place, if it has one.
+    pub(super) async fn profile_chat(&self, profile: &str) -> Option<Session> {
+        let row = self.sessions().get_session(&self.main, false).await.ok()?;
+        let chat = Record::of(&row)?.profiles.remove(profile)?;
+        let row = self.sessions().get_session(&chat, false).await.ok()?;
+        Record::of(&row)
+            .is_some_and(|record| *record.main == *self.main)
+            .then_some(row)
+    }
+
+    /// Make `chat` the chat of `profile` in this place.
+    pub(super) async fn join(&self, profile: &str, chat: &str) -> Result<()> {
+        let main = self.main.to_string();
+        change_record(self.sessions(), chat, move |record| record.main = main).await?;
+        let (profile, chat) = (profile.to_string(), chat.to_string());
+        change_record(self.sessions(), &self.main, move |record| {
+            record.profiles.insert(profile, chat);
+        })
+        .await
+    }
+
+    /// Decide the level of a conversation from before the mark, once, before anything of it is
+    /// shown. It is private when one of its rows is, or when its page saved a state and
+    /// `private_model` says that the main agent's own model is private: such a page may have read
+    /// a private base without a turn. `profile_keys` is what the keys of its profile chats begin
+    /// with. The chat is recorded as one of the application's here too.
+    pub(super) async fn open(
+        &self,
+        manifest: &Manifest,
+        is_new: bool,
+        profile_keys: Option<String>,
+        saved_state: bool,
+        private_model: impl std::future::Future<Output = bool>,
+        longest: std::time::Duration,
+    ) -> Result<(), String> {
+        // Opening a page is not activity in its chat (R-30).
+        biorouter::session::activity::opening(super::on_the_heap(|| {
+            self.open_inner(manifest, is_new, profile_keys, saved_state, private_model, longest)
+        }))
+            .await
+            .map_err(|e| {
+                warn!(session = %self.main, "the conversation was not opened: {}", biorouter::logging::error_kind(&e));
+                NOT_STORED.to_string()
+            })
+            .and_then(|opened| if opened { Ok(()) } else { Err(BUSY.to_string()) })
+    }
+
+    async fn open_inner(
+        &self,
+        manifest: &Manifest,
+        is_new: bool,
+        profile_keys: Option<String>,
+        saved_state: bool,
+        private_model: impl std::future::Future<Output = bool>,
+        longest: std::time::Duration,
+    ) -> Result<bool> {
+        super::record_app_owner(&self.state, &self.main, manifest).await;
+        if !privacy_tiers_enabled() {
+            return Ok(true);
+        }
+        let row = self.sessions().get_session(&self.main, false).await?;
+        if !is_new && !Record::of(&row).is_some_and(|record| record.opened) {
+            let started = std::time::Instant::now();
+            let _locks = loop {
+                match self.try_lock(None, &CancellationToken::new()) {
+                    Some(locks) => break locks,
+                    None if started.elapsed() >= longest => return Ok(false),
+                    None => tokio::time::sleep(LOOK_AGAIN).await,
+                }
+            };
+            let of_a_profile = match profile_keys {
+                Some(keys) => {
+                    self.sessions()
+                        .has_private_chat_with_key_prefix(&keys)
+                        .await?
+                }
+                None => false,
+            };
+            if of_a_profile || (saved_state && private_model.await) {
+                self.mark().await?;
+            }
+            change_record(self.sessions(), &self.main, |record| record.opened = true).await?;
+        } else if is_new {
+            change_record(self.sessions(), &self.main, |record| record.opened = true).await?;
+        }
+        self.is_private().await?;
+        Ok(true)
+    }
+
+    /// Take the lock of the place, and of `profile_chat`: both or none. `cancel` is what a stop
+    /// from elsewhere cancels.
+    pub(super) fn try_lock(
+        &self,
+        profile_chat: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Option<Locks> {
+        let lock = |chat: &str| {
+            self.state
+                .try_begin_turn_idempotent(chat, cancel.clone(), None)
+                .ok()
+        };
+        let mut locks = Locks {
+            _main: lock(&self.main)?,
+            profile: None,
+        };
+        if let Some(chat) = profile_chat {
+            locks.profile = Some(lock(chat)?);
+        }
+        Some(locks)
+    }
+
+    /// Add the lock of `profile_chat` to a lock of the place. Gives both back when it is held.
+    pub(super) fn with_profile(
+        &self,
+        mut locks: Locks,
+        profile_chat: &str,
+        cancel: &CancellationToken,
+    ) -> Option<Locks> {
+        if locks.profile.is_none() {
+            locks.profile = Some(
+                self.state
+                    .try_begin_turn_idempotent(profile_chat, cancel.clone(), None)
+                    .ok()?,
+            );
+        }
+        Some(locks)
+    }
+
+    /// Start one turn of the page: judge it by the model it runs on, before anything of the page
+    /// is read into it. `profile` is the profile that answers, in `chat`, or none for the main
+    /// agent. The error is what the page is told.
+    pub(super) async fn start(
+        &self,
+        locks: Locks,
+        chat: &str,
+        profile: Option<&str>,
+        model: Option<AppProvider>,
+        bridge: &UiBridge,
+        cancel: CancellationToken,
+    ) -> Result<(Turn, UnboundedReceiver<ConsultRequest>), String> {
+        let model = model.ok_or_else(|| cannot_answer_without_a_model(profile))?;
+        let not_stored = |e: anyhow::Error| {
+            warn!(session = %self.main, "a turn of an application did not start: {}", biorouter::logging::error_kind(&e));
+            NOT_STORED.to_string()
+        };
+        let private = self.runs_private(chat, &model).await.map_err(not_stored)?;
+        if private {
+            self.mark().await.map_err(not_stored)?;
+            self.raise(&self.main, &turn_reason(&model))
+                .await
+                .map_err(not_stored)?;
+        } else if self.is_private().await.map_err(not_stored)? {
+            return Err(profile.map_or_else(|| MAIN_IS_PUBLIC.to_string(), profile_is_public));
+        }
+        bridge.clear_evidence();
+        let consults = bridge.set_consult_handler();
+        let turn = Turn {
+            _running: [self.note(&self.main, private), self.note(chat, private)],
+            place: self.clone(),
+            chat: chat.to_string(),
+            model,
+            private,
+            cancel,
+            bridge: bridge.clone(),
+            finished: false,
+            locks: Some(locks),
+        };
+        Ok((turn, consults))
+    }
+
+    /// Whether a turn of `chat` on `model` runs with private capability. Always false with the
+    /// privacy levels switched off.
+    async fn runs_private(&self, chat: &str, model: &AppProvider) -> Result<bool> {
+        if !privacy_tiers_enabled() {
+            return Ok(false);
+        }
+        let row = self.sessions().get_session(chat, false).await?;
+        Ok(model.is_private_in(&row))
+    }
+
+    /// `chat` answers the page until the note is dropped.
+    fn note(&self, chat: &str, private: bool) -> Note {
+        let turns = Arc::clone(&self.state.app_turns);
+        turns
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(chat.to_string(), private);
+        Note {
+            turns,
+            chat: chat.to_string(),
+        }
+    }
+
+    /// The level of the turn of this page that runs right now, if one does.
+    fn running(&self, chat: &str) -> Option<bool> {
+        self.state
+            .app_turns
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(chat)
+            .copied()
+    }
+
+    /// What every call of a tool of the page asks. A call answers on the level of the place: a
+    /// private one marks the place first, and a public one gets nothing from a private page.
+    pub(super) fn gate(&self) -> PageGate {
+        let state = Arc::downgrade(&self.state);
+        let main = Arc::clone(&self.main);
+        Arc::new(move |call| {
+            let place = state.upgrade().map(|state| Self {
+                state,
+                main: Arc::clone(&main),
+            });
+            Box::pin(async move {
+                match place {
+                    Some(place) => place.admit(call).await,
+                    None => Err(NOT_OF_THIS_PAGE.to_string()),
+                }
+            })
+        })
+    }
+
+    async fn admit(&self, call: PageCall) -> Result<(), String> {
+        if !privacy_tiers_enabled() {
+            return Ok(());
+        }
+        let (Some(chat), Some(private)) = (call.chat, call.private) else {
+            return Err(NOT_OF_THIS_PAGE.to_string());
+        };
+        if *chat != *self.main && self.running(&chat).is_none() {
+            return Err(NOT_OF_THIS_PAGE.to_string());
+        }
+        let level = async {
+            let place = self.is_private().await?;
+            if private && !place {
+                self.mark().await?;
+            }
+            Ok::<_, anyhow::Error>(place)
+        };
+        match level.await {
+            Ok(true) if !private => Err(PAGE_IS_PRIVATE.to_string()),
+            Ok(_) => Ok(()),
+            Err(e) => {
+                warn!(session = %self.main, "a tool of the page was refused: {}", biorouter::logging::error_kind(&e));
+                Err(NOT_STORED.to_string())
+            }
+        }
+    }
+}
+
+fn turn_reason(model: &AppProvider) -> String {
+    format!("turn:{}", model.name())
+}
+
+/// A chat answers a page right now ([`AppState::app_turns`]).
+struct Note {
+    turns: Arc<Mutex<HashMap<String, bool>>>,
+    chat: String,
+}
+
+impl Drop for Note {
+    fn drop(&mut self) {
+        self.turns
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.chat);
+    }
+}
+
+/// How often a waiting turn looks at the lock again.
+pub(super) const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// One turn of the page. It holds the place's lock, and the model it was judged by.
+///
+/// ⚠ Declare it before the stream of the turn, so that the stream is dropped first.
+pub(super) struct Turn {
+    _running: [Note; 2],
+    place: Place,
+    chat: String,
+    model: AppProvider,
+    private: bool,
+    pub(super) cancel: CancellationToken,
+    bridge: UiBridge,
+    finished: bool,
+    locks: Option<Locks>,
+}
+
+impl Turn {
+    /// The model the turn runs on.
+    pub(super) fn model(&self) -> &AppProvider {
+        &self.model
+    }
+
+    /// Who reads and writes a knowledge base while this turn runs.
+    pub(super) fn reader(&self) -> KbCaller {
+        self.model.reader(self.private)
+    }
+
+    /// Give `message` to the agent of the turn, on the model the turn was judged by.
+    pub(super) async fn reply<'a>(
+        &self,
+        agent: &'a Agent,
+        message: Message,
+        max_turns: u32,
+    ) -> Result<BoxStream<'a, Result<AgentEvent>>> {
+        let config = SessionConfig {
+            id: self.chat.clone(),
+            schedule_id: None,
+            max_turns: Some(max_turns),
+            max_tool_calls: None,
+            budget: None,
+            retry_config: None,
+            reasoning_effort: None,
+        };
+        self.model
+            .for_one_turn(agent.reply(message, config, Some(self.cancel.clone())))
+            .await
+    }
+
+    /// Let `profile` answer a question of this turn, in `chat` on `model`. It has to be on the
+    /// level of the turn: a public one would be told what a private page holds, and the answer of
+    /// a private one would reach a public model. The error is what the asking agent is told.
+    pub(super) async fn consult<F: std::future::Future>(
+        &self,
+        profile: &str,
+        chat: &str,
+        model: Option<AppProvider>,
+        answer: F,
+    ) -> Result<F::Output, String> {
+        let model = model.ok_or_else(|| cannot_answer_without_a_model(Some(profile)))?;
+        let private = self.place.runs_private(chat, &model).await.map_err(|e| {
+            warn!(session = %chat, "a profile was not asked: {}", biorouter::logging::error_kind(&e));
+            NOT_STORED.to_string()
+        })?;
+        if private != self.private {
+            return Err(not_on_one_level(profile, self.private));
+        }
+        let _running = self.place.note(chat, private);
+        Ok(model.for_one_turn(answer).await)
+    }
+
+    /// End the turn, after what the page keeps of it was saved. A chat a person made public while
+    /// a private model answered in it is private again: the answer is in it.
+    pub(super) async fn finish(mut self) {
+        self.finished = true;
+        if self.private {
+            raise_again(&self.place, &self.chat, &turn_reason(&self.model)).await;
+        }
+    }
+}
+
+async fn raise_again(place: &Place, chat: &str, reason: &str) {
+    for chat in [&*place.main, chat] {
+        if let Err(e) = place.raise(chat, reason).await {
+            warn!(session = %chat, "a chat was not classified again: {}", biorouter::logging::error_kind(&e));
+        }
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        self.bridge.clear_consult_handler();
+        let _ = self.bridge.take_pending_output();
+        if self.finished || !self.private {
+            return;
+        }
+        // The page went away in the middle. The lock is kept until the rows are written.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let (place, chat, locks) = (
+                self.place.clone(),
+                std::mem::take(&mut self.chat),
+                self.locks.take(),
+            );
+            let reason = turn_reason(&self.model);
+            runtime.spawn(async move {
+                raise_again(&place, &chat, &reason).await;
+                drop(locks);
+            });
+        }
+    }
+}
+
+/// The door between the page and a knowledge base.
+pub(super) struct KbDoor {
+    pub(super) place: Place,
+    /// The model of the turn this page runs right now, if it runs one.
+    pub(super) running: Option<KbCaller>,
+    /// The main agent's own model.
+    pub(super) own: KbCaller,
+}
+
+impl KbDoor {
+    /// Whether the base may be read and written here at all: by the agent that answers right now
+    /// or by the main agent.
+    pub(super) fn reaches(&self, root: &std::path::Path, base: &str) -> Result<()> {
+        match &self.running {
+            Some(running) if running.can_reach(root, base) => Ok(()),
+            _ => self.own.assert_reachable(root, base),
+        }
+    }
+
+    /// Read a base for the page. The text of a private base makes the place private first, and is
+    /// refused while a turn that may be on a public model runs.
+    pub(super) async fn read(
+        &self,
+        knowledge: &KnowledgeService,
+        base: &str,
+        op: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let read = super::run_kb_read(knowledge, base, op, params).await?;
+        // After the read, on the level the base has now.
+        self.reaches(knowledge.root(), base)
+            .map_err(|e| e.to_string())?;
+        if privacy_tiers_enabled() && tier::is_private(knowledge.root(), base) {
+            self.take(base).await?;
+        }
+        Ok(read)
+    }
+
+    async fn take(&self, base: &str) -> Result<(), String> {
+        let not_stored = |e: anyhow::Error| {
+            warn!(session = %self.place.main, "a private base was not read: {}", biorouter::logging::error_kind(&e));
+            NOT_STORED.to_string()
+        };
+        if self.place.is_private().await.map_err(not_stored)? {
+            return Ok(());
+        }
+        let Some(_locks) = self.place.try_lock(None, &CancellationToken::new()) else {
+            return Err(match self.place.running(&self.place.main) {
+                Some(false) => BASE_WHILE_PUBLIC,
+                _ => BASE_WHILE_BUSY,
+            }
+            .to_string());
+        };
+        self.place.mark().await.map_err(not_stored)?;
+        self.place
+            .raise(&self.place.main, &format!("kb:{base}"))
+            .await
+            .map_err(not_stored)
+    }
+
+    /// Record who a save into `base` comes from, before it is written: everything the page holds
+    /// may be in it. It is private when the place is, or the main agent's own model, or the model
+    /// that answers right now.
+    pub(super) async fn records_the_writer(
+        &self,
+        knowledge: &KnowledgeService,
+        base: &str,
+    ) -> Result<()> {
+        let running = self.running.as_ref().filter(|running| running.is_private());
+        let writer = running.unwrap_or(&self.own);
+        let private = writer.is_private() || self.place.is_private().await.context(NOT_STORED)?;
+        knowledge
+            .raise_tier_and_affiliation_async(base, private, writer.affiliation())
+            .await
+    }
+}
+
+/// How many loads of pages are remembered. A page whose load was dropped asks for a reload, as it
+/// does after a restart.
+const MAX_LOADS: usize = 1000;
+
+/// The conversation of one load of a page, chosen by its first connection. Later connections of
+/// the same load go on in it, whatever client id they send.
+#[derive(Debug, Clone)]
+pub(super) struct Seat {
+    pub(super) chat: String,
+    pub(super) client_id: Option<String>,
+}
+
+pub(super) type SeatOfLoad = Arc<tokio::sync::Mutex<Option<Seat>>>;
+
+struct Load {
+    app_id: String,
+    value: String,
+    seat: SeatOfLoad,
+}
+
+static LOADS: LazyLock<Mutex<VecDeque<Load>>> = LazyLock::new(Mutex::default);
+
+fn loads() -> std::sync::MutexGuard<'static, VecDeque<Load>> {
+    LOADS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The token of one load of an application's page: the application's own token and a value of this
+/// load. A page sends it back as it is, so an older SDK does too.
+pub(super) fn token_of_a_load(app_id: &str, app_token: &str) -> String {
+    let value = hex::encode(rand::random::<[u8; 16]>());
+    let token = format!("{app_token}-{value}");
+    let mut loads = loads();
+    while loads.len() >= MAX_LOADS {
+        loads.pop_front();
+    }
+    loads.push_back(Load {
+        app_id: app_id.to_string(),
+        value,
+        seat: SeatOfLoad::default(),
+    });
+    token
+}
+
+/// The application's part of a page token.
+pub(super) fn app_part(token: Option<&str>) -> Option<&str> {
+    token.map(|token| token.split_once('-').map_or(token, |(app, _)| app))
+}
+
+/// The load a page token belongs to, when this daemon served it.
+pub(super) fn load_of(app_id: &str, token: Option<&str>) -> Option<SeatOfLoad> {
+    let (_, value) = token?.split_once('-')?;
+    loads()
+        .iter()
+        .find(|load| load.app_id == app_id && crate::routes::secret_matches(value, &load.value))
+        .map(|load| Arc::clone(&load.seat))
+}
+
+/// Forget the loads of a deleted application.
+pub(super) fn forget_loads(app_id: &str) {
+    loads().retain(|load| load.app_id != app_id);
+}
+
+/// Whether `chat` is one of the chats of the place this load shows.
+pub(super) async fn shows(state: &Arc<AppState>, seat: &SeatOfLoad, chat: &str) -> bool {
+    let Some(main) = seat.lock().await.as_ref().map(|seat| seat.chat.clone()) else {
+        return false;
+    };
+    if main == chat {
+        return true;
+    }
+    match state.session_manager().get_session(chat, false).await {
+        Ok(row) => Record::of(&row).is_some_and(|record| record.main == main),
+        Err(_) => false,
+    }
+}
+
+/// The conversation this load shows, once its first connection has chosen one.
+pub(super) async fn place_of(state: &Arc<AppState>, seat: &SeatOfLoad) -> Option<Place> {
+    let seat = seat.lock().await;
+    seat.as_ref().map(|seat| Place::new(state, &seat.chat))
+}
+
+/// Whether a page may go on in this chat after its connection was lost.
+pub(super) fn may_go_on_in(row: &Session) -> bool {
+    next_turn::is_of_an_application(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::app_provider_bind::adopt_for_test;
+    use super::super::tests::privacy_task24::tiered;
+    use super::*;
+    use biorouter::privacy::ProviderTier;
+    use biorouter::session::SessionType;
+    use std::time::Duration;
+
+    const SHORT: Duration = Duration::from_millis(250);
+
+    fn a_public_model() -> Option<AppProvider> {
+        Some(adopt_for_test(tiered("anthropic", ProviderTier::Public)))
+    }
+
+    fn a_private_model() -> Option<AppProvider> {
+        Some(adopt_for_test(tiered("versa_azure", ProviderTier::Private)))
+    }
+
+    fn reader(private: bool) -> KbCaller {
+        KbCaller::new(private, Default::default())
+    }
+
+    /// A conversation with no turn yet, and its page.
+    async fn a_place() -> (Place, UiBridge) {
+        let state = AppState::new().await.unwrap();
+        let place = Place::new(&state, &a_chat(&state).await);
+        place.open_as(true, false).await.unwrap();
+        (place, UiBridge::new())
+    }
+
+    async fn a_chat(state: &Arc<AppState>) -> String {
+        let sessions = state.session_manager();
+        let dir = std::env::temp_dir();
+        let row = sessions.create_session(dir, "app:place".into(), SessionType::User);
+        row.await.unwrap().id
+    }
+
+    impl Place {
+        async fn open_as(&self, is_new: bool, private_model: bool) -> Result<(), String> {
+            let manifest = Manifest {
+                id: "place".into(),
+                ..serde_json::from_value(serde_json::json!({
+                    "id": "place", "title": "", "kind": "static", "entry": "index.html",
+                    "created_at": 0, "updated_at": 0,
+                }))
+                .unwrap()
+            };
+            let model = async move { private_model };
+            self.open(&manifest, is_new, None, true, model, SHORT).await
+        }
+
+        async fn row(&self) -> Session {
+            let row = self.sessions().get_session(&self.main, false).await;
+            row.unwrap()
+        }
+
+        /// One turn of the main agent, from its lock to its end.
+        async fn turn(&self, bridge: &UiBridge, model: Option<AppProvider>) -> Result<(), String> {
+            let cancel = CancellationToken::new();
+            let locks = self.try_lock(None, &cancel).unwrap();
+            let started = self
+                .start(locks, &self.main, None, model, bridge, cancel)
+                .await;
+            started?.0.finish().await;
+            Ok(())
+        }
+    }
+
+    /// Whichever comes first, a turn on a public model and the text of a private base are never
+    /// in the place together.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_public_turn_and_a_private_base_never_meet() {
+        for round in 0..40 {
+            let (place, bridge) = a_place().await;
+            let door = KbDoor {
+                place: place.clone(),
+                running: None,
+                own: reader(true),
+            };
+            let starts = async {
+                let cancel = CancellationToken::new();
+                let locks = place.try_lock(None, &cancel)?;
+                let model = a_public_model();
+                let started = place.start(locks, &place.main, None, model, &bridge, cancel);
+                started.await.ok()
+            };
+            let takes = async {
+                if round % 2 == 0 {
+                    tokio::task::yield_now().await;
+                }
+                door.take("base").await
+            };
+            let (turn, taken) = tokio::join!(starts, takes);
+            assert!(turn.is_none() || taken.is_err(), "round {round}");
+            if taken.is_ok() {
+                assert!(place.is_private().await.unwrap());
+                assert!(place.row().await.privacy_tier.is_private());
+            }
+            drop(turn);
+            // The other one gets its turn, and the rule holds again.
+            let public = place.turn(&bridge, a_public_model()).await;
+            assert_eq!(public.is_err(), taken.is_ok(), "round {round}");
+        }
+    }
+
+    /// A chat somebody else raised makes the place private, and the page remembers it.
+    #[tokio::test]
+    async fn the_level_of_any_chat_is_the_level_of_the_place() {
+        let (place, bridge) = a_place().await;
+        let critic = a_chat(&place.state).await;
+        place.join("critic", &critic).await.unwrap();
+        assert!(!place.is_private().await.unwrap());
+        place.raise(&critic, "mcp:chart").await.unwrap();
+        let refused = place.turn(&bridge, a_public_model()).await.unwrap_err();
+        assert_eq!(refused, MAIN_IS_PUBLIC);
+        assert_eq!(place.profile_chat("critic").await.unwrap().id, critic);
+        // Its row is gone with the chat. What it left on the page is not.
+        place.sessions().delete_session(&critic).await.unwrap();
+        assert!(place.is_private().await.unwrap());
+        assert!(place.profile_chat("critic").await.is_none());
+    }
+
+    /// A deleted profile chat that was public has no level, and is no error.
+    #[tokio::test]
+    async fn a_deleted_profile_chat_does_not_block_the_place() {
+        let (place, bridge) = a_place().await;
+        let critic = a_chat(&place.state).await;
+        place.join("critic", &critic).await.unwrap();
+        place.sessions().delete_session(&critic).await.unwrap();
+        place.turn(&bridge, a_public_model()).await.unwrap();
+    }
+
+    /// A copy of a chat has the record of the original, and is in no place.
+    #[tokio::test]
+    async fn a_copy_of_a_chat_does_not_count() {
+        let (place, _) = a_place().await;
+        place.mark().await.unwrap();
+        let record = place.row().await.extension_data;
+        let copy = a_chat(&place.state).await;
+        let written = place.sessions().update_extension_data(&copy, |data| {
+            *data = record;
+            Ok(())
+        });
+        written.await.unwrap().unwrap();
+        let copy = Place::new(&place.state, &copy);
+        assert!(!copy.is_private().await.unwrap());
+        assert!(!is_marked(&copy.row().await));
+        assert!(!shows(&place.state, &a_seat(&place), &copy.main).await);
+        assert!(shows(&place.state, &a_seat(&place), &place.main).await);
+    }
+
+    fn a_seat(place: &Place) -> SeatOfLoad {
+        Arc::new(tokio::sync::Mutex::new(Some(Seat {
+            chat: place.main.to_string(),
+            client_id: None,
+        })))
+    }
+
+    /// A conversation from before the mark, whose page has a saved state: private when the main
+    /// agent's own model is, asked once, and after the turn that runs.
+    #[tokio::test]
+    async fn an_older_conversation_is_asked_once() {
+        let state = AppState::new().await.unwrap();
+        for private in [false, true] {
+            let place = Place::new(&state, &a_chat(&state).await);
+            let running = place.try_lock(None, &CancellationToken::new()).unwrap();
+            assert_eq!(place.open_as(false, private).await.unwrap_err(), BUSY);
+            drop(running);
+            place.open_as(false, private).await.unwrap();
+            assert_eq!(place.is_private().await.unwrap(), private);
+            // The answer is stored: another model later does not change it.
+            place.open_as(false, !private).await.unwrap();
+            assert_eq!(place.is_private().await.unwrap(), private);
+        }
+    }
+
+    /// The page's tools answer an agent of the place that says what it runs on.
+    #[tokio::test]
+    async fn the_tools_of_the_page_ask_the_place() {
+        let (place, _) = a_place().await;
+        let gate = place.gate();
+        let call = |chat: &str, private| PageCall {
+            chat: Some(chat.to_string()),
+            private,
+        };
+        assert_eq!(
+            gate(PageCall::default()).await.unwrap_err(),
+            NOT_OF_THIS_PAGE
+        );
+        let main = &place.main;
+        assert_eq!(gate(call(main, None)).await.unwrap_err(), NOT_OF_THIS_PAGE);
+        let critic = a_chat(&place.state).await;
+        place.join("critic", &critic).await.unwrap();
+        // A profile outside a turn of the page: a message of the desktop into its chat.
+        let outside = gate(call(&critic, Some(true))).await.unwrap_err();
+        assert_eq!(outside, NOT_OF_THIS_PAGE);
+        gate(call(main, Some(false))).await.unwrap();
+        assert!(!place.is_private().await.unwrap());
+        {
+            let _running = place.note(&critic, true);
+            gate(call(&critic, Some(true))).await.unwrap();
+        }
+        assert!(place.is_private().await.unwrap());
+        gate(call(main, Some(true))).await.unwrap();
+        let public = gate(call(main, Some(false))).await.unwrap_err();
+        assert_eq!(public, PAGE_IS_PRIVATE);
+    }
+
+    /// The page goes away in the middle of a private answer. The chats that hold it are private
+    /// before anything else starts in them.
+    #[tokio::test]
+    async fn a_turn_that_is_dropped_classifies_its_chats() {
+        let (place, bridge) = a_place().await;
+        let critic = a_chat(&place.state).await;
+        place.join("critic", &critic).await.unwrap();
+        let cancel = CancellationToken::new();
+        let locks = place.try_lock(Some(&critic), &cancel).unwrap();
+        let model = a_private_model();
+        let turn = place.start(locks, &critic, Some("critic"), model, &bridge, cancel);
+        let turn = turn.await.unwrap();
+        assert_eq!(place.running(&critic), Some(true));
+        drop(turn);
+        assert_eq!(place.running(&critic), None);
+        let ended = async {
+            while place
+                .try_lock(Some(&critic), &CancellationToken::new())
+                .is_none()
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), ended)
+            .await
+            .expect("the locks are given back");
+        assert!(place.row().await.privacy_tier.is_private());
+        let critic = place.profile_chat("critic").await.unwrap();
+        assert!(critic.privacy_tier.is_private());
+    }
+
+    /// While a turn runs, a base that is private is refused with the reason, and one that a
+    /// private conversation saves into becomes private.
+    #[tokio::test]
+    async fn a_base_follows_the_place() {
+        let (place, bridge) = a_place().await;
+        let root = tempfile::TempDir::new().unwrap();
+        let knowledge = KnowledgeService::new(root.path().to_path_buf());
+        knowledge.create_base("notes", "notes", None).unwrap();
+        let door = |running: Option<bool>, own: bool| KbDoor {
+            place: place.clone(),
+            running: running.map(reader),
+            own: reader(own),
+        };
+        let cancel = CancellationToken::new();
+        let locks = place.try_lock(None, &cancel).unwrap();
+        assert_eq!(
+            door(None, true).take("notes").await.unwrap_err(),
+            BASE_WHILE_BUSY
+        );
+        let started = place
+            .start(locks, &place.main, None, a_public_model(), &bridge, cancel)
+            .await
+            .unwrap();
+        assert_eq!(
+            door(None, true).take("notes").await.unwrap_err(),
+            BASE_WHILE_PUBLIC
+        );
+        started.0.finish().await;
+
+        let saves = |running, own| {
+            let door = door(running, own);
+            let knowledge = &knowledge;
+            async move { door.records_the_writer(knowledge, "notes").await.unwrap() }
+        };
+        saves(Some(false), false).await;
+        assert!(!tier::is_private(root.path(), "notes"));
+        // The main agent is public and nothing answers, but the page holds private text.
+        place.mark().await.unwrap();
+        saves(None, false).await;
+        assert!(tier::is_private(root.path(), "notes"));
+    }
+
+    /// With the levels switched off nothing is refused and nothing is marked. One turn at a time
+    /// stays.
+    #[tokio::test]
+    async fn with_the_levels_off_only_the_lock_is_left() {
+        if !crate::test_sandbox::in_a_process_of_its_own() {
+            return;
+        }
+        let (place, bridge) = a_place().await;
+        place.mark().await.unwrap();
+        biorouter_mcp::privacy_toggle::set_privacy_tiers_enabled(false);
+        let cancel = CancellationToken::new();
+        let locks = place.try_lock(None, &cancel).unwrap();
+        assert!(place.try_lock(None, &cancel).is_none());
+        let started = place
+            .start(locks, &place.main, None, a_public_model(), &bridge, cancel)
+            .await
+            .unwrap();
+        place.gate()(PageCall::default()).await.unwrap();
+        started.0.finish().await;
+        place.turn(&bridge, a_private_model()).await.unwrap();
+        assert!(!place.row().await.privacy_tier.is_private());
+    }
+
+    /// Nothing in the routes gives a turn to an agent, or reads a base for a page, but through
+    /// the place. [`super::super::run_bounded_turn`] is the answer to a consult, and its one
+    /// caller hands it to [`Turn::consult`].
+    #[test]
+    fn a_turn_and_a_read_go_through_the_place() {
+        let source = include_str!("../apps.rs");
+        let (production, _) = source.split_once("\nmod tests {").unwrap();
+        let count = |needle: &str| {
+            production
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .map(|line| line.matches(needle).count())
+                .sum::<usize>()
+        };
+        // `Turn::reply` on the page's own turn, and the reply inside `run_bounded_turn`.
+        assert_eq!(count(".reply("), 2);
+        assert_eq!(count(".reply(&turn_agent"), 1);
+        assert_eq!(count("run_bounded_turn("), 2);
+        assert_eq!(count("asking.consult("), 1);
+        assert_eq!(count("run_kb_read("), 1, "its definition");
+    }
+}

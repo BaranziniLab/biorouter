@@ -997,6 +997,9 @@ pub struct AppState {
     /// running turn's cancellation token so cancel is addressable by session id
     /// rather than only by dropping the SSE socket (BR-62).
     active_turns: Arc<StdMutex<TurnRegistry>>,
+    /// The chats that answer a page of an application right now, by the turn the page started
+    /// (`routes::apps::place`), and whether that turn runs on a private model.
+    pub(crate) app_turns: Arc<StdMutex<HashMap<String, bool>>>,
     /// Session-observer SSE responses this daemon is holding open right now.
     /// See [`MAX_LIVE_OBSERVER_STREAMS`] for why the count is bounded at all.
     observer_streams: Arc<AtomicUsize>,
@@ -1031,6 +1034,7 @@ impl AppState {
             agent_manager,
             workflow_session_tracker: Arc::new(Mutex::new(HashSet::new())),
             active_turns: Arc::new(StdMutex::new(TurnRegistry::default())),
+            app_turns: Arc::default(),
             observer_streams: Arc::new(AtomicUsize::new(0)),
             tunnel_manager,
             extension_loading_tasks: Arc::new(Mutex::new(HashMap::new())),
@@ -1109,6 +1113,7 @@ impl AppState {
             agent_manager,
             workflow_session_tracker: Arc::new(Mutex::new(HashSet::new())),
             active_turns: Arc::new(StdMutex::new(TurnRegistry::default())),
+            app_turns: Arc::default(),
             observer_streams: Arc::new(AtomicUsize::new(0)),
             tunnel_manager,
             extension_loading_tasks: Arc::new(Mutex::new(HashMap::new())),

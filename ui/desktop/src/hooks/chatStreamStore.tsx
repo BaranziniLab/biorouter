@@ -782,6 +782,10 @@ function stopNotConfirmedError(
   };
 }
 
+const CHAT_IS_BUSY =
+  'This conversation is busy in another window, so nothing was sent. ' +
+  'Finish there, then try again.';
+
 function clientTurnError(
   error: unknown,
   code: string,
@@ -4411,6 +4415,17 @@ class ChatStreamController {
       const running = response.data?.active_turn?.turn_id;
       if (running && !this.retiredObservedTurnIds.has(running) && !this.hasLiveTurn()) {
         void this.attachToTurn(running);
+      } else if (!running && !this.snapshot.pendingContinuation && !this.hasLiveTurn()) {
+        // What runs has no stream to follow: the page of an application answers in this chat.
+        // The words are back in the box, so the card says why and offers no Retry.
+        this.updateSnapshot((prev) => ({
+          ...prev,
+          turnError: {
+            ...clientTurnError(new Error(CHAT_IS_BUSY), 'chat_is_busy', 'session'),
+            technicalDetails: undefined,
+            retryable: false,
+          },
+        }));
       }
     } catch (error) {
       console.warn('Could not ask the daemon what is running after a refused send:', error);

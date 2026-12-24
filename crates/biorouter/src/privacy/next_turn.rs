@@ -33,7 +33,7 @@ use crate::session::Session;
 /// the row's decision models at the bind and as a turn starts, so between turns
 /// it can be behind the row.
 pub async fn next_turn_is_public(row: &Session, live: Option<&Agent>) -> bool {
-    if decision_axes::from_row(row).lowers(ProviderTier::Private) {
+    if is_kept_public(row) {
         return true;
     }
     if let Some(agent) = live {
@@ -53,6 +53,16 @@ pub async fn next_turn_is_public(row: &Session, live: Option<&Agent>) -> bool {
             .map(|config| config.model_name.as_str()),
     )
     .await
+}
+
+/// Whether the chat `row` describes runs every turn with public capability, whatever its model.
+fn is_kept_public(row: &Session) -> bool {
+    decision_axes::from_row(row).lowers(ProviderTier::Private)
+}
+
+/// Whether a turn of the chat `row` describes runs with private capability on `model`.
+pub fn is_private_on(row: &Session, model: &dyn Provider) -> bool {
+    model.tier().is_private() && !is_kept_public(row)
 }
 
 /// [`next_turn_is_public`] for a chat that does not exist yet: whether the
@@ -150,7 +160,7 @@ pub const APPLICATION_MARK: (&str, &str) = ("brsdk_app", "1");
 /// Whether `row` is a chat of an application. The model of its turn holds until
 /// the turn ends, because the page and the other chats of the application were
 /// judged by it.
-pub(crate) fn is_of_an_application(row: &Session) -> bool {
+pub fn is_of_an_application(row: &Session) -> bool {
     let (key, version) = APPLICATION_MARK;
     row.extension_data
         .get_extension_state(key, version)
