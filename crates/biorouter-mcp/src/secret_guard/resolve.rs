@@ -7093,7 +7093,7 @@ pub(crate) fn lexical_normalize(path: &Path) -> PathBuf {
 /// among them, and where it really is.
 ///
 /// Each lookup hands the system the whole path, so asking about every parent in turn took
-/// the square of the path's length: minutes on Windows for one word of 100,000 folders.
+/// the square of the path's length.
 /// Nothing exists below a folder that does not, so after the first
 /// [`MAX_PARENTS_IN_TURN`] the rest are searched by halves.
 pub(crate) fn nearest_real(ancestors: &[&Path]) -> Option<(usize, PathBuf)> {

@@ -1168,13 +1168,12 @@ A long path of plain names is read to its end, even one longer than any system c
 that follows its length. The real folder nearest to it is found by asking about its 32 nearest
 parents in turn and then by halves, and its names are joined to that folder in one step. Until
 2026-12-23 they were joined one by one, which on Windows takes the square of the length: in a debug
-build a path of 8,000 folders took up to 20 seconds, and one of 100,000 in a test did not end in 37
-minutes. `an_argument_is_read_in_time_that_follows_its_length` checks plain words and paths on every
-system.
+build a path of 8,000 folders took up to 20 seconds.
+`an_argument_is_read_in_time_that_follows_its_length` checks plain words and paths on every system.
 
 Some shapes still take longer than their length, about 10 to 20 times as long for four times the
-text: a path of many `(`, of many variables (`$X/`) or of many `**/`, and a command that runs many
-programs by path, one on each line (`a/`) or in backquotes.
+text, or worse: a path or a command of many `(`, `[` or `{`, of many variables (`$X/`) or of many
+`**/`, and a command that runs many programs by path, one on each line (`a/`) or in backquotes.
 
 ## Output redaction
 
