@@ -213,6 +213,8 @@ struct AuthSession {
     created: Instant,
     /// When it was opened, or last typed in.
     used: Mutex<SystemTime>,
+    /// Whether the person typed anything in it.
+    typed: AtomicBool,
     size: PtySize,
     started: Mutex<bool>,
     runtime: Mutex<Option<Runtime>>,
@@ -354,6 +356,7 @@ pub async fn prepare(
             logins: logins.clone(),
             created: Instant::now(),
             used: Mutex::new(SystemTime::now()),
+            typed: AtomicBool::new(false),
             size,
             started: Mutex::new(false),
             runtime: Mutex::new(None),
@@ -455,6 +458,7 @@ pub(super) async fn prepare_setup(
             logins: logins.clone(),
             created: Instant::now(),
             used: Mutex::new(SystemTime::now()),
+            typed: AtomicBool::new(false),
             size,
             started: Mutex::new(false),
             runtime: Mutex::new(None),
@@ -908,6 +912,9 @@ pub fn input(id: &str, controller: &str, data: &str) -> Result<()> {
         "Authentication input exceeds frame limit"
     );
     let session = session(id, controller)?;
+    if !data.is_empty() {
+        session.typed.store(true, Ordering::Release);
+    }
     let runtime = session.runtime.lock().unwrap();
     runtime
         .as_ref()
@@ -1106,6 +1113,7 @@ async fn handoff_setup(id: &str, controller: &str, job_id: &str, target: &str) -
         );
     }
     session.adopted.store(true, Ordering::Release);
+    note_key_worked(&manager, &session);
     manager.sign_in_over(&key, true);
     super::setup::signed_in(job_id);
     Ok(true)
@@ -1140,6 +1148,7 @@ async fn handoff_locked(id: &str, controller: &str) -> Result<bool> {
     validate(id, controller).await?;
     // A person who signs in wants to be connected, unless they disconnected it since.
     let manager = manager()?;
+    note_key_worked(&manager, &session);
     let connection = &session.info.connection_id;
     manager.signed_in_anew(connection);
     let asked = *session.used.lock().unwrap();
@@ -1168,6 +1177,12 @@ async fn handoff_locked(id: &str, controller: &str) -> Result<bool> {
     drop(sessions);
     note_adopted(&session.info.connection_id);
     Ok(true)
+}
+/// The servers took this sign-in. Where the person had nothing to type, their key was enough.
+fn note_key_worked(manager: &CrewManager, session: &AuthSession) {
+    if !session.typed.load(Ordering::Acquire) {
+        manager.key_worked(&session.logins);
+    }
 }
 async fn master_ready(control: &str, target: &str, pid: u32) -> Result<bool> {
     use tokio::io::AsyncReadExt;
@@ -4739,6 +4754,7 @@ mod admission_tests {
             logins: Vec::new(),
             created: Instant::now(),
             used: Mutex::new(SystemTime::now()),
+            typed: AtomicBool::new(false),
             size: dimensions(80, 24).unwrap(),
             started: Mutex::new(true),
             runtime: Mutex::new(None),

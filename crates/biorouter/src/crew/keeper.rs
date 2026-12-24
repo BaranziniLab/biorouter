@@ -625,6 +625,8 @@ enum Fact {
     Refused(Vec<(String, String)>, u64),
     Silent(String, u64),
     Closed(String, u64),
+    /// The person signed in to these logins with their key alone.
+    KeyWorked(Vec<String>),
     Ended(String, Ended),
 }
 
@@ -681,6 +683,13 @@ impl Record {
             Fact::Closed(server, at) => {
                 let server = saved.servers.entry(server.clone()).or_default();
                 server.closed_at.push(*at);
+            }
+            Fact::KeyWorked(logins) => {
+                for login in logins {
+                    if let Some(login) = saved.logins.get_mut(login) {
+                        login.refused_at.clear();
+                    }
+                }
             }
             Fact::Ended(id, ended) => {
                 if let Some(choice) = saved.connections.get_mut(id) {
@@ -1112,6 +1121,17 @@ impl Keeper {
             state.release(&stops, By::SignIn);
         }
         drop(state);
+        self.wake.notify_one();
+    }
+
+    /// The person signed in to `logins` with their key alone, so what was refused there before
+    /// says nothing now.
+    pub(super) fn key_worked(&self, logins: &[String]) {
+        self.state().0.unwritten.push(Record {
+            marks: Vec::new(),
+            at: 0,
+            fact: Fact::KeyWorked(logins.to_vec()),
+        });
         self.wake.notify_one();
     }
 

@@ -5493,9 +5493,17 @@ async fn a_failed_save_setup_or_handoff_is_followed_by_a_try() {
 /// Sign in to `id` through its window, as a person would, until Crew has taken the sign-in over
 /// or could not.
 async fn sign_in(id: &str) -> Result<()> {
+    sign_in_typing(id, "").await
+}
+
+/// [`sign_in`], where the person types `answer` in its window.
+async fn sign_in_typing(id: &str, answer: &str) -> Result<()> {
     let [request, controller] = [(); 2].map(|()| uuid::Uuid::new_v4().to_string());
     let session = authentication::prepare(id, &request, &controller, 80, 24).await?;
     let _output = authentication::attach(&session.authentication_id, &controller).await?;
+    if !answer.is_empty() {
+        authentication::input(&session.authentication_id, &controller, answer)?;
+    }
     for _ in 0..200 {
         if authentication::handoff(&session.authentication_id, &controller).await? {
             return Ok(());
@@ -6072,9 +6080,8 @@ async fn a_dead_shared_sign_in_never_signs_in_afresh() {
     assert_eq!(went_over(&f.root, 3), None);
     // Then the keeper's own dial, which counts as every sign-in with nobody there does.
     assert!(!has(4, "ProxyCommand=false") && has(4, "-J"), "{}", args(4));
+    assert_eq!(refused(&f), [1], "only the second one asked the server");
     let saved = f.manager.choices.read();
-    let refused: Vec<usize> = saved.logins.values().map(|l| l.refused_at.len()).collect();
-    assert_eq!(refused, [1], "only the second one asked the server");
     assert!(saved
         .servers
         .values()
@@ -6159,6 +6166,80 @@ async fn a_sign_in_can_follow_one_that_ended() {
     sign_in_for_others(&f, CONNECTION_ID).await.unwrap();
     assert!(is_up(&f.manager, CONNECTION_ID).await);
     f.manager.disconnect(CONNECTION_ID).await.unwrap();
+}
+
+/// How many refused sign-ins with nobody there are on record, for each login.
+fn refused(f: &Fixture) -> Vec<usize> {
+    let saved = f.manager.choices.read();
+    saved.logins.values().map(|l| l.refused_at.len()).collect()
+}
+
+/// The server refused the key once, and the person then signs in without a question: it takes
+/// the key again. What drops next comes back by itself, also after the shared sign-in ended.
+#[tokio::test]
+async fn a_sign_in_that_asked_nothing_shows_that_the_key_works() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("key-works-again", &[], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    needs_a_sign_in(&f.root);
+    end_bridge(&f.root, 1);
+    until(async || link_state(&f.manager) == LinkState::NeedsYou).await;
+    until(async || refused(&f) == [1]).await;
+    // Two minutes ago, so that the server has had its minute of rest.
+    f.manager
+        .choices
+        .change(|saved| {
+            let logins = saved.logins.values_mut().map(|l| &mut l.refused_at);
+            let servers = saved.servers.values_mut().map(|s| &mut s.refused_at);
+            logins.chain(servers).flatten().for_each(|at| *at -= 120);
+        })
+        .unwrap();
+
+    fs::remove_file(f.root.join("needs-sign-in")).unwrap();
+    sign_in_for_others(&f, CONNECTION_ID).await.unwrap();
+    until(async || refused(&f).is_empty()).await;
+    let shared = signed_in_as(&f, CONNECTION_ID);
+    unsafe { libc::kill(shared, libc::SIGKILL) };
+    until(async || !runs(shared)).await;
+    let before = spawns(&f.root);
+    end_bridge(&f.root, before);
+    until(async || spawns(&f.root) > before && is_up(&f.manager, CONNECTION_ID).await).await;
+    assert_eq!(went_over(&f.root, spawns(&f.root)), None);
+    let servers = &f.manager.choices.read().servers;
+    let counted: Vec<usize> = servers.values().map(|s| s.refused_at.len()).collect();
+    assert_eq!(counted, [1], "the server's own count stays");
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
+}
+
+/// The person had to answer something, so the key alone is still not enough. The next drop
+/// waits for them, and the server is not asked in vain.
+#[tokio::test]
+async fn a_sign_in_the_person_answered_leaves_what_was_refused() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("answered-sign-in", &[], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    needs_a_sign_in(&f.root);
+    end_bridge(&f.root, 1);
+    until(async || link_state(&f.manager) == LinkState::NeedsYou).await;
+
+    let socket = f.manager.control_path(CONNECTION_ID).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    sign_in_typing(CONNECTION_ID, "123456\r").await.unwrap();
+    let shared = signed_in_as(&f, CONNECTION_ID);
+    unsafe { libc::kill(shared, libc::SIGKILL) };
+    until(async || !runs(shared)).await;
+    let before = spawns(&f.root);
+    end_bridge(&f.root, before);
+    until(async || link_state(&f.manager) == LinkState::NeedsYou).await;
+    a_while().await;
+    assert_eq!(spawns(&f.root), before);
+    assert_eq!(refused(&f), [1]);
 }
 
 /// Reading the device key may make the system ask for a password. So what the service would sign

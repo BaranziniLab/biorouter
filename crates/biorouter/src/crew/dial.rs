@@ -325,6 +325,13 @@ impl CrewManager {
         }
     }
 
+    /// The person signed in to `logins` with their key alone.
+    pub(super) fn key_worked(&self, logins: &[String]) {
+        if let Some(keeper) = self.keeper.get() {
+            keeper.key_worked(logins);
+        }
+    }
+
     /// The person saved other settings for `id`.
     pub(super) fn settings_changed(&self, id: &str) {
         if let Some(keeper) = self.keeper.get() {
