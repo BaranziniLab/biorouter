@@ -6250,6 +6250,44 @@ async fn a_sign_in_the_person_answered_leaves_what_was_refused() {
     assert_eq!(refused(&f), [1]);
 }
 
+/// The server wants a password. The person typed it, and their next Connect goes over that
+/// sign-in though it was too slow to say that it is there. The key alone is still not enough.
+#[tokio::test]
+async fn a_connect_over_a_slow_sign_in_shows_nothing_about_the_key() {
+    if !crate::test_sandbox::in_a_process_of_its_own() {
+        return;
+    }
+    let timing = fast(Duration::from_millis(60));
+    let f = sign_in_fixture("slow-to-say", &[], timing).await;
+    f.manager.connect(CONNECTION_ID).await.unwrap();
+    needs_a_sign_in(&f.root);
+    end_bridge(&f.root, 1);
+    until(async || link_state(&f.manager) == LinkState::NeedsYou).await;
+    until(async || refused(&f) == [1]).await;
+    let socket = f.manager.control_path(CONNECTION_ID).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(&socket).unwrap());
+    sign_in_typing(CONNECTION_ID, "123456\r").await.unwrap();
+    a_while().await;
+    assert_eq!(refused(&f), [1], "after the typed sign-in");
+
+    // It is asked twice, once as the workspace's own and once as one on the same login.
+    let silent = f.root.join("silent-once");
+    fs::write(&silent, "").unwrap();
+    let again = async {
+        until(async || !silent.exists()).await;
+        fs::write(&silent, "").unwrap();
+    };
+    let (connected, ()) = tokio::join!(f.manager.connect(CONNECTION_ID), again);
+    connected.unwrap();
+    assert!(
+        !silent.exists(),
+        "both questions were left without an answer"
+    );
+    a_while().await;
+    assert_eq!(refused(&f), [1], "after a Connect over that sign-in");
+    f.manager.disconnect(CONNECTION_ID).await.unwrap();
+}
+
 /// Reading the device key may make the system ask for a password. So what the service would sign
 /// by itself waits until the person has used the workspace here, unless the key is kept where
 /// nothing asks.
