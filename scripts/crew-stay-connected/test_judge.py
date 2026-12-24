@@ -5,7 +5,11 @@ there to catch. A spoiled copy must fail, and on the check that names the fault.
 """
 
 import copy
+import signal
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 
 import judge
 import lab
@@ -372,6 +376,16 @@ class Judge(unittest.TestCase):
         self.assertFalse(judge.waits_for_person("reconnecting/crew_ssh_auth_required"))
         self.assertFalse(judge.waits_for_person("disconnected"))
         self.assertTrue(judge.is_ended("disconnected/crew_membership_ended"))
+
+    def test_a_run_started_in_the_background_can_be_stopped(self):
+        """A shell lets what it starts with `&` ignore an interrupt."""
+        run = subprocess.Popen(
+            [sys.executable, "-c", "import crewsc, time; crewsc.heed_stop(); print(1, flush=True); time.sleep(20)"],
+            cwd=Path(__file__).parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
+        run.stdout.readline()
+        run.terminate()
+        self.assertIn(b"KeyboardInterrupt", run.communicate(timeout=60)[1])
 
     def test_a_spoiled_run_counts_only_when_it_failed_for_its_own_reason(self):
         record = GOOD["jump-key"]() | {"broken": "stays-down"}

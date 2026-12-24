@@ -209,7 +209,13 @@ def main():
     return {"run": do_run, "all": do_all, "measure": do_measure, "judge": do_judge, "clean": do_clean}[options.command](options)
 
 
-if __name__ == "__main__":
-    # A run that is told to stop still cleans up after itself.
+def heed_stop():
+    """A run that is told to stop still cleans up after itself."""
+    # Also one started with `&` by a script, whose shell lets it ignore an interrupt.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
+
+
+if __name__ == "__main__":
+    heed_stop()
     sys.exit(main())
