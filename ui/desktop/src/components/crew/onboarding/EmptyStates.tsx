@@ -19,7 +19,7 @@ import { isTrustFailure, savedFailureKind, type ConnectFailureKind } from '../st
 import { crewObservationCopy } from '../state/copy';
 import { useCrew } from '../state/CrewControllerContext';
 import { comesBackByItself, waitsForApproval } from '../state/crewLink';
-import { canFocus, focusIsLost, restoreFocusSoon } from '../state/focusReturn';
+import { canFocus, FOCUS_HOLD, focusIsLost, restoreFocusSoon } from '../state/focusReturn';
 import type { CrewController } from '../state/types';
 import { emptyCopy } from './copy';
 import { useJoinContext } from './joinContext';
@@ -70,13 +70,6 @@ const connectTriedAt = new Map<string, number>();
 export function resetConnectAttemptsForTests(): void {
   connectTriedAt.clear();
 }
-
-/**
- * Marks an element that only holds keyboard focus while the control that had it is gone (the
- * connecting card's title, Q4-09). `focusOnceMounted` treats focus there as unclaimed, so it still
- * moves on to the channel once it opens.
- */
-const FOCUS_HOLD = 'data-crew-focus-hold';
 
 /** The props that make an element a focus hold; spread them onto it. */
 export interface FocusHoldProps<T extends HTMLElement> {

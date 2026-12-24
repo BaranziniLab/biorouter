@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CrewLink } from '../../../api';
 import { CrewHttpError } from '../crewApi';
@@ -158,6 +158,95 @@ describe('a screen that came up by itself leaves the keyboard alone', () => {
       name: crewObservationCopy.removeFromComputer,
     });
     expect(remove).not.toHaveFocus();
+  });
+});
+
+describe('the message box, once the channel is back', () => {
+  /** Someone types in the channel, and the workspace drops until Crew brings it back by itself. */
+  async function typeThenDrop() {
+    const view = renderCrew();
+    const composer = await channelReady();
+    act(() => composer.focus());
+    fireEvent.change(composer, { target: { value: 'half a thought' } });
+    drop(linked('reconnecting', 'network'));
+    const connect = await screen.findByRole('button', { name: 'Connect now' });
+    expect(document.body).toHaveFocus();
+    return { view, connect };
+  }
+
+  async function comesBack() {
+    saved = linked('connected');
+    tellOfLinkChange(connection.id);
+    return channelReady();
+  }
+
+  it('has the keyboard again, at the end of the draft', async () => {
+    await typeThenDrop();
+    saved = linked('retrying', 'network');
+    tellOfLinkChange(connection.id);
+    await screen.findByRole('heading', { name: `Can’t reach ${SERVER}` });
+    const composer = (await comesBack()) as HTMLTextAreaElement;
+    expect(composer).toHaveFocus();
+    expect(composer).toHaveValue('half a thought');
+    expect(composer.selectionStart).toBe('half a thought'.length);
+  });
+
+  it('leaves it to whoever put it somewhere else meanwhile, even for a moment', async () => {
+    const { connect } = await typeThenDrop();
+    act(() => connect.focus());
+    act(() => connect.blur());
+    expect(await comesBack()).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
+  it('gets it back from a title that only held it while Crew connected', async () => {
+    await typeThenDrop();
+    const title = document.body.appendChild(document.createElement('span'));
+    title.tabIndex = -1;
+    title.setAttribute('data-crew-focus-hold', '');
+    act(() => title.focus());
+    title.remove();
+    expect(await comesBack()).toHaveFocus();
+  });
+
+  it('leaves it where the person has it now', async () => {
+    await typeThenDrop();
+    const elsewhere = document.body.appendChild(document.createElement('input'));
+    // A window that is not in front tells of no focus that moved in it.
+    const untold = (event: Event) => event.stopImmediatePropagation();
+    window.addEventListener('focusin', untold, true);
+    act(() => elsewhere.focus());
+    window.removeEventListener('focusin', untold, true);
+    await comesBack();
+    expect(elsewhere).toHaveFocus();
+    elsewhere.remove();
+  });
+
+  it('leaves alone text the person selected to copy it', async () => {
+    await typeThenDrop();
+    const text = document.body.appendChild(document.createElement('p'));
+    text.textContent = 'a login name';
+    act(() => document.getSelection()!.selectAllChildren(text));
+    expect(await comesBack()).not.toHaveFocus();
+    expect(document.getSelection()!.toString()).toBe('a login name');
+    text.remove();
+  });
+
+  it('does not take it when it did not have it', async () => {
+    renderCrew();
+    await channelReady();
+    drop(linked('reconnecting', 'network'));
+    await screen.findByRole('button', { name: 'Connect now' });
+    expect(await comesBack()).not.toHaveFocus();
+  });
+
+  it('does not take it when the person left Crew and came back to it', async () => {
+    renderCrew();
+    const composer = await channelReady();
+    act(() => composer.focus());
+    cleanup();
+    renderCrew();
+    expect(await channelReady()).not.toHaveFocus();
   });
 });
 
