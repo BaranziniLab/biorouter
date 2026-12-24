@@ -82,7 +82,7 @@ Staying connected also means that others see you online for longer, also when yo
 
 ### When Crew waits for you
 
-Some things only you can do. Crew then stops trying. It opens no window and sends no notification. Choose **Connect to {workspace}**, or follow the screen in the main area.
+Some things only you can do. Crew then stops its regular tries and waits for you. In some cases it still tries now and then, as the points below say. It opens no window and sends no notification. Choose **Connect to {workspace}**, or follow the screen in the main area.
 
 - **You chose Disconnect.** The workspace stays off until you connect it again.
 - **The server wants a password or a code.** Sign in. If yours asks every time, you sign in after every drop. Until you do, Crew may try again when you come back to Biorouter or change network, at most twice a day for each login, so that the server does not lock your account.
