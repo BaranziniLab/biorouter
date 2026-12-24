@@ -20,6 +20,7 @@ pub mod control;
 pub mod declare;
 pub mod evidence;
 pub mod export;
+pub mod folders;
 pub mod manifest;
 mod page_check;
 pub mod render;
@@ -2018,6 +2019,12 @@ impl AgentDrafterServer {
             None => store.create(&p.title, &p.description, kind, "index.html", &files),
         }
         .map_err(internal)?;
+        let paths = files.iter().map(|(path, _)| path.as_str());
+        let from_private = caller.is_private() && folders::any_in_the_files(paths);
+        store
+            .artifact_dir(&manifest.id)
+            .and_then(|app| folders::Folders::of(app).begin(from_private))
+            .map_err(internal)?;
         manifest.session_id = session_id.clone();
 
         persist_created_app(
@@ -3172,14 +3179,23 @@ impl ServerHandler for AgentDrafterServer {
         })
     }
 
-    /// Verbatim what `#[tool_handler]` generated; re-check when bumping rmcp.
+    /// What `#[tool_handler]` generated, after a file of the application's conversations was
+    /// looked up in the folder of the caller's level. Re-check when bumping rmcp.
     async fn call_tool(
         &self,
-        request: rmcp::model::CallToolRequestParams,
+        mut request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        let folder = folders::of_a_chat(&self.store(), &mut request, &context.meta).await?;
+        let wrote_private = request.name == "update_app"
+            && folder.as_ref().is_some_and(folders::Folder::is_private);
         let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        self.tool_router.call(tcc).await
+        let mut result = self.tool_router.call(tcc).await?;
+        if wrote_private {
+            let note = Content::text(folders::FROM_A_PRIVATE_CHAT);
+            result.content.push(note);
+        }
+        Ok(result)
     }
 
     fn get_info(&self) -> ServerInfo {

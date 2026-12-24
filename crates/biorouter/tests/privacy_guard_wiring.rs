@@ -3325,9 +3325,9 @@ const ATTACH_SITES: &[(&str, &str, usize, &str)] = &[
     (
         ".add_inprocess_server(",
         "crates/biorouter-server/src/routes/apps.rs",
-        6,
-        "an app's own in-process servers (`datasql`, `files`, `compute`, `appcontrol` twice, \
-         `evidence`), fixed names that are never a person capability",
+        4,
+        "an app's own in-process servers (`datasql`, `files` and `compute` in `add_by_level`, \
+         `appcontrol` twice, `evidence`), fixed names that are never a person capability",
     ),
     (
         ".add_extension(",

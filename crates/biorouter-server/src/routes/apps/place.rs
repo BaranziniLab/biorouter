@@ -24,6 +24,7 @@ use biorouter::conversation::message::Message;
 use biorouter::privacy::{next_turn, privacy_tiers_enabled, SessionClassification};
 use biorouter::session::{Session, SessionManager};
 use biorouter_mcp::agent_drafter::control::{ConsultRequest, PageCall, PageGate, UiBridge};
+use biorouter_mcp::agent_drafter::folders::Folders;
 use biorouter_mcp::agent_drafter::store::Manifest;
 use biorouter_mcp::knowledge::{caller::KbCaller, service::KnowledgeService, tier};
 use futures::stream::BoxStream;
@@ -114,6 +115,11 @@ fn not_on_one_level(profile: &str, asker_is_private: bool) -> String {
         "\"{profile}\" is on a {its} model and this answer on a {this} one, so it was not asked."
     )
 }
+
+/// The files a public conversation does not see.
+const OWN_FILES: &str =
+    "Private conversations have their own files, which are not shown here. To add files here, ask \
+     Biorouter in a chat on a public model.";
 
 /// How long a notice with a button stays on the page.
 const TIME_FOR_A_BUTTON: u64 = 15_000;
@@ -476,6 +482,21 @@ impl Place {
             locks: Some(locks),
         };
         Ok((turn, consults))
+    }
+
+    /// What a public conversation says at its opening when private ones have written files.
+    pub(super) async fn notice_of_its_files(&self, manifest: &Manifest) -> Option<Notice> {
+        let has = &manifest.agent.as_ref()?.capabilities;
+        let reads = has.files.is_some() || has.data.is_some() || has.compute.is_some();
+        let app = super::store().artifact_dir(&manifest.id).ok()?;
+        if !reads || !Folders::of(app).are_apart() || self.is_private().await.ok()? {
+            return None;
+        }
+        Some(Notice {
+            text: OWN_FILES.to_string(),
+            lasting: true,
+            new_conversation: false,
+        })
     }
 
     /// Whether a turn of `chat` on `model` runs with private capability. Always false with the

@@ -405,7 +405,7 @@ impl App {
     }
 
     /// The socket of the load `token`, for the browser `client_id`.
-    async fn connects(&self, token: &str, client_id: &str) -> Result<Window, WsError> {
+    async fn dials(&self, token: &str, client_id: &str) -> Result<Window, WsError> {
         let (addr, id) = (self.daemon.addr, self.id);
         let mut request =
             format!("ws://{addr}/apps/{id}/agent?token={token}&client_id={client_id}")
@@ -415,11 +415,16 @@ impl App {
             .headers_mut()
             .insert("X-Secret-Key", SECRET.parse().unwrap());
         let (socket, _) = tokio_tungstenite::connect_async(request).await?;
-        let mut window = Window {
+        Ok(Window {
             socket,
             ready: Value::Null,
             seen: Vec::new(),
-        };
+        })
+    }
+
+    /// The same, once the page is ready.
+    async fn connects(&self, token: &str, client_id: &str) -> Result<Window, WsError> {
+        let mut window = self.dials(token, client_id).await?;
         window.seen = window
             .until("the page is ready", |frame| frame["type"] == "ready")
             .await;
@@ -1281,5 +1286,265 @@ fn the_person_is_told_when_a_public_model_is_left_out() {
         let told = notice(&frames, "\"local\" is a private model");
         assert!(told.is_some(), "{frames:?}");
         assert_eq!(models_sent("nothing-private").first().unwrap(), CLOUD);
+    });
+}
+
+impl App {
+    fn file(&self, path: &str) -> std::path::PathBuf {
+        let store = biorouter_mcp::agent_drafter::store::ArtifactStore::new(
+            biorouter_mcp::agent_drafter::default_root(),
+        );
+        store.artifact_dir(self.id).unwrap().join(path)
+    }
+}
+
+fn writes(path: &str, content: &str) -> Step {
+    Step::Call(
+        "files__files_write",
+        json!({"path": path, "content": content}),
+    )
+}
+
+fn reads(path: &str) -> Step {
+    Step::Call("files__files_read", json!({"path": path}))
+}
+
+fn runs(command: &str) -> Step {
+    Step::Call("compute__compute_run", json!({"command": command}))
+}
+
+const OWN_FILES: &str = "Private conversations have their own files";
+
+/// Two conversations of one application. A file of the private one is not found by the public
+/// one, with no tool, and what was there before is.
+#[test]
+fn a_private_file_stays_away_from_a_public_conversation() {
+    with_the_daemon(|daemon| async move {
+        const SECRET_ROW: &str = "bed nine, 38.4 degrees";
+        let app = App::new(
+            daemon,
+            "one-place-files",
+            json!({"model": ollama(CLOUD), "capabilities": {
+                "files": {},
+                "compute": {"sandbox": "local", "timeout_s": 60},
+            }}),
+        );
+        let model = app.model("main");
+        let (first, second) = (app.loads().await, app.loads().await);
+        let mut public = app.connects(&first, "public-browser").await.unwrap();
+        let mut private = app.connects(&second, "private-browser").await.unwrap();
+        assert_ne!(public.main(), private.main());
+
+        model.then(writes("older.txt", "an older public row"));
+        let mut opening = public.says("write the older file").await;
+        opening.append(&mut public.seen);
+        assert!(notice(&opening, OWN_FILES).is_none(), "{opening:?}");
+
+        app.is_given(&private.main(), HOME).await.unwrap();
+        model.then(writes("newer.txt", SECRET_ROW));
+        private.says("write the newer file").await;
+        model.then(reads("newer.txt"));
+        private.says("read the newer file").await;
+        let models = models_sent(SECRET_ROW);
+        assert!(
+            !models.is_empty(),
+            "the private conversation reads its own file"
+        );
+
+        model
+            .then(reads("newer.txt"))
+            .then(Step::Call("files__files_list", json!({})))
+            .then(runs("cat *.txt"));
+        public.says("read the newer file as well").await;
+        no_public_model_was_sent(SECRET_ROW);
+        model.then(reads("older.txt"));
+        public.says("read the older file").await;
+        let models = models_sent("an older public row");
+        assert!(
+            models.len() > 1,
+            "the older file is still there: {models:?}"
+        );
+
+        // A public conversation that is opened now says that there are more files.
+        let load = app.loads().await;
+        let mut public = app.connects(&load, "another-browser").await.unwrap();
+        let mut opening = public.says("hello").await;
+        opening.append(&mut public.seen);
+        let told = notice(&opening, OWN_FILES).unwrap_or_else(|| panic!("{opening:?}"));
+        assert_eq!(told["timeoutMs"], 0, "{told}");
+    });
+}
+
+/// An application whose agents are all on private models works in `workspace` as it always did: it
+/// finds a file the person puts there later, and leaves its results there.
+#[test]
+fn a_private_application_keeps_its_folder() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-all-private",
+            json!({"model": ollama(HOME), "capabilities": {
+                "files": {},
+                "compute": {"sandbox": "local", "timeout_s": 60},
+            }}),
+        );
+        let model = app.model("main");
+        let mut page = app.opens().await;
+        model.then(writes("out/first.txt", "a first result"));
+        page.says("work").await;
+        assert_eq!(
+            std::fs::read_to_string(app.file("workspace/out/first.txt")).unwrap(),
+            "a first result"
+        );
+        std::fs::write(app.file("workspace/later.csv"), "a row added by hand").unwrap();
+        model.then(runs("cat later.csv; echo a second result > out/second.txt"));
+        page.says("go on with the new file").await;
+        assert!(!models_sent("a row added by hand").is_empty());
+        let second = std::fs::read_to_string(app.file("workspace/out/second.txt")).unwrap();
+        assert_eq!(second.trim(), "a second result");
+    });
+}
+
+/// An application from before public conversations had their own files. When a private one of its
+/// chats holds a call that can have written there, a public one begins without files.
+#[test]
+fn an_older_application_with_a_private_writer_begins_without_public_files() {
+    with_the_daemon(|daemon| async move {
+        const SECRET_ROW: &str = "bed two, 39.1 degrees";
+        for (id, private_step, visible) in [
+            (
+                "one-place-older-wrote",
+                writes("note.txt", SECRET_ROW),
+                false,
+            ),
+            ("one-place-older-read", reads("rows.txt"), true),
+        ] {
+            let app = App::new(
+                daemon,
+                id,
+                json!({"model": ollama(CLOUD), "capabilities": {"files": {}}}),
+            );
+            let model = app.model("main");
+            let load = app.loads().await;
+            let mut private = app.connects(&load, "private-browser").await.unwrap();
+            std::fs::write(app.file("workspace/rows.txt"), format!("rows of {id}")).unwrap();
+            app.is_given(&private.main(), HOME).await.unwrap();
+            model.then(private_step);
+            private.says("use a file").await;
+            // As the older version left it: one folder, and nothing beside it.
+            let beside = app.file(".workspace-public");
+            if beside.is_dir() {
+                std::fs::remove_dir_all(beside).unwrap();
+            } else if beside.exists() {
+                std::fs::remove_file(beside).unwrap();
+            }
+
+            let load = app.loads().await;
+            let mut public = app.connects(&load, "public-browser").await.unwrap();
+            model.then(reads("rows.txt")).then(reads("note.txt"));
+            public.says("read both files").await;
+            no_public_model_was_sent(SECRET_ROW);
+            let found = models_sent(&format!("rows of {id}"));
+            assert_eq!(found.iter().any(|m| m == CLOUD), visible, "{id}: {found:?}");
+        }
+    });
+}
+
+/// A person gives the chat a private model while a public one answers. The answer that runs stays
+/// on the model it began on, tools and all, and the next one has the new model.
+#[test]
+fn a_model_chosen_during_an_answer_is_for_the_next_one() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-chosen-meanwhile",
+            json!({"model": ollama(CLOUD)}),
+        );
+        let model = app.model("main");
+        let mut page = app.opens().await;
+        let main = page.main();
+        model.held(reads_the_page()).then(says("a public answer"));
+        page.sends(json!({"type": "prompt", "text": "the first question"}))
+            .await;
+        model.is_asked().await;
+        app.is_given(&main, HOME).await.unwrap();
+        assert_eq!(app.row(&main).await.0, HOME);
+        model.goes_on();
+        let frames = page.turn().await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        let models = models_sent("the first question");
+        assert!(models.len() >= 2, "{models:?}");
+        assert!(models.iter().all(|model| model == CLOUD), "{models:?}");
+
+        page.says("bed eleven").await;
+        assert!(!models_sent("bed eleven").is_empty());
+        no_public_model_was_sent("bed eleven");
+        assert_eq!(app.row(&main).await, (HOME.to_string(), true));
+    });
+}
+
+/// The base an application names became private after its last visit. The conversation holds
+/// nothing of it, so its public main agent still answers, and the base stays shut.
+#[test]
+fn a_base_that_became_private_does_not_close_the_conversation() {
+    with_the_daemon(|daemon| async move {
+        const NOTE: &str = "a note of the private base";
+        let app = App::new(
+            daemon,
+            "one-place-raised-later",
+            json!({
+                "model": ollama(CLOUD),
+                "knowledge_base": "raised-later",
+                "capabilities": with_a_base("raised-later"),
+            }),
+        );
+        app.has_a_base("raised-later", false, NOTE);
+        let mut page = app.opens().await;
+        page.says("before").await;
+        let knowledge = &daemon.state.knowledge_service;
+        biorouter_mcp::knowledge::tier::raise_unlocked(knowledge.root(), "raised-later", true)
+            .unwrap();
+        drop(page);
+        let mut page = app.opens().await;
+        let frames = page.says("and after").await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        let answer = page.reads_the_note().await;
+        assert!(answer["error"].is_string(), "{answer}");
+        page.says("what did it say").await;
+        no_public_model_was_sent(NOTE);
+        assert!(!app.row(&page.main()).await.1);
+    });
+}
+
+/// The person deletes the conversation while its page is open. The page may still show private
+/// text, so it does not go on in a new conversation until it is loaded again.
+#[test]
+fn a_page_ends_with_its_deleted_conversation() {
+    with_the_daemon(|daemon| async move {
+        let app = App::new(
+            daemon,
+            "one-place-deleted-chat",
+            json!({"model": ollama(HOME)}),
+        );
+        let load = app.loads().await;
+        let mut page = app.connects(&load, "one-browser").await.unwrap();
+        page.says("bed twelve").await;
+        let first = page.main();
+        drop(page);
+        let sessions = daemon.state.session_manager();
+        sessions.delete_session(&first).await.unwrap();
+        let mut page = app.dials(&load, "one-browser").await.unwrap();
+        let frames = page.turn().await;
+        assert!(refusal(&frames).contains("Reload the page"), "{frames:?}");
+
+        let mut page = app.opens().await;
+        assert_ne!(page.main(), first);
+        let frames = page.says("a new start").await;
+        assert_eq!(kinds(&frames).last(), Some(&"done"), "{frames:?}");
+        let sent = SENT.lock().unwrap().clone();
+        let new = sent.iter().filter(|(_, body)| body.contains("a new start"));
+        assert!(new
+            .into_iter()
+            .all(|(_, body)| !body.contains("bed twelve")));
     });
 }

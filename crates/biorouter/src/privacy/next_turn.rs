@@ -14,6 +14,8 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::sync::Arc;
 
+use biorouter_mcp::agent_drafter::store::Manifest;
+
 use super::{decision_axes, ProviderTier};
 use crate::agents::agent::{row_names_another_binding, Agent};
 use crate::providers::base::Provider;
@@ -156,6 +158,20 @@ pub(crate) fn take_turn_model() -> Option<Arc<dyn Provider>> {
 /// The mark the daemon writes on every chat of an application, in its
 /// `extension_data`: the key and the version.
 pub const APPLICATION_MARK: (&str, &str) = ("brsdk_app", "1");
+
+/// Whether `row` is a chat of `app`.
+pub fn is_a_chat_of(row: &Session, app: &Manifest) -> bool {
+    let (key, version) = APPLICATION_MARK;
+    match row.extension_data.get_extension_state(key, version) {
+        Some(recorded) => recorded.as_str() == Some(app.scope().as_str()),
+        // A chat from before the mark existed, by the daemon's name for it.
+        None => row
+            .name
+            .strip_prefix("app:")
+            .and_then(|name| name.strip_prefix(app.id.as_str()))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(':')),
+    }
+}
 
 /// Whether `row` is a chat of an application. The model of its turn holds until
 /// the turn ends, because the page and the other chats of the application were

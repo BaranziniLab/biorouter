@@ -353,10 +353,17 @@ pub fn capability_meta_value(caller_is_private: bool) -> &'static str {
 /// unit-test construction. All three are "unknown", and unknown must be the
 /// restrictive answer for the reads Task 10C gates.
 pub fn caller_is_private(meta: &rmcp::model::Meta) -> bool {
-    meta.0
-        .get(CAPABILITY_TIER_META_KEY)
-        .and_then(|v| v.as_str())
-        == Some(PRIVATE)
+    stated_capability(meta) == Some(true)
+}
+
+/// Whether the meta says the caller is private, or public. `None` when it says neither, for a
+/// door that has no restrictive answer to give then.
+pub fn stated_capability(meta: &rmcp::model::Meta) -> Option<bool> {
+    match meta.0.get(CAPABILITY_TIER_META_KEY)?.as_str()? {
+        PRIVATE => Some(true),
+        PUBLIC => Some(false),
+        _ => None,
+    }
 }
 
 /// One-time migration. Every base that exists when this first runs becomes

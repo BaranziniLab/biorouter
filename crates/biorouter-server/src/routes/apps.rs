@@ -74,6 +74,7 @@ use biorouter::session::SessionType;
 use biorouter_mcp::agent_drafter::control::{
     ConnToken, ConsultRequest, StateWriteError, UiBridge, APP_PAYLOAD_MAX, CATALOG_VERSION,
 };
+use biorouter_mcp::agent_drafter::folders::{self, ByLevel};
 use biorouter_mcp::agent_drafter::manifest::{PiiMode, SignalDecl, UiCapability};
 use biorouter_mcp::agent_drafter::store::{
     validate_artifact_id, AgentConfig, ArtifactStore, Manifest,
@@ -585,21 +586,9 @@ async fn app_conversation_is_private(state: &AppState, manifest: &Manifest) -> O
         .await
         .map_err(|e| warn!(app = %manifest.id, "could not read the app's conversations: {e}"))
         .ok()?;
-    let owner = json!(app_session_scope(manifest));
-    let name = format!("app:{}", manifest.id);
-    let profiles = format!("{name}:");
     Some(
         rows.iter()
-            .filter(|row| {
-                match row
-                    .extension_data
-                    .get_extension_state(APP_OWNER_KEY, APP_OWNER_VER)
-                {
-                    Some(recorded) => *recorded == owner,
-                    // A chat from before the key existed, by the daemon's name for it.
-                    None => row.name == name || row.name.starts_with(&profiles),
-                }
-            })
+            .filter(|row| biorouter::privacy::next_turn::is_a_chat_of(row, manifest))
             .any(|row| row.privacy_tier.is_private() || place::is_marked(row)),
     )
 }
@@ -3272,13 +3261,13 @@ async fn inject_workspace_capabilities(
     cfg: &AgentConfig,
 ) -> Vec<String> {
     let mut withheld: Vec<String> = Vec::new();
-    let Ok(workspace) = store()
-        .artifact_dir(&manifest.id)
-        .map(|dir| dir.join("workspace"))
-    else {
+    let Ok(app) = store().artifact_dir(&manifest.id) else {
         warn!(app = %manifest.id, "invalid app workspace path");
         return withheld;
     };
+    let workspace = app.join(folders::WORKSPACE);
+    // Every call opens the folder of its own level. This conversation can become private later.
+    let folders = folders::Folders::of(app);
 
     // Data sources are resolved inside the app workspace jail and are read-only.
     //
@@ -3295,8 +3284,11 @@ async fn inject_workspace_capabilities(
         .filter(|data| data.declares_sql())
     {
         let _ = std::fs::create_dir_all(&workspace);
-        let sources = resolve_sql_sources(&workspace, data);
-        if sources.is_empty() {
+        let none = folders
+            .all()
+            .iter()
+            .all(|folder| resolve_sql_sources(folder, data).is_empty());
+        if none {
             // #153. A `data` block that resolves to nothing arms no server at
             // all — and `Capabilities::advertised()` still emits "data" for the
             // mere declaration, so staying quiet here produced exactly the
@@ -3310,13 +3302,16 @@ async fn inject_workspace_capabilities(
             );
             withheld.push("data".to_string());
         } else {
-            let server = biorouter_mcp::datasql::server::DataSqlServer::new(sources);
-            if let Err(e) = agent
-                .extension_manager
-                .add_inprocess_server("datasql", server)
-                .await
-            {
-                warn!(app = %manifest.id, "datasql injection failed: {e}");
+            let data = data.clone();
+            let server = ByLevel::new(
+                folders.clone(),
+                |_| false,
+                move |folder| {
+                    let sources = resolve_sql_sources(folder, &data);
+                    Some(biorouter_mcp::datasql::server::DataSqlServer::new(sources))
+                },
+            );
+            if !add_by_level(agent, &manifest.id, "datasql", server).await {
                 withheld.push("data".to_string());
             }
         }
@@ -3337,13 +3332,18 @@ async fn inject_workspace_capabilities(
             );
             withheld.push(FILES_LOCAL_DIR_WITHHELD.to_string());
         }
-        let server = biorouter_mcp::files_server::for_app(workspace.clone(), files);
-        if let Err(e) = agent
-            .extension_manager
-            .add_inprocess_server("files", server)
-            .await
-        {
-            warn!(app = %manifest.id, "files injection failed: {e}");
+        let files = files.clone();
+        let server = ByLevel::new(
+            folders.clone(),
+            |tool| tool == "files_write",
+            move |folder| {
+                Some(biorouter_mcp::files_server::for_app(
+                    folder.to_path_buf(),
+                    &files,
+                ))
+            },
+        );
+        if !add_by_level(agent, &manifest.id, "files", server).await {
             withheld.push("files".to_string());
         }
     }
@@ -3364,29 +3364,44 @@ async fn inject_workspace_capabilities(
             withheld.push("compute".to_string());
         } else {
             let _ = std::fs::create_dir_all(&workspace);
-            match biorouter_mcp::compute_server::for_capability(workspace, compute) {
-                Some(server) => {
-                    if let Err(e) = agent
-                        .extension_manager
-                        .add_inprocess_server("compute", server)
-                        .await
-                    {
-                        warn!(app = %manifest.id, "compute injection failed: {e}");
-                        withheld.push("compute".to_string());
-                    }
-                }
-                None => {
-                    warn!(
-                        app = %manifest.id,
-                        sandbox = %compute.sandbox,
-                        "compute sandbox could not be constructed; compute tools NOT granted"
-                    );
-                    withheld.push("compute".to_string());
-                }
+            let compute = compute.clone();
+            // Any command can write.
+            let server = ByLevel::new(
+                folders,
+                |_| true,
+                move |folder| {
+                    biorouter_mcp::compute_server::for_capability(folder.to_path_buf(), &compute)
+                },
+            );
+            // `None`: the sandbox cannot be made, and nothing runs outside one.
+            if !add_by_level(agent, &manifest.id, "compute", server).await {
+                withheld.push("compute".to_string());
             }
         }
     }
     withheld
+}
+
+/// Give `agent` a server of the application's files. `false` when it was not made or not added,
+/// and the page is told that the capability is missing.
+async fn add_by_level<S: rmcp::ServerHandler>(
+    agent: &biorouter::agents::Agent,
+    app: &str,
+    name: &str,
+    server: Option<ByLevel<S>>,
+) -> bool {
+    let Some(server) = server else {
+        warn!(app, server = name, "could not be made; tools NOT granted");
+        return false;
+    };
+    let added = agent
+        .extension_manager
+        .add_inprocess_server(name, server)
+        .await;
+    if let Err(e) = &added {
+        warn!(app, server = name, "injection failed: {e}");
+    }
+    added.is_ok()
 }
 
 async fn inject_main_ui(
@@ -3994,10 +4009,7 @@ fn worker_session_key(scope: &str, client_id: Option<&str>, profile: &str) -> Op
 /// resumed the deleted app's conversation, history and shared state. A legacy
 /// app keeps the key it always had, so its conversations still resume.
 fn app_session_scope(manifest: &Manifest) -> String {
-    match manifest.app_uid.as_deref().filter(|uid| !uid.is_empty()) {
-        Some(uid) => format!("{}:{uid}", manifest.id),
-        None => manifest.id.clone(),
-    }
+    manifest.scope()
 }
 
 /// The external key binding a client's durable main-agent session to `manifest`'s app.
@@ -6907,6 +6919,9 @@ async fn answer_from_a_base(mut page: Inbound<'_>, kb: KbRequest, running: Optio
     page.answer_from_a_base(kb, running).await
 }
 
+const NOT_OPENED: &str =
+    "Biorouter could not open the conversation of this page. Reload the page to go on.";
+
 /// How long a turn of the page waits for the one that runs.
 const LONGEST_WAIT: Duration = Duration::from_secs(120);
 
@@ -7201,7 +7216,7 @@ async fn handle_agent_socket_inner(
                 .await
             {
                 Ok(row) if place::may_go_on_in(&row) => Ok((row, true)),
-                _ => Err("the conversation of this page is gone; reload the page".to_string()),
+                _ => Err(NOT_OPENED.to_string()),
             }
         }
         (None, true, Some(cid)) => {
@@ -7386,9 +7401,13 @@ async fn handle_agent_socket_inner(
     }
 
     let own_model = app_provider_bind::own_model(&agent, &session_id).await;
-    let notice_of_levels =
+    let of_the_levels =
         on_the_heap(|| opening_notice(&place, own_model, &session_id, &valid_profiles.valid));
-    if let Some(notice) = notice_of_levels.await {
+    let of_the_files = on_the_heap(|| place.notice_of_its_files(&manifest));
+    for notice in [of_the_levels.await, of_the_files.await]
+        .into_iter()
+        .flatten()
+    {
         if notice.is_new_to(&load).await {
             send_json(&mut socket_tx, notice.drawn(true)).await;
         }

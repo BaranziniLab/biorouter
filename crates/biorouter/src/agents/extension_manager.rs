@@ -2791,6 +2791,10 @@ impl ExtensionManager {
         provider: SharedProvider,
         session_manager: Arc<crate::session::SessionManager>,
     ) -> Self {
+        // The servers of an application's files ask this process who wrote the older ones.
+        biorouter_mcp::agent_drafter::folders::ask_with(
+            crate::privacy::application_files::may_be_private,
+        );
         Self {
             client_extensions_only: false,
             limit: None,
